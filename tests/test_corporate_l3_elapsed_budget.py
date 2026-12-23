@@ -320,7 +320,8 @@ def test_renderer_ceiling_maps_to_the_absolute_ceiling_not_a_fresh_constant():
     # Past the ceiling the renderer gets nothing, not a negative window.
     assert driver._renderer_ceiling_ms(ceiling, ceiling + 1) == 0.0
     # The dispatch must use that mapping rather than the raw constant.
-    source = inspect.getsource(driver._capture_table)
+    source = (inspect.getsource(driver._capture_table)
+              + inspect.getsource(driver._capture_table_cursor_turn))
     assert '_renderer_ceiling_ms(capture_ceiling, cursor_started)' in source
     assert 'TABLE_CAPTURE_MAX_SECONDS * 1000' not in source
 

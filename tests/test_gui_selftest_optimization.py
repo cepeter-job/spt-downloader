@@ -17,10 +17,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_gui_self_test_has_no_optimization_sensitive_assert_statements():
     tree = ast.parse((ROOT / 'spt_gui.py').read_text(encoding='utf-8'))
-    target = next(node for node in tree.body
-                  if isinstance(node, ast.FunctionDef) and node.name == 'self_test')
-    assert not any(isinstance(node, ast.Assert) for node in ast.walk(target))
-    checks = [node for node in ast.walk(target)
+    targets = [node for node in tree.body
+               if isinstance(node, ast.FunctionDef)
+               and (node.name == 'self_test' or node.name.startswith('_self_test_'))]
+    assert targets
+    assert not any(isinstance(node, ast.Assert)
+                   for target in targets for node in ast.walk(target))
+    checks = [node for target in targets for node in ast.walk(target)
               if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
               and node.func.id == 'require']
     # The frozen self-test already covers many control and resource boundaries;

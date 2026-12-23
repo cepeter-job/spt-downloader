@@ -1156,6 +1156,205 @@ def _dispose_table_handle(handle):
         return None
 
 
+def _table_pilot_guard(container_handle, ordinal, max_page_size, pre_read_deadline,
+                       check_cancel, passive_rpc_slots, host_cpu_slots):
+    guard_started = _diagnostic_clock()
+    pilot_absence_proved = False
+    pilot_selected = None
+    try:
+        _require_deadline(pre_read_deadline, check_cancel)
+        if max_page_size >= 250:
+            # A previously selected larger page must not bypass the pilot limit.
+            # Resolve the same displayed label from the held paginator owner
+            # in one browser RPC (not query_selector + remote inner_text).
+            # Preserve passive/opt-in CPU attribution around that real call.
+            with _timed_existing_rpc('pilot_label_lookup', ordinal, max_page_size,
+                                     passive_rpc_slots, host_cpu_slots) as timing:
+                with _timed_first_page_operation('pilot_label_lookup', ordinal, max_page_size):
+                    label_read = container_handle.evaluate(OWNED_PILOT_LABEL_TEXT_JS)
+                    if timing is not None and type(label_read) is dict:
+                        timing['renderer_ms'] = label_read.get('renderer_ms')
+            # The result is only a bounded structural label, never business
+            # data or capture authority. Unexpected shapes fail closed.
+            with _timed_first_page_operation('pilot_label_text', ordinal, max_page_size):
+                if type(label_read) is not dict or type(label_read.get('text')) is not str:
+                    raise RuntimeError('L3-B page size exceeds inspected pilot limit')
+                selected = label_read['text'].strip()
+            if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
+                raise RuntimeError('L3-B page size exceeds inspected pilot limit')
+            pilot_selected = selected
+            # Only the admitted 500-row branch may reuse the read-only
+            # negative First result; a positive result uses the old guarded
+            # Python lookup + click path without extra browser dispatches.
+            pilot_absence_proved = (max_page_size >= 500 and int(selected) == 500
+                                    and label_read.get('first_absent') is True)
+        return False, pilot_absence_proved, pilot_selected
+    except _DeadlineExpired:
+        return True, pilot_absence_proved, pilot_selected
+    finally:
+        _record_large_table_reset('pilot_guard', guard_started, ordinal, max_page_size, 1)
+
+
+def _table_first_page_reset(page, container_handle, ordinal, max_page_size,
+                            pre_read_deadline, check_cancel, observer, pilot_absence_proved):
+    first_started = _diagnostic_clock()
+    first_clicks = 0
+    try:
+        _require_deadline(pre_read_deadline, check_cancel)
+        lookup_started = _diagnostic_clock()
+        first_found = 0
+        try:
+            first = (None if pilot_absence_proved else container_handle.query_selector(
+                '.p-paginator-first:not([disabled]):not(.p-disabled)'))
+            first_found = int(first is not None)
+        finally:
+            _record_large_table_reset(
+                'first_lookup', lookup_started, ordinal, max_page_size, first_found,
+                first_lookup_source='pilot_absence' if pilot_absence_proved else 'owner_query')
+        if first:
+            if observer is not None:
+                observer.stage = 'first_click'
+            # The lookup itself can take a minute on a slow grid, so the
+            # allowance is rechecked before the click it would authorize.
+            _require_deadline(pre_read_deadline, check_cancel)
+            click_started = _diagnostic_clock()
+            try:
+                _click_table_paginator(first, container_handle, check_cancel)
+                first_clicks = 1
+            finally:
+                _record_large_table_reset('first_click', click_started, ordinal, max_page_size, first_clicks)
+            if observer is not None:
+                observer.stage = 'first_idle'
+            idle_started = _diagnostic_clock()
+            # Attribute the global-overlay wait boundary and the 180ms settle,
+            # not overlay identity (which needs an extra DOM call and remains
+            # unproved). The readiness budget itself is TABLE_OVERLAY_TIMEOUT_MS,
+            # clamped to whatever preparation allowance is left.
+            _require_deadline(pre_read_deadline, check_cancel)
+            scope_token = (_FIRST_PAGE_TIMING_SCOPE.set((ordinal, max_page_size, observer))
+                           if observer is not None and max_page_size >= 250 else None)
+            try:
+                def note_timeout(exc):
+                    if observer is not None:
+                        observer.emit('first_idle_timeout', error=exc)
+
+                _overlay_wait(page, pre_read_deadline, check_cancel,
+                              on_timeout=note_timeout)
+            finally:
+                if scope_token is not None:
+                    _FIRST_PAGE_TIMING_SCOPE.reset(scope_token)
+                _record_large_table_reset('first_idle', idle_started, ordinal, max_page_size, 1)
+            if observer is not None:
+                observer.emit('first_idle_complete')
+        return False
+    except _DeadlineExpired:
+        return True
+    finally:
+        _record_large_table_reset('first_navigation', first_started, ordinal, max_page_size, first_clicks)
+
+
+def _rewind_previous_step(page, container_handle, previous_selector, ordinal, max_page_size,
+                          pre_read_deadline, check_cancel, passive_rpc_slots, host_cpu_slots,
+                          rewind_timings, rewind_clicks):
+    previous_handle = None
+    try:
+        with _timed_existing_rpc('previous_lookup', ordinal, max_page_size,
+                                 passive_rpc_slots, host_cpu_slots):
+            with _timed_rewind_operation(rewind_timings, 'previous_lookup'):
+                if max_page_size >= 250:
+                    previous_handle = container_handle.evaluate_handle(
+                        OWNED_PREVIOUS_CONTROL_JS, previous_selector)
+                    previous = previous_handle.as_element()
+                else:
+                    previous = container_handle.query_selector(previous_selector)
+        if not previous:
+            return False
+        # The Previous lookup is the expensive step (live: 64 s), so
+        # every action it would authorize is rechecked first.
+        _require_deadline(pre_read_deadline, check_cancel)
+        with _timed_rewind_operation(rewind_timings, 'previous_state'):
+            state = container_handle.evaluate(STATE_JS)
+        _require_deadline(pre_read_deadline, check_cancel)
+        with _timed_rewind_operation(rewind_timings, 'previous_click'):
+            _click_table_paginator(previous, container_handle, check_cancel)
+            rewind_clicks[0] += 1
+        _require_deadline(pre_read_deadline, check_cancel)
+        with _timed_rewind_operation(rewind_timings, 'previous_idle'):
+            _overlay_wait(page, pre_read_deadline, check_cancel)
+        _require_deadline(pre_read_deadline, check_cancel)
+        with _timed_rewind_operation(rewind_timings, 'previous_verify'):
+            if container_handle.evaluate(STATE_JS) == state:
+                raise RuntimeError('Table pagination did not return to the first page')
+        return True
+    finally:
+        if previous_handle is not None:
+            _dispose_table_handle(previous_handle)
+
+
+def _table_previous_rewind(page, container_handle, ordinal, max_page_size, max_pages,
+                           pre_read_deadline, capture_deadline, check_cancel,
+                           passive_rpc_slots, host_cpu_slots):
+    # Sebagian tabel menyimpan halaman terakhir dan hanya menyediakan Prev.
+    previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
+    rewind_started = _diagnostic_clock()
+    rewind_clicks = 0
+    # Aggregate repeated Previous operations into one bounded event per stage.
+    # Large tables resolve the owned control in a single browser round-trip,
+    # dispose that result on every path, and retain original Stop/actionability
+    # checks, rewind semantics and inclusive timings.
+    rewind_timings = {} if max_page_size >= 250 else None
+    rewind_clicks = [0]
+    try:
+        for attempt in range(max_pages):
+            with _timed_rewind_operation(rewind_timings, 'previous_stop_check'):
+                # Each rewind iteration is its own action boundary: an expired
+                # preparation must not authorize another Previous navigation.
+                _require_deadline(pre_read_deadline, check_cancel)
+            if attempt == 0:
+                # Keep main's independently reviewed optional read-only
+                # diagnostic. No extra browser RPC when diagnostic is OFF.
+                _observe_dom_rpc_delay(
+                    container_handle, previous_selector,
+                    stage='before_previous_lookup', ordinal=ordinal,
+                    max_page_size=max_page_size, capture_deadline=capture_deadline,
+                    check_cancel=check_cancel)
+                # The optional probe is itself a browser RPC.
+                _require_deadline(pre_read_deadline, check_cancel)
+            if not _rewind_previous_step(
+                    page, container_handle, previous_selector, ordinal, max_page_size,
+                    pre_read_deadline, check_cancel, passive_rpc_slots, host_cpu_slots,
+                    rewind_timings, rewind_clicks):
+                break
+        # Preserve main's opt-in diagnostic before the independent final check.
+        _require_deadline(pre_read_deadline, check_cancel)
+        _observe_dom_rpc_delay(
+            container_handle, previous_selector,
+            stage='before_previous_limit_lookup', ordinal=ordinal,
+            max_page_size=max_page_size, capture_deadline=capture_deadline,
+            check_cancel=check_cancel)
+        # The optional probe is itself a browser RPC.
+        _require_deadline(pre_read_deadline, check_cancel)
+        with _timed_existing_rpc('previous_limit_lookup', ordinal, max_page_size,
+                                 passive_rpc_slots):
+            with _timed_rewind_operation(rewind_timings, 'previous_limit_lookup'):
+                if (container_handle.evaluate(OWNED_PREVIOUS_PRESENT_JS, previous_selector)
+                        if max_page_size >= 250
+                        else container_handle.query_selector(previous_selector)):
+                    raise RuntimeError(f'Table reset page limit {max_pages} reached')
+        return False
+    except _DeadlineExpired:
+        return True
+    finally:
+        if rewind_timings is not None:
+            for step, (duration_ms, count) in rewind_timings.items():
+                diagnostics.record('table.reset_timing', table_reset_step=step,
+                                   form_ordinal=_INITIAL_FORM_ORDINAL.get(),
+                                   table_ordinal=ordinal, count=count,
+                                   duration_ms=duration_ms)
+        _record_large_table_reset('previous_rewind', rewind_started, ordinal, max_page_size,
+                                  rewind_clicks[0])
+
+
 def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
     _check_cancel(check_cancel)
     capture_started = time.monotonic()
@@ -1206,176 +1405,17 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
         _record_large_table_reset('size_action', size_started, ordinal, max_page_size, 1)
     if observer is not None:
         observer.emit('size_complete')
-    guard_started = _diagnostic_clock()
-    pilot_absence_proved = False
-    pilot_selected = None
-    try:
-        _require_deadline(pre_read_deadline, check_cancel)
-        if max_page_size >= 250:
-            # A previously selected larger page must not bypass the pilot limit.
-            # Resolve the same displayed label from the held paginator owner
-            # in one browser RPC (not query_selector + remote inner_text).
-            # Preserve passive/opt-in CPU attribution around that real call.
-            with _timed_existing_rpc('pilot_label_lookup', ordinal, max_page_size,
-                                     passive_rpc_slots, host_cpu_slots) as timing:
-                with _timed_first_page_operation('pilot_label_lookup', ordinal, max_page_size):
-                    label_read = container_handle.evaluate(OWNED_PILOT_LABEL_TEXT_JS)
-                    if timing is not None and type(label_read) is dict:
-                        timing['renderer_ms'] = label_read.get('renderer_ms')
-            # The result is only a bounded structural label, never business
-            # data or capture authority. Unexpected shapes fail closed.
-            with _timed_first_page_operation('pilot_label_text', ordinal, max_page_size):
-                if type(label_read) is not dict or type(label_read.get('text')) is not str:
-                    raise RuntimeError('L3-B page size exceeds inspected pilot limit')
-                selected = label_read['text'].strip()
-            if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
-                raise RuntimeError('L3-B page size exceeds inspected pilot limit')
-            pilot_selected = selected
-            # Only the admitted 500-row branch may reuse the read-only
-            # negative First result; a positive result uses the old guarded
-            # Python lookup + click path without extra browser dispatches.
-            pilot_absence_proved = (max_page_size >= 500 and int(selected) == 500
-                                    and label_read.get('first_absent') is True)
-    except _DeadlineExpired:
-        preparation_expired = True
-    finally:
-        _record_large_table_reset('pilot_guard', guard_started, ordinal, max_page_size, 1)
-    first_started = _diagnostic_clock()
-    first_clicks = 0
-    try:
-        _require_deadline(pre_read_deadline, check_cancel)
-        lookup_started = _diagnostic_clock()
-        first_found = 0
-        try:
-            first = (None if pilot_absence_proved else container_handle.query_selector(
-                '.p-paginator-first:not([disabled]):not(.p-disabled)'))
-            first_found = int(first is not None)
-        finally:
-            _record_large_table_reset(
-                'first_lookup', lookup_started, ordinal, max_page_size, first_found,
-                first_lookup_source='pilot_absence' if pilot_absence_proved else 'owner_query')
-        if first:
-            if observer is not None:
-                observer.stage = 'first_click'
-            # The lookup itself can take a minute on a slow grid, so the
-            # allowance is rechecked before the click it would authorize.
-            _require_deadline(pre_read_deadline, check_cancel)
-            click_started = _diagnostic_clock()
-            try:
-                _click_table_paginator(first, container_handle, check_cancel)
-                first_clicks = 1
-            finally:
-                _record_large_table_reset('first_click', click_started, ordinal, max_page_size, first_clicks)
-            if observer is not None:
-                observer.stage = 'first_idle'
-            idle_started = _diagnostic_clock()
-            # Attribute the global-overlay wait boundary and the 180ms settle,
-            # not overlay identity (which needs an extra DOM call and remains
-            # unproved). The readiness budget itself is TABLE_OVERLAY_TIMEOUT_MS,
-            # clamped to whatever preparation allowance is left.
-            _require_deadline(pre_read_deadline, check_cancel)
-            scope_token = (_FIRST_PAGE_TIMING_SCOPE.set((ordinal, max_page_size, observer))
-                           if observer is not None and max_page_size >= 250 else None)
-            try:
-                def note_timeout(exc):
-                    if observer is not None:
-                        observer.emit('first_idle_timeout', error=exc)
-
-                _overlay_wait(page, pre_read_deadline, check_cancel,
-                              on_timeout=note_timeout)
-            finally:
-                if scope_token is not None:
-                    _FIRST_PAGE_TIMING_SCOPE.reset(scope_token)
-                _record_large_table_reset('first_idle', idle_started, ordinal, max_page_size, 1)
-            if observer is not None:
-                observer.emit('first_idle_complete')
-    except _DeadlineExpired:
-        preparation_expired = True
-    finally:
-        _record_large_table_reset('first_navigation', first_started, ordinal, max_page_size, first_clicks)
-    # Sebagian tabel menyimpan halaman terakhir dan hanya menyediakan Prev.
-    previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
-    rewind_started = _diagnostic_clock()
-    rewind_clicks = 0
-    # Aggregate repeated Previous operations into one bounded event per stage.
-    # Large tables resolve the owned control in a single browser round-trip,
-    # dispose that result on every path, and retain original Stop/actionability
-    # checks, rewind semantics and inclusive timings.
-    rewind_timings = {} if max_page_size >= 250 else None
-    try:
-        for attempt in range(max_pages):
-            with _timed_rewind_operation(rewind_timings, 'previous_stop_check'):
-                # Each rewind iteration is its own action boundary: an expired
-                # preparation must not authorize another Previous navigation.
-                _require_deadline(pre_read_deadline, check_cancel)
-            if attempt == 0:
-                # Keep main's independently reviewed optional read-only
-                # diagnostic. No extra browser RPC when diagnostic is OFF.
-                _observe_dom_rpc_delay(
-                    container_handle, previous_selector,
-                    stage='before_previous_lookup', ordinal=ordinal,
-                    max_page_size=max_page_size, capture_deadline=capture_deadline,
-                    check_cancel=check_cancel)
-                # The optional probe is itself a browser RPC.
-                _require_deadline(pre_read_deadline, check_cancel)
-            previous_handle = None
-            try:
-                with _timed_existing_rpc('previous_lookup', ordinal, max_page_size,
-                                         passive_rpc_slots, host_cpu_slots):
-                    with _timed_rewind_operation(rewind_timings, 'previous_lookup'):
-                        if max_page_size >= 250:
-                            previous_handle = container_handle.evaluate_handle(
-                                OWNED_PREVIOUS_CONTROL_JS, previous_selector)
-                            previous = previous_handle.as_element()
-                        else:
-                            previous = container_handle.query_selector(previous_selector)
-                if not previous:
-                    break
-                # The Previous lookup is the expensive step (live: 64 s), so
-                # every action it would authorize is rechecked first.
-                _require_deadline(pre_read_deadline, check_cancel)
-                with _timed_rewind_operation(rewind_timings, 'previous_state'):
-                    state = container_handle.evaluate(STATE_JS)
-                _require_deadline(pre_read_deadline, check_cancel)
-                with _timed_rewind_operation(rewind_timings, 'previous_click'):
-                    _click_table_paginator(previous, container_handle, check_cancel)
-                    rewind_clicks += 1
-                _require_deadline(pre_read_deadline, check_cancel)
-                with _timed_rewind_operation(rewind_timings, 'previous_idle'):
-                    _overlay_wait(page, pre_read_deadline, check_cancel)
-                _require_deadline(pre_read_deadline, check_cancel)
-                with _timed_rewind_operation(rewind_timings, 'previous_verify'):
-                    if container_handle.evaluate(STATE_JS) == state:
-                        raise RuntimeError('Table pagination did not return to the first page')
-            finally:
-                if previous_handle is not None:
-                    _dispose_table_handle(previous_handle)
-        # Preserve main's opt-in diagnostic before the independent final check.
-        _require_deadline(pre_read_deadline, check_cancel)
-        _observe_dom_rpc_delay(
-            container_handle, previous_selector,
-            stage='before_previous_limit_lookup', ordinal=ordinal,
-            max_page_size=max_page_size, capture_deadline=capture_deadline,
-            check_cancel=check_cancel)
-        # The optional probe is itself a browser RPC.
-        _require_deadline(pre_read_deadline, check_cancel)
-        with _timed_existing_rpc('previous_limit_lookup', ordinal, max_page_size,
-                                 passive_rpc_slots):
-            with _timed_rewind_operation(rewind_timings, 'previous_limit_lookup'):
-                if (container_handle.evaluate(OWNED_PREVIOUS_PRESENT_JS, previous_selector)
-                        if max_page_size >= 250
-                        else container_handle.query_selector(previous_selector)):
-                    raise RuntimeError(f'Table reset page limit {max_pages} reached')
-    except _DeadlineExpired:
-        preparation_expired = True
-    finally:
-        if rewind_timings is not None:
-            for step, (duration_ms, count) in rewind_timings.items():
-                diagnostics.record('table.reset_timing', table_reset_step=step,
-                                   form_ordinal=_INITIAL_FORM_ORDINAL.get(),
-                                   table_ordinal=ordinal, count=count,
-                                   duration_ms=duration_ms)
-        _record_large_table_reset('previous_rewind', rewind_started, ordinal, max_page_size, rewind_clicks)
+    pilot_expired, pilot_absence_proved, pilot_selected = _table_pilot_guard(
+        container_handle, ordinal, max_page_size, pre_read_deadline, check_cancel,
+        passive_rpc_slots, host_cpu_slots)
+    preparation_expired = pilot_expired
+    first_expired = _table_first_page_reset(
+        page, container_handle, ordinal, max_page_size, pre_read_deadline,
+        check_cancel, observer, pilot_absence_proved)
+    preparation_expired = preparation_expired or first_expired
+    preparation_expired = preparation_expired or _table_previous_rewind(
+        page, container_handle, ordinal, max_page_size, max_pages, pre_read_deadline,
+        capture_deadline, check_cancel, passive_rpc_slots, host_cpu_slots)
     # The preparation interval ends before any table snapshot/cursor work.
     # Release request-object references and listeners immediately.
     if observer is not None:
@@ -1395,15 +1435,9 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
             pilot_absence_proved, pilot_selected)
 
 
-def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
-    prepared = _prepare_table_capture(
-        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
-    if prepared is None:
-        return _empty_partial_table(ordinal)
-    (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
-     pilot_absence_proved, pilot_selected) = prepared
-    capture_deadline = min(capture_ceiling,
-                           time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
+def _capture_table_initial(table, container_handle, ordinal, max_page_size,
+                           passive_rpc_slots, pilot_absence_proved, pilot_selected,
+                           check_cancel):
     first_read_started = _diagnostic_clock()
     with _timed_existing_rpc('initial_snapshot', ordinal, max_page_size,
                              passive_rpc_slots):
@@ -1419,413 +1453,405 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     diagnostics.record('table.page_timing', table_page_stage='initial',
                        pages=1, page_rows=len(result['rows']), page_size_cap=max_page_size,
                        duration_ms=first_read_ms, table_dom_ms=first_read_ms)
-    result.update(name=f'Tabel {ordinal}', pages=1, complete=True)
+    return result, first_read_ms
+
+
+def _table_expire(result, stage):
+    """Mark the table PARTIAL at a pagination boundary."""
+    result['complete'] = False
+    result['warning'] = 'Table capture elapsed budget exceeded'
+    diagnostics.record('table.elapsed_budget', level='WARNING',
+                       table_elapsed_stage=stage, pages=result['pages'])
+
+
+def _capture_table_cursor_turn(cursor, container_handle, result, ordinal, max_page_size,
+                               max_pages, passive_rpc_slots, host_cpu_slots,
+                               capture_ceiling, cursor_started, capture_deadline, check_cancel):
+    page_started = _diagnostic_clock()
+    # Host budget measured from cursor creation, not from this dispatch:
+    # a queued command can only shorten the renderer deadline.
+    remaining_ms = max(0.0, (capture_deadline - cursor_started) * 1000)
+    # L3-B's 500-row candidate pays ~15s wall time per browser RPC
+    # in operator logs even when renderer work is <250ms. Try to
+    # capture an already-updated page in the same owner-bound call.
+    # A late state transition falls back to the unchanged poll path.
+    use_turn = max_page_size >= 500
+    stage = 'cursor_turn' if use_turn else 'cursor_advance'
+    embedded_snapshot = None
+    with _timed_existing_rpc(stage, ordinal, max_page_size,
+                             passive_rpc_slots, host_cpu_slots) as timing:
+        advance = cursor.evaluate(
+            TABLE_CURSOR_TURN_JS if use_turn else TABLE_CURSOR_ADVANCE_JS,
+            {'remaining_ms': remaining_ms,
+             # Map the renderer ceiling to the original absolute table
+             # ceiling. Passing the raw constant would restart a fresh
+             # 1,800 s at cursor creation and let a queued command
+             # outlive the host's own ceiling.
+             'ceiling_ms': _renderer_ceiling_ms(capture_ceiling, cursor_started),
+             'overlay_ms': TABLE_OVERLAY_TIMEOUT_MS,
+             'allow': result['pages'] < max_pages})
+        if timing is not None and type(advance) is dict:
+            timing['renderer_ms'] = advance.get(
+                'turn_renderer_ms' if use_turn else 'renderer_ms')
+        if use_turn and type(advance) is dict:
+            embedded_snapshot = advance.get('snapshot')
+            if timing is not None:
+                timing['cursor_outcome'] = advance.get('turn_outcome')
+    _check_cancel(check_cancel)
+    return advance, embedded_snapshot, page_started
+
+
+def _apply_cursor_outcome(advance, result, max_pages, max_page_size, page_started,
+                          capture_deadline):
+    status = advance['status']
+    if status == 'done':
+        # A terminal pagination result must not certify COMPLETE after
+        # the host deadline has already expired.
+        if time.monotonic() >= capture_deadline:
+            result['complete'] = False
+            result['warning'] = 'Table capture elapsed budget exceeded'
+            diagnostics.record('table.elapsed_budget', level='WARNING',
+                               table_elapsed_stage='before_next_click',
+                               pages=result['pages'])
+        return False, None
+    if status == 'refused':
+        result['complete'] = False
+        reason = advance['refusal']
+        result['warning'] = ('Repeated table pagination state' if reason == 'repeated_state'
+                             else 'Table ownership or uniqueness changed during pagination')
+        diagnostics.record('table.identity_refused', level='WARNING',
+                           table_identity_reason=reason, pages=result['pages'],
+                           page_size_cap=max_page_size,
+                           duration_ms=(_diagnostic_clock()-page_started)*1000)
+        return False, None
+    if status == 'unavailable':
+        raise RuntimeError('Unavailable or unsupported pagination control')
+    if status == 'page_limit':
+        result['complete'] = False
+        result['warning'] = f'Table page limit {max_pages} reached'
+        return False, None
+    if status == 'budget':
+        result['complete'] = False
+        result['warning'] = 'Table capture elapsed budget exceeded'
+        diagnostics.record('table.elapsed_budget', level='WARNING',
+                           table_elapsed_stage='before_next_click', pages=result['pages'],
+                           duration_ms=(_diagnostic_clock()-page_started)*1000)
+        return False, None
+    if status != 'advanced':
+        raise RuntimeError('Unsupported pagination cursor state')
+    return True, advance.get('renderer_ms')
+
+
+def _capture_table_legacy_step(container_handle, result, seen, state, next_selector,
+                               max_pages, capture_deadline, check_cancel):
+    if not container_handle.query_selector(next_selector):
+        # No further page. This is the only remaining COMPLETE exit on the
+        # legacy path, so the deadline is checked before accepting it.
+        if time.monotonic() >= capture_deadline:
+            _table_expire(result, 'before_next_click')
+        return False, state, None
+    # Do not issue another paginator action after a stalled table exhausts
+    # its total budget. Keep captured rows but never certify COMPLETE.
     if time.monotonic() >= capture_deadline:
-        # The pagination allowance covers the initial snapshot. A snapshot that
-        # finished after it cannot certify even a single-page table COMPLETE,
-        # so the deadline is applied before the result is accepted.
         result['complete'] = False
         result['warning'] = 'Table capture elapsed budget exceeded'
         diagnostics.record('table.elapsed_budget', level='WARNING',
-                           table_elapsed_stage='before_next_click', pages=1,
-                           duration_ms=first_read_ms)
-    def expire(stage):
-        """Mark the table PARTIAL at a pagination boundary."""
+                           table_elapsed_stage='before_next_click',
+                           pages=result['pages'])
+        return False, state, None
+    if result['pages'] >= max_pages:
         result['complete'] = False
-        result['warning'] = 'Table capture elapsed budget exceeded'
-        diagnostics.record('table.elapsed_budget', level='WARNING',
-                           table_elapsed_stage=stage, pages=result['pages'])
+        result['warning'] = f'Table page limit {max_pages} reached'
+        return False, state, None
+    # The legacy path gets the same contract as preparation: the state
+    # read, the Next lookup and the click are each preceded by a check.
+    if time.monotonic() >= capture_deadline:
+        _table_expire(result, 'before_next_click')
+        return False, state, None
+    state = container_handle.evaluate(STATE_JS)
+    if time.monotonic() >= capture_deadline:
+        _table_expire(result, 'before_next_click')
+        return False, state, None
+    if state in seen:
+        result['complete'] = False
+        result['warning'] = 'Repeated table pagination state'
+        return False, state, None
+    seen.add(state)
+    page_started = _diagnostic_clock()
+    if time.monotonic() >= capture_deadline:
+        _table_expire(result, 'before_next_click')
+        return False, state, page_started
+    # The lookup is a browser call in its own right: it must not
+    # authorize the click that follows it.
+    control = container_handle.query_selector(next_selector)
+    if time.monotonic() >= capture_deadline:
+        _table_expire(result, 'before_next_click')
+        return False, state, page_started
+    _click_table_paginator(control, container_handle, check_cancel)
+    return True, state, page_started
 
-    next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
-    seen = set()
-    cursor = None
-    # Only read on the legacy path; the cursor path carries its own state.
-    state = None
-    # Only meaningful when a cursor exists; set immediately before creation.
-    cursor_started = 0.0
-    if max_page_size >= 250 and result['complete']:
-        # No cursor is created when the initial snapshot already failed its
-        # deadline: the extra browser RPC would buy nothing.
-        _check_cancel(check_cancel)
-        with _timed_existing_rpc('cursor_init', ordinal, max_page_size,
+
+def _poll_unchanged(cursor, container_handle, state, ordinal, max_page_size,
+                    passive_rpc_slots):
+    if cursor is not None:
+        with _timed_existing_rpc('cursor_poll', ordinal, max_page_size,
                                  passive_rpc_slots):
-            cursor = container_handle.evaluate_handle(TABLE_CURSOR_INIT_JS)
-        resources.callback(_dispose_table_handle, cursor)
-        # Creation is itself a synchronous RPC that can overrun. The renderer
-        # deadline is mapped from the instant the cursor actually exists, not
-        # from before the dispatch, so a delayed creation cannot shift the
-        # renderer's deadline later than the host's.
-        cursor_started = time.monotonic()
-        if cursor_started >= capture_deadline:
-            result['complete'] = False
-            result['warning'] = 'Table capture elapsed budget exceeded'
-            diagnostics.record('table.elapsed_budget', level='WARNING',
-                               table_elapsed_stage='before_next_click',
-                               pages=result['pages'])
-    while True:
-        _check_cancel(check_cancel)
-        if not result['complete']:
-            # The initial snapshot already failed the pagination allowance;
-            # its diagnostic was recorded once when the result was rejected.
-            break
-        advance_renderer_ms = None
-        embedded_snapshot = None
-        if cursor is not None:
-            page_started = _diagnostic_clock()
-            # Host budget measured from cursor creation, not from this dispatch:
-            # a queued command can only shorten the renderer deadline.
-            remaining_ms = max(0.0, (capture_deadline - cursor_started) * 1000)
-            # L3-B's 500-row candidate pays ~15s wall time per browser RPC
-            # in operator logs even when renderer work is <250ms. Try to
-            # capture an already-updated page in the same owner-bound call.
-            # A late state transition falls back to the unchanged poll path.
-            use_turn = max_page_size >= 500
-            stage = 'cursor_turn' if use_turn else 'cursor_advance'
-            with _timed_existing_rpc(stage, ordinal, max_page_size,
-                                     passive_rpc_slots, host_cpu_slots) as timing:
-                advance = cursor.evaluate(
-                    TABLE_CURSOR_TURN_JS if use_turn else TABLE_CURSOR_ADVANCE_JS,
-                    {'remaining_ms': remaining_ms,
-                     # Map the renderer ceiling to the original absolute table
-                     # ceiling. Passing the raw constant would restart a fresh
-                     # 1,800 s at cursor creation and let a queued command
-                     # outlive the host's own ceiling.
-                     'ceiling_ms': _renderer_ceiling_ms(capture_ceiling, cursor_started),
-                     'overlay_ms': TABLE_OVERLAY_TIMEOUT_MS,
-                     'allow': result['pages'] < max_pages})
-                if timing is not None and type(advance) is dict:
-                    timing['renderer_ms'] = advance.get(
-                        'turn_renderer_ms' if use_turn else 'renderer_ms')
-                if use_turn and type(advance) is dict:
-                    embedded_snapshot = advance.get('snapshot')
-                    if timing is not None:
-                        timing['cursor_outcome'] = advance.get('turn_outcome')
-            _check_cancel(check_cancel)
-            status = advance['status']
-            if status == 'done':
-                # A terminal pagination result must not certify COMPLETE after
-                # the host deadline has already expired.
-                if time.monotonic() >= capture_deadline:
-                    result['complete'] = False
-                    result['warning'] = 'Table capture elapsed budget exceeded'
-                    diagnostics.record('table.elapsed_budget', level='WARNING',
-                                       table_elapsed_stage='before_next_click',
-                                       pages=result['pages'])
-                break
-            if status == 'refused':
-                result['complete'] = False
-                reason = advance['refusal']
-                result['warning'] = ('Repeated table pagination state' if reason == 'repeated_state'
-                                     else 'Table ownership or uniqueness changed during pagination')
-                diagnostics.record('table.identity_refused', level='WARNING',
-                                   table_identity_reason=reason, pages=result['pages'],
-                                   page_size_cap=max_page_size,
-                                   duration_ms=(_diagnostic_clock()-page_started)*1000)
-                break
-            if status == 'unavailable':
-                raise RuntimeError('Unavailable or unsupported pagination control')
-            if status == 'page_limit':
-                result['complete'] = False
-                result['warning'] = f'Table page limit {max_pages} reached'
-                break
-            if status == 'budget':
-                result['complete'] = False
-                result['warning'] = 'Table capture elapsed budget exceeded'
-                diagnostics.record('table.elapsed_budget', level='WARNING',
-                                   table_elapsed_stage='before_next_click', pages=result['pages'],
-                                   duration_ms=(_diagnostic_clock()-page_started)*1000)
-                break
-            if status != 'advanced':
-                raise RuntimeError('Unsupported pagination cursor state')
-            advance_renderer_ms = advance.get('renderer_ms')
-        elif not container_handle.query_selector(next_selector):
-            # No further page. This is the only remaining COMPLETE exit on the
-            # legacy path, so the deadline is checked before accepting it.
-            if time.monotonic() >= capture_deadline:
-                expire('before_next_click')
-            break
-        # Do not issue another paginator action after a stalled table exhausts
-        # its total budget. Keep captured rows but never certify COMPLETE.
-        if cursor is None and time.monotonic() >= capture_deadline:
-            result['complete'] = False
-            result['warning'] = 'Table capture elapsed budget exceeded'
-            diagnostics.record('table.elapsed_budget', level='WARNING',
-                               table_elapsed_stage='before_next_click',
-                               pages=result['pages'])
-            break
-        if cursor is None and result['pages'] >= max_pages:
-            result['complete'] = False
-            result['warning'] = f'Table page limit {max_pages} reached'
-            break
-        if cursor is None:
-            # The legacy path gets the same contract as preparation: the state
-            # read, the Next lookup and the click are each preceded by a check.
-            if time.monotonic() >= capture_deadline:
-                expire('before_next_click')
-                break
-            state = container_handle.evaluate(STATE_JS)
-            if time.monotonic() >= capture_deadline:
-                expire('before_next_click')
-                break
-            if state in seen:
-                result['complete'] = False
-                result['warning'] = 'Repeated table pagination state'
-                break
-            seen.add(state)
-            page_started = _diagnostic_clock()
-            if time.monotonic() >= capture_deadline:
-                expire('before_next_click')
-                break
-            # The lookup is a browser call in its own right: it must not
-            # authorize the click that follows it.
-            control = container_handle.query_selector(next_selector)
-            if time.monotonic() >= capture_deadline:
-                expire('before_next_click')
-                break
-            _click_table_paginator(control, container_handle, check_cancel)
-        poll_started = _diagnostic_clock()
-        # On the bundled 500-row path this click time includes the browser's
-        # atomic snapshot when it fits in the same call, not just the click.
-        click_ms = (poll_started - page_started) * 1000
-        deadline = min(time.monotonic() + 30, capture_deadline)
-        try:
-            def unchanged():
-                if cursor is not None:
-                    with _timed_existing_rpc('cursor_poll', ordinal, max_page_size,
-                                             passive_rpc_slots):
-                        return not cursor.evaluate(TABLE_CURSOR_POLL_JS)
-                return container_handle.evaluate(STATE_JS) == state
+            return not cursor.evaluate(TABLE_CURSOR_POLL_JS)
+    return container_handle.evaluate(STATE_JS) == state
 
-            # A bundled snapshot is issued only after the original state
-            # changed. Otherwise the legacy Python poll remains authoritative.
-            def poll_expired():
-                result['complete'] = False
-                expired = time.monotonic() >= capture_deadline
-                result['warning'] = ('Table capture elapsed budget exceeded'
-                                     if expired else 'Table pagination did not advance')
-                if expired:
-                    diagnostics.record('table.elapsed_budget', level='WARNING',
-                                       table_elapsed_stage='state_poll',
-                                       pages=result['pages'],
-                                       duration_ms=(_diagnostic_clock()-page_started)*1000,
-                                       table_click_ms=click_ms,
-                                       table_poll_ms=(_diagnostic_clock()-poll_started)*1000)
 
-            while embedded_snapshot is None:
-                _check_cancel(check_cancel)
-                # The deadline is checked before the poll RPC is dispatched,
-                # not only after it returns.
-                if time.monotonic() >= deadline:
-                    poll_expired()
-                    break
-                # Wait in the renderer for the state to change. This replaces a
-                # blind 120 ms sleep plus a round trip, which cost ~250 RPCs on
-                # a 30 s page; the burst is what the portal's WAF reacted to.
-                slice_ms = max(1, min(TABLE_POLL_SLICE_MS,
-                                      int((capture_deadline - time.monotonic()) * 1000)))
-                try:
-                    _wait_for_advance(page, cursor, container_handle, state, slice_ms)
-                except PlaywrightTimeoutError:
-                    # The slice elapsed without a change; re-check Stop and the
-                    # polling deadline before waiting again.
-                    continue
-                # Advancement is proven, so only the capture allowance may
-                # reject it: a slow but successful poll stays valid.
-                try:
-                    if not _bounded_rpc(capture_deadline, capture_deadline,
-                                        check_cancel, unchanged):
-                        break
-                except _DeadlineExpired:
-                    poll_expired()
-                    break
-        except PlaywrightTimeoutError as error:
+def _poll_expired(result, page_started, click_ms, poll_started, capture_deadline):
+    result['complete'] = False
+    expired = time.monotonic() >= capture_deadline
+    result['warning'] = ('Table capture elapsed budget exceeded'
+                         if expired else 'Table pagination did not advance')
+    if expired:
+        diagnostics.record('table.elapsed_budget', level='WARNING',
+                           table_elapsed_stage='state_poll',
+                           pages=result['pages'],
+                           duration_ms=(_diagnostic_clock()-page_started)*1000,
+                           table_click_ms=click_ms,
+                           table_poll_ms=(_diagnostic_clock()-poll_started)*1000)
+
+
+def _capture_table_poll(page, cursor, container_handle, state, result, ordinal,
+                        max_page_size, passive_rpc_slots, capture_deadline, page_started,
+                        poll_started, click_ms, check_cancel, embedded_snapshot):
+    deadline = min(time.monotonic() + 30, capture_deadline)
+    try:
+        # A bundled snapshot is issued only after the original state
+        # changed. Otherwise the legacy Python poll remains authoritative.
+        while embedded_snapshot is None:
             _check_cancel(check_cancel)
-            result['complete'] = False
-            result['warning'] = 'Table state read timed out after pagination'
-            diagnostics.record('table.state_read_failed', level='WARNING',
-                               table_state_stage='poll', pages=result['pages'],
-                               page_size_cap=max_page_size,
-                               duration_ms=(_diagnostic_clock() - page_started) * 1000,
-                               table_click_ms=click_ms,
-                               table_poll_ms=(_diagnostic_clock() - poll_started) * 1000,
-                               error=error)
-            break
-        if not result['complete']:
-            break
-        poll_ms = (_diagnostic_clock() - poll_started) * 1000
-        idle_started = _diagnostic_clock()
-        if cursor is None:
-            try:
-                _overlay_wait(page, capture_deadline, check_cancel)
-            except _DeadlineExpired:
-                expire('before_dom_read')
+            # The deadline is checked before the poll RPC is dispatched,
+            # not only after it returns.
+            if time.monotonic() >= deadline:
+                _poll_expired(result, page_started, click_ms, poll_started, capture_deadline)
                 break
-        idle_ms = (_diagnostic_clock() - idle_started) * 1000
-        _check_cancel(check_cancel)
-        # Polling already proved a changed page. Read the confirmed state and
-        # cells in one snapshot so rendering cannot rebind the locator between
-        # a separate state verification and its captured rows.
-        if time.monotonic() >= capture_deadline:
-            result['complete'] = False
-            result['warning'] = 'Table capture elapsed budget exceeded'
-            diagnostics.record('table.elapsed_budget', level='WARNING',
-                               table_elapsed_stage='before_dom_read',
-                               pages=result['pages'],
-                               duration_ms=(_diagnostic_clock()-page_started)*1000,
-                               table_click_ms=click_ms, table_poll_ms=poll_ms,
-                               table_idle_ms=idle_ms)
-            break
-        verify_ms = 0.0  # Verification is part of the atomic DOM read.
-        dom_started = _diagnostic_clock()
-        try:
-            # ElementHandle is pinned to the inspected owner, so a replaced
-            # table cannot make its original Locator wait for 10 seconds.
-            if embedded_snapshot is not None:
-                # Same exact owner/snapshot verification JS was invoked by the
-                # cursor turn. Stop and remaining deadline are checked above.
-                snapshot = embedded_snapshot
-            else:
-                with _timed_existing_rpc('cursor_snapshot', ordinal, max_page_size,
-                                         passive_rpc_slots, host_cpu_slots) as timing:
-                    snapshot = container_handle.evaluate(TABLE_VERIFIED_JS, cursor)
-                    if timing is not None and type(snapshot) is dict:
-                        timing['renderer_ms'] = snapshot.get('renderer_ms')
-                        timing['snapshot_outcome'] = _snapshot_diagnostic_outcome(snapshot)
-            while cursor is not None:
-                _check_cancel(check_cancel)
-                if time.monotonic() >= capture_deadline:
-                    snapshot = {'budget': True}
-                    break
-                if snapshot.get('idle_timeout'):
-                    raise PlaywrightTimeoutError('Owned table loading readiness deadline exceeded')
-                if not snapshot.get('pending'):
-                    break
-                with _timed_existing_rpc('cursor_snapshot', ordinal, max_page_size,
-                                         passive_rpc_slots, host_cpu_slots) as timing:
-                    snapshot = container_handle.evaluate(TABLE_VERIFIED_JS, cursor)
-                    if timing is not None and type(snapshot) is dict:
-                        timing['renderer_ms'] = snapshot.get('renderer_ms')
-                        timing['snapshot_outcome'] = _snapshot_diagnostic_outcome(snapshot)
-        except PlaywrightTimeoutError as error:
-            # A post-dispatch read timeout retains only previously verified
-            # rows as PARTIAL; no retry, promotion, or guessed current page.
-            _check_cancel(check_cancel)
-            result['complete'] = False
-            result['warning'] = 'Table DOM read timed out after pagination'
-            # Locator.evaluate's timeout can expire before TABLE_JS even runs.
-            # Probe only attachment after failure; never use this as capture proof.
-            failed_dom_ms = (_diagnostic_clock() - dom_started) * 1000
-            failed_page_ms = (_diagnostic_clock() - page_started) * 1000
-            locator_state = 'unavailable'
+            # Wait in the renderer for the state to change. This replaces a
+            # blind 120 ms sleep plus a round trip, which cost ~250 RPCs on
+            # a 30 s page; the burst is what the portal's WAF reacted to.
+            slice_ms = max(1, min(TABLE_POLL_SLICE_MS,
+                                  int((capture_deadline - time.monotonic()) * 1000)))
             try:
-                table.wait_for(state='attached', timeout=1000)
-                locator_state = 'attached'
+                _wait_for_advance(page, cursor, container_handle, state, slice_ms)
             except PlaywrightTimeoutError:
-                locator_state = 'not_attached'
-            except Exception:
-                # Optional evidence must not replace the original table failure.
-                locator_state = 'unavailable'
+                # The slice elapsed without a change; re-check Stop and the
+                # polling deadline before waiting again.
+                continue
+            # Advancement is proven, so only the capture allowance may
+            # reject it: a slow but successful poll stays valid.
+            try:
+                if not _bounded_rpc(
+                        capture_deadline, capture_deadline, check_cancel,
+                        lambda: _poll_unchanged(cursor, container_handle, state, ordinal,
+                                                max_page_size, passive_rpc_slots)):
+                    break
+            except _DeadlineExpired:
+                _poll_expired(result, page_started, click_ms, poll_started, capture_deadline)
+                break
+    except PlaywrightTimeoutError as error:
+        _check_cancel(check_cancel)
+        result['complete'] = False
+        result['warning'] = 'Table state read timed out after pagination'
+        diagnostics.record('table.state_read_failed', level='WARNING',
+                           table_state_stage='poll', pages=result['pages'],
+                           page_size_cap=max_page_size,
+                           duration_ms=(_diagnostic_clock() - page_started) * 1000,
+                           table_click_ms=click_ms,
+                           table_poll_ms=(_diagnostic_clock() - poll_started) * 1000,
+                           error=error)
+        return False, 0.0
+    if not result['complete']:
+        return False, 0.0
+    return True, (_diagnostic_clock() - poll_started) * 1000
+
+
+def _capture_table_idle(page, cursor, result, capture_deadline, check_cancel):
+    idle_started = _diagnostic_clock()
+    if cursor is None:
+        try:
+            _overlay_wait(page, capture_deadline, check_cancel)
+        except _DeadlineExpired:
+            _table_expire(result, 'before_dom_read')
+            return False, 0.0
+    return True, (_diagnostic_clock() - idle_started) * 1000
+
+
+def _capture_table_snapshot_rpc(container_handle, cursor, ordinal, max_page_size,
+                                passive_rpc_slots, host_cpu_slots):
+    with _timed_existing_rpc('cursor_snapshot', ordinal, max_page_size,
+                             passive_rpc_slots, host_cpu_slots) as timing:
+        snapshot = container_handle.evaluate(TABLE_VERIFIED_JS, cursor)
+        if timing is not None and type(snapshot) is dict:
+            timing['renderer_ms'] = snapshot.get('renderer_ms')
+            timing['snapshot_outcome'] = _snapshot_diagnostic_outcome(snapshot)
+    return snapshot
+
+
+def _capture_table_read_snapshot(container_handle, table, cursor, ordinal, max_page_size,
+                                 passive_rpc_slots, host_cpu_slots, capture_deadline,
+                                 check_cancel, embedded_snapshot, result, page_started,
+                                 click_ms, poll_ms, idle_ms):
+    verify_ms = 0.0  # Verification is part of the atomic DOM read.
+    dom_started = _diagnostic_clock()
+    try:
+        # ElementHandle is pinned to the inspected owner, so a replaced
+        # table cannot make its original Locator wait for 10 seconds.
+        if embedded_snapshot is not None:
+            # Same exact owner/snapshot verification JS was invoked by the
+            # cursor turn. Stop and remaining deadline are checked above.
+            snapshot = embedded_snapshot
+        else:
+            snapshot = _capture_table_snapshot_rpc(
+                container_handle, cursor, ordinal, max_page_size,
+                passive_rpc_slots, host_cpu_slots)
+        while cursor is not None:
             _check_cancel(check_cancel)
-            diagnostics.record('table.dom_read_failed', level='WARNING',
-                               table_dom_stage='post_pagination', pages=result['pages'],
-                               table_locator_state=locator_state,
-                               page_size_cap=max_page_size,
-                               duration_ms=failed_page_ms,
-                               table_click_ms=click_ms, table_poll_ms=poll_ms,
-                               table_idle_ms=idle_ms, table_verify_ms=verify_ms,
-                               table_dom_ms=failed_dom_ms,
-                               error=error)
-            break
-        dom_ms = (_diagnostic_clock() - dom_started) * 1000
+            if time.monotonic() >= capture_deadline:
+                snapshot = {'budget': True}
+                break
+            if snapshot.get('idle_timeout'):
+                raise PlaywrightTimeoutError('Owned table loading readiness deadline exceeded')
+            if not snapshot.get('pending'):
+                break
+            snapshot = _capture_table_snapshot_rpc(
+                container_handle, cursor, ordinal, max_page_size,
+                passive_rpc_slots, host_cpu_slots)
+    except PlaywrightTimeoutError as error:
+        # A post-dispatch read timeout retains only previously verified
+        # rows as PARTIAL; no retry, promotion, or guessed current page.
         _check_cancel(check_cancel)
-        if snapshot and snapshot.get('budget'):
-            result['complete'] = False
-            result['warning'] = 'Table capture elapsed budget exceeded'
-            diagnostics.record('table.elapsed_budget', level='WARNING',
-                               table_elapsed_stage='before_dom_read', pages=result['pages'],
-                               duration_ms=(_diagnostic_clock()-page_started)*1000,
-                               table_click_ms=click_ms, table_poll_ms=poll_ms,
-                               table_idle_ms=idle_ms, table_dom_ms=dom_ms)
-            break
-        if snapshot is None or 'refusal' in snapshot:
-            result['complete'] = False
-            reason = snapshot.get('refusal', 'owner_changed') if snapshot else 'owner_changed'
-            result['warning'] = 'Table ownership or uniqueness changed during pagination'
-            diagnostics.record('table.identity_refused', level='WARNING',
-                               table_identity_reason=reason, pages=result['pages'],
-                               page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000)
-            break
-        if cursor is None and snapshot['state'] in seen:
-            result['complete'] = False
-            result['warning'] = 'Repeated table pagination state'
-            diagnostics.record('table.identity_refused', level='WARNING',
-                               table_identity_reason='repeated_state', pages=result['pages'],
-                               page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000)
-            break
-        data = json.loads(snapshot['packed']) if cursor is not None else snapshot['data']
-        if any(data.get(key) != result.get(key) for key in ('headers', 'group')):
-            result['complete'] = False
-            result['warning'] = 'Table identity changed during pagination'
-            diagnostics.record('table.identity_refused', level='WARNING',
-                               table_identity_reason='metadata_changed', pages=result['pages'],
-                               page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000)
-            break
+        result['complete'] = False
+        result['warning'] = 'Table DOM read timed out after pagination'
+        # Locator.evaluate's timeout can expire before TABLE_JS even runs.
+        # Probe only attachment after failure; never use this as capture proof.
+        failed_dom_ms = (_diagnostic_clock() - dom_started) * 1000
+        failed_page_ms = (_diagnostic_clock() - page_started) * 1000
+        locator_state = 'unavailable'
+        try:
+            table.wait_for(state='attached', timeout=1000)
+            locator_state = 'attached'
+        except PlaywrightTimeoutError:
+            locator_state = 'not_attached'
+        except Exception:
+            # Optional evidence must not replace the original table failure.
+            locator_state = 'unavailable'
         _check_cancel(check_cancel)
-        # Applies to both pagination implementations: a late snapshot on the
-        # legacy path must not append rows or earn another allowance either.
-        if time.monotonic() >= capture_deadline:
-            # A timely browser snapshot may arrive or finish decoding late.
-            # Keep only prior verified rows; never grant COMPLETE from it.
+        diagnostics.record('table.dom_read_failed', level='WARNING',
+                           table_dom_stage='post_pagination', pages=result['pages'],
+                           table_locator_state=locator_state,
+                           page_size_cap=max_page_size,
+                           duration_ms=failed_page_ms,
+                           table_click_ms=click_ms, table_poll_ms=poll_ms,
+                           table_idle_ms=idle_ms, table_verify_ms=verify_ms,
+                           table_dom_ms=failed_dom_ms,
+                           error=error)
+        return False, None, (_diagnostic_clock() - dom_started) * 1000, verify_ms
+    dom_ms = (_diagnostic_clock() - dom_started) * 1000
+    _check_cancel(check_cancel)
+    return True, snapshot, dom_ms, verify_ms
+
+
+def _snapshot_precheck(result, snapshot, cursor, seen, max_page_size, capture_deadline,
+                       page_started, click_ms, poll_ms, idle_ms, dom_ms, check_cancel):
+    if snapshot and snapshot.get('budget'):
+        result['complete'] = False
+        result['warning'] = 'Table capture elapsed budget exceeded'
+        diagnostics.record('table.elapsed_budget', level='WARNING',
+                           table_elapsed_stage='before_dom_read', pages=result['pages'],
+                           duration_ms=(_diagnostic_clock()-page_started)*1000,
+                           table_click_ms=click_ms, table_poll_ms=poll_ms,
+                           table_idle_ms=idle_ms, table_dom_ms=dom_ms)
+        return False, None
+    if snapshot is None or 'refusal' in snapshot:
+        result['complete'] = False
+        reason = snapshot.get('refusal', 'owner_changed') if snapshot else 'owner_changed'
+        result['warning'] = 'Table ownership or uniqueness changed during pagination'
+        diagnostics.record('table.identity_refused', level='WARNING',
+                           table_identity_reason=reason, pages=result['pages'],
+                           page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000)
+        return False, None
+    if cursor is None and snapshot['state'] in seen:
+        result['complete'] = False
+        result['warning'] = 'Repeated table pagination state'
+        diagnostics.record('table.identity_refused', level='WARNING',
+                           table_identity_reason='repeated_state', pages=result['pages'],
+                           page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000)
+        return False, None
+    data = json.loads(snapshot['packed']) if cursor is not None else snapshot['data']
+    if any(data.get(key) != result.get(key) for key in ('headers', 'group')):
+        result['complete'] = False
+        result['warning'] = 'Table identity changed during pagination'
+        diagnostics.record('table.identity_refused', level='WARNING',
+                           table_identity_reason='metadata_changed', pages=result['pages'],
+                           page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000)
+        return False, None
+    _check_cancel(check_cancel)
+    # Applies to both pagination implementations: a late snapshot on the
+    # legacy path must not append rows or earn another allowance either.
+    if time.monotonic() >= capture_deadline:
+        # A timely browser snapshot may arrive or finish decoding late.
+        # Keep only prior verified rows; never grant COMPLETE from it.
+        result['complete'] = False
+        result['warning'] = 'Table capture elapsed budget exceeded'
+        diagnostics.record('table.elapsed_budget', level='WARNING',
+                           table_elapsed_stage='before_dom_read', pages=result['pages'],
+                           duration_ms=(_diagnostic_clock()-page_started)*1000,
+                           table_click_ms=click_ms, table_poll_ms=poll_ms,
+                           table_idle_ms=idle_ms, table_dom_ms=dom_ms)
+        return False, None
+    return True, data
+
+
+def _merge_table_snapshot(result, data):
+    result['rows'].extend(data['rows'])
+    if 'body_spans' in result:
+        if (any(data.get(key) != result.get(key) for key in ('source_structure', 'headers', 'group'))
+                or not isinstance(data.get('body_spans'), list)
+                or not isinstance(data.get('body_rowspans'), list)):
             result['complete'] = False
-            result['warning'] = 'Table capture elapsed budget exceeded'
-            diagnostics.record('table.elapsed_budget', level='WARNING',
-                               table_elapsed_stage='before_dom_read', pages=result['pages'],
-                               duration_ms=(_diagnostic_clock()-page_started)*1000,
-                               table_click_ms=click_ms, table_poll_ms=poll_ms,
-                               table_idle_ms=idle_ms, table_dom_ms=dom_ms)
-            break
-        result['rows'].extend(data['rows'])
-        if 'body_spans' in result:
-            if (any(data.get(key) != result.get(key) for key in ('source_structure', 'headers', 'group'))
-                    or not isinstance(data.get('body_spans'), list)
-                    or not isinstance(data.get('body_rowspans'), list)):
-                result['complete'] = False
-                result['warning'] = 'Table structural identity changed during pagination'
-            else:
-                result['body_spans'].extend(data['body_spans'])
-                result['body_rowspans'].extend(data['body_rowspans'])
-        result['footer'] = data.get('footer', [])
-        result['footer_spans'] = data.get('footer_spans', [])
-        result['pages'] += 1
-        # A verified page earns the next page's bounded allowance. The host
-        # deadline therefore scales with proven progress instead of truncating
-        # a legitimately large grid at a flat per-table budget. It never
-        # shortens, never passes the hard ceiling, and a stalled page (no
-        # verified page) earns nothing and still expires loudly.
-        if result['complete']:
-            # Adaptive allowance: grant twice the duration this page actually
-            # took, floored at TABLE_CAPTURE_PAGE_BUDGET_SECONDS. Live page cost
-            # swings widely on the same 500-row grid (62.7 s on build 2037771,
-            # 173.9 s on cb37e3b: 70.9 s click + 103.0 s DOM read), so a fixed
-            # constant keeps needing bumps. Tracking measured cost self-tunes
-            # while the ceiling still bounds total time and a stalled page
-            # (which never reaches here) still earns nothing.
-            page_seconds = _diagnostic_clock() - page_started
-            capture_deadline = min(
-                capture_ceiling,
-                max(capture_deadline,
-                    time.monotonic() + max(TABLE_CAPTURE_PAGE_BUDGET_SECONDS,
-                                           2 * page_seconds)))
-            diagnostics.record('table.page_timing', table_page_stage='advanced',
-                               pages=result['pages'], page_rows=len(data['rows']),
-                               page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000,
-                               table_click_ms=click_ms, table_poll_ms=poll_ms,
-                               table_idle_ms=idle_ms, table_verify_ms=verify_ms, table_dom_ms=dom_ms,
-                               table_advance_renderer_ms=advance_renderer_ms,
-                               table_dom_renderer_ms=snapshot.get('renderer_ms') if cursor is not None else None)
-        if not result['complete']:
-            break
-        _pace_between_pages(page, capture_deadline, check_cancel)
+            result['warning'] = 'Table structural identity changed during pagination'
+        else:
+            result['body_spans'].extend(data['body_spans'])
+            result['body_rowspans'].extend(data['body_rowspans'])
+    result['footer'] = data.get('footer', [])
+    result['footer_spans'] = data.get('footer_spans', [])
+    result['pages'] += 1
+
+
+def _capture_table_page_timing(result, data, max_page_size, capture_ceiling, capture_deadline,
+                               page_started, click_ms, poll_ms, idle_ms, verify_ms, dom_ms,
+                               advance_renderer_ms, snapshot, cursor):
+    # A verified page earns the next page's bounded allowance. The host
+    # deadline therefore scales with proven progress instead of truncating
+    # a legitimately large grid at a flat per-table budget. It never
+    # shortens, never passes the hard ceiling, and a stalled page (no
+    # verified page) earns nothing and still expires loudly.
+    # Adaptive allowance: grant twice the duration this page actually
+    # took, floored at TABLE_CAPTURE_PAGE_BUDGET_SECONDS. Live page cost
+    # swings widely on the same 500-row grid (62.7 s on build 2037771,
+    # 173.9 s on cb37e3b: 70.9 s click + 103.0 s DOM read), so a fixed
+    # constant keeps needing bumps. Tracking measured cost self-tunes
+    # while the ceiling still bounds total time and a stalled page
+    # (which never reaches here) still earns nothing.
+    page_seconds = _diagnostic_clock() - page_started
+    capture_deadline = min(
+        capture_ceiling,
+        max(capture_deadline,
+            time.monotonic() + max(TABLE_CAPTURE_PAGE_BUDGET_SECONDS,
+                                   2 * page_seconds)))
+    diagnostics.record('table.page_timing', table_page_stage='advanced',
+                       pages=result['pages'], page_rows=len(data['rows']),
+                       page_size_cap=max_page_size, duration_ms=(_diagnostic_clock()-page_started)*1000,
+                       table_click_ms=click_ms, table_poll_ms=poll_ms,
+                       table_idle_ms=idle_ms, table_verify_ms=verify_ms, table_dom_ms=dom_ms,
+                       table_advance_renderer_ms=advance_renderer_ms,
+                       table_dom_renderer_ms=snapshot.get('renderer_ms') if cursor is not None else None)
+    return capture_deadline
+
+
+def _finalize_table_result(result, container_handle, capture_deadline, check_cancel):
     # Cocokkan baris isi dengan jumlah yang dinyatakan aplikasi bila tersedia.
     # The source-total check is a finalization RPC. It is skipped entirely once
     # the pagination deadline has already expired, and every step is guarded so
@@ -1858,6 +1884,134 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     result['body_row_count'] = len(result['rows'])
     result['rows'].extend(result.get('footer', []))
     return result
+
+
+def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_size,
+                                  passive_rpc_slots, resources, capture_deadline, check_cancel):
+    cursor = None
+    cursor_started = 0.0
+    if max_page_size >= 250 and result['complete']:
+        # No cursor is created when the initial snapshot already failed its
+        # deadline: the extra browser RPC would buy nothing.
+        _check_cancel(check_cancel)
+        with _timed_existing_rpc('cursor_init', ordinal, max_page_size,
+                                 passive_rpc_slots):
+            cursor = container_handle.evaluate_handle(TABLE_CURSOR_INIT_JS)
+        resources.callback(_dispose_table_handle, cursor)
+        # Creation is itself a synchronous RPC that can overrun. The renderer
+        # deadline is mapped from the instant the cursor actually exists, not
+        # from before the dispatch, so a delayed creation cannot shift the
+        # renderer's deadline later than the host's.
+        cursor_started = time.monotonic()
+        if cursor_started >= capture_deadline:
+            result['complete'] = False
+            result['warning'] = 'Table capture elapsed budget exceeded'
+            diagnostics.record('table.elapsed_budget', level='WARNING',
+                               table_elapsed_stage='before_next_click',
+                               pages=result['pages'])
+    return cursor, cursor_started
+
+
+def _capture_table_accept_page(page, table, cursor, container_handle, state, result, ordinal,
+                               max_page_size, passive_rpc_slots, host_cpu_slots,
+                               capture_ceiling, capture_deadline, page_started, click_ms,
+                               poll_ms, embedded_snapshot, advance_renderer_ms, seen,
+                               check_cancel):
+    idle_ok, idle_ms = _capture_table_idle(page, cursor, result, capture_deadline, check_cancel)
+    if not idle_ok:
+        return False, capture_deadline
+    read_ok, snapshot, dom_ms, verify_ms = _capture_table_read_snapshot(
+        container_handle, table, cursor, ordinal, max_page_size, passive_rpc_slots,
+        host_cpu_slots, capture_deadline, check_cancel, embedded_snapshot, result,
+        page_started, click_ms, poll_ms, idle_ms)
+    if not read_ok:
+        return False, capture_deadline
+    accepted, data = _snapshot_precheck(
+        result, snapshot, cursor, seen, max_page_size, capture_deadline, page_started,
+        click_ms, poll_ms, idle_ms, dom_ms, check_cancel)
+    if not accepted:
+        return False, capture_deadline
+    _merge_table_snapshot(result, data)
+    if result['complete']:
+        capture_deadline = _capture_table_page_timing(
+            result, data, max_page_size, capture_ceiling, capture_deadline, page_started,
+            click_ms, poll_ms, idle_ms, verify_ms, dom_ms, advance_renderer_ms,
+            snapshot, cursor)
+    return result['complete'], capture_deadline
+
+
+def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+    prepared = _prepare_table_capture(
+        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
+    if prepared is None:
+        return _empty_partial_table(ordinal)
+    (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
+     pilot_absence_proved, pilot_selected) = prepared
+    capture_deadline = min(capture_ceiling,
+                           time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
+    result, first_read_ms = _capture_table_initial(
+        table, container_handle, ordinal, max_page_size, passive_rpc_slots,
+        pilot_absence_proved, pilot_selected, check_cancel)
+    result.update(name=f'Tabel {ordinal}', pages=1, complete=True)
+    if time.monotonic() >= capture_deadline:
+        # The pagination allowance covers the initial snapshot. A snapshot that
+        # finished after it cannot certify even a single-page table COMPLETE,
+        # so the deadline is applied before the result is accepted.
+        result['complete'] = False
+        result['warning'] = 'Table capture elapsed budget exceeded'
+        diagnostics.record('table.elapsed_budget', level='WARNING',
+                           table_elapsed_stage='before_next_click', pages=1,
+                           duration_ms=first_read_ms)
+    next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
+    seen = set()
+    # Only read on the legacy path; the cursor path carries its own state.
+    state = None
+    # Only meaningful when a cursor exists; set immediately before creation.
+    cursor, cursor_started = _capture_table_prepare_cursor(
+        container_handle, result, ordinal, max_page_size, passive_rpc_slots,
+        resources, capture_deadline, check_cancel)
+    while True:
+        _check_cancel(check_cancel)
+        if not result['complete']:
+            # The initial snapshot already failed the pagination allowance;
+            # its diagnostic was recorded once when the result was rejected.
+            break
+        advance_renderer_ms = None
+        embedded_snapshot = None
+        if cursor is not None:
+            advance, embedded_snapshot, page_started = _capture_table_cursor_turn(
+                cursor, container_handle, result, ordinal, max_page_size, max_pages,
+                passive_rpc_slots, host_cpu_slots, capture_ceiling, cursor_started,
+                capture_deadline, check_cancel)
+            continue_loop, advance_renderer_ms = _apply_cursor_outcome(
+                advance, result, max_pages, max_page_size, page_started, capture_deadline)
+            if not continue_loop:
+                break
+        else:
+            proceed, state, page_started = _capture_table_legacy_step(
+                container_handle, result, seen, state, next_selector, max_pages,
+                capture_deadline, check_cancel)
+            if not proceed:
+                break
+        poll_started = _diagnostic_clock()
+        # On the bundled 500-row path this click time includes the browser's
+        # atomic snapshot when it fits in the same call, not just the click.
+        click_ms = (poll_started - page_started) * 1000
+        complete, poll_ms = _capture_table_poll(
+            page, cursor, container_handle, state, result, ordinal, max_page_size,
+            passive_rpc_slots, capture_deadline, page_started, poll_started, click_ms,
+            check_cancel, embedded_snapshot)
+        if not complete:
+            break
+        accepted, capture_deadline = _capture_table_accept_page(
+            page, table, cursor, container_handle, state, result, ordinal, max_page_size,
+            passive_rpc_slots, host_cpu_slots, capture_ceiling, capture_deadline,
+            page_started, click_ms, poll_ms, embedded_snapshot, advance_renderer_ms,
+            seen, check_cancel)
+        if not accepted:
+            break
+        _pace_between_pages(page, capture_deadline, check_cancel)
+    return _finalize_table_result(result, container_handle, capture_deadline, check_cancel)
 
 
 def _list_paginator(container, selector):
@@ -2794,8 +2948,8 @@ class ListResponseTimeout(RuntimeError):
     """No fresh, verifiable list response arrived within the existing budget."""
 
 
-class ListObserver:
-    """Keep one response buffer, freshness marker and bounded document custody."""
+class _ListObserverNavigationMixin:
+    """Own one navigation attempt and its committed Document handle."""
     def __init__(self, page, check_cancel=None):
         self.page = page
         self.check_cancel = check_cancel
@@ -2862,24 +3016,16 @@ class ListObserver:
         return (trusted_origin(url)
                 and (urlparse(url).path, urlparse(url).query) == (expected.path, expected.query))
 
-    def on_navigation(self, frame):
-        if self.navigation_source is None or frame != self.page.main_frame:
-            return
-        if self.navigation_failed:
-            return
-        if not self._same_navigation(frame.url):
-            self._fail_navigation()
-            return
-        attempt = self._navigation_attempt
-        if self.navigation_committed:
-            # A same-document router notification may be delivered while the
-            # initial handle is being acquired. Its identity is checked below
-            # before wait/View can succeed; route contradictions latch above.
-            if not self._binding_document:
-                same = self._same_document()
-                if attempt is self._navigation_attempt and not same:
-                    self._fail_navigation()
-            return
+    def _handle_committed_navigation(self, attempt):
+        # A same-document router notification may be delivered while the
+        # initial handle is being acquired. Its identity is checked below
+        # before wait/View can succeed; route contradictions latch above.
+        if not self._binding_document:
+            same = self._same_document()
+            if attempt is self._navigation_attempt and not same:
+                self._fail_navigation()
+
+    def _bind_navigation_document(self, attempt):
         self.navigation_committed = True
         self._binding_document = True
         document = None
@@ -2908,6 +3054,23 @@ class ListObserver:
             else:
                 # A stale callback owns only its own returned handle.
                 dispose_owned_document(document)
+
+    def on_navigation(self, frame):
+        if self.navigation_source is None or frame != self.page.main_frame:
+            return
+        if self.navigation_failed:
+            return
+        if not self._same_navigation(frame.url):
+            self._fail_navigation()
+            return
+        attempt = self._navigation_attempt
+        if self.navigation_committed:
+            self._handle_committed_navigation(attempt)
+            return
+        self._bind_navigation_document(attempt)
+
+class _ListObserverResponseMixin:
+    """Buffer owned grid responses and verify list ownership."""
 
     def _grid_request(self, request, url):
         try:
@@ -2970,6 +3133,58 @@ class ListObserver:
     def on_request_failed(self, request):
         self.pending.pop(id(request), None)
 
+    def _grid_response_rows(self, response):
+        # A known owned failure is terminal even without a JSON rows envelope.
+        if not 200 <= response.status < 300:
+            self.failed = True
+            return None
+        if 'json' not in response.headers.get('content-type', '').lower():
+            return None
+        body_reader = getattr(response, 'body', None)
+        body = body_reader() if callable(body_reader) else None
+        data = json.loads(body) if isinstance(body, bytes) else response.json()
+        if not isinstance(data, dict):
+            return None
+        if (('IsSuccessful' in data or 'isSuccessful' in data)
+                and data.get('IsSuccessful', data.get('isSuccessful')) is not True):
+            self.failed = True
+            return None
+        payload = data.get('Payload', data.get('payload', {}))
+        if not isinstance(payload, dict):
+            return None
+        rows, total = payload.get('Data'), payload.get('TotalRecords')
+        if rows is None and type(total) is int and total == 0:
+            rows = []
+        if not (isinstance(rows, list) and all(isinstance(row, dict) for row in rows)
+                and type(total) is int and total >= 0):
+            return None
+        return body, data, rows, total
+
+    def _store_grid_response(self, response, request, posted, body, data, rows, total):
+        binding = None
+        if isinstance(body, bytes) and urlparse(response.url).path == SUBMITTED_ENDPOINT:
+            rewrite = None
+            if self.request_filter is not None:
+                posted, rewrite = self.request_filter.effective_binding(request)
+            keys = ('TaxpayerAggregateIdentifier', 'First', 'Rows', 'Filters',
+                    'isArchieved', 'LanguageId', 'SortField', 'SortOrder')
+            binding = {
+                'response_url': response.url, 'method': getattr(request, 'method', None),
+                'http_status': response.status, 'frame_url': getattr(getattr(request, 'frame', None), 'url', None),
+                'request': {key: posted[key] for key in keys if key in posted} if isinstance(posted, dict) else None,
+            }
+            if rewrite is not None:
+                binding['filter_rewrite'] = rewrite
+        self.sequence += 1
+        self.latest = {'total': total, 'rows': rows, 'body': body, 'binding': binding,
+                       'sequence': self.sequence, 'first': posted['First'], 'page_size': posted['Rows'],
+                       'successful': 200 <= response.status < 300
+                       and data.get('IsSuccessful', data.get('isSuccessful')) is True}
+        if self.direct_pagination_pilot and binding is not None and isinstance(posted, dict):
+            # Refuse extra fields rather than silently changing the observed read.
+            if set(posted) == set(keys) and response.url == ORIGIN + SUBMITTED_ENDPOINT:
+                self.latest['direct_request'] = posted
+
     def on_response(self, response):
         if self._comparing_direct_pages:
             return
@@ -2980,59 +3195,31 @@ class ListObserver:
             posted = self._grid_request(request, response.url)
             if posted is None or self.failed or self.navigation_failed:
                 return
-            # A known owned failure is terminal even without a JSON rows envelope.
-            if not 200 <= response.status < 300:
-                self.failed = True
+            parsed = self._grid_response_rows(response)
+            if parsed is None:
                 return
-            if 'json' not in response.headers.get('content-type', '').lower():
-                return
-            body_reader = getattr(response, 'body', None)
-            body = body_reader() if callable(body_reader) else None
-            data = json.loads(body) if isinstance(body, bytes) else response.json()
-            if not isinstance(data, dict):
-                return
-            if (('IsSuccessful' in data or 'isSuccessful' in data)
-                    and data.get('IsSuccessful', data.get('isSuccessful')) is not True):
-                self.failed = True
-                return
-            payload = data.get('Payload', data.get('payload', {}))
-            if not isinstance(payload, dict):
-                return
-            rows, total = payload.get('Data'), payload.get('TotalRecords')
-            if rows is None and type(total) is int and total == 0:
-                rows = []
-            if not (isinstance(rows, list) and all(isinstance(row, dict) for row in rows)
-                    and type(total) is int and total >= 0):
-                return
-            binding = None
-            if isinstance(body, bytes) and urlparse(response.url).path == SUBMITTED_ENDPOINT:
-                rewrite = None
-                if self.request_filter is not None:
-                    posted, rewrite = self.request_filter.effective_binding(request)
-                keys = ('TaxpayerAggregateIdentifier', 'First', 'Rows', 'Filters',
-                        'isArchieved', 'LanguageId', 'SortField', 'SortOrder')
-                binding = {
-                    'response_url': response.url, 'method': getattr(request, 'method', None),
-                    'http_status': response.status, 'frame_url': getattr(getattr(request, 'frame', None), 'url', None),
-                    'request': {key: posted[key] for key in keys if key in posted} if isinstance(posted, dict) else None,
-                }
-                if rewrite is not None:
-                    binding['filter_rewrite'] = rewrite
-            self.sequence += 1
-            self.latest = {'total': total, 'rows': rows, 'body': body, 'binding': binding,
-                           'sequence': self.sequence, 'first': posted['First'], 'page_size': posted['Rows'],
-                           'successful': 200 <= response.status < 300
-                           and data.get('IsSuccessful', data.get('isSuccessful')) is True}
-            if self.direct_pagination_pilot and binding is not None and isinstance(posted, dict):
-                # Refuse extra fields rather than silently changing the observed read.
-                if set(posted) == set(keys) and response.url == ORIGIN + SUBMITTED_ENDPOINT:
-                    self.latest['direct_request'] = posted
+            body, data, rows, total = parsed
+            self._store_grid_response(response, request, posted, body, data, rows, total)
         except Exception as exc:
             if self.request_filter is not None and isinstance(exc, JsonSafetyError):
                 self.request_filter.error = exc
             # An unreadable response cannot replace the last verified event.
             # wait(after) still requires a newer usable event or fails closed.
             pass
+
+class _ListObserverStateMixin:
+    """Verify list ownership and wait for a fresh verifiable response."""
+
+    def _refuse_identity(self):
+        self._fail_navigation()
+        raise RuntimeError('Return-list document or request ownership changed; refusing capture')
+
+    def _finish_identity_wait(self, pending_identity, deadline):
+        if pending_identity and not self._binding_document:
+            if time.monotonic() >= deadline:
+                self._refuse_identity()
+            return False
+        return pending_identity
 
     def _check_state(self, *, allow_document_pending=False):
         _check_cancel(self.check_cancel)
@@ -3053,30 +3240,18 @@ class ListObserver:
     def wait(self, after, timeout=45):
         deadline = time.monotonic() + timeout
         pending_identity = False
-
-        def refuse_identity():
-            self._fail_navigation()
-            raise RuntimeError('Return-list document or request ownership changed; refusing capture')
-
-        def finish_identity_wait():
-            nonlocal pending_identity
-            if pending_identity and not self._binding_document:
-                if time.monotonic() >= deadline:
-                    refuse_identity()
-                pending_identity = False
-
         while self.sequence <= after or self._binding_document:
             if self._binding_document:
                 pending_identity = True
             elif pending_identity:
-                finish_identity_wait()
+                pending_identity = self._finish_identity_wait(pending_identity, deadline)
             self._check_state(allow_document_pending=True)
             if time.monotonic() >= deadline:
                 if pending_identity:
-                    refuse_identity()
+                    self._refuse_identity()
                 raise ListResponseTimeout('No verifiable return-list response. Login expired, access denied, or list API layout changed.')
             self.page.wait_for_timeout(100)
-        finish_identity_wait()
+        pending_identity = self._finish_identity_wait(pending_identity, deadline)
         self._check_state()
         wait_idle(self.page)
         self._check_state()
@@ -3084,6 +3259,9 @@ class ListObserver:
         if not result['successful']:
             raise RuntimeError('Coretax reported an unsuccessful return-list request')
         return {**result, 'after_sequence': after}
+
+class _ListObserverDirectMixin:
+    """Replay direct page requests outside the owned grid observer."""
 
     def _fetch_direct_page(self, request):
         """Read directly from the original submitted document."""
@@ -3128,6 +3306,10 @@ class ListObserver:
         """Replay the exact effective requests after the visible grid is reconciled."""
         with self.direct_requests() as fetch:
             return compare_direct_pagination(pages, taxpayer_id, fetch)
+
+class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
+                    _ListObserverStateMixin, _ListObserverDirectMixin):
+    """Keep one response buffer, freshness marker and bounded document custody."""
 
     def close(self):
         self._navigation_attempt = None
@@ -3811,6 +3993,451 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
         raise
 
 
+def _initial_inventory_filter_plan(page, year, basis, check_cancel):
+    retry_missing_catalog = False
+    try:
+        diagnostics.record('catalog.checkpoint', catalog_stage='planning')
+        catalog = read_period_catalog(page) if basis == 'period' else None
+        _check_cancel(check_cancel)
+        filter_plan = plan_year_filters(catalog, year, basis)
+        retry_missing_catalog = basis == 'period' and catalog is None
+    except Exception:
+        _check_cancel(check_cancel)
+        filter_plan = {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
+    return filter_plan, retry_missing_catalog
+
+
+def _plan_inventory_sources(sources, filter_plan):
+    planned_sources = []
+    for source in sources:
+        submitted = (urlparse(source['url']).path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
+                     and source['label'] == 'SPT Dilaporkan')
+        if submitted and filter_plan['eligible']:
+            for condition in filter_plan['filters']:
+                planned_sources.append({**source, 'list_filter': condition,
+                                        'list_catalog_sha256': filter_plan['catalog_sha256'],
+                                        'list_catalog_binding_sha256': filter_plan['catalog_binding_sha256'],
+                                        'filter_mode': 'period-year-candidates'})
+        else:
+            planned_sources.append({**source, 'filter_mode': 'unfiltered',
+                                    'filter_reason': filter_plan.get('reason', 'unobserved_status_filter')
+                                    if submitted else 'unobserved_status_filter'})
+    return planned_sources
+
+
+def _recover_inventory_catalog(page, source, taxpayer_id, observer, npwp, year, basis,
+                               filter_plan, check_cancel):
+    # The submitted page can populate a cache absent on landing.
+    # Observe it before saving rows; reuse this page on fallback.
+    ready_response = _open_inventory_source(page, source, taxpayer_id, observer)
+    _check_cancel(check_cancel)
+    # Even a page discarded for a recovered filter must prove its
+    # original request/row ownership before any further navigation.
+    ready_page = ready_response['first'] // ready_response['page_size'] + 1
+    adapt_inventory_page(ready_response['body'], _inventory_context(
+        ready_response, source, taxpayer_id, npwp, year, basis, ready_page))
+    diagnostics.record('catalog.checkpoint', catalog_stage='readiness')
+    try:
+        catalog = read_period_catalog(page)
+        _check_cancel(check_cancel)
+        if catalog is None:
+            # One bounded grace period, with Stop checks between
+            # short waits. Never refresh cache or request metadata.
+            for _ in range(5):
+                _check_cancel(check_cancel)
+                page.wait_for_timeout(100)
+            _check_cancel(check_cancel)
+            catalog = read_period_catalog(page)
+            _check_cancel(check_cancel)
+        filter_plan = plan_year_filters(catalog, year, basis)
+    except Exception:
+        _check_cancel(check_cancel)
+        diagnostics.record('catalog.validation', catalog_reason='evaluation_error')
+        filter_plan = {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
+    _check_cancel(check_cancel)
+    _verify_inventory_source(page, source, taxpayer_id)
+    if filter_plan['eligible']:
+        ready_response = None
+        source = dict(source)
+        source.pop('filter_reason', None)
+        partitions = [
+            {**source, 'list_filter': condition,
+             'list_catalog_sha256': filter_plan['catalog_sha256'],
+             'list_catalog_binding_sha256': filter_plan['catalog_binding_sha256'],
+             'filter_mode': 'period-year-candidates'}
+            for condition in filter_plan['filters']
+        ]
+        # Replace only the pending item. enumerate visits subsequent
+        # partitions normally; progress and saved sources stay exact.
+        return ready_response, filter_plan, partitions, source
+    source['filter_reason'] = filter_plan['reason']
+    return ready_response, filter_plan, None, source
+
+
+def _inventory_source_entry(source):
+    label = source['label']
+    entry = {'status': label, 'total': None, 'scanned': 0, 'selected': 0, 'result': 'PARTIAL', 'note': source['url']}
+    for field in ('list_filter', 'list_catalog_sha256', 'list_catalog_binding_sha256',
+                  'filter_mode', 'filter_reason'):
+        if field in source:
+            entry[field] = source[field]
+    return entry
+
+
+def _open_inventory_table(page, source, taxpayer_id, observer, ready_response, entry, saved_partition):
+    response = (ready_response if ready_response is not None else
+                _open_inventory_source(page, source, taxpayer_id, observer))
+    entry['total'] = response['total']
+    table = page.locator('.main-content table').first
+    table.wait_for(state='visible', timeout=30000)
+    container = table.element_handle().evaluate_handle('e=>e.closest("p-table")||e.parentElement')
+    if entry['total']:
+        before = observer.sequence
+        size_options = {'max_page_size': saved_partition[0]} if saved_partition else {}
+        if maximize_page_size(page, container, **size_options):
+            response = observer.wait(before)
+    return response, table, container
+
+
+def _rewind_inventory_list(page, container, response, observer, max_pages, check_cancel):
+    # Daftar tetap menyediakan Prev walaupun First tersembunyi.
+    previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
+    for _ in range(max_pages):
+        _check_cancel(check_cancel)
+        previous = _list_paginator(container, previous_selector)
+        if not previous:
+            break
+        before = observer.sequence
+        _click_table_paginator(previous, container, check_cancel)
+        response = observer.wait(before)
+    if _list_paginator(container, previous_selector):
+        raise RuntimeError(f'List reset page limit {max_pages} reached')
+    if response['first'] != 0:
+        raise RuntimeError('List reset did not verify the first page')
+    return response
+
+
+def _inventory_page_metadata(page, table, response, staged, page_index, source, taxpayer_id,
+                             npwp, year, basis, folder, audit_len, condition, check_cancel):
+    direct_page = staged is not None and page_index > 0
+    if direct_page:
+        response, adapted = staged[page_index - 1]
+        raw_name = f'{audit_len:04d}-{page_index + 1:04d}-{response["sequence"]:08d}.json'
+        with (folder / 'listing-responses' / raw_name).open('xb') as handle:
+            handle.write(response['body'])
+        for row in adapted['rows']:
+            row['source_identity']['body_file'] = 'listing-responses/' + raw_name
+    else:
+        if condition is not None:
+            validate_partition_response(response, condition)
+        adapted = _inventory_metadata(page, table, response, source, taxpayer_id,
+                                      npwp, year, basis, page_index + 1, folder,
+                                      audit_len, check_cancel)
+    return direct_page, response, adapted
+
+
+def _stage_inventory_direct_tail(observer, response, adapted, npwp, year, basis, taxpayer_id,
+                                 source, saved_partition, max_pages, source_routes, entry,
+                                 page_index, staged):
+    if not (page_index == 0 and saved_partition and entry['total'] > saved_partition[0]):
+        return staged
+    filter_route = observer.request_filter
+    observer.request_filter = None
+    source_routes.close()
+    try:
+        with observer.direct_requests() as fetch:
+            staged, reason = _verified_direct_tail(
+                observer, response, adapted, (npwp, year, basis, taxpayer_id),
+                source, saved_partition, max_pages, fetch)
+    except (JsonSafetyError, UnicodeError):
+        # Unverified direct data never reaches the browser inventory.
+        staged, reason = None, 'invalid_response'
+    finally:
+        if filter_route is not None:
+            observer.request_filter = source_routes.enter_context(filter_route)
+    observer._check_state()
+    entry['direct_pagination']['reason'] = reason
+    if staged:
+        observer.sequence += len(staged)
+        entry['direct_pagination'] = {'result': 'direct_api', 'pages': len(staged),
+                                      'reason': 'exact_match'}
+    return staged
+
+
+def _resolve_inventory_page_rows(table, response, adapted, taxpayer_id, entry, page_index,
+                                 direct_page, condition, check_cancel):
+    entry['requested_source'] = 'json-first'
+    if adapted['eligible']:
+        page_rows = adapted['rows']
+        entry['used_source'] = 'json' if entry.get('used_source', 'json') == 'json' else 'mixed-pages'
+    else:
+        _check_cancel(check_cancel)
+        grid = table.evaluate(TABLE_JS)
+        if len(grid['rows']) != len(response['rows']):
+            raise RuntimeError('Return-list DOM row count does not match the UI response')
+        identifiers = validate_inventory_rows(response['rows'], taxpayer_id)
+        page_rows = [{'record_id': identifier, 'meta': dict(zip(grid['headers'], values))}
+                     for identifier, values in zip(identifiers, grid['rows'])]
+        entry['used_source'] = 'dom-fallback' if entry.get('used_source', 'dom-fallback') == 'dom-fallback' else 'mixed-pages'
+        entry['fallback_reason'] = adapted['reason']
+    entry.setdefault('metadata_pages', []).append({
+        'page': page_index + 1, 'used_source': (
+            'json-direct' if direct_page else 'json' if adapted['eligible'] else 'dom-fallback'),
+        'reason': adapted['reason'], 'sequence': response['sequence'],
+    })
+    if condition is not None and not direct_page:
+        entry['metadata_pages'][-1]['filter_rewrite'] = response['binding']['filter_rewrite']
+    return page_rows
+
+
+def _select_inventory_batch(page_rows, seen_ids, errors, label, year, basis, source,
+                            condition, response, page_index, check_cancel):
+    batch = []
+    for position, page_row in enumerate(page_rows):
+        _check_cancel(check_cancel)
+        identifier = page_row['record_id']
+        if identifier in seen_ids:
+            raise RuntimeError('Repeated SPT identifier; pagination cannot be certified')
+        seen_ids.add(identifier)
+        meta = page_row['meta']
+        try:
+            selected = in_scope(meta, year, basis)
+        except ValueError as exc:
+            errors.append({'object': label + '/' + identifier, 'message': str(exc)})
+            continue
+        if selected:
+            record = {'key': urlparse(source['url']).path + '/' + identifier,
+                      'record_id': identifier, 'meta': meta, 'source_status': label,
+                      'list_url': source['url'], 'list_page': page_index + 1, 'row_position': position,
+                      'list_page_size': response['page_size'],
+                      'capture_complete': False, 'sections': []}
+            if condition is not None:
+                record['list_filter'] = condition
+                record['list_catalog_sha256'] = source['list_catalog_sha256']
+                record['list_catalog_binding_sha256'] = source['list_catalog_binding_sha256']
+                record['list_page_size'] = response['binding']['request']['Rows']
+            for field in ('source_identity', 'source_fields'):
+                if field in page_row:
+                    record[field] = page_row[field]
+            batch.append(record)
+    return batch
+
+
+def _write_inventory_batch(batch_path, batch, check_cancel):
+    with batch_path.open('a', encoding='utf-8') as handle:
+        for record in batch:
+            _check_cancel(check_cancel)
+            handle.write(json.dumps(record, ensure_ascii=False) + '\n')
+
+
+def _advance_inventory_page(page, container, observer, response, entry, staged, page_index,
+                            max_pages, check_cancel):
+    if staged:
+        if page_index == len(staged):
+            return response, True
+        return response, False
+    next_button = _list_paginator(container, '.p-paginator-next:not([disabled]):not(.p-disabled)')
+    if not next_button:
+        return response, True
+    if page_index + 1 == max_pages:
+        raise RuntimeError(f'List page limit {max_pages} reached')
+    before = observer.sequence
+    _click_table_paginator(next_button, container, check_cancel)
+    response = observer.wait(before)
+    if response['total'] != entry['total']:
+        raise RuntimeError('Source list changed during capture; rerun with a new output folder')
+    return response, False
+
+
+def _capture_inventory_page(page, table, container, response, page_index, source,
+                            taxpayer_id, observer, npwp, year, basis, folder, batch_path,
+                            max_pages, on_progress, sources, audit_len, condition,
+                            saved_partition, pilot_pages, seen_ids, errors, entry,
+                            source_routes, staged_holder, check_cancel):
+    staged = staged_holder[0]
+    direct_page, response, adapted = _inventory_page_metadata(
+        page, table, response, staged, page_index, source, taxpayer_id, npwp, year,
+        basis, folder, audit_len, condition, check_cancel)
+    staged = _stage_inventory_direct_tail(
+        observer, response, adapted, npwp, year, basis, taxpayer_id, source,
+        saved_partition, max_pages, source_routes, entry, page_index, staged)
+    staged_holder[0] = staged
+    page_rows = _resolve_inventory_page_rows(
+        table, response, adapted, taxpayer_id, entry, page_index, direct_page, condition,
+        check_cancel)
+    if pilot_pages is not None:
+        pilot_pages.append((response.get('direct_request'), response['total'],
+                            tuple(row['record_id'] for row in page_rows)))
+    entry['scanned'] += len(page_rows)
+    if on_progress:
+        on_progress({'completed': audit_len - 1, 'total': len(sources), 'scanned': entry['scanned']})
+    batch = _select_inventory_batch(
+        page_rows, seen_ids, errors, source['label'], year, basis, source, condition,
+        response, page_index, check_cancel)
+    entry['selected'] += len(batch)
+    _write_inventory_batch(batch_path, batch, check_cancel)
+    response, done = _advance_inventory_page(
+        page, container, observer, response, entry, staged, page_index, max_pages, check_cancel)
+    return response, done
+
+
+def _capture_inventory_pages(page, table, container, response, source, taxpayer_id, observer,
+                             npwp, year, basis, folder, batch_path, max_pages, on_progress,
+                             sources, audit_len, condition, saved_partition, pilot_pages,
+                             errors, entry, source_routes, staged_holder, check_cancel):
+    seen_ids = set()
+    for page_index in range(max_pages):
+        _check_cancel(check_cancel)
+        if response['total'] != entry['total']:
+            raise RuntimeError('Source list changed during capture; rerun with a new output folder')
+        response, done = _capture_inventory_page(
+            page, table, container, response, page_index, source, taxpayer_id,
+            observer, npwp, year, basis, folder, batch_path, max_pages, on_progress,
+            sources, audit_len, condition, saved_partition, pilot_pages, seen_ids, errors,
+            entry, source_routes, staged_holder, check_cancel)
+        if done:
+            break
+    return staged_holder[0]
+
+
+def _finish_inventory_source(page, entry, source, condition, year, basis):
+    if entry['scanned'] != entry['total']:
+        raise RuntimeError(f"Source total {entry['total']} != scanned {entry['scanned']}")
+    if condition is not None:
+        diagnostics.record('catalog.checkpoint', catalog_stage='recheck')
+        current_plan = plan_year_filters(read_period_catalog(page), year, basis)
+        if (not current_plan['eligible'] or
+                current_plan.get('catalog_binding_sha256') != source['list_catalog_binding_sha256']):
+            raise JsonSafetyError('Period catalog changed during filtered inventory')
+    entry['result'] = 'RECONCILED'
+
+
+def _capture_inventory_source(page, source, taxpayer_id, observer, npwp, year, basis, folder,
+                              batch_path, max_pages, on_progress, sources, audit, errors,
+                              entry, ready_response, saved_partition, pilot_pages, baseline,
+                              direct_pagination_pilot, direct_pagination_baseline,
+                              direct_pagination_auto, check_cancel):
+    staged_holder = [None]
+    if direct_pagination_baseline is not None or direct_pagination_auto:
+        entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0,
+                                      'reason': 'baseline_unavailable' if baseline is None
+                                      else 'partition_unverified' if not saved_partition
+                                      else 'page_shape_mismatch'}
+    source_routes = ExitStack()
+    try:
+        condition = source.get('list_filter')
+        if condition is not None:
+            observer.request_filter = source_routes.enter_context(
+                InventoryFilterRoute(page, taxpayer_id, condition, check_cancel=check_cancel))
+        response, table, container = _open_inventory_table(
+            page, source, taxpayer_id, observer, ready_response, entry, saved_partition)
+        response = _rewind_inventory_list(page, container, response, observer, max_pages, check_cancel)
+        if (direct_pagination_baseline is not None or direct_pagination_auto) and entry['total'] <= response['page_size']:
+            entry['direct_pagination'] = {'result': 'not_needed', 'pages': 0}
+        staged_holder[0] = _capture_inventory_pages(
+            page, table, container, response, source, taxpayer_id, observer, npwp, year,
+            basis, folder, batch_path, max_pages, on_progress, sources, len(audit),
+            condition, saved_partition, pilot_pages, errors, entry, source_routes,
+            staged_holder, check_cancel)
+        _finish_inventory_source(page, entry, source, condition, year, basis)
+        container.dispose()
+    except CaptureCancelled:
+        raise
+    except Exception as exc:
+        _refuse_confirmed_portal_block(page, check_cancel, stage='inventory', point='inventory_failure')
+        diagnostics.record('capture.partial', level='WARNING', error=exc)
+        message = _capture_failure_message(exc)
+        errors.append({'object': source['label'], 'message': message})
+        print(f"Inventory partial: {source['label']}: {message}", flush=True)
+    finally:
+        observer.request_filter = None
+        source_routes.close()
+    staged = staged_holder[0]
+    seed = (direct_pagination_auto and pilot_pages and len(pilot_pages) > 1
+            and entry['result'] == 'RECONCILED' and entry.get('used_source') == 'json')
+    if staged is None and (direct_pagination_pilot or seed) and pilot_pages is not None:
+        entry['direct_pagination_pilot'] = (
+            observer.compare_direct_pages(pilot_pages, taxpayer_id) if entry['result'] == 'RECONCILED'
+            else {'result': 'not_compared', 'reason': 'baseline_partial', 'compared_pages': 0})
+    (folder / ('inventory-' + str(len(audit)) + '.json')).write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding='utf-8')
+    if on_progress:
+        on_progress({'completed': len(audit), 'total': len(sources), 'scanned': entry['scanned']})
+
+
+def _load_inventory_records(batch_path, audit):
+    # Agregasikan batch tersimpan; bukti jumlah berasal dari data, bukan pesan log.
+    records = [json.loads(line) for line in batch_path.read_text(encoding='utf-8').splitlines() if line]
+    keys = [r['key'] for r in records]
+    if len(keys) != len(set(keys)) or len(records) != sum(e['selected'] for e in audit):
+        raise RuntimeError('Checkpoint reconciliation failed: duplicate identifiers or selected-count mismatch')
+    return records
+
+
+def _inventory_period_catalog(page, records, year, check_cancel):
+    period_catalog = None
+    periods_by_id = {}
+    period_conflict = False
+    for record in records:
+        value = record['meta'].get('Masa Pajak', '')
+        previous = periods_by_id.setdefault(record['record_id'], value)
+        if previous != value:
+            period_conflict = True
+    if period_conflict:
+        # Observe only the already loaded cache; do not refresh source pages or
+        # reinterpret literal metadata when independent evidence is unavailable.
+        _check_cancel(check_cancel)
+        diagnostics.record('catalog.checkpoint', catalog_stage='reconciliation')
+        try:
+            period_catalog = read_period_catalog(page)
+        except Exception:
+            diagnostics.record('catalog.validation', catalog_reason='evaluation_error')
+        _check_cancel(check_cancel)
+    return period_catalog
+
+
+def _deduplicate_inventory_records(records, period_catalog, year, folder, audit, check_cancel):
+    unique = deduplicate_inventory(records, period_catalog=period_catalog, year=year)
+    _check_cancel(check_cancel)
+    if any('period_equivalence' in record for record in unique):
+        # Private job evidence is exclusive: never overwrite an earlier snapshot.
+        with (folder / 'period-catalog-reconciliation.json').open('x', encoding='utf-8') as handle:
+            json.dump(period_catalog, handle, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
+        _check_cancel(check_cancel)
+    if len(unique) != len(records):
+        audit.append({'status': 'Deduplicatie / Deduplikasi', 'total': len(records), 'scanned': len(unique), 'selected': len(unique),
+                      'result': 'RECONCILED', 'note': 'Same RecordId appears in multiple status lists. Retained once; all source occurrences preserved. Distinct amendments retain distinct identifiers.'})
+    return unique
+
+
+def _observe_inventory_after_cache(page, year, basis, check_cancel):
+    # Observe late cache availability before the selection deadline starts.
+    # This never replans filters or changes the already reconciled inventory.
+    if basis == 'period':
+        _check_cancel(check_cancel)
+        diagnostics.record('catalog.checkpoint', catalog_stage='after_inventory')
+        try:
+            plan_year_filters(read_period_catalog(page), year, basis)
+        except CaptureCancelled:
+            raise
+        except Exception:
+            diagnostics.record('catalog.validation', catalog_reason='evaluation_error')
+        _check_cancel(check_cancel)
+
+
+def _reconcile_inventory(page, folder, batch_path, audit, sources, errors, npwp, year,
+                         basis, taxpayer_name, check_cancel):
+    records = _load_inventory_records(batch_path, audit)
+    period_catalog = _inventory_period_catalog(page, records, year, check_cancel)
+    unique = _deduplicate_inventory_records(records, period_catalog, year, folder, audit, check_cancel)
+    result = {'npwp': npwp, 'year': year, 'year_basis': basis, 'taxpayer_name': taxpayer_name,
+              'records': unique, 'audit': audit, 'errors': errors, 'sources': sources,
+              'scope_description': 'Hanya SPT Dilaporkan dalam tahun pilihan; seluruh jenis dan pembetulan yang teramati pada daftar tersebut.',
+              'inventory_complete': bool(sources) and not errors and all(e['result'] == 'RECONCILED' for e in audit)}
+    (folder / 'inventory.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+    _observe_inventory_after_cache(page, year, basis, check_cancel)
+    return result
+
+
 def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
                        *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
     """Collect the inspected same-taxpayer submitted list into a private run.
@@ -3834,330 +4461,39 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
     errors, audit = [], []
     try:
         taxpayer_id, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
-        retry_missing_catalog = False
-        try:
-            diagnostics.record('catalog.checkpoint', catalog_stage='planning')
-            catalog = read_period_catalog(page) if basis == 'period' else None
-            _check_cancel(check_cancel)
-            filter_plan = plan_year_filters(catalog, year, basis)
-            retry_missing_catalog = basis == 'period' and catalog is None
-        except Exception:
-            _check_cancel(check_cancel)
-            filter_plan = {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
-        planned_sources = []
-        for source in sources:
-            submitted = (urlparse(source['url']).path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
-                         and source['label'] == 'SPT Dilaporkan')
-            if submitted and filter_plan['eligible']:
-                for condition in filter_plan['filters']:
-                    planned_sources.append({**source, 'list_filter': condition,
-                                            'list_catalog_sha256': filter_plan['catalog_sha256'],
-                                            'list_catalog_binding_sha256': filter_plan['catalog_binding_sha256'],
-                                            'filter_mode': 'period-year-candidates'})
-            else:
-                planned_sources.append({**source, 'filter_mode': 'unfiltered',
-                                        'filter_reason': filter_plan.get('reason', 'unobserved_status_filter')
-                                        if submitted else 'unobserved_status_filter'})
-        sources = planned_sources
+        filter_plan, retry_missing_catalog = _initial_inventory_filter_plan(
+            page, year, basis, check_cancel)
+        sources = _plan_inventory_sources(sources, filter_plan)
         for source_index, source in enumerate(sources):
             _check_cancel(check_cancel)
             ready_response = None
             submitted = (urlparse(source['url']).path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
                          and source['label'] == 'SPT Dilaporkan')
             if retry_missing_catalog and submitted:
-                # The submitted page can populate a cache absent on landing.
-                # Observe it before saving rows; reuse this page on fallback.
                 retry_missing_catalog = False
-                ready_response = _open_inventory_source(page, source, taxpayer_id, observer)
-                _check_cancel(check_cancel)
-                # Even a page discarded for a recovered filter must prove its
-                # original request/row ownership before any further navigation.
-                ready_page = ready_response['first'] // ready_response['page_size'] + 1
-                adapt_inventory_page(ready_response['body'], _inventory_context(
-                    ready_response, source, taxpayer_id, npwp, year, basis, ready_page))
-                diagnostics.record('catalog.checkpoint', catalog_stage='readiness')
-                try:
-                    catalog = read_period_catalog(page)
-                    _check_cancel(check_cancel)
-                    if catalog is None:
-                        # One bounded grace period, with Stop checks between
-                        # short waits. Never refresh cache or request metadata.
-                        for _ in range(5):
-                            _check_cancel(check_cancel)
-                            page.wait_for_timeout(100)
-                        _check_cancel(check_cancel)
-                        catalog = read_period_catalog(page)
-                        _check_cancel(check_cancel)
-                    filter_plan = plan_year_filters(catalog, year, basis)
-                except Exception:
-                    _check_cancel(check_cancel)
-                    diagnostics.record('catalog.validation', catalog_reason='evaluation_error')
-                    filter_plan = {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
-                _check_cancel(check_cancel)
-                _verify_inventory_source(page, source, taxpayer_id)
-                if filter_plan['eligible']:
-                    ready_response = None
-                    source = dict(source)
-                    source.pop('filter_reason', None)
-                    partitions = [
-                        {**source, 'list_filter': condition,
-                         'list_catalog_sha256': filter_plan['catalog_sha256'],
-                         'list_catalog_binding_sha256': filter_plan['catalog_binding_sha256'],
-                         'filter_mode': 'period-year-candidates'}
-                        for condition in filter_plan['filters']
-                    ]
-                    # Replace only the pending item. enumerate visits subsequent
-                    # partitions normally; progress and saved sources stay exact.
+                ready_response, filter_plan, partitions, recovered_source = _recover_inventory_catalog(
+                    page, source, taxpayer_id, observer, npwp, year, basis, filter_plan,
+                    check_cancel)
+                if partitions is not None:
                     sources[source_index:source_index + 1] = partitions
                     source = sources[source_index]
                 else:
-                    source['filter_reason'] = filter_plan['reason']
-            label = source['label']
-            print(f"Inventory: {label}", flush=True)
-            entry = {'status': label, 'total': None, 'scanned': 0, 'selected': 0, 'result': 'PARTIAL', 'note': source['url']}
-            for field in ('list_filter', 'list_catalog_sha256', 'list_catalog_binding_sha256',
-                          'filter_mode', 'filter_reason'):
-                if field in source:
-                    entry[field] = source[field]
+                    source = recovered_source
+            print(f"Inventory: {source['label']}", flush=True)
+            entry = _inventory_source_entry(source)
             audit.append(entry)
             pilot_pages = [] if submitted and (direct_pagination_pilot or direct_pagination_auto) else None
             saved_partition = _saved_direct_partition(baseline, source, len(audit) - 1) if submitted else None
-            staged = None
-            if direct_pagination_baseline is not None or direct_pagination_auto:
-                entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0,
-                                              'reason': 'baseline_unavailable' if baseline is None
-                                              else 'partition_unverified' if not saved_partition
-                                              else 'page_shape_mismatch'}
-            source_routes = ExitStack()
-            try:
-                condition = source.get('list_filter')
-                if condition is not None:
-                    observer.request_filter = source_routes.enter_context(
-                        InventoryFilterRoute(page, taxpayer_id, condition, check_cancel=check_cancel))
-                response = (ready_response if ready_response is not None else
-                            _open_inventory_source(page, source, taxpayer_id, observer))
-                entry['total'] = response['total']
-                table = page.locator('.main-content table').first
-                table.wait_for(state='visible', timeout=30000)
-                container = table.element_handle().evaluate_handle('e=>e.closest(\"p-table\")||e.parentElement')
-                if entry['total']:
-                    before = observer.sequence
-                    size_options = {'max_page_size': saved_partition[0]} if saved_partition else {}
-                    if maximize_page_size(page, container, **size_options):
-                        response = observer.wait(before)
-                # Daftar tetap menyediakan Prev walaupun First tersembunyi.
-                previous_selector = '.p-paginator-prev:not([disabled]):not(.p-disabled)'
-                for _ in range(max_pages):
-                    _check_cancel(check_cancel)
-                    previous = _list_paginator(container, previous_selector)
-                    if not previous:
-                        break
-                    before = observer.sequence
-                    _click_table_paginator(previous, container, check_cancel)
-                    response = observer.wait(before)
-                if _list_paginator(container, previous_selector):
-                    raise RuntimeError(f'List reset page limit {max_pages} reached')
-                if response['first'] != 0:
-                    raise RuntimeError('List reset did not verify the first page')
-                if (direct_pagination_baseline is not None or direct_pagination_auto) and entry['total'] <= response['page_size']:
-                    entry['direct_pagination'] = {'result': 'not_needed', 'pages': 0}
-                seen_ids = set()
-                for page_index in range(max_pages):
-                    _check_cancel(check_cancel)
-                    if response['total'] != entry['total']:
-                        raise RuntimeError('Source list changed during capture; rerun with a new output folder')
-                    direct_page = staged is not None and page_index > 0
-                    if direct_page:
-                        response, adapted = staged[page_index - 1]
-                        raw_name = f'{len(audit):04d}-{page_index + 1:04d}-{response["sequence"]:08d}.json'
-                        with (folder / 'listing-responses' / raw_name).open('xb') as handle:
-                            handle.write(response['body'])
-                        for row in adapted['rows']:
-                            row['source_identity']['body_file'] = 'listing-responses/' + raw_name
-                    else:
-                        if condition is not None:
-                            validate_partition_response(response, condition)
-                        adapted = _inventory_metadata(page, table, response, source, taxpayer_id,
-                                                       npwp, year, basis, page_index + 1, folder,
-                                                       len(audit), check_cancel)
-                    if page_index == 0 and saved_partition and entry['total'] > saved_partition[0]:
-                        filter_route = observer.request_filter
-                        observer.request_filter = None
-                        source_routes.close()
-                        try:
-                            with observer.direct_requests() as fetch:
-                                staged, reason = _verified_direct_tail(
-                                    observer, response, adapted, (npwp, year, basis, taxpayer_id),
-                                    source, saved_partition, max_pages, fetch)
-                        except (JsonSafetyError, UnicodeError):
-                            # Unverified direct data never reaches the browser inventory.
-                            staged, reason = None, 'invalid_response'
-                        finally:
-                            if filter_route is not None:
-                                observer.request_filter = source_routes.enter_context(filter_route)
-                        observer._check_state()
-                        entry['direct_pagination']['reason'] = reason
-                        if staged:
-                            observer.sequence += len(staged)
-                            entry['direct_pagination'] = {'result': 'direct_api', 'pages': len(staged),
-                                                          'reason': 'exact_match'}
-                    entry['requested_source'] = 'json-first'
-                    if adapted['eligible']:
-                        page_rows = adapted['rows']
-                        entry['used_source'] = 'json' if entry.get('used_source', 'json') == 'json' else 'mixed-pages'
-                    else:
-                        _check_cancel(check_cancel)
-                        grid = table.evaluate(TABLE_JS)
-                        if len(grid['rows']) != len(response['rows']):
-                            raise RuntimeError('Return-list DOM row count does not match the UI response')
-                        identifiers = validate_inventory_rows(response['rows'], taxpayer_id)
-                        page_rows = [{'record_id': identifier, 'meta': dict(zip(grid['headers'], values))}
-                                     for identifier, values in zip(identifiers, grid['rows'])]
-                        entry['used_source'] = 'dom-fallback' if entry.get('used_source', 'dom-fallback') == 'dom-fallback' else 'mixed-pages'
-                        entry['fallback_reason'] = adapted['reason']
-                    entry.setdefault('metadata_pages', []).append({
-                        'page': page_index + 1, 'used_source': (
-                            'json-direct' if direct_page else 'json' if adapted['eligible'] else 'dom-fallback'),
-                        'reason': adapted['reason'], 'sequence': response['sequence'],
-                    })
-                    if condition is not None and not direct_page:
-                        entry['metadata_pages'][-1]['filter_rewrite'] = response['binding']['filter_rewrite']
-                    if pilot_pages is not None:
-                        pilot_pages.append((response.get('direct_request'), response['total'],
-                                            tuple(row['record_id'] for row in page_rows)))
-                    entry['scanned'] += len(page_rows)
-                    if on_progress:
-                        on_progress({'completed': len(audit)-1, 'total': len(sources), 'scanned': entry['scanned']})
-                    batch = []
-                    for position, page_row in enumerate(page_rows):
-                        _check_cancel(check_cancel)
-                        identifier = page_row['record_id']
-                        if identifier in seen_ids:
-                            raise RuntimeError('Repeated SPT identifier; pagination cannot be certified')
-                        seen_ids.add(identifier)
-                        meta = page_row['meta']
-                        try:
-                            selected = in_scope(meta, year, basis)
-                        except ValueError as exc:
-                            errors.append({'object': label + '/' + identifier, 'message': str(exc)})
-                            continue
-                        if selected:
-                            record = {'key': urlparse(source['url']).path + '/' + identifier,
-                                      'record_id': identifier, 'meta': meta, 'source_status': label,
-                                      'list_url': source['url'], 'list_page': page_index + 1, 'row_position': position,
-                                      'list_page_size': response['page_size'],
-                                      'capture_complete': False, 'sections': []}
-                            if condition is not None:
-                                record['list_filter'] = condition
-                                record['list_catalog_sha256'] = source['list_catalog_sha256']
-                                record['list_catalog_binding_sha256'] = source['list_catalog_binding_sha256']
-                                record['list_page_size'] = response['binding']['request']['Rows']
-                            for field in ('source_identity', 'source_fields'):
-                                if field in page_row:
-                                    record[field] = page_row[field]
-                            batch.append(record)
-                    entry['selected'] += len(batch)
-                    with batch_path.open('a', encoding='utf-8') as handle:
-                        for record in batch:
-                            _check_cancel(check_cancel)
-                            handle.write(json.dumps(record, ensure_ascii=False) + '\n')
-                    if staged:
-                        if page_index == len(staged):
-                            break
-                        continue
-                    next_button = _list_paginator(container, '.p-paginator-next:not([disabled]):not(.p-disabled)')
-                    if not next_button:
-                        break
-                    if page_index + 1 == max_pages:
-                        raise RuntimeError(f'List page limit {max_pages} reached')
-                    before = observer.sequence
-                    _click_table_paginator(next_button, container, check_cancel)
-                    response = observer.wait(before)
-                    if response['total'] != entry['total']:
-                        raise RuntimeError('Source list changed during capture; rerun with a new output folder')
-                if entry['scanned'] != entry['total']:
-                    raise RuntimeError(f"Source total {entry['total']} != scanned {entry['scanned']}")
-                if condition is not None:
-                    diagnostics.record('catalog.checkpoint', catalog_stage='recheck')
-                    current_plan = plan_year_filters(read_period_catalog(page), year, basis)
-                    if (not current_plan['eligible'] or
-                            current_plan.get('catalog_binding_sha256') != source['list_catalog_binding_sha256']):
-                        raise JsonSafetyError('Period catalog changed during filtered inventory')
-                entry['result'] = 'RECONCILED'
-                container.dispose()
-            except CaptureCancelled:
-                raise
-            except Exception as exc:
-                _refuse_confirmed_portal_block(page, check_cancel, stage='inventory', point='inventory_failure')
-                diagnostics.record('capture.partial', level='WARNING', error=exc)
-                message = _capture_failure_message(exc)
-                errors.append({'object': label, 'message': message})
-                print(f"Inventory partial: {label}: {message}", flush=True)
-            finally:
-                observer.request_filter = None
-                source_routes.close()
-            seed = (direct_pagination_auto and pilot_pages and len(pilot_pages) > 1
-                    and entry['result'] == 'RECONCILED' and entry.get('used_source') == 'json')
-            if staged is None and (direct_pagination_pilot or seed) and pilot_pages is not None:
-                entry['direct_pagination_pilot'] = (
-                    observer.compare_direct_pages(pilot_pages, taxpayer_id) if entry['result'] == 'RECONCILED'
-                    else {'result': 'not_compared', 'reason': 'baseline_partial', 'compared_pages': 0})
-            (folder / ('inventory-' + str(len(audit)) + '.json')).write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding='utf-8')
-            if on_progress:
-                on_progress({'completed': len(audit), 'total': len(sources), 'scanned': entry['scanned']})
+            _capture_inventory_source(
+                page, source, taxpayer_id, observer, npwp, year, basis, folder, batch_path,
+                max_pages, on_progress, sources, audit, errors, entry, ready_response,
+                saved_partition, pilot_pages, baseline, direct_pagination_pilot,
+                direct_pagination_baseline, direct_pagination_auto, check_cancel)
     finally:
         observer.close()
-    # Agregasikan batch tersimpan; bukti jumlah berasal dari data, bukan pesan log.
-    records = [json.loads(line) for line in batch_path.read_text(encoding='utf-8').splitlines() if line]
-    keys = [r['key'] for r in records]
-    if len(keys) != len(set(keys)) or len(records) != sum(e['selected'] for e in audit):
-        raise RuntimeError('Checkpoint reconciliation failed: duplicate identifiers or selected-count mismatch')
-    period_catalog = None
-    periods_by_id = {}
-    period_conflict = False
-    for record in records:
-        value = record['meta'].get('Masa Pajak', '')
-        previous = periods_by_id.setdefault(record['record_id'], value)
-        if previous != value:
-            period_conflict = True
-    if period_conflict:
-        # Observe only the already loaded cache; do not refresh source pages or
-        # reinterpret literal metadata when independent evidence is unavailable.
-        _check_cancel(check_cancel)
-        diagnostics.record('catalog.checkpoint', catalog_stage='reconciliation')
-        try:
-            period_catalog = read_period_catalog(page)
-        except Exception:
-            diagnostics.record('catalog.validation', catalog_reason='evaluation_error')
-        _check_cancel(check_cancel)
-    unique = deduplicate_inventory(records, period_catalog=period_catalog, year=year)
-    _check_cancel(check_cancel)
-    if any('period_equivalence' in record for record in unique):
-        # Private job evidence is exclusive: never overwrite an earlier snapshot.
-        with (folder / 'period-catalog-reconciliation.json').open('x', encoding='utf-8') as handle:
-            json.dump(period_catalog, handle, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
-        _check_cancel(check_cancel)
-    if len(unique) != len(records):
-        audit.append({'status': 'Deduplicatie / Deduplikasi', 'total': len(records), 'scanned': len(unique), 'selected': len(unique),
-                      'result': 'RECONCILED', 'note': 'Same RecordId appears in multiple status lists. Retained once; all source occurrences preserved. Distinct amendments retain distinct identifiers.'})
-    result = {'npwp': npwp, 'year': year, 'year_basis': basis, 'taxpayer_name': taxpayer_name,
-              'records': unique, 'audit': audit, 'errors': errors, 'sources': sources,
-              'scope_description': 'Hanya SPT Dilaporkan dalam tahun pilihan; seluruh jenis dan pembetulan yang teramati pada daftar tersebut.',
-              'inventory_complete': bool(sources) and not errors and all(e['result'] == 'RECONCILED' for e in audit)}
-    (folder / 'inventory.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
-    # Observe late cache availability before the selection deadline starts.
-    # This never replans filters or changes the already reconciled inventory.
-    if basis == 'period':
-        _check_cancel(check_cancel)
-        diagnostics.record('catalog.checkpoint', catalog_stage='after_inventory')
-        try:
-            plan_year_filters(read_period_catalog(page), year, basis)
-        except CaptureCancelled:
-            raise
-        except Exception:
-            diagnostics.record('catalog.validation', catalog_reason='evaluation_error')
-        _check_cancel(check_cancel)
-    return result
+    return _reconcile_inventory(
+        page, folder, batch_path, audit, sources, errors, npwp, year, basis,
+        taxpayer_name, check_cancel)
 
 
 def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
@@ -4806,6 +5142,89 @@ def _close_detail_resources(observer, group_routes, *, active_error):
         raise failure
 
 
+def _reuse_detail_checkpoint(checkpoint, record, scope, detail_source, run, ordinal,
+                             on_progress, timing):
+    if not checkpoint.exists():
+        return False
+    saved = read_detail_checkpoint(checkpoint, record, scope, detail_source=detail_source)
+    # COMPLETE lama belum membuktikan inspeksi lampiran Badan.
+    # Hanya resume live yang mengambil ulang; ekspor offline tetap kompatibel.
+    needs_financial = record['meta'].get('Jenis Pajak') == 'PPh Badan'
+    if not (saved.get('capture_complete') and (not needs_financial or saved.get('attachments'))):
+        return False
+    diagnostics.record('checkpoint.reused', phase='details')
+    record.update(saved)
+    timing.update(cached=True, source_used=saved.get('detail_source', {}).get('used', 'dom'))
+    diagnostics.record('detail.source', source_used=timing['source_used'],
+                       source_reason='checkpoint_reuse')
+    print(f"Resume {ordinal}/{len(run['records'])}: verified checkpoint", flush=True)
+    if on_progress:
+        on_progress(run, ordinal)
+    return True
+
+
+def _restore_detail_group(page, observer, record, active_group, current_response,
+                          group_routes, history, max_pages, check_cancel):
+    taxpayer_id = list_taxpayer_id(record['list_url'])
+    condition = record.get('list_filter')
+    # Pemulihan daftar harus memakai halaman, ukuran, dan filter asal;
+    # RecordId tetap dicocokkan sebelum View meski posisi baris berubah.
+    group = (record['list_url'], record['list_page'], record.get('list_page_size'),
+             json.dumps(condition, sort_keys=True, ensure_ascii=False))
+    if group != active_group:
+        with diagnostics.measure('list_restore'):
+            observer.request_filter = None
+            group_routes.close()
+            if condition is not None:
+                observer.request_filter = group_routes.enter_context(
+                    InventoryFilterRoute(page, taxpayer_id, condition, check_cancel=check_cancel))
+            current_response = _restore_inventory_page(
+                page, observer, record, taxpayer_id, max_pages, check_cancel,
+                history=history if history['group'] == group else None)
+            history['detail_url'] = None
+            history['group'] = None
+            active_group = group
+    observer._check_state()
+    if condition is not None:
+        validate_partition_response(current_response, condition)
+        if current_response['binding']['request']['Rows'] != record.get('list_page_size'):
+            raise JsonSafetyError('Filtered inventory page size changed during restoration')
+    return taxpayer_id, group, active_group, current_response
+
+
+def _save_listing_identity(record, current_response, scope, folder, ordinal, detail_source):
+    if (detail_source not in ('json-first', 'json-only')
+            or record['meta'].get('Jenis Pajak') not in ('PPN', 'PPh Pasal 21/26', 'PPh Unifikasi', 'PPh Badan')):
+        return
+    from coretax_masa_json import (bind_ppn_listing_identity, bind_pph21_listing_identity,
+                                   bind_unifikasi_listing_identity, bind_corporate_listing_identity)
+    prefix, bind_identity = {
+        'PPN': ('ppn', bind_ppn_listing_identity),
+        'PPh Pasal 21/26': ('pph21', bind_pph21_listing_identity),
+        'PPh Unifikasi': ('unifikasi', bind_unifikasi_listing_identity),
+        'PPh Badan': ('corporate', bind_corporate_listing_identity),
+    }[record['meta']['Jenis Pajak']]
+    identity = bind_identity(current_response, record=record, scope=scope)
+    if not identity['eligible']:
+        return
+    from coretax_pdf import _directories
+    from spt_desktop.output_windows import DirectoryGuard
+    relative = Path('listing-responses') / f'{prefix}-identity-{ordinal:04d}-{uuid4().hex}.json'
+    target = (folder / relative).absolute()
+    with DirectoryGuard() as guard:
+        # Detail-only/resumed collection need not have saved inventory bodies.
+        guard.include(_directories(target.parent.parent))
+        target.parent.mkdir(exist_ok=True)
+        guard.include(_directories(target.parent))
+        with target.open('xb') as handle:
+            handle.write(current_response['body'])
+            handle.flush()
+            os.fsync(handle.fileno())
+    record['source_fields'] = identity['source_fields']
+    record['source_identity'] = {**identity['source_identity'],
+                                 'relative_path': relative.as_posix()}
+
+
 @diagnostics.traced('details')
 def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_progress=None,
                     check_cancel=None, *, detail_source='dom',
@@ -4845,20 +5264,9 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                     try:
                         _check_cancel(check_cancel)
                         checkpoint = checkpoint_dir / f'{ordinal:04d}.json'
-                        if checkpoint.exists():
-                            saved = read_detail_checkpoint(checkpoint, record, scope, detail_source=detail_source)
-                            # COMPLETE lama belum membuktikan inspeksi lampiran Badan.
-                            # Hanya resume live yang mengambil ulang; ekspor offline tetap kompatibel.
-                            needs_financial = record['meta'].get('Jenis Pajak') == 'PPh Badan'
-                            if saved.get('capture_complete') and (not needs_financial or saved.get('attachments')):
-                                diagnostics.record('checkpoint.reused', phase='details')
-                                record.update(saved)
-                                timing.update(cached=True, source_used=saved.get('detail_source', {}).get('used', 'dom'))
-                                diagnostics.record('detail.source', source_used=timing['source_used'], source_reason='checkpoint_reuse')
-                                print(f"Resume {ordinal}/{len(run['records'])}: verified checkpoint", flush=True)
-                                if on_progress:
-                                    on_progress(run, ordinal)
-                                continue
+                        if _reuse_detail_checkpoint(checkpoint, record, scope, detail_source,
+                                                    run, ordinal, on_progress, timing):
+                            continue
                         if detail_limit is not None and attempted >= detail_limit:
                             run['errors'].append({'object': 'Scope', 'phase': 'details', 'message': f'Test detail limit {detail_limit} reached; full export not complete'})
                             break
@@ -4878,30 +5286,9 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                             # record's own unwinding. An unrelated exception
                             # the caller is handling never passes here.
                             try:
-                                taxpayer_id = list_taxpayer_id(record['list_url'])
-                                condition = record.get('list_filter')
-                                # Pemulihan daftar harus memakai halaman, ukuran, dan filter asal;
-                                # RecordId tetap dicocokkan sebelum View meski posisi baris berubah.
-                                group = (record['list_url'], record['list_page'], record.get('list_page_size'),
-                                         json.dumps(condition, sort_keys=True, ensure_ascii=False))
-                                if group != active_group:
-                                    with diagnostics.measure('list_restore'):
-                                        observer.request_filter = None
-                                        group_routes.close()
-                                        if condition is not None:
-                                            observer.request_filter = group_routes.enter_context(
-                                                InventoryFilterRoute(page, taxpayer_id, condition, check_cancel=check_cancel))
-                                        current_response = _restore_inventory_page(
-                                            page, observer, record, taxpayer_id, max_pages, check_cancel,
-                                            history=history if history['group'] == group else None)
-                                        history['detail_url'] = None
-                                        history['group'] = None
-                                        active_group = group
-                                observer._check_state()
-                                if condition is not None:
-                                    validate_partition_response(current_response, condition)
-                                    if current_response['binding']['request']['Rows'] != record.get('list_page_size'):
-                                        raise JsonSafetyError('Filtered inventory page size changed during restoration')
+                                taxpayer_id, group, active_group, current_response = _restore_detail_group(
+                                    page, observer, record, active_group, current_response,
+                                    group_routes, history, max_pages, check_cancel)
                                 identifiers = validate_inventory_rows(current_response['rows'], taxpayer_id)
                                 if record['record_id'] not in identifiers:
                                     raise RuntimeError('Inventoried SPT is not on the expected source page; rerun inventory')
@@ -4913,33 +5300,8 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 _verify_restored_metadata(page, run, record, current_meta,
                                     current_response['rows'][position], folder, ordinal, check_cancel)
                                 observer._check_state()
-                                if detail_source in ('json-first', 'json-only') and record['meta'].get('Jenis Pajak') in ('PPN', 'PPh Pasal 21/26', 'PPh Unifikasi', 'PPh Badan'):
-                                    from coretax_masa_json import (bind_ppn_listing_identity, bind_pph21_listing_identity,
-                                                                   bind_unifikasi_listing_identity, bind_corporate_listing_identity)
-                                    prefix, bind_identity = {
-                                        'PPN': ('ppn', bind_ppn_listing_identity),
-                                        'PPh Pasal 21/26': ('pph21', bind_pph21_listing_identity),
-                                        'PPh Unifikasi': ('unifikasi', bind_unifikasi_listing_identity),
-                                        'PPh Badan': ('corporate', bind_corporate_listing_identity),
-                                    }[record['meta']['Jenis Pajak']]
-                                    identity = bind_identity(current_response, record=record, scope=scope)
-                                    if identity['eligible']:
-                                        from coretax_pdf import _directories
-                                        from spt_desktop.output_windows import DirectoryGuard
-                                        relative = Path('listing-responses') / f'{prefix}-identity-{ordinal:04d}-{uuid4().hex}.json'
-                                        target = (folder / relative).absolute()
-                                        with DirectoryGuard() as guard:
-                                            # Detail-only/resumed collection need not have saved inventory bodies.
-                                            guard.include(_directories(target.parent.parent))
-                                            target.parent.mkdir(exist_ok=True)
-                                            guard.include(_directories(target.parent))
-                                            with target.open('xb') as handle:
-                                                handle.write(current_response['body'])
-                                                handle.flush()
-                                                os.fsync(handle.fileno())
-                                        record['source_fields'] = identity['source_fields']
-                                        record['source_identity'] = {**identity['source_identity'],
-                                                                     'relative_path': relative.as_posix()}
+                                _save_listing_identity(record, current_response, scope, folder,
+                                                       ordinal, detail_source)
                                 session = nullcontext(None)
                                 if detail_source in ('json-first', 'json-only'):
                                     from coretax_json_capture import DetailJsonCapture

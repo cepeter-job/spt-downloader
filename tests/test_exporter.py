@@ -20,6 +20,21 @@ def test_workbook_preserves_npwp_as_text(tmp_path):
     assert wb['Ringkasan']['B6'].value == 'PARTIAL'
 
 
+def test_summary_caption_keeps_unicode_bullet_after_save_and_reopen(tmp_path):
+    from openpyxl import Workbook
+    run = {'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+           'taxpayer_name': 'Authorized taxpayer', 'records': [], 'complete': False}
+    wb = Workbook()
+    app._export_summary_sheet(wb, run, [])
+    path = tmp_path / 'summary.xlsx'
+    wb.save(path)
+    wb.close()
+    reopened = load_workbook(path)
+    assert reopened['Ringkasan']['A2'].value == (
+        'READ-ONLY \u2022 Data perpajakan rahasia / Confidential')
+    reopened.close()
+
+
 def test_detail_workbook_is_navigable_and_treats_source_formulas_as_text(tmp_path):
     run = {'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
            'taxpayer_name': 'Test fixture only', 'complete': True, 'started_at': 'fixture',

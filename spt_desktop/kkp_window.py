@@ -106,148 +106,8 @@ class _CatalogChoice(ttk.Frame):
         return {'worksheet': worksheet, 'tax_objects': objects}
 
 
-class KkpWindow(tk.Toplevel):
-    def __init__(self, root, year, start, respond, close, *, catalog=None, catalog_refresh=False, parent=None):
-        super().__init__(parent or root)
-        self.start_batch, self.respond = start, respond
-        self.catalog_refresh = catalog_refresh
-        # The generator needs a normal native maximize/restore button.
-        # Keep the small catalog-refresh dialog transient.
-        if catalog_refresh:
-            self.transient(parent or root)
-        self.title(copy_text('settings.kkp.catalog.refresh' if catalog_refresh else 'tools.kkp'))
-        scale = configure_dialog(self, root, size_dip=(700, 190) if catalog_refresh else (1000, 650))
-        def px(value):
-            return dip_to_px(value, scale)
-        self.protocol('WM_DELETE_WINDOW', close)
-        self.bind('<Escape>', lambda _event: close())
-
-        shell = ttk.Frame(self, padding=px(20), style='SPT.Card.TFrame')
-        shell.pack(fill='both', expand=True)
-        footer = ttk.Frame(shell, style='SPT.Card.TFrame')
-        footer.pack(side='bottom', fill='x')
-        footer.columnconfigure(0, weight=1)
-        body = ttk.Frame(shell, style='SPT.Card.TFrame')
-        body.pack(fill='both', expand=True)
-        body.columnconfigure(0, weight=1)
-        self.url = tk.StringVar(self)
-        ttk.Label(body, text=copy_text('kkp.url'), style='SPT.TLabel').grid(row=0, sticky='w', pady=(0, px(4)))
-        url_entry = ttk.Entry(body, textvariable=self.url, style='SPT.TEntry')
-        url_entry.grid(row=1, column=0, sticky='ew')
-
-        self._url_placeholder = tk.Label(url_entry, text=copy_text('kkp.url.placeholder'),
-                                         background='SystemWindow', foreground='#64748b',
-                                         font='SPTToolsBody', anchor='w', padx=0, pady=0, cursor='xterm')
-        self._url_focused = False
-        url_entry.bind('<FocusIn>', self._url_focus_in, add='+')
-        url_entry.bind('<FocusOut>', self._url_focus_out, add='+')
-        self._url_placeholder.bind('<Button-1>', self._focus_url_placeholder)
-        self._placeholder_gap = px(8)
-        self.settings = [url_entry]
-        self.dates = []
-        self.taxes = {}
-        self.choice_fields = {}
-        self._active = False
-        self._batch_config = None
-        self._retry_config = None
-        self._plan_digest = None
-        self._delete_selected: tuple[str, ...] = ()
-        self._inventory_received = False
-        self._tax_traces = [(self.url, self.url.trace_add('write', self._update_placeholder))]
-        self._update_placeholder()
-        self.bind('<Destroy>', self._release_tax_traces, add='+')
-        panes = ttk.Panedwindow(body, orient='horizontal')
-        results = ttk.Frame(panes, style='SPT.Card.TFrame')
-        if not catalog_refresh:
-            self.url_error = ttk.Label(body, text=copy_text('kkp.error.url_empty'),
-                                       style='SPT.Error.TLabel', foreground='#b91c1c')
-            self.url_error.grid(row=2, sticky='w', pady=(px(4), 0))
-            self.url_error.grid_remove()
-            self._tax_traces.append((self.url, self.url.trace_add('write', self._clear_url_error)))
-            dates = ttk.Frame(body, style='SPT.Card.TFrame')
-            dates.grid(row=3, sticky='w', pady=px(10))
-            for index, (label, default_month) in enumerate(
-                    (('kkp.start', '01'), ('kkp.end', '12'))):
-                month = tk.StringVar(self, default_month)
-                year_value = tk.StringVar(self, year)
-                self.dates.append((month, year_value))
-                column = index * 3
-                ttk.Label(dates, text=copy_text(label), style='SPT.TLabel').grid(
-                    row=0, column=column, padx=(0, px(4)))
-                month_box = ttk.Combobox(dates, width=4, state='readonly', textvariable=month,
-                                         values=tuple(f'{number:02}' for number in range(1, 13)))
-                month_box.grid(row=0, column=column + 1, padx=(0, px(4)))
-                year_box = ttk.Entry(dates, width=6, textvariable=year_value, style='SPT.TEntry')
-                year_box.grid(row=0, column=column + 2, padx=(0, px(16)))
-                self.settings.extend((month_box, year_box))
-
-            body.rowconfigure(4, weight=1)
-            panes.grid(row=4, sticky='nsew')
-            selection_pane = ttk.Frame(panes, style='SPT.Card.TFrame', padding=(0, 0, px(8), 0))
-            selection_pane.columnconfigure(0, weight=1)
-            panes.add(selection_pane, weight=1)
-            panes.add(results, weight=2)
-            panes.bind('<Map>', lambda _event: panes.sashpos(0, min(px(385), panes.winfo_width() * 44 // 100)))
-            checks = ttk.Frame(selection_pane, style='SPT.Card.TFrame')
-            checks.grid(row=0, sticky='w', pady=(0, px(5)))
-            self._tax_labels = {'rupiah': copy_text('kkp.tax.rupiah'), 'dolar': copy_text('kkp.tax.dolar'),
-                                'pph21': copy_text('kkp.tax.pph21'), 'unifikasi': copy_text('kkp.tax.unifikasi'),
-                                'ppn': copy_text('kkp.tax.ppn')}
-            short_labels = {'rupiah': copy_text('kkp.tab.rupiah'), 'dolar': copy_text('kkp.tab.dolar')}
-            style = ttk.Style(self)
-            style.configure('SPT.Kkp.TNotebook.Tab', font='SPTToolsBody')
-            style.map('SPT.Kkp.TNotebook.Tab',
-                      foreground=[('selected', '#1d4ed8')], background=[('selected', '#dbeafe')],
-                      font=[('selected', 'SPTToolsLabel')])
-            self._choice_tabs = ttk.Notebook(selection_pane, style='SPT.Kkp.TNotebook')
-            self._choice_tabs.enable_traversal()
-            self._selected_tax = tk.Label(selection_pane, anchor='w', background='#dbeafe',
-                                          foreground='#1e3a8a', font='SPTToolsLabel', padx=px(8), pady=px(4))
-            self._selected_tax.grid(row=1, sticky='ew', pady=(0, px(3)))
-            self._selected_tax.grid_remove()
-            self._choice_tabs.bind('<<NotebookTabChanged>>', self._highlight_tax)
-            for index, (kind, label) in enumerate(self._tax_labels.items()):
-                variable = tk.BooleanVar(self)
-                self.taxes[kind] = variable
-                check = ttk.Checkbutton(checks, text=label, variable=variable)
-                check.grid(row=index // 2, column=index % 2, sticky='w', padx=(0, px(7)))
-                self.settings.append(check)
-                choice = _CatalogChoice(self._choice_tabs, kind=kind, scale=scale)
-                self.choice_fields[kind] = choice
-                self._choice_tabs.add(choice, text=short_labels.get(kind, label))
-                self._choice_tabs.hide(choice)
-                token = variable.trace_add('write', lambda *_args, kind=kind: self._tax_changed(kind))
-                self._tax_traces.append((variable, token))
-            self._choice_tabs.grid(row=2, sticky='ew')
-            self._choice_tabs.grid_remove()
-            self.set_catalog(catalog or {})
-
-        review = ttk.Frame(footer, style='SPT.Card.TFrame')
-        if not catalog_refresh:
-            review.grid(row=0, sticky='ew')
-        review.columnconfigure(0, weight=1)
-        self.prompt = tk.StringVar(self)
-        self.selection = tk.StringVar(self)
-        ttk.Label(review, textvariable=self.prompt, style='SPT.TLabel',
-                  wraplength=px(880)).grid(row=0, column=0, columnspan=2, sticky='w')
-        self.option = ttk.Combobox(review, state='readonly', textvariable=self.selection)
-        self.option.grid(row=1, column=0, sticky='ew', pady=(px(4), px(8)))
-        self.option.bind('<<ComboboxSelected>>', self._choice_changed)
-        self.live_picker, self.live_objects = _object_picker(review)
-        self.live_picker.grid(row=1, column=0, sticky='ew', pady=(px(4), px(8)))
-        self.live_objects.bind('<<ListboxSelect>>', self._choice_changed)
-        self.advance = ttk.Button(review, command=self._reply, style='SPT.Primary.TButton')
-        self.advance.grid(row=1, column=1, padx=(px(8), 0), pady=(px(4), px(8)))
-        self.all_kkp_selected = tk.BooleanVar(self, value=False)
-        self.select_all_kkp = ttk.Checkbutton(review, text=copy_text('kkp.delete.select_all'),
-                                              variable=self.all_kkp_selected, command=self._select_all_delete)
-        self.select_all_kkp.grid(row=2, column=0, sticky='w', pady=(0, px(4)))
-        self._hide_request()
-
-        self.status = tk.StringVar(self)
-        status_label = ttk.Label(footer, textvariable=self.status, style='SPT.TLabel')
-        status_label.grid(row=1, sticky='ew', pady=(px(4), px(8)))
-        status_label.bind('<Configure>', lambda event: status_label.configure(wraplength=event.width))
+class _KkpBuildMixin:
+    def _build_results(self, results, *, px, catalog_refresh):
         results.columnconfigure(0, weight=1)
         results.rowconfigure(0, weight=1)
         table = ttk.Frame(results, style='SPT.Card.TFrame')
@@ -280,6 +140,7 @@ class KkpWindow(tk.Toplevel):
         self.preview.bind('<Button-1>', self._toggle_delete_row)
         self.preview.bind('<Double-Button-1>', self._toggle_delete_row)
 
+    def _build_actions(self, footer, *, close, px, catalog_refresh):
         actions = ttk.Frame(footer, style='SPT.Card.TFrame')
         actions.grid(row=2, sticky='ew')
         self._actions = actions
@@ -315,11 +176,6 @@ class KkpWindow(tk.Toplevel):
         self._secondary_actions.bind('<Configure>', self._layout_actions)
         self.close_button.bind('<Configure>', self._layout_actions)
         self._layout_actions()
-        self.verified = 0
-        self.confirmed = False
-        self.existing = set()
-        # Show the example until the user enters the URL field.
-        self.focus_set()
 
     def _layout_actions(self, *_args):
         if self.catalog_refresh:
@@ -339,10 +195,8 @@ class KkpWindow(tk.Toplevel):
             self._secondary_actions.grid(row=0, column=1, columnspan=1, sticky='w', pady=0, padx=(gap, 0))
             self.close_button.grid(row=0, column=2, sticky='e')
 
-    def set_catalog(self, catalog):
-        for kind, choice in self.choice_fields.items():
-            choice.set_worksheets(catalog.get(kind, {}))
 
+class _KkpFormMixin:
     def _tax_changed(self, kind):
         if kind in ('rupiah', 'dolar') and self.taxes[kind].get():
             other = 'dolar' if kind == 'rupiah' else 'rupiah'
@@ -424,6 +278,8 @@ class KkpWindow(tk.Toplevel):
         self._clear_url_error()
         return True
 
+
+class _KkpActionsMixin:
     def _start(self):
         if self._active or (not self.catalog_refresh and not self._require_url()):
             return
@@ -561,6 +417,8 @@ class KkpWindow(tk.Toplevel):
         self.close_button.configure(text=copy_text('action.stop' if active else 'tools.close'))
         self.close_button.state(['!disabled'])
 
+
+class _KkpRequestMixin:
     def _hide_request(self):
         self.pending = None
         self.digest = None
@@ -655,6 +513,8 @@ class KkpWindow(tk.Toplevel):
         else:
             self.status.set(copy_text('kkp.processing' if accepted else 'kkp.error.response'))
 
+
+class _KkpPresentMixin:
     def present(self, request_id, payload):
         if self.catalog_refresh:
             raise ValueError('Catalog refresh cannot request an action')
@@ -740,6 +600,8 @@ class KkpWindow(tk.Toplevel):
             self.advance.state(['disabled'])
             self.advance.grid()
 
+
+class _KkpJobUpdateMixin:
     def update_job(self, event):
         self.status.set(event.get('message', ''))
         count = event.get('processed')
@@ -838,3 +700,163 @@ class KkpWindow(tk.Toplevel):
             self._retry_config = config
         if self._retry_config is not None:
             self.retry.pack(side='left', after=self.load, padx=(self._retry_gap, 0))
+
+
+class KkpWindow(_KkpBuildMixin, _KkpFormMixin, _KkpActionsMixin, _KkpRequestMixin, _KkpPresentMixin, _KkpJobUpdateMixin, tk.Toplevel):
+    def __init__(self, root, year, start, respond, close, *, catalog=None, catalog_refresh=False, parent=None):
+        super().__init__(parent or root)
+        self.start_batch, self.respond = start, respond
+        self.catalog_refresh = catalog_refresh
+        # The generator needs a normal native maximize/restore button.
+        # Keep the small catalog-refresh dialog transient.
+        if catalog_refresh:
+            self.transient(parent or root)
+        self.title(copy_text('settings.kkp.catalog.refresh' if catalog_refresh else 'tools.kkp'))
+        scale = configure_dialog(self, root, size_dip=(700, 190) if catalog_refresh else (1000, 650))
+        def px(value):
+            return dip_to_px(value, scale)
+        self.protocol('WM_DELETE_WINDOW', close)
+        self.bind('<Escape>', lambda _event: close())
+
+        shell = ttk.Frame(self, padding=px(20), style='SPT.Card.TFrame')
+        shell.pack(fill='both', expand=True)
+        footer = ttk.Frame(shell, style='SPT.Card.TFrame')
+        footer.pack(side='bottom', fill='x')
+        footer.columnconfigure(0, weight=1)
+        body = ttk.Frame(shell, style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        self.url = tk.StringVar(self)
+        ttk.Label(body, text=copy_text('kkp.url'), style='SPT.TLabel').grid(row=0, sticky='w', pady=(0, px(4)))
+        url_entry = ttk.Entry(body, textvariable=self.url, style='SPT.TEntry')
+        url_entry.grid(row=1, column=0, sticky='ew')
+
+        self._url_placeholder = tk.Label(url_entry, text=copy_text('kkp.url.placeholder'),
+                                         background='SystemWindow', foreground='#64748b',
+                                         font='SPTToolsBody', anchor='w', padx=0, pady=0, cursor='xterm')
+        self._url_focused = False
+        url_entry.bind('<FocusIn>', self._url_focus_in, add='+')
+        url_entry.bind('<FocusOut>', self._url_focus_out, add='+')
+        self._url_placeholder.bind('<Button-1>', self._focus_url_placeholder)
+        self._placeholder_gap = px(8)
+        self.settings = [url_entry]
+        self.dates = []
+        self.taxes = {}
+        self.choice_fields = {}
+        self._active = False
+        self._batch_config = None
+        self._retry_config = None
+        self._plan_digest = None
+        self._delete_selected: tuple[str, ...] = ()
+        self._inventory_received = False
+        self._tax_traces = [(self.url, self.url.trace_add('write', self._update_placeholder))]
+        self._update_placeholder()
+        self.bind('<Destroy>', self._release_tax_traces, add='+')
+        panes = ttk.Panedwindow(body, orient='horizontal')
+        results = ttk.Frame(panes, style='SPT.Card.TFrame')
+        if not catalog_refresh:
+            self._build_selection(body, panes, results, px=px, scale=scale, year=year,
+                                  catalog=catalog or {})
+
+        review = ttk.Frame(footer, style='SPT.Card.TFrame')
+        if not catalog_refresh:
+            review.grid(row=0, sticky='ew')
+        review.columnconfigure(0, weight=1)
+        self.prompt = tk.StringVar(self)
+        self.selection = tk.StringVar(self)
+        ttk.Label(review, textvariable=self.prompt, style='SPT.TLabel',
+                  wraplength=px(880)).grid(row=0, column=0, columnspan=2, sticky='w')
+        self.option = ttk.Combobox(review, state='readonly', textvariable=self.selection)
+        self.option.grid(row=1, column=0, sticky='ew', pady=(px(4), px(8)))
+        self.option.bind('<<ComboboxSelected>>', self._choice_changed)
+        self.live_picker, self.live_objects = _object_picker(review)
+        self.live_picker.grid(row=1, column=0, sticky='ew', pady=(px(4), px(8)))
+        self.live_objects.bind('<<ListboxSelect>>', self._choice_changed)
+        self.advance = ttk.Button(review, command=self._reply, style='SPT.Primary.TButton')
+        self.advance.grid(row=1, column=1, padx=(px(8), 0), pady=(px(4), px(8)))
+        self.all_kkp_selected = tk.BooleanVar(self, value=False)
+        self.select_all_kkp = ttk.Checkbutton(review, text=copy_text('kkp.delete.select_all'),
+                                              variable=self.all_kkp_selected, command=self._select_all_delete)
+        self.select_all_kkp.grid(row=2, column=0, sticky='w', pady=(0, px(4)))
+        self._hide_request()
+
+        self.status = tk.StringVar(self)
+        status_label = ttk.Label(footer, textvariable=self.status, style='SPT.TLabel')
+        status_label.grid(row=1, sticky='ew', pady=(px(4), px(8)))
+        status_label.bind('<Configure>', lambda event: status_label.configure(wraplength=event.width))
+        self._build_results(results, px=px, catalog_refresh=catalog_refresh)
+
+        self._build_actions(footer, close=close, px=px, catalog_refresh=catalog_refresh)
+        self.verified = 0
+        self.confirmed = False
+        self.existing = set()
+        # Show the example until the user enters the URL field.
+        self.focus_set()
+
+    def _build_selection(self, body, panes, results, *, px, scale, year, catalog):
+        self.url_error = ttk.Label(body, text=copy_text('kkp.error.url_empty'),
+                                   style='SPT.Error.TLabel', foreground='#b91c1c')
+        self.url_error.grid(row=2, sticky='w', pady=(px(4), 0))
+        self.url_error.grid_remove()
+        self._tax_traces.append((self.url, self.url.trace_add('write', self._clear_url_error)))
+        dates = ttk.Frame(body, style='SPT.Card.TFrame')
+        dates.grid(row=3, sticky='w', pady=px(10))
+        for index, (label, default_month) in enumerate(
+                (('kkp.start', '01'), ('kkp.end', '12'))):
+            month = tk.StringVar(self, default_month)
+            year_value = tk.StringVar(self, year)
+            self.dates.append((month, year_value))
+            column = index * 3
+            ttk.Label(dates, text=copy_text(label), style='SPT.TLabel').grid(
+                row=0, column=column, padx=(0, px(4)))
+            month_box = ttk.Combobox(dates, width=4, state='readonly', textvariable=month,
+                                     values=tuple(f'{number:02}' for number in range(1, 13)))
+            month_box.grid(row=0, column=column + 1, padx=(0, px(4)))
+            year_box = ttk.Entry(dates, width=6, textvariable=year_value, style='SPT.TEntry')
+            year_box.grid(row=0, column=column + 2, padx=(0, px(16)))
+            self.settings.extend((month_box, year_box))
+
+        body.rowconfigure(4, weight=1)
+        panes.grid(row=4, sticky='nsew')
+        selection_pane = ttk.Frame(panes, style='SPT.Card.TFrame', padding=(0, 0, px(8), 0))
+        selection_pane.columnconfigure(0, weight=1)
+        panes.add(selection_pane, weight=1)
+        panes.add(results, weight=2)
+        panes.bind('<Map>', lambda _event: panes.sashpos(0, min(px(385), panes.winfo_width() * 44 // 100)))
+        checks = ttk.Frame(selection_pane, style='SPT.Card.TFrame')
+        checks.grid(row=0, sticky='w', pady=(0, px(5)))
+        self._tax_labels = {'rupiah': copy_text('kkp.tax.rupiah'), 'dolar': copy_text('kkp.tax.dolar'),
+                            'pph21': copy_text('kkp.tax.pph21'), 'unifikasi': copy_text('kkp.tax.unifikasi'),
+                            'ppn': copy_text('kkp.tax.ppn')}
+        short_labels = {'rupiah': copy_text('kkp.tab.rupiah'), 'dolar': copy_text('kkp.tab.dolar')}
+        style = ttk.Style(self)
+        style.configure('SPT.Kkp.TNotebook.Tab', font='SPTToolsBody')
+        style.map('SPT.Kkp.TNotebook.Tab',
+                  foreground=[('selected', '#1d4ed8')], background=[('selected', '#dbeafe')],
+                  font=[('selected', 'SPTToolsLabel')])
+        self._choice_tabs = ttk.Notebook(selection_pane, style='SPT.Kkp.TNotebook')
+        self._choice_tabs.enable_traversal()
+        self._selected_tax = tk.Label(selection_pane, anchor='w', background='#dbeafe',
+                                      foreground='#1e3a8a', font='SPTToolsLabel', padx=px(8), pady=px(4))
+        self._selected_tax.grid(row=1, sticky='ew', pady=(0, px(3)))
+        self._selected_tax.grid_remove()
+        self._choice_tabs.bind('<<NotebookTabChanged>>', self._highlight_tax)
+        for index, (kind, label) in enumerate(self._tax_labels.items()):
+            variable = tk.BooleanVar(self)
+            self.taxes[kind] = variable
+            check = ttk.Checkbutton(checks, text=label, variable=variable)
+            check.grid(row=index // 2, column=index % 2, sticky='w', padx=(0, px(7)))
+            self.settings.append(check)
+            choice = _CatalogChoice(self._choice_tabs, kind=kind, scale=scale)
+            self.choice_fields[kind] = choice
+            self._choice_tabs.add(choice, text=short_labels.get(kind, label))
+            self._choice_tabs.hide(choice)
+            token = variable.trace_add('write', lambda *_args, kind=kind: self._tax_changed(kind))
+            self._tax_traces.append((variable, token))
+        self._choice_tabs.grid(row=2, sticky='ew')
+        self._choice_tabs.grid_remove()
+        self.set_catalog(catalog)
+
+    def set_catalog(self, catalog):
+        for kind, choice in self.choice_fields.items():
+            choice.set_worksheets(catalog.get(kind, {}))
