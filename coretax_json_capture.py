@@ -2725,6 +2725,19 @@ class DetailJsonCapture:
             self._cancel(check_cancel)
             return None, 'reset_timeout'
 
+    def _notify_attachment_progress(self, done, total, mode):
+        callback = getattr(self, 'on_attachment_progress', None)
+        if not callable(callback):
+            return
+        try:
+            callback('L3-B', done, total, None, mode=mode)
+        except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
+            pass
+
+    def report_attachment_fallback(self):
+        """Bounded reset at the verified DOM fallback boundary; no new RPC."""
+        self._notify_attachment_progress(0, None, 'fallback')
+
     def _report_l3b_progress(self, pages, total):
         # Counts only; never expose query parameters, identity or source rows.
         # Best-effort console output cannot authorize or interrupt capture.
@@ -2734,12 +2747,7 @@ class DetailJsonCapture:
             print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
         except (OSError, ValueError):
             pass
-        callback = getattr(self, 'on_attachment_progress', None)
-        if callable(callback):
-            try:
-                callback('L3-B', pages, total, None, mode='direct_api')
-            except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
-                pass
+        self._notify_attachment_progress(pages, total, 'direct_api')
 
     def acquire_l3b_pages(self, table, record, max_pages, check_cancel):
         """Opt-in native acquisition; original packets still pass all v1 gates."""

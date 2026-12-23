@@ -68,7 +68,7 @@ class Progress:
                                             or (total is not None and verified > total)
                                             or verified > done))):
             raise ValueError('Invalid attachment progress')
-        if mode is not None and mode not in ATTACHMENT_MODES:
+        if mode is not None and (not isinstance(mode, str) or mode not in ATTACHMENT_MODES):
             raise ValueError('Invalid attachment mode')
         values = {'attachment': label, 'attachment_done': done,
                   'attachment_mode': mode} if mode is not None else {'attachment': label, 'attachment_done': done}
@@ -76,9 +76,9 @@ class Progress:
             values['attachment_total'] = total
         if verified is not None:
             values['attachment_verified'] = verified
-        self._send('details', self.percent,
-                   f'Lampiran {label}: {done}' + (f'/{total}' if total is not None else '') + '.',
-                   **values)
+        message = (f'Lampiran {label}: {done}/{total}.' if total is not None
+                   else f'Lampiran {label}: {done} halaman; total belum diketahui.')
+        self._send('details', self.percent, message, **values)
 
     def faktur_publishing(self):
         self._send('publish', 99, 'Menyimpan CSV detail faktur ke Downloads…')

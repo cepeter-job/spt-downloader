@@ -31,6 +31,8 @@ def test_progress_attachment_rejects_invalid_counts_and_never_certifies_complete
         progress.attachment('L3-B', 1, 5, 2)
     with pytest.raises(ValueError):
         progress.attachment('L3-B', 1, 5, mode='unknown')
+    with pytest.raises(ValueError):
+        progress.attachment('L3-B', 1, 5, mode=['direct_api'])
 
     progress.finished(False, None, status='PARTIAL')
     with pytest.raises(RuntimeError):
@@ -86,8 +88,9 @@ def test_reduce_export_attachment_progress_is_bounded_and_non_authoritative():
     terminal_state = reduce_export(state, complete, controller_active=False)
     assert reduce_export(terminal_state, event, controller_active=True) == terminal_state
 
-    # Stopping state blocks later progress.
+    # Stopping state blocks later progress and clears the current attachment.
     stopping_state = mark_stopping(state)
+    assert stopping_state.attachment is None
     assert reduce_export(stopping_state, event, controller_active=True) == stopping_state
 
     # Missing counts do not clear prior attachment progress.
@@ -104,6 +107,8 @@ def test_l3b_producer_reports_bounded_progress_and_narrows_callback_errors():
         (label, done, total, verified, mode))
     DetailJsonCapture._report_l3b_progress(stub, 2, 5)
     assert seen == [('L3-B', 2, 5, None, 'direct_api')]
+    DetailJsonCapture.report_attachment_fallback(stub)
+    assert seen[-1] == ('L3-B', 0, None, None, 'fallback')
 
     def reject(*args, **kwargs):
         raise ValueError('terminal')
@@ -119,6 +124,26 @@ def test_l3b_producer_reports_bounded_progress_and_narrows_callback_errors():
         DetailJsonCapture._report_l3b_progress(stub, 2, 5)
 
 
+def test_attachment_progress_routes_through_message_annotation_to_ui_copy():
+    from spt_desktop.event_messages import annotate_message, message_presentation
+    from spt_desktop.ui_copy import copy_text
+
+    emitted = []
+    progress = Progress('job-a', emitted.append)
+    progress.attachment('L3-B', 1, 3, 1, mode='direct_api')
+    progress.attachment('L3-B', 2, None, None, mode='fallback')
+    coded = [annotate_message(event, 'export') for event in emitted]
+    assert [event['message_code'] for event in coded] == [
+        'progress.attachment', 'progress.attachment_unknown_total',
+    ]
+    for event in coded:
+        assert parse_event(json.dumps(event) + '\n', 'job-a') == event
+    key, values = message_presentation(coded[0], 'export')
+    assert copy_text(key, **values) == 'Lampiran L3-B: 1/3.'
+    key, values = message_presentation(coded[1], 'export')
+    assert copy_text(key, **values) == 'Lampiran L3-B: 2 halaman; total belum diketahui.'
+
+
 @pytest.mark.parametrize('values', [
     {'attachment': '', 'attachment_done': 1},
     {'attachment': 'x' * 65, 'attachment_done': 1},
@@ -131,6 +156,17 @@ def test_l3b_producer_reports_bounded_progress_and_narrows_callback_errors():
 def test_reduce_export_ignores_invalid_attachment_progress(values):
     state = begin_export('job-a', NPWP, '2025')
     assert reduce_export(state, make_event(**values), controller_active=True) == state
+
+
+def test_reduce_export_fallback_reset_replaces_stale_direct_progress():
+    state = begin_export('job-a', NPWP, '2025')
+    direct = make_event(attachment='L3-B', attachment_done=3, attachment_total=3,
+                        attachment_mode='direct_api')
+    state = reduce_export(state, direct, controller_active=True)
+    fallback = make_event(attachment='L3-B', attachment_done=0, attachment_mode='fallback')
+    state = reduce_export(state, fallback, controller_active=True)
+    assert state.attachment is not None
+    assert (state.attachment.done, state.attachment.total, state.attachment.mode) == (0, None, 'fallback')
 
 
 def test_reduce_export_preserves_spt_details_and_clears_attachment_at_boundaries():

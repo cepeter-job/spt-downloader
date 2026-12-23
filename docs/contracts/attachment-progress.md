@@ -33,7 +33,8 @@ In scope (implemented pilot):
 - Job-bound, stale-event rejection and terminal protection.
 
 Remaining for #435:
-- DOM fallback progress producer (no fallback/DOM producer exists yet).
+- DOM fallback page-counting producer (fallback reset exists; verified DOM
+  page counts are not emitted yet).
 
 Out of scope:
 - L4, L10-A, L11-A, financial-statement attachments until their own verified counters are available.
@@ -109,6 +110,12 @@ Rules:
 - Comparison-mode double reads are not counted twice.
 - Stop and portal-blocked paths do not emit a final attachment-progress event.
 - No additional network calls are made solely for progress.
+- When the native L3-B gate fails and the return enters DOM fallback, emit one
+  bounded fallback reset (`attachment_done=0`, unknown total, `mode=fallback`)
+  at the existing verified fallback boundary. DOM page counting stays deferred.
+- Producer and worker attachment progress messages use reviewed event-message
+  codes (`progress.attachment` / `progress.attachment_unknown_total`) so the
+  packaged worker never displays the generic unavailable-message fallback.
 - Producer callback errors are narrowed to `(RuntimeError, ValueError)`; other
   errors propagate. The worker callback catches the same pair because
   `Progress.attachment` raises only those for terminal or invalid progress.

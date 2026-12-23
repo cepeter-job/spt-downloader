@@ -5,6 +5,8 @@ COUNT_PARAMETERS = {
     'overwrite.files_count': frozenset({'count'}),
     'download.details.body': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
+    'worker.progress.attachment': frozenset({'attachment_done', 'attachment_total'}),
+    'worker.progress.attachment_unknown_total': frozenset({'attachment_done'}),
     'worker.progress.mpn': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.faktur': frozenset({'processed', 'total'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),

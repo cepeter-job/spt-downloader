@@ -438,6 +438,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.progress.home">Beranda Coretax terdeteksi; membuka Pencarian WP untuk verifikasi sesi…</string>
   <string id="worker.progress.inventory">Membaca daftar SPT…</string>
   <string id="worker.progress.details">SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.attachment">Lampiran L3-B: {attachment_done}/{attachment_total}.</string>
+  <string id="worker.progress.attachment_unknown_total">Lampiran L3-B: {attachment_done} halaman; total belum diketahui.</string>
   <string id="worker.progress.mpn_scope">Memeriksa NPWP sebelum membaca MPN…</string>
   <string id="worker.progress.mpn">MPN: induk dibaca {processed}/{total}; pembayaran terpilih {verified}.</string>
   <string id="worker.progress.faktur">Detail faktur: {processed}/{total} kombinasi masa pajak dan peran selesai diproses.</string>

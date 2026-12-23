@@ -197,7 +197,7 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
 def mark_stopping(state: ExportState) -> ExportState:
     if not state.job_id or state.terminal_status or state.view_state == 'stopping':
         return state
-    return replace(state, view_state='stopping', consent=None)
+    return replace(state, view_state='stopping', consent=None, attachment=None)
 
 
 def record_reply(state: ExportState, *, job_id: str, kind: str, request_id: str,

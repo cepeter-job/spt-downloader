@@ -4282,6 +4282,11 @@ def _identity_checked_packets(packets, record, scope):
         yield packet
 
 
+def _report_attachment_fallback(capture, corporate):
+    if corporate and getattr(capture, 'l3b_api_first', False):
+        capture.report_attachment_fallback()
+
+
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
     if detail_source not in ('json-first', 'json-only'):
         raise ValueError('JSON detail capture requires json-first or json-only')
@@ -4416,6 +4421,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
+            _report_attachment_fallback(capture, corporate)
             options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
                                     record=record, folder=folder, **options, **pdf_options)

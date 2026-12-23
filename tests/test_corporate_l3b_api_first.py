@@ -391,12 +391,23 @@ def test_reset_then_native_capture_and_replay(browser, monkeypatch, tmp_path):
 
 def test_l3b_api_progress_reports_verified_pages_only(browser, monkeypatch, tmp_path, capsys):
     from spt_desktop import diagnostics
+    from spt_desktop.controller import parse_event
+    from spt_desktop.event_messages import annotate_message
+    from spt_desktop.events import Progress
+    from spt_desktop.ui_state import begin_export, reduce_export
     from test_diagnostics import records
     fixture = ApiFixture(browser, monkeypatch, 'ok')
+    attachment_events = []
+    progress = Progress('job-a', attachment_events.append)
+
+    def on_attachment_progress(label, done, total, verified=None, *, mode=None):
+        progress.attachment(label, done, total, verified, mode=mode)
+
     try:
         with diagnostics.session(tmp_path / 'log', 'cli') as log:
             with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
-                                   tmp_path, l3b_api_first=True) as capture:
+                                   tmp_path, l3b_api_first=True,
+                                   on_attachment_progress=on_attachment_progress) as capture:
                 page = open_selected(fixture, capture)
                 fixture.prepare(page)
                 forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE, capture,
@@ -405,10 +416,37 @@ def test_l3b_api_progress_reports_verified_pages_only(browser, monkeypatch, tmp_
             assert log.flush()
         progress = [e for e in records(tmp_path / 'log') if e['event'] == 'corporate.l3b_api_progress']
         assert [(e['pages'], e['total'], e['percent']) for e in progress] == [(1,2,50.0),(2,2,100.0)]
+        assert [(e['attachment_done'], e['attachment_total'], e['attachment_mode'])
+                for e in attachment_events] == [(1, 2, 'direct_api'), (2, 2, 'direct_api')]
+        coded = [annotate_message(event, 'export') for event in attachment_events]
+        assert [event['message_code'] for event in coded] == ['progress.attachment', 'progress.attachment']
+        state = begin_export('job-a', '0000000000000001', '2025')
+        for event in coded:
+            parsed = parse_event(json.dumps(event), 'job-a')
+            assert parsed is not None
+            state = reduce_export(state, parsed, controller_active=True)
+        assert state.attachment is not None
+        assert (state.attachment.done, state.attachment.total, state.attachment.mode) == (2, 2, 'direct_api')
         output = capsys.readouterr().out
         assert 'L3-B API: 1/2 pages (50.0%)' in output
         assert 'L3-B API: 2/2 pages (100.0%)' in output
         assert 'SYNTHETIC' not in output
+    finally:
+        fixture.close()
+
+
+def test_l3b_api_progress_is_silent_without_opt_in(browser, monkeypatch, tmp_path):
+    fixture = ApiFixture(browser, monkeypatch, 'ok')
+    attachment_events = []
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                               tmp_path, l3b_api_first=False,
+                               on_attachment_progress=lambda *a, **k: attachment_events.append((a, k))) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                approved_digest=fixture.pins[ASSET])
+        assert attachment_events == []
     finally:
         fixture.close()
 
@@ -420,6 +458,7 @@ def test_l3b_api_stop_after_verified_page_keeps_partial_packets(
     from test_diagnostics import records
 
     fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
+    attachment_events = []
     real_dispose = ElementHandle.dispose
     disposed = []
 
@@ -449,13 +488,17 @@ def test_l3b_api_stop_after_verified_page_keeps_partial_packets(
         with diagnostics.session(tmp_path / 'log', 'cli') as log:
             with pytest.raises(driver.CaptureCancelled):
                 with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
-                                       corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+                                       corpus.SCOPE, tmp_path, l3b_api_first=True,
+                                       on_attachment_progress=lambda label, done, total,
+                                       verified=None, *, mode=None: attachment_events.append(
+                                           (label, done, total, verified, mode))) as capture:
                     page = open_selected(fixture, capture)
                     fixture.prepare(page)
                     coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE,
                         capture, approved_digest=fixture.pins[ASSET], check_cancel=stop)
             assert log.flush()
         assert verified == [0, 10]
+        assert attachment_events == [('L3-B', 1, 3, None, 'direct_api')]
         assert fixture.direct == [10]
         assert disposed == [True]
         assert not list(tmp_path.rglob('manifest.json'))
@@ -488,6 +531,7 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
     from test_diagnostics import records
 
     fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
+    attachment_events = []
     offset = [0.0]
     monkeypatch.setattr(
         'coretax_json_capture.time',
@@ -515,7 +559,10 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
     try:
         with diagnostics.session(tmp_path / 'log', 'cli') as log:
             with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
-                                   corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+                                   corpus.SCOPE, tmp_path, l3b_api_first=True,
+                                   on_attachment_progress=lambda label, done, total,
+                                   verified=None, *, mode=None: attachment_events.append(
+                                       (label, done, total, verified, mode))) as capture:
                 page = open_selected(fixture, capture)
                 fixture.prepare(page)
                 result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
@@ -525,6 +572,9 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
                 assert result['capture_complete']
             assert log.flush()
         assert verified == [0, 10]
+        assert attachment_events[-1] == ('L3-B', 0, None, None, 'fallback')
+        assert all(event[4] == 'direct_api' for event in attachment_events[:-1])
+        assert len(attachment_events) >= 2
         assert fixture.direct == [10]
         assert len(calls) == 1 and calls[0][0] is page
         assert calls[0][1]['record'] is fixture.record

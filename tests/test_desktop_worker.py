@@ -273,7 +273,8 @@ def test_worker_l3b_attachment_progress_requires_explicit_pilot(monkeypatch, tmp
 
     def details(page, data, folder, on_progress, check_cancel, **kwargs):
         captured.update(kwargs)
-        kwargs['on_attachment_progress']('L3-B', 1, 3, None, mode='direct_api')
+        if kwargs.get('l3b_api_first'):
+            kwargs['on_attachment_progress']('L3-B', 1, 3, None, mode='direct_api')
         return data
 
     monkeypatch.setattr(worker, 'collect_details', details)
@@ -288,6 +289,9 @@ def test_worker_l3b_attachment_progress_requires_explicit_pilot(monkeypatch, tmp
     assert captured.get('l3b_api_first') is expected
     assert captured.get('masa_api_first') == 'all'
     attachment_events = [e for e in emitted if 'attachment' in e]
+    if not expected:
+        assert attachment_events == []
+        return
     assert len(attachment_events) == 1
     event = attachment_events[0]
     assert (event['stage'], event['attachment'], event['attachment_done'],
