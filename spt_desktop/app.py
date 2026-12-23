@@ -1105,7 +1105,7 @@ class _KkpWindowsMixin:
                 packet = self.controller.read_request(event)
                 staged = editor.stage_loaded(packet)
             except (KeyError, OSError, RuntimeError, ValueError):
-                editor._discard_staged()
+                editor.discard_staged()
                 self.stop()
                 return
             reply = ({'received': True, 'digest': preview_digest(packet)} if staged
@@ -1117,7 +1117,7 @@ class _KkpWindowsMixin:
             if accepted and staged:
                 editor.mark_staged_accepted()
             else:
-                editor._discard_staged()
+                editor.discard_staged()
                 if not accepted:
                     self.stop()
             return

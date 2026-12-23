@@ -395,14 +395,14 @@ class _AuditProgramLoad:
         if not started:
             self.status.set(copy_text('audit_program.error.start'))
             return
-        self._discard_staged()
+        self.discard_staged()
         self._load_start_snapshot = self._snapshot()
         self._set_loading(True)
 
     def _stop_loading(self):
         if not self._load_active:
             return
-        self._discard_staged()
+        self.discard_staged()
         self.status.set(copy_text('audit_program.stopping'))
         self.stop_button.state(['disabled'])
         if self._stop_load is not None:
@@ -412,7 +412,7 @@ class _AuditProgramLoad:
                 # Stop is best effort; the terminal event restores the editor.
                 pass
 
-    def _discard_staged(self):
+    def discard_staged(self):
         self._staged_draft = None
         self._staged_accepted = False
         self._load_start_snapshot = None
@@ -438,14 +438,14 @@ class _AuditProgramLoad:
         if (self._load_start_snapshot is not None
                 and self._snapshot() != self._load_start_snapshot
                 and not self.allow_discard()):
-            self._discard_staged()
+            self.discard_staged()
             return False
         self._live_loaded = False
         self._loaded_case_url = None
         self._populate(draft)
         self._live_loaded = True
         self._loaded_case_url = draft.case_url
-        self._discard_staged()
+        self.discard_staged()
         if not self._load_active:
             self.save_button.state(['!disabled'])
         self.status.set(copy_text('audit_program.loaded_live'))
@@ -460,7 +460,7 @@ class _AuditProgramLoad:
         self._set_loading(False)
         if event.get('status') == 'COMPLETE' and self.commit_loaded():
             return
-        self._discard_staged()
+        self.discard_staged()
 
 
 class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, _AuditProgramLoad, tk.Toplevel):

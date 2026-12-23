@@ -415,7 +415,7 @@ def test_audit_program_live_load_stages_then_commits_on_complete(window, tmp_pat
         editor = app._audit_program_window
         app.controller = controller
         editor.fields['case_url'].set(url)
-        editor._discard_staged()
+        editor.discard_staged()
         editor._load_start_snapshot = editor._snapshot()
         editor._set_loading(True)
         monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
@@ -464,7 +464,7 @@ def test_audit_program_live_load_failure_preserves_previous_draft(window, tmp_pa
                                                              require_papers=False)})
         editor.mark_staged_accepted()
         assert editor.commit_loaded()
-        editor._discard_staged()
+        editor.discard_staged()
         editor._load_start_snapshot = editor._snapshot()
         editor._set_loading(True)
         event = _audit_request(tmp_path, controller, replacement, 'd' * 32)
@@ -505,7 +505,7 @@ def test_audit_program_receipt_failure_preserves_previous_draft(window, tmp_path
                                                              require_papers=False)})
         editor.mark_staged_accepted()
         assert editor.commit_loaded()
-        editor._discard_staged()
+        editor.discard_staged()
         editor._load_start_snapshot = editor._snapshot()
         editor._set_loading(True)
         event = _audit_request(tmp_path, controller, replacement, 'e' * 32)
@@ -514,6 +514,50 @@ def test_audit_program_receipt_failure_preserves_previous_draft(window, tmp_path
         assert editor._staged_draft is None
         assert editor._snapshot() == previous
         assert editor._live_loaded
+        app._on_audit_program_event({'job_id': controller.job_id, 'type': 'terminal',
+                                     'status': 'CANCELLED', 'message': 'Synthetic cancelled'})
+        assert not editor._load_active
+    finally:
+        controller.active = False
+
+
+def test_audit_program_invalid_packet_preserves_previous_draft(window, tmp_path):
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    other_url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+                 '00000000-0000-4000-8000-000000000002')
+    paper = WORKING_PAPERS[0]
+    previous = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2024-01', '2024-12',
+                          (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                   'EWS_SDT_SD_TOT01_ACC01'),))
+    wrong_case = AuditDraft(other_url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                            (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                     'EWS_SDT_SD_TOT01_ACC01'),))
+    controller = _audit_controller(tmp_path, url)
+    try:
+        app.show_audit_program()
+        editor = app._audit_program_window
+        app.controller = controller
+        editor.fields['case_url'].set(url)
+        assert editor.stage_loaded({'step': 'loaded',
+                                    'draft': draft_to_record(previous, require_positions=False,
+                                                             require_papers=False)})
+        editor.mark_staged_accepted()
+        assert editor.commit_loaded()
+        editor.discard_staged()
+        editor._load_start_snapshot = editor._snapshot()
+        editor._set_loading(True)
+        event = _audit_request(tmp_path, controller, wrong_case, 'f' * 32)
+        app._on_audit_program_event(event)
+        assert editor._staged_draft is None
+        assert editor._snapshot() == previous
+        assert editor._live_loaded
+        assert controller._cancel.is_set()
         app._on_audit_program_event({'job_id': controller.job_id, 'type': 'terminal',
                                      'status': 'CANCELLED', 'message': 'Synthetic cancelled'})
         assert not editor._load_active
