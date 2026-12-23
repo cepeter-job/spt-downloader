@@ -169,7 +169,7 @@ Keep run PARTIAL for missing/late label; keep changed original query fatal.
 Never force clicks or silently fall back.
 Keep ordinary observed list before direct continuation; keep chosen size fixed in capture and held custody.
 Do not deliberately change detail grid size.
-Match live 50-row API contract to 903/903 original parent identities and content, with 20 list reads including terminal proof vs 92 for 10.
+The live 50-row API contract matched 903/903 original parent identities and content, with 20 list reads including terminal proof vs 92 for 10.
 Keep initial UI picker as distinct live acceptance requirement.
 Allow pinned read-only detail action to use exact source-named `button#ViewButton[type=button]` with `.pi-list` and no HTML title; retain legacy exact Detail Transaksi title branch and reject contradictory action metadata.
 Bind selected row first, and require unique visible Detail Transaksi dialog/title/grid within one five-second readiness deadline.
@@ -224,7 +224,7 @@ Allow Accounting original null-Index/full-page totals to declare bounded `fronti
 Bind identical queries, page sizes, and languages, contiguous offsets, and previous frontier=next First+1.
 Fill reviewed filter defaults (`CaseSensitive=true`, `AsString=false`) for query identity comparison only, so Search request omitting those optional keys and paginator request writing them explicitly are same query.
 Canonicalize order after strict per-rule name/operator/value-type/default validation only for exact reviewed three nonzero Debit list predicates; keep other filter sets ordered.
-Keep original 17 December page-two refusal identified at Filters after both scopes passed, so treat order as remaining semantic difference under existing comparison.
+The observed 17 December page-two refusal identified Filters after both scopes passed, so order is the remaining semantic difference under existing comparison.
 Do not infer exact second-page order from old logs; log fixed acd/cad/etc order and six optional-key presence bits on new accepted pages.
 Retain literal original order and parameters for direct dispatch and held direct-origin checks.
 Keep non-default explicit values and every other field exact, and never rewrite stored raw requests.
@@ -255,7 +255,7 @@ Do not reinterpret exact zero or fixed/detail pagination.
 
 Require opt-in CLI --mpn-period-probe to use --mpn-only --mpn-direct-api and COMPLETE held baseline.
 Reopen fresh owned Accounting Document for each experimental scan, verify exact original PERIOD catalog inventory, and compare 50-row all-years scan and 50-row candidate multi-period OR-equality scan to baseline parent RecordId and original typed content.
-Allow warm Accounting Search to retain First=10 (observed 17 December 2026) with zero rows and rounded TotalRecords=20, even during ordinary capture.
+Warm Accounting Search may retain First=10 (observed 17 December 2026) with zero rows and rounded TotalRecords=20, even during ordinary capture.
 Allow diagnostic-only stale receipt for reviewed Debit nonzero scope only when positively owned preparation action at nonzero aligned offset yields it.
 Validate exact scope (plus optional reviewed TransactionDate), row count envelope, unique identities, taxpayer ownership, status, and amount.
 Retain first stale response privately under stale-preparation.
@@ -271,21 +271,21 @@ Keep body and receipt checkpoint together once write starts.
 Recheck Stop after baseline partition reads before setting up single-period probe.
 For held coverage probes and scoped-only proof replay, recheck Stop after baseline custody closes, before deciding coverage or starting UI setup, and after UI teardown, before interpreting scan or reading proof.
 Retain safe same-taxpayer rejected experimental pages as private diagnostic receipts; keep foreign-owner or unsafe bodies refused.
-Keep live availability and behavior of first-page control unestablished; cover retained offsets 0, 10, 25 (Rows=25), 50 and 900 in both paths with synthetic tests.
+Live availability and behavior of first-page control remain to be established; synthetic tests cover retained offsets 0, 10, 25 (Rows=25), 50 and 900 in both paths.
 
-Record 17 December live operator acceptance (same taxpayer/year): all-years 50 matched 903/903; single equality matched 73/73 (13 nonempty codes plus one empty test); OR and reversed OR returned only first candidate (5 and 8 respectively); IN with 78 catalog-derived codes matched 73/73 in three original list responses (50, 23, empty probe); endsWith was unsupported.
-Record production 50-row capture COMPLETE with 145 details, 73 qualified rows, and identical workbook cells to 10-row baseline.
-Test no other taxpayer.
+17 December live operator acceptance (same taxpayer/year): all-years 50 matched 903/903; single equality matched 73/73 (13 nonempty codes plus one empty test); OR and reversed OR returned only first candidate (5 and 8 respectively); IN with 78 catalog-derived codes matched 73/73 in three original list responses (50, 23, empty probe); endsWith was unsupported.
+Production 50-row capture was COMPLETE with 145 details, 73 qualified rows, and identical workbook cells to 10-row baseline.
+No other taxpayer tested.
 
-Remove transitional `--mpn-year-scoped` / `guarded-in-v1` production gate after scoped-only live acceptance (21 December 2026, one authorized taxpayer/year: COMPLETE, `scoped-only-in-v3`, 114 parents, empty unknown/null partitions with positive complement control; see PR #500 acceptance note).
-Treat scoped-only complement, unknown-code and null guards plus held v3 proof as superseding all-years-witness role; keep `--mpn-scoped-only` as desktop default and `--mpn-all-years` as explicit rollback.
-Keep safety principle unchanged: PERIOD catalog alone cannot prove absence of malformed, null, or uncatalogued parent codes, so require scoped-only to keep independent partitions, positive control, exact-query/bootstrap custody, and held replay.
-Refuse COMPLETE and keep PARTIAL with no automatic all-years retry on nonempty unknown/null partitions, identity or snapshot contradictions, or missing/changed original bytes.
-Publish no scoped raw archive to public JSON output, and do not treat one-taxpayer live evidence as cross-taxpayer generality.
-Reject old `guarded-in-v1` private receipts through strict reader and fail closed as unsupported scope mode; preserve already-published workbooks and retained raw evidence on disk.
-Keep read-only `--mpn-period-probe` and `--mpn-coverage-probe` diagnostics and ordinary all-years capture unchanged.
+The transitional `--mpn-year-scoped` / `guarded-in-v1` production gate was removed after scoped-only live acceptance (21 December 2026, one authorized taxpayer/year: COMPLETE, `scoped-only-in-v3`, 114 parents, empty unknown/null partitions with positive complement control; see PR #500 acceptance note).
+Its all-years-witness role is superseded by the scoped-only complement, unknown-code and null guards plus the held v3 proof; `--mpn-scoped-only` is the desktop default and `--mpn-all-years` remains the explicit rollback.
+The safety principle is unchanged: PERIOD catalog alone cannot prove absence of malformed, null, or uncatalogued parent codes, so scoped-only must keep independent partitions, positive control, exact-query/bootstrap custody, and held replay.
+Nonempty unknown/null partitions, identity or snapshot contradictions, or missing/changed original bytes refuse COMPLETE and stay PARTIAL with no automatic all-years retry.
+No scoped raw archive is published to public JSON output, and one-taxpayer live evidence does not establish cross-taxpayer generality.
+Old `guarded-in-v1` private receipts no longer validate through the strict reader and fail closed as unsupported scope mode; already-published workbooks and retained raw evidence on disk are preserved.
+The read-only `--mpn-period-probe` and `--mpn-coverage-probe` diagnostics and the ordinary all-years capture are unchanged.
 
-Return only first candidate's five parents for 78-code OR experiment against 73-parent held year (13 observed codes).
+The 78-code OR experiment returned only first candidate's five parents against 73-parent held year (13 observed codes).
 Do not enable it.
 Investigate on same authorized taxpayer: run single equality for every nonempty baseline partition and one empty catalog candidate; compare each RecordId and typed digest to its held partition and require exact code.
 Run reversed OR, candidate IN, and candidate endsWith(year) separately against complete held year, not as fallback production queries.
@@ -296,11 +296,11 @@ Do not expose query or record identifiers.
 Keep all results diagnostic-only even if they match.
 Do not treat one-taxpayer consistency testing as cross-taxpayer generality.
 
-Know OR serializer from submitted SPT, not yet established on Accounting.
+The OR serializer is known from submitted SPT, not yet established on Accounting.
 Derive candidate codes from current header PeriodCode year predicate; report malformed/unknown catalog entries and refuse scoped comparison if any baseline in-scope parent is uncovered.
 Preserve normal production all-years capture and workbook, with separate diagnostic-only bytes/receipts in mpn-period-probe.
-Never enter experimental response into capture evidence, custody, or replay.
-Never let experiment failure authorize new production query.
+No experimental response may enter capture evidence, custody, or replay.
+An experiment failure cannot authorize a new production query.
 Require independent additional-taxpayer evidence before considering removal of all-years witness.
 Never publish private responses, identities, query values, or workbook data in PR.
 
