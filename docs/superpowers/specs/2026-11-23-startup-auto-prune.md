@@ -1,6 +1,7 @@
 # Pemeriksaan auto-clean saat startup GUI
 
-**Status: usulan + implementasi pada PR ini; belum di-merge.**
+**Status: implemented dan di-merge pada PR #345; perilaku output-hilang
+diperbarui oleh PR #407.**
 
 ## Latar dan bukti
 
@@ -35,8 +36,13 @@ auto-clean sampai jobs baru selesai.
 ## Yang tidak berubah
 
 - Verifikasi publikasi, batas 16 MiB, `keep_jobs`, dan segel tidak dilonggarkan.
-- Job COMPLETE yang kehilangan folder publikasi tetap dilindungi.
-- Log diagnosed kosong belum dicatat di PR ini (item P1 terpisah).
+- Job bersegel COMPLETE yang kehilangan folder publikasi tetap dapat dihapus
+  setelah skema seal, hash `run.json`, digest pohon sumber, keamanan path dan
+  fingerprint seal/`run.json` diverifikasi ulang. Job dengan output yang masih
+  ada wajib cocok byte-per-byte dengan klaim seal; bukti yang ada tetapi tidak
+  lolos verifikasi tetap dilindungi.
+- Event diagnostik `jobs.prune_attempt` dan hitungan `jobs.incomplete_cleanup`
+  dicatat oleh PR #346.
 
 ## Pengujian
 
