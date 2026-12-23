@@ -1,9 +1,11 @@
+<a id="log-diagnostik-untuk-bugfixing"></a>
 # Diagnostic logs for bug fixing
 
 [Back to documentation](README.md) · [Symptoms and initial actions](pemecahan-masalah.md)
 
 This log explains the sequence of work and the location of application errors. The log is **not** a copy of captures, a tax audit, proof of SPT completeness, or telemetry. Data stays local; the application does not send logs to external services.
 
+<a id="mengambil-log-yang-relevan"></a>
 ## Collecting the relevant logs
 
 1. Run the build under investigation, reproduce the problem once, then note the time/stage and the last action without including NPWP or account identifiers in public reports.
@@ -13,6 +15,7 @@ This log explains the sequence of work and the location of application errors. T
 
 Filename: `diag-<gui|worker|cli>-<session UUID>-<segmen>.jsonl`. One line is one JSON object. The `.active` and `.diagnostics.lock` files are used for local coordination, not as bug report contents.
 
+<a id="info-debug-dan-off"></a>
 ## INFO, DEBUG, and OFF
 
 A new worker opens the sink only after receiving start permission; Stop/EOF before permission does not create the workspace/log folder. The GUI still records process reconciliation.
@@ -34,6 +37,7 @@ Remove-Item Env:SPT_LOG_LEVEL
 
 `SPT_LOG_LEVEL=OFF` disables new diagnostics, **not** verification, workbook audit, checkpoints, or security checks. Unknown values fall back to INFO. For an alternative diagnostics location, set `SPT_LOG_ROOT` to a dedicated absolute directory; files go into its `logs` subfolder. Do not choose a folder that contains tax results/profiles. Relative roots or symlinks/junctions/reparse points are rejected. The Linux CLI default uses `~/.local/state/spt-downloader/logs`.
 
+<a id="akuisisi-halaman-langsung-l4-di-cli"></a>
 ## L4 direct page acquisition in the CLI
 
 The `corporate.l4_direct_acquisition` event records status, table ordinal,
@@ -42,6 +46,7 @@ opt-in API-first path. This event does not contain request or response
 contents, and its status is not proof that the entire SPT was published via
 API.
 
+<a id="akuisisi-halaman-langsung-grid-masa-dan-pph-2126-di-cli-dan-desktop"></a>
 ## Direct page acquisition for the Masa and PPh 21/26 grids in the CLI and Desktop
 
 The `masa.ppn_direct_acquisition`, `masa.unifikasi_direct_acquisition`, and
@@ -62,6 +67,7 @@ observer gates `masa_observer_gate`/`pph21_observer_gate` forward `budget`,
 `masa.direct_grid_cleanup_failed` without changing the operation result. These
 events contain no payload, identity, or error text.
 
+<a id="akuisisi-ulang-katalog-l4-di-cli"></a>
 ## L4 catalog reacquisition in the CLI
 
 The `corporate.l4_catalog_acquisition` event records the number of L4 catalog
@@ -72,6 +78,7 @@ that requests were sent or their responses succeeded. Proof of each
 response's success still comes from private manifests and adapter
 verification.
 
+<a id="flag-timing-katalog-cli-yang-dihapus"></a>
 ## Removed CLI catalog timing flags
 
 The `--diag-l11a-catalog-timing` and `--diag-l4-catalog-timing` flags have been
@@ -80,6 +87,7 @@ argument parsing; remove the flags from saved invocations. There is no
 replacement timing count. For L4 catalog reacquisition, use the
 `corporate.l4_catalog_acquisition` event above.
 
+<a id="kegagalan-akses-resource-runtime"></a>
 ## Runtime resource access failures
 
 At normal Windows GUI startup, the application sets the process token's
@@ -143,6 +151,7 @@ temporary files may be left behind; do not delete them while runtime
 preparation is active. Match the event with `phase.failed` and
 `worker.finished`; a runtime failure is not an API failure.
 
+<a id="isi-yang-dicatat"></a>
 ## Recorded contents
 
 Schema 1 contains UTC time, level, role, session ID, job reference, sequence, duration, phase, fixed status, limited counters, and exit/OS error code when valid. Python version and frozen status help distinguish environments. The error location consists of application file/function tokens and line numbers, at most eight frames.
@@ -169,6 +178,7 @@ failures, `operation.failed` records the main stage, including when closing
 the browser produces an additional error. Sanitized labels and source frames
 do not contain Playwright messages, form contents, or cookies.
 
+<a id="diagnostik-coretax-kkp-generator"></a>
 ## Coretax KKP Generator diagnostics
 
 `kkp.load_timing` breaks case loading time into fixed `kkp_load_step`
@@ -189,6 +199,7 @@ confirmation when all rows already exist.
 stage (`verification`, `result_verification`, or `delete_verification`) and the row count. No
 tokens, case URLs, NPWP, names, row codes, or response contents are recorded.
 
+<a id="pembacaan-katalog-kkp"></a>
 ### KKP catalog reads
 
 The WARNING event `kkp.catalog_read_failed` indicates a catalog that could not
@@ -213,6 +224,7 @@ The event records only fixed categories, without paths, catalog contents, or
 exception details. This differs from runtime preparation failures before the
 worker starts.
 
+<a id="tekanan-memori-dan-lifecycle-kkp"></a>
 ### KKP memory pressure and lifecycle
 
 On Windows, KKP host sampling is opt-in for benchmarks:
@@ -248,6 +260,7 @@ cleanup wait is bounded to three seconds and the
 `kkp.runtime_probe_unavailable` event does not change the KKP result or Stop.
 No process is terminated by the probe.
 
+<a id="profiling-bersama-inventory-kkp"></a>
 ### Profiling alongside KKP inventory
 
 The `kkp.profile` event measures the fixed steps `guard_before`,
@@ -355,6 +368,7 @@ count is the number of approved plan rows (including `Sudah ada` rows), not the
 number of creates; a refusal records 0.
 
 
+<a id="diagnostik-pemeriksaan-pembaruan"></a>
 ## Update check diagnostics
 
 `update.check` records the check status of the Cloudflare Worker **public
@@ -392,6 +406,7 @@ allowed by the log schema remains available on the common envelope.
 `SPT_LOG_LEVEL=OFF` disables this event, and the absence of the event in old
 logs does not prove the update check did not run.
 
+<a id="diagnostik-sumber-mpn"></a>
 ## MPN source diagnostics
 
 `mpn.source_rejected` stores the first source refusal with the fixed stage
@@ -417,6 +432,7 @@ not prove the live issue is resolved. Accounting session setup precedes
 capture and contributes no source evidence; final status still requires MPN
 inventory, details, drain, and publication.
 
+<a id="tahap-penolakan-corporate-json-mpn-143"></a>
 ### Corporate JSON / MPN refusal stages (#143)
 
 On builds after the #143 observability fix, `corporate.observe_unavailable`
@@ -451,6 +467,7 @@ or contents from the browser. A missing field is not proof of a successful
 stage. A refusal still returns `None` and chooses whole-record fallback to
 DOM; source, identity, and restriction verification remain mandatory.
 
+<a id="penolakan-informasional-endpoint-prefill-corporate"></a>
 ### Informational refusal of the Corporate prefill endpoint
 
 An optional prefill endpoint that answers 400 (for example `getinfotin` with
@@ -465,6 +482,7 @@ event is published only for events actually marked by the adapter -- an
 ordinary 400 status is not enough. This note does not change the JSON adoption
 result.
 
+<a id="waktu-tahap-observer-corporate"></a>
 ### Corporate observer stage timing
 
 `corporate.observe_timing` records time per observer stage segment
@@ -474,6 +492,7 @@ success and refusal paths (the running segment is closed first), so
 performance tracking (#208) still provides data on failed live runs. This note
 does not change the JSON adoption result.
 
+<a id="gate-bukti-l7-raw-negative-corporate"></a>
 ### Corporate L7 raw-negative evidence gate
 
 `corporate.l7_negative_gate` records `corporate_l7_negative_gate` — the fixed
@@ -504,6 +523,7 @@ the document), `occupied` (a corporate root/host already exists), `document`
 event contains no elements, attributes, URLs, or values, and does not change
 admission.
 
+<a id="gate-detail-l10-c-corporate"></a>
 ### Corporate L10-C detail gate
 
 `corporate.l10c_detail_gate` records `corporate_l10c_detail_gate` — the fixed
@@ -533,6 +553,7 @@ attributes, and DOM values are never recorded. This gate does not relax the
 native JSON admission rules: a refusal still chooses DOM fallback and does
 not change the workbook result.
 
+<a id="gate-kontrol-induk-corporate"></a>
 ### Corporate Induk control gate
 
 `corporate.induk_control_gate` records `corporate_induk_control_gate` — the
@@ -609,6 +630,7 @@ This stage does not yet separate request/response chronology or prove the
 native page-size choice. Live acceptance requires a run matching the tested
 build and scope plus separate source/parity/PDF validation.
 
+<a id="rincian-penantian-first-yang-sudah-ada-161"></a>
 ### Existing First wait breakdown (#161)
 
 Starting with builds that include this change, the
@@ -655,6 +677,7 @@ with the two new child stages. Live acceptance testing must prove build
 identity, complete events, and unchanged Playwright call counts, not assume
 a root cause from a single run.
 
+<a id="pembagian-waktu-reset-tabel-dom-besar-161"></a>
 ### Large DOM table reset time split (#161)
 
 `table.reset_timing` is published only for tables with
@@ -722,6 +745,7 @@ Per-stage events must not simply be summed with `total_pre_read`, because
 the total includes all stages. Event spread is limited to large-table
 candidates to prevent log spam for small tables.
 
+<a id="probe-rpc-browserrenderer-opsional-untuk-l3-b-161"></a>
 ### Optional browser/renderer RPC probe for L3-B (#161)
 
 This measurement **does not run by default**. On explicitly authorized
@@ -787,6 +811,7 @@ Stop, source proof, the 180-second limit, and publication verification are
 not given new authority by the probe. Probe errors are sanitized as WARNING;
 only probe exceptions are held.
 
+<a id="waktu-rpc-playwright-asli-tanpa-browser-call-tambahan-161"></a>
 ### Existing Playwright RPC timing without additional browser calls (#161)
 
 This passive measurement is **different** from
@@ -808,6 +833,7 @@ in that call), while `table_dom_ms` can approach zero. Compare the wall-clock
 duration of `cursor_turn`, not the two fields separately. No real throughput
 improvement is claimed without an equivalent live A/B.
 
+<a id="bukti-stop-pada-rpc-dom-406"></a>
 ### Stop evidence on DOM RPC (#406)
 
 For at most 48 already-measured RPCs per large table, the
@@ -875,6 +901,7 @@ not passive events. Avoid claims of throughput/completeness improvement
 from single-run differences, especially if catalog digests changed. Use it
 as a basis for determining the bottleneck stage for separate investigation.
 
+<a id="sample-cpu-proses-anak-milik-worker-opt-in-khusus-windows-161"></a>
 ### Worker child-process CPU sampling — opt-in, Windows only (#161)
 
 On new builds, **set `SPT_DIAG_HOST_CPU=1` before running the EXE from a
@@ -1195,6 +1222,7 @@ There are no changes to checkpoint contents, `COMPLETE`/`PARTIAL`, Stop,
 retry, or source/identity policy. Old logs lack the new fields; comparison
 requires a build that actually runs this version.
 
+<a id="diagnostik-cek-kredensial"></a>
 ## Credential check diagnostics
 
 On builds with the redirect fix, INFO records `auth.state` and `auth.result` for checks that opened a browser. Earlier log versions had only terminal phase/status; `LOGIN_BLOCKED` or `LOGIN_MANUAL` alone do not prove the cause. This change adds no information to old logs.
@@ -1215,12 +1243,14 @@ On builds with the redirect fix, INFO records `auth.state` and `auth.result` for
 
 The desktop application uses a fixed Satu `LOGIN_ORIGIN`: there is no origin choice in Pengaturan. New credentials are read only after the Satu form and account identifier are correctly bound. Old Coretax origin preferences are not a reason to move or read cross-origin credentials; fill in the account/password contents in Pengaturan then Simpan if the Satu entry is not yet available. Old log records describe only the build that produced them. There is no cross-origin fallback, direct POST, or Referer forgery.
 
+<a id="request-diblokir-saat-pengecekan-login"></a>
 ### Requests blocked during login checks
 
 `auth.request_blocked` records the destination category (`target_origin`: `satu`, `coretax`, `other`), method (`GET`, `HEAD`, `POST`, `OTHER`), resource type (`document`, `xhr`, `fetch`, `other`), and fixed reason (`origin_not_allowed` or `cross_origin_write`). The category combination is recorded once per check; `auth.result.blocked_requests` counts all blocked requests. No URL/path/query, headers, cookies, tokens, or request bodies are read for this diagnostic.
 
 Network rules are not relaxed: foreign origins and non-GET/HEAD requests to origins other than the credential origin remain refused. The counter is not proof that blocked requests caused a reload loop, and a timeout is not a wrong-password diagnosis. Use the state sequence and blocking categories to determine further observation; do not send raw HAR or credentials.
 
+<a id="diagnostik-pencarian-wajib-pajak"></a>
 ## Taxpayer search diagnostics
 
 `search.result` summarizes passive observation from before Enter in search
@@ -1273,6 +1303,7 @@ headers, cookies, tokens, request/response bodies, form values, table text,
 exception messages, and portal messages are not copied. Synthetic test
 results are not live acceptance.
 
+<a id="snapshot-setelah-timeout-panel"></a>
 ## Snapshot after panel timeout
 
 The panel wait re-reads `aria-controls` over the same budget. If the DOM
@@ -1334,6 +1365,7 @@ The snapshot also adds no information to historical logs. Using diagnostic
 builds and live reproduction requires separate approval; synthetic tests do
 not prove a live timeout was fixed.
 
+<a id="benchmark-dom-versus-json-lokal-tanpa-payload"></a>
 ## DOM versus JSON benchmark (local, no payload)
 
 `detail.source` records `source_requested` (`dom`/`json-first`),
@@ -1467,6 +1499,7 @@ The new desktop Pengaturan default is JSON-hybrid; saved DOM choices remain
 valid. The CLI/collector stays DOM without an explicit option. Old logs do
 not retroactively receive these benchmark fields.
 
+<a id="pengukuran-per-tabel-dom"></a>
 ### Per-DOM-table measurement
 
 The `table` phase records the read duration of one table, including
@@ -1492,6 +1525,7 @@ are still not recorded. An allowed code exchange does not yet prove login
 succeeded: the final result still comes from `auth.result` and visible search
 markers.
 
+<a id="pengamatan-tambahan-login-panel-dan-pdf"></a>
 ## Additional login, panel, and PDF observations
 
 On an `auth.state` with reason `code_exchange_failed`, `exchange_failure`
@@ -1547,6 +1581,7 @@ attachment contents. Click permission still follows the checked control
 binding. Unsupported controls remain PARTIAL. Old captures without control
 structure cannot be used to guess endpoints.
 
+<a id="batas-penyimpanan-dan-kegagalan"></a>
 ## Storage limits and failures
 
 Maximum file size is 1 MiB, at most three segments per session. Seven-day
@@ -1573,6 +1608,7 @@ Existing CLI and checkpoint/audit files may still contain source data. The
 sanitization policy here is only for new diagnostic files, not a claim that
 all application output is safe to publish.
 
+<a id="catatan-implementasi"></a>
 ## Implementation notes
 
 `spt_desktop/diagnostics.py` holds schema, sanitization, queue, session, and
@@ -1584,6 +1620,7 @@ new dependencies.
 Design basis: [Python Logging Cookbook](https://docs.python.org/3.14/howto/logging-cookbook.html) and [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html). Actual gate and artifact evidence is in the logging PR; this document is not a live acceptance claim.
 
 
+<a id="perbedaan-kegagalan-capture-dan-persetujuan-penggantian-file"></a>
 ### Capture failure versus file replacement consent
 
 The *overwrite* flow can publish selected files only after an explicit
@@ -1605,6 +1642,7 @@ old files. Verified local results and checkpoints are retained without new
 publication.
 
 
+<a id="tindak-lanjut-issue-143-ukuran-l3-b-rute-katalog-dan-l3-ekstra"></a>
 ### Issue #143 follow-up: L3-B size, catalog route, and extra L3
 
 DOM testing on 30 Oktober 2026 at 14.46?14.51 WIB on PR #153 build still
@@ -1639,6 +1677,7 @@ source and chooses DOM fallback, even if two original grids can be found.
 Synthetic tests replicate this shape without accessing the portal or
 taxpayer data. **Synthetic tests are not proof of live acceptance**.
 
+<a id="issue-143-per-page-dom-timing-dan-bentuk-rute-katalog-mpn"></a>
 ### Issue #143: per-page DOM timing and MPN catalog route shape
 
 table.page_timing records measurements only after a table page has finished
@@ -1663,6 +1702,7 @@ Parent mismatch remains fatal; there is no Detail click when the source is
 unproven and Issue #143 remains open until build-matched live acceptance.
 
 
+<a id="issue-143-uji-batas-l3-b-250-baris-31-oktober-2026"></a>
 ### Issue #143: L3-B 250-row limit test (31 Oktober 2026)
 
 Build ac195741 measured an L3-B table of 41 pages containing 4.100 rows
@@ -1681,6 +1721,7 @@ total/row reconciliation, and PARTIAL remain in effect. Separate permission
 is needed for the next live test.
 
 
+<a id="issue-143-dom-pascapaginasi-gagal-pada-batas-250-31-oktober-2026"></a>
 ### Issue #143: post-pagination DOM failed at the 250 limit (31 Oktober 2026)
 
 Live test of frozen Python 3.14.8 build `22239d7` (Actions `41176978943`)
@@ -1704,6 +1745,7 @@ source total, MPN guard, and other UI size choices remain the same.
 Synthetic test results are not proof of live acceptance success.
 
 
+<a id="issue-143-state-dom-lambat-setelah-pagination-31-oktober-2026"></a>
 ### Issue #143: slow DOM state after pagination (31 Oktober 2026)
 
 On live build `3799767` (run `41184453836`), the initial 250-row L3-B table
@@ -1736,6 +1778,7 @@ initial locator failed, that the table is correct, or that data is complete.
 probe time does not change earlier metrics. Issue #143 remains open.
 
 
+<a id="issue-143-verifikasi-tabel-dalam-snapshot-dom-terikat-31-oktober-2026"></a>
 ### Issue #143: table verification in a bound DOM snapshot (31 October 2026)
 
 In live build `430715d`, the L3-B table read 10/19 pages (2,500/4,654 rows). Page changes took ~16–17 seconds: verification state reading generally ~7.3–8.3 seconds followed by DOM ~7.8–8.2 seconds. After the next page failed, `table_locator_state=not_attached`, but this does **not** prove when/why the element detached. The 180-second capture remained PARTIAL and MPN identity failure stayed separate (#156).
@@ -1748,6 +1791,7 @@ On the L3-B250 cursor path that combines loading and snapshot, there is no separ
 
 This change tests the hypothesis of reducing duplicate state reads and limiting data acceptance to the same owner/metadata. Synthetic browser RED→GREEN evidence is not evidence of a speed improvement or live Coretax success. The 180-second limit, Stop, maximum L3-B option 250, other table option maximum 100, source count, PARTIAL status, and MPN safety remain preserved. Issue #143 stays OPEN until separately authorized build-matched live acceptance exists.
 
+<a id="issue-161-rebind-tabel-hanya-di-dalam-owner-paginator-asal-31-oktober-2026"></a>
 ### Issue #161: rebind table only inside the original owner paginator (31 October 2026)
 
 Live build `79e351a` / Actions `41198640120` recorded two `table.dom_read_failed` events after pagination at limits 250 and 100 rows, about 10 seconds each, and the probe after failure produced `table_locator_state=not_attached`. This proves only the locator state at probe time, not when the table detached.
@@ -1757,6 +1801,7 @@ The path after clicking now calls `TABLE_VERIFIED_JS` on the **ElementHandle of 
 If the owner detaches, no table belongs to it, or more than one table belongs to the owner, capture becomes PARTIAL before rows are merged; `table.identity_refused` emits the limited categories `owner_changed|table_missing|table_ambiguous`. There is no search across the whole page, no repeated click, no extra request, and no widening of the 250/100 or 180-second limits. Stop, single footer, source-total, header/group identity, and MPN remain separate. `ElementHandle.evaluate` has no Playwright locator timeout; the synchronous JS callback remains subject to external limits and must be verified separately live. Synthetic regression-test results do not state Corporate COMPLETE.
 
 
+<a id="issue-156-pembuktian-owner-filter-periode-dan-ketersediaan-katalog-1-november-2026"></a>
 ### Issue #156: proof of period owner filter and catalog availability (1 November 2026)
 
 Live build `7a1d143` / Actions `41220217018` still has `MpnSafetyError` on `parent_detail`. The original source still shows an uncleared date filter (`date_filter_present`), while the checked clear control was not found (`mpn_clear_state=absent`). The exact reference sources `ACCOUNTING_TYPE`, `ACCOUNTING_TYPE_DETAIL`, and `PERIOD` are not yet proven bound, and the three parent identity categories still differ. Do not equate an unproven catalog with permission to continue to Detail Transaksi.
@@ -1767,6 +1812,7 @@ If the source parent differs from the table projection, the `mpn_mismatch_refere
 
 Synthetic regression tests cover absent, unique, two-icon, and duplicate-icon widgets, all three reference-availability categories, no Detail click, fail-closed PARTIAL, and allowlisted diagnostic serialization. There is no automatic live replay. Issue #156 stays OPEN until the original source/owner is proven and build-matched acceptance exists.
 
+<a id="kesiapan-dialog-detail-mpn-3-november-2026"></a>
 ### MPN detail dialog readiness (3 November 2026)
 
 `mpn.preparation_short_page` records a dated preparation response under the 17 December 2026 observation contract (First=0, Rows=10, TotalRecords=10, Index=null, shorter Data). The response must be bound to the action and taxpayer identity; it permits only a clear-date action that has already been verified. Private `preparation-cardinality` evidence does not enter inventory or replay. A second search without a date filter and all inventory pages must satisfy the original count contract; `mpn.inventory_page_cardinality` records pages that pass, with total fixed/frontier mode. The preparation response is not proof that TotalRecords is always the page limit or an exact count.
@@ -1790,6 +1836,7 @@ DOM and JSON-first modes still require the same dialog/grid owner before detail 
 
 `mpn.scoped_only_verified` is recorded after the selected-year MPN inventory and details complete and private evidence is reverified. `pages` counts scoped inventory pages processed, including terminal probe when needed, and `mpn_actual_rows` counts validated parents. The event contains no taxpayer identity, filter, or response content, and does not state live acceptance.
 
+<a id="diagnostik-pembersihan-job"></a>
 ## Job cleanup diagnostics
 
 `jobs.incomplete_cleanup` is recorded once after manual deletion of PARTIAL/FAILED jobs is confirmed. Fields `selected`, `removed`, and `rejected` are counters: respectively the number of approved candidates, jobs actually removed, and the number of **jobs** rejected (`selected - removed`), not the number of reasons. `jobs.incomplete_rejected` includes field `reason` with fixed categories: `active`, `unknown`, `global_recovery`, `deadline`, `seal_or_recovery`, `no_terminal`, `wrong_status`, `recovery`, `changed`, `error`, and `disabled`. `rejected` counts rejected jobs (`selected - removed`), not reason rows; partial results do not get an aggregate reason category. No job ID, path, or free-form message is recorded.
@@ -1806,6 +1853,7 @@ To compare list recovery after View on the same tab, start the CLI or applicatio
 
 Event `faktur.csv_encoding_rejected` marks only CSV encoding rejection. Event `pdf.source_rejected` uses `pdf_source_reason` to distinguish unavailable pin, unobserved or ambiguous script, unavailable probe, differing digest, and changed document. Neither contains source values.
 
+<a id="live-acceptance-penghapusan-kkp-16-desember-2026"></a>
 ### Live acceptance of KKP deletion - 16 December 2026
 
 Build `4d7998a625e17bf6418a1422fc5ca8c87bc9043c`, run `49704200318`. Worker log: deletion API HTTP 200, inventory check before and after completed, terminal COMPLETE (1/1), GUI exit 0; worker duration 220.72 seconds. This is application reconciliation evidence, not separate Coretax UI verification. GUI log records metadata-too-large and deadline refusals; one old `run.json` measured 456,164,303 bytes, exceeding the 128 MiB limit. The exact source of the old refusal cannot be attributed because there was no context field. The fail-closed limit still applies.
@@ -1814,6 +1862,7 @@ Event `kkp.delete_candidates` records only aggregates: `total` inventory, `count
 
 Next live preview (build `fbaa1b0`, 16 December 2026) recorded total 61, count 61, eligible 61, rejected 0; the operator cancelled without deletion. Both metadata warnings have `storage_inventory` context, not KKP. For multi-selection, `consent.replied` counts confirmed rows; progress and terminal count verified deletions.
 
+<a id="live-acceptance-penghapusan-jamak-16-desember-2026"></a>
 #### Live acceptance of multi-deletion - 16 December 2026
 
 Build `fbc3b9abc1f21f481724d293c51f7fb13127e048`; two batches completed COMPLETE, GUI exit 0. First batch 3/3 of 46 candidates, second batch 43/43 of 43 candidates. All API calls recorded HTTP 200/ok. Consent counts were 3 and 43 respectively, matching terminal. No candidate was rejected in the second batch. Two metadata warnings on the GUI have `storage_inventory` context, not KKP API failure.
@@ -1825,6 +1874,8 @@ Build `fbc3b9abc1f21f481724d293c51f7fb13127e048`; two batches completed COMPLETE
 
 After confirmation, batch 43: 43 case reads (199.81 s), 86 list reads (404.45 s), 43 deletions (205.92 s). Total API duration 810.18 s of 1,200.74 s; the remaining about 390.56 s covers browser binding checks, inter-call movement, parsing, and closing. Pre-dispatch phase 300.73 s; post-dispatch 603.55 s (including delete). These phases overlap API duration and are not summed again. All 43 cycles had exactly one list read after deletion; no extra polling or retry timeout was recorded. Latency differences between batches are real; there is no evidence that overhead comes entirely from one function or network. Keep per-row verification. Measure browser guard, parsing, and list reading separately before the next optimization proposal.
 
+<a id="kegagalan-pembersihan-checkpoint-faktur"></a>
 ## Faktur checkpoint cleanup failure
 
 Event `faktur.checkpoint_retire_failed` marks failure to delete the checkpoint index and failure to deactivate the manifest. The application refuses to continue from a job that has the private retirement marker `faktur-checkpoint.retired`. Already published workbooks remain valid. If the marker also cannot be written, run the browser visibly to retrieve all combinations again from Appportal.
+

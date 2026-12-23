@@ -1,9 +1,11 @@
+<a id="pemecahan-masalah"></a>
 # Troubleshooting
 
 [Back to documentation](README.md)
 
 Start from the visible phase and status. Preserve checkpoints and old results. An error or PARTIAL indicates that coverage cannot yet be certified; do not manually change status/JSON to continue.
 
+<a id="setup-dan-runtime"></a>
 ## Setup and runtime
 
 | Symptom | Checks and actions |
@@ -18,6 +20,7 @@ Start from the visible phase and status. Preserve checkpoints and old results. A
 
 Do not delete the entire `%LOCALAPPDATA%\SPTDownloader` as a first step: that directory also contains private profiles and checkpoints. Identify the problematic runtime/cache subdirectory and save recovery data before any maintenance action that is truly necessary.
 
+<a id="browser-dan-autentikasi"></a>
 ## Browser and authentication
 
 | Symptom | Checks and actions |
@@ -30,6 +33,7 @@ Do not delete the entire `%LOCALAPPDATA%\SPTDownloader` as a first step: that di
 | `--reuse-browser` rejected | Use only an HTTP/HTTPS loopback origin without path, query, fragment, or credentials. Do not expose the debugging port to the network. |
 | Login succeeds in the browser but headless is rejected | The browser can stay visible when the session transfer is not accepted. Do not force cookie transfer to another origin or profile. |
 
+<a id="dialog-pemilihan-dan-penggantian-hasil"></a>
 ## Selection and result-replacement dialogs
 
 Decision requests restore a minimized main window before opening a modal
@@ -44,6 +48,7 @@ run ends ERROR without automatic approval. Preserve checkpoints and start a new
 run through the application; do not resend decisions to a job that has already
 ended.
 
+<a id="capture-scope-dan-output"></a>
 ## Capture, scope, and output
 
 On the CLI, an error or Ctrl+C closes command-owned resources and then only
@@ -71,6 +76,7 @@ not proof that the interrupted run was COMPLETE.
 | Downloads cannot be written or path is rejected | Check Known Folder, permissions, network-location connectivity, and junction/symlink. Do not silently redirect to another directory. |
 | Excel links do not work | Make sure the entire workbook set is together and its names are unchanged. Check the listed target files/sheets; do not copy only `resume.xlsx`. |
 
+<a id="tes-dan-ci"></a>
 ## Tests and CI
 
 If the Windows installation step fails with **`Failed to create Python minor version link directory`** and **`os error 267`** after the cache was successfully restored, check the `ci_python_cache.py` report in the bootstrap step. The fix applies only to minor aliases in the runner cache; do not delete user application directories, lower the Python pin, or disable hash verification. The cache-restore test in the production job must pass before this failure is declared resolved. See the [CI cache policy](ci-dan-rilis.md#cache-dan-cpu).
@@ -83,6 +89,7 @@ A cache miss is valid and must still produce an install from the lock. If the ca
 
 For Python 3.14.8 production, record the actual GUI and worker versions used, import/wheel/Tk/PyInstaller errors, and the first failing workload. Fix compatibility in a targeted way; do not use `continue-on-error` to skip tests.
 
+<a id="melaporkan-bug-tanpa-data-rahasia"></a>
 ## Reporting bugs without confidential data
 
 Follow the single [collect relevant logs](diagnostik.md#mengambil-log-yang-relevan) procedure:
@@ -90,3 +97,4 @@ record the build, phase, actions and synthetic reproduction; select only the log
 needed and review their contents before sharing. Do not send LocalAppData folders,
 checkpoints, workbooks, profiles or real portal screenshots to public reports.
 Real-data inspection requires separate authorization and a private path.
+

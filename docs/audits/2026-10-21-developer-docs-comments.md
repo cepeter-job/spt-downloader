@@ -1,7 +1,9 @@
+<a id="audit-dokumentasi-pengembangan-dan-komentar-kode-21-oktober-2026"></a>
 # Developer documentation and code comment audit — 21 October 2026
 
 [Back to documentation](../README.md) · [Code map](../peta-kode.md)
 
+<a id="basis-dan-cakupan"></a>
 ## Basis and scope
 
 The audit used `main` at `310ba143b1f3eb9739a29620ce3931e82fa5fd14`, after the
@@ -22,6 +24,7 @@ focused on outdated instructions and on the relationship between the guides
 and the functions actually executed. Specifications, benchmarks, and historical
 acceptance reports are retained as evidence at their respective revisions.
 
+<a id="temuan-dan-perubahan"></a>
 ## Findings and changes
 
 | Baseline finding | Impact on contributors | Change made |
@@ -32,6 +35,7 @@ acceptance reports are retained as evidence at their respective revisions.
 | The module map did not yet cover some evidence owners and did not connect functions to flows/tests. | Contributors had to trace many files before knowing where to change, especially the GUI/worker boundary and the two publication stages. | [Architecture](../arsitektur.md) completes module owners; [code map](../peta-kode.md) connects entry points, functions, data shapes, and tests. |
 | The reasons behind some important branches were still implicit or explained only in English comments. | A refactor risked misunderstanding fallback, completeness, Stop, file/process ownership, or shard scope. | Indonesian-language `#` comments explain selected invariants in capture/export, desktop, and CI helpers. |
 
+<a id="batas-perubahan-kode"></a>
 ## Code change limits
 
 Changes to Python files are `#` comments only. Docstrings, signatures, imports,
@@ -46,6 +50,7 @@ of source edits; it is not proof that pytest, browser, GUI, build, or live
 acceptance were run. Comments in `.py` still trigger the full CI path, and worker
 resource byte changes still alter the source fingerprint.
 
+<a id="verifikasi-dan-pemeliharaan"></a>
 ## Verification and maintenance
 
 Review checked function/test name matches, local paths and anchors, pins and
@@ -65,3 +70,4 @@ If the contract changes again, update the topic owner guide, the affected
 function map, and the comments explaining those invariants in the same PR. Do
 not update historical snapshots to make them look like the latest version's
 results.
+

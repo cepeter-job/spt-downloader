@@ -1,8 +1,10 @@
+<a id="prioritas-4-pengukuran-dan-optimasi-fixture-browser-sintetis"></a>
 # Priority 4 — synthetic browser fixture measurement and optimization
 
 Measurement date: 21 October 2026. Changes discussed in
 [PR #69](https://github.com/cepeter-job/spt-downloader/pull/69).
 
+<a id="keputusan-dan-batas-perubahan"></a>
 ## Decision and change scope
 
 The first priority-4 batch uses one Edge process per module in `test_browser.py` and `test_pagination_actionability.py`. Each case still gets a new context; the context is closed in `finally`, including popup pages when a case fails. These two modules contain 20 cases. All identities, parametrization, and 46 old assertions are retained. The deliberately tested timeouts are also retained.
@@ -13,6 +15,7 @@ Five new cases check the four PPN/Unifikasi and success/403 combinations, plus c
 
 Production code, production deadlines, dependencies, shard split, and Windows package gates are unchanged. Workflows and profiling plugins were only used for measurement in the PR history, then removed from the final result. All pytest, browser, and build execution happened on GitHub runners; local checks are limited to source and artifact metadata/hash/JSON/XML.
 
+<a id="revisi-lingkungan-dan-workload"></a>
 ## Revision, environment, and workload
 
 | Evidence binding | Value |
@@ -35,6 +38,7 @@ Three independent jobs ran baseline and candidate on the same runner for each pa
 
 The profiler records setup, call, teardown, session duration, and Playwright public operation durations. No API arguments, tax values, request URLs, storage, or capture contents are recorded. The verifier checks inventory, three phases per case, JUnit, commit/tree/run/attempt, runtime/browser versions, lock/profiler hashes, and result recount. Artifacts are downloaded and rechecked by ID, size, ZIP digest, and the seven allowed files.
 
+<a id="hasil-tiga-perbandingan"></a>
 ## Three comparison results
 
 The following durations are full pytest sessions for the same 107 cases, in seconds.
@@ -50,6 +54,7 @@ All 657 executions passed, with no failure, error, or skip. The median is comput
 
 The separate five-regression session took 9,186 / 17,294 / 7,790 seconds for pairs 1 / 2 / 3, with a median of 9,186 seconds. This extra cost is not included in the shared workload comparison. The results above are savings on the 107 selected tests; percentage reduction of the full Windows pipeline has not been measured by this experiment.
 
+<a id="apa-yang-berkurang"></a>
 ## What was reduced
 
 In every pair, the number of Playwright starts and browser launches for the 107-case workload dropped from 26 to 8. For the two changed modules specifically, the count dropped from 20 to 2 in this serial execution. The production pipeline uses two shards; if both modules appear on both shards, the browser fixture is created once per module per shard, so the serial 20 → 2 reduction must not be equated with the process count in the whole pipeline.
@@ -67,12 +72,14 @@ Operation durations are inside phase/session durations, so they must not be summ
 
 The Masa helper was called 49 times in this workload. Removing 49 waits × 200 ms removes the 9,8-second fixed-wait budget. The condition-based replacement took 1,203 / 2,110 / 0,813 seconds total per pair, with a median of 1,203 seconds. The 9,8-second budget is not a separately measured wall-time saving: asynchronous work can overlap and there are still driver waits. The total fixed-wait counts changed 445 → 374, 425 → 396, and 444 → 374 calls. Only the 49 removals are directly attributable to the helper change; the net change also follows driver/event behavior during execution. Production fixed waits and timeout controls remain.
 
+<a id="bukti-regresi-sebelum-perbaikan"></a>
 ## Regression evidence before the fix
 
 [Diagnostic run 39604626898](https://github.com/cepeter-job/spt-downloader/actions/runs/39604626898), attempt 1, used head `0b08dac8e9d0b9a07b05643420b893beb938dcd6`, checkout `ce09a858e18f4eece5b0cc8da6b6a148c15b08f2`, and tree `cb70f1fc3691428f1fb46fc232dbbd5bb8b5fbf0`. The baseline 107 cases passed. The four new readiness cases failed exactly at the check that prefill should have been observed before the fixture yields control: the metadata count was still zero. Setup and teardown passed; the failure was not caused by imports or profiling tools. All four regressions then passed on all three candidate pairs.
 
 The baseline diagnostic profile recorded 57,390 combined phase seconds for the 20 browser cases, including 18,345 seconds for browser closing and 13,175 seconds for Playwright start and Edge launch. This baseline cost guided the choice of changes; adoption results are taken from the three pairs above.
 
+<a id="rantai-artifact"></a>
 ## Artifact chain
 
 | Observation | Artifact ID | ZIP size (bytes) | ZIP SHA-256 |
@@ -85,8 +92,10 @@ The baseline diagnostic profile recorded 57,390 combined phase seconds for the 2
 
 Each pair artifact contains `comparison.json` and `profile.json`/`results.xml` for baseline, candidate, and the five candidate regressions. The diagnostic artifact retains the four deliberate failures. The final result after removing temporary tools and adding this report must be bound to head/checkout/run and the final package artifact in PR #69. The final inventory target is all 3.590 old identities plus exactly five new cases, with the same 568 portable identities. Measurement evidence does not replace suite gates, dependency audit, source/frozen self-tests, checksums, and re-reading the final package.
 
+<a id="kandidat-batch-berikutnya"></a>
 ## Next batch candidates
 
 Start with the eight cases in `test_ppn_requested_choice.py`, which still launch a browser per case. Profile the lifecycle first and keep a new context for each case. The readiness/recovery capture modules and shared listing helpers have wider scope and require checking routes, IndexedDB, timezone, and teardown before the same pattern is adopted.
 
 One literal 100 ms fixture wait remains in `test_inventory_list_binding.py` after the auxiliary fetch; the readiness event can be investigated, with a possible wait budget of only 0,1 seconds. Do not remove delays that deliberately prove timeout, late request, authorization rejection, or process cleanup. Savings for further candidates have not been measured and are not included in this PR's results.
+

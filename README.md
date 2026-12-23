@@ -6,6 +6,7 @@ Local application for retrieving Coretax SPT through authorized access and expor
 
 For changes already merged into `main`, the latest test evidence, and open work, read the [project status snapshot 10 December 2026](docs/status-2026-12-10.md). The snapshot is not a list of promised features or a pointer to the latest artifact.
 
+<a id="memakai-aplikasi-windows"></a>
 ## Using the Windows application
 
 **Feature status:** this code covers SPT selection, separate workbooks for each Masa and literal SPT model, Badan financial/audit PDFs placed directly in the Excel folder, PPh 21/26/PPN/Unifikasi form templates, tax-type sorting, and local diagnostic logging. **JSON** is the default in new desktop Pengaturan; a saved **DOM** selection is still honored. The CLI/library still uses DOM when no mode is given; use `--detail-source json-first` to explicitly select JSON-hybrid. Primary JSON is used only for verified observable formats; unsupported formats use the audited DOM fallback, rather than ignoring identity or authorization failures. Match results and artifacts to the commit/run to be used; the [old integration notes](docs/README.md#catatan-teknis-dan-bukti-historis) are not a pointer to the latest build. Manual/live acceptance remains separate from synthetic tests and builds.
@@ -55,10 +56,12 @@ If the download stops, reopen **Unduh detail faktur** with the same NPWP and yea
 
 **Jalankan browser di background** also applies to Detail Faktur. If manual login is required, the browser window is used only for login and the application verifies the background session before starting the search. **Hapus login** removes both the username and password together from the application store.
 
+<a id="log-diagnostik-untuk-bugfixing"></a>
 ### Diagnostic logs for bug fixing
 
 Open **Pengaturan → Buka folder log** to view rotated local diagnostics. Logs record phase, duration, status, and error locations without copying SPT/credential data or raw stdout/stderr. See [how to use logs, DEBUG level, retention, and privacy limits](docs/diagnostik.md). Logging is not proof of COMPLETE and does not upload data automatically.
 
+<a id="login-tersimpan"></a>
 ### Saved login
 
 Save the account and password in **Pengaturan**, close the dialog, then choose **Mulai unduh** with an authorized NPWP and year. Automatic login runs as part of the download through Coretax → Satu. There is no separate button or operation to check login. An empty account uses manual login; CAPTCHA/MFA and unrecognized forms are completed in the visible browser.
@@ -67,14 +70,17 @@ Passwords are stored only in Windows Credential Manager, bound to the authorized
 
 When closing Pengaturan or the application with unsaved changes, choose **Simpan**, **Abaikan**, or **Kembali**. Escape/X on the decision is equivalent to Kembali. A save failure keeps the dialog open. If the login was saved/deleted but preferences failed to write, a message explains that partial result; Abaikan does not undo login changes that already succeeded.
 
+<a id="bahasa-sesi-coretax"></a>
 ### Coretax session language
 
 SPT retrieval requires an Indonesian (ID) display and a verifiable Indonesian number format. If the session does not match, open Coretax, change the language/number settings, then repeat the download. The application does not change account settings automatically. See the [session language checklist](docs/penerimaan-manual.md#bahasa-sesi-coretax).
 
+<a id="setelah-login-manual"></a>
 ### After manual login
 
 The route `https://coretax.intranet.pajak.go.id/home/id-ID/` is only a navigation hint. The application opens the known taxpayer search address once, then waits for the `ObjectPermitNumber` control to appear. The homepage alone does not prove authentication is ready. The five-minute limit is a maximum deadline; work continues as soon as the search control is verified. The same mechanism is used after password submission in the download flow without trying the password a second time.
 
+<a id="migrasi-folder-hasil-historis-offline"></a>
 ## Historical result-folder migration (offline)
 
 Use the tool from a development checkout, not while the application or CLI is
@@ -123,6 +129,7 @@ further structural changes. This migration does not resolve temporary-name
 promotion when no verified official root exists yet, and does not delete
 physical source duplicates automatically.
 
+<a id="lokasi-hasil-dan-kerahasiaan"></a>
 ## Result locations and confidentiality
 
 Downloads is determined through the Windows Known Folder API, including relocated locations, OneDrive, network locations, or non-ASCII names.
@@ -142,6 +149,7 @@ When replacement is approved, the desktop uses the previous export folder shown 
 
 Workbooks, checkpoints, and profiles are local confidential data. Workbooks are not encrypted. Do not upload those files, cookies, credentials, or screenshots containing taxpayer data to issues, PRs, public logs, or conversations.
 
+<a id="cakupan-pengambilan"></a>
 ## Retrieval scope
 
 The default selection basis is the **tax Masa/year**, not the filing year. December 2025 SPT filed in January 2026 belong to tax-year 2025 exports. The CLI provides `--year-basis submission` if selection must be based on the filing date.
@@ -154,6 +162,7 @@ Each detail is opened only through a recognized **View** control. The detail URL
 
 **COMPLETE** means the supported page coverage has been reconciled; on the desktop, this result applies to the confirmed SPT subset. This status does not state that all years, documents, or Coretax database objects have been downloaded. Unsupported layouts, failed pages, test limits, or cancellations still limit the result status according to their phase. Read **Ringkasan → Status** and the **Audit** sheet in `resume.xlsx`.
 
+<a id="susunan-workbook"></a>
 ## Workbook layout
 
 Every full CLI live job retrieves MPN after the SPT details, including when the valid SPT Dilaporkan inventory is empty. On the desktop, choose **Tools → Unduh MPN**. The year follows the **parent tax Masa/year**, so payments from the following year can still be included. Retrieval selects **Debit** under **Menampilkan Debit/Kredit** and **No** under **Tampilkan Transaksi yang Dibatalkan** and **Menampilkan transaksi dengan nilai 0**. The inventory includes only non-cancelled, nonzero-value Debit parents. DOM mode uses the detail view only if the identity and all its precision values match; a parent detail uses the full original JSON when the DOM is incomplete or ambiguous. JSON mode uses the original `list`/`listdetail` XHR responses from the UI's read navigation.
@@ -188,6 +197,7 @@ New desktop results in Downloads contain only Excel and PDF. Source JSON is stil
 
 The desktop validates scope, resume links, and all COMPLETE PDFs from combined historical results before separate-format publication in the canonical year folder. Layout or period-identity conflicts in the canonical folder block publication; no new timestamp folder is created. Old files are not deleted or replaced during this migration. To recreate an old capture through the CLI, choose a **new output folder** via `--from-json ... --output ...`. The old layout is not automatically overwritten or deleted when its filename set differs. Both relative and absolute output paths are supported; move the entire result folder together so its links stay intact.
 
+<a id="memakai-cli-di-windows"></a>
 ## Using the CLI on Windows
 
 The CLI still uses arguments and checkpoints to determine scope and the output folder. The CLI does not use the desktop's selection or replacement-approval dialogs; ordinary retrieval still processes the inventory within its argument scope, unless limited by the options below.
@@ -202,16 +212,19 @@ The following example is for **Command Prompt**. Replace `NPWP_16_DIGIT_ANDA` wi
 .venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --output "%LOCALAPPDATA%\SPTDownloader-CLI\run-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
 
+<a id="pagination-daftar-spt-di-aplikasi-windows"></a>
 ### SPT list pagination in the Windows application
 
 **JSON** mode can speed up re-retrieval of the SPT Dilaporkan list for the same NPWP and year. The application uses comparison evidence from the private job cache. If evidence does not exist yet or the list changes, the browser retrieves the list and compares partitions that have more than one page for the next retrieval. **DOM** mode uses the browser path.
 
+<a id="pilot-pagination-langsung-spt-dilaporkan"></a>
 ### Direct pagination pilot for SPT Dilaporkan
 
 Add `--inventory-only --pilot-direct-pagination` to a new CLI retrieval with a dedicated browser profile. The pilot compares the count, RecordId, and order of each API page with the already-reconciled browser retrieval. See `audit[].direct_pagination_pilot` in `inventory.json`. A `matched` result means all partition pages match. If comparison fails, the verified browser result is still used, including the applicable DOM fallback. The pilot does not speed up this retrieval.
 
 To speed up the next retrieval with the same scope, use `--direct-pagination-baseline "C:\lokasi-privat\inventory.json"` with a reconciled `inventory.json` whose pilot status is `matched`. The first page is still verified in the browser. Later pages are used directly only if the response and order exactly match that evidence. Data changes or validation failures return the partition to browser pagination. This option can be used with detail retrieval or `--inventory-only`. See `audit[].direct_pagination` for the result; `reason` contains fixed categories explaining the fallback without sensitive data.
 
+<a id="api-mpn"></a>
 ### MPN API
 
 To retrieve **MPN only** without downloading the SPT list and details, use `--mpn-only`. Add `--mpn-direct-api` to test the API transport:
@@ -224,6 +237,7 @@ Enter NPWP and tax year when prompted. Use a new output folder and dedicated bro
 
 To try the MPN API read, add `--mpn-direct-api` to a new live CLI process that includes MPN and uses a dedicated browser profile. The CLI verifies Cari and one Detail Transaksi through Buku Besar WP, then reads later pages and further details through the Accounting API. The three Buku Besar WP filters remain in effect and the year scope follows the parent Masa Pajak. The result stays PARTIAL if the Accounting response or source has not passed verification. This mode requires a reviewed Accounting provider and does not apply to resume, offline export, or inventory-only.
 
+<a id="eksperimen-api-first-l3-b"></a>
 ### L3-B API-first experiment
 
 Use `--spt-badan-only --detail-source json-first --l3b-api-first` for a new CLI capture with the application-owned browser. This opt-in mode verifies the first L3-B page and DOM footer against the original response, then retrieves later pages directly through the API without clicking the paginator. Requests must come from a verified document, identity, and query; only the First offset may change. Original responses are still stored by the observer for native projection and checkpoint replay.
@@ -247,6 +261,7 @@ Live native baseline #469 at commit 74586a3: 340,51 seconds end-to-end, 525 orig
 
 Native speed and success still need to be proven in live acceptance.
 
+<a id="pagination-langsung-grid-masa-dan-pph-2126"></a>
 ### Direct pagination for Masa and PPh 21/26 grids
 
 A new CLI retrieval with `--detail-source json-first` and the application-owned browser (without `--spt-badan-only`, `--mpn-only`, `--inventory-only`, `--resume`, `--from-json`, `--reuse-browser`, or `--reset-build-pins`) now enables direct pagination for all three grid families by default. New Desktop GUI `json-first` jobs use the same default; desktop DOM mode stays passive. Use `--masa-api-first [ppn|unifikasi|pph21|all]` to select a specific family, or `--no-masa-api-first` to return to the passive `json-first` path in the CLI.
@@ -255,10 +270,12 @@ For each reviewed paged grid (the six PPN `loadndvat` grids, five PPh Unifikasi 
 
 Prerequisites: the application-owned browser must use locale `id-ID` and timezone `Asia/Jakarta`; the guard refuses other grids before additional requests. Each grid gets a 120-second budget with a 240-second per-tab upper limit (at most 8 seconds per request, 4 MiB body limit, original page size 10/25/50/100/250/500, and `min(max_pages, 1000)` limit). An exhausted budget is reported as a `budget` gate and uses whole-SPT DOM fallback. All direct responses must match the observer's original packet byte-for-byte and still pass `_pages()`, native projection, and checkpoint replay. Ordinary evidence refusals use whole-SPT DOM fallback; identity, authorization, total-change-within-one-query, original-byte-difference, or Stop violations remain fatal. The `.p-paginator-current` total parser now accepts local thousands separators (`1.234`/`1,234`) on both passive and direct paths; only old rejections changed to accepted. The PPN component grid `No.` column uses the page-local `Data` index (`1..len(Data)`), while Unifikasi uses a global ordinal; because the direct API page size can be larger than the 10-row DOM grid, PPN `No.` numbers can differ from passive DOM numbering even when the tax columns, row order, and row count are the same. The DOM default, `--no-masa-api-first` in the CLI, and Desktop GUI DOM mode are unchanged. A matched full-scope benchmark of 48 SPT showed about 25% faster operation with 48/48 verified results.
 
+<a id="diagnosis-kegagalan-startup-cli"></a>
 ### CLI startup failure diagnosis
 
 If the CLI stops with exit code 1 before inventory, check the phase.failed event in the CLI diagnostic log. The cli_driver_startup, cli_browser_startup, cli_page_startup, cli_navigation, cli_search_probe, cli_authentication, and cli_search_readiness phases identify the failed stage. HTTP status, route category, search-control indicators, and transport_failure category are recorded only if available; unknown means the cause is not yet classified. No private URLs, raw exception messages, credentials, tokens, or payloads are recorded. This diagnosis does not change security decisions. After manual login, the CLI passively waits for the search redirect for up to 15 seconds, without navigation from an external origin. If the browser stays on another Coretax route, at most one search navigation is allowed. Recognized redirect conflicts wait for the final route without repeating navigation. All phases after Enter share a 45-second limit, including navigation, redirects, and search-control verification. Wrong-locale routes and other transport errors remain refused. cli_post_signin_action records already_search, navigate, or redirect_collision without URLs or private values.
 
+<a id="live-test-cli-khusus-spt-badan"></a>
 ### SPT Badan-only CLI live test
 
 Use `--spt-badan-only --detail-source dom` to limit the **opened details** to SPT list rows whose `Jenis Pajak` is exactly `PPh Badan`. Example:
@@ -291,6 +308,7 @@ The CLI must still read **metadata of the entire SPT Dilaporkan list** to determ
 To continue this job, use `--resume FOLDER_HASIL
 --spt-badan-only` (or `--spt-only jenis-yang-sama`) and the same browser profile. The scope is stored atomically in `selection.json` with the selected IDs and is also recorded in `run.json`; a resume without a scope flag, or with a different type, is refused before the browser opens. A matching resume continues only that type subset and still does not retrieve MPN. Do not manually edit `inventory.json`, `selection.json`, or `run.json`. Use a new result folder for the comparison live test.
 
+<a id="penggunaan-ulang-browser-cdp-khusus-pengguna-ahli"></a>
 ### CDP browser reuse (expert users only)
 
 **Normal:** use `run.cmd` without `--reuse-browser`; the CLI launches a separate application-managed profile. There is no automatic debugging-port check.
@@ -318,6 +336,7 @@ To continue the same CLI checkpoint:
 
 Close the CDP browser manually after export. This option is not used by the desktop application.
 
+<a id="checkpoint-dan-pemulihan-cli"></a>
 ### CLI checkpoint and recovery
 
 `--resume` continues data retrieval from `inventory.json` and matching detail checkpoints. For new desktop jobs, `selection.json` binds the inventory hash, scope, selected ID order, and DOM/JSON-hybrid mode before the first detail is opened. The CLI restores that selection and mode; a conflicting `--detail-source` is refused. Changed inventories and old desktop jobs without a manifest are refused so the selection does not expand. Old CLI jobs without the desktop marker are still supported. That option is different from the workbook name `resume.xlsx`. Valid complete details are skipped, incomplete details are retried.
@@ -334,6 +353,7 @@ Close the CDP browser manually after export. This option is not used by the desk
 
 `--inventory-only` retrieves only the list, so the status is PARTIAL for full detail coverage. `--detail-limit N` limits the number of details for testing; the remaining unretrieved SPT keep the run PARTIAL. `--max-pages` has a default limit of 1000 per list/table; a limit that blocks completeness is reported as PARTIAL. Do not manually edit checkpoints.
 
+<a id="publikasi-desktop-yang-terputus"></a>
 ### Interrupted desktop publication
 
 Before the first old file is moved, the desktop saves a flushed backup, a private journal, and a `publication-recovery-*.json` notice in the originating job. If the process dies, stop the application then follow the [publication recovery](docs/pemulihan-publikasi.md). Recovery checks scope, directory identity, and all file bytes before changing results; files edited after a crash or redirected paths cause refusal while preserving recovery materials. Multi-file replacement is still not an atomic transaction against power loss or storage-media failure.
@@ -347,12 +367,15 @@ Before the first old file is moved, the desktop saves a flushed backup, a privat
 
 Desktop worker protocol codes differ for some statuses; refer to the [architecture](docs/arsitektur.md#status-dan-stop) when changing the controller.
 
+<a id="development-dan-verifikasi"></a>
 ## Development and verification
 
 Start from the [contributor index](docs/README.md) for setup, testing, architecture, UI/UX, CI and toolchain. Those guides distinguish active instructions from decision archives. CLI and desktop changes are reviewed through PRs toward `main`.
 
 Automated tests and self-tests use synthetic data, with no account or taxpayer data. Their results do not replace [authorized manual acceptance](docs/penerimaan-manual.md).
 
+<a id="lisensi"></a>
 ## License
 
 The existing license is retained: **GNU General Public License version 3**. See [LICENSE](LICENSE).
+

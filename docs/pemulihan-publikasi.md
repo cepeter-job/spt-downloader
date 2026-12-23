@@ -1,3 +1,4 @@
+<a id="pemulihan-publikasi-desktop-yang-terputus"></a>
 # Recovery of an interrupted desktop publication
 
 [Back to documentation](README.md)
@@ -13,6 +14,7 @@ are verified through a handle that stays open until the native deletion request;
 changes, hardlinks and locked files are refused. Other platforms are refused
 before results are moved, with no deletion fallback based on path name.
 
+<a id="langkah-operator"></a>
 ## Operator steps
 
 1. Stop the application and make sure its jobs/browsers have ended. Close Excel if it has the results open. Do not run recovery together with a new export.
@@ -27,6 +29,7 @@ before results are moved, with no deletion fallback based on path name.
 .venv\Scripts\python.exe -m spt_desktop.publication_recovery --job "%LOCALAPPDATA%\SPTDownloader\jobs\JOB_ID_ASLI"
 ```
 
+<a id="bila-pemulihan-ditolak"></a>
 ## When recovery is refused
 
 File changes after the crash, altered backups, junction/symlink, changed
@@ -45,3 +48,4 @@ Regression tests kill the real process after old-file moves, SPT file placement
 and index placement. Those checks use synthetic data on the Windows runner.
 They do not prove recovery from damaged media, endpoint sync policies, power
 loss across all storage layers, or the validity of tax data on the portal.
+

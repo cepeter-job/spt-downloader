@@ -1,9 +1,11 @@
+<a id="rencana-pengembangan-ci-dan-persiapan-python-314"></a>
 # Development plan, CI, and Python 3.14 preparation
 
 **Goal:** merge the audited desktop application into `main`, strengthen reproducible builds, and prove Python 3.14 readiness without replacing the production runtime before the migration gates are complete.
 
 **Basis:** desktop `013dd196c2a41384cae515aed5f5a1ed8b9cfb42`, audit PR #1 and #2. The user has authorized implementation, PRs, merges, and deletion of completed branches.
 
+<a id="keputusan-desain"></a>
 ## Design decisions
 
 - Production uses managed CPython 3.11.17; the candidate uses 3.14.8. Both are tested on Linux and Windows, including Tk, browser fixtures, native processes, and frozen executables. uv is pinned to 0.12.22 so the download catalog includes the production patch.
@@ -14,6 +16,7 @@
 - Branch cleanup runs after `main` CI passes. Only completed PR branches from the same repository whose SHA still matches and that are already ancestors of `main` may be deleted. Default, protected, or open-PR branches are retained.
 - Development documents and comments explaining security decisions use Indonesian. Source identities, output contracts, and read-only boundaries are unchanged.
 
+<a id="urutan-implementasi-dan-bukti"></a>
 ## Implementation sequence and evidence
 
 1. Integrate the desktop through PR #3. Check CI, CodeQL, and tree equality with the verified baseline.
@@ -24,6 +27,8 @@
 6. Run portable tests, independent cross-review, then Windows tests and builds of both versions on the final PR. Read back artifacts by run/SHA/ID and check digests, manifests, allowlists, licenses, and self-tests.
 7. Merge only after the gates pass. Check post-merge CI, attestation, and the remote branch list. Report boundaries that still require a Coretax account or an official signing certificate.
 
+<a id="batas-penerimaan"></a>
 ## Acceptance boundaries
 
 No credentials, browser profiles, real NPWP, or tax outputs in commits, caches, or artifacts. Browser tests use synthetic HTML. SHA-256 and build-provenance attestation are not replacements for an Authenticode certificate. Real Coretax account testing requires user-granted authorization and scope.
+

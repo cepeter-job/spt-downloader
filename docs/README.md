@@ -1,3 +1,4 @@
+<a id="dokumentasi-spt-downloader"></a>
 # SPT Downloader Documentation
 
 Latest quality audit: [source inventory and decisions](audits/2026-10-29-source-quality.md),
@@ -11,6 +12,7 @@ Contributors start with [AGENTS.md](../AGENTS.md), then use the [development con
 
 Integration, acceptance and backlog status as of 10 December 2026: [project snapshot](status-2026-12-10.md). Use the [open PRs](https://github.com/cepeter-job/spt-downloader/pulls) and [open issues](https://github.com/cepeter-job/spt-downloader/issues) for status after that date.
 
+<a id="mulai-dari-kebutuhan-anda"></a>
 ## Start from your need
 
 | Need | Main guide | Content maintained there |
@@ -35,6 +37,7 @@ relevant tests → CI. For UI changes, start from the baseline linked in the UI/
 guide; do not rebuild existing features. Do not use real accounts
 to make automated tests pass.
 
+<a id="sumber-kebenaran"></a>
 ## Source of truth
 
 Check the code at the commit being worked on. Test counts, screenshots and
@@ -54,6 +57,7 @@ other guides. Do not copy full setup procedures, version tables, benchmark resul
 or PR status history into multiple places. Safety summaries may still appear
 where the user performs the action.
 
+<a id="catatan-teknis-dan-bukti-historis"></a>
 ## Technical notes and historical evidence
 
 The following files retain source analysis, decisions or results at specific
@@ -62,6 +66,7 @@ are notes from when they were made, not an active work list or a guarantee of th
 Use the main guides for current actions, then read these notes for the origins
 of a contract. Old URLs/paths are preserved; no evidence is deleted.
 
+<a id="aturan-retensi"></a>
 ### Retention rules
 
 - Active contracts live in `docs/contracts/` and the topic-owner guides. Binding
@@ -102,6 +107,7 @@ of a contract. Old URLs/paths are preserved; no evidence is deleted.
 Approved snapshots are not rewritten to look like today's status.
 Old plans are not new authorization for live access, merge or deployment.
 
+<a id="spesifikasi"></a>
 ### Specifications
 
 - [SPT Downloader — Windows Desktop Design](superpowers/specs/2026-10-09-windows-desktop-design.md)
@@ -112,6 +118,7 @@ Old plans are not new authorization for live access, merge or deployment.
 - [MagicPath B — Phase 2: SPT selection and result-replacement dialogs](superpowers/specs/2026-10-20-magicpath-b-phase2-dialogs-design.md)
 - [SPT selection sorting design: type, Masa, and amendment](superpowers/specs/spt-selection-sorting-design.md)
 
+<a id="rencana"></a>
 ### Plans
 
 - [SPT Downloader Windows Desktop Implementation Plan](superpowers/plans/2026-10-09-windows-desktop.md)
@@ -130,6 +137,7 @@ Old plans are not new authorization for live access, merge or deployment.
 - [Phase 2 Dialog Performance Implementation Plan](superpowers/plans/2026-10-21-phase2-performance.md)
 - [Priority 4 completion — synthetic browser fixtures](superpowers/plans/2026-10-21-browser-fixture-completion.md)
 
+<a id="laporan"></a>
 ### Reports
 
 - [Automated acceptance of the ten SPT Downloader requirements](superpowers/reports/2026-10-13-feature-acceptance.md)
@@ -139,3 +147,4 @@ Old plans are not new authorization for live access, merge or deployment.
 - [PR20 retirement — residual scenario disposition](superpowers/reports/2026-10-21-pr20-retirement.md)
 
 </details>
+

@@ -1,3 +1,4 @@
+<a id="prioritas-4-penyelesaian-reuse-browser-dan-readiness-fixture"></a>
 # Priority 4 — completing browser reuse and fixture readiness
 
 Measurement date: 21 October 2026. The change is discussed in
@@ -6,6 +7,7 @@ Measurement date: 21 October 2026. The change is discussed in
 The [first batch audit](2026-10-21-browser-fixture-performance.md) remains the
 source of its own results; the percentages of the two workloads are not summed.
 
+<a id="keputusan-dan-kontrak-yang-dipertahankan"></a>
 ## Decisions and retained contracts
 
 Complete Edge process reuse for the 85 browser cases that still opened a process
@@ -57,6 +59,7 @@ browser process. The generic regression from PR69 still checks cleanup on failur
 and cookie/local storage/session storage isolation. Production code, production
 deadlines, dependencies, shard split, and all package gates are unchanged.
 
+<a id="revisi-dan-lingkungan-pengukuran"></a>
 ## Revisions and measurement environment
 
 | Evidence binding | Value |
@@ -87,6 +90,7 @@ The comparison inventory ZIP is 64.221 bytes, SHA-256
 The SHA-256 of the original manifest bytes is
 `9d22c764013b290b9707615bd1585dd490fab6230426658d049d31ebf3d9314c`.
 
+<a id="tiga-pasangan-pada-workload-yang-sama"></a>
 ## Three pairs on the same workload
 
 Each job uses the same lock environment for baseline and candidate. Pair 2
@@ -120,6 +124,7 @@ The separate two-regression sessions took 4,780 / 6,601 / 5,422 seconds on pairs
 Session measurement does not include runner provisioning, environment
 installation, total interpreter time from start to exit, or the entire Windows pipeline.
 
+<a id="biaya-lifecycle-yang-berkurang"></a>
 ## Reduced lifecycle cost
 
 Each pair observes **85 → 13** Playwright starts, Edge launches, browser closures,
@@ -153,6 +158,7 @@ call/session time. Total fixed-wait counts changed 689 → 628, 694 → 650, and
 not attributed entirely to one removed wait. Production fixed waits and deliberate
 timing controls remain.
 
+<a id="rantai-artifact-dan-verifikasi"></a>
 ## Artifact chain and verification
 
 Each ZIP was downloaded again by ID and checked against size and GitHub API
@@ -177,6 +183,7 @@ readback, and post-merge main status are recorded on
 [PR #70](https://github.com/cepeter-job/spt-downloader/pull/70) with its
 revisions/runs; this benchmark alone does not replace those gates.
 
+<a id="disposisi-peluang-tersisa"></a>
 ## Disposition of remaining opportunities
 
 The two `test_json_capture.py` browser variants are on different shards. Per-module
@@ -192,3 +199,4 @@ of GUI/Job Object tests within one runner. With this batch and PR69, all reviewe
 reuse opportunities that reduce launches on the two shards now have
 implementation, measurement, and isolation contracts; whole-pipeline figures must
 be measured separately if ever needed.
+

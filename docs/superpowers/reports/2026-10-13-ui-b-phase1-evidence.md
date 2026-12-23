@@ -1,3 +1,4 @@
+<a id="b-tk-p1-bukti-implementasi-tahap-1"></a>
 # B-TK-P1 — Phase 1 implementation evidence
 
 **Date:** 13 October 2026. **PR:** [#12](https://github.com/cepeter-job/spt-downloader/pull/12), branch `feat/ui-b-phase1`.
@@ -6,6 +7,7 @@
 
 [Approved plan](../plans/2026-10-13-magicpath-b-tkinter-phase1.md) · [B-TK-1 spec](../specs/2026-10-13-magicpath-b-tkinter-design.md) · [UI/UX guide](../../ui-ux/README.md).
 
+<a id="1-perubahan-yang-sudah-berjalan-pada-runner"></a>
 ## 1. Changes already run on the runner
 
 | Task | Implementation | Evidence |
@@ -20,6 +22,7 @@ Product baseline `be67f5153a07ce100048d67191a02ca1d0fca1db`; documentation paren
 
 The controller, private interaction channel, worker, capture, Excel/PDF, Credential Manager, resource allowlist, Python pin, dependencies, build validator, LICENSE, and workflows are unchanged. This PR carries two documentation commits from PR #11 that were not yet merged.
 
+<a id="2-regresi-yang-ditutup-saat-resume"></a>
 ## 2. Regression closed during resume
 
 After an export-monitoring failure, `_poll_failed` was still True when the user started a new login check. The failure on the second job then no longer requested cleanup.
@@ -28,6 +31,7 @@ The regression `test_new_login_check_gets_its_own_poll_failure_cleanup` was publ
 
 Full suite after the fix: **713 passed**. Cleanup is not claimed complete merely because of a monitoring error; the UI still waits for controller authority.
 
+<a id="3-jejak-red-green"></a>
 ## 3. RED → GREEN trail
 
 | Task | Observed RED | Observed GREEN |
@@ -39,6 +43,7 @@ Full suite after the fix: **713 passed**. Cleanup is not claimed complete merely
 
 The fixture teardown fix disposes view-owned timers via `app._dispose()` before the test-root timers; it does not remove error-callback checks or reduce lifecycle contracts. All pytest, Tk/browser fixtures, source/frozen self-tests, and builds run on GitHub runners, not vm148 or the ChatGPT container.
 
+<a id="4-bukti-runner-pertama-arsip-historis"></a>
 ## 4. First runner evidence (historical archive)
 
 > Sections 4–5 retain evidence for product head `e25f8bd` from before the T5 visual fix. **The latest runner and artifact evidence is in section 8.** Do not use the 713 figure as the final result.
@@ -55,6 +60,7 @@ The Windows and portable manifests were downloaded as exact-ID artifacts `118052
 
 Dependency and routing audits passed. The attestation and branch-cleanup jobs did not run on this PR event; there is no new attestation claim from this run. There are no workflow changes to bypass checks.
 
+<a id="5-artifact-dan-pemeriksaan-byte"></a>
 ## 5. Artifacts and byte checks
 
 The [Windows `11806441407`](https://github.com/cepeter-job/spt-downloader/actions/runs/38385813293/artifacts/11806441407) artifact is **30.970.801 bytes** and is named `SPTDownloader-Windows-x64-a98c9070316c0b1011170c9e35a3a62515484008-python3.14.8`. The run/head coordinates in the API match. The archive SHA-256 equals the API digest:
@@ -76,6 +82,7 @@ The read frozen report shows CPython **3.14.8**, 64-bit, GIL enabled, production
 
 Source evidence is the passing source self-test step on the runner and the source-report assertions in the full suite. **No separate source report is exported by the workflow**, so none is claimed downloaded. The report read back from the ZIP is the frozen report. The downloaded EXE was not run outside the runner. Local inspection only reads metadata/hash and source AST, without product imports.
 
+<a id="6-pemetaan-penerimaan-irisan-1"></a>
 ## 6. Acceptance mapping for slice 1
 
 | Criterion | Automated evidence on the final run | Evidence limit |
@@ -88,6 +95,7 @@ Source evidence is the passing source self-test step on the runner and the sourc
 
 Sizes 540×390, 640×560, 900×700, and 1120×800 were tested as geometry on the runner. Those four sizes are **not** four DPIs or proof of identical display on all monitors. The 100-render test checks widget reuse/focus, not a 100-job benchmark or a RAM-limit claim.
 
+<a id="7-review-bagian-terbuka-dan-serah-terima"></a>
 ## 7. Review, open items, and handoff
 
 The independent source review was done by a Codex agent with fresh context, read-only, for range `00da93ce..e25f8bd`. Its result found no Critical/Important/Minor code issues; job identity, counters, stale Stop/consent, fixtures, text, timers, and backend separation were checked. This is **not a human review** or runtime evidence; runner/artifact results were verified separately by the executor after the review.
@@ -102,12 +110,14 @@ The independent source review was done by a Codex agent with fresh context, read
 
 The PR remains a draft because merge/deployment decisions and manual acceptance are still separate. Synthetic T5 visual evidence has been obtained; old baseline notes and proposals are not treated as current product status.
 
+<a id="8-penutupan-t5-review-visual-native-dan-regresi-fokus-13-oktober-2026"></a>
 ## 8. T5 closure: native visual review and focus regressions (13 October 2026)
 
 **Product declared to pass T5 testing:** `7aa2f0958aa113f4bae9afea75e8da8382dc9a53` at [GitHub Actions run 38402368800](https://github.com/cepeter-job/spt-downloader/actions/runs/38402368800), PR merge checkout `52a4ac7f0a7f02a4ba7e7209004de28b0699b0a6`. That run finished **success**: **719/719 Windows tests passed** (168,64 seconds), 367 portable tests passed (352 not selected on the additional Linux path, but covered on Windows), dependency audit and packaging passed. Both artifact inventories read with the same 719 nodes, all 719 selected on Windows, and the two compact focus regressions are included.
 
 **Latest product artifact:** [11815323374](https://github.com/cepeter-job/spt-downloader/actions/runs/38402368800/artifacts/11815323374), ZIP SHA-256 `efb09ca02652b5fdc20702c2761a393f7eed89a6b45e119af9a6eead71944ee7`. The artifact was actually downloaded, contains exactly `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, `SHA256SUMS.txt`; four payload checksums match. The frozen report contains CPython 3.14.8 (GIL), Tcl/Tk 9.0.4, `credentials_accessed=false`, `live_scrape=false`, and the three exact owner-specific texts. Screenshots are not part of the executable and are not included in the distribution payload.
 
+<a id="sumber-dan-keadaan-visual"></a>
 ### Visual source and states
 
 The review used **eight screenshots from real Windows 2022**, not mockup images, with CPython 3.14.8 and a synthetic controller, without browser, login, real tax, or Excel/PDF. Windows capture used `PrintWindow`, virtual display 1440×900. Client window 1120×800 (regular), 640×560 (compact), 540×390 (minimum), including the native titlebar. Source: [separate diagnostic PR #15](https://github.com/cepeter-job/spt-downloader/pull/15), [run 38397827128](https://github.com/cepeter-job/spt-downloader/actions/runs/38397827128), [artifact 11812836577](https://github.com/cepeter-job/spt-downloader/actions/runs/38397827128/artifacts/11812836577), ZIP SHA-256 `a07b796ea198562958221702a3689245246184a040b11a2ffd4e38d4ef1a347c`. The capture uses UI tree `b9fddc0`; later commit `7aa2f095` only fixes focus movement after terminal without changing image structure/layout. The eight files contain `regular-idle`, `regular-details`, `regular-complete`, `compact-idle`, `compact-invalid`, `compact-details`, `compact-partial`, `tiny-idle`. Each PNG SHA and screen size was matched to the manifest. The ZIP archive and contact sheet are also stored in the user's Library to avoid relying only on Actions artifact retention.
@@ -123,3 +133,4 @@ Inspection result: title, four stages, form/inputs, status, buttons, and Downloa
 | Keyboard focus stayed on the hidden NPWP after terminal | [Run 38399422347](https://github.com/cepeter-job/spt-downloader/actions/runs/38399422347): two tests failed, 717 passed. | `App.on_event` focuses the open-result action when available or Mulai unduh if not; run 38402368800 shows 719 passed. |
 
 **T5 status:** synthetic/native visual review, found keyboard regressions, full suite, source/frozen, and artifact hashes are **complete for the slice 1 scope**. This is not interpreted as owner approval of the final UI, High Contrast testing, Narrator/NVDA, 200% text scaling, multi-monitor DPI, RAM/performance benchmarks, or manual Coretax/Excel acceptance. PR #12 remains unmerged; merge, deployment, and phase 2 decisions await separate instruction. PR #15 diagnostic screenshots do not go to the product branch; there are no user-owned CI changes to make tests pass.
+

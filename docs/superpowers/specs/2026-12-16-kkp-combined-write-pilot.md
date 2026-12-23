@@ -1,5 +1,6 @@
 # Pilot combined write RPC ? KKP
 
+<a id="batasan"></a>
 ## Constraints
 
 Separate PR after #461; initially write was an opt-in pilot.
@@ -13,6 +14,7 @@ from #461 remains independent.
 Live acceptance evidence: PR #466 comments 7772863034 and 7774357093.
 No additional live writes were performed for the default promotion.
 
+<a id="kontrak"></a>
 ## Contract
 
 - The allowlist remains context, create, delete; read POSTs still
@@ -49,3 +51,4 @@ Live acceptance must be authorized separately: fresh preview,
 small deliberately intended create/delete batches, exact artifact,
 check combined_write, write count, outcome and inventory;
 do not perform additional writes merely for benchmarking.
+

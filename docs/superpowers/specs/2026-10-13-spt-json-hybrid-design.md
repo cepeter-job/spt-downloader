@@ -1,9 +1,11 @@
+<a id="pilot-sumber-detail-json-hybrid-untuk-spt-badan-dan-masa"></a>
 # JSON-hybrid detail source pilot for SPT Badan and Masa
 
 **Status:** the hybrid conversation design was approved; the user expanded the scope to SPT Masa. This document is submitted for specification review before the implementation plan and product code. Merging this documentation is allowed in the PR #11–#14 consolidation; pilot implementation has not been done. The branch `feat/spt-badan-json-first` keeps its name, but the PR scope covers cross-SPT hybrid.
 
 **Baseline:** `main` at `be67f5153a07ce100048d67191a02ca1d0fca1db`. PR #8 was merged externally, including the PDF retry fix and the old Badan resume fix at `9a5fa3a6bb7dfb992948c1bbccf655747147c47b`. The pilot PR targets `main` directly, no longer the deleted PR #8 branch. There are no CI changes, portal access, or local product execution for this specification writing.
 
+<a id="1-hasil-yang-diminta-dan-batas-dukungan"></a>
 ## 1. Requested outcome and support boundary
 
 Goal: offer a JSON-first detail source with DOM verification/navigation and fallback that is visible in the audit, without replacing the exporter or reducing completeness evidence. The user asked for an alternative to DOM, then approved the hybrid and requested the same pattern for SPT Masa. The old default remains DOM; expanding hybrid mode is not proof that all native JSON formats are known.
@@ -20,6 +22,7 @@ Masa JSON capture with fallback is a real hybrid function, not a promise of prim
 
 The CLI keeps the `--detail-source dom` value and adds the `--detail-source json-first` option. The GUI shows the `DOM` and `JSON-hybrid (pilot)` choices in Pengaturan, stores the non-secret preference, and passes the choice only to export jobs. Old preferences or unknown stored values fall back to DOM; invalid new values are rejected before the worker starts. The Cek Kredensial check is unchanged. `--from-json` still reads the canonical `run.json`, not an arbitrary API envelope.
 
+<a id="2-batas-capture-privasi-dan-lifecycle"></a>
 ## 2. Capture, privacy and lifecycle boundaries
 
 The integration boundary is `collect_details` in `coretax_browser.py`, after the selected row/metadata is verified and **before** `open_return_readonly`. Listeners are attached to the job-owned context so the initial prefill on both same-page and popup is not lost. A capture epoch is bound to one View action, selected record, scope, source row, and the page/popup owned by that action. Responses from other tabs, unattributable frames, late inventory, or previous attempts are not evidence for these details.
@@ -32,6 +35,7 @@ Callbacks only record metadata and completion events; body reads happen for comp
 
 Stop is checked before navigation, body processing, adapter, fallback, checkpoint, and publication. Stop does not start a new fallback or resume. Listeners are removed and only job-owned popups/contexts are closed on all paths. The existing desktop forced owned-tree cleanup boundary remains; it does not claim every driver call can be cancelled synchronously.
 
+<a id="3-adapter-kecil-dan-bukti-kelengkapan"></a>
 ## 3. Small adapter and completeness evidence
 
 Separate pure formatting/conversion from Playwright access. Use the small `coretax_json.py` module for decoder/adaptation/provenance and `coretax_json_capture.py` for the observer/private capture. Both worker modules are added explicitly to `WORKER_FILES`; there is no plugin registry, new scraper framework, or new dependency. The existing DOM path remains the default implementation and the full one-record fallback.
@@ -46,6 +50,7 @@ JSON numbers are preserved as exact text lexemes for canonical cells; keep the n
 
 For JSON COMPLETE, every supported and observed form/field/grid must be mapped and reconciled. Use inspected tabs, accordions, and read-only reset/pagination to obtain subsequent responses; do not use page-load payloads as exhaustiveness evidence. Match `TotalRecords`, received rows, page/index, group/filter/context, and available UI counts. `Data=null` with a zero total remains raw null and proves only a bound empty grid, not the whole SPT. A 10/60 example remains JSON incomplete. Repeated events are not discarded because URL/body hashes match; derived page coverage may only recount pages whose identity/context/content is proved identical, not remove legitimate duplicate rows. Ambiguous group/page context or data changing during traversal rejects JSON COMPLETE.
 
+<a id="4-fallback-checkpoint-workbook-dan-pdf"></a>
 ## 4. Fallback, checkpoint, workbook and PDF
 
 | Situation | Action and status |
@@ -64,6 +69,7 @@ Do not rewrite the Excel renderer. The PR #14 contract remains: Ringkasan/Daftar
 
 Badan financial/audit PDFs are still found from the inspected link on the verified Induk. The adapter may read document metadata but does not turn it into PDF COMPLETE. The same Induk/read-only path still runs the downloader and publication declaration/custody/hash/size/deadline/Stop. Preserve the `main` fix: retry accepts only an existing PDF exactly matching the latest GET bytes through a locked reader; different files are not overwritten. Masa does not gain invented PDF attachments from Badan metadata.
 
+<a id="5-verifikasi-dan-publikasi"></a>
 ## 5. Verification and publication
 
 All pytest, product imports, Edge/Tk/native fixtures, source/frozen self-tests, builds and EXE execution run only on GitHub runners. Locally only source/AST, diff checks, artifact metadata/hash and permitted Git operations. Fixtures are always synthetic; user captures are not copied into the repo, subagents, artifacts or the network.
@@ -77,3 +83,4 @@ All pytest, product imports, Edge/Tk/native fixtures, source/frozen self-tests, 
 | Output and distribution | Write then reopen synthetic XLSX per scope/form/amendment/masa; values/links/counts/COMPLETE match; private raw not published; source/frozen GUI new option and resource allowlist actually tested |
 
 Initial PR publication is only this specification; it is not implementation or proof of a working feature. After the user approves the written specification, create a written implementation plan and ask for the execution-method choice before product code. The next slice follows reviewed synthetic tests → exact-head GitHub RED → reviewed minimal source → exact-head full GREEN. Check the actual working-tree diff before publishing, read back the remote head/PR/files/body and artifact ID/hash/tree. Do not author CI or describe fixtures as live portal acceptance. Merging this specification does not activate the pilot or permit implementation without a separate plan and review. The PR targets `main`, so existing workflows may trigger automatically; the existing workflow_dispatch is only an alternative with no CI changes.
+

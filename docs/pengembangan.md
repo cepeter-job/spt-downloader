@@ -1,3 +1,4 @@
+<a id="pengembangan-dan-kontribusi"></a>
 # Development and contribution
 
 [Back to documentation](README.md)
@@ -12,6 +13,7 @@ pytest, product imports, native/Tk/browser fixtures, source/frozen self-tests, b
 source/docs/AST and hashes/metadata. Those checks do not prove runtime
 behavior. The runner command examples below do not change this execution boundary.
 
+<a id="prasyarat-dan-checkout"></a>
 ## Prerequisites and checkout
 
 To prepare changes, use an editor, Git, and repository access. The GitHub CLI
@@ -24,6 +26,7 @@ Use the `production` CPython x64/GIL profile and the uv pin in the [version tabl
 
 Clone the repository and create a change branch from an updated `main`. Names like `fix/checkpoint-scope` or `feat/export-layout` explain the intent well enough. Do not move browser profiles, JSON captures, real workbooks, or credentials into the checkout. Keep data and test workspaces in separate directories.
 
+<a id="pemilik-konfigurasi-tooling"></a>
 ## Tooling configuration owners
 
 The pytest/mypy configuration is in `pyproject.toml`; lint choices
@@ -51,6 +54,7 @@ modules with reviewed local rule exceptions. Both use the separate
 [scope, triage and negative gates](audits/2026-10-29-quality-gates.md) before
 expanding them. This does not replace runtime validation or the full Windows gate.
 
+<a id="alur-verifikasi-melalui-github-actions"></a>
 ## Verification workflow through GitHub Actions
 
 1. Identify the relevant modules, contracts and tests through the [code map](peta-kode.md) and
@@ -73,6 +77,7 @@ subset, audit, worker bootstrap, source/frozen self-tests, build, and artifact
 verification. Manual dispatch is available for additional checks or serial control;
 do not change workflows or selectors to make results green.
 
+<a id="laporan-kontrak-sumber-offline"></a>
 ## Offline source contract report
 
 [PR #441](https://github.com/cepeter-job/spt-downloader/pull/441) adds `scripts/offline_source_contracts.py` to check drift in the fixed synthetic pytest selectors, including the Induk Badan identity declaration parity and the PPh 21 Branch ID Summary form. On a Windows runner prepared according to the verification policy, run from the checkout root:
@@ -83,6 +88,7 @@ do not change workflows or selectors to make results green.
 
 The report separates DOM, native, mapping and publication contracts, records evidence fingerprints and fixed categories. Do not feed live captures, credentials, user preference files, or runtime pins as inputs. The result is not proof of a currently active portal build, grants no new admission permission, and does not replace the full suite or live acceptance.
 
+<a id="referensi-perintah-pada-runner"></a>
 ## Runner command reference
 
 This section helps read or diagnose CI steps. Run them through the GitHub runner
@@ -91,6 +97,7 @@ manifests, JUnit, cache, and failure guards, remains
 [windows-build.yml](../.github/workflows/windows-build.yml). Running one reference
 command does not replace the full workflow gate.
 
+<a id="setup-windows-dengan-powershell"></a>
 ### Windows setup with PowerShell
 
 The workflow prepares a pinned `uv` from the official distribution. The following example uses
@@ -113,6 +120,7 @@ Automated Tk and GUI checks without an account use the suite fixtures and the
 
 <a id="pengujian-lokal"></a>
 
+<a id="pengujian-pada-runner"></a>
 ### Testing on the runner
 
 `--basetemp` must point to a dedicated scratch directory outside the repository. Pytest may
@@ -146,6 +154,7 @@ full suite:
 .venv/Scripts/python.exe -m pytest tests/test_export_safety.py tests/test_output_safety.py tests/test_split_output.py -q --basetemp "$SptTestTemp/export"
 ```
 
+<a id="apa-yang-dibuktikan-tiap-lapisan"></a>
 #### What each layer proves
 
 | Layer | Proves | Evidence limit |
@@ -159,12 +168,14 @@ full suite:
 
 Tests skipped because of the platform are not failures, but they are also not passing evidence for that platform. Record the environment and verification limits in the PR. New tests always run in the full Windows suite; add them to the portable subset only after their dependencies/fixtures and platform needs are reviewed.
 
+<a id="merawat-kontrak-tes"></a>
 #### Maintaining test contracts
 
 UI catalog expectations are stored as reviewed literal values in `tests/test_desktop_ui_copy.py`, not read from design-document tables or chapter numbers. Documents explain decisions; Markdown formatting changes must not change product test results. Intentional wording changes must update the implementation, test expectations and related documentation in the same PR. Do not generate expectations at test runtime from the application's `COPY`, because that does not detect regressions.
 
 Consolidate only truly identical cases: state in the PR which tests were removed, their successor tests, and the matching inputs, setup and assertions. One successful source self-test invocation may check several report sections without running the same GUI again. Keep negative cases, real-widget tests, credential/process isolation and frozen executable self-tests separate. Test counts may decrease; behavior contracts and CI gates must not weaken.
 
+<a id="linux-atau-container"></a>
 ### Linux or container
 
 The Linux runner gives evidence for portable logic. Install the production interpreter and
@@ -181,6 +192,7 @@ Directories under `RUNNER_TEMP` are only for that job's tests. Do not clear
 test failures by changing selectors or mocks merely because Edge/display
 is unavailable. The Windows layer is still run by the Windows job on CI.
 
+<a id="membuat-executable-windows"></a>
 ### Building the Windows executable
 
 On a Windows runner, sync the build lock, check the source GUI, then build the
@@ -202,12 +214,14 @@ folder.
 
 The production executable and worker must meet the same production pin. See [production verification](python-314.md#verifikasi-produksi) and [recovery steps](python-314.md#batas-dan-langkah-kembali).
 
+<a id="kontribusi-dan-review"></a>
 ## Contribution and review
 
 One PR should resolve one verifiable issue. Explain the problem and its impact, the behavior change, design reasons, verification evidence, and remaining limits. If the UI changes only text or layout, do not expand capture scope or the worker protocol without a clear need.
 
 For behavior bugs, create a synthetic reproduction that shows the previous failure and tests the expected result. Choose assertions on the contract: NPWP stays text, amendment IDs differ, old result bytes recover after failure, Stop does not restart the worker, or COMPLETE status is correct. Avoid tests that only copy the implementation. Simple documentation/comment changes only need diff, link, and logic-equivalence checks where relevant.
 
+<a id="komentar-kode-dalam-bahasa-indonesia"></a>
 ### Code comments in Indonesian
 
 Use `#` comments to explain the reason for a decision, rules that must stay
@@ -223,6 +237,7 @@ For comment-only changes, preserve program statements, signatures, and string
 values; compare AST if needed and report that check as source evidence.
 CI still selects workloads based on changed paths.
 
+<a id="checklist-pr"></a>
 ### PR checklist
 
 Before asking for a PR merge:
@@ -235,6 +250,7 @@ Before asking for a PR merge:
 
 `main` is the integration branch for CLI and desktop. After a PR merges and the intended commit/artifact is verified, delete only change branches that are integrated and no longer used. Do not delete branches with unique commits, that are the base of an active PR, or that hold someone else's work. Branch protection status is a separate GitHub setting; the presence of a workflow does not automatically enable rulesets.
 
+<a id="menganalisis-kinerja"></a>
 ## Analyzing performance
 
 Separate setup/download time, browser navigation, capture, Excel verification, and publication. Use the same synthetic fixtures, the same toolchain version, and the same number of SPT/pages for comparison. Record times, CPU/memory load if measured, and the result status.
@@ -242,6 +258,7 @@ Separate setup/download time, browser navigation, capture, Excel verification, a
 Avoid parallelizing browsers that share a session or raising pytest worker counts without measuring the impact. Progress optimization must not remove final checks on checkpoints, scope, or files. Document work reductions that actually occur; do not claim speedup percentages without comparable before/after benchmarks.
 
 
+<a id="fixture-pengujian-bersama"></a>
 ## Shared test fixtures
 
 Helpers used across test modules live in `tests/support_*.py`, not
@@ -277,3 +294,4 @@ patching old test modules must not become a compatibility mechanism.
 Do not merge different PDF bytes or template constants just because
 their variable names are the same. Prove that node IDs, parameters, assertions and
 teardown fixtures stay the same through the full Windows suite and CI inventory.
+

@@ -1,3 +1,4 @@
+<a id="menulis-bahasa-antarmuka"></a>
 # Writing interface language
 
 **Active baseline, 21 October 2026:** `ecbd9878aa732a379ba94ef848764f9815445003`. PR #14's request is integrated: the personal-name footer and the `app.credit` ID were removed. The catalog now contains **51 IDs**, including `app.bugreport`; the other five owner texts remain. Each period/model workbook contains only that model's forms; Ringkasan/Daftar SPT/Audit are in `resume.xlsx`. The resume may be replaced automatically after verification, while SPT/PDF that would be overwritten still require consent. See the [baseline contract](baseline-2026-10-21.md).
@@ -6,6 +7,7 @@
 
 Settings provides **Simpan**, **Hapus login**, and **Tutup**. Simpan keeps the dialog open and only saves changes; automatic login happens on **Mulai unduh**. The Cek login/Batalkan cek buttons and the Alt+C shortcut were removed. `settings.origin.label` remains in the catalog, but the Satu origin is set by the application and is not a free field.
 
+<a id="nada-yang-digunakan"></a>
 ## Tone used
 
 Write as if guiding a coworker who is using the application. Get straight to what they need to know. Use everyday Indonesian that remains appropriate for work: **sudah**, **belum**, **bisa**, **coba**, **simpan**, and **buka**. Avoid repeated greetings, machine jargon, emoji, or pretending to be human by saying “I am working”.
@@ -16,6 +18,7 @@ Natural does not mean factually loose. **Belum lengkap** remains a warning. **Pa
 
 Direct, action-oriented guidance that does not blame the user aligns with the [Windows writing guidelines](https://learn.microsoft.com/en-us/windows/apps/design/style/writing-style). Indonesian word choices and owner exceptions are decisions of this project.
 
+<a id="aturan-praktis"></a>
 ## Practical rules
 
 One message carries one main point. The title answers what happened. The body explains the impact or next step, usually one or two sentences. Buttons name the action, not **Ya**, **Lanjut**, or **OK** when the consequence is unclear.
@@ -26,6 +29,7 @@ Do not promise unknown times. **Menyimpan hasil unduhan** is more accurate than 
 
 Tax terms and filenames that help searching are retained: NPWP, tax year, masa, amendment, `resume.xlsx`, and **Audit**. The tax year is not the reporting year. Table metadata values stay literal. COMPLETE applies to the current selection and supported scope, not a complete copy of all of Coretax.
 
+<a id="tiga-lapis-teks"></a>
 ## Three layers of text
 
 **Main display:** language for getting the work done. Example: “Hasil unduhan belum lengkap. Lihat lembar Audit di resume.xlsx untuk rinciannya.”
@@ -34,6 +38,7 @@ Tax terms and filenames that help searching are retained: NPWP, tax year, masa, 
 
 **Developer/reviewer documentation:** `job_id`, `request_id`, schema, exit code, cleanup, runtime, and invariants. Do not leak the sentence “the controller must finish” to the user screen. Example-data watermarks and the MagicPath scenario selector are not production application functions.
 
+<a id="teks-khusus-yang-tidak-diganti"></a>
 ## Special texts that are not changed
 
 | ID | Exact text |
@@ -48,6 +53,7 @@ Tax terms and filenames that help searching are retained: NPWP, tax year, masa, 
 
 The title must be present in the caption and one real `Title.TLabel`, not only inserted into metadata. `results.location_hint` appears exactly once. The checkbox retains the `headless` binding. Sources: [requested text tests](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/tests/test_desktop_requested_text.py) and [selection tests](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/tests/test_desktop_selection_gui.py).
 
+<a id="kosakata-yang-konsisten"></a>
 ## Consistent vocabulary
 
 | Technical term | User text | Note |
@@ -64,6 +70,7 @@ The title must be present in the caption and one real `Title.TLabel`, not only i
 | Unverified | Partial | Not automatically failed or unprocessed. |
 | Job summary | Ringkasan unduhan | NPWP/year, selection count only when known. |
 
+<a id="katalog-teks-inti"></a>
 ## Core text catalog
 
 This table copies existing ID values, not an inventory of widgets all of which are used. Text in source outside the catalog and its label replacements must be reviewed together with self-tests.
@@ -95,6 +102,7 @@ This table copies existing ID values, not an inventory of widgets all of which a
 | `download.cancelled.title` | Unduhan dihentikan |
 | `download.error.title` | Unduhan belum berhasil |
 
+<a id="id-lainnya-pada-katalog-yang-sama"></a>
 ### Other IDs in the same catalog
 
 The following rows complete the 51-ID catalog, including implemented dialogs. Name/count placeholders must follow the `copy_text` checks; do not turn unknown values into zero.
@@ -125,12 +133,14 @@ The following rows complete the 51-ID catalog, including implemented dialogs. Na
 
 The active source is `spt_desktop/ui_copy.py` at the baseline commit, not the proposed ID list in historical specs. Changes to the same copy ID must stay aligned; do not create new IDs just because wording is improved.
 
+<a id="sumber-detail-browser-dan-bantuan-yang-sudah-tersedia"></a>
 ## Detail source, browser, and help already available
 
 Current Settings captions: **Sumber detail SPT**, the **DOM** / **JSON** values, and **Buka folder log**. The mode's internal values are `dom` / `json-first`, not `json-hybrid`. The new JSON-hybrid desktop default does not change the CLI/library default without the option (DOM) and does not overwrite a valid saved choice. Do not show “semua data berasal dari JSON”, call a fallback a JSON success, or promise speed without evidence. Capture mode is not permission to bypass login/CAPTCHA/MFA.
 
 The browser is shown as the `msedge` / `chrome` values on the existing widget; the human-friendly names Microsoft Edge / Google Chrome are alignment candidates, not implemented behavior. `app.bugreport` is only contracted help text, not a button that automatically sends email or logs.
 
+<a id="pesan-bersyarat-bukan-dugaan"></a>
 ## Conditional messages, not guesses
 
 If the detail counter is valid: “{processed} dari {total} SPT sudah diproses. Kelengkapan {verified} SPT sudah diperiksa.” Do not insert empty values as `0` or use inventory unit counts as the SPT total. The terminal carries no file/PDF manifest: do not build PDF counters from estimates.
@@ -144,6 +154,8 @@ Replacement: “File di bawah akan diganti seluruhnya dengan hasil pilihan kali 
 
 On double-save failure, do not say “Tidak ada perubahan tersimpan” without evidence. Use “Sebagian perubahan mungkin belum tersimpan. Periksa akses penyimpanan Windows, lalu simpan lagi.” The dialog stays open. Cancellation uses “Data sementara yang sudah dibuat tetap disimpan di komputer”, not a guarantee that a checkpoint always exists.
 
+<a id="pemeriksaan-naskah"></a>
 ## Copy review
 
 Read the text in a normal voice. Does the user know what to do? Remove jargon, repetition, unhelpful new slogans, automatic apologies, and unprovable promises. Keep the locked owner exceptions. After text changes, check button width, wrap, shortcuts, focus, and compact mode. Do not pass a message that reads well but has the wrong meaning. Tests/self-tests that bind old labels are updated explicitly together with the implementation, not deleted to pass the change.
+

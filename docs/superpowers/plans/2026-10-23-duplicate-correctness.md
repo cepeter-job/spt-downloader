@@ -1,9 +1,11 @@
+<a id="perbaikan-correctness-dari-audit-fungsi-duplikat"></a>
 # Correctness fixes from the duplicate-function audit
 
 Goal: unify the PPh21/Unifikasi percentage contracts and the build identity
 that differs between CI and runtime. The user authorized PR creation and
 merge. Initial baseline: `8391dde2fa78afdbcc9f2ee07502d4f603fa15ee` (PR #88).
 
+<a id="kontrak-dan-implementasi"></a>
 ## Contracts and implementation
 
 The pure parser in `coretax_template_cells.py` returns an
@@ -23,6 +25,7 @@ ID, and a run attempt integer 1–1.000.000. Booleans are not valid integers.
 Runtime still returns `None`; the CI adapter still raises `ValueError`. File
 checks, bounded reads and unknown diagnostics remain in effect.
 
+<a id="urutan-kerja-dan-bukti"></a>
 ## Work order and evidence
 
 1. Review PR #88, the main baseline, and the PR #93 interaction. The two
@@ -47,3 +50,4 @@ runners per `AGENTS.md`. Locally only AST/source checks and artifact
 hash/metadata. RED/GREEN evidence is kept in commit history and the PR
 description, so no documentation commit is needed after every run. Windows
 cleanup audits and other duplicate refactors remain separate work.
+

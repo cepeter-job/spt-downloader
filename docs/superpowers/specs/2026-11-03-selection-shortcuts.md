@@ -1,3 +1,4 @@
+<a id="checkbox-pilihan-cepat-spt"></a>
 # SPT quick-selection checkboxes
 
 Operator request: four checkboxes above the selection table, with PPh Potput
@@ -45,3 +46,4 @@ Temporary probes provide baseline RED and candidate GREEN evidence, then are rem
 before the final full CI. Production workflows, coverage, dependencies and worker
 allowlist remain intact. Pre-merge review includes predecessor PR #173: the
 MPN reference acquisition/custody owners and their tests are not changed by this quick selection.
+

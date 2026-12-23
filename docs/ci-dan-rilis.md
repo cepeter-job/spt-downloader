@@ -1,3 +1,4 @@
+<a id="ci-penggunaan-resource-dan-verifikasi-rilis"></a>
 # CI, resource usage, and release verification
 
 Static quality gates use a separate hash-locked environment and remain a
@@ -10,6 +11,7 @@ audit also checks the quality environment; read the [scope and evidence](audits/
 
 The configuration source is [windows-build.yml](../.github/workflows/windows-build.yml). CI checks synthetic code and artifacts; it does not use intranet accounts, personal browsers, or taxpayer data.
 
+<a id="pemicu-dan-check-gabungan"></a>
 ## Triggers and combined check
 
 Pushes to `main`, PRs targeting `main`, and `workflow_dispatch` run the relevant checks. The weekly Monday schedule at **03.17 UTC** checks dependencies on `main` without rerunning GUI tests or building an executable. The old desktop branch is no longer a separate target after consolidation.
@@ -27,6 +29,7 @@ Change selection uses [scripts/ci_route.py](../scripts/ci_route.py). Only docume
 
 GitHub ruleset/branch protection settings are separate from the YAML. Maintainers must ensure the combined check and PRs are actually required on `main`. Do not conclude protection is active just because a workflow exists or is green. The [repository rules](#aktivasi-aturan-repository) section holds dated verification; recheck remote metadata before relying on it for current changes.
 
+<a id="menjalankan-dan-membaca-verifikasi"></a>
 ## Running and reading verification
 
 For the working boundaries in [AGENTS.md](../AGENTS.md#verification), all product
@@ -35,6 +38,7 @@ runners. The following `gh` commands read or trigger remote jobs; the local
 environment is enough to prepare source/docs and check hashes/metadata. The
 in-runner step reference is in the [development guide](pengembangan.md#referensi-perintah-pada-runner).
 
+<a id="pr-menuju-main"></a>
 ### PR targeting main
 
 After the change branch is pushed and a PR targeting `main` is created, the PR
@@ -87,6 +91,7 @@ the checkout commit from the log/summary and inventory, rather than assuming it
 is always the same as the PR head. This event behavior is described in the
 [GitHub documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
 
+<a id="dispatch-tambahan-bila-diperlukan"></a>
 ### Additional dispatch when needed
 
 Ordinary PRs use the automatic checks above. For an additional full check, use
@@ -118,6 +123,7 @@ only needs the gates set by the router; there is no need to force a build just
 because documentation changed. Comments inside `.py` files still count as code
 changes.
 
+<a id="pembagian-pekerjaan"></a>
 ## Job breakdown
 
 | Job group | Environment and contents | Resource policy |
@@ -136,6 +142,7 @@ CPython 3.14.8 is now the only production profile; there are no candidate builds
 
 The [scripts/ci_tests.py](../scripts/ci_tests.py) selector chooses the portable subset for early feedback and Linux compatibility. Windows workloads run the **entire suite**, including portable tests that have Windows behavior branches. This repetition is intentional so behavior such as junctions is not lost from coverage. Collection manifests must prove the portable subset is correct, the Windows inventory is complete, and the Python version/commit match. Every selected test must have exactly one `passed` status for setup, call, and teardown. Skips, xfail/xpass, missing phases, duplicate reports, or outcomes for unselected nodes are rejected before packaging even if the pytest exit code is zero. Inventory stores only statuses; skip reasons and failure messages are not copied. New tests are always reached by the Windows suite, then may be added to the portable subset after review.
 
+<a id="batas-waktu-job-windows"></a>
 ## Windows job time limits
 
 The `windows` job has a **30-minute** limit for all work, including setup, that
@@ -155,6 +162,7 @@ of artifact checks. Manual serial control uses the same limit. If durations
 approach the new limit, use per-phase measurements and test durations to find
 the cause; do not keep raising the limit without evidence.
 
+<a id="perbandingan-pipeline-lengkap"></a>
 ### Full pipeline comparison
 
 The [build workflow](../.github/workflows/windows-build.yml) dispatch accepts
@@ -193,6 +201,7 @@ evidence. If inventory verification must be repeated, rerun the entire workflow
 or create a new dispatch. Partial reruns that mix manifests from old and new
 attempts are rejected by provenance checks.
 
+<a id="lint-python-dan-coverage-subset-portable"></a>
 ## Python lint and portable-subset coverage
 
 The `portable` job runs the Ruff pinned in `requirements-test.txt` and the
@@ -241,6 +250,7 @@ Python report, and their independent testing remains mandatory. Baselines,
 metric limits and the security behavior matrix are in the
 [Windows coverage report](audits/2026-10-29-windows-coverage.md).
 
+<a id="bukti-waktu-dan-kegagalan-tes"></a>
 ## Timing and test-failure evidence
 
 The portable and production Windows jobs store JUnit `test-results.xml` and a
@@ -279,6 +289,7 @@ workspace folders, profiles, cookies, tax outputs, or private application logs
 are uploaded. Hard runner termination can prevent writing or upload; there is
 no report guarantee for killed processes.
 
+<a id="cache-dan-cpu"></a>
 ## Cache and CPU
 
 The cache stores `uv` downloads/packages and managed interpreters. Keys separate OS, architecture, Python version, workload role, and lock/requirements contents. The cache is not evidence that the environment is verified: installation still uses locks and hashes, and the runtime checks actual readiness.
@@ -305,6 +316,7 @@ Several decisions keep the load measured:
 
 These work reductions are not a guaranteed speedup percentage. Record total time, CPU if measured, job count, cache hit/miss, and artifact size when evaluating optimizations. Do not speed up CI by removing data-provenance or result-completeness checks.
 
+<a id="dependensi-dan-izin-workflow"></a>
 ## Dependencies and workflow permissions
 
 Runtime/test/build installation uses `uv pip sync --require-hashes --only-binary :all:` against the role-specific lock. Audit checks the dependency environment used and its audit tool in strict mode; an unavailable advisory service must not be treated as a safe result. The audit toolchain is separated so audit-tool dependencies do not silently become application dependencies. Locks currently use no Python markers that distinguish packages by interpreter version. One Windows 3.14.8 build environment audits production packages; if other profiles/markers are introduced later, audit coverage must be reviewed again.
@@ -333,6 +345,7 @@ separate bootloader vulnerability assessment claim.
 
 No captures, profiles, private logs, or taxpayer results are in artifacts. Self-test reports contain only non-secret facts about the interpreter, resources, GUI, and whether credential/live-scrape access occurred.
 
+<a id="kebijakan-metadata-distribusi"></a>
 ## Distribution metadata policy
 
 SPT Downloader is distributed as a Windows EXE application, not as a Python
@@ -350,6 +363,7 @@ package declaration does not remove or change those dependencies. A future
 Python package policy requires its own design, dependency lock and
 verification.
 
+<a id="memverifikasi-artifact"></a>
 ## Verifying artifacts
 
 Artifact names include the full commit and interpreter version:
@@ -389,6 +403,7 @@ Each CI package job downloads the upload results again using the **exact artifac
 
 Checksums in the same archive do not alone prove publisher identity. Success statements on PRs/releases must name the run, commit, and artifact actually read back.
 
+<a id="sha-256-provenance-dan-authenticode"></a>
 ## SHA-256, provenance, and Authenticode
 
 | Mechanism | Function | Limit |
@@ -429,6 +444,7 @@ keep checking the executable that is actually distributed. Procuring a signing
 identity and distribution policy are prerequisites outside ordinary code
 changes.
 
+<a id="aktivasi-aturan-repository"></a>
 ## Repository rules activation
 
 The `.github/rulesets/main.json` template is prepared as reviewable configuration, not proof that remote rules are active. Its target is `main`, required PRs, required combined CI and CodeQL checks, and a ban on force-push/deletion of main. The required human approval count is **0** for the single-maintainer workflow; PRs and checks are still required.
@@ -437,6 +453,7 @@ An authenticated repository admin can open **Settings → Rulesets → New rules
 
 On **12 October 2026**, [main ruleset ID 24914050](https://github.com/cepeter-job/spt-downloader/rules/24914050) was read back through the API: enforcement `active`, target `refs/heads/main`, no bypass, and deletion and force-push forbidden. PRs are required with 0 human approvals; `Windows tests and dependency audit` from GitHub Actions and `CodeQL` from GitHub Advanced Security must pass. The strict policy requires PR branches to be up to date with latest main. Branch metadata also states `protected: true`. This is a verification note as of that date, not a guarantee the configuration will not change.
 
+<a id="pembersihan-branch-selesai"></a>
 ## Completed branch cleanup
 
 The `cleanup` job runs only on `main` pushes after the combined check succeeds. [scripts/cleanup_branches.py](../scripts/cleanup_branches.py) by default only creates a preview. For manual inspection, use a tested main SHA:
@@ -457,6 +474,7 @@ code 1; this safe stop is not error suppression.
 
 The `--apply` option enables deletion and requires `GH_TOKEN` with `contents: write`. Do not write token values into commands, files, or logs. The script rechecks metadata and uses Git `--force-with-lease=<ref>:<sha>` on deletion, so a new push to the same branch is refused by the server instead of being deleted as well. There is no branch deletion based on age or closed-PR status alone.
 
+<a id="menutup-tindak-lanjut-audit"></a>
 ## Closing audit follow-up
 
 Audit follow-up must reference a new commit, run, artifact and inspection scope.
@@ -465,6 +483,7 @@ the origin of decisions; old results do not replace re-verification. Follow
 [artifact verification](#memverifikasi-artifact) and separate synthetic evidence,
 signing and live acceptance.
 
+<a id="kontrak-struktur-workflow"></a>
 ## Workflow structure contract
 
 `tests/test_workflow_contracts.py` checks the YAML structure through the PyYAML
@@ -484,7 +503,9 @@ expression evaluator; actionlint and runner results remain required for syntax,
 execution, and artifact verification.
 
 
+<a id="hasil-evaluasi-optimasi-16-oktober-2026"></a>
 ## Optimization evaluation results, 16 October 2026
 
 Full results and measurement limits remain in the
 [optimization report](audits/2026-10-16-optimization-completion.md).
+

@@ -1,9 +1,11 @@
+<a id="penerimaan-manual-coretax-dan-excel"></a>
 # Coretax and Excel manual acceptance
 
 [Back to documentation](README.md)
 
 Use this checklist after the build and synthetic tests pass. It is **not yet an executed acceptance result**. Actual portal testing requires an operator with legitimate access, a specified NPWP and year, and permission for read operations within that scope. Do not take accounts from CI, someone else's personal browser, or fabricated sample data to claim live success.
 
+<a id="catatan-sebelum-mulai"></a>
 ## Notes before starting
 
 Record the build/commit, run ID and artifact ID if from GitHub, Python profile, date, Windows/browser/Excel versions, and operator name in the appropriate private notes. The NPWP/year scope and real SPT references stay in private notes, not in public issues or PRs. Public reports need only reference the internal report number and results without taxpayer identity.
@@ -14,6 +16,7 @@ Record the build/commit, run ID and artifact ID if from GitHub, Python profile, 
 - [ ] The dedicated application browser, intranet connection, login origin, and Downloads are available.
 - [ ] Old results are stored separately and are not an overwrite target.
 
+<a id="login-dan-kesiapan"></a>
 ## Login and readiness
 
 - [ ] The GUI opens without administrator rights and runtime preparation completes or shows an actionable error.
@@ -22,6 +25,7 @@ Record the build/commit, run ID and artifact ID if from GitHub, Python profile, 
 - [ ] CAPTCHA/MFA is completed directly by the user. An unrecognized form requires manual login; there is no attempt to guess the submit button.
 - [ ] After manual login, the search page with the NPWP control is visible and work continues as soon as it is ready.
 
+<a id="inventaris-dan-detail"></a>
 ## Inventory and details
 
 - [ ] The NPWP and taxpayer name in the search results match the authorized scope.
@@ -37,6 +41,7 @@ Financial/audit report PDFs may only be taken from ordinary read hrefs or the su
 - [ ] On a Badan sample that has a financial report PDF, the application downloads it automatically from the Induk; the file opens and its contents match the authorized source document.
 - [ ] PDF links in Excel/resume point to the same COMPLETE file; download failures or unsupported build/controls remain PARTIAL, with no empty PDF or false certification.
 
+<a id="stop-dan-pemulihan"></a>
 ## Stop and recovery
 
 Run the Stop scenario as an agreed separate run; do not interrupt another person's work.
@@ -49,6 +54,7 @@ Run the Stop scenario as an agreed separate run; do not interrupt another person
 
 Locked-file failures or power loss do not need to be created on real data. Use synthetic fixtures for failure injection; if a natural failure occurs, save the private recovery directory and re-export to a new folder.
 
+<a id="pemeriksaan-excel-dan-publikasi"></a>
 ## Excel and publication checks
 
 - [ ] **Buka folder hasil** (or **Buka hasil sementara** on a legitimate PARTIAL) opens the result folder validated by the controller in the actual Downloads, including OneDrive/non-ASCII locations used by the operator.
@@ -69,6 +75,7 @@ Locked-file failures or power loss do not need to be created on real data. Use s
 - [ ] Copying the whole folder to another test location keeps working relative links without renaming files.
 - [ ] COMPLETE appears only when inventory/details and publication are verified; partial results keep a status and limitation note.
 
+<a id="menyatakan-hasil"></a>
 ## Recording results
 
 Use one result per scenario: **passed**, **failed**, **blocked**, or **not tested**. Record visible differences, stage, build version, and a checkable private-note reference. Do not copy identity, page contents, cookies, or passwords into the public summary.
@@ -76,6 +83,7 @@ Use one result per scenario: **passed**, **failed**, **blocked**, or **not teste
 Production acceptance must record the commit, artifact ID, and the GUI and managed-worker versions actually used. Passing on one machine/scope does not prove the whole portal or all SPT types. Production configuration migration may merge after all automatic gates pass; the **manual acceptance** status remains untested until the operator performs it on all consolidated features/UI.
 
 
+<a id="bahasa-sesi-coretax"></a>
 ## Coretax session language
 
 Use a separate application browser profile and the same authorized test data.
@@ -89,3 +97,4 @@ scope: SPT counts, identity, source values and typed numbers, sheets/formulas,
 status, provenance, and result seal. Save evidence privately. Normalization
 failures must not be treated as empty results or COMPLETE. Synthetic
 tests do not directly prove Coretax account language/format changes.
+

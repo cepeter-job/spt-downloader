@@ -1,3 +1,4 @@
+<a id="desain-sorting-pemilihan-spt-jenis-masa-dan-pembetulan"></a>
 # SPT selection sorting design: type, tax period, and amendment
 
 **Status: design proposal for review; not yet an implementation.**
@@ -7,6 +8,7 @@ CI, checkpoints, scraping, export formats, or other PRs. Document
 approval/merge is not proof that a feature was implemented or tested and is not
 permission for live scraping.
 
+<a id="tujuan-dan-baseline"></a>
 ## Goal and baseline
 
 Owner request: when the SPT list is sorted by type, the tax periods should also
@@ -22,6 +24,7 @@ runtime test.
 
 > Default contract update: the initial ordering provision in item 1 below is historical design. A later request fixed Badan → 21 → Unifikasi → PPN from the moment the dialog opens; see [current UI behavior](../../ui-ux/pola-dan-status.md). Manual sorting, chronology, and consent contracts are retained.
 
+<a id="perilaku-yang-diusulkan"></a>
 ## Proposed behavior
 
 1. When the dialog first opens, retain inventory order and an empty selection.
@@ -42,6 +45,7 @@ runtime test.
    Empty results, unknown metadata, and callbacks from an already closed dialog
    remain safe.
 
+<a id="aturan-tahun-masa-dan-model"></a>
 ## Year, period, and model rules
 
 The keys are for presentation only, not data normalization or identity
@@ -69,6 +73,7 @@ comparator; ties still follow inventory order. New period forms must be extended
 explicitly with synthetic fixtures, not through a free date parser or alias
 guessing.
 
+<a id="contoh-hasil"></a>
 ## Example results
 
 The following example is a synthetic illustration for one SPT type and the same
@@ -88,6 +93,7 @@ Months absent from the inventory are not created. If the valid inventory
 contains multiple years, Desember 2024 precedes Januari 2025. Sorting does not
 extend or change the job's year scope.
 
+<a id="batas-implementasi-mendatang"></a>
 ## Future implementation limits
 
 Future changes are limited to sort keys and item movement in the selection
@@ -101,6 +107,7 @@ source/frozen self-tests if needed. This document does not add or change those
 files. It does not change scraping order, Excel/PDF naming or layout,
 JSON-hybrid, checkpoint reuse, or logging.
 
+<a id="kriteria-penerimaan-untuk-pr-implementasi-berikutnya"></a>
 ## Acceptance criteria for the next implementation PR
 
 All items below are **not yet tested by this design PR**.
@@ -119,3 +126,4 @@ All items below are **not yet tested by this design PR**.
 Implementation requires separate work: test contract → actual RED → minimal
 change → GREEN and review. This document does not claim the suites already pass
 for the new behavior and does not authorize automatic merge.
+

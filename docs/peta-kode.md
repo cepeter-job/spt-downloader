@@ -1,3 +1,4 @@
+<a id="peta-kode-dan-alur-fungsi"></a>
 # Code map and function flow
 
 [Back to documentation](README.md) · [Architecture contracts](arsitektur.md) · [Development and tests](pengembangan.md)
@@ -8,6 +9,7 @@ prefixed with `_` are internal details, not a new API for external callers.
 Identity, access, status and publication rules remain owned by
 [architecture](arsitektur.md).
 
+<a id="1-mulai-dari-pintu-masuk-yang-benar"></a>
 ## 1. Start from the correct entry point
 
 | Path | First function to read | Its task and limits |
@@ -25,6 +27,7 @@ and [`worker.run_job`](../spt_desktop/worker.py) still use `dom` when the caller
 provides no mode. The GUI forwards its preference explicitly. Do not infer
 user behavior from one function's default alone.
 
+<a id="batas-gui-dan-worker"></a>
 ### GUI and worker boundary
 
 ```mermaid
@@ -45,6 +48,7 @@ payloads use private files in the job folder through
 signals with job/request identity. The worker does not modify Tk widgets and
 the GUI does not import Playwright/openpyxl.
 
+<a id="2-ikuti-satu-pekerjaan-ekspor"></a>
 ## 2. Follow one export job
 
 A full live job adds `require_mpn` before capture, then `collect_mpn` after SPT
@@ -91,12 +95,14 @@ the Windows-designated Downloads. `save_output` and `publish_workbooks` guard
 two different publication boundaries; both need reading when fixing
 file-replacement issues.
 
+<a id="3-pilih-fungsi-dan-tes-sesuai-perubahan"></a>
 ## 3. Choose functions and tests by change
 
 The following test links are starting points for reading existing contracts,
 not a complete list of tests allowed to run. The Windows suite and CI inventory
 aggregation remain the full-coverage authority.
 
+<a id="capture-sumber-data-dan-excelpdf"></a>
 ### Capture, data sources, and Excel/PDF
 
 | Change | Functions/modules to read | Relevant initial tests |
@@ -125,6 +131,7 @@ Accounting still uses a narrower key-rejection scope.
 [Alignment tests](../tests/test_shared_audit_contracts.py) keep the separately
 reviewed diagnostic list and cross-module display vocabulary.
 
+<a id="desktop-diagnostik-dan-ci"></a>
 ### Desktop, diagnostics, and CI
 
 | Change | Functions/modules to read | Relevant initial tests |
@@ -138,6 +145,7 @@ reviewed diagnostic list and cross-module display vocabulary.
 | Logs and per-stage timing | [`record`, `measure`, `traced`](../spt_desktop/diagnostics.py), [`SegmentStore`](../spt_desktop/diagnostic_store.py) | [Diagnostics](../tests/test_diagnostics.py), [capture measurements](../tests/test_benchmark_diagnostics.py) |
 | Routing, sharding, and artifacts | [`choose_mode`, `validate_needs`](../scripts/ci_route.py), [`shard_for`, `check_inventories`](../scripts/ci_tests.py), [`verify`](../scripts/ci_artifact.py) | [Routing](../tests/test_ci_routing.py), [sharding](../tests/test_ci_sharding.py), [artifacts](../tests/test_ci_artifacts.py) |
 
+<a id="4-kenali-bukti-yang-sedang-dibaca"></a>
 ## 4. Recognize the evidence being read
 
 | Data form | Primary owner | Meaning and limits |
@@ -156,6 +164,7 @@ that does not state those workbooks were re-retrieved by the current job.
 This is a data-form map for reading code, not a new schema or a support promise
 for incomplete captures. Validation stays in the owning functions.
 
+<a id="5-baca-alasan-sebelum-mengubah-mekanismenya"></a>
 ## 5. Read the reasons before changing the mechanism
 
 Indonesian-language comments are placed at easily misunderstood decisions:
@@ -179,3 +188,4 @@ non-comment tokens to ensure the logic stays the same. `.py` changes still go
 through full CI because routing uses paths; the execution guide is in
 [development](pengembangan.md). Comment updates on worker resources also change
 the source fingerprint, so runtime readiness needs rechecking.
+

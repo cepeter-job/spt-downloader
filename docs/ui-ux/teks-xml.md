@@ -1,9 +1,11 @@
+<a id="teks-antarmuka-dari-xml-developer-saja"></a>
 # Interface text from XML (developers only)
 
 Desktop presentation text lives in [`resources/ui/id-ID.xml`](../../resources/ui/id-ID.xml).
 This is the **source edited by developers** through a local repository or GitHub
 PR. EXE users cannot change text, reload XML, or override bundled text.
 
+<a id="cakupan"></a>
 ## Scope
 
 The catalog manages text in `spt_desktop/ui_views.py`, `spt_desktop/app.py`,
@@ -11,8 +13,8 @@ and the `spt_gui.py` startup dialog, including:
 
 - Main form, status and stages, buttons, table labels, SPT selection, and
   overwrite confirmation.
-- **Settings**, browser/mode labels, login storage, update notifications.
-- **Job storage dashboard**, pruning of old COMPLETE jobs, selection and
+- **Pengaturan** (Settings), browser/mode labels, login storage, update notifications.
+- **Dashboard penyimpanan job** (Job storage dashboard), pruning of old COMPLETE jobs, selection and
   deletion confirmation for PARTIAL/failed jobs, failures and their result
   messages.
 - Text containing dynamic numbers/values (job count, MiB, NPWP, tax year).
@@ -31,6 +33,7 @@ the generic XML message. Counters and Python versions use bound parameters; the
 worker does not read XML. CLI and diagnostics remain separate. Editing XML must
 not change consent decisions, deletion rules, or scraping success.
 
+<a id="mengubah-teks"></a>
 ## Changing text
 
 1. Edit the contents of `<string id="...">...</string>`. **Do not change or
@@ -57,6 +60,7 @@ serves dynamic presentation text with a named-parameter list restricted by
 Parameters are computed and formatted in Python before entering the template
 when they need special decimal display.
 
+<a id="alur-build"></a>
 ## Build flow
 
 - In a developer checkout, `spt_desktop/ui_copy.py` reads the repo XML.
@@ -75,3 +79,4 @@ All product runtime/tests remain executed on GitHub runners per the
 [repository rules](../../AGENTS.md).
 
 Track follow-up in [issue #302](https://github.com/cepeter-job/spt-downloader/issues/302).
+

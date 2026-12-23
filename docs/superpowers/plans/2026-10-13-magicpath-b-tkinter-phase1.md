@@ -1,3 +1,4 @@
+<a id="magicpath-b-tahap-1-state-copy-dan-shell-implementation-plan"></a>
 # MagicPath B — Phase 1: State, Copy, and Shell — Implementation Plan
 
 **Consolidation adjustment, 13 October 2026:** the PR #14 request removed the personal-name footer and the `app.credit` ID; the general subtitle and the other five locked texts remain. The active catalog contains 43 IDs. SPT files now contain only form worksheets; Ringkasan/Daftar SPT/Audit live in `resume.xlsx`. The resume may be replaced automatically after verification, while replacing SPT/PDF still requires approval.
@@ -30,6 +31,7 @@
 
 ---
 
+<a id="1-persetujuan-baseline-dan-batas-tahap"></a>
 ## 1. Approval, baseline, and phase scope
 
 **Plan revision:** B-TK-P1 · 13 October 2026. **Status:** ready for plan review; not yet executed.
@@ -50,6 +52,7 @@ A re-check found `main` still at `be67f5153a07ce100048d67191a02ca1d0fca1db`. PR 
 | 4: reflow/a11y/performance | Next plan; AC23–AC26 | The shell must not add clipping; the full matrix is not yet done. |
 | 5: regression/distribution | T5 gate for slice 1; full AC27–AC28 at consolidation | Still needs per-head build and readback; manual acceptance is separate. |
 
+<a id="2-peta-file-dan-dependensi-tugas"></a>
 ## 2. File map and task dependencies
 
 All files marked new below are **implementation targets**, not yet added by this documentation PR.
@@ -66,8 +69,10 @@ Dependencies: T1 → T2 → T3 → T4 → T5. T1/T2 do not import `app`, `contro
 
 The most useful independent check during execution is tracing fixtures/self-tests and reviewing the consent lifecycle. Delegate only if a subagent tool is available; do not call self-review an independent review. This plan was prepared through source inspection and self-review, with no claim of subagent results.
 
+<a id="3-kontrak-lintas-tugas-yang-ditetapkan"></a>
 ## 3. Established cross-task contracts
 
+<a id="31-teks-yang-tidak-boleh-berubah"></a>
 ### 3.1 Texts that must not change
 
 | ID | Literal text |
@@ -80,6 +85,7 @@ The most useful independent check during execution is tracing fixtures/self-test
 
 T1 provides the B-TK-1 section 11 catalog. T4 only uses the texts required by the main window: title, subtitle, form, the Start/Stop/Open buttons, and stages. The Settings captions `Cek Kredensial`/`Batalkan Cek` stay at baseline until phase 3 so this change does not drag in build validators and login tests. Those texts are not a permanent exception to the catalog; this is the migration order.
 
+<a id="32-state-ekspor-murni"></a>
 ### 3.2 Pure export state
 
 Define `Counters` and `ExportState` as frozen dataclasses. `Counters` has `processed`, `total`, `verified`, `scanned`, each `int | None`. `ExportState` has `job_id: str | None`, `view_state: str`, `stage: str | None`, `percent: int | None`, `npwp: str`, `year: str`, `inventory: Counters | None`, `details: Counters | None`, `selected_count: int | None`, `terminal_status: str | None`, `output: str | None`, and `consent: tuple[str, str] | None`. The default is idle, empty identity, no counters/output/consent, percent 0.
@@ -100,6 +106,7 @@ State mapping follows section 7 of the spec. Inventory and details are stored se
 
 Percent is not recomputed. `setup` uses None; progress uses integers 0–99 from the controller; a valid COMPLETE uses 100, no other status may be 100. Events violating the status/percent pairing are ignored by the reducer as a presentation defense, not as a replacement for controller validation. Output is accepted only from a COMPLETE/PARTIAL terminal that the controller has released; progress with an output key does not enable the result button.
 
+<a id="33-shell-dan-adapter-app"></a>
 ### 3.3 Shell and App adapter
 
 `ui_theme.py` provides `LayoutPolicy` (frozen dataclass: `compact`, `form_stacked`, `stage_columns`, `summary_width_dip`, `gap_dip`), `layout_policy(client_width_dip: float, content_width_dip: float) -> LayoutPolicy`, `dip_to_px(value: float, scale: float) -> int`, `effective_scale(root: tk.Misc) -> float`, `client_work_area(root: tk.Tk) -> tuple[int, int]`, and `configure_theme(root: tk.Tk) -> None`.
@@ -114,6 +121,7 @@ Methods: `render(state: ExportState, *, active: bool) -> None`, `set_busy(active
 
 App keeps all baseline public methods and handles. `self._ui_state` holds the ExportState. The controller still determines the active operation. Login check uses the existing branch before the reducer; the last export is not erased. The `_reply_interaction` hook may record count/decision after True; it does not change the payload, `_interaction_current`, or actions on False. Do not trigger new cancellations just because a stale response was rejected.
 
+<a id="4-cara-menjalankan-tdd-tanpa-melanggar-kebijakan-runner"></a>
 ## 4. How to run TDD without breaking runner policy
 
 The pytest commands in the following tasks are commands **for the workflow-provisioned GitHub runner**, not the local terminal. Do not run them in a ChatGPT container or on the user's computer.
@@ -132,8 +140,10 @@ Runner cycle for each task:
 
 `workflow_dispatch` is available at baseline. Pushing a feature branch itself does not trigger the push-main workflow; use a PR to main or dispatch. A new run may cancel an old run due to existing concurrency, so do not lose RED evidence by pushing GREEN too quickly.
 
+<a id="5-tugas-implementasi"></a>
 ## 5. Implementation tasks
 
+<a id="t1-katalog-teks-yang-natural-dan-tetap-menjaga-teks-pemilik"></a>
 ### T1 — Natural text catalog that preserves owner texts
 
 **Files:** Create `spt_desktop/ui_copy.py`, `tests/test_desktop_ui_copy.py`. Does not change widgets yet.
@@ -172,6 +182,7 @@ Add `test_locked_owner_copy_is_literal` for the whole 3.1 table and `test_templa
 - [ ] **Step 4 — Prove GREEN for the T1 command and the full Windows suite.** Add a pure-import AST check in the tests; do not call local AST checks test evidence.
 - [ ] **Step 5 — Review and record the T1 checkpoint.** Check the diff of the five locked texts and the form.help content, record RED/GREEN SHA and node IDs. Do not continue if texts are missing or templates silently accept wrong parameters.
 
+<a id="t2-state-dan-counter-terpisah-dari-widget"></a>
 ### T2 — State and counters separated from widgets
 
 **Files:** Create `spt_desktop/ui_state.py`, `tests/test_desktop_ui_state.py`.
@@ -214,6 +225,7 @@ Add the following tests with precise assertions: `test_foreign_or_missing_job_id
 - [ ] **Step 4 — Prove GREEN T1/T2 and the full Windows suite.** Ensure tests check state/value, not internal helper call order. Add an import boundary test so Tk/exporter/output do not come in transitively.
 - [ ] **Step 5 — Record the T2 checkpoint and review the state table against B-TK-1 section 7.** Check output contains no real NPWP/records/paths; all fixtures are synthetic.
 
+<a id="t3-bangun-shell-ttk-yang-dapat-diuji-tanpa-worker"></a>
 ### T3 — Build a testable ttk shell without the worker
 
 **Files:** Create `spt_desktop/ui_theme.py`, `spt_desktop/ui_views.py`, `tests/test_desktop_ui_theme.py`, `tests/test_desktop_ui_views.py`.
@@ -247,6 +259,7 @@ def test_dip_conversion_is_applied_once():
 - [ ] **Step 4 — Prove GREEN T1–T3/full suite.** Capture synthetic regular and compact shell screenshots from the runner. State/focus/text checks are done alongside screenshots; not inferred from screenshots alone. High Contrast is not claimed to pass until tested on Windows.
 - [ ] **Step 5 — Visual review and record the T3 checkpoint.** Ensure long titles are actually visible, the summary is not lost, and buttons remain reachable. Not a Figma/Penpot review; neither is required to run the product.
 
+<a id="t4-sambungkan-shell-ke-app-tanpa-mengubah-consent-atau-backend"></a>
 ### T4 — Connect the shell to App without changing consent or the backend
 
 **Files:** Modify `spt_desktop/app.py`: `__init__`, `_running`, `start`, `stop`, `on_event`, `_poll`, `request_close`, and the success hook `_reply_interaction`; `spt_gui.py:self_test`; `tests/test_desktop_gui.py`; `tests/test_desktop_requested_text.py`. Create `tests/test_desktop_ui_integration.py`. Migrate self-test stubs/labels in the same task so the full suite does not accidentally stay red until T5. Do not change consent expectations.
@@ -279,6 +292,7 @@ In `spt_gui.self_test`, use a private self-test-only controller stub, with only 
 - [ ] **Step 4 — Prove GREEN T4 and the GUI/consent regressions, then the full Windows suite.** Focused runner regression: `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_integration.py tests/test_desktop_selection_gui.py tests/test_desktop_consent_lifecycle.py tests/test_desktop_requested_text.py -q --basetemp "$env:RUNNER_TEMP/spt-b-integration"`. Run without a real browser/account.
 - [ ] **Step 5 — Review the T4 checkpoint against file boundaries.** The controller/interaction/worker/output/capture/runtime diff must be empty. If a real need requires backend changes, stop the slice and revise the plan; do not slip them in as UI cleanup.
 
+<a id="t5-gerbang-runner-artifact-dan-serah-terima-irisan-pertama"></a>
 ### T5 — Runner gates, artifacts, and first-slice handoff
 
 **Files:** No product code changes are planned. Update `docs/ui-ux/README.md` only for partial implementation status after evidence exists. Create `docs/superpowers/reports/2026-10-13-ui-b-phase1-evidence.md` when execution happens. Use the GUI/build/branding tests and all new T1–T4 tests.
@@ -291,6 +305,7 @@ In `spt_gui.self_test`, use a private self-test-only controller stub, with only 
 - [ ] **Step 4 — Review slice results and their limitations.** Check synthetic regular/compact shell screenshots, AC01–AC05, and existing consent/output/PDF regressions. No claim that all a11y/DPI/performance or AC06–AC28 are done. If there are defects, return to the owning T1–T4, add a regression that genuinely fails on the runner, then rerun the gates with a new SHA.
 - [ ] **Step 5 — Publish the report and stop before slice 2.** The report maps AC01–AC05 to test nodes/runs, and records visual evidence and gaps. The guide status is “slice 1”, not “B design complete”. The report commit is separate from the tested product tree and recorded as docs-only. The product PR is ready for review, not automatically merged/deployed; manual Coretax/Excel/UI acceptance still waits for consolidation and separate approval.
 
+<a id="6-verifikasi-bukti-dan-kondisi-berhenti"></a>
 ## 6. Verification, evidence, and stop conditions
 
 The execution report has the table `Task | RED head/run/node | GREEN head/run/node | Review | Remaining`. Do not fill IDs with guessed examples. If there is no runner or dispatch permission, stop at the written tests and report that no evidence exists yet; do not substitute local execution.
@@ -305,6 +320,7 @@ The execution report has the table `Task | RED head/run/node | GREEN head/run/no
 
 This plan has been checked as a document: T1–T5 interfaces are consistent, the five Review Focus items have owning tests, and all ACs are mapped to clear slices. It is not implementation or product-test evidence. No pytest, product import, Tk, browser, build, or live access was run while writing this plan.
 
+<a id="7-referensi-sumber-yang-diperiksa"></a>
 ## 7. Checked source references
 
 | Source | Context used |
@@ -315,8 +331,10 @@ This plan has been checked as a document: T1–T5 interfaces are consistent, the
 | [Self-test](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/spt_gui.py) and [build](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/build_desktop.py) | Actual reports and frozen checks that must be retained. |
 | [Test routing](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/scripts/ci_tests.py) and [workflow](https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/.github/workflows/windows-build.yml) | Windows full suite, portable allowlist, PR/main/dispatch triggers, concurrency. |
 
+<a id="8-serah-terima-rencana"></a>
 ## 8. Plan handoff
 
 Specification approval is recorded; this B-TK-P1 plan is a new artifact to review before execution. Execution recommendation: **inline/native**, order T1–T5, with per-task change review and GitHub runner tests. Tasks depend on each other through small interfaces; parallelizing implementation on the same App is not needed.
 
 If a subagent tool is available in the execution session, use it for fixture investigation or independent review, not to share App edits concurrently. Method choice and approval to run the plan are not yet assumed. No merge or deployment is implicitly approved.
+

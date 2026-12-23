@@ -28,12 +28,14 @@
 
 ---
 
+<a id="1-status-dan-baseline-eksekusi"></a>
 ## 1. Status and execution baseline
 
 **B-TK-P2-P1 plan revision — ready for review, not yet executed.** Design approval authorizes this plan, not code or merge. Add the plan to PR #52; PR #50 and other PRs are not merged. Recommended execution **inline T1→T2→T3** with one final independent review, after plan and execution-instruction review. The first-phase method is not considered automatic authorization for the second phase.
 
 During execution, re-check `main`/AGENTS/source; reconcile if contracts changed. Use the isolated branch `feat/ui-b-phase2-dialogs`, not main/docs branch. If #52 is not yet merged, the product branch may start from the approved docs head and still target main so existing workflows run; explain the docs commits carried along. Do not merge #50/#52 as a shortcut.
 
+<a id="2-peta-file-dan-antarmuka"></a>
 ## 2. File map and interfaces
 
 | Owner | Files | Standalone deliverable |
@@ -44,6 +46,7 @@ During execution, re-check `main`/AGENTS/source; reconcile if contracts changed.
 
 No new product modules or large App split. `spt_gui.py`/`build_desktop.py` are retained; existing self-tests observe selection/sorting. If an actual selector must change, include evidence and change the narrow selector together with its tests in the related task, not schema/validators or capture machinery in the EXE.
 
+<a id="interface-t1-untuk-t2"></a>
 ### T1 interfaces for T2
 
 - `client_work_area(window: tk.Tk | tk.Toplevel, *, monitor_window: tk.Misc | None = None) -> tuple[int, int]` in `ui_theme.py`: existing calls stay the same; monitor may come from the parent, border/client from the modal itself. The tuple is size only, not proof of screen position or per-monitor awareness.
@@ -56,6 +59,7 @@ Stable internal widget names: selection `search`, `records`, `focused_id`, `scop
 
 New fixture **`active_app`** in `tests/test_desktop_dialog_layout.py`: real App/visible Tk root, `ConsentController({})`, synthetic NPWP `0000000000000001`, year `2025`, synthetic start; yields `(root, app, controller)` **before the consent event**. Helper **`settle(root)`** waits for a 250 ms sentinel in tests. No product nested loops. Teardown runs `_close_interaction()` first, `_dispose()` next, then fixture timers. Timer/trace/grab assertions happen **before** the finalizer cleans the root so leaks are not hidden by cleanup. Default `window(tmp_path, payload, kind='selection')` still requires one modal; do not add folders automatically.
 
+<a id="3-tdd-pada-runner"></a>
 ## 3. TDD on the runner
 
 All pytest commands in this plan apply **only to a GitHub Windows runner prepared with the repository locks**, not the vm148 terminal. Existing full suite:
@@ -66,8 +70,10 @@ All pytest commands in this plan apply **only to a GitHub Windows runner prepare
 
 On T1/T2, commit/push the `test:` tests first; read the RED node and bind head/merge SHA/run before implementation. Then commit/push the solution and read full GREEN. Do not lose the RED run because concurrency cancels it. The focused recipe in each task is not an arbitrary filter parameter on workflow_dispatch. Collection failure from a wrong fixture is not behavioral RED: fix the fixture first; new helpers are imported inside test functions. Do not change CI rules or run the product locally when the runner is unavailable.
 
+<a id="4-tugas-implementasi"></a>
 ## 4. Implementation tasks
 
+<a id="t1-selection-konteks-keyboard-dan-layout-native"></a>
 ### T1 — Selection: context, keyboard and native layout
 
 **Files:** T1 files in the section 2 table. **Interfaces:** consumes `_read_interaction`, `_selection_detail_key`, `_ui_state`, `_reply_interaction`, and `copy_text`; produces `App.selection_dialog(self, event) -> None` with the same public contract and the section 2 native/ownership interfaces for T2. Overwrite behavior is unchanged so far.
@@ -125,6 +131,7 @@ The Alt+J wrapper calls the existing `sort_type()` handler and returns `'break'`
 - [ ] **Step 4 — Prove the T1 GREEN recipe and full Windows suite.** Existing selection/sorting/consent, locked copy, lifecycle, source/frozen self-tests still pass. A withdrawn root fixture is not screenshot evidence; visual testing is in T3. No worker/IPC changes.
 - [ ] **Step 5 — Commit the solution and record the checkpoint.** Message `feat: refine selection dialog context and native keyboard layout`. Ledger contains RED/GREEN head/merge/run, nodes, fixture delta, and evidence not yet available. Do not start T2 while the suite is red.
 
+<a id="t2-overwrite-folder-wajib-dan-keputusan-exact"></a>
 ### T2 — Overwrite: required folder and exact decisions
 
 **Files:** T2 files in section 2. **Interfaces:** consumes T1 sizing/style/ownership, `_read_interaction`, and `_reply_interaction`; produces `App.overwrite_dialog(self, event) -> None` with validation before the modal, readonly folder, file count, and safe focus. Reply schema unchanged.
@@ -180,6 +187,7 @@ Escape/X/decline → `_reply_interaction(..., {'overwrite': False})`; explicit a
 Expected: snapshot-changed/newer-folder/deadline/Stop/rollback tests still pass, no real account data.
 - [ ] **Step 5 — Commit the solution and record the checkpoint.** Message `feat: require exact folder context for overwrite confirmation`. Bind head/merge/run; backend/output/CI diff must be empty. Do not declare Phase 2 complete before T3.
 
+<a id="t3-verifikasi-gabungan-bukan-penambahan-fitur"></a>
 ### T3 — Combined verification, not feature addition
 
 **Files:** report/status in the section 2 table. **Interfaces:** consumes T2 product head, baseline `977b068`, identical synthetic payload, and existing pipeline artifacts; produces the P2-01–P2-18 matrix with per-SHA evidence. No artificial RED for gates that already pass; new defects go back to T1/T2 for regression first.
@@ -200,6 +208,7 @@ JSON schema per action: `revision`, `python`, `tcl`, `tk`, `effective_scale`, `n
 - [ ] **Step 4 — Final review and exact artifact readback.** One fresh-context review of the entire product range, using spec/plan/Review Focus as reference. Critical/Important → add RED regression, fix in the owning task, full GREEN, refresh affected evidence; Minor noted. Download exact-ID package/inventories; match API ZIP digest, five files, all SHA256SUMS, Python/GIL/resource allowlist, frozen report, and `credentials_accessed=false`/`live_scrape=false`. Source self-test is proved through runner steps/assertions, not claimed from a downloaded source report if the pipeline does not export it. A changed head needs the related gates re-run.
 - [ ] **Step 5 — Publish the report, do not auto-merge.** Save `docs/superpowers/reports/2026-10-20-ui-b-phase2-evidence.md`, linked from the active guide, with PASS/FAIL/NOT VERIFIED per acceptance. Do not mark the phase complete if P2-14/16 or other required gates are not yet proved. Save hashed snapshot/timing to an authorized destination before artifact retention expires. Keep the P1 archive and approved spec. Stop before merge/deployment/dirty Settings or other phases.
 
+<a id="5-peta-acceptance-dan-self-review-rencana"></a>
 ## 5. Acceptance map and plan self-review
 
 | Acceptance | Owner | Minimum evidence |
@@ -217,3 +226,4 @@ Author self-review: every spec section has an owning task; the five Review Focus
 The **B-TK-P2-P1** plan revision is ready for review; the **B-TK-P2-D1** design is already approved, do not request its approval again. There is no pytest, product import, Tk/browser, build/EXE, DPI experiment, benchmark, screenshot, or new MagicPath revision yet. Current changes are only the plan document addition and approval record; the approved spec and other PRs are unchanged.
 
 Review especially sections 1–3 and the T3 evidence path, then choose/confirm execution. Recommendation **inline T1→T2→T3**, because both dialogs share the App lifecycle; do not edit App in parallel. The ledger must store run/node/head per task and all decisions that change the plan. Merge, release/deployment, and account access decisions stay separate from execution approval.
+

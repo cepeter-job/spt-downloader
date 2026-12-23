@@ -1,8 +1,10 @@
+<a id="pemeriksaan-auto-clean-saat-startup-gui"></a>
 # Auto-clean check at GUI startup
 
 **Status: implemented and merged in PR #345; missing-output behavior
 updated by PR #407.**
 
+<a id="latar-historis"></a>
 ## Historical background
 
 Historical baseline on `origin/main` (`4567dd5`): the only auto-clean trigger
@@ -14,6 +16,7 @@ eligible old jobs already existed (for example a worker had failed to start or
 the application was closed before `worker.finished`), no auto-clean check ran
 until new jobs finished.
 
+<a id="perilaku-yang-diimplementasikan"></a>
 ## Implemented behavior
 
 The following proposal was implemented in PR #345; missing-output behavior
@@ -40,6 +43,7 @@ follows the PR #407 update.
    `prune_published_jobs()` finishes; no process exits in the middle of
    `_remove_tree()`.
 
+<a id="yang-tidak-berubah"></a>
 ## What did not change
 
 - Publication verification, the shared 128 MiB `run.json` limit
@@ -56,6 +60,7 @@ follows the PR #407 update.
 - The `jobs.prune_attempt` diagnostic event and `jobs.incomplete_cleanup`
   count were added by PR #346.
 
+<a id="pengujian"></a>
 ## Testing
 
 Synthetic GUI tests:
@@ -66,3 +71,4 @@ an owned controller calls `prune_published_jobs` exactly once with the correct
 `keep_jobs` and `exclude`; `keep_jobs == 0` does not call it; self-tests with an
 injected controller do not call it; `delete_incomplete_jobs` is never called at
 startup. Hosted CI remains the authority for all shards.
+

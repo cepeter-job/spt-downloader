@@ -1,7 +1,9 @@
+<a id="auto-clean-untuk-job-bersegel-yang-outputnya-sudah-dihapus-operator"></a>
 # Auto-clean for sealed jobs whose output was already deleted by the operator
 
 **Status: proposal + implementation in this PR; not yet merged.**
 
+<a id="latar-dan-bukti"></a>
 ## Background and evidence
 
 On one operator host (`keep_jobs = 10`), there were 27 private jobs and 17
@@ -31,6 +33,7 @@ all, and an earlier seal-creation failure was silently swallowed by the
 worker (`except Exception: pass` around `seal_completed_job`), so the cause
 was not visible in any log.
 
+<a id="perilaku-yang-diusulkan"></a>
 ## Proposed behavior
 
 1. A fourth verification outcome `_OUTPUT_GONE`: seal schema, job identity,
@@ -78,6 +81,7 @@ was not visible in any log.
    path, or free-form message. `seal_completed_job()` still returns `False`
    for all failures and never replaces an already verified export result.
 
+<a id="yang-tidak-berubah"></a>
 ## What does not change
 
 - Jobs without a seal, PARTIAL/FAILED, recovery-bearing, active, unknown,
@@ -88,6 +92,7 @@ was not visible in any log.
 - Publication output that still exists must match the seal claims
   byte-for-byte; any change remains a refusal.
 
+<a id="pengujian"></a>
 ## Testing
 
 Offline tests updated/added in this PR: a sealed job with missing output is
@@ -105,3 +110,4 @@ internal error path and the no-event success path. The existing
 output-gone refusal test family (broken seal, wrong identity, escaping path,
 broken tree, redirected ancestry) is retained. Hosted CI remains the
 authority for the full shard.
+

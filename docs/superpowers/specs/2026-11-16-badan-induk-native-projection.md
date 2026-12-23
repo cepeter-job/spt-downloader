@@ -1,3 +1,4 @@
+<a id="proyeksi-native-induk-corporate"></a>
 # Induk (Corporate) native projection
 
 Status: partial identity projection was implemented through #269; the #268
@@ -8,6 +9,7 @@ contract update is documentation only: it does not change runtime, gates,
 native scope, merge permissions, or worktree cleanup. Induk completeness
 remains PARTIAL.
 
+<a id="masalah"></a>
 ## Problem
 
 #267 rejects Corporate native captures while any section still contains the
@@ -27,6 +29,7 @@ The production path was also affected. On live run `82eb0628` (build
 the Induk sheet contained only **1 cell** for 74 source rows: not a single
 form besides L1-D, L3, L7, L11-A, L11-C had a projection.
 
+<a id="bukti-live"></a>
 ## Live evidence
 
 Measured from `jobs/82eb0628…/run.json` and payload
@@ -49,6 +52,7 @@ presence only — not values):
 10 of 15 sections were still dumps. L1-D, L3, L7, L11-A, L11-C were already
 projected.
 
+<a id="slot-induk-yang-terbukti"></a>
 ### Proven Induk slots
 
 The `coretax_badan_template._induk` template declares 27 slots:
@@ -75,8 +79,10 @@ the comparison DOM run (`0b224de1`, same record), 25 of 27 slots were filled;
 Consequence: an honest Induk projection can fill only 10 of the 25 slots
 proven filled in the DOM (10 of the 27 declared slots).
 
+<a id="rancangan"></a>
 ## Design
 
+<a id="1-bukti-proyeksi-dari-observer"></a>
 ### 1. Projection proof from the observer
 
 `coretax_corporate.observe_forms` adds a `projection` to the `Induk`
@@ -92,6 +98,7 @@ The CIT `digest` is already computed and verified as a 64-hex pin at the
 start of the function, so the proof carries exactly the admitted digest.
 There are no new RPCs, endpoints, pins, preloads, timers, or page properties.
 
+<a id="2-proyeksi"></a>
 ### 2. Projection
 
 `coretax_corporate_projection.project_induk(main, *, tax_type)` emits only
@@ -110,6 +117,7 @@ not a worksheet; the Induk sheet still renders only `fields`. Gate #267
 therefore passes sections that already have `fields`: what it rejects is
 sections that are **not yet** projected.
 
+<a id="3-kejujuran-kelengkapan"></a>
 ### 3. Completeness honesty
 
 The Induk sheet will contain 10 rows, not 25 like the DOM. So that audits do
@@ -123,6 +131,7 @@ and `_induk` forwards that signal to `_clean_report` through the existing
 - `coretax_exporter` adds an explanatory sentence for that new reason in the
   audit Notes column
 
+<a id="4-yang-tidak-berubah"></a>
 ### 4. What does NOT change
 
 - The merged gate #267 passes sections with reviewed `fields`, because the
@@ -135,6 +144,7 @@ and `_induk` forwards that signal to `_clean_report` through the existing
   own projections are done; each in its own PR.
 - No tax values in diagnostics.
 
+<a id="rencana-uji"></a>
 ## Test plan
 
 1. RED: `tests/test_corporate_induk_projection.py` — wrong/`None` proof →
@@ -158,6 +168,7 @@ and `_induk` forwards that signal to `_clean_report` through the existing
    that explanation.
 6. GUI self-test/reply inventory untouched (no new controls).
 
+<a id="risiko-yang-diketahui"></a>
 ## Known risks
 
 - The Induk sheet drops from 25 rows (DOM) to 10 rows (native). This is a

@@ -1,3 +1,4 @@
+<a id="spesifikasi-implementasi-magicpath-b-tkinterttk"></a>
 # MagicPath B → Tkinter/ttk implementation specification
 
 **Consolidation adjustment, 13 October 2026:** the PR #14 request removed the personal-name footer and the `app.credit` ID; the general subtitle and five other locked texts remain. The active catalog contains 43 IDs. The SPT workbook now contains only form worksheets; Ringkasan/Daftar SPT/Audit are in `resume.xlsx`. The resume may be replaced automatically after verification, while SPT/PDF still require approval.
@@ -10,6 +11,7 @@
 
 [Prototype B](https://designs.magicpath.ai/v1/warmly-meadow-4315) · [Reviewed code](https://github.com/cepeter-job/spt-downloader/tree/be67f5153a07ce100048d67191a02ca1d0fca1db) · [UI/UX guide](../../ui-ux/README.md)
 
+<a id="1-keputusan-implementasi"></a>
 ## 1. Implementation decisions
 
 Use visual structure B: one work window with a header, four stage markers, a form/progress/result area, a job summary, and a footer. Use real Tkinter/ttk widgets, not React, webview, or SVG images as the interactive interface. Settings and selection/overwrite approval remain separate dialogs.
@@ -20,6 +22,7 @@ Decision precedence: the still-required business/safety boundaries, the latest e
 
 This work's boundary is documentation. The next stage requires specification review, a separate implementation plan, then small changes with tests. Figma and Penpot are not development dependencies or acceptance gates.
 
+<a id="2-perubahan-yang-wajib-dibawa-dari-kode-terbaru"></a>
 ## 2. Changes that must be carried over from the latest code
 
 | Area | Previous B prototype/document | Current baseline contract and decision |
@@ -36,6 +39,7 @@ This work's boundary is documentation. The next stage requires specification rev
 
 Key source tests: [GUI selection][selection-tests], [requested text][text-tests]. The test counts mentioned in old reports are not used as evidence that this specification or the later implementation passes.
 
+<a id="3-lingkup-dan-hal-yang-tidak-ditambahkan"></a>
 ## 3. Scope and what is not added
 
 Included: visual structure B; natural text; inline validation; correct stages and metrics; complete/incomplete results; login; the existing selection and replacement dialogs; confirmation for unsaved Settings edits; small-window layout; keyboard, accessibility, and GUI work boundaries.
@@ -44,6 +48,7 @@ Retained without expansion: ID search/selection, data sources, Excel/PDF formats
 
 Not included: multiple-NPWP queues, parallel work, history, GUI resume, retry of only failed SPT, new location selection, dark mode, JSON-first capture, PDF generator, or toolkit migration. There are no empty buttons for these features. Existing PDF and SPT selection are **not new features** in this redesign work.
 
+<a id="4-alur-dan-inventaris-permukaan"></a>
 ## 4. Flow and surface inventory
 
 ```text
@@ -76,8 +81,10 @@ The four markers stay concise: **Masuk ke Coretax · Daftar SPT · Mengambil rin
 
 This list replaces the assumption that the old 36-mockup package already covered all the latest code. B04/B07 and the PDF/period result context must receive visual evidence during implementation; there is no claim that MagicPath already contains them.
 
+<a id="5-pemetaan-layout-dan-widget"></a>
 ## 5. Layout and widget mapping
 
+<a id="51-jendela-kerja"></a>
 ### 5.1 Work window
 
 ```text
@@ -96,6 +103,7 @@ The owner's long header text stays one real `Title.TLabel`, wrapping to the avai
 
 The form, progress panel, and result panel are created once and their visibility swapped with `grid_remove`/`grid`. The summary retains the NPWP/year accepted at `start`, not fields that can change during the job. Only values from the active job may enter the summary.
 
+<a id="52-ukuran-dan-reflow"></a>
 ### 5.2 Sizes and reflow
 
 | Parameter | B-TK-1 target |
@@ -116,6 +124,7 @@ Keep the geometry request tests 540 × 390 and 900 × 700, then add 640 × 560 a
 
 Use `grid` for relationships between groups, `pack` only inside different containers; do not mix the two geometry managers on the same parent. `<Configure>` updates wraplength/content width with a 75 ms debounce and one pending callback. Preserve focus, input content, valid selection, and a reasonable scroll position on reflow. `Canvas` may be the viewport for a scrolled widget frame, not a place to draw fake buttons/fields. Tables use native `Treeview` scrolling.
 
+<a id="53-komponen-konkret"></a>
 ### 5.3 Concrete components
 
 | MagicPath element | Tkinter/ttk | Contract |
@@ -133,6 +142,7 @@ Use `grid` for relationships between groups, `pack` only inside different contai
 
 Use the available Windows ttk theme; do not replace it with a third-party toolkit to make corners identical. Some native style options do not follow all CSS colors. Readability, focus, and disabled states matter more than pixel-perfect radius/shadow. API references: [Tkinter][tkinter] and [ttk][ttk].
 
+<a id="6-batas-modul-dan-api"></a>
 ## 6. Module and API boundaries
 
 Keep `App(root, workspace, controller=None)` as the integration point and test dependency injection. The action methods `start`, `stop`, `settings`, `selection_dialog`, `overwrite_dialog`, `on_event`, `open_result`, and `request_close` do not disappear just because views are split. Keep widget handles still used by self-tests, or migrate their tests explicitly in the same PR without reducing the contract.
@@ -153,6 +163,7 @@ The minimal presentation state holds `operation`, `job_id`, `view_state`, `stage
 
 `controller.active`, job/request validity, and the controller terminal remain authoritative. The reducer does not create a “done” boolean from percentage. A job change clears counters, errors, consent, and old local decision reasons. Keep only required context, not whole payloads/tax records in global state.
 
+<a id="7-pemetaan-event-state-tindakan"></a>
 ## 7. Event → state → action mapping
 
 | Evidence/trigger | Display state | Required behavior |
@@ -187,6 +198,7 @@ Current transport limits: event lines at most 16,384 characters; 32-character he
 
 Terminals do not carry all counters or the output manifest. Retain the last valid counters from the same job; do not read Excel or `run.json` on the main thread to fabricate an additional summary. If count data is not yet available, hide that metric. An empty display requires a COMPLETE terminal and `0/0` detail evidence from a valid empty path; network errors/empty filtered lists do not qualify.
 
+<a id="8-dialog-pemilihan-spt-kontrak-rinci"></a>
 ## 8. SPT selection dialog: detailed contract
 
 The dialog retains the columns **Jenis pajak · Masa pajak · Normal / pembetulan · ID SPT** from observed metadata. Cell values stay literal. Do not merge different amendments, normalize IDs, or replace source labels with guesses.
@@ -203,6 +215,7 @@ The worker gives a 600-second consent deadline. The view does not reset it on fi
 
 For large lists, insert/filter rows incrementally via `after` with a render generation. While rendering is incomplete, submit is disabled; each batch checks job/request/cancel. Do not truncate record counts to look fast. Start with batches of at most 100 rows or 8 ms of callback work, then measure on the runner. Private payload limits still apply. Large JSON reads in baseline callbacks are a static risk to measure, not evidence of an observed hang. If over budget, use one scheduled I/O path in the controller with job/request-tagged results; no Tk in the reader thread, no path access without validation, and all checks before sending consent are still redone. This optimization does not change the IPC format.
 
+<a id="9-dialog-penggantian-hasil-tidak-ada-persetujuan-tersirat"></a>
 ## 9. Result replacement dialog: no implied approval
 
 Use the `files` and `folder` payload already read by the controller. Show the actual folder and every path to be replaced, including PDFs if listed. The list scrolls in both directions; paths are not reduced to basenames that could hide subfolder differences. Do not scan Downloads from the view or pick the “newest” folder yourself.
@@ -218,6 +231,7 @@ Approval replaces files wholesale, **not a row merge**. Other period files that 
 
 Failed/stale answers are not retried automatically. When a decision cannot be sent, the App follows the existing safe cancellation. Do not say “file sudah diganti” before a successful terminal. Do not offer a new-folder alternative that the GUI does not support.
 
+<a id="10-hasil-excelpdf-dan-batas-klaim"></a>
 ## 10. Excel/PDF results and claim limits
 
 COMPLETE requires a valid terminal event, matching exit code, valid output, and the application's own cleanup to finish. `os.startfile` uses only paths passed by the controller. Folder-open error handling is distinguished: folder no longer exists versus folder exists but Windows failed to open it. Do not guess replacement paths.
@@ -240,6 +254,7 @@ This sentence describes a conditional capability, not a claim that a particular 
 
 Retained layout: `resume.xlsx`; `SPT_Badan.xlsx`; `SPT Masa 21/SPT_21_<masa>.xlsx`; `SPT Masa Unifikasi/SPT_Unifikasi_<masa>.xlsx`; `SPT Masa PPN/SPT_PPN_<masa>.xlsx`; and other observed type workbooks. Period names come from the source; the view does not form its own names. PDF paths follow the backend declaration, not guesses. Detailed contracts: [AGENTS][agents], [baseline README][readme], [publication][output].
 
+<a id="11-teks-final-dan-pengecualian-milik-pemilik"></a>
 ## 11. Final text and owner exceptions
 
 The main language uses short, natural, specific sentences. The terms `worker`, `cleanup`, `job_id`, `request_id`, `COMPLETE`, and `PARTIAL` are not the primary guidance. Status codes may appear under **Lihat rincian**. Do not put developer instructions or prototype watermarks into the production application.
@@ -303,6 +318,7 @@ Templates check named parameters and their value types; a missing key is a teste
 
 Old labels such as `Mulai`, `Cek Kredensial`, or `Buka Hasil` that are not the three special texts may be changed according to the catalog. Tests/self-tests asserting those labels must be updated together with the view to assert the function and new text; do not delete tests just so a wording change passes. If the technical hint “Setup Python/uv otomatis saat Mulai.” is moved to details, explicitly change the placement contract while keeping the setup information and evidence for the three special texts.
 
+<a id="12-pengaturan-dan-login"></a>
 ## 12. Settings and login
 
 Tab order in the dialog: situs login → nama pengguna → password baru → browser → checkbox background → Simpan → Cek login → Batalkan cek bila aktif → Hapus login → Tutup. Domains come from `ALLOWED_ORIGINS`, not free URL input. Microsoft Edge/Google Chrome captions are mapped to `msedge`/`chrome`; stored values do not change.
@@ -329,6 +345,7 @@ SSO, timeout, or other causes are not guessed through message substring matching
 
 Closing idle Settings with changes opens the **Perubahan belum disimpan** dialog: Simpan, Abaikan, Kembali. Escape/X on the confirmation means Kembali. Simpan only closes after all required saves succeed. This is a UX improvement not yet in the baseline, not a claim the code already implements it.
 
+<a id="13-keyboard-fokus-dan-aksesibilitas"></a>
 ## 13. Keyboard, focus, and accessibility
 
 Focus order follows reading order after reflow, not the incidental widget creation order. The form starts focus on NPWP. Invalid submit preserves text and focuses the first error. Progress changes do not steal focus. After results finish, move focus to an available result action only on an explicit transition, not every event; do not take OS focus from a login browser in use.
@@ -341,6 +358,7 @@ Targets: normal text contrast 4.5:1, large text and relevant components 3:1; sta
 
 Visible labels and HTML tags in MagicPath do not prove readable name/role/value/focus in Tkinter. Test Narrator/NVDA and UI Automation inspection on Windows, especially label-input relationships, selection/table, disabled states, dialogs, and status messages. If a critical control is unreadable, record it as an accessibility blocker; do not claim compliance or silently change toolkits. Focus and keyboard principles: [Microsoft][keyboard].
 
+<a id="14-performa-lifecycle-dan-kerahasiaan"></a>
 ## 14. Performance, lifecycle, and privacy
 
 The GUI does not import Playwright, openpyxl, `coretax_exporter`, or `spt_desktop.output`. All workbook/PDF parsing, result file hashing, login, and download stay in the worker. Setup does not run just from opening the application. Source/frozen GUI stays thin; new UI modules are not added to `WORKER_FILES`. Sources: [runtime][runtime], [AGENTS][agents].
@@ -353,6 +371,7 @@ The 15-second worker cleanup deadline is not the total GUI close ETA: reader/EOF
 
 NPWP, taxpayer name, SPT IDs, output paths, and PDF/Excel contents remain private data. They may be visible in required local windows, but must not enter telemetry, public logs, PRs, MagicPath, public CI snapshots, or automated help payloads. Presentation details are only safe status/stage/counters; keep at most 100 concise status entries if detail history is truly needed, not all events. Do not add cloud analytics.
 
+<a id="15-matriks-penerimaan-implementasi"></a>
 ## 15. Implementation acceptance matrix
 
 All rows are future criteria, not test results at specification writing. Synthetic fixtures; behavior tests use the public API and visible effects. Existing test family names are referenced from the [baseline report][report] and reviewed files, not a claim that every new scenario already exists.
@@ -394,6 +413,7 @@ Keep the test families `test_desktop_selection_gui.py`, `test_desktop_selection_
 
 Manual Coretax/Excel/UI acceptance remains postponed until the consolidated changes are ready. This document does not start a live portal or request real tax data. Plan authorized acceptance after the combined implementation, rather than treating runner fixtures as a substitute.
 
+<a id="16-urutan-implementasi-setelah-review"></a>
 ## 16. Implementation order after review
 
 | Slice | Change scope | Gate |
@@ -406,6 +426,7 @@ Manual Coretax/Excel/UI acceptance remains postponed until the consolidated chan
 
 This is an order of change slices, not an implementation plan of approved execution steps. Do not redo the Python migration or create a new backend just because of React prototype filenames. Choose reviewable PR sizes; record the acceptance IDs touched and the evidence still missing.
 
+<a id="17-pemeliharaan-spesifikasi-dan-drift"></a>
 ## 17. Specification maintenance and drift
 
 When adding a feature, use the [feature template](../../ui-ux/checklist-fitur.md): user needs, flow/state changes, available data, button effects, privacy limits, tests, and acceptance. List the code commit and MagicPath revision compared. Documentation must distinguish: already in code; specified display changes; UX improvements not yet implemented; and prototype behavior that is not a production contract.
@@ -414,6 +435,7 @@ The B-TK-1 drift decisions that must be consistent in companion documents: no lo
 
 When `main` moves, compare at minimum App/controller/interaction/worker/output/runtime, consent/text tests, and output/PDF changes before implementation. B does not need redesign if only CI changed; but event/selection/output changes must be reconciled before writing code.
 
+<a id="18-bukti-dan-batas-dokumen-ini"></a>
 ## 18. Evidence and limits of this document
 
 Baseline sources and tests and MagicPath B TSX/CSS source were read. Saved MagicPath previews were inspected for visual structure; there is not yet interaction testing of all states in a browser, application measurement, or Windows testing in this specification work. No MagicPath or product code was changed. The specification provides decisions and test criteria, not a claim that implementation already works.
@@ -439,3 +461,4 @@ The UI baseline has blob `6fdae0910c3883ae9f7fa6b7e0f647020a0d520f`; controller 
 [ttk]: https://docs.python.org/3.14/library/tkinter.ttk.html
 [wcag]: https://www.w3.org/TR/WCAG22/
 [keyboard]: https://learn.microsoft.com/en-us/windows/apps/design/accessibility/keyboard-accessibility
+

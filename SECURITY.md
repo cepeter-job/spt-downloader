@@ -1,3 +1,4 @@
+<a id="pelaporan-keamanan"></a>
 # Security reporting
 
 SPT Downloader runs locally and handles potentially confidential data. Do not
@@ -5,6 +6,7 @@ put credentials, cookies, browser profiles, NPWP, captures, real
 workbooks/PDFs, or private logs in issues, PRs, CI artifacts, or public
 comments.
 
+<a id="melaporkan-kerentanan-secara-privat"></a>
 ## Reporting vulnerabilities privately
 
 Use [Report a vulnerability](https://github.com/cepeter-job/spt-downloader/security/advisories/new)
@@ -26,6 +28,7 @@ Keep original evidence locally according to your institution's policy.
 Sanitize copies before sharing, and do not test access beyond authorized
 accounts/systems.
 
+<a id="tanggung-jawab-maintainer"></a>
 ## Maintainer responsibilities
 
 Lead maintainer **@cepeter** reviews private reports, `main` workflow failures,
@@ -35,6 +38,7 @@ that notifications have been tested. Record status, owner, fix revision, and
 verification evidence in the private report until disclosure coordination is
 complete.
 
+<a id="notifikasi-dan-bukti-penerimaan"></a>
 ### Notifications and receipt evidence
 
 Repository settings and account notification preferences are different
@@ -64,6 +68,7 @@ When preparing a distribution, maintainers check new advisories, supported
 commits, checksum/provenance, and rollback build availability. Do not use old
 dependency audit results as a guarantee of current freedom from vulnerabilities.
 
+<a id="versi-dan-lingkup-dukungan"></a>
 ## Versions and support scope
 
 Fixes target `main` and verified distributions promoted from `main`. PR builds
@@ -75,6 +80,7 @@ publisher Authenticode. Publishing with a publisher signature requires an
 official certificate or signing service provided by the maintainer. Do not
 create a self-signed certificate and then call it a trusted publisher identity.
 
+<a id="pemeriksaan-pengaturan-github"></a>
 ## GitHub settings checks
 
 Before declaring administrative controls active, maintainers check private
@@ -82,3 +88,4 @@ vulnerability reporting, secret scanning/push protection, alert access, Actions
 permissions, and notifications on the actual account/repository. Absence of an
 API field or `403` access does not prove controls are off or on. Save the date
 and check results without tokens or private alert payloads.
+

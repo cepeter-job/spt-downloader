@@ -1,3 +1,4 @@
+<a id="tindak-lanjut-review-audit-desain-dan-hygiene-134"></a>
 # Follow-up to the design and hygiene audit review (#134)
 
 [Back to documentation](../README.md) · [Issue #134](https://github.com/cepeter-job/spt-downloader/issues/134)
@@ -9,6 +10,7 @@ audit attachments are not rewritten. Source/AST checks are not evidence of
 execution, comprehensive security, startup speedup, Coretax acceptance or
 interactive Excel acceptance.
 
+<a id="koreksi-yang-digunakan-dalam-rencana-kerja"></a>
 ## Corrections used in the work plan
 
 1. **D1: eager, lazy, and package are three different things.** The controller
@@ -49,6 +51,7 @@ Sources checked: `coretax_json.adapt_corporate_detail`, `spt_gui.main`,
 baseline details and pinned source links are available in issue134; the latest
 source remains the authority for every subsequent PR.
 
+<a id="urutan-dan-batas-implementasi"></a>
 ## Implementation order and boundaries
 
 First fix the CLI handler: on error/Stop, save a validated PARTIAL checkpoint
@@ -68,3 +71,4 @@ script-initiator.
 
 PR137 improved MPN verification cost with an ordered iterator. That change is
 retained; the CLI refactor grants no new capture or publication permission.
+

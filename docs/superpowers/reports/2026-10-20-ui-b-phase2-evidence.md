@@ -1,7 +1,9 @@
+<a id="bukti-ui-b-phase-2-dialog-pemilihan-dan-penggantian"></a>
 # UI B evidence — Phase 2 selection and overwrite dialogs
 
 Date: **20 October 2026 (UTC)**. Plan **B-TK-P2-P1** was run inline after the owner instruction `Run B-TK-P2-P1 inline`; the additional evidence path was run after `Approve diagnostic PR`. The [approved spec](../specs/2026-10-20-magicpath-b-phase2-dialogs-design.md) and [plan](../plans/2026-10-20-magicpath-b-phase2-dialogs.md) remain approval snapshots, not documents rewritten to match results.
 
+<a id="1-hasil-dan-batas-penerimaan"></a>
 ## 1. Results and acceptance limits
 
 The dialog implementation and native-finding fixes were verified on the final candidate. The matrix records **17 PASS and 1 PARTIAL**: P2-14 does not yet cover full normal size and full compact height at 200% on a sufficiently large screen. Windows 200% scaling itself was successfully changed and verified, with dialogs correctly clamped to the work area; that does not replace the full-normal-size evidence cell. Human visual acceptance remains open.
@@ -12,6 +14,7 @@ Verified product candidate: **`6440e03df821db2882446d729c62257666286d0a`**, [PR 
 
 The product PR still awaits human acceptance. This report does not authorize merge, deployment, Settings changes, batching, multijob, or the next UI phase. The harness is only on [diagnostic PR #54][diagnostic-pr], with two isolated files and is not carried into the product/EXE.
 
+<a id="2-revisi-dan-bukti-runner"></a>
 ## 2. Revisions and runner evidence
 
 | Role | Head / checkout | Run and result |
@@ -28,6 +31,7 @@ Earlier T1 RED: `a7d9989` / run [39411414833](https://github.com/cepeter-job/spt
 
 The documentation commit publishing this report came after the above candidate. Product tree equality is checked separately; do not attach the documentation SHA/head to a different candidate EXE or runtime result.
 
+<a id="3-temuan-review-dan-perbaikan"></a>
 ## 3. Review findings and fixes
 
 Review of the full product range with fresh context at `d8dc09b` found two keyboard issues. The initial native run reproduced both: Tab into the selection table then Down did not fill the focus item, and horizontal buttons on the overwrite table did not move the viewport. Additional checks found the overwrite list also needs an initial focus item so native Down can reach the next file. Regressions were written and their failure observed on Windows before the fix.
@@ -38,6 +42,7 @@ Initial screenshots also showed the **Normal / pembetulan** heading clipped at s
 
 Independent source review of the final T3 delta found no blocker: selection stays empty before explicit Down, the overwrite focus item differs from keyboard focus, all new bindings use the current guard/cleanup, and headings changed only presentationally. Remaining open evidence limits: full normal size and full compact height at 200% require another sufficiently large display; end-to-end opening has not met the 100 ms target; human acceptance has not been done. This is not disguised as full PASS or used to change the approval snapshot. There are no batching or next-feature changes.
 
+<a id="4-matriks-penerimaan-p2-01p2-18"></a>
 ## 4. P2-01–P2-18 acceptance matrix
 
 Test names below are in `tests/test_desktop_dialog_layout.py` unless stated otherwise. PASS refers to final-candidate evidence, not merely the existence of a test function. The [full Windows inventory and results][product-ci] are the source of node selection/results.
@@ -65,6 +70,7 @@ Test names below are in `tests/test_desktop_dialog_layout.py` unless stated othe
 
 Retained product-boundary regressions include `test_decline_overwrite_preserves_all_old_bytes`, `test_ready_reply_arriving_after_the_deadline_cannot_authorize_overwrite`, `test_workbook_changed_while_consent_is_open_is_not_replaced`, and `test_captured_consent_never_switches_to_a_newer_export_folder`. Five owner texts, bugreport and 54 catalog IDs are contracted by literal oracle. Desktop JSON-hybrid preferences, saved DOM, CLI DOM default, Satu origin, and per-Masa/model workbook separation remain checked through existing suites and scope diff.
 
+<a id="5-screenshot-windows-ukuran-dan-scaling-aktual"></a>
 ## 5. Windows screenshots, actual sizes and scaling
 
 The final run produced **90 physical PNGs**, 30 each at **100%, 150%, and 200% Windows scaling**. All three scales are proven by `GetScaleFactorForMonitor`, `HRESULT=0`, and product/capture-helper metadata. All PNG hashes match the manifest; all dialogs are foreground and fully within the monitor and work area. Native checks and image review cover initial/multi-select, search reset/no-match, body bottom, ID/path suffix, safe focus, normal/compact/minimum.
@@ -87,6 +93,7 @@ Display preflight accepts a mode only after `CDS_TEST`, apply and readback; sour
 
 The first run [39433410876](https://github.com/cepeter-job/spt-downloader/actions/runs/39433410876) contains 24 frames at 100%. The second run [39434208365](https://github.com/cepeter-job/spt-downloader/actions/runs/39434208365) proved 100%/150% monitors, but its PrintWindow PNGs are virtualized rendering and some geometry was forced beyond the work area. Both are retained as a diagnostic trail, **not final evidence of physical visibility at high DPI**. The final screenshots replace them for native conclusions.
 
+<a id="6-keyboard-penjelasan-di-bawah-viewport-dan-teardown"></a>
 ## 6. Keyboard, below-viewport explanations and teardown
 
 At all three scales, fresh selection starts with search focus and empty choice; Tab to the table then Down fills `record-0`, shows the matching raw ID and sends no reply. The regression also tests navigation after filter clears choice and consent only through explicit buttons. Overwrite keeps safe keyboard focus on **Jangan ganti**; the initial focus item `file-0` lets Down reach `file-1` and repeated Down reach `file-100`. Ctrl+End reaches the viewport end (final `xview` 1,0), Ctrl+Home returns to 0; there is no implicit selection or consent.
@@ -97,6 +104,7 @@ Reset/no-match explanations are after the table and ID field in the approved bod
 
 The initial close probe had `pending_timer_before=false`, so it did not prove cancellation of a genuinely pending reflow. The final probe processes Configure without executing the timer, observes token `layout_after`, closes the modal, checks the token is gone, then waits 200 ms and compares focus identity. The 25-cycle test and root sentinel give additional lifetime evidence; there is no long-term RAM benchmark claim.
 
+<a id="7-pengukuran-berpasangan-dan-keputusan-performa"></a>
 ## 7. Paired measurements and performance decision
 
 Baseline and candidate are on the same Windows job, with separate checkouts and Tk processes and identical synthetic payloads. One warm-up is excluded; there are 10 samples for each action/inventory combination. End-to-end time uses `perf_counter_ns` from the handler until related layout work settles, not including screenshots or fixture fixed sleeps. Handler duration is stored separately. A separate cancellation experiment schedules Stop at 1 ms so as not to cut normal layout samples.
@@ -120,6 +128,7 @@ Selection opening median increased from baseline 68,75/73,33/83,26 ms to 130,64/
 
 **Decision:** propose a separate performance delta: profile initial layout and deferred reflow, then compare options to reduce layout work or row batching with the same payload and timing method. Re-measure opening, filter/sort and Stop response before choosing a solution. Batching is not yet implemented, and this data alone does not prove batching will remove the wait. Such changes await separate approval/scope.
 
+<a id="8-pipeline-dan-exact-artifact-readback"></a>
 ## 8. Pipeline and exact artifact readback
 
 The final candidate run succeeded. Windows job `118676117996` reports **3.295 passed, 0 failed, 0 errors, 0 skips**; stdout 1.085,13 seconds (internal pytest measurement 1.084,9918683 seconds). Portable reports **456 passed, 0 failed/errors/skips** in 16,42890287 seconds. Both collectors load 3.295 identical nodes, all selected on Windows; the five new keyboard regression cases are in the final inventory. Run/attempt, merge SHA and CPython 3.14.8 in inventory and measurements match the artifacts.
@@ -156,6 +165,7 @@ The frozen report has no explicit `synthetic=true` field or commit/run identity 
 
 The source GUI report is not exported as a separate artifact by the existing pipeline; its evidence comes from the source self-test step on the runner and suite assertions/inventory. Do not claim a downloaded source-report file when only the frozen report is exported. Local verification only reads ZIP/JSON/hash bytes; the EXE is not run in vm148/container.
 
+<a id="9-scope-arsip-dan-tindak-lanjut"></a>
 ## 9. Scope, archive and follow-up
 
 Baseline diff `977b068` → candidate `6440e03` contains 11 paths: two spec/plan snapshots, three App/copy/theme modules and six test/support files. The T3 delta from `d8dc09b` is only `spt_desktop/app.py` (37 additions, 2 deletions) and `tests/test_desktop_dialog_layout.py` (100 additions). This evidence document and README links were published after these runtime results; the tested product tree remains candidate `6440e03`.
@@ -173,3 +183,4 @@ The evidence package to hand over is named `SPT_Phase2_Verification_2026-10-20.z
 [product-ci]: https://github.com/cepeter-job/spt-downloader/actions/runs/39436714539
 [native-ci]: https://github.com/cepeter-job/spt-downloader/actions/runs/39436831760
 [keyboard-red]: https://github.com/cepeter-job/spt-downloader/actions/runs/39435990788
+

@@ -1,3 +1,4 @@
+<a id="pilihan-cepat-spt"></a>
 # SPT quick selection
 
 Four checkboxes above the list: All, Pemb. Terakhir, PPh Potput and PPN.
@@ -13,6 +14,7 @@ Unknown models make a group require manual selection. All presets are
 intersected with visible rows; search changes clear selection/presets.
 Manual selection replaces presets and sorting preserves selection.
 
+<a id="bukti-runner"></a>
 ## Runner evidence
 
 - Baseline main `97f5784d988724420a9e744599c43e04d76ad2ca`, including PR #173.
@@ -48,6 +50,7 @@ Manual selection replaces presets and sorting preserves selection.
 - Temporary probes were removed before the final PR CI. Production workflows, dependencies,
   coverage, worker allowlist, controller and worker were not changed.
 
+<a id="review-interaksi"></a>
 ## Interaction review
 
 Other-session predecessor PR #173 added bounded owned reference acquisition to
@@ -70,3 +73,4 @@ GUI-only and change neither the trust environment nor worker processes.
 All pytest/product imports/Tk/build/EXE run on GitHub runners; locally only
 source/AST/Git and ZIP/JSON/hash inspection. Synthetic and package evidence does
 not prove live Coretax account acceptance or operator Excel interaction.
+

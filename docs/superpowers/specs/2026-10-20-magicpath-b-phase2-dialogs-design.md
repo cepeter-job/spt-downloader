@@ -1,3 +1,4 @@
+<a id="magicpath-b-tahap-2-dialog-pilihan-spt-dan-penggantian-hasil"></a>
 # MagicPath B — Phase 2: SPT selection and result-replacement dialogs
 
 **Revision:** B-TK-P2-D1 · 20 October 2026. **Status:** design proposal for owner review; implementation approval not yet granted.
@@ -6,6 +7,7 @@
 
 **User goal:** select SPT confidently and understand which files will be replaced, without hunting for buttons scrolled off the screen or losing the selection's identity. It remains **MagicPath B**, **Tkinter/ttk**, one active job, natural Indonesian wording, and all existing business functions. The final “Done” closes the baseline review; it is not approval of the code, a merge, or this new design.
 
+<a id="1-keputusan-inti-dan-batas-tahap"></a>
 ## 1. Core decisions and phase scope
 
 Recommendation: **clean up the two existing dialogs and require folder context before overwrite approval**. Do not rebuild the B shell, selection, sorting, JSON-hybrid, login, or tax output. The decisions that still need review are the deltas in the following table.
@@ -20,6 +22,7 @@ Recommendation: **clean up the two existing dialogs and require folder context b
 
 **Outside this phase:** dirty Settings confirmation, Settings/login caption changes, detail/default source changes, toolkit migration, multijob, queues, checkpoint resume through the GUI, dark mode, backend/Excel/PDF, adding tax lists, release/deployment, and full-application benchmarks. The workbook separation by Masa/year **and the literal Model SPT**, the verified folder resume index, bugreport contact, and removal of personal-name footers remain in force.
 
+<a id="pilihan-pendekatan"></a>
 ### Approach options
 
 | Approach | Trade-off | Decision |
@@ -28,6 +31,7 @@ Recommendation: **clean up the two existing dialogs and require folder context b
 | Move all dialogs/state to a new subsystem at once | May tidy large files, but adds callback/ownership migration before the need is proven | Deferred; not a visual requirement |
 | Add batching/virtualization and new selection controls all at once | Can help large datasets, but risks changing identity, order, and approval timing | Only through a separate delta after measurement |
 
+<a id="2-kontrak-baseline-yang-harus-dipertahankan"></a>
 ## 2. Baseline contracts that must be preserved
 
 The dialogs originate from `App.selection_dialog` and `App.overwrite_dialog`. The App reads data through `controller.read_request(event)`, not stdout event metadata. Events carry job/request identity; private data uses job-bound request/reply files. The existing **16 MiB** transport limit remains owned by `interaction.py`; record IDs are unique, non-empty, at most **512 characters**. Tcl IDs remain local ordinals such as `record-0`, not record IDs from the source.
@@ -46,8 +50,10 @@ The dialogs originate from `App.selection_dialog` and `App.overwrite_dialog`. Th
 
 GUI validation is a presentation layer, not a replacement for controller checks, private files, or destination snapshots on the backend. The words “verified scope/identity” must not be added merely because the NPWP/year were displayed successfully.
 
+<a id="3-dialog-pemilihan-spt"></a>
 ## 3. SPT selection dialog
 
+<a id="susunan-tampilan"></a>
 ### Display layout
 
 Area order: **instructions and job context → search → table → ID SPT yang disorot → selection count/message → actions**. The Treeview is the area that takes the most space; the action bar stays outside the scrollable viewport. The native titlebar uses `selection.title`; it does not repeat the application's humorous title as a large heading inside the modal.
@@ -58,6 +64,7 @@ The four columns remain **Jenis pajak**, **Masa pajak**, **Normal / pembetulan**
 
 Below the table, one read-only **ID SPT yang disorot** field shows the literal record ID from the still-visible `tree.focus()`. This is not a selected-ID list and not a new selection control. The user may select/copy the field through read-only Entry behavior; it does not copy automatically or write the ID to a log. If focus is not on a valid visible row, the field is empty. Multi-selection remains Ctrl/Shift as in the baseline; highlighting a row or copying an ID does not approve it automatically.
 
+<a id="pencarian-urutan-dan-konfirmasi"></a>
 ### Search, order, and confirmation
 
 Use the existing `selection.summary` counts: **N selected**, **V visible**, **I inventory**. Zero search results are distinguished from an empty inventory. After a search clears a previous selection, use `selection.filter_reset`; the message is cleared when the user makes a new selection, not as the result of an internal row-clearing event. No hidden selection is sent.
@@ -75,8 +82,10 @@ The **Sedot SPT terpilih** button is enabled only when there is a non-empty stil
 | Invalid / unreadable payload | Problem message on the shell and the existing shutdown process | No approvable selection modal is created |
 | Stale / Stop / worker finished | Modal removed without a new reply | The controller determines the final status and shell actions |
 
+<a id="4-dialog-penggantian-hasil"></a>
 ## 4. Result-replacement dialog
 
+<a id="informasi-sebelum-keputusan"></a>
 ### Information before the decision
 
 Area order: **impact explanation → exact folder → file list with counts → rejection explanation → actions**. The folder is shown in a read-only Entry that allows selecting and scrolling the full text; the user cannot edit the destination from the dialog. The list remains a read-only Treeview with two scrollbars, not a file checklist. Column/scroll widths must let long paths be inspected in full, not only the basename or an ellipsis with no access to the complete value.
@@ -85,6 +94,7 @@ The list is the `files` snapshot provided by the private request. **The producti
 
 The text must say that files in the list are **replaced entirely**, not that Excel rows are merged. Other files are retained according to backend checks. The folder resume index may contain both old and new valid results; that is not a claim that all data in the folder is from the current job's download.
 
+<a id="delta-fail-closed-untuk-folder"></a>
 ### Fail-closed delta for the folder
 
 Before creating the interactive dialog, `folder` **must be present**, be a string type, and have at least one non-whitespace character. The `strip()` check is only to detect emptiness; the original text is not trimmed or normalized. `files` keeps the existing validation: a non-empty list of non-empty strings. Do not extend this boundary into moving filesystem/snapshot validation into the GUI.
@@ -93,6 +103,7 @@ A missing folder, `None`, `''`, whitespace-only, or non-string produces an error
 
 A valid folder does not mean the path has been endorsed by the UI. Controller/worker/output still check the snapshot and filesystem when needed; do not add `.resolve()`, folder enumeration, workbook hashing, or open-location links from payload values to Tk callbacks.
 
+<a id="makna-tombol-dan-pembatalan"></a>
 ### Button meanings and cancellation
 
 **Jangan ganti** keeps initial focus. Only **Ganti file tersebut** sends `True`; its choice covers the whole list. Enter is not globally bound as approve. There is no “remember choice” checkbox, no auto-overwrite, no choose-folder button, and no additional approval that replaces the snapshot.
@@ -107,6 +118,7 @@ A valid folder does not mean the path has been endorsed by the UI. Controller/wo
 
 Do not add a second question when the user rejects/stops. Do not show “files kept successfully” before the relevant final status; the view acknowledges the decision, it does not certify publication.
 
+<a id="5-copy-yang-diusulkan"></a>
 ## 5. Proposed copy
 
 Owner button captions are not changed. The existing IDs below must have their values used exactly; new IDs are added only in the approved implementation, not by this document. Internal controller/worker messages are not changed to obtain a new display.
@@ -135,6 +147,7 @@ Owner button captions are not changed. The existing IDs below must have their va
 
 `copy_text` currently accepts only non-boolean integer count parameters. One new count template, `overwrite.files_count`, may be explicitly extended in `_COUNT_PARAMETERS`; do not put NPWP/year/path into that count formatter. Context data and focused ID remain raw StringVar/read-only fields, separate from copy. Tests for `overwrite.files_count` must check the exact parameter `{count}`, zero and positive counts, and rejection of bool, string, negative values, and missing or extra parameters. Deliberately update the independent catalog oracle for new IDs; do not generate expected values from the dictionary under test. All test examples use the synthetic NPWP `0000000000000001`, year `2025`, artificial IDs, and the path `C:\Users\SYNTHETIC_USER\Downloads\SYNTHETIC_EXPORT`; do not use real user data.
 
+<a id="6-layout-aksesibilitas-dan-ownership"></a>
 ## 6. Layout, accessibility, and ownership
 
 Dialog client targets: selection **920×600 DIP**, overwrite **800×520 DIP** when the work area is sufficient. Acceptance variations: **640×560** and **540×390 DIP** for both. These numbers are design targets, not claims of measured results. Initial and minimum sizes must not exceed the parent monitor's work area; native borders are measured. Do not use `minsize(620,360)` or `wraplength=620/540` as global constants without adaptation.
@@ -147,12 +160,14 @@ Use a **75 ms** debounced reflow, at most one pending timer per dialog and one `
 
 There is no universal dialog base class, event bus, global cache, or new generic abstraction for these two cases. Keep App public methods and consent ownership. If a small layout helper is needed, use only specific functions in `ui_theme` without taking job authority or storing global requests.
 
+<a id="7-performa-ukur-sebelum-batching"></a>
 ## 7. Performance: measure before batching
 
 Synchronous filter/sort is retained in the first slice; measurement is a deliverable, not a reason to assume large lists are already smooth. On the same GitHub Windows runner, compare baseline and candidate with synthetic inventories of **1, 100, and 1,000 records** and long overwrite paths. Record payload size, Python/Tcl/Tk, window size, median/p95 and maximum duration for dialog open, filter, sort, and the cancellation-timer service delay. Run 10 repetitions after a separate warm-up; do not call 10 repetitions a full statistical benchmark.
 
 The initial UX target is action/cancellation feedback ≤100 ms, not a portal job ETA. The numbers are evaluation targets, not hard wall-clock assertions on shared CI. If a >100 ms delay repeats in at least two measured repetitions, report the gap and propose a separate batching delta before claiming the performance target is met. This is not automatic permission to change controller/I/O. Do not reduce row counts, weaken the 16 MiB payload validation, or hide paths to make the target appear to pass. Performance notes that have not met the target must not be labeled “already optimized”.
 
+<a id="8-peta-perubahan-dan-tes-bukan-rencana-eksekusi"></a>
 ## 8. Change and test map (not an execution plan)
 
 | File that may change during implementation | Responsibility boundary |
@@ -169,6 +184,7 @@ Controller, worker, `interaction.py`, `ui_state.py`, source capture, output, wor
 
 **Important fixture migration:** many valid overwrite tests currently send only `{'files': [...]}`. When folder is required, add a synthetic folder explicitly to every valid fixture and add a separate invalid fixture that deliberately omits it. `support_gui.window` currently expects exactly one modal; fail-closed cases need an App setup that observes **zero modals**, not deletion of the old positive assertions. Do not make helpers silently repair payloads before they enter the App. The existing test `test_overwrite_displays_the_exact_prior_export_folder` currently looks for the widget `text` property; if the folder becomes a read-only Entry, change its observer to read the Entry value and compare it with the literal folder string in full. Removing assertions because the widget changed is not a valid test migration.
 
+<a id="kriteria-penerimaan"></a>
 ### Acceptance criteria
 
 All rows below are tests/checks that must be created or maintained **after the design and plan are approved**, not passing results of this documentation work.
@@ -196,12 +212,14 @@ All rows below are tests/checks that must be created or maintained **after the d
 
 The most decisive existing tests: `test_closing_selection_cancels_without_implicitly_selecting_every_record`, `test_closing_overwrite_preserves_existing_files`, `test_rejected_consent_dismisses_without_cancelling_terminal_cleanup`, `test_chronology_preserves_filtered_selection_focus_and_inventory_order_reply`, `test_ready_reply_arriving_after_the_deadline_cannot_authorize_overwrite`, `test_workbook_changed_while_consent_is_open_is_not_replaced`, and `test_captured_consent_never_switches_to_a_newer_export_folder`. Their expected values must not be loosened to make the new view pass.
 
+<a id="9-usulan-pembagian-implementasi-setelah-persetujuan"></a>
 ## 9. Proposed implementation split after approval
 
 Order the work as **selection dialog → overwrite/fail-closed dialog → combined verification**, each using RED→GREEN contract tests on the runner. This is a design split, not yet a per-commit checklist or execution command. The selection/sorting and workbook feature scope is fixed, so the next plan must describe deltas on the correct files, not re-implement the old list from scratch.
 
 Approval of this document allows writing an implementation plan, not directly changing the product. Execution method, merge, release/deployment, and account access remain separate decisions. No Phase 2 completion time/percentage or performance cost has been measured at the time of writing the specification.
 
+<a id="10-sumber-dan-status-bukti"></a>
 ## 10. Sources and evidence status
 
 All source/tests are pinned to the baseline; findings are static inspection, not a visual reproduction of the October 20 application.
@@ -216,3 +234,4 @@ All source/tests are pinned to the baseline; findings are static inspection, not
 | [Transport](https://github.com/cepeter-job/spt-downloader/blob/977b06846554ca1f2e5af512a69fb201f2cbe8d1/tests/test_desktop_selection_transport.py), [deadline selection](https://github.com/cepeter-job/spt-downloader/blob/977b06846554ca1f2e5af512a69fb201f2cbe8d1/tests/test_desktop_selection.py), [consent lifecycle](https://github.com/cepeter-job/spt-downloader/blob/977b06846554ca1f2e5af512a69fb201f2cbe8d1/tests/test_desktop_consent_lifecycle.py), [overwrite safety](https://github.com/cepeter-job/spt-downloader/blob/977b06846554ca1f2e5af512a69fb201f2cbe8d1/tests/test_desktop_overwrite_safety.py) | No auto-consent, stale/Stop/deadline, snapshot/race/rollback |
 
 B-TK-1 and T5 October 13 remain archived. The MagicPath B prototype set the visual direction, not an IPC schema or a guarantee that old mockups contain the latest dialogs. **This document does not update the MagicPath components**, does not create new Windows screenshots, and does not run pytest/product import/Tk/browser/build/EXE/benchmark/live portal. New evidence must be created during implementation using the GitHub-runner-only policy in [AGENTS.md](../../../AGENTS.md). Historical docs, PR #50, codebase, test suite, dependency, and CI are not changed by this proposal.
+

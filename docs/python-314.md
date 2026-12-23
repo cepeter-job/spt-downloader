@@ -1,9 +1,11 @@
+<a id="kebijakan-produksi-cpython-314"></a>
 # CPython 3.14 production policy
 
 [Back to documentation](README.md)
 
 This guide contains the pin table, lock rules, migration and rollback. For setup/test/build commands use [development](pengembangan.md); for pipeline results and distribution bytes use [artifact verification](ci-dan-rilis.md#memverifikasi-artifact).
 
+<a id="versi-yang-didukung"></a>
 ## Supported versions
 
 | Component | Production pin | Contract |
@@ -19,6 +21,7 @@ This change replaces the old **3.11.17** production profile. Earlier plan/audit 
 
 The exact patch version, CPython, 64-bit, and GIL enabled must be proven. Minor version alone, a free-threaded interpreter, a 32-bit build, or a system Python available on PATH is not a substitute. `uv` uses the download key `cpython-3.14.8-windows-x86_64-none`; when finding an installed interpreter it uses the request `3.14.8+gil`. Those download and discovery requests remain explicit; the [Python 3.15 default in uv 0.13.0](https://github.com/astral-sh/uv/releases/tag/0.13.0) does not change the application production pin. Managed distributions are still verified through interpreter metadata, not only the download package name.
 
+<a id="migrasi-mesin-yang-sudah-memiliki-python-311"></a>
 ## Migrating machines that already have Python 3.11
 
 There is no need to delete `%LOCALAPPDATA%\\SPTDownloader`, browser profiles, checkpoints, or tax result files. Run the production 3.14.8 executable produced by CI according to the [artifact verification](ci-dan-rilis.md#memverifikasi-artifact) instructions. When the application needs a worker:
@@ -30,6 +33,7 @@ There is no need to delete `%LOCALAPPDATA%\\SPTDownloader`, browser profiles, ch
 
 Running jobs should be completed or stopped normally before replacing the executable. Do not run the old and new GUI for the same user job at the same time. A connection to Python/dependency downloads is required on first use after promotion.
 
+<a id="dependensi-dan-lock"></a>
 ## Dependencies and locks
 
 | Input | Verified lock | Purpose |
@@ -39,6 +43,7 @@ Running jobs should be completed or stopped normally before replacing the execut
 | `requirements-build.txt` | `locks/build.txt` | PyInstaller, uv and all build requirements. |
 | `requirements-audit.txt` | `locks/audit.txt` | Isolated audit tooling. |
 
+<a id="memperbarui-dependensi-dan-lock"></a>
 ### Updating dependencies and locks
 
 All direct versions are pinned and transitive locks use SHA-256 hashes. Universal
@@ -64,6 +69,7 @@ security checks remain mandatory.
 
 `playwright==1.64.1` requires `pyee>=13,<15`; the production profile pins `pyee==14.0.0` on the CPython 3.14.8 production profile. Lock regeneration uses the exact production version so that it does not include the unsupported Python 3.11 branch, while still using universal resolution, wheels only, and SHA-256 hashes.
 
+<a id="verifikasi-produksi"></a>
 ## Production verification
 
 Start with the [GitHub Actions verification flow](pengembangan.md#alur-verifikasi-melalui-github-actions).
@@ -83,6 +89,7 @@ source/frozen and artifact readback to the same commit. Linux does not prove
 Tk/Edge, Windows APIs or native rollback. The complete artifact criteria are explained
 once in [CI and release](ci-dan-rilis.md#memverifikasi-artifact).
 
+<a id="batas-dan-langkah-kembali"></a>
 ## Limits and rollback steps
 
 Technical migration is not the same as acceptance on the actual Coretax portal. Edge fixtures, GUI self-tests, and synthetic workbooks do not prove access, login, or real SPT results. Authorized Windows and Coretax acceptance still follows the [manual checklist](penerimaan-manual.md), and may be done after other features/UI are merged.
@@ -90,3 +97,4 @@ Technical migration is not the same as acceptance on the actual Coretax portal. 
 Rollback uses only artifacts explicitly selected and verified for the recovery scope; check commit, checksum, output compatibility and feature limits. The 3.11.17 artifact in [PR #6](https://github.com/cepeter-job/spt-downloader/pull/6) is historical migration evidence, not an automatic recommendation for current installation or a guarantee that its download is still available. There is no 3.11 profile in active builds. Stop all jobs before switching executables; do not copy a ready environment, delete profiles/results/checkpoints, or replace tax files to force a downgrade.
 
 The executable does not automatically have an Authenticode signature. Provenance/checksum do not replace a publisher certificate. Branch rules, code signing, and real-data acceptance are gates distinct from unit/CI success.
+

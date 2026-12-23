@@ -1,9 +1,11 @@
+<a id="optimisasi-inventory-bersama-generator-dan-penghapusan-kkp"></a>
 # Shared inventory optimization for generator and KKP deletion
 
 Status: implementation separated from PR #460, based on main 866dbe4.
 Scope: timing profiling and local optimization that do not reduce verification
 bounds, not a change to write-permission semantics.
 
+<a id="bukti-awal"></a>
 ## Initial evidence
 
 Live deletion 43/43: 1.200,74 s after confirmation, 43 case reads
@@ -12,6 +14,7 @@ Live deletion 43/43: 1.200,74 s after confirmation, 43 case reads
 share is not yet known. PR #456 removed redundant reads for existing
 generate rows, not pre/post reads for new create rows.
 
+<a id="p1-dan-p3-pengukuran"></a>
 ## P1 and P3 - measurement
 
 Add a `kkp.profile` aggregate event at the guard before/after each
@@ -34,6 +37,7 @@ Small fixtures are not live payload sizes and do not infer server or
 live guard cost. Repeat the measurements on PR artifacts with generate
 and delete batches that the operator has already authorized.
 
+<a id="p2-redundansi-dan-keputusan-keselamatan"></a>
 ## P2 - redundancy and safety decision
 
 For N changes, each pre-write and post-write read is still required
@@ -58,6 +62,7 @@ baseline as the single source of truth; a separate set index is not
 worth the benefit at a maximum of 500 rows. There is no change to
 fingerprint, dispatch order, retry, guard or authorization.
 
+<a id="p4-bukti-api-bulk"></a>
 ## P4 - bulk API evidence
 
 AGENTS.md, spt_desktop/kkp_api.py (_ROUTES and delete), and source
@@ -82,6 +87,7 @@ after the inventory changes. CI and live profiling still need
 verification on the latest head.
 
 
+<a id="follow-up-review-dan-bukti-live-16-desember"></a>
 ## Follow-up review and live evidence, 16 December
 
 Generate COMPLETE 61/61, 121,026 s after confirmation, total guard
@@ -107,6 +113,7 @@ API. Generate consent records the confirmed planned row count including
 Sudah ada rows (0 if refused), not the number of create requests.
 
 
+<a id="follow-up-pemisahan-latensi-p1-p5"></a>
 ## Follow-up on P1-P5 latency separation
 
 Live snapshot at 16:27:12 WIB showed 7/61 deletions verified with all
@@ -150,6 +157,7 @@ p50/p95/total residual versus fetch, and check dropped and sequence.
 Old artifacts do not contain the new granular measurements.
 
 
+<a id="follow-up-penjadwalan-chromium-konsolidasi-rpc-dan-http-body"></a>
 ## Follow-up on Chromium scheduling, RPC consolidation and HTTP body
 
 Live build 870c653 was stopped at 16:56:01 WIB, CANCELLED 3/51,
@@ -209,6 +217,7 @@ between browser conditions. Explicitly record incomplete or unmatched
 resource timing.
 
 
+<a id="pilot-konsolidasi-read-only"></a>
 ## Read-only consolidation pilot
 
 Syncing main e75f71a (#459) moved the browser transport to
@@ -238,6 +247,7 @@ For normal deletion, the pilot stays OFF until read-only acceptance is
 verified.
 
 
+<a id="acceptance-dan-default-combined-read"></a>
 ## Acceptance and combined-read default
 
 Live exact build f2262898 (PR head bf35664), headless, 45/45 deleted
@@ -272,3 +282,4 @@ benchmark above. Override SPT_KKP_COMBINED_READ_RPC=0 selects legacy,
 worker_environment and do not change the default.
 There is no automatic fallback, no combining of writes or reduction
 of inventory reads, and no change to consent/retry.
+

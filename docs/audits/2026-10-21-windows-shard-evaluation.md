@@ -1,5 +1,7 @@
+<a id="evaluasi-dua-shard-windows-setelah-optimasi-fixture"></a>
 # Evaluation of two Windows shards after fixture optimization
 
+<a id="keputusan"></a>
 ## Decision
 
 Adopt **two isolated Windows shards** as the default for PRs, code pushes, and dispatch.
@@ -18,6 +20,7 @@ Priorities 1 and 2 already entered `main` through PR #63/#65. PR #66 completes
 priority 3; browser reuse and replacement of fixture sleeps in priority 4 remain
 separate work.
 
+<a id="identitas-dan-metode"></a>
 ## Identity and method
 
 - Application baseline: `a7d742ea887dffe7c37af04a2bd6cfcbfe69af63`.
@@ -59,6 +62,7 @@ minutes apart due to capacity limits; this is not an experiment on identical
 hardware with queues eliminated. Every attempt remains recorded; there were no
 hidden retries or campaign cancellations.
 
+<a id="hasil-pipeline-lengkap"></a>
 ## Full pipeline results
 
 Durations use minutes:seconds format. Each link points to the measured run.
@@ -85,6 +89,7 @@ The queue for executed jobs was in the 2–4 second range according to
 `started_at - created_at` for each job. Overlapping queues are not
 summed as additional pipeline time.
 
+<a id="waktu-runner-windows"></a>
 ### Windows runner time
 
 | Pair | Serial (seconds) | Two shards (seconds) | Change |
@@ -101,6 +106,7 @@ the five two-shard runs totaled 5959, or
 differs from the median per-pair change of +8,16%;
 both are shown so that run-to-run variation remains visible.
 
+<a id="pemisahan-fase"></a>
 ### Phase breakdown
 
 All figures below are in seconds. Number pairs in the setup/pytest columns are
@@ -124,6 +130,7 @@ in it. These columns must not be summed to compute the primary endpoint.
 | 5 / serial | 6,45 | 979,53 | 4 | 40 | 2 | 1 |
 | 5 / 2 shard | 4,92 / 4,77 | 560,94 / 491,66 | 5 | 41 | 1 | 1 |
 
+<a id="kelengkapan-dan-pemeriksaan-package"></a>
 ## Completeness and package checks
 
 Each collector observes the same **3.521 test identities**; serial selects
@@ -154,6 +161,7 @@ source report bytes stayed local on the runner and were not uploaded. The frozen
 report is in the artifact and was checked together with the payload bytes. This evidence contains no real accounts,
 credentials, taxpayer data, or live scrape.
 
+<a id="artifact-inventory-dan-junit"></a>
 ### Artifact inventory and JUnit
 
 The ID order per column is portable, then Windows serial or shard 0 and shard 1.
@@ -174,6 +182,7 @@ in the manifest and JUnit were rechecked offline.
 | 5 / serial | [39584857915](https://github.com/cepeter-job/spt-downloader/actions/runs/39584857915) | 12338908153, 12339826376 | 12339147970, 12340001172 |
 | 5 / 2 shard | [39585431388](https://github.com/cepeter-job/spt-downloader/actions/runs/39585431388) | 12339058998, 12341005177, 12340660152 | 12339228654, 12340715488, 12340685233 |
 
+<a id="artifact-distribusi"></a>
 ### Distribution artifacts
 
 All names have the form
@@ -195,6 +204,7 @@ The hashes below are GitHub ZIP hashes, separate from the hashes of the files in
 | [39584857915](https://github.com/cepeter-job/spt-downloader/actions/runs/39584857915) | 12339801644 | 28490067 | `8854a8d6afe0556faf895adb1fbc24ba6008ff9a9afff59d352ec95e1b7ba59d` |
 | [39585431388](https://github.com/cepeter-job/spt-downloader/actions/runs/39585431388) | 12339961032 | 28489868 | `b1fc1d0479d56f8a36846bba6e1faa437ad4fd90bced21766bb816fd6cfef39a` |
 
+<a id="bukti-pendukung-dan-batas-klaim"></a>
 ## Supporting evidence and limits of the claims
 
 The baseline benchmark [39579737580](https://github.com/cepeter-job/spt-downloader/actions/runs/39579737580) on application commit `a7d742e` passed:
@@ -223,6 +233,7 @@ cache conditions and shard balance can change as tests are added. No
 pytest, product import, browser fixture, build, self-test, or EXE was run
 locally; local checks were limited to source/AST and artifact metadata/hash/contents.
 
+<a id="operasi-berikutnya"></a>
 ## Next operations
 
 Validate the adoption commit through all PR checks, including the two production shards,
@@ -236,3 +247,4 @@ Priority 4 starts with measuring browser startup per fixture, then testing
 process reuse appropriate to a fresh context for each test. After that, replace sleeps
 that do not test timing with explicit readiness signals. Startup savings
 have not been measured; total testcase duration is not browser startup time.
+

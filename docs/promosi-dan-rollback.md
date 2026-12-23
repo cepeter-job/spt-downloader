@@ -1,3 +1,4 @@
+<a id="promosi-release-dan-verifikasi-rollback"></a>
 # Release promotion and rollback verification
 
 [Back to CI/release](ci-dan-rilis.md)
@@ -21,6 +22,7 @@ artifacts from a `main` push. Workflow availability and synthetic tests do not
 prove that a production release has been published or that a rollback on a
 user machine has been performed.
 
+<a id="identitas-dan-gate-sumber"></a>
 ## Identity and source gates
 
 The operator enters the run ID, attempt, 40-character commit, artifact ID and
@@ -60,6 +62,7 @@ re-verified; previous verification-result JSON does not replace signature checks
 These options follow the [official GitHub CLI manual](https://cli.github.com/manual/gh_attestation_verify).
 Bundle download follows [gh attestation download](https://cli.github.com/manual/gh_attestation_download).
 
+<a id="menyiapkan-kandidat-tanpa-publikasi"></a>
 ## Preparing a candidate without publication
 
 Use GitHub Actions → **Verify or promote a retained Windows release** →
@@ -84,6 +87,7 @@ ZIP, source receipt, verification results, five Sigstore bundles and the asset m
 This candidate has a 14-day retention. There is no new release/tag yet and no
 real-account acceptance claim.
 
+<a id="publikasi-eksplisit"></a>
 ## Explicit publication
 
 After the candidate and its identity are reviewed, redispatch with the same inputs and
@@ -126,6 +130,7 @@ credentials/procedure. This boundary follows the
 [create-release permission requirements](https://docs.github.com/en/rest/releases/releases#create-a-release)
 and [update release](https://docs.github.com/en/rest/releases/releases#update-a-release).
 
+<a id="memeriksa-dan-menggunakan-release-terdahulu"></a>
 ## Inspecting and using a previous release
 
 Fill `rollback_tag` with the previous release tag, the source identity with the original run,
@@ -153,3 +158,4 @@ current production pin. These tests do not present
 synthetic signatures as valid GitHub signatures. Real promotion success
 requires a dispatch run that reads and verifies actual GitHub attestations;
 real rollback acceptance requires separate evidence on an authorized target.
+

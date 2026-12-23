@@ -1,3 +1,4 @@
+<a id="pdf-laporan-keuangan-melalui-post"></a>
 # Financial statement PDF via POST
 
 [Back to architecture](arsitektur.md)
@@ -7,6 +8,7 @@ without a permanent PDF href. A `blob:` URL is created in the browser after the
 response is received; that URL is not a reusable source address for the next
 session.
 
+<a id="binding-sumber-yang-ditinjau"></a>
 ## Reviewed source binding
 
 In corporate bundle `525.ec1edffbb4a91d20.js`, the `rshshr-citr-main-form`
@@ -28,6 +30,7 @@ icon, file extension, or blob URL alone does not prove financial-statement
 ownership. Static source inspection explains client intent; real download
 results still require session, identity, and byte checks on every retrieval.
 
+<a id="batas-adapter"></a>
 ## Adapter boundaries
 
 The collector must first successfully read the visible Induk panel bound to the
@@ -112,6 +115,7 @@ contract as ordinary hrefs. Failures or unknown controls remain PARTIAL. The
 adapter grants no general POST permission, creates no remote documents, and
 does not guess document identifiers.
 
+<a id="verifikasi"></a>
 ## Verification
 
 Synthetic Edge fixtures on GitHub runners verify control binding,
@@ -121,3 +125,4 @@ not prove that a real account successfully downloaded a financial statement.
 The authorized operator still checks live results through [manual
 acceptance](penerimaan-manual.md), without sending taxpayer data or credentials
 to the repository.
+

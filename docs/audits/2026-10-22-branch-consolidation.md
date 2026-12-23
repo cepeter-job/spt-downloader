@@ -1,3 +1,4 @@
+<a id="disposisi-seluruh-branch-pada-22-oktober-2026"></a>
 # Disposition of all branches on 22 October 2026
 
 [Back to documentation](../README.md)
@@ -9,6 +10,7 @@ for 27 branch names other than `main` found locally or on origin. Actual merge,
 run, and deletion status is recorded on the consolidation PR; this document does
 not turn historical test results into evidence for the combined tree.
 
+<a id="perubahan-yang-dibawa-ke-main"></a>
 ## Changes brought into main
 
 | Reviewed branch / head | Disposition | Retained content |
@@ -23,6 +25,7 @@ failure rule from PR #74 together with the **Cek login** caption from PR #71. Th
 PR #75 callback changes and PR #71 self-test captions were retained together.
 Production runtime and the worker allowlist were not changed by this merge.
 
+<a id="investigasi-yang-ditutup"></a>
 ## Closed investigations
 
 | Branch / head | Disposition | Reason |
@@ -37,6 +40,7 @@ scripts, native runtime, workflows, and candidate tests do not become production
 features through this documentation consolidation. The experimental source is
 also stored in a verified local recovery bundle before branch deletion.
 
+<a id="branch-lama-yang-sudah-tergabung"></a>
 ## Old branches already merged
 
 The following five heads are ancestors of the main baseline.
@@ -70,6 +74,7 @@ changes.
 | `fix/pph21-dom-mapping` | `1224cc1` | #36 / `4482063` |
 | `fix/ppn-numeric-layout` | `75622bf` | #29 / `b0598db` |
 
+<a id="ref-pemulihan-yang-dapat-dipensiunkan"></a>
 ## Recovery refs that can be retired
 
 | Branch | Head | Evidence / disposition |
@@ -86,6 +91,7 @@ implementation is not re-merged. Every ref in the table has a local recovery
 copy; bundles are not published because they may carry local history that is not
 part of the product distribution.
 
+<a id="verifikasi-dan-batas-yang-tetap-berlaku"></a>
 ## Verification and limits that remain in force
 
 The combined tree must pass all Windows tests, the portable subset, lint,
@@ -100,3 +106,4 @@ target have passed. The login-check transport cause, the live PDF control form,
 and the initial Induk delay still require new evidence. Old L9 captures without
 owner metadata are not given guessed mappings. These limits remain recorded in
 the related audits and acceptance checklist.
+

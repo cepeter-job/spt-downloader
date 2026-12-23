@@ -28,12 +28,14 @@
 
 ## Tasks
 
+<a id="1-audit-dan-rencana-koreksi"></a>
 ### 1. Audit and correction plan
 
 - [x] Read AGENTS.md, verify the main baseline and open PRs, and prepare an isolated branch.
 - [x] Split the audit into documentation, capture/export, and desktop for independent source review.
 - [x] Record provable findings and the document owners that need updating.
 
+<a id="2-perbarui-panduan-kontributor"></a>
 ### 2. Update contributor guides
 
 **Files:** `README.md`, `docs/README.md`, `docs/pengembangan.md`, `docs/ci-dan-rilis.md`, `docs/python-314.md`, `docs/arsitektur.md`, `docs/peta-kode.md`.
@@ -42,6 +44,7 @@
 - [x] Write function and flow maps for CLI/desktop/capture/publication/CI with source links and related tests.
 - [x] Link the code map from the active guide; store audit results in a dated report without rewriting old evidence.
 
+<a id="3-tambahkan-komentar-yang-membantu-perubahan-berikutnya"></a>
 ### 3. Add comments that help future changes
 
 **Files:** capture/export modules `coretax*.py`, lifecycle in `spt_desktop/`, and CI helpers selected after the audit.
@@ -49,12 +52,14 @@
 - [x] Add Indonesian comments on capture invariants, fallback, process ownership, cancellation, publication, and CI coverage.
 - [x] Preserve all non-comment tokens; do not add new tests for comment text.
 
+<a id="4-review-dan-verifikasi"></a>
 ### 4. Review and verification
 
 - [x] Compare AST/tokens of every changed Python file against baseline without importing the product.
 - [x] Check diff, whitespace, local links/anchors, and matching function/test references.
 - [x] Request independent review of document and comment accuracy, then fix findings.
 
+<a id="5-publikasi-dan-bukti"></a>
 ### 5. Publication and evidence
 
 The following two-step status is recorded on the candidate PR/run after this source
@@ -62,3 +67,4 @@ snapshot is published; this plan checklist is not an indicator of the latest CI 
 
 - [x] Publish the commit and [PR #68](https://github.com/cepeter-job/spt-downloader/pull/68) with findings, scope, and concrete verification limits.
 - [ ] Read CI results at the candidate revision and report status, without changing gates or claiming live acceptance.
+

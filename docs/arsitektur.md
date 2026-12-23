@@ -1,9 +1,11 @@
+<a id="arsitektur-dan-kontrak-yang-harus-dipertahankan"></a>
 # Architecture and contracts that must be retained
 
 [Back to documentation](README.md)
 
 The application has a capture/export engine shared by the CLI and desktop. The desktop adds runtime management, credentials, process ownership, progress, and publication to Downloads. Interface changes must not expand the capture engine's authority.
 
+<a id="peta-modul"></a>
 ## Module map
 
 To locate functions and tests when starting to change code, use the [code map](peta-kode.md).
@@ -175,6 +177,7 @@ the `:Zone.Identifier` stream after `.xlsm` package verification completes,
 without changing the main file contents. KKP changes and uploads remain done
 by the operator in the portal.
 
+<a id="detail-faktur-appportal"></a>
 ## Appportal invoice detail
 
 The **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** menu loads
@@ -229,6 +232,7 @@ moved. If the name is not yet verified and there is no matching SPT evidence,
 only a PARTIAL audit is published. Merging and changing old folder labels
 requires a separate verified migration.
 
+<a id="bukti-json-spt"></a>
 ## SPT JSON evidence
 
 JSON-hybrid mode results store the capture manifest and original response
@@ -258,6 +262,7 @@ unselected attempts are retained on overwrite. Other job files are not copied,
 pure DOM mode creates no JSON folder, and the existence of copies changes
 neither PARTIAL status nor native eligibility.
 
+<a id="identitas-scope-dan-provenance"></a>
 ## Identity, scope, and provenance
 
 `validate_scope` accepts an NPWP of exactly 16 ASCII digits. Leading zeros are part of the identity. The tax year is in the range 1900 to 2100; GUI/CLI input must be four digits. Do not apply `strip()`, remove separators, convert the NPWP to a number, or choose partial matches to accommodate wrong input.
@@ -331,6 +336,7 @@ evidence are recorded in the [dated catalog report](superpowers/reports/2026-10-
 
 Every primary PPN, including Normal, must declare ReturnSheetStatusCode=SUBMITTED: a missing status is not eligible, a contradiction is fatal before fallback. The PPN `AskedTo` choice projection proves the final value from the source lifecycle. A1 export alone is insufficient: the calendar block must cover both start and end export values, or a proven invoice/facility quartet predicate, or capture-owned attempt intervals that have not all passed the bookkeeping year/period boundary. The null-facility predicate uses literal codes AS.09-01/AS.09-02. The nonnegative Normal branch reconciles two stored operands against four/six VAT components in order before using the final balance; unsafe sources or operations remain fallback. The shared balance helper accepts only exact direct fractions in binary64, besides the integral subset, and every intermediate operation must be exact and within precision bounds. FORWARD_REFUND without clear-event evidence, an active calendar and Normal-negative is not yet supported. All original values/paths, the external PeriodYear clock and audits are retained. See the [PPN choice ledger and plan](superpowers/plans/2026-10-23-ppn-choice-invariants.md).
 
+<a id="batas-akses-baca"></a>
 ## Read-access boundary
 
 The capture manifest may store optional `component_lifetime` evidence for the
@@ -546,6 +552,7 @@ Capture uses recognized read controls: taxpayer search, Pilih, status navigation
 
 Financial/audit PDFs are supported through ordinary read hrefs or Unduh controls on the FinancialStatement grid observed on a verified Badan Induk. The [POST adapter](pdf-keuangan-post.md) verifies source pins, control ownership and the final request, cancels application requests before one bounded stream replay, and rejects scope/redirect changes. Identity, origin, bytes, size, signature/hash and custody are still checked; metadata alone is not a download. Other PDF/BPE/attachments, remote document generation and per-row drill-down stay out of scope. Disabled tabs are not explored. Detail capture must have meaningful structured fields or tables; empty pages or unknown layouts are not certified complete.
 
+<a id="kredensial-dan-autentikasi-desktop"></a>
 ## Desktop credentials and authentication
 
 Desktop credentials may only be retrieved from Windows Credential Manager for the fixed Satu `LOGIN_ORIGIN` and the selected account identifier. The user does not choose an origin URL. Allowlist preferences store browser, headless, identifier and detail-source mode; the `login_origin` value is forced to the application constant. An empty account chooses manual login without reading stored credentials. Passwords, tokens and cookies do not enter preference files or GUI events. The user action sequence is in the [README](../README.md#login-tersimpan); Settings caption/focus is in the [UI patterns](ui-ux/pola-dan-status.md#pengaturan-dan-login-tersimpan).
@@ -558,6 +565,7 @@ Old-version `login-check` temporary profiles can still be cleaned by the reaper 
 
 Do not pass raw browser or Credential Manager exceptions to GUI logs. Diagnostics may contain page source, identifiers, proxy URLs, or secrets. Do not pass Playwright credential debug flags.
 
+<a id="status-dan-stop"></a>
 ## Status and Stop
 
 Run data distinguishes inventory, detail, table and whole-run completeness. Flags must be real booleans; values such as the string `"true"` are not accepted as COMPLETE evidence. Partial inventory, capture errors, incomplete details, partial tables, and explicit ID duplication block complete claims.
@@ -573,6 +581,7 @@ The worker waits for `start` permission through the parent protocol. Windows chi
 
 Stop has priority over late start/progress. Cooperative cancellation is checked at capture and publication boundaries; `CaptureCancelled` bypasses per-record `Exception` handling. After a 15-second deadline, the controller closes its process tree. The UI keeps processing readers until EOF, then drains final events. All Tk callbacks run on the main thread. Do not stop personal browsers or other processes on the machine.
 
+<a id="kontrak-excel-dan-transaksi-publikasi"></a>
 ## Excel contract and publication transactions
 
 `coretax_exporter` validates scope, completion and values before producing a workbook. Checkpoints are not changed by renderers. Identity and plain text stay literal, including leading zeros and formula-like strings. Verified monetary slots in templates may be written as Excel numbers with id-ID rules and precision checks before conversion; malformed text or unsafe precision stays literal, not guessed/rounded. Derived counts remain numeric. Values exceeding Excel representation limits are rejected. Only HTTP/HTTPS URLs become active hyperlinks.
@@ -642,6 +651,7 @@ Rollback handles ordinary replacement failures and exceptions. Before the first 
 
 Replacing multiple files remains a non-atomic filesystem transaction on power loss or storage failure. The journal helps tested process-death recovery; it does not authenticate private state against an administrator who controls the account. Do not delete recovery data to make a directory look clean. If checks reject, retain all versions, rebuild the capture into a new folder and perform private checks.
 
+<a id="saat-mengubah-perilaku"></a>
 ## When changing behavior
 
 Add synthetic fixtures for changed conditions, then verify relevant invariants: identity, scope, output bytes/values after failure, correction links, COMPLETE/PARTIAL, Stop, and process ownership. Display fixes do not need to change event or capture contracts. Resource/dependency changes must include fingerprint, allowlist and readiness-test updates when their contracts change. See [development](pengembangan.md) and the [Python policy](python-314.md).
@@ -658,3 +668,4 @@ checkpoint, with verified PDFs published separately.
 For JSON Induk, provider rotation only adds one reviewed v9 hash combination.
 Control and catalog evidence from the same capture remains required.
 Re-export from v3 checkpoints does not obtain v9 evidence from a new build.
+

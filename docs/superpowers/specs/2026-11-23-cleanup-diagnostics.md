@@ -1,7 +1,9 @@
+<a id="diagnostik-pembersihan-job-partialfailed-dan-auto-clean-nol"></a>
 # Job cleanup diagnostics: PARTIAL/FAILED and zero auto-clean
 
 **Status: proposal + implementation in this PR; not yet merged.**
 
+<a id="latar"></a>
 ## Background
 
 On `origin/main` (`4567dd5`), the registered events are only `jobs.pruned`,
@@ -11,6 +13,7 @@ produces no event at all. Logs cannot answer how many jobs were selected,
 how many succeeded, how many were rejected, or why auto-clean removed
 nothing.
 
+<a id="perilaku-yang-diusulkan"></a>
 ## Proposed behavior
 
 1. `jobs.incomplete_cleanup` records three counters: `selected`, `removed`,
@@ -45,6 +48,7 @@ nothing.
    are documented in `docs/diagnostik.md`. No field carries values, paths,
    job IDs, or free-text reasons.
 
+<a id="yang-tidak-berubah"></a>
 ## What does not change
 
 - No deletion threshold, publication verification, retention, or seal is
@@ -55,9 +59,11 @@ nothing.
   because logging lives inside `prune_published_jobs()`, both triggers will
   be recorded after that PR is merged.
 
+<a id="pengujian"></a>
 ## Testing
 
 Offline tests: rejection reasons for changed snapshots;
 `jobs.incomplete_cleanup` + `jobs.incomplete_rejected` events on the UI flow;
 and `jobs.prune_attempt` with `removed=0` and reason
 `no_eligible_candidates`. Hosted CI remains the authority for all shards.
+

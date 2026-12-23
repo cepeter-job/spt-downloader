@@ -1,3 +1,4 @@
+<a id="tindak-lanjut-audit-eksternal-22-oktober-2026"></a>
 # External audit follow-up — 22 October 2026
 
 The external audit was checked against upstream
@@ -6,6 +7,7 @@ The `main` build [39728441622](https://github.com/cepeter-job/spt-downloader/act
 succeeded after PR #72 was merged. This note separates repository changes,
 settings that were actually read, and operational evidence still required.
 
+<a id="pengaturan-yang-diverifikasi"></a>
 ## Verified settings
 
 The administrative check on 22 October 2026 found the following results. Alert
@@ -37,6 +39,7 @@ notifications; there is no automatic scope expansion of credentials. Use the
 to close that evidence. Enabled scanning settings do not prove that anyone
 receives or acts on their notifications.
 
+<a id="perubahan-repository-dan-batas-penerimaan"></a>
 ## Repository changes and acceptance limits
 
 The follow-up PR adds an undefined-name Python lint, portable-subset coverage
@@ -71,6 +74,7 @@ latest result coordinates are recorded in the
 [PR #75 checklist](https://github.com/cepeter-job/spt-downloader/pull/75).
 Publication and live acceptance still have separate evidence.
 
+<a id="disposisi-temuan-eksternal"></a>
 ## External findings disposition
 
 | Finding | Follow-up |
@@ -99,3 +103,4 @@ proof of their absence. The SBOM inventories native bytes; the Python package
 audit does not audit vulnerabilities in all native components. Five
 prerequisites outside the PR refer to the
 [remediation map](2026-10-22-devops-remediation.md#controls-requiring-evidence-outside-this-pr).
+

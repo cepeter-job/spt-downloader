@@ -1,9 +1,11 @@
+<a id="isolasi-job-yang-gagal-diverifikasi-dalam-inventaris-pembersihan-manual"></a>
 # Isolation of jobs that fail verification in the manual cleanup inventory
 
 **Status: proposal + implementation in this PR; not yet merged.** This PR does not
 change the automatic deletion contract, does not touch real job data, and
 does not run a live scrape.
 
+<a id="latar-dan-bukti"></a>
 ## Background and evidence
 
 The 23 November 2026 job cleanup review recorded two `run.json` files sized
@@ -25,6 +27,7 @@ At implementation time the KRUCIL storage already contained 4 sealed jobs (manua
 the owner), so the figure of 39 jobs in the review is not a current snapshot. This fix
 targets a repeatable code property, not old data.
 
+<a id="perilaku-yang-diubah"></a>
 ## Changed behavior
 
 1. `inspect_job_storage()` still computes `scan_complete=False` when a job
@@ -41,6 +44,7 @@ targets a repeatable code property, not old data.
    before native deletion. Explicit consent and default-No
    confirmation remain mandatory.
 
+<a id="yang-tidak-berubah"></a>
 ## What does not change
 
 - Auto-clean is unchanged and is **not** controlled by the manual inventory
@@ -55,6 +59,7 @@ targets a repeatable code property, not old data.
 - There are no new diagnostic events in this PR (P1, separate).
 - There are no changes to exported result files in Downloads.
 
+<a id="pengujian"></a>
 ## Testing
 
 Offline synthetic tests: one job with a `run.json` over the limit together with one
@@ -63,3 +68,4 @@ valid job, the large job remains, and approved deletion removes only the
 valid job. UI tests: a partial inventory with candidates opens the picker after the
 warning; a partial inventory without candidates still stops. Hosted CI remains
 the authority for full shards.
+

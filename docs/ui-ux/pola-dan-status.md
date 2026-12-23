@@ -1,9 +1,11 @@
+<a id="pola-layar-interaksi-dan-status"></a>
 # Screen, interaction, and status patterns
 
 [Back to guide](README.md) · [B-TK-1 specification](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
 
 **Active baseline:** `ecbd9878aa732a379ba94ef848764f9815445003`, 21 October 2026; [existing matrix vs open work](baseline-2026-10-21.md). PR #12, #53 and #58 are merged. The shell, Phase 2 dialogs, mandatory folder context, and filter delay reduction are available. Dirty Settings confirmation and large-list batching remain proposals. The title/status tables are presentation patterns; actual captions are still checked in App/view before revision.
 
+<a id="login-tersimpan-tanpa-pilihan-origin"></a>
 ## Saved login without origin choice
 
 Settings only asks for account/password, browser, and download options. Navigation still starts from Coretax, then the app waits for a recognized Satu form; the login origin is not chosen by the user. The Windows Credential Manager key for automatic login is always the exact allowed Satu origin. Old Coretax origin preferences are ignored without reading, moving, or deleting their old credentials. If the Satu entry is not yet available, refill account/password through Settings and then Simpan.
@@ -14,6 +16,7 @@ An empty account selects manual mode without reading saved credentials. Clearing
 
 Insecure forms/challenges stay manual, CAPTCHA/MFA are not bypassed, and there are no repeated automatic submit attempts. Download login is tested with synthetic browser fixtures; that evidence is separate from real intranet account acceptance.
 
+<a id="form-unduhan"></a>
 ## Download form
 
 Labels stay visible; placeholders do not replace labels. Settings is not a required step for manual login. NPWP/year are shown again during the process. Existing validation runs on submit/start and places errors near the field; do not claim blur validation exists. Additional validation must not scold the user when they have only typed one digit.
@@ -22,6 +25,7 @@ Errors are on the field; focus moves to the first error and the text is retained
 
 The main text **Mulai unduh** uses Alt+M; Stop stays Alt+S. Settings Alt+P. Do not underline the wrong letter; show shortcuts in help. Global Enter must not confirm the replacement dialog without proper focus/action.
 
+<a id="tahap-proses"></a>
 ## Process stages
 
 The four B-TK-1 markers: **Masuk ke Coretax · Daftar SPT · Mengambil rincian · Hasil unduhan**. Preparation enters the first stage; selection is in the second stage; replacement approval in the fourth stage. Markers are not navigation buttons. Idle has no running stage yet.
@@ -50,6 +54,7 @@ Source: [controller](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878
 
 Stage-weighted progress remains different from the selected SPT count, remaining time, or percent of a complete document. After the controller receives the selection reply, the detail count already starts at `0/N` with `verified=0` for the approved N; do not start it from inventory size or treat 0/N as failure evidence. The label is **Proses keseluruhan**; details explain its meaning. Do not make numbers rise while waiting for consent or change percents for animation. Terminal does not carry all counters/manifests: keep the last evidence for the same job and hide unavailable metrics.
 
+<a id="pemilihan-spt"></a>
 ## SPT selection
 
 Five checkboxes above the table set the selection: **All** selects all visible rows; **Pemb. Terakhir** selects the highest correction number per source type and Masa/year, or Normal if there is no correction yet. **SPT PPh 21** covers PPh Pasal 21/26; **SPT Unifikasi** covers PPh Unifikasi; **PPN** covers PPN. The three categories can be combined with Pemb. Terakhir. All replaces previous presets; selecting a category after All narrows the selection. Unchecking the last category clears the selection. Unchecking Pemb. Terakhir restores all active category models, or empty if there are no categories. Manual selection removes the preset indicator; sorting still keeps it. Search clears presets and selection. Correction ranking uses the full inventory before filtering so an old visible model does not replace a hidden latest correction. Full codes and captions for the same Masa are compared together without changing the source; `Tahunan` and short month names are not group identities. Ambiguous Masa/model/year requires manual selection. Checkboxes do not confirm or start fetching details.
@@ -70,6 +75,7 @@ The request is bound to `job_id`/operation/`request_id`, with only one pending a
 
 **Proposal, not yet implemented:** render/filter batching for large lists. The baseline re-inserts all filter results through a synchronous loop in `selection_dialog.filter_records`; there is no render/chunk-generation worker. If batching is implemented later, do not truncate data; lock submit while generation is incomplete and reject stale results based on job/request tokens. Performance limits and measurements follow the specification, not a claim that the baseline is tested for all list sizes.
 
+<a id="penggantian-file"></a>
 ## File replacement
 
 Replacing only `resume.xlsx` happens automatically after scope and race verification. If selected SPT/PDF will be replaced, show the exact folder from the request and all paths that will be replaced, including PDFs if any. Do not show only basenames or pick the last folder yourself. Two-direction scrolling is available. **Jangan ganti** is the initial focus; X/Escape equals the answer `overwrite=False`. **Ganti file tersebut** sends `True`. Alt+S remains immediate Stop.
@@ -78,6 +84,7 @@ Explain that the file is replaced entirely, not row-merged. Other SPT in the rep
 
 **Already implemented:** the GUI rejects a missing, non-string, empty, or whitespace-only `folder` before creating the approval dialog. Valid folder values are still shown exactly, including literal whitespace; long paths can be checked via the readonly field and scrollbar. File count does not change per-file replacement permission. Stale requests must not stop a new job. Folder/file identity checks, hashes, rollback, and PDF custody remain the backend's responsibility. See `overwrite_dialog` and the `test_desktop_dialog_layout.py` tests; no longer a Phase 2 proposal.
 
+<a id="panel-hasil"></a>
 ## Results panel
 
 Open folder only uses paths authorized by the controller. COMPLETE requires a valid terminal, matching exit code, valid output, and completed cleanup. COMPLETE applies to the selected subset, not the whole year. Partial results may be opened if the result location is valid, with the incomplete status still visible. Without valid output, the open button is unavailable.
@@ -90,6 +97,7 @@ Financial/audit report PDFs for Badan may also be saved if available through a s
 
 Missing folder: explain it may have been moved/deleted. Folder exists but fails to open: explain the open failure. Do not create a new COMPLETE status or guess a replacement location.
 
+<a id="pengaturan-dan-login-tersimpan"></a>
 ## Settings and saved login
 
 Existing widget order: **Akun / username**, **Password baru**, **Browser**, **Sumber detail SPT**, checkbox **jalankan proses sedot di background**. The detail source provides **DOM** and **JSON**; a new desktop profile or a missing/invalid mode uses `json-first`, and valid `dom` or `json-first` preferences are retained. CLI/library stays DOM default without an explicit option. **Buka folder log** is already available; the open-folder action does not send its contents to another party. The Satu origin is set by the application, not a free combobox or URL. Helpers explain automatic login and empty/manual account mode. Microsoft Edge/Google Chrome are mapped to `msedge`/`chrome`.
@@ -98,6 +106,7 @@ An empty password keeps the entry per contract; account changes that need a new 
 
 Simpan keeps the dialog open and does not start the worker or prove login succeeded. Close Settings then choose Mulai unduh to use a saved account. There is no Cek login/Batalkan cek button or Alt+C shortcut. Dirty is computed from values compared to saved preferences plus the new password; restoring the original values leaves no false dirty state. Simpan, changing account/password, and Hapus login keep the last export result.
 
+<a id="dialog-dan-fokus"></a>
 ## Dialogs and focus
 
 | Trigger | Title | Choices and Escape/X |
@@ -114,6 +123,7 @@ Changes to browser, account, detail source, background preference, or new passwo
 
 Windows Credential Manager and preferences are two separate stores. After a password is saved successfully, the password field is cleared immediately; retrying preferences does not rewrite the password. After login is deleted successfully, a preference failure is reported as a deletion that already happened plus preferences still needing save. Abaikan discards unsaved edits but does not undo Credential Manager changes that already succeeded; the dialog states this limit. A deleted account cannot be selected again without a new password.
 
+<a id="aksesibilitas-dan-performa"></a>
 ## Accessibility and performance
 
 Visible labels and blue focus do not yet prove native accessibility. Test name/role/value/focus through UI Automation, Narrator/NVDA, especially selection tables, inputs, modals, and results. Critical control gaps are recorded as blockers, not as a reason to silently replace the toolkit.
@@ -127,3 +137,4 @@ In the reported synthetic Windows pairs, median filter times for 1/100/1,000 SPT
 Measure GUI separately from worker/browser; limit events, status history, row batches, and pending callbacks. Keep baseline polling and incremental widget updates. All pytest, product import, Tk/browser fixture, source/frozen self-test, build, and EXE work runs only on GitHub runners per [AGENTS.md](../../AGENTS.md). Local document checks are not runtime or accessibility evidence.
 
 Consolidated workbook contract: Ringkasan, Daftar SPT, and Audit exist only in `resume.xlsx`. SPT workbooks are separate per Masa/year and literal Model SPT, containing form/tab worksheets for that model only, without administrative banners/headers/footers or hidden administrative sheets. Hyperlinks from resume to forms remain relative.
+

@@ -1,3 +1,4 @@
+<a id="pemeliharaan-workspace-dan-data-pemulihan"></a>
 # Workspace maintenance and recovery data
 
 [Back to documentation](README.md)
@@ -7,6 +8,7 @@
 captures, checkpoints, and recovery materials. Folder age or COMPLETE status
 alone does not grant permission to delete it.
 
+<a id="inventaris-yang-aman"></a>
 ## Safe inventory
 
 | Group | Workspace-relative location | Handling |
@@ -24,6 +26,7 @@ contents remain private. The Downloads location may be on a different volume;
 check free space on the workspace and Downloads volumes before large jobs or
 recovery.
 
+<a id="prosedur-pemeliharaan"></a>
 ## Maintenance procedure
 
 1. Stop jobs through **Stop**, wait for terminal status and closure of application-owned processes, then close the application. Do not move active profiles/jobs.
@@ -37,6 +40,7 @@ the main profile or unknown folders. Locked/changed/reparse-point folders are le
 for inspection, not force-deleted. Cleanup failure must not turn a cancellation
 into COMPLETE.
 
+<a id="catatan-penerimaan-operasional"></a>
 ## Operational acceptance notes
 
 Record date, operator, build commit/run/artifact, approved backup destination,
@@ -50,6 +54,7 @@ notification subscriptions are actually received on the maintainer account with
 scheduled checks; the existence of a workflow or responsible-person list is not
 proof of delivery. Private reporting guidance is in [SECURITY.md](../SECURITY.md).
 
+<a id="retensi-job-otomatis-mulai-versi-dengan-segel-publikasi"></a>
 ## Automatic job retention (starting with the publication-seal version)
 
 In Settings, fill in **jumlah cache job**. The initial value **10** means the
@@ -84,6 +89,7 @@ storage and encrypted-backup needs. This setting does **not** state that
 backup succeeded or that agency retention obligations are met. Historical
 jobs still require manual backup and deletion procedures.
 
+<a id="pemangkasan-manual-dari-pengaturan"></a>
 ## Manual pruning from Settings
 
 Click **bersihkan cache job** after saving retention settings (1–100; 10 by
@@ -117,6 +123,7 @@ filesystem metadata costs and is not a promise of an exact number of bytes
 freed.
 
 
+<a id="pengelolaan-job-partialgagal-manual-saja"></a>
 ## Managing PARTIAL/failed jobs (manual only)
 
 Settings now provides **hapus job PARTIAL/gagal** beside **bersihkan cache
@@ -172,3 +179,4 @@ for an inter-process shared lock or filesystem transactions.
 
 Deleting captures/checkpoints means losing the ability to rebuild offline
 from those sources. Verify audit/backup requirements before confirming.
+

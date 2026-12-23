@@ -1,3 +1,4 @@
+<a id="pemeriksaan-kontrak-sumber-secara-offline-409-436"></a>
 # Offline source contract checks (#409, #436)
 
 Check baseline: main d653440 (10 December 2026), including #432,
@@ -5,6 +6,7 @@ Check baseline: main d653440 (10 December 2026), including #432,
 not a live Coretax check, and not a new source, projection or publication
 acceptance path.
 
+<a id="menjalankan-laporan"></a>
 ## Running the report
 
 On a clean repository checkout with a test environment prepared according
@@ -42,6 +44,7 @@ tracebacks, times or local paths. It does not read user overlay pins. The
 existing pytest harness still isolates build-pin profiles. No report file is
 written automatically.
 
+<a id="inventaris-kontrak-dan-pemilik"></a>
 ## Contract inventory and owners
 
 The selector list remains in
@@ -70,6 +73,7 @@ keys and invalid string/null/boolean types cannot grant native eligibility,
 without changing source data. All native and DOM proofs are given separate
 modes; the results of the two do not replace each other.
 
+<a id="ci-dan-pemeliharaan"></a>
 ## CI and maintenance
 
 The new tests test_induk_identity_parity, test_offline_source_contracts and
@@ -93,3 +97,4 @@ report and full CI on the same commit. There is no automatic acceptance of
 hashes, endpoints, schemas or mappings from the report; an offline report
 cannot detect an unobserved upstream deployment. #381, #384, #406, #156 and
 #434 still have independent acceptance.
+

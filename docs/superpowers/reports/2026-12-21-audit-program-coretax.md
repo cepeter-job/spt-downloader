@@ -1,7 +1,9 @@
+<a id="analisis-program-pemeriksaan-di-coretax"></a>
 # Audit Program analysis in Coretax
 
 The inspection was performed on 21 December 2026 through the Codex browser with a logged-in user session. Scope was only the one provided case. This report retains general structure and labels. Case identity, taxpayer, officer, case period, and row contents are not recorded.
 
+<a id="jalur-dan-batas-tindakan"></a>
 ## Routes and action boundaries
 
 | Layer | What was visible |
@@ -13,6 +15,7 @@ The inspection was performed on 21 December 2026 through the Codex browser with 
 
 The Generator boundary is preparing form contents up to Simpan. Document creation or upload, signing, and case-flow movement are out of scope.
 
+<a id="struktur-formulir"></a>
 ## Form structure
 
 | Section | Visible controls and relationships |
@@ -26,6 +29,7 @@ The Generator boundary is preparing form contents up to Simpan. Document creatio
 
 The catalog in the Normal working-paper selector displayed 14 options. The options include Bea Meterai, Badan Bank Konvensional, Badan Bank Syariah, Badan Dana Pensiun dan Asuransi, Badan Umum/Perdagangan/Jasa, Orang Pribadi, PBB, Badan Manufaktur, Badan Surat Berharga dan Pembiayaan, Badan Properti dan Infrastruktur, Migas, PPnBM, PPN, and Pemotongan Pajak. That catalog is the display labels of one selector and does not establish codes, user permission scope, or a catalog for amendment versions.
 
+<a id="kelayakan-api"></a>
 ## API feasibility
 
 The initial browser inspection only read pages, form structure, and option lists without changing values. Tambah Data, Edit, Hapus, Atur Ulang, Create Word, Sign, and Lanjut were not executed. The submit button only proved the start of the Simpan action.
@@ -44,6 +48,7 @@ The `Data` collections include working-paper selections, per-working-paper item 
 
 This capture proves the endpoint, method, envelope shape, and success response reported by Coretax. The response also contains no record or revision identifier.
 
+<a id="pemeriksaan-lanjutan-jalur-baca"></a>
 ## Further read-only-path inspection
 
 Read-only inspection on the logged-in browser session added the following evidence:
@@ -58,3 +63,4 @@ Read-only inspection on the logged-in browser session added the following eviden
 A live save test with an identical payload from the loaded form returned HTTP 200, `IsSuccessful: true`, and `ErrorCode: 0`. An immediate reload afterward returned the same collection counts. The test added no duplicate rows, so real change persistence via readback was not separately proven. Failed-validation behavior, partial `Data`, and whether Simpan advances the flow were also not proven.
 
 The code on the PR branch provides a reviewed write API for KKP. The [KKP contract](../../contracts/kkp.md) and [access rules](../../../AGENTS.md) limit that exception to the KKP flow. Since the project owner's change on 21 December 2026, the [Audit Program contract](../../contracts/audit-program.md) adds one narrow write exception for the captured **Simpan** call. `spt_desktop/audit_program_api.py` validates the complete envelope, reads the form and routing through reviewed read paths, and sends one write call without retry. `spt_desktop/audit_program_payload.py` builds the complete payload only from the loaded record and overrides reviewed draft fields; `spt_desktop/audit_program_browser.py` binds the correct case page and form iframe. The desktop Generator still saves local drafts because the live Simpan action is not yet wired into the window.
+
