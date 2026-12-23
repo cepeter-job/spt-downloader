@@ -51,8 +51,9 @@ indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
 Audit Program Generator membuka jendela Tk nontransient untuk draf lokal.
-Editor memvalidasi tautan Alur Kasus dan simpan/buka file JSON versi 1.
-Tautan yang lolos hanya boleh dibuka melalui tindakan operator. Tombol **Muat
+Editor memvalidasi tautan Alur Kasus dan menyimpan template/draf JSON versi 1.
+Tombol **Simpan** baru aktif setelah **Muat Data dari Coretax** berhasil dimuat
+sekali. Tautan yang lolos hanya boleh dibuka melalui tindakan operator. Tombol **Muat
 Data dari Coretax** menjalankan worker `audit_program` dengan pengaturan
 browser dan background yang sama dengan pekerjaan lain, membaca formulir
 melalui jalur baca yang ditinjau, lalu mengisi editor tanpa menulis ke Coretax.

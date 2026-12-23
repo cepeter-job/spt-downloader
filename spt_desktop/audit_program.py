@@ -108,6 +108,28 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
         validate_position(position, draft.working_papers)
 
 
+def validate_template(draft: AuditDraft) -> None:
+    """Validate edited editor values for a reusable JSON template."""
+    if not _has_valid_text(draft, exclude=('working_papers', 'positions')):
+        raise AuditDraftError('text')
+    if draft.case_url:
+        validate_case_url(draft.case_url)
+    if draft.document_version not in DOCUMENT_VERSIONS:
+        raise AuditDraftError('version')
+    if draft.period_start or draft.period_end:
+        if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
+                or draft.period_start > draft.period_end):
+            raise AuditDraftError('period')
+    if (not isinstance(draft.working_papers, tuple)
+            or any(paper not in WORKING_PAPERS for paper in draft.working_papers)
+            or len(set(draft.working_papers)) != len(draft.working_papers)):
+        raise AuditDraftError('papers')
+    if not isinstance(draft.positions, tuple):
+        raise AuditDraftError('position')
+    for position in draft.positions:
+        validate_position(position, draft.working_papers)
+
+
 def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
                     require_papers: bool = True) -> dict:
     """Return a JSON-safe draft record for private worker/GUI delivery."""
@@ -178,10 +200,7 @@ def _valid_position_record(record) -> bool:
             and all(_valid_text(value) for value in record.values()))
 
 
-def save_draft(path: Path, draft: AuditDraft) -> None:
-    """Replace a user-selected draft after the complete new bytes have been written."""
-    validate_draft(draft)
-    record = {'schema_version': _SCHEMA_VERSION, **asdict(draft)}
+def _write_record(path: Path, record: dict) -> None:
     payload = (json.dumps(record, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     if len(payload) > _MAX_DRAFT_BYTES:
         raise AuditDraftError('size')
@@ -196,3 +215,15 @@ def save_draft(path: Path, draft: AuditDraft) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def save_draft(path: Path, draft: AuditDraft) -> None:
+    """Replace a user-selected draft after the complete new bytes have been written."""
+    validate_draft(draft)
+    _write_record(path, {'schema_version': _SCHEMA_VERSION, **asdict(draft)})
+
+
+def save_template(path: Path, draft: AuditDraft) -> None:
+    """Write the edited editor values as a reusable JSON template."""
+    validate_template(draft)
+    _write_record(path, {'schema_version': _SCHEMA_VERSION, **asdict(draft)})

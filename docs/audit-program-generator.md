@@ -21,9 +21,10 @@ mengisi draf lokal; operator tetap dapat mengubahnya sebelum menyimpan.
 
 ### Kepala jendela dan status
 
-- **Teks cakupan** menjelaskan bahwa **Simpan** menulis draf JSON lokal,
-  sedangkan **Muat Data dari Coretax** membaca formulir Program Pemeriksaan.
-  Penyimpanan ke kasus tetap dilakukan melalui formulir resmi Coretax.
+- **Teks cakupan** menjelaskan bahwa **Simpan Template** menulis isian editor ke
+  JSON lokal, **Muat Data dari Coretax** membaca formulir Program Pemeriksaan,
+  dan **Simpan** aktif setelah data live dimuat. Penyimpanan ke kasus tetap
+  dilakukan melalui formulir resmi Coretax.
 - **Baris status** menampilkan pesan validasi, hasil simpan/buka draf, progres
   pemuatan live, permintaan login, dan alasan penolakan yang tetap.
 
@@ -66,20 +67,21 @@ mengisi draf lokal; operator tetap dapat mengubahnya sebelum menyimpan.
 
 ### Tombol bawah
 
-- **Buka Draf Lokal**: memilih berkas JSON versi 1, memvalidasi isinya, meminta
-  konfirmasi bila ada perubahan belum disimpan, lalu mengisi editor. Berkas
-  rusak atau tidak dikenal tidak mengganti isian aktif.
-- **Muat Data dari Coretax**: menggantikan tombol **Buka Kasus di Coretax**.
-  Tombol ini memvalidasi tautan kasus, meminta konfirmasi bila ada perubahan
-  belum disimpan, lalu menjalankan worker milik aplikasi. Worker memakai
-  pengaturan **jalankan proses sedot di background**: bila aktif, browser
-  berjalan headless; bila nonaktif, browser terlihat. Worker login melalui
-  sesi aplikasi, mengikat halaman kasus dan iframe formulir, membaca rekaman
-  melalui jalur baca yang ditinjau, lalu mengirim satu draf tervalidasi ke
-  editor. Tidak ada panggilan tulis Coretax. Saat berjalan, tombol **Hentikan
-  Proses** muncul dan kontrol editor dinonaktifkan sampai selesai.
-- **Simpan**: memvalidasi draf, meminta lokasi berkas JSON, lalu menulis draf
-  secara atomik. Tombol ini tidak menulis ke Coretax.
+- **Simpan Template**: menggantikan tombol **Buka Draf Lokal**. Tombol ini
+  memvalidasi isian editor lalu menulis nilai yang sedang tampil ke berkas JSON
+  template. Tautan kasus, kertas kerja, dan pos boleh kosong; nilai yang diisi
+  tetap harus valid. Template tidak mengubah data Coretax.
+- **Muat Data dari Coretax**: memvalidasi tautan kasus, meminta konfirmasi bila
+  ada perubahan belum disimpan, lalu menjalankan worker milik aplikasi. Worker
+  memakai pengaturan **jalankan proses sedot di background**: bila aktif,
+  browser berjalan headless; bila nonaktif, browser terlihat. Worker login
+  melalui sesi aplikasi, mengikat halaman kasus dan iframe formulir, membaca
+  rekaman melalui jalur baca yang ditinjau, lalu mengirim satu draf tervalidasi
+  ke editor. Tidak ada panggilan tulis Coretax. Saat berjalan, tombol
+  **Hentikan Proses** muncul dan kontrol editor dinonaktifkan sampai selesai.
+- **Simpan**: hanya aktif setelah **Muat Data dari Coretax** berhasil memuat
+  data sekali. Tombol ini memvalidasi draf, meminta lokasi berkas JSON, lalu
+  menulis draf secara atomik. Tombol ini tidak menulis ke Coretax.
 
 ## Batas data live
 

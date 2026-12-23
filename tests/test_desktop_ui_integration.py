@@ -286,9 +286,12 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert not editor.winfo_exists() and app._audit_program_window is None
 
 
-def test_audit_program_saves_and_reopens_only_the_local_draft(window, tmp_path, monkeypatch):
+def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
+        window, tmp_path, monkeypatch):
     from spt_desktop import audit_program_window
-    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS, load_draft
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record, load_draft,
+    )
 
     root, app, controller, _ = window
     url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
@@ -297,30 +300,25 @@ def test_audit_program_saves_and_reopens_only_the_local_draft(window, tmp_path, 
     draft = AuditDraft(url, 'Normal', 'Tujuan sintetis', '2025-01', '2025-12',
                        (paper,), (AuditPosition(paper, 'SPT sintetis', 'Pos sintetis'),))
     destination = tmp_path / 'audit-program.json'
+    template = tmp_path / 'audit-program-template.json'
     app.show_audit_program()
     root.update_idletasks()
     editor = app._audit_program_window
+    buttons = tool_buttons(editor)
+    assert buttons[copy_text('audit_program.save')].instate(['disabled'])
     editor._populate(draft)
+    monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', lambda **_: str(template))
+    buttons[copy_text('audit_program.save_template')].invoke()
+    assert json.loads(template.read_text(encoding='utf-8')) == {
+        'schema_version': 1, **draft_to_record(draft)}
+    assert editor.status.get() == copy_text('audit_program.template_saved')
+    assert buttons[copy_text('audit_program.save')].instate(['disabled'])
+
+    assert editor.present_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+    assert buttons[copy_text('audit_program.save')].instate(['!disabled'])
     monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', lambda **_: str(destination))
-    tool_buttons(editor)[copy_text('audit_program.save')].invoke()
+    buttons[copy_text('audit_program.save')].invoke()
     assert load_draft(destination) == draft and not controller.active
-
-    editor._populate(AuditDraft())
-    broken = tmp_path / 'broken.json'
-    broken.write_text('{}', encoding='utf-8')
-    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(broken))
-    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
-    assert editor._snapshot() == AuditDraft()
-    assert editor.status.get() == copy_text('audit_program.error.file')
-
-    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(destination))
-    editor.fields['purpose'].set('Perubahan lokal')
-    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: False)
-    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
-    assert editor.fields['purpose'].get() == 'Perubahan lokal'
-    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
-    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
-    assert editor._snapshot() == draft
     tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
     assert controller.audit_starts == [(url, 'msedge', True, '')]
     assert editor._load_active
@@ -361,6 +359,7 @@ def test_audit_program_presents_loaded_live_packet(window, monkeypatch):
     assert editor.present_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
     assert editor._snapshot() == draft
     assert editor.status.get() == copy_text('audit_program.loaded_live')
+    assert tool_buttons(editor)[copy_text('audit_program.save')].instate(['!disabled'])
 
 
 def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkeypatch):
@@ -399,10 +398,9 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
         pytest.fail('The position editor must be resolved before opening a file dialog')
 
     monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', unexpected_dialog)
-    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', unexpected_dialog)
     tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
     tool_buttons(editor)[copy_text('audit_program.save')].invoke()
-    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
+    tool_buttons(editor)[copy_text('audit_program.save_template')].invoke()
     assert not editor.allow_discard()
     assert len(editor._snapshot().positions) == 1
     assert editor._position_dialog is dialog

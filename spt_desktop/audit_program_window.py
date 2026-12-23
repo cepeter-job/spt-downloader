@@ -7,8 +7,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .audit_program import (
-    AuditDraft, AuditDraftError, AuditPosition, DOCUMENT_VERSIONS, WORKING_PAPERS, load_draft,
-    load_packet_draft, save_draft, validate_case_url, validate_draft, validate_position,
+    AuditDraft, AuditDraftError, AuditPosition, DOCUMENT_VERSIONS, WORKING_PAPERS,
+    load_packet_draft, save_draft, save_template, validate_case_url, validate_draft,
+    validate_position, validate_template,
 )
 from .ui_copy import copy_text
 from .ui_theme import configure_dialog, dip_to_px
@@ -246,6 +247,7 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
         self._start_load = start_load
         self._stop_load = stop_load
         self._load_active = False
+        self._live_loaded = False
         self.protocol('WM_DELETE_WINDOW', self._close_requested)
         self.status = tk.StringVar(self)
         self.fields = {name: tk.StringVar(self) for name in _HEADER}
@@ -263,12 +265,13 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
                   wraplength=self._px(490)).pack(anchor='w')
         buttons = ttk.Frame(footer, style='SPT.Card.TFrame')
         buttons.pack(fill='x', pady=(self._px(6), 0))
-        self.open_button = self._button(buttons, 'audit_program.open_draft', self._open_draft)
-        self.open_button.pack(side='left', padx=(0, self._px(8)))
+        self.template_button = self._button(buttons, 'audit_program.save_template', self._save_template)
+        self.template_button.pack(side='left', padx=(0, self._px(8)))
         self.load_button = self._button(buttons, 'audit_program.load_live', self._load_live)
         self.load_button.pack(side='left')
         self.stop_button = self._button(buttons, 'action.stop', self._stop_loading)
         self.save_button = self._button(buttons, 'audit_program.save', self._save, primary=True)
+        self.save_button.state(['disabled'])
         self.save_button.pack(side='right')
 
         self.notebook = ttk.Notebook(shell)
@@ -319,7 +322,7 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
     def _set_loading(self, active):
         self._load_active = active
         state = ['disabled'] if active else ['!disabled']
-        for widget in (self.open_button, self.load_button, self.save_button):
+        for widget in (self.template_button, self.load_button):
             widget.state(state)
         self.notebook.state(state)
         self.paper_list.configure(state='disabled' if active else 'normal')
@@ -329,11 +332,13 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
         if active:
             for widget in (self.add_button, self.edit_button, self.remove_button):
                 widget.state(['disabled'])
+            self.save_button.state(['disabled'])
             self.stop_button.state(['!disabled'])
             self.stop_button.pack(side='left', padx=(self._px(8), 0))
         else:
             self.stop_button.pack_forget()
             self.add_button.state(['!disabled'])
+            self.save_button.state(['!disabled'] if self._live_loaded else ['disabled'])
             self._update_position_selection()
 
     def allow_discard(self):
@@ -352,24 +357,34 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
     def _filetypes(self):
         return ((copy_text('audit_program.filetype'), '*.json'),)
 
-    def _open_draft(self):
+    def _save_template(self):
         if self._load_active or self._position_editor_open():
             return
-        path = filedialog.askopenfilename(parent=self, title=copy_text('audit_program.open_draft'),
-                                          filetypes=self._filetypes())
+        draft = self._snapshot()
+        try:
+            validate_template(draft)
+        except AuditDraftError as error:
+            self._set_error(str(error))
+            return
+        path = filedialog.asksaveasfilename(parent=self, title=copy_text('audit_program.save_template'),
+                                            filetypes=self._filetypes(), defaultextension='.json',
+                                            initialfile='audit-program-template.json')
         if not path:
             return
         try:
-            draft = load_draft(Path(path))
-        except (OSError, AuditDraftError):
-            self.status.set(copy_text('audit_program.error.file'))
+            save_template(Path(path), draft)
+        except AuditDraftError as error:
+            self._set_error(str(error))
             return
-        if self.allow_discard():
-            self._populate(draft)
-            self.status.set(copy_text('audit_program.loaded'))
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.error.save'))
+            return
+        self._paper_order = draft.working_papers
+        self._baseline = draft
+        self.status.set(copy_text('audit_program.template_saved'))
 
     def _save(self):
-        if self._load_active or self._position_editor_open():
+        if not self._live_loaded or self._load_active or self._position_editor_open():
             return
         draft = self._snapshot()
         try:
@@ -444,5 +459,8 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, tk.Topleve
         if not self.allow_discard():
             return False
         self._populate(draft)
+        self._live_loaded = True
+        if not self._load_active:
+            self.save_button.state(['!disabled'])
         self.status.set(copy_text('audit_program.loaded_live'))
         return True

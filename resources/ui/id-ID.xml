@@ -52,7 +52,7 @@
   <string id="tools.close">Tutup</string>
   <string id="tools.audit_program">Audit Program Generator</string>
   <string id="tools.audit_program.help">Siapkan pilihan Program Pemeriksaan, muat data dari Coretax, dan simpan draf lokal.</string>
-  <string id="audit_program.scope">Simpan membuat draf lokal. Muat Data dari Coretax membaca formulir Program Pemeriksaan; gunakan formulir Coretax untuk menyimpan ke kasus.</string>
+  <string id="audit_program.scope">Simpan Template menyimpan isian editor ke JSON lokal. Muat Data dari Coretax membaca formulir Program Pemeriksaan; Simpan aktif setelah data live dimuat. Gunakan formulir Coretax untuk menyimpan ke kasus.</string>
   <string id="audit_program.tab.case">Kasus dan Kertas Kerja</string>
   <string id="audit_program.tab.positions">Pos dan Uraian</string>
   <string id="audit_program.tab.notes">Catatan Pendukung</string>
@@ -78,12 +78,12 @@
   <string id="audit_program.remove_position">Hapus Pos</string>
   <string id="audit_program.apply_position">Terapkan</string>
   <string id="audit_program.load_live">Muat Data dari Coretax</string>
-  <string id="audit_program.open_draft">Buka Draf Lokal</string>
+  <string id="audit_program.save_template">Simpan Template</string>
   <string id="audit_program.save">Simpan</string>
   <string id="audit_program.save_local">Simpan Draf Lokal</string>
   <string id="audit_program.filetype">Draf Audit Program JSON</string>
   <string id="audit_program.saved">Draf Program Pemeriksaan tersimpan di berkas lokal.</string>
-  <string id="audit_program.loaded">Draf lokal dibuka.</string>
+  <string id="audit_program.template_saved">Template Program Pemeriksaan tersimpan di berkas lokal.</string>
   <string id="audit_program.loading">Memuat data Program Pemeriksaan dari Coretax…</string>
   <string id="audit_program.stopping">Menghentikan pemuatan data Program Pemeriksaan…</string>
   <string id="audit_program.loaded_live">Data Program Pemeriksaan dimuat dari Coretax.</string>
@@ -95,7 +95,6 @@
   <string id="audit_program.error.position">Tambahkan pos. Setiap pos memerlukan kertas kerja yang dipilih, Jenis SPT, dan Pos SPT.</string>
   <string id="audit_program.error.size">Isi draf melebihi batas 2 MB.</string>
   <string id="audit_program.error.text">Isi draf memuat karakter teks yang tidak didukung.</string>
-  <string id="audit_program.error.file">Berkas draf tidak dapat dibuka. Periksa format dan akses berkas.</string>
   <string id="audit_program.error.save">Berkas draf tidak dapat disimpan. Periksa folder dan akses berkas.</string>
   <string id="audit_program.error.start">Pemuatan data Program Pemeriksaan belum dapat dimulai.</string>
   <string id="audit_program.error.load">Data Program Pemeriksaan dari Coretax tidak dapat dibaca.</string>
