@@ -241,3 +241,58 @@ def test_session_language_mismatch_blocks_job_before_selection_or_export(monkeyp
     assert emitted[-1]['message_code'] == 'coretax_language_mismatch'
     assert emitted[-1]['percent'] < 100
     assert not (tmp_path / 'jobs' / 'fixture-language' / 'run.json').exists()
+
+
+@pytest.mark.parametrize('pilot,expected', [('1', True), (None, False)])
+def test_worker_l3b_attachment_progress_requires_explicit_pilot(monkeypatch, tmp_path, pilot, expected):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from spt_desktop import worker
+    from support_runs import synthetic_submitted_sources
+    from support_selected_capture import synthetic_mpn
+    synthetic_mpn(worker, monkeypatch, {})
+    monkeypatch.delenv('SPT_L3B_ATTACHMENT_PILOT', raising=False)
+    if pilot is not None:
+        monkeypatch.setenv('SPT_L3B_ATTACHMENT_PILOT', pilot)
+    run = {'records': [{'record_id': 'synthetic-1', 'meta': {}, 'capture_complete': True}],
+           'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+           'taxpayer_name': 'SYNTHETIC WP', 'complete': False,
+           'sources': synthetic_submitted_sources()}
+    emitted, captured = [], {}
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
+    monkeypatch.setattr(worker, 'recent_direct_inventory', lambda *args: None)
+
+    def inventory(page, npwp, year, basis, folder, **kwargs):
+        assert kwargs.get('direct_pagination_auto') is True
+        (folder / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
+        return run
+
+    monkeypatch.setattr(worker, 'collect_inventory', inventory)
+
+    def details(page, data, folder, on_progress, check_cancel, **kwargs):
+        captured.update(kwargs)
+        kwargs['on_attachment_progress']('L3-B', 1, 3, None, mode='direct_api')
+        return data
+
+    monkeypatch.setattr(worker, 'collect_details', details)
+    monkeypatch.setattr(worker.coretax, 'save_output', lambda data, folder: None)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    monkeypatch.setattr(worker, 'publish_workbooks', lambda *args, **kwargs: tmp_path / 'hasil-sintetis')
+    monkeypatch.setattr(worker, 'existing_outputs', lambda *args: None)
+    requests = SimpleNamespace(request=lambda kind, payload, percent: {'selected_ids': ['synthetic-1']})
+    worker.run_job('0000000000000001', 2025, tmp_path, 'fixture-l3b', 'msedge', True,
+                   emitted.append, lambda: False, requests=requests, detail_source='json-first')
+
+    assert captured.get('l3b_api_first') is expected
+    assert captured.get('masa_api_first') == 'all'
+    attachment_events = [e for e in emitted if 'attachment' in e]
+    assert len(attachment_events) == 1
+    event = attachment_events[0]
+    assert (event['stage'], event['attachment'], event['attachment_done'],
+            event['attachment_total'], event['attachment_mode']) == ('details', 'L3-B', 1, 3, 'direct_api')
+    assert event['percent'] < 100
+    # Late producer progress after terminal cannot emit another event.
+    captured['on_attachment_progress']('L3-B', 2, 3, None, mode='direct_api')
+    assert [e for e in emitted if 'attachment' in e] == [event]

@@ -29,9 +29,10 @@ def _attachment_metrics(attachment):
     if attachment is None or attachment.label is None:
         return []
     total_text = f"/{attachment.total}" if attachment.total is not None else ""
+    mode_text = f" ({copy_text('view.metric.lampiran.mode.' + attachment.mode)})" if attachment.mode else ""
     metrics = [format_text('view.metric.lampiran.progress', label=attachment.label,
                            done=attachment.done if attachment.done is not None else 0,
-                           total=total_text)]
+                           total=total_text, mode=mode_text)]
     if attachment.verified is not None:
         metrics.append(format_text('view.metric.lengkap.verified', verified=attachment.verified))
     return metrics

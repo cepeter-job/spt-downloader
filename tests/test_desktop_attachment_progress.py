@@ -95,6 +95,30 @@ def test_reduce_export_attachment_progress_is_bounded_and_non_authoritative():
     assert reduce_export(state, missing, controller_active=True).attachment == state.attachment
 
 
+def test_l3b_producer_reports_bounded_progress_and_narrows_callback_errors():
+    from coretax_json_capture import DetailJsonCapture
+
+    seen = []
+    stub = object.__new__(DetailJsonCapture)
+    stub.on_attachment_progress = lambda label, done, total, verified, *, mode: seen.append(
+        (label, done, total, verified, mode))
+    DetailJsonCapture._report_l3b_progress(stub, 2, 5)
+    assert seen == [('L3-B', 2, 5, None, 'direct_api')]
+
+    def reject(*args, **kwargs):
+        raise ValueError('terminal')
+
+    stub.on_attachment_progress = reject
+    DetailJsonCapture._report_l3b_progress(stub, 2, 5)
+
+    def broken(*args, **kwargs):
+        raise KeyError('programming error')
+
+    stub.on_attachment_progress = broken
+    with pytest.raises(KeyError):
+        DetailJsonCapture._report_l3b_progress(stub, 2, 5)
+
+
 @pytest.mark.parametrize('values', [
     {'attachment': '', 'attachment_done': 1},
     {'attachment': 'x' * 65, 'attachment_done': 1},
@@ -107,3 +131,48 @@ def test_reduce_export_attachment_progress_is_bounded_and_non_authoritative():
 def test_reduce_export_ignores_invalid_attachment_progress(values):
     state = begin_export('job-a', NPWP, '2025')
     assert reduce_export(state, make_event(**values), controller_active=True) == state
+
+
+def test_reduce_export_preserves_spt_details_and_clears_attachment_at_boundaries():
+    state = begin_export('job-a', NPWP, '2025')
+    state = reduce_export(state, make_event(processed=0, total=2, verified=0),
+                          controller_active=True)
+    assert state.details is not None and state.details.total == 2
+
+    attachment = make_event(attachment='L3-B', attachment_done=1, attachment_total=5,
+                            attachment_verified=1, attachment_mode='direct_api')
+    state = reduce_export(state, attachment, controller_active=True)
+    assert state.details is not None and state.details.total == 2
+    assert state.details.processed == 0
+    assert state.attachment is not None and state.attachment.done == 1
+
+    # Ordinary details progress replaces attachment state.
+    ordinary = reduce_export(state, make_event(processed=1, total=2, verified=1),
+                             controller_active=True)
+    assert ordinary.attachment is None
+    assert ordinary.details is not None and ordinary.details.processed == 1
+
+    # Non-details stages clear stale attachment state.
+    for stage in ('mpn', 'export', 'publish'):
+        cleared = reduce_export(state, make_event(stage=stage), controller_active=True)
+        assert cleared.attachment is None, stage
+
+    terminal = reduce_export(state, make_event(type='terminal', status='PARTIAL', percent=90),
+                             controller_active=False)
+    assert terminal.attachment is None
+
+
+def test_parse_event_rejects_arbitrary_labels_orphans_and_wrong_envelope():
+    bad_events = [
+        make_event(attachment='Secret Taxpayer Name', attachment_done=1),
+        make_event(attachment_done=1),
+        make_event(attachment='L3-B', attachment_done=1, processed=1),
+        make_event(attachment='L3-B', attachment_done=1, total=2),
+    ]
+    for event in bad_events:
+        assert parse_event(json.dumps(event) + '\n', 'job-a') is None, event
+
+    valid = make_event(attachment='L3-B', attachment_done=1)
+    assert parse_event(json.dumps(valid) + '\n', 'job-a', operation='faktur') is None
+    assert parse_event(json.dumps({**valid, 'stage': 'mpn'}) + '\n', 'job-a') is None
+    assert parse_event(json.dumps({**valid, 'type': 'terminal'}) + '\n', 'job-a') is None

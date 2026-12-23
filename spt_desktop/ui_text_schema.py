@@ -33,6 +33,6 @@ DISPLAY_PARAMETERS = {
     'view.metric.belum.pasti.lengkap.value1': frozenset({'value1'}),
     'view.metric.caption.processed.total': frozenset({'caption', 'processed', 'total'}),
     'view.metric.lengkap.verified': frozenset({'verified'}),
-    'view.metric.lampiran.progress': frozenset({'label', 'done', 'total'}),
+    'view.metric.lampiran.progress': frozenset({'label', 'done', 'total', 'mode'}),
     'view.widget.value1.label': frozenset({'label', 'value1'}),
 }

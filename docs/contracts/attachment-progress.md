@@ -1,7 +1,8 @@
 # Attachment progress contract
 
 Issue: #435. Related: #406, #474, #488, #411.
-Status: design only. No implementation authorized by this document.
+Status: implemented pilot, disabled by default. Enabled only with SPT_L3B_ATTACHMENT_PILOT=1
+for json-first desktop detail capture; the default capture transport is unchanged.
 
 ## Purpose
 
@@ -23,11 +24,16 @@ Attachment capture currently happens inside `collect_details` and may include L3
 
 Pilot only Corporate L3-B attachment progress.
 
-In scope:
-- L3-B page/row progress during direct API acquisition and DOM fallback.
+In scope (implemented pilot):
+- L3-B page progress during direct API acquisition, emitted only when the
+  desktop pilot flag `SPT_L3B_ATTACHMENT_PILOT=1` is set and detail source is
+  `json-first`. Default transport stays unchanged.
 - One current-attachment progress surface in the desktop progress panel.
 - Unknown totals preserved as unknown.
 - Job-bound, stale-event rejection and terminal protection.
+
+Remaining for #435:
+- DOM fallback progress producer (no fallback/DOM producer exists yet).
 
 Out of scope:
 - L4, L10-A, L11-A, financial-statement attachments until their own verified counters are available.
@@ -103,6 +109,9 @@ Rules:
 - Comparison-mode double reads are not counted twice.
 - Stop and portal-blocked paths do not emit a final attachment-progress event.
 - No additional network calls are made solely for progress.
+- Producer callback errors are narrowed to `(RuntimeError, ValueError)`; other
+  errors propagate. The worker callback catches the same pair because
+  `Progress.attachment` raises only those for terminal or invalid progress.
 
 ## UI contract
 
@@ -133,4 +142,3 @@ Before adding another attachment:
 ## Verification
 
 Follow `docs/contracts/verification.md`. Local checks are development-only. Required evidence is exact-head hosted CI, Windows GUI, and source/frozen self-tests. No taxpayer data, captures, credentials, or private paths in tests or fixtures.
-PY

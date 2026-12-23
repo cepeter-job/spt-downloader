@@ -2738,7 +2738,7 @@ class DetailJsonCapture:
         if callable(callback):
             try:
                 callback('L3-B', pages, total, None, mode='direct_api')
-            except Exception:  # nosec B110 - Progress is presentation-only and cannot alter capture.
+            except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
                 pass
 
     def acquire_l3b_pages(self, table, record, max_pages, check_cancel):

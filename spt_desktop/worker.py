@@ -3,6 +3,7 @@ import argparse
 import contextlib
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -65,6 +66,16 @@ def _attachment_progress(progress, label, done, total, verified_count=None, *, m
         progress.attachment(label, done, total, verified_count, mode=mode)
     except (RuntimeError, ValueError):  # nosec B110 - Progress cannot alter capture or terminal state.
         pass
+
+
+def _detail_source_options(detail_source, progress):
+    if detail_source != 'json-first':
+        return {}
+    l3b_pilot = os.environ.get('SPT_L3B_ATTACHMENT_PILOT') == '1'
+    return {'detail_source': detail_source, 'masa_api_first': 'all', 'l3b_api_first': l3b_pilot,
+            'on_attachment_progress': (
+                lambda label, done, total, verified_count=None, *, mode=None:
+                _attachment_progress(progress, label, done, total, verified_count, mode=mode))}
 
 
 def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
@@ -161,11 +172,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                         progress.details(0,len(run['records']),0)
                     # Default DOM keeps its existing call contract; hybrid mode
                     # adds the reviewed direct Masa/PPh21 grid default.
-                    source_options = ({'detail_source': detail_source, 'masa_api_first': 'all',
-                                       'on_attachment_progress': (
-                                           lambda label, done, total, verified_count=None, *, mode=None:
-                                           _attachment_progress(progress, label, done, total, verified_count, mode=mode))}
-                                      if detail_source == 'json-first' else {})
+                    source_options = _detail_source_options(detail_source, progress)
                     run=collect_details(page,run,folder,on_progress=details_progress,check_cancel=check_cancel,
                                         **source_options)
                     if not run['records']:progress.details(0,0,0)

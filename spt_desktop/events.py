@@ -1,5 +1,6 @@
 """Count-based progress never certifies a partial export as complete."""
 from . import diagnostics
+from .ui_state import ATTACHMENT_LABELS, ATTACHMENT_MODES
 
 
 class Progress:
@@ -60,14 +61,14 @@ class Progress:
                    processed=done, total=total, verified=verified)
 
     def attachment(self, label, done, total, verified=None, *, mode=None):
-        if (not isinstance(label, str) or not label or len(label) > 64
+        if (not isinstance(label, str) or label not in ATTACHMENT_LABELS
                 or type(done) is not int or done < 0
                 or (total is not None and (type(total) is not int or total < done))
                 or (verified is not None and (type(verified) is not int or verified < 0
                                             or (total is not None and verified > total)
                                             or verified > done))):
             raise ValueError('Invalid attachment progress')
-        if mode is not None and mode not in ('direct_api', 'observed_json', 'dom', 'fallback'):
+        if mode is not None and mode not in ATTACHMENT_MODES:
             raise ValueError('Invalid attachment mode')
         values = {'attachment': label, 'attachment_done': done,
                   'attachment_mode': mode} if mode is not None else {'attachment': label, 'attachment_done': done}

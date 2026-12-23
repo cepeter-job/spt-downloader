@@ -363,3 +363,26 @@ def test_compact_terminal_result_is_visible_without_manual_scroll(shell):
     assert view.result_panel.winfo_ismapped()
     assert _fits_scroll_viewport(view, view.result_title_label)
     assert _fits_scroll_viewport(view, view.result_status_label)
+
+
+def test_attachment_progress_shows_unknown_total_mode_and_preserved_spt_counters(shell):
+    root, view, _ = shell
+    from spt_desktop.ui_copy import copy_text, format_text
+    from spt_desktop.ui_state import begin_export, reduce_export
+    state = begin_export('job-a', '0000000000000001', '2025')
+    state = reduce_export(state, {'job_id': 'job-a', 'type': 'progress', 'stage': 'details',
+                                  'percent': 40, 'processed': 0, 'total': 2, 'verified': 0},
+                          controller_active=True)
+    state = reduce_export(state, {'job_id': 'job-a', 'type': 'progress', 'stage': 'details',
+                                  'percent': 45, 'attachment': 'L3-B', 'attachment_done': 1,
+                                  'attachment_mode': 'direct_api'}, controller_active=True)
+    view.render(state, active=True)
+    metrics = view.metric_text.get()
+    expected_attachment = format_text('view.metric.lampiran.progress', label='L3-B', done=1,
+                                      total='', mode=' (' + copy_text('view.metric.lampiran.mode.direct_api') + ')')
+    assert expected_attachment in metrics
+    assert '/' not in expected_attachment.split('halaman')[0].split(':')[-1]
+    assert copy_text('view.metric.title.spt.diproses') in metrics
+    assert format_text('view.metric.caption.processed.total',
+                       caption=copy_text('view.metric.title.spt.diproses'),
+                       processed=0, total=2) in metrics
