@@ -8,7 +8,7 @@ import coretax_browser as driver
 import coretax_corporate
 import coretax_l3b_native as pilot
 from coretax_json import JsonSafetyError, _UnsupportedMetadata, adapt_corporate_detail
-from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
+from coretax_json_capture import DetailJsonCapture, _l3b_guard_check, checkpoint_bodies
 from l3_observer_fixture import Fixture, ASSET
 from test_corporate_l3_native import DETAIL, GRID, request
 from test_corporate_l3_projection import LABELS, inputs
@@ -655,7 +655,6 @@ def test_l3b_api_budget_exhausted_after_guard_skips_transport_and_recheck(
     from types import SimpleNamespace
     from spt_desktop import diagnostics
     from test_diagnostics import records
-    import coretax_json_capture as capture_module
 
     fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
     offset = [0.0]
@@ -672,7 +671,7 @@ def test_l3b_api_budget_exhausted_after_guard_skips_transport_and_recheck(
         return result
 
     monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
-    real_guard = capture_module._l3b_guard_check
+    real_guard = _l3b_guard_check
 
     def guard(*args, **kwargs):
         if exhausted:
@@ -683,7 +682,7 @@ def test_l3b_api_budget_exhausted_after_guard_skips_transport_and_recheck(
             offset[0] += 1000
         return result
 
-    monkeypatch.setattr(capture_module, '_l3b_guard_check', guard)
+    monkeypatch.setattr('coretax_json_capture._l3b_guard_check', guard)
     try:
         with diagnostics.session(tmp_path / 'log', 'cli') as log:
             with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
@@ -709,9 +708,8 @@ def test_l3b_api_budget_exhausted_after_guard_skips_transport_and_recheck(
 
 def test_l3b_api_auth_rejection_keeps_refusal_when_binding_changes(
         browser, monkeypatch, tmp_path):
-    import coretax_json_capture as capture_module
     fixture = ApiFixture(browser, monkeypatch, 'auth_binding', total=30)
-    real_guard = capture_module._l3b_guard_check
+    real_guard = _l3b_guard_check
     post_auth_guards = []
 
     def guard(*args, **kwargs):
@@ -719,7 +717,7 @@ def test_l3b_api_auth_rejection_keeps_refusal_when_binding_changes(
             post_auth_guards.append(True)
         return real_guard(*args, **kwargs)
 
-    monkeypatch.setattr(capture_module, '_l3b_guard_check', guard)
+    monkeypatch.setattr('coretax_json_capture._l3b_guard_check', guard)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
                                corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
