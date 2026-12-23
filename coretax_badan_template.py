@@ -1562,154 +1562,167 @@ def _current_l7_header(sheet, sections, period):
         _write(sheet, 2, 8, captured_caption)
 
 
-def render_template_form(sheet, form, sections, *, period=None):
-    form = form.casefold()
-    if form == 'induk':
-        return _induk(sheet, sections)
-    if form == 'l8':
-        return _l8(sheet, sections)
-    _accounting_format(sheet, form)
-    if form == 'l7':
-        _current_l7_header(sheet, sections, period)
-    der_row, averages = 26, {}
-    if form == 'l11-b':
-        _write(sheet, der_row, 1, 'PERHITUNGAN DER')
-        _write(sheet, der_row, 2, 'Jumlah Saldo Rata-Rata Utang')
-        _write(sheet, der_row + 1, 2, 'Jumlah Saldo Rata-Rata Modal')
-        sheet.cell(der_row, 4).number_format = '0.00'
-    blocks = BLOCKS[form]
-    grouped = [[] for _ in blocks]
-    fields = [field for section in sections for field in section.get('fields', [])]
-    fields = _scalar_fields(sheet, form, fields)
-    if form == 'l6':
-        _thin_grid(sheet, 2, 8, 2)
+def _table_candidates(form, sheet, table, blocks):
+    candidates = [(index, _columns(table, sheet, header))
+                  for index, (header, _, _) in enumerate(blocks)]
+    candidates = [(index, columns) for index, columns in candidates if columns]
+    role = (_l1d_role(table) if form == 'l1-d' else
+            _l9_role(table) if form == 'l9' else None)
+    if role is not None:
+        candidates = [(index, columns) for index, columns in candidates if index == role]
+    return candidates
+
+
+def _table_rows_valid(table, rows, count, footer):
+    return (rows[count:] == footer and len(rows) == count + len(footer)
+            and table.get('source_total', count) in (None, count)
+            and not any(len(row) != len(table.get('headers', [])) for row in rows[:count]))
+
+
+def _table_compatible(table, candidates, rows, count, footer):
+    return (table.get('complete', True) and len(candidates) == 1
+            and type(count) is int and 0 <= count <= len(rows)
+            and _table_rows_valid(table, rows, count, footer))
+
+
+def _classify_tables(form, sheet, sections, blocks):
     pending = []
-    source_tables = [table for section in sections for table in section.get('tables', [])]
+    grouped = [[] for _ in blocks]
+    source_tables = []
     for section in sections:
         for table in section.get('tables', []):
+            source_tables.append(table)
             rows = table.get('rows', [])
             count = table.get('body_row_count', len(rows))
             footer = table.get('footer', [])
-            candidates = [(index, _columns(table, sheet, header))
-                          for index, (header, _, _) in enumerate(blocks)]
-            candidates = [(index, columns) for index, columns in candidates if columns]
-            role = (_l1d_role(table) if form == 'l1-d' else
-                    _l9_role(table) if form == 'l9' else None)
-            if role is not None:
-                candidates = [(index, columns) for index, columns in candidates if index == role]
-            if (not table.get('complete', True) or len(candidates) != 1
-                    or type(count) is not int or count < 0 or count > len(rows)
-                    or rows[count:] != footer or len(rows) != count + len(footer)
-                    or table.get('source_total', count) not in (None, count)
-                    or any(len(row) != len(table.get('headers', [])) for row in rows[:count])):
+            candidates = _table_candidates(form, sheet, table, blocks)
+            if not _table_compatible(table, candidates, rows, count, footer):
                 pending.append({**table, 'complete': False})
                 continue
             index, columns = candidates[0]
             grouped[index].append((table, columns, rows[:count]))
-    offset, deleted = 0, set()
-    l3_boundary = 5
-    for block, ((header, first, last), items) in enumerate(zip(blocks, grouped)):
-        if (form, block) == ('l3', 1):
-            l3_boundary += offset
-        header, first, last = header + offset, first + offset, last + offset
-        if len(items) != 1:
-            pending.extend({**table, 'complete': False} for table, _, _ in items)
-            deleted.update(range(first + 1, last + 1))
-            continue
-        table, columns, rows = items[0]
-        money = _money_columns(sheet, form, header, columns, block)
-        percentages = {column for column in columns
-                       if form == 'l2' and '%' in str(sheet.cell(header, column).value)}
-        footer_numbers = money | percentages
-        foot = _footer_plan(sheet, form, block, table, last + 1, footer_numbers, columns)
-        growth = _l1d_growth(sheet, table, first, last, columns, rows) if (form, block) == ('l1-d', 0) else None
-        body, style_row = _body_plan(sheet, form, first, last, columns, rows, growth=growth)
-        if foot is None or body is None:
-            pending.append({**table, 'complete': False})
-            deleted.update(range(first + 1, last + 1))
-            continue
-        extra = max(0, len(rows) - (last - first + 1))
-        _grow(sheet, growth if growth is not None else last + 1, extra, style_row)
-        occupied = {first + index for index, values in enumerate(rows) if any(map(_present, values))}
-        if not occupied:
-            occupied.add(first)
-        deleted.update(set(range(first, last + extra + 1)) - occupied)
-        if form == 'l11-b' and last + 1 <= der_row:
-            der_row += extra
-        for index, cells in enumerate(body):
-            row, safe = first + index, True
-            for column, value in cells.items():
-                if column in percentages:
-                    safe = _write_percentage(sheet, row, column, value) and safe
-                elif column in money:
-                    subtract = (form == 'l1-d' and _l1d_role(table) == 1 and column == 3
-                                and _label(cells.get(2)) == _label(
-                                    'Dikurangi: Akumulasi penyusutan aset tetap dan inventaris'))
-                    if form == 'l2':
-                        safe = _write_l2_number(sheet, row, column, value, subtract=subtract) and safe
-                    else:
-                        safe = _write_amount(sheet, row, column, value, subtract=subtract,
-                                             number_default=form == 'l10-c') and safe
-                    if form == 'l9' and block >= 2 and column == 8 and _present(value):
-                        sheet.cell(row, column).number_format = ACCOUNTING_WHOLE
-                elif (form, block) == ('l2', 1) and column in (9, 12):
-                    safe = _write_l2_number(sheet, row, column, value, monetary=False) and safe
+    return pending, grouped, source_tables
+
+
+def _block_footer_values(sheet, form, header, columns, block):
+    money = _money_columns(sheet, form, header, columns, block)
+    percentages = {column for column in columns
+                   if form == 'l2' and '%' in str(sheet.cell(header, column).value)}
+    return money, percentages
+
+
+def _write_block_body(sheet, form, block, table, rows, body, first, money, percentages, pending):
+    for index, cells in enumerate(body):
+        row, safe = first + index, True
+        for column, value in cells.items():
+            if column in percentages:
+                safe = _write_percentage(sheet, row, column, value) and safe
+            elif column in money:
+                subtract = (form == 'l1-d' and _l1d_role(table) == 1 and column == 3
+                            and _label(cells.get(2)) == _label(
+                                'Dikurangi: Akumulasi penyusutan aset tetap dan inventaris'))
+                if form == 'l2':
+                    safe = _write_l2_number(sheet, row, column, value, subtract=subtract) and safe
                 else:
-                    _write(sheet, row, column, value)
-            if not safe:
-                pending.append({**table, 'rows': [rows[index]], 'complete': False})
-        footer_safe = True
-        for row_offset, column, value, numeric in foot:
-            row = last + extra + 1 + row_offset
-            if numeric:
-                writer = (_write_percentage if column in percentages else
-                          _write_l2_number if form == 'l2' else _write_amount)
-                footer_safe = writer(sheet, row, column, value) and footer_safe
+                    safe = _write_amount(sheet, row, column, value, subtract=subtract,
+                                         number_default=form == 'l10-c') and safe
                 if form == 'l9' and block >= 2 and column == 8 and _present(value):
                     sheet.cell(row, column).number_format = ACCOUNTING_WHOLE
-                if form == 'l11-b' and ((block, column) in ((0, 16), (1, 14))):
-                    averages[block] = sheet.cell(row, column).coordinate
-                if form == 'l9' and block == 0 and row_offset == 0 and column == 8:
-                    font = copy(sheet.cell(row, column).font)
-                    font.bold = True
-                    sheet.cell(row, column).font = font
+            elif (form, block) == ('l2', 1) and column in (9, 12):
+                safe = _write_l2_number(sheet, row, column, value, monetary=False) and safe
             else:
                 _write(sheet, row, column, value)
-        if not footer_safe:
-            pending.append({**table, 'rows': table['footer'], 'complete': False})
-        if form == 'l1-d' and block == 0:
-            for cells in sheet.iter_rows(min_row=first + 1, max_row=last + extra + 1,
-                                         min_col=3, max_col=5):
-                for cell in cells:
-                    if cell.value not in (None, ''):
-                        cell.number_format = ACCOUNTING
-        offset += extra
-    if form == 'l3':
-        fields, deleted = _l3_overseas_controls(sheet, fields, l3_boundary, deleted)
-    der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages)
-    fields, dom_header_mapped = _dom_header_extension(sheet, form, fields, sections)
-    l11b_controls_mapped = False
-    if form == 'l11-b':
-        fields, l11b_controls_mapped = _l11b_control_extension(sheet, fields, sections)
-        if l11b_controls_mapped or dom_header_mapped:
-            # Shift actual captured footer coordinates BEFORE constructing
-            # formulas; never rely on openpyxl translating existing formulas.
-            der_row += 2
-            averages = {index: re.sub(r'[0-9]+$', lambda match: str(int(match[0]) + 2), address)
-                        for index, address in averages.items()}
-    der_receipt = sections[0].get('l11b_der_display') if len(sections) == 1 else None
-    derived = _l11b_der(sheet, der_row, averages, receipt=der_receipt) if form == 'l11-b' else {}
-    if dom_header_mapped:
-        derived['mapped_dom_header_fields'] = 2
-    if l11b_controls_mapped:
-        derived.update(mapped_native_header_fields=2, mapped_native_question_fields=1)
-    fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
+        if not safe:
+            pending.append({**table, 'rows': [rows[index]], 'complete': False})
+
+
+def _write_block_footer(sheet, form, block, foot, last, extra, percentages, averages):
+    footer_safe = True
+    for row_offset, column, value, numeric in foot:
+        row = last + extra + 1 + row_offset
+        if numeric:
+            writer = (_write_percentage if column in percentages else
+                      _write_l2_number if form == 'l2' else _write_amount)
+            footer_safe = writer(sheet, row, column, value) and footer_safe
+            if form == 'l9' and block >= 2 and column == 8 and _present(value):
+                sheet.cell(row, column).number_format = ACCOUNTING_WHOLE
+            if form == 'l11-b' and ((block, column) in ((0, 16), (1, 14))):
+                averages[block] = sheet.cell(row, column).coordinate
+            if form == 'l9' and block == 0 and row_offset == 0 and column == 8:
+                font = copy(sheet.cell(row, column).font)
+                font.bold = True
+                sheet.cell(row, column).font = font
+        else:
+            _write(sheet, row, column, value)
+    return footer_safe
+
+
+def _format_l1d_amounts(sheet, first, last, extra):
+    for cells in sheet.iter_rows(min_row=first + 1, max_row=last + extra + 1,
+                                 min_col=3, max_col=5):
+        for cell in cells:
+            if cell.value not in (None, ''):
+                cell.number_format = ACCOUNTING
+
+
+def _render_form_block(sheet, form, block, header, first, last, items, pending, deleted,
+                       der_row, averages):
+    if len(items) != 1:
+        pending.extend({**table, 'complete': False} for table, _, _ in items)
+        deleted.update(range(first + 1, last + 1))
+        return 0, der_row
+    table, columns, rows = items[0]
+    money, percentages = _block_footer_values(sheet, form, header, columns, block)
+    footer_numbers = money | percentages
+    foot = _footer_plan(sheet, form, block, table, last + 1, footer_numbers, columns)
+    growth = (_l1d_growth(sheet, table, first, last, columns, rows)
+              if (form, block) == ('l1-d', 0) else None)
+    body, style_row = _body_plan(sheet, form, first, last, columns, rows, growth=growth)
+    if foot is None or body is None:
+        pending.append({**table, 'complete': False})
+        deleted.update(range(first + 1, last + 1))
+        return 0, der_row
+    extra = max(0, len(rows) - (last - first + 1))
+    _grow(sheet, growth if growth is not None else last + 1, extra, style_row)
+    occupied = {first + index for index, values in enumerate(rows) if any(map(_present, values))}
+    if not occupied:
+        occupied.add(first)
+    deleted.update(set(range(first, last + extra + 1)) - occupied)
+    if form == 'l11-b' and last + 1 <= der_row:
+        der_row += extra
+    _write_block_body(sheet, form, block, table, rows, body, first, money, percentages, pending)
+    if not _write_block_footer(sheet, form, block, foot, last, extra, percentages, averages):
+        pending.append({**table, 'rows': table['footer'], 'complete': False})
+    if form == 'l1-d' and block == 0:
+        _format_l1d_amounts(sheet, first, last, extra)
+    return extra, der_row
+
+
+def _apply_l11b_controls(sheet, form, sections, fields):
+    if form != 'l11-b':
+        return fields, False
+    return _l11b_control_extension(sheet, fields, sections)
+
+
+def _shift_l11b_der(form, der_row, averages, l11b_controls_mapped, dom_header_mapped):
+    if form == 'l11-b' and (l11b_controls_mapped or dom_header_mapped):
+        # Shift actual captured footer coordinates BEFORE constructing
+        # formulas; never rely on openpyxl translating existing formulas.
+        der_row += 2
+        averages = {index: re.sub(r'[0-9]+$', lambda match: str(int(match[0]) + 2), address)
+                    for index, address in averages.items()}
+    return der_row, averages
+
+
+def _apply_form_extensions(sheet, form, sections, fields, derived, dom_header_mapped, pending):
     if form == 'l11-a':
         dom_section = _dom_attachment_section(form, sections, dom_header_mapped, pending)
-        before = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == '' for field in fields)
+        before = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == ''
+                     for field in fields)
         fields = _l11a_recap_extension(sheet, fields, dom_section=dom_section)
         if dom_section is not None:
-            after = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == '' for field in fields)
+            after = sum(field.get('group') == _L11A_RECAP_GROUP and field.get('field') == ''
+                        for field in fields)
             if before > after:
                 derived['mapped_dom_recap_fields'] = before - after
     if form == 'l10-c':
@@ -1719,6 +1732,10 @@ def render_template_form(sheet, form, sections, *, period=None):
         fields, mapped_question = _dom_attachment_question(sheet, form, fields, dom_section)
         if mapped_question:
             derived['mapped_dom_question_fields'] = 1
+    return fields, derived
+
+
+def _apply_projection_reason(form, sections, derived, header_mapped):
     # A projected section that is still partial (for example a form whose detail
     # grids have no provable cell value) must never be reported as a complete
     # worksheet; keep the reason separate from the unresolved audit counts.
@@ -1733,20 +1750,39 @@ def render_template_form(sheet, form, sections, *, period=None):
         derived = {**derived, 'derived_complete': False, 'derived_reason': reason}
     if header_mapped:
         derived = {**derived, 'mapped_native_header_fields': 2}
-    if form == 'l10-c' and any(section.get('projection_complete') is False for section in sections):
-        # The populated row candidate has no approved destination for header
-        # controls or the unproved radio. Count identities without inventing
-        # display values, and preserve PARTIAL even if its inventory is absent.
-        derived = {'derived_complete': False, 'derived_reason': 'unprojected_l10c_controls'}
-        identities = {(field.get('group'), field.get('field'), field.get('label')) for field in fields}
-        for section in sections:
-            if section.get('projection_complete') is not False:
-                continue
-            for field in section.get('projection_unresolved_fields', []):
-                identity = (field.get('group'), field.get('field'), field.get('label'))
-                if identity not in identities:
-                    fields.append(dict(zip(('group', 'field', 'label'), identity)))
-                    identities.add(identity)
+    return derived
+
+
+def _apply_l10c_unprojected(form, sections, fields, derived):
+    if form != 'l10-c' or not any(section.get('projection_complete') is False
+                                  for section in sections):
+        return fields, derived
+    # The populated row candidate has no approved destination for header
+    # controls or the unproved radio. Count identities without inventing
+    # display values, and preserve PARTIAL even if its inventory is absent.
+    derived = {'derived_complete': False, 'derived_reason': 'unprojected_l10c_controls'}
+    identities = {(field.get('group'), field.get('field'), field.get('label'))
+                  for field in fields}
+    for section in sections:
+        if section.get('projection_complete') is not False:
+            continue
+        for field in section.get('projection_unresolved_fields', []):
+            identity = (field.get('group'), field.get('field'), field.get('label'))
+            if identity not in identities:
+                fields.append(dict(zip(('group', 'field', 'label'), identity)))
+                identities.add(identity)
+    return fields, derived
+
+
+def _l11c_is_redundant_only(pending, source_tables, grouped, fields, report):
+    return (not pending and len(source_tables) == 1 and len(grouped[0]) == 1
+            and report.get('reviewed_redundant_fields', 0) == len(fields)
+            and len({field.get('field') for field in fields}) == len(fields))
+
+
+def _finish_template_form(sheet, form, sections, fields, pending, blocks, grouped, source_tables,
+                          derived, der_receipt, l11b_controls_mapped, dom_header_mapped,
+                          header_mapped):
     if form in ('l1-d', 'l2', 'l3', 'l4', 'l6', 'l7', 'l9', 'l10-a', 'l10-c', 'l11-a', 'l11-b'):
         # Approved display-only omission. Keep unresolved audit counts and the
         # unchanged checkpoint; never promote an unmapped form to COMPLETE.
@@ -1767,10 +1803,65 @@ def render_template_form(sheet, form, sections, *, period=None):
         # Suppress duplicated DOM page text only when the sole leftovers are
         # the two known redundant HEADER controls. Unsupported controls or
         # source tables remain visible raw evidence; audit stays PARTIAL.
-        if (not pending and len(source_tables) == 1 and len(grouped[0]) == 1
-                and report.get('reviewed_redundant_fields', 0) == len(fields)
-                and len({field.get('field') for field in fields}) == len(fields)):
+        if _l11c_is_redundant_only(pending, source_tables, grouped, fields, report):
             return report
-        raw = _raw_evidence(sheet, sections, fields, pending, blocks[0][1] + 2 * dom_header_mapped)
+        raw = _raw_evidence(sheet, sections, fields, pending,
+                            blocks[0][1] + 2 * dom_header_mapped)
         return {**raw, **_reviewed_omissions(form, fields, source_tables), **derived}
     return _raw_evidence(sheet, sections, fields, pending, blocks[0][1] if blocks else 2)
+
+
+def _write_der_header(sheet, der_row):
+    _write(sheet, der_row, 1, 'PERHITUNGAN DER')
+    _write(sheet, der_row, 2, 'Jumlah Saldo Rata-Rata Utang')
+    _write(sheet, der_row + 1, 2, 'Jumlah Saldo Rata-Rata Modal')
+    sheet.cell(der_row, 4).number_format = '0.00'
+
+
+def render_template_form(sheet, form, sections, *, period=None):
+    form = form.casefold()
+    if form == 'induk':
+        return _induk(sheet, sections)
+    if form == 'l8':
+        return _l8(sheet, sections)
+    _accounting_format(sheet, form)
+    if form == 'l7':
+        _current_l7_header(sheet, sections, period)
+    der_row, averages = 26, {}
+    if form == 'l11-b':
+        _write_der_header(sheet, der_row)
+    blocks = BLOCKS[form]
+    fields = [field for section in sections for field in section.get('fields', [])]
+    fields = _scalar_fields(sheet, form, fields)
+    if form == 'l6':
+        _thin_grid(sheet, 2, 8, 2)
+    pending, grouped, source_tables = _classify_tables(form, sheet, sections, blocks)
+    offset, deleted, l3_boundary = 0, set(), 5
+    for block, ((header, first, last), items) in enumerate(zip(blocks, grouped)):
+        if (form, block) == ('l3', 1):
+            l3_boundary += offset
+        extra, der_row = _render_form_block(
+            sheet, form, block, header + offset, first + offset, last + offset,
+            items, pending, deleted, der_row, averages)
+        offset += extra
+    if form == 'l3':
+        fields, deleted = _l3_overseas_controls(sheet, fields, l3_boundary, deleted)
+    der_row, averages = _compact_layout(sheet, form, deleted, der_row, averages)
+    fields, dom_header_mapped = _dom_header_extension(sheet, form, fields, sections)
+    fields, l11b_controls_mapped = _apply_l11b_controls(sheet, form, sections, fields)
+    der_row, averages = _shift_l11b_der(form, der_row, averages,
+                                        l11b_controls_mapped, dom_header_mapped)
+    der_receipt = sections[0].get('l11b_der_display') if len(sections) == 1 else None
+    derived = _l11b_der(sheet, der_row, averages, receipt=der_receipt) if form == 'l11-b' else {}
+    if dom_header_mapped:
+        derived['mapped_dom_header_fields'] = 2
+    if l11b_controls_mapped:
+        derived.update(mapped_native_header_fields=2, mapped_native_question_fields=1)
+    fields, header_mapped = _native_header_extension(sheet, form, fields, sections)
+    fields, derived = _apply_form_extensions(
+        sheet, form, sections, fields, derived, dom_header_mapped, pending)
+    derived = _apply_projection_reason(form, sections, derived, header_mapped)
+    fields, derived = _apply_l10c_unprojected(form, sections, fields, derived)
+    return _finish_template_form(
+        sheet, form, sections, fields, pending, blocks, grouped, source_tables,
+        derived, der_receipt, l11b_controls_mapped, dom_header_mapped, header_mapped)

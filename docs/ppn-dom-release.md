@@ -1,17 +1,21 @@
-# Rilis bertahap: PPN Masa melalui DOM
+<a id="rilis-bertahap-ppn-masa-melalui-dom"></a>
+# Phased release: PPN Masa through DOM
 
-Rilis ini memprioritaskan PPN Masa. Gunakan **Pengaturan → Sumber detail → DOM** (atau `--detail-source dom` pada CLI). Native JSON PPN serta perbaikan khusus Unifikasi/PPh 21 dikerjakan terpisah; rilis ini tidak menyatakan dukungan native JSON Masa.
+This release prioritizes PPN Masa. Use **Pengaturan → Sumber detail → DOM** (or `--detail-source dom` on the CLI). Native PPN JSON and Unifikasi/PPh 21-specific fixes are handled separately; this release does not claim native JSON Masa support.
 
-## Perubahan PPN
+<a id="perubahan-ppn"></a>
+## PPN changes
 
-- Nama lampiran A-1/A-2/B-1/B-2/B-3 diikat ke template yang sesuai tanpa mengubah nama form sumber.
-- Nilai Induk diikat berdasarkan label, kelompok, dan posisi kolom yang terlihat; kolom kosong tidak menggeser nilai berikutnya.
-- Kolom lampiran yang dikenali dipetakan; kolom tambahan dan footer yang belum mempunyai slot tetap dipertahankan sebagai bukti sumber di bawah form.
-- Ringkasan/Audit melaporkan pemetaan template PPN secara terpisah dari kelengkapan capture. Nilai yang belum terpetakan tidak dianggap hilang atau lengkap secara diam-diam.
-- `resume.xlsx` mengindeks hasil terpilih dan workbook lama dalam folder yang telah lolos verifikasi scope. Penggantian SPT/PDF tetap membutuhkan persetujuan; penolakan mempertahankan hasil lama.
+- Attachment names A-1/A-2/B-1/B-2/B-3 are bound to the matching templates without changing the source form names.
+- Induk values are bound by visible label, group, and column position; blank columns do not shift subsequent values.
+- Recognized attachment columns are mapped; extra columns and footers without a slot yet are retained as source evidence below the form.
+- Ringkasan/Audit reports PPN template mapping separately from capture completeness. Unmapped values are not silently treated as missing or complete.
+- `resume.xlsx` indexes selected results and old workbooks in folders that passed scope verification. SPT/PDF replacement still requires consent; decline preserves the old results.
 
-## Batas verifikasi
+<a id="batas-verifikasi"></a>
+## Verification limits
 
-CI harus lulus pada commit rilis untuk seluruh suite, bukan hanya tes PPN. Acceptance nyata mencakup PPN Januari dan Februari berisi data pada scope yang diizinkan, dengan hash berkas asli tetap sama. Status publikasi yang dibatalkan karena tidak menyetujui penggantian harus dibedakan dari capture/ekspor yang selesai.
+CI must pass on the release commit for the full suite, not only PPN tests. Real acceptance covers January and February PPN containing data within the authorized scope, with original file hashes unchanged. A publication cancelled because replacement was not approved must be distinguished from a completed capture/export.
 
-Unduh ZIP dari build `main` yang berhasil dan cocokkan checksum. Ekstrak seluruh ZIP, jalankan `SPTDownloader.exe`, pilih **DOM**, lalu pilih hanya SPT PPN yang dibutuhkan. CAPTCHA/MFA tetap diselesaikan secara manual.
+Download the ZIP from a successful `main` build and match the checksum. Extract the full ZIP, run `SPTDownloader.exe`, select **DOM**, then select only the required PPN SPT. CAPTCHA/MFA remain completed manually.
+

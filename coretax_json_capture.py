@@ -724,179 +724,14 @@ def _masa_reviewed_grid_query(query, record_id, *, ppn_normal_vat=False):
     return dict(query)
 
 
-class DetailJsonCapture:
-    """Enter before inspected View; bind only its verified page, then drain."""
-
-    def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,
-                 l3b_api_first=False, masa_api_first=False, on_attachment_progress=None):
-        if (not isinstance(scope, (list, tuple)) or len(scope) != 3
-                or not isinstance(scope[0], str) or not re.fullmatch(r'[0-9]{16}', scope[0])
-                or type(scope[1]) is not int or not 1900 <= scope[1] <= 2100
-                or scope[2] not in ('period', 'submission')):
-            raise JsonSafetyError('Invalid private capture scope; values are not normalized')
-        if type(ordinal) is not int or ordinal < 1:
-            raise JsonSafetyError('Private capture ordinal must be a positive integer')
-        if (not isinstance(record, dict) or not isinstance(record.get('record_id'), str)
-                or not record['record_id'] or record['record_id'] != record['record_id'].strip()
-                or '/' in record['record_id'] or '\\' in record['record_id']):
-            raise JsonSafetyError('Missing literal selected record identity')
-        source = record.get('list_url')
-        if not _safe_url(source):
-            raise JsonSafetyError('Private capture source is not authorized')
-        match = re.fullmatch(r'/returnsheets/id-ID/[^/]*returnsheets/([^/]+)/?', urlparse(source).path)
-        if not match or page.context is not context:
-            raise JsonSafetyError('Private capture taxpayer or browser context is unverified')
-        root = Path(folder)
-        if '..' in root.parts:
-            raise JsonSafetyError('Private capture path contains parent traversal')
-        self.context = context
-        self.page = page
-        self.folder = root.absolute()
-        self.scope = list(scope)
-        self.record_id = record['record_id']
-        meta = record.get('meta')
-        tax = meta.get('Jenis Pajak') if isinstance(meta, dict) else None
-        fields = record.get('source_fields', {})
-        corporate = (tax == 'PPh Badan' and isinstance(fields, dict)
-                     and fields.get('TaxTypeCode') == 'ICT_RCIT'
-                     and fields.get('ReturnSheetTypeCode') == 'ICT_RCITR')
-        self._reference_urls = (PPH21_REFERENCE_URLS if tax == 'PPh Pasal 21/26' else
-                                (UNIFIKASI_REFERENCE_URL,) if tax == 'PPh Unifikasi' else
-                                tuple(CORPORATE_REFERENCE_REQUESTS) if corporate else ())
-        self.source_url = source
-        self.taxpayer_id = match.group(1)
-        self.ordinal = ordinal
-        self.check_cancel = check_cancel
-        self.attempt = uuid4().hex
-        self._relative = Path('returns', 'json', f'{ordinal:04d}', self.attempt)
-        self._guard = DirectoryGuard()
-        self._listeners = []
-        self._requests = {}
-        self._observations = []
-        self._active = False
-        self._bound = None
-        self._bound_url = None
-        self._seen = 0
-        self._read_bytes = 0
-        self._responses = []
-        self._reasons = []
-        self._result = None
-        self._manifest_hash = None
-        self._clock_start = None
-        self._reference_providers = None
-        self._reference_providers_attempted = False
-        self._catalog_acquisition_attempts = set()
-        self._l4_dispatch_boundaries = {}
-        self._l4_successful_envelopes = set()
-        self._l10a_dispatch_boundaries = {}
-        self._l10a_successful_envelopes = set()
-        self._induk_rate_dispatch_boundaries = {}
-        self._induk_rate_successful_envelopes = set()
-        self._corporate = corporate
-        self.l3b_api_first = l3b_api_first is True and corporate
-        self._l3b_api_attempted = False
-        self.on_attachment_progress = on_attachment_progress
-        self.masa_api_first = tax in _masa_api_families(masa_api_first)
-        self._masa_document = None
-        self._masa_last_gate = None
-        self.l9_verified_totals = {}
-        self._view_called = False
-        self._component_document = None
-        self._component_listener = None
-        self._component_transitions = 0
-        self._component_target = None
-        self._component_invalid = False
-        self._component_observed = False
-        self._component_started = False
-        self._l8_history = None
-        self._l8_requested = False
-        self._l8_refusal = None
-        self._l7_history = None
-        self._l7_requested = False
-        self._l7_unavailable = False
-        self._l10b_history = None
-        self._l10b_requested = False
-        self._l10b_unavailable = False
-        self._l10c_history = None
-        self._l10c_requested = False
-        self._l10c_offered = False
-        self._l10c_unavailable = False
-        self._l10c_bind_reason = None
-        self._l10c_state_reason = None
-        self._l10c_unavailable_why = ''
-        self._l10c_clock_end = None
-        self._final_clock = None
-        from coretax_corporate_l10d import L10DHistory
-        self._l10d_history = L10DHistory()
-        self._counts = {'accepted': 0, 'pending': 0, 'excluded': 0, 'failed': 0}
-        self._limits = {'responses': MAX_RESPONSES, 'body_bytes': MAX_BODY_BYTES,
-                        'attempt_bytes': MAX_TOTAL_BYTES, 'drain_seconds': DRAIN_SECONDS}
-
-    def _cancel(self, callback=None):
-        if self.check_cancel:
-            self.check_cancel()
-        if callback is not None and callback is not self.check_cancel:
-            callback()
-
-    def _reason(self, reason):
-        if reason not in self._reasons:
-            self._reasons.append(reason)
-
-    def _hold(self, path):
-        expected = {parent: _ordinary_directory(parent) for parent in reversed([path, *path.parents])}
-        self._guard.include(expected)
-
-    def _sample_clock(self, page, check_cancel=None):
-        """Optional browser environment evidence; driver failures reveal no text."""
-        self._cancel(check_cancel)
-        try:
-            sample = page.evaluate(_BROWSER_CLOCK)
-        except Exception:
-            # Driver probes against test doubles or CDP may raise arbitrary errors.
-            # The fallback is unavailable proof; no exception text is forwarded.
-            sample = None
-        self._cancel(check_cancel)
-        if not isinstance(sample, dict) or set(sample) != {'epoch_ms', 'timezone'}:
-            return None
-        try:
-            _capture_clock_interval({'attempt': self.attempt, 'start_ms': sample['epoch_ms'],
-                                     'end_ms': sample['epoch_ms'], 'timezone': sample['timezone']}, self.attempt)
-        except JsonSafetyError:
-            return None
-        return dict(sample)
-
-    def __enter__(self):
-        self._cancel()
-        if self._active or self._listeners or self._result is not None:
-            raise JsonSafetyError('Private capture attempt cannot be restarted')
-        try:
-            self._hold(self.folder)
-            current = self.folder
-            for name in self._relative.parts:
-                self._cancel()
-                current = current / name
-                current.mkdir(exist_ok=name != self.attempt)
-                self._hold(current)
-            self._clock_start = self._sample_clock(self.page)
-            self._active = True
-            for event, callback in (('request', self._on_request), ('response', self._on_response),
-                                    ('requestfinished', self._on_finished), ('requestfailed', self._on_failed)):
-                self.context.on(event, callback)
-                self._listeners.append((event, callback))
-            return self
-        except (OSError, ValueError):
-            self.close()
-            raise JsonSafetyError('Private capture folder cannot be safely acquired') from None
-        except BaseException:
-            self.close()
-            raise
+class _CaptureBindingMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def _detail_matches(self, value):
         if not _safe_url(value) or not urlparse(value).path.startswith('/returnsheets/'):
             return False
         parts = urlparse(value).path.split('/')
         return self.taxpayer_id in parts and self.record_id in parts
-
     def _component_detail_matches(self, value):
         if not self._detail_matches(value):
             return False
@@ -904,7 +739,6 @@ class DetailJsonCapture:
         return (not parsed.params and parsed.query == 'view=true' and not parsed.fragment and re.fullmatch(
             r'/returnsheets/id-ID/corporate-income-tax-return/' + re.escape(self.taxpayer_id)
             + '/' + re.escape(self.record_id) + r'/ICT_RCIT/[^/%\\]+', parsed.path) is not None)
-
     def _component_probe(self, operation, check_cancel=None):
         self._cancel(check_cancel)
         try:
@@ -914,6 +748,137 @@ class DetailJsonCapture:
             value = None
         self._cancel(check_cancel)
         return value
+    def bind_detail_page(self, detail):
+        self._cancel()
+        if (not self._active or detail.context is not self.context or detail.is_closed()
+                or not self._detail_matches(detail.url)
+                or detail is not self.page and detail.opener() is not self.page):
+            raise JsonSafetyError('Detail page does not belong to this selected capture attempt')
+        if self._bound is not None and self._bound is not detail:
+            raise JsonSafetyError('Detail page changed inside a capture attempt')
+        self._bound = detail
+        self._bound_url = detail.url
+        if self.masa_api_first:
+            from playwright.sync_api import Error as PlaywrightError
+            from coretax_portal_request import dispose_owned_document
+            if self._masa_document is not None:
+                dispose_owned_document(self._masa_document)
+                self._masa_document = None
+            try:
+                self._masa_document = detail.evaluate_handle('() => document')
+            except PlaywrightError:
+                self._cancel()
+                self._masa_document = None
+        self._observations = [item for item in self._observations if item['target'] is detail]
+        for request, entry in list(self._requests.items()):
+            if entry['target'] is not detail:
+                self._requests.pop(request)
+                self._counts['excluded'] += 1
+    def _verify_binding(self):
+        if (not self._active or self._bound is None or self._bound.is_closed()
+                or self._bound.context is not self.context or self._bound.url != self._bound_url
+                or not self._detail_matches(self._bound.url)):
+            raise JsonSafetyError('Verified detail page binding changed or is missing')
+    def _write(self, name, raw, check_cancel=None):
+        self._cancel(check_cancel)
+        directory = self.folder / self._relative
+        self._hold(directory)
+        path = directory / name
+        with path.open('xb') as stream:
+            for offset in range(0, len(raw), 65536):
+                self._cancel(check_cancel)
+                stream.write(raw[offset:offset + 65536])
+            self._cancel(check_cancel)
+        self._hold(directory)
+        return path.relative_to(self.folder).as_posix()
+    def _process(self, entry, deadline, check_cancel, *, maximum_bytes=None) -> bytes | None:
+        self._cancel(check_cancel)
+        self._verify_binding()
+        response = entry['response']
+        if response is None:
+            self._reason('response-metadata-unavailable')
+            return None
+        declared = entry.get('content_length')
+        maximum = self._limits['body_bytes']
+        if maximum_bytes is not None:
+            maximum = min(maximum, maximum_bytes)
+        l4_dispatch = self._l4_dispatch_boundaries.get(entry['url'])
+        l10a_dispatch = self._l10a_dispatch_boundaries.get(entry['url'])
+        active_l4 = l4_dispatch is not None and entry['sequence'] > l4_dispatch
+        if active_l4:
+            maximum = min(maximum, L4_CATALOG_MAX_BYTES)
+        if l10a_dispatch is not None and entry['sequence'] > l10a_dispatch:
+            maximum = min(maximum, L10A_CATALOG_MAX_BYTES)
+        rate_dispatch = self._induk_rate_dispatch_boundaries.get(entry['url'])
+        active_rate = rate_dispatch is not None and entry['sequence'] > rate_dispatch
+        if active_rate:
+            maximum = min(maximum, INDUK_RATE_CATALOG_MAX_BYTES)
+        if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
+                                     or int(declared) > maximum):
+            self._reason('body-size-limit')
+            return None
+        if declared is not None and int(declared) + self._read_bytes > self._limits['attempt_bytes']:
+            self._reason('attempt-byte-limit')
+            return None
+        # Driver membaca seluruh body sekaligus; batas byte/waktu diperiksa lagi
+        # sesudahnya, sehingga batas ini bukan jaminan RAM atau interupsi seketika.
+        try:
+            raw = response.body()
+        except Exception:
+            self._reason('body-read-failed')
+            return None
+        self._cancel(check_cancel)
+        self._verify_binding()
+        if time.monotonic() >= deadline:
+            self._reason('drain-deadline')
+            return None
+        if not isinstance(raw, bytes) or len(raw) > maximum:
+            self._reason('body-size-limit')
+            return None
+        self._read_bytes += len(raw)
+        if self._read_bytes > self._limits['attempt_bytes']:
+            self._reason('attempt-byte-limit')
+            return None
+        try:
+            payload = _json(raw)
+            secret = _has_secret(payload)
+        except (ValueError, JsonSafetyError, RecursionError, UnicodeError):
+            self._reason('invalid-json')
+            return None
+        if secret:
+            self._reason('secret-body')
+            return None
+        successful = isinstance(payload, dict) and payload.get('IsSuccessful') is True
+        if entry['url'] in _L10A_CATALOG_EVIDENCE_URLS and successful:
+            self._l10a_successful_envelopes.add((entry['url'], entry['sequence']))
+        del payload
+        self._cancel(check_cancel)
+        self._verify_binding()
+        relative = self._write(f'response-{len(self._responses) + 1:04d}.json', raw, check_cancel)
+        self._responses.append({'relative_path': relative, 'bytes': len(raw),
+                                'sha256': hashlib.sha256(raw).hexdigest(),
+                                'url': entry['url'], 'method': entry['method'], 'status': entry['status'],
+                                'frame_url': entry['frame_url'], 'sequence': entry['sequence'],
+                                'attempt': self.attempt, 'record_id': self.record_id,
+                                'scope': list(self.scope), 'request_json': entry['request_json'],
+                                'identity_validated': False})
+        self._counts['accepted'] += 1
+        if active_l4 and successful:
+            self._l4_successful_envelopes.add((entry['url'], entry['sequence']))
+        if active_rate and successful:
+            self._induk_rate_successful_envelopes.add((entry['url'], entry['sequence']))
+        return raw
+    def request_observations(self):
+        """Expose this attempt's bounded metadata, including excluded replies."""
+        self._cancel()
+        self._verify_binding()
+        keys = ('url', 'method', 'frame_url', 'sequence', 'request_json', 'status')
+        return json.loads(json.dumps([{key: item.get(key) for key in keys}
+                                      for item in self._observations
+                                      if item['target'] is self._bound]))
+
+class _ComponentLifetimeMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def begin_readonly_view(self):
         """Called only after the controller inspects one exact View control."""
@@ -968,7 +933,6 @@ class DetailJsonCapture:
         if self.page.url != self.source_url or self._component_transitions:
             self._component_invalid = True
         return None
-
     def _on_component_navigation(self, frame):
         if not self._active or self._result is not None:
             return
@@ -982,7 +946,6 @@ class DetailJsonCapture:
                 self._component_target = frame.url
         except Exception:
             self._component_invalid = True
-
     def observe_component_lifetime(self, *, check_cancel=None):
         """Value-free retained Document and structural owner evidence only."""
         self._cancel(check_cancel)
@@ -1012,6 +975,51 @@ class DetailJsonCapture:
             attempt=self.attempt, record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
         self._component_observed = True
         return proof
+    def observe_l8_lifetime(self, *, check_cancel=None):
+        """Stronger L8-only structural history, armed before the inspected View."""
+        self._l8_refusal = None
+        self._cancel(check_cancel)
+        self._verify_binding()
+        self._l8_requested = True
+        if self.observe_component_lifetime(check_cancel=check_cancel) is None:
+            self._l8_refusal = 'l8_component_lifetime'
+            return None
+        if self._l8_history is None:
+            self._l8_refusal = 'l8_history_missing'
+            return None
+        state = self._component_probe(lambda: self._l8_history.evaluate('(h) => h.sample()'), check_cancel)
+        self._verify_binding()
+        if (not isinstance(state, dict) or set(state) != {
+                'initial_clear', 'root_seen', 'root_changed', 'dependent_seen'}
+                or any(type(value) is not bool for value in state.values())):
+            self._l8_refusal = 'l8_state_shape'
+            return None
+        if state['root_changed']:
+            raise JsonSafetyError('Observed corporate L8 root history changed')
+        if not state['initial_clear']:
+            self._l8_refusal = 'l8_not_clear'
+            return None
+        if not state['root_seen']:
+            self._l8_refusal = 'l8_no_root'
+            return None
+        if state['dependent_seen']:
+            self._l8_refusal = 'l8_dependent'
+            return None
+        self._l8_refusal = None
+        return _capture_l8_lifetime({'kind': 'corporate-l8-spa-v1', 'attempt': self.attempt,
+            'record_id': self.record_id, 'source_url': self.source_url, 'detail_url': self._bound_url,
+            'fresh_root': True, 'stable_root': True, 'no_dependent_forms': True},
+            attempt=self.attempt, record_id=self.record_id,
+            source_url=self.source_url, detail_url=self._bound_url)
+    def l8_refusal_reason(self):
+        """Bounded enum naming the L8 guard that refused, or None."""
+        return self._l8_refusal
+    def l8_refuse(self, reason):
+        """Record a finite L8 guard name; never a value, URL, or digest."""
+        self._l8_refusal = reason
+
+class _L7L10BLifetimeMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def _l7_probe(self, operation, check_cancel=None):
         self._cancel(check_cancel)
@@ -1024,7 +1032,6 @@ class DetailJsonCapture:
             value = None
         self._cancel(check_cancel)
         return value
-
     def _l7_state(self, state):
         if (not isinstance(state, dict) or set(state) != {'available', 'changed', 'complete'}
                 or any(type(value) is not bool for value in state.values())):
@@ -1035,7 +1042,6 @@ class DetailJsonCapture:
         if not state['available']:
             self._l7_unavailable = True
         return state
-
     def _l10b_state(self, state):
         if (not isinstance(state, dict) or set(state) != {'available', 'changed', 'complete'}
                 or any(type(value) is not bool for value in state.values())):
@@ -1046,7 +1052,6 @@ class DetailJsonCapture:
         if not state['available']:
             self._l10b_unavailable = True
         return state
-
     def bind_l10b_structure(self, form, tab, panel, *, phase, check_cancel=None):
         """Retain real original owners at both enabled observation boundaries."""
         if phase not in ('start', 'end'):
@@ -1077,7 +1082,6 @@ class DetailJsonCapture:
                         handle.dispose()
                     except Exception:  # nosec B110 - Owned cleanup preserves Stop and original failure.
                         pass
-
     def observe_l10b_lifetime(self, *, check_cancel=None):
         self._l10b_requested = True
         if self.observe_component_lifetime(check_cancel=check_cancel) is None or self._l10b_history is None:
@@ -1096,12 +1100,10 @@ class DetailJsonCapture:
             'fresh_root': True, 'fresh_form': True, 'stable_root': True,
             'stable_form': True, 'enabled_boundaries': True}, attempt=self.attempt,
             record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
-
     def _l7_gate(self, name):
         # Fixed enum only; the optional L7 proof must name its own refusal.
         diagnostics.record('corporate.l7_capture_gate', corporate_l7_capture_gate=name)
         return False
-
     def _l7_arm_state(self):
         """Record only the fixed arming precondition of the optional L7 history."""
         history = self._l7_history
@@ -1115,7 +1117,6 @@ class DetailJsonCapture:
             return
         name = {'ok': 'clear', 'initial': 'occupied', 'document': 'document'}.get(reason, 'unsupported')
         diagnostics.record('corporate.l7_history_arm', corporate_l7_history_arm=name)
-
     def bind_l7_structure(self, form, grid, table, tab, panel, *, phase, check_cancel=None):
         """Bind real held nodes twice; never adopt replacements after start."""
         self._cancel(check_cancel)
@@ -1172,21 +1173,6 @@ class DetailJsonCapture:
                     handle.dispose()
                 except Exception:  # nosec B110 - Cleanup cannot replace Stop or safety refusal.
                     pass
-
-    def bind_l10d_structure(self, form, tab, panel, *, phase, check_cancel=None):
-        """D-specific boundaries only, never a final sequential end sampler."""
-        def cancel():
-            self._cancel(check_cancel)
-        cancel()
-        if phase not in ('start', 'end'):
-            raise ValueError('Unknown L10-D structural boundary')
-        self._l10d_history.requested = True
-        if self.observe_component_lifetime(check_cancel=check_cancel) is None:
-            return False
-        bound = self._l10d_history.bind(form, tab, panel, phase=phase, cancel=cancel)
-        self._verify_binding()
-        return bound and self.observe_component_lifetime(check_cancel=check_cancel) is not None
-
     def observe_l7_lifetime(self, *, check_cancel=None):
         """Candidate only: drain resamples independently inside its final fence."""
         self._cancel(check_cancel)
@@ -1208,6 +1194,9 @@ class DetailJsonCapture:
             attempt=self.attempt, record_id=self.record_id,
             source_url=self.source_url, detail_url=self._bound_url)
 
+class _L10CLifetimeMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
+
     def _l10c_probe(self, operation, check_cancel=None):
         self._cancel(check_cancel)
         try:
@@ -1223,7 +1212,6 @@ class DetailJsonCapture:
         if self._component_invalid:
             raise JsonSafetyError('Observed submitted component lifetime changed')
         return value
-
     def _l10c_state(self, state):
         if (not isinstance(state, dict) or set(state) - {'why'} != {'available', 'changed', 'complete'}
                 or any(type(state[key]) is not bool for key in ('available', 'changed', 'complete'))
@@ -1238,7 +1226,6 @@ class DetailJsonCapture:
             self._l10c_state_reason = 'unavailable'
             self._l10c_unavailable_why = state.get('why', '')
         return state
-
     def bind_l10c_structure(self, form, grid, table, tab, panel, *, phase, check_cancel=None):
         """C-owned disabled controls and child nodes; never adopt a remount."""
         if phase not in ('start', 'end'):
@@ -1291,7 +1278,6 @@ class DetailJsonCapture:
                         handle.dispose()
                     except Exception:  # nosec B110 - Cleanup preserves Stop and safety failure.
                         pass
-
     def observe_l10c_lifetime(self, *, check_cancel=None, _final=False):
         """Final=True is the last browser RPC; no later parent/sibling probe."""
         self._cancel(check_cancel)
@@ -1329,51 +1315,22 @@ class DetailJsonCapture:
                              'stable_grid', 'stable_controls', 'enabled_boundaries'), True)},
             attempt=self.attempt, record_id=self.record_id,
             source_url=self.source_url, detail_url=self._bound_url)
-
-    def observe_l8_lifetime(self, *, check_cancel=None):
-        """Stronger L8-only structural history, armed before the inspected View."""
-        self._l8_refusal = None
-        self._cancel(check_cancel)
-        self._verify_binding()
-        self._l8_requested = True
+    def bind_l10d_structure(self, form, tab, panel, *, phase, check_cancel=None):
+        """D-specific boundaries only, never a final sequential end sampler."""
+        def cancel():
+            self._cancel(check_cancel)
+        cancel()
+        if phase not in ('start', 'end'):
+            raise ValueError('Unknown L10-D structural boundary')
+        self._l10d_history.requested = True
         if self.observe_component_lifetime(check_cancel=check_cancel) is None:
-            self._l8_refusal = 'l8_component_lifetime'
-            return None
-        if self._l8_history is None:
-            self._l8_refusal = 'l8_history_missing'
-            return None
-        state = self._component_probe(lambda: self._l8_history.evaluate('(h) => h.sample()'), check_cancel)
+            return False
+        bound = self._l10d_history.bind(form, tab, panel, phase=phase, cancel=cancel)
         self._verify_binding()
-        if (not isinstance(state, dict) or set(state) != {
-                'initial_clear', 'root_seen', 'root_changed', 'dependent_seen'}
-                or any(type(value) is not bool for value in state.values())):
-            self._l8_refusal = 'l8_state_shape'
-            return None
-        if state['root_changed']:
-            raise JsonSafetyError('Observed corporate L8 root history changed')
-        if not state['initial_clear']:
-            self._l8_refusal = 'l8_not_clear'
-            return None
-        if not state['root_seen']:
-            self._l8_refusal = 'l8_no_root'
-            return None
-        if state['dependent_seen']:
-            self._l8_refusal = 'l8_dependent'
-            return None
-        self._l8_refusal = None
-        return _capture_l8_lifetime({'kind': 'corporate-l8-spa-v1', 'attempt': self.attempt,
-            'record_id': self.record_id, 'source_url': self.source_url, 'detail_url': self._bound_url,
-            'fresh_root': True, 'stable_root': True, 'no_dependent_forms': True},
-            attempt=self.attempt, record_id=self.record_id,
-            source_url=self.source_url, detail_url=self._bound_url)
+        return bound and self.observe_component_lifetime(check_cancel=check_cancel) is not None
 
-    def l8_refusal_reason(self):
-        """Bounded enum naming the L8 guard that refused, or None."""
-        return self._l8_refusal
-
-    def l8_refuse(self, reason):
-        """Record a finite L8 guard name; never a value, URL, or digest."""
-        self._l8_refusal = reason
+class _ReferenceProvidersMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def observe_corporate_reference_providers(self, *, check_cancel=None):
         """Optional once-only loaded-source proof; never fetch a reference catalog."""
@@ -1432,13 +1389,11 @@ class DetailJsonCapture:
             'detail_url': self._bound_url, 'builds': observed}, attempt=self.attempt,
             record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
         return dict(observed)
-
     def acquire_l4_catalogs(self, form, *, check_cancel=None):
         return self._acquire_corporate_catalogs(form, owner='rshshr-citr-l4-form',
             urls=tuple(CORPORATE_L4_REFERENCE_URLS.values()), passive_url=None,
             maximum=L4_CATALOG_MAX_BYTES, timeout_ms=L4_CATALOG_TIMEOUT_MS,
             receipt='l4_acquisition', event='corporate.l4_catalog_acquisition', check_cancel=check_cancel)
-
     def acquire_l10a_catalogs(self, form, *, original_form, tab, grid, table, columns, check_cancel=None):
         return self._acquire_corporate_catalogs(form, owner='rshshr-citr-l10a-form',
             urls=CORPORATE_L10A_ACQUISITION_URLS, passive_url=CORPORATE_COUNTRY_REFERENCE_URL,
@@ -1446,7 +1401,6 @@ class DetailJsonCapture:
             event='corporate.l10a_catalog_acquisition', check_cancel=check_cancel,
             owned={'original': original_form, 'tab': tab, 'originalGrid': grid,
                    'originalTable': table, 'columns': columns})
-
     def acquire_induk_rate_catalog(self, form, *, check_cancel=None):
         from coretax_corporate_projection import induk_rate_reviewed
         if not induk_rate_reviewed((self._reference_providers or {}).get('builds')):
@@ -1456,9 +1410,11 @@ class DetailJsonCapture:
             maximum=INDUK_RATE_CATALOG_MAX_BYTES, timeout_ms=5000,
             receipt='induk_rate_acquisition', event='corporate.induk_rate_acquisition',
             check_cancel=check_cancel)
-
     def l10a_catalog_attempts(self):
         return frozenset(self._l10a_dispatch_boundaries)
+
+class _CorporateCatalogMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def _acquire_corporate_catalogs(self, form, *, owner, urls, passive_url, maximum,
                                     timeout_ms, receipt, event, check_cancel, owned=None):
@@ -1642,6 +1598,9 @@ class DetailJsonCapture:
         self._reference_providers = {**self._reference_providers, receipt: fact}
         return acquired
 
+class _CaptureSealingMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
+
     def _final_lifetimes(self, lifetime, l8_lifetime, l7_lifetime, l10b_lifetime,
                          l10c_lifetime=None, *, check_cancel=None):
         """Only narrow candidates, with every requested history in one last RPC.
@@ -1697,12 +1656,136 @@ class DetailJsonCapture:
         # A final snapshot cannot create a capability that was not offered by
         # its own observer, or repair an unavailable parent/child candidate.
         return lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime
+    def drain(self, check_cancel=None):
+        self._cancel(check_cancel)
+        self._verify_binding()
+        if self._result is not None:
+            return json.loads(json.dumps(self._result))
+        deadline = time.monotonic() + self._limits['drain_seconds']
+        while self._requests:
+            self._cancel(check_cancel)
+            self._verify_binding()
+            if time.monotonic() >= deadline:
+                self._counts['pending'] = len(self._requests)
+                self._reason('response-pending')
+                break
+            ready = next(((request, entry) for request, entry in self._requests.items()
+                          if entry['state'] in ('finished', 'failed')), None)
+            if ready is None:
+                self._bound.wait_for_timeout(100)
+                continue
+            request, entry = ready
+            try:
+                if entry['state'] == 'failed':
+                    self._counts['failed'] += 1
+                else:
+                    self._process(entry, deadline, check_cancel)
+            finally:
+                self._requests.pop(request, None)
+            del request, entry, ready
+        self._requests.clear()
+        self._cancel(check_cancel)
+        self._verify_binding()
+        seen_before_clock = self._seen
+        clock_end = self._sample_clock(self._bound, check_cancel)
+        lifetime = self.observe_component_lifetime(check_cancel=check_cancel)
+        l8_lifetime = self.observe_l8_lifetime(check_cancel=check_cancel) if self._l8_requested else None
+        l7_lifetime = self.observe_l7_lifetime(check_cancel=check_cancel) if self._l7_requested else None
+        l10b_lifetime = self.observe_l10b_lifetime(check_cancel=check_cancel) if self._l10b_requested else None
+        # Produce every requested child candidate first; the joint snapshot may
+        # only narrow it, never create or repair it, and owns the final clock.
+        l10c_candidate = (self.observe_l10c_lifetime(check_cancel=check_cancel)
+                         if self._l10c_requested else None)
+        lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = self._final_lifetimes(
+            lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_candidate,
+            check_cancel=check_cancel)
+        if self._l10c_requested:
+            # The joint snapshot owns the final clock. Only an actually offered
+            # C fact needs its own last RPC to re-prove that clock; when C was
+            # never offered, the joint turn clock still belongs to this capture
+            # and must survive an unavailable C candidate.
+            if self._l10c_offered:
+                clock_end = None
+                if lifetime is not None and self._final_clock is not None:
+                    l10c_final = self.observe_l10c_lifetime(check_cancel=check_cancel, _final=True)
+                    if l10c_final is not None:
+                        l10c_lifetime = l10c_final
+                        clock_end = self._final_clock
+                    else:
+                        l10c_lifetime = None
+                if l10c_lifetime is None:
+                    self._reason('corporate-l10c-not-sealed')
+            elif self._final_clock is not None:
+                # No C fact to seal: the joint snapshot clock is the capture's
+                # final clock, not a pre-final sample.
+                clock_end = self._final_clock
+        self._cancel(check_cancel)
+        self._verify_binding()
+        if self._requests or self._seen != seen_before_clock:
+            # Evaluating environment metadata pumps browser events too. A late
+            # reply may already be excluded by MIME and absent from _requests.
+            # It is outside the final drain, never an empty/complete set.
+            self._counts['pending'] += len(self._requests)
+            self._reason('response-after-final-drain')
+            self._requests.clear()
+        self._record_unconsumed_masa_seeds()
+        result = {'version': 1, 'attempt': self.attempt, 'record_id': self.record_id,
+                  'scope': list(self.scope), 'source_url': self.source_url, 'detail_url': self._bound_url,
+                  'limits': dict(self._limits), 'counts': dict(self._counts),
+                  'complete': not self._reasons, 'reasons': list(self._reasons),
+                  'responses': list(self._responses), 'credentials_accessed': False}
+        if lifetime is not None:
+            result['component_lifetime'] = lifetime
+        if l8_lifetime is not None:
+            result['corporate_l8_lifetime'] = l8_lifetime
+        if l7_lifetime is not None and lifetime is not None:
+            result['corporate_l7_lifetime'] = l7_lifetime
+        if l10b_lifetime is not None and lifetime is not None:
+            result['corporate_l10b_lifetime'] = l10b_lifetime
+        if l10c_lifetime is not None and lifetime is not None:
+            result['corporate_l10c_lifetime'] = l10c_lifetime
+        if self._clock_start is not None and clock_end is not None:
+            try:
+                result['clock_interval'] = _capture_clock_interval({
+                    'attempt': self.attempt, 'start_ms': self._clock_start['epoch_ms'],
+                    'end_ms': clock_end['epoch_ms'], 'timezone': clock_end['timezone']}, self.attempt)
+            except JsonSafetyError:
+                pass  # An unavailable/reversed sample cannot authorize dated selection.
+        if (self._reference_providers is not None and lifetime is not None
+                and 'clock_interval' in result):
+            providers = deepcopy(self._reference_providers)
+            l4_receipt = providers.get('l4_acquisition')
+            if l4_receipt and any((url, sequence) not in self._l4_successful_envelopes
+                    or sum(item['url'] == url for item in self._observations) != 1
+                    for url, sequence in l4_receipt.items()):
+                providers.pop('l4_acquisition')
+            receipt = providers.get('l10a_acquisition')
+            if receipt and (not _valid_l10a_receipt(receipt, self._responses,
+                    self._l10a_successful_envelopes, self._bound_url)
+                    or any(sum(item['url'] == url for item in self._observations) != 1
+                           for url in receipt['responses'])):
+                providers.pop('l10a_acquisition')
+            rate_receipt = providers.get('induk_rate_acquisition')
+            if rate_receipt and (not _valid_induk_rate_receipt(rate_receipt, self._responses,
+                    self._induk_rate_successful_envelopes, self._bound_url)
+                    or any(sum(item['url'] == url for item in self._observations) != 1
+                           for url in rate_receipt)):
+                providers.pop('induk_rate_acquisition')
+            result['corporate_reference_providers'] = providers
+        raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
+        manifest = self._write('manifest.json', raw, check_cancel)
+        self._cancel(check_cancel)
+        self._manifest_hash = hashlib.sha256(raw).hexdigest()
+        self._result = {**result, 'manifest': manifest, 'manifest_sha256': self._manifest_hash}
+        return json.loads(json.dumps(self._result))
+
+class _RequestEventsMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def _candidate(self, target, frame):
         return (target.context is self.context and frame is target.main_frame
                 and frame.parent_frame is None
                 and (target is self.page or target.opener() is self.page))
-
     def _on_request(self, request):
         if not self._active or self._result is not None:
             return
@@ -1744,13 +1827,22 @@ class DetailJsonCapture:
             observation = {'target': target, 'frame_url': frame.url, 'url': request.url,
                            'method': request.method, 'request_json': request_json,
                            'sequence': self._seen, 'status': None}
+            direct_dispatch = self._record_masa_direct_sequence(request.url, self._seen)
             self._observations.append(observation)
             self._requests[request] = {**observation, 'frame': frame,
                                        'observation': observation,
-                                       'state': 'pending', 'response': None}
+                                       'state': 'pending', 'response': None,
+                                       'masa_direct': direct_dispatch}
         except Exception:
             # Driver/JSON exception text may contain credentials; never persist it.
             self._reason('request-context-unavailable')
+
+    def _record_masa_direct_sequence(self, url, sequence):
+        direct_dispatch = getattr(self, '_masa_dispatch_active', 0) > 0
+        direct_sequences = getattr(self, '_masa_direct_sequences', None)
+        if direct_dispatch and direct_sequences is not None:
+            direct_sequences.setdefault(url, set()).add(sequence)
+        return direct_dispatch
 
     def _on_response(self, response):
         entry = self._requests.get(response.request)
@@ -1780,12 +1872,10 @@ class DetailJsonCapture:
         except Exception:
             entry['state'] = 'failed'
             self._reason('response-metadata-unavailable')
-
     def _on_finished(self, request):
         entry = self._requests.get(request)
         if entry is not None and entry['state'] != 'failed':
             entry['state'] = 'finished'
-
     @staticmethod
     def _failed_endpoint_role(url):
         if url == UNIFIKASI_REFERENCE_URL or url in PPH21_REFERENCE_URLS:
@@ -1805,209 +1895,220 @@ class DetailJsonCapture:
             for name in ('la1', 'la2', 'lb1', 'lb2', 'lb3', 'lc')
         })
         return roles.get(url, 'other')
-
     def _on_failed(self, request):
         entry = self._requests.get(request)
         if entry is not None:
             entry['state'] = 'failed'
-            self._reason('request-failed')
+            # One initial natural Masa grid seed may quarantine only itself.
+            # The observer re-enters the tab for one fresh natural seed, then
+            # direct acquisition resumes from that verified replacement. No
+            # synthetic retry is created here; every other failure is poison.
+            endpoint = entry['url']
+            is_masa_grid = (
+                getattr(self, 'masa_api_first', False)
+                and entry.get('method') == 'POST'
+                and (getattr(self, '_masa_tax', None), endpoint) in _masa_grid_roles()
+            )
+            quarantined = False
+            if is_masa_grid:
+                body = entry.get('request_json')
+                failed = self._masa_failed_seeds.get(endpoint)
+                sequence = entry.get('sequence')
+                prior_natural = any(
+                    item.get('target') is entry.get('target')
+                    and item.get('url') == endpoint
+                    and type(item.get('sequence')) is int
+                    and item['sequence'] < sequence
+                    for item in self._observations
+                )
+                direct_sequences = getattr(self, '_masa_direct_sequences', {}).get(endpoint, set())
+                direct_request = entry.get('masa_direct') or sequence in direct_sequences
+                quarantined = (
+                    not self._reasons
+                    and self._result is None
+                    and entry.get('status') not in (401, 403)
+                    and not getattr(self, '_masa_dispatch_active', 0)
+                    and not direct_request
+                    and not prior_natural
+                    and endpoint not in self._masa_seed_reacquire_attempted
+                    and endpoint not in self._masa_consumed_seeds
+                    and endpoint not in getattr(self, '_masa_completed_endpoints', set())
+                    and not failed
+                    and isinstance(body, dict)
+                    and body.get('ReturnSheetRecordId') == self.record_id
+                )
+                if quarantined:
+                    self._masa_failed_seeds.setdefault(endpoint, set()).add(sequence)
+                elif entry.get('status') in (401, 403):
+                    self._reason('authorization-rejected')
+                else:
+                    self._reason('request-failed')
+            else:
+                self._reason('request-failed')
             diagnostics.record('json.request_failed', level='WARNING',
-                               failed_endpoint_role=self._failed_endpoint_role(entry['url']))
+                               failed_endpoint_role=self._failed_endpoint_role(endpoint))
 
-    def bind_detail_page(self, detail):
-        self._cancel()
-        if (not self._active or detail.context is not self.context or detail.is_closed()
-                or not self._detail_matches(detail.url)
-                or detail is not self.page and detail.opener() is not self.page):
-            raise JsonSafetyError('Detail page does not belong to this selected capture attempt')
-        if self._bound is not None and self._bound is not detail:
-            raise JsonSafetyError('Detail page changed inside a capture attempt')
-        self._bound = detail
-        self._bound_url = detail.url
-        if self.masa_api_first:
-            from playwright.sync_api import Error as PlaywrightError
-            from coretax_portal_request import dispose_owned_document
-            if self._masa_document is not None:
-                dispose_owned_document(self._masa_document)
-                self._masa_document = None
-            try:
-                self._masa_document = detail.evaluate_handle('() => document')
-            except PlaywrightError:
-                self._cancel()
-                self._masa_document = None
-        self._observations = [item for item in self._observations if item['target'] is detail]
-        for request, entry in list(self._requests.items()):
-            if entry['target'] is not detail:
-                self._requests.pop(request)
-                self._counts['excluded'] += 1
+class _CaptureCustodyMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
-    def _verify_binding(self):
-        if (not self._active or self._bound is None or self._bound.is_closed()
-                or self._bound.context is not self.context or self._bound.url != self._bound_url
-                or not self._detail_matches(self._bound.url)):
-            raise JsonSafetyError('Verified detail page binding changed or is missing')
-
-    def _write(self, name, raw, check_cancel=None):
+    def iter_bodies(self, check_cancel=None):
         self._cancel(check_cancel)
-        directory = self.folder / self._relative
-        self._hold(directory)
-        path = directory / name
-        with path.open('xb') as stream:
-            for offset in range(0, len(raw), 65536):
+        if self._result is None:
+            raise JsonSafetyError('Capture must be drained before resolving body references')
+        try:
+            self._hold(self.folder / self._relative)
+            with locked_file(self.folder / self._result['manifest']) as stream:
+                manifest = stream.read()
+            if hashlib.sha256(manifest).hexdigest() != self._manifest_hash:
+                raise JsonSafetyError('Private capture manifest changed')
+            saved = _json(manifest)
+            if saved['attempt'] != self.attempt or saved['scope'] != self.scope or saved['record_id'] != self.record_id:
+                raise JsonSafetyError('Private capture scope or attempt changed')
+            clock = (_capture_clock_interval(saved['clock_interval'], self.attempt)
+                     if 'clock_interval' in saved else None)
+            lifetime = (_capture_component_lifetime(saved['component_lifetime'], attempt=self.attempt,
+                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
+                if 'component_lifetime' in saved else None)
+            providers = (_capture_corporate_reference_providers(saved['corporate_reference_providers'],
+                attempt=self.attempt, record_id=self.record_id,
+                source_url=self.source_url, detail_url=self._bound_url)
+                if 'corporate_reference_providers' in saved else None)
+            if providers is not None and (lifetime is None or clock is None):
+                raise JsonSafetyError('Private reference providers lack original lifetime or clock')
+            l8_lifetime = (_capture_l8_lifetime(saved['corporate_l8_lifetime'], attempt=self.attempt,
+                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
+                if 'corporate_l8_lifetime' in saved else None)
+            l7_lifetime = (_capture_l7_lifetime(saved['corporate_l7_lifetime'], attempt=self.attempt,
+                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
+                if 'corporate_l7_lifetime' in saved else None)
+            l10b_lifetime = (_capture_l10b_lifetime(saved['corporate_l10b_lifetime'], attempt=self.attempt,
+                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
+                if 'corporate_l10b_lifetime' in saved else None)
+            if l10b_lifetime is not None and lifetime is None:
+                raise JsonSafetyError('Private L10-B history lacks its component lifetime')
+            l10c_lifetime = (_capture_l10c_lifetime(saved['corporate_l10c_lifetime'], attempt=self.attempt,
+                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
+                if 'corporate_l10c_lifetime' in saved else None)
+            if l7_lifetime is not None and lifetime is None:
+                raise JsonSafetyError('Private L7 history lacks its component lifetime')
+            if l10c_lifetime is not None and lifetime is None:
+                raise JsonSafetyError('Private L10-C history lacks its component lifetime')
+            if l8_lifetime is not None and lifetime is None:
+                raise JsonSafetyError('Private L8 history lacks its component lifetime')
+            from coretax_corporate_l10d import validate_lifetime
+            l10d_lifetime = (validate_lifetime(saved['corporate_l10d_lifetime'], lifetime)
+                if 'corporate_l10d_lifetime' in saved else None)
+            for descriptor in saved['responses']:
                 self._cancel(check_cancel)
-                stream.write(raw[offset:offset + 65536])
-            self._cancel(check_cancel)
-        self._hold(directory)
-        return path.relative_to(self.folder).as_posix()
+                relative = Path(descriptor['relative_path'])
+                if (relative.is_absolute() or '..' in relative.parts or relative.parent != self._relative
+                        or descriptor['attempt'] != self.attempt or 'clock_interval' in descriptor
+                        or 'component_lifetime' in descriptor or 'corporate_l8_lifetime' in descriptor
+                        or 'corporate_l7_lifetime' in descriptor or 'corporate_reference_providers' in descriptor or 'corporate_l10b_lifetime' in descriptor or 'corporate_l10c_lifetime' in descriptor or 'corporate_l10d_lifetime' in descriptor):
+                    raise JsonSafetyError('Unsafe private response reference')
+                self._hold(self.folder / self._relative)
+                with locked_file(self.folder / relative) as stream:
+                    raw = stream.read(self._limits['body_bytes'] + 1)
+                if (len(raw) != descriptor['bytes'] or len(raw) > self._limits['body_bytes']
+                        or hashlib.sha256(raw).hexdigest() != descriptor['sha256']):
+                    raise JsonSafetyError('Private response bytes changed')
+                self._cancel(check_cancel)
+                payload = _json(raw)
+                if _has_secret(payload):
+                    raise JsonSafetyError('Private response no longer meets privacy policy')
+                self._cancel(check_cancel)
+                context = dict(descriptor)
+                if clock is not None:
+                    context['clock_interval'] = dict(clock)
+                if lifetime is not None:
+                    context['component_lifetime'] = dict(lifetime)
+                if providers is not None:
+                    context['corporate_reference_providers'] = deepcopy(providers)
+                if l8_lifetime is not None:
+                    context['corporate_l8_lifetime'] = dict(l8_lifetime)
+                if l7_lifetime is not None:
+                    context['corporate_l7_lifetime'] = dict(l7_lifetime)
+                if l10b_lifetime is not None:
+                    context['corporate_l10b_lifetime'] = dict(l10b_lifetime)
+                if l10c_lifetime is not None:
+                    context['corporate_l10c_lifetime'] = dict(l10c_lifetime)
+                if l10d_lifetime is not None:
+                    context['corporate_l10d_lifetime'] = dict(l10d_lifetime)
+                yield {'body': raw, 'payload': payload, 'context': context}
+                del raw, payload
+        except (OSError, ValueError, KeyError, TypeError):
+            raise JsonSafetyError('Private capture references cannot be safely resolved') from None
+    def close(self):
+        self._active = False
+        self._requests.clear()
+        self._observations.clear()
+        if self._l10b_history is not None:
+            try:
+                self._l10b_history.evaluate('(h) => h.disconnect()')
+            except Exception:  # nosec B110 - Owned cleanup preserves Stop and original failure.
+                pass
+            try:
+                self._l10b_history.dispose()
+            except Exception:  # nosec B110 - Owned cleanup preserves Stop and original failure.
+                pass
+            self._l10b_history = None
+        if self._l10c_history is not None:
+            try:
+                self._l10c_history.evaluate('(h) => h.disconnect()')
+            except Exception:  # nosec B110 - Cleanup preserves original outcome.
+                pass
+            try:
+                self._l10c_history.dispose()
+            except Exception:  # nosec B110 - Cleanup preserves original outcome.
+                pass
+            self._l10c_history = None
+        self._l10d_history.close()
+        if self._l7_history is not None:
+            try:
+                self._l7_history.evaluate('(h) => h.disconnect()')
+            except Exception:  # nosec B110 - Owned cleanup must preserve the original outcome.
+                pass
+            try:
+                self._l7_history.dispose()
+            except Exception:  # nosec B110 - Owned cleanup must preserve the original outcome.
+                pass
+            self._l7_history = None
+        if self._l8_history is not None:
+            try:
+                self._l8_history.evaluate('(h) => h.disconnect()')
+            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
+                pass
+            try:
+                self._l8_history.dispose()
+            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
+                pass
+            self._l8_history = None
+        if self._component_listener is not None:
+            try:
+                self.page.remove_listener('framenavigated', self._component_listener)
+            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
+                pass
+            self._component_listener = None
+        if self._component_document is not None:
+            try:
+                self._component_document.dispose()
+            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
+                pass
+            self._component_document = None
+        if self._masa_document is not None:
+            from coretax_portal_request import dispose_owned_document
+            dispose_owned_document(self._masa_document)
+            self._masa_document = None
+        for event, callback in reversed(self._listeners):
+            try:
+                self.context.remove_listener(event, callback)
+            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
+                pass  # Context may already be disposed; never close user pages.
+        self._listeners.clear()
+        self._guard.close()
 
-    def _process(self, entry, deadline, check_cancel, *, maximum_bytes=None) -> bytes | None:
-        self._cancel(check_cancel)
-        self._verify_binding()
-        response = entry['response']
-        if response is None:
-            self._reason('response-metadata-unavailable')
-            return None
-        declared = entry.get('content_length')
-        maximum = self._limits['body_bytes']
-        if maximum_bytes is not None:
-            maximum = min(maximum, maximum_bytes)
-        l4_dispatch = self._l4_dispatch_boundaries.get(entry['url'])
-        l10a_dispatch = self._l10a_dispatch_boundaries.get(entry['url'])
-        active_l4 = l4_dispatch is not None and entry['sequence'] > l4_dispatch
-        if active_l4:
-            maximum = min(maximum, L4_CATALOG_MAX_BYTES)
-        if l10a_dispatch is not None and entry['sequence'] > l10a_dispatch:
-            maximum = min(maximum, L10A_CATALOG_MAX_BYTES)
-        rate_dispatch = self._induk_rate_dispatch_boundaries.get(entry['url'])
-        active_rate = rate_dispatch is not None and entry['sequence'] > rate_dispatch
-        if active_rate:
-            maximum = min(maximum, INDUK_RATE_CATALOG_MAX_BYTES)
-        if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
-                                     or int(declared) > maximum):
-            self._reason('body-size-limit')
-            return None
-        if declared is not None and int(declared) + self._read_bytes > self._limits['attempt_bytes']:
-            self._reason('attempt-byte-limit')
-            return None
-        # Driver membaca seluruh body sekaligus; batas byte/waktu diperiksa lagi
-        # sesudahnya, sehingga batas ini bukan jaminan RAM atau interupsi seketika.
-        try:
-            raw = response.body()
-        except Exception:
-            self._reason('body-read-failed')
-            return None
-        self._cancel(check_cancel)
-        self._verify_binding()
-        if time.monotonic() >= deadline:
-            self._reason('drain-deadline')
-            return None
-        if not isinstance(raw, bytes) or len(raw) > maximum:
-            self._reason('body-size-limit')
-            return None
-        self._read_bytes += len(raw)
-        if self._read_bytes > self._limits['attempt_bytes']:
-            self._reason('attempt-byte-limit')
-            return None
-        try:
-            payload = _json(raw)
-            secret = _has_secret(payload)
-        except (ValueError, JsonSafetyError, RecursionError, UnicodeError):
-            self._reason('invalid-json')
-            return None
-        if secret:
-            self._reason('secret-body')
-            return None
-        successful = isinstance(payload, dict) and payload.get('IsSuccessful') is True
-        if entry['url'] in _L10A_CATALOG_EVIDENCE_URLS and successful:
-            self._l10a_successful_envelopes.add((entry['url'], entry['sequence']))
-        del payload
-        self._cancel(check_cancel)
-        self._verify_binding()
-        relative = self._write(f'response-{len(self._responses) + 1:04d}.json', raw, check_cancel)
-        self._responses.append({'relative_path': relative, 'bytes': len(raw),
-                                'sha256': hashlib.sha256(raw).hexdigest(),
-                                'url': entry['url'], 'method': entry['method'], 'status': entry['status'],
-                                'frame_url': entry['frame_url'], 'sequence': entry['sequence'],
-                                'attempt': self.attempt, 'record_id': self.record_id,
-                                'scope': list(self.scope), 'request_json': entry['request_json'],
-                                'identity_validated': False})
-        self._counts['accepted'] += 1
-        if active_l4 and successful:
-            self._l4_successful_envelopes.add((entry['url'], entry['sequence']))
-        if active_rate and successful:
-            self._induk_rate_successful_envelopes.add((entry['url'], entry['sequence']))
-        return raw
-
-    def _l3b_take_packet(self, url, query, method, deadline, check_cancel, *, after=0, sequence=None):
-        # Exactly one finished, nonredirected response from the existing owned
-        # observer. Do not infer custody from the in-page fetch return.
-        while time.monotonic() < deadline:
-            self._cancel(check_cancel)
-            self._verify_binding()
-            if self._reasons:
-                return None
-            matches = [item for item in self.request_observations()
-                       if item['url'] == url and item['method'] == method
-                       and item['request_json'] == query and item['sequence'] > after
-                       and (sequence is None or item['sequence'] == sequence)]
-            if len(matches) > 1:
-                return None
-            if matches:
-                seq = matches[0]['sequence']
-                found = [(req, entry) for req, entry in self._requests.items()
-                         if entry['sequence'] == seq]
-                if len(found) != 1:
-                    return None
-                req, entry = found[0]
-                if (getattr(req, 'redirected_from', None) is not None
-                        or getattr(req, 'redirected_to', None) is not None
-                        or entry['state'] == 'failed'):
-                    return None
-                if entry['state'] == 'finished':
-                    if entry.get('status') != 200:
-                        return None
-                    try:
-                        raw = self._process(entry, deadline, check_cancel, maximum_bytes=4 * 1024 * 1024)
-                    finally:
-                        self._requests.pop(req, None)
-                    self._cancel(check_cancel)
-                    self._verify_binding()
-                    return raw if (time.monotonic() < deadline and isinstance(raw, bytes)
-                                   and len(raw) <= 4 * 1024 * 1024) else None
-            self._bound.wait_for_timeout(min(50, max(1, (deadline - time.monotonic()) * 1000)))
-        return None
-
-    def _l3b_take_catalog(self, deadline, check_cancel):
-        from coretax_json import CORPORATE_L3_REFERENCE_URLS
-
-        url = CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES']
-
-        def sequences():
-            return sorted(item['sequence'] for item in self.request_observations()
-                          if item['url'] == url and item['method'] == 'GET' and item['request_json'] is None)
-
-        while time.monotonic() < deadline:
-            self._cancel(check_cancel)
-            if self._reasons:
-                return None
-            observed = sequences()
-            if observed:
-                break
-            self._bound.wait_for_timeout(min(50, max(1, (deadline - time.monotonic()) * 1000)))
-        else:
-            return None
-
-        # Check byte agreement before paging L3-B. Provider-bound projection
-        # and replay verify the full snapshot again from the original packets.
-        original = None
-        for sequence in observed:
-            body = self._l3b_take_packet(url, None, 'GET', deadline, check_cancel, sequence=sequence)
-            if body is None:
-                return None
-            if original is not None and body != original:
-                raise JsonSafetyError('Corporate L3-B catalog snapshot changed')
-            original = body
-        return original if not self._reasons and sequences() == observed else None
+class _L9GroupMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def acquire_l9_group(self, table, record, endpoint, group, selector, index, max_pages,
                          check_cancel, deadline):
@@ -2162,6 +2263,9 @@ class DetailJsonCapture:
                                l9_pagination_gate='verified' if complete else gate,
                                table_ordinal=ordinal, pages=pages, total=total,
                                duration_ms=(time.monotonic() - started) * 1000)
+
+class _ReviewedGridMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def acquire_reviewed_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
         """Acquire missing L4/L10-A/L11-A pages from one admitted natural seed.
@@ -2340,274 +2444,104 @@ class DetailJsonCapture:
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
 
-    def acquire_masa_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
-        """Acquire missing Masa/PPh21 grid pages from one admitted natural seed.
+class _L3bPacketMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
-        Never change a paginator, invent a query or mix partial sources. The
-        existing _pages() and native projection/replay contracts still consume
-        only the held original observed packets.
-        """
-        from playwright.sync_api import Error as PlaywrightError
+    def _l3b_take_packet(self, url, query, method, deadline, check_cancel, *, after=0, sequence=None):
+        # Exactly one finished, nonredirected response from the existing owned
+        # observer. Do not infer custody from the in-page fetch return.
+        while time.monotonic() < deadline:
+            self._cancel(check_cancel)
+            self._verify_binding()
+            if self._reasons:
+                return None
+            matches = [item for item in self.request_observations()
+                       if item['url'] == url and item['method'] == method
+                       and item['request_json'] == query and item['sequence'] > after
+                       and (sequence is None or item['sequence'] == sequence)]
+            if len(matches) > 1:
+                return None
+            if matches:
+                seq = matches[0]['sequence']
+                found = [(req, entry) for req, entry in self._requests.items()
+                         if entry['sequence'] == seq]
+                if len(found) != 1:
+                    return None
+                req, entry = found[0]
+                if (getattr(req, 'redirected_from', None) is not None
+                        or getattr(req, 'redirected_to', None) is not None
+                        or entry['state'] == 'failed'):
+                    return None
+                if entry['state'] == 'finished':
+                    if entry.get('status') != 200:
+                        return None
+                    try:
+                        raw = self._process(entry, deadline, check_cancel, maximum_bytes=4 * 1024 * 1024)
+                    finally:
+                        self._requests.pop(req, None)
+                    self._cancel(check_cancel)
+                    self._verify_binding()
+                    return raw if (time.monotonic() < deadline and isinstance(raw, bytes)
+                                   and len(raw) <= 4 * 1024 * 1024) else None
+            self._bound.wait_for_timeout(min(50, max(1, (deadline - time.monotonic()) * 1000)))
+        return None
+    def _l3b_take_catalog(self, deadline, check_cancel):
+        from coretax_json import CORPORATE_L3_REFERENCE_URLS
 
-        from coretax_corporate_projection import _active_grid_payload
-        from coretax_json import _UnsupportedMetadata, _corporate_integer, _paginator_total
-        from coretax_l3b_native import _payload
-        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+        url = CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES']
 
-        tax = (record.get('meta', {}).get('Jenis Pajak')
-               if isinstance(record, dict) and isinstance(record.get('meta'), dict) else None)
-        role = _masa_grid_roles().get((tax, endpoint))
-        role_event = role[5] if role is not None else None
-        role_token = {'masa.ppn_direct_acquisition': 'ppn',
-                      'masa.unifikasi_direct_acquisition': 'unifikasi',
-                      'pph21.direct_acquisition': 'pph21'}.get(role_event, 'unresolved')
-        event_name = role_event if role_event is not None else 'masa.direct_acquisition_refused'
-        owner, complete, pages, total, gate = None, False, 0, None, 'session'
-        stale_document = False
-        started = time.monotonic()
-        self._cancel(check_cancel)
+        def sequences():
+            return sorted(item['sequence'] for item in self.request_observations()
+                          if item['url'] == url and item['method'] == 'GET' and item['request_json'] is None)
+
+        while time.monotonic() < deadline:
+            self._cancel(check_cancel)
+            if self._reasons:
+                return None
+            observed = sequences()
+            if observed:
+                break
+            self._bound.wait_for_timeout(min(50, max(1, (deadline - time.monotonic()) * 1000)))
+        else:
+            return None
+
+        # Check byte agreement before paging L3-B. Provider-bound projection
+        # and replay verify the full snapshot again from the original packets.
+        original = None
+        for sequence in observed:
+            body = self._l3b_take_packet(url, None, 'GET', deadline, check_cancel, sequence=sequence)
+            if body is None:
+                return None
+            if original is not None and body != original:
+                raise JsonSafetyError('Corporate L3-B catalog snapshot changed')
+            original = body
+        return original if not self._reasons and sequences() == observed else None
+    def _notify_attachment_progress(self, done, total, mode):
+        callback = getattr(self, 'on_attachment_progress', None)
+        if not callable(callback):
+            return
         try:
-            self._verify_binding()
-            if role is None:
-                gate = 'endpoint_role'
-                return False
-            if not self.masa_api_first:
-                gate = 'family_opt_in'
-                return False
-            if self._result is not None or self._reasons:
-                gate = 'session'
-                return False
-            if record['record_id'] != self.record_id:
-                gate = 'record_identity'
-                return False
-            if table.page is not self._bound:
-                gate = 'binding'
-                return False
-            if self._masa_document is None:
-                gate = 'document'
-                return False
-            if getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
-                gate = 'route_policy'
-                return False
-            gate = 'owner'
-            owner = table.element_handle(timeout=1000)
-            if owner is None:
-                return False
-            form_selector, grid_selector, table_count, grid_index, _, _ = role
-            guard = """(doc, spec) => {
-                const t=spec.table;
-                const visible=e=>!!(e?.isConnected && e.getClientRects().length &&
-                    getComputedStyle(e).visibility==='visible');
-                const wrap=spec.gridIndex===null ? null : t?.closest('ui-grid');
-                const grid=(wrap || t)?.closest(spec.grid);
-                const form=grid?.closest(spec.form);
-                const panel=form?.closest('.p-tabview-panel');
-                if(!(doc===document && location.href===spec.route &&
-                     visible(t) && visible(grid) && visible(form) && visible(panel) &&
-                     document.querySelectorAll(spec.form).length===1 &&
-                     form.querySelectorAll(spec.grid).length===1 &&
-                     [...form.querySelectorAll('table')].filter(visible).length===spec.tableCount &&
-                     [...t.querySelectorAll('table')].filter(visible).length===1 &&
-                     t.closest(spec.form)===form)) return false;
-                if(spec.gridIndex!==null){
-                    const grids=grid.querySelectorAll('ui-grid');
-                    if(!(visible(wrap) && form.querySelectorAll('ui-grid').length===spec.tableCount &&
-                        grids.length===spec.tableCount && grids[spec.gridIndex]===wrap &&
-                        wrap.querySelectorAll('p-table').length===1 && wrap.querySelector('p-table')===t)) return false;
-                } else if(!(grid.querySelectorAll('p-table').length===1 && grid.querySelector('p-table')===t)) return false;
-                if(navigator.language!=='id-ID') return 'locale';
-                if(Intl.DateTimeFormat().resolvedOptions().timeZone!=='Asia/Jakarta') return 'timezone';
-                return true;
-            }"""
-            spec = {'table': owner, 'form': form_selector, 'grid': grid_selector,
-                    'tableCount': table_count, 'gridIndex': grid_index, 'route': self._bound_url}
+            callback('L3-B', done, total, None, mode=mode)
+        except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
+            pass
 
-            def guarded_evaluate(script, arg):
-                nonlocal stale_document
-                try:
-                    return self._masa_document.evaluate(script, arg)
-                except PlaywrightError:
-                    stale_document = True
-                    raise
+    def report_attachment_fallback(self):
+        """Bounded reset at the verified DOM fallback boundary; no new RPC."""
+        self._notify_attachment_progress(0, None, 'fallback')
 
-            def bound():
-                nonlocal gate
-                self._cancel(check_cancel)
-                self._verify_binding()
-                if self._reasons:
-                    return False
-                if time.monotonic() >= deadline:
-                    gate = 'budget'
-                    return False
-                ok = guarded_evaluate(guard, spec)
-                self._cancel(check_cancel)
-                self._verify_binding()
-                if ok is True:
-                    if not self._reasons and time.monotonic() < deadline:
-                        return True
-                    if time.monotonic() >= deadline:
-                        gate = 'budget'
-                    return False
-                if ok in ('locale', 'timezone'):
-                    gate = ok
-                return False
+    def _report_l3b_progress(self, pages, total):
+        # Counts only; never expose query parameters, identity or source rows.
+        # Best-effort console output cannot authorize or interrupt capture.
+        diagnostics.record('corporate.l3b_api_progress', pages=pages, total=total,
+                           percent=100 * pages // total)
+        try:
+            print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
+        except (OSError, ValueError):
+            pass
+        self._notify_attachment_progress(pages, total, 'direct_api')
 
-            gate = 'guard'
-            if not bound():
-                return False
-            gate = 'initial_request'
-            observations = [item for item in self.request_observations() if item['url'] == endpoint]
-            if len(observations) != 1:
-                return False
-            initial = observations[0]
-            query = initial['request_json']
-            if isinstance(query, dict) and 'ReturnSheetRecordId' in query and (
-                    type(query['ReturnSheetRecordId']) is not str or query['ReturnSheetRecordId'] != self.record_id):
-                raise JsonSafetyError('Observed direct Masa grid belongs to a different selected return')
-            if (not isinstance(query, dict) or initial['method'] != 'POST'
-                    or initial['frame_url'] != self._bound_url or initial['status'] not in (None, 200)):
-                return False
-            gate = 'initial_query'
-            ppn_normal_vat = tax == 'PPN' and '/returnsheet/api/loadndvat/' in endpoint
-            seed = _masa_reviewed_grid_query(
-                query, self.record_id, ppn_normal_vat=ppn_normal_vat)
-
-            def take(q, after):
-                return self._l3b_take_packet(endpoint, q, 'POST', min(deadline, time.monotonic() + 8),
-                                             check_cancel, after=after)
-
-            def page_total(q, raw, expected=None):
-                payload = _payload(raw)
-                if not _active_grid_payload(payload):
-                    raise _UnsupportedMetadata('unsupported_direct_masa_grid_payload')
-                n = _corporate_integer(payload['TotalRecords'])
-                if expected is not None and n != expected:
-                    raise JsonSafetyError('Direct Masa grid source total changed within one query')
-                data = payload['Data']
-                if (not 0 <= n <= 100000 or not isinstance(data, list)
-                        or any(not isinstance(row, dict) for row in data)
-                        or q['First'] >= max(n, 1)
-                        or len(data) != min(q['Rows'], n - q['First'])):
-                    raise _UnsupportedMetadata('unsupported_direct_masa_grid_cardinality')
-                return n
-
-            gate = 'initial_packet'
-            raw = take(seed, initial['sequence'] - 1)
-            if raw is None:
-                if time.monotonic() >= deadline:
-                    gate = 'budget'
-                return False
-            if not bound():
-                return False
-            gate = 'initial_payload'
-            total = page_total(seed, raw)
-            gate = 'marker_total'
-            marker_js = ('(doc, spec) => {const same = ' + guard + ';'
-                         'if (same(doc, spec) !== true) return null;'
-                         'const markers = spec.table.querySelectorAll(".p-paginator-current");'
-                         'return markers.length === 1 ? (markers[0].textContent || "") : null;}')
-            marker_deadline = min(deadline, time.monotonic() + 1)
-            while True:
-                self._cancel(check_cancel)
-                self._verify_binding()
-                if self._reasons:
-                    return False
-                if time.monotonic() >= deadline:
-                    gate = 'budget'
-                    return False
-                marker_text = guarded_evaluate(marker_js, spec)
-                self._cancel(check_cancel)
-                self._verify_binding()
-                if not isinstance(marker_text, str) or self._reasons:
-                    return False
-                if _paginator_total(marker_text) == total:
-                    break
-                if time.monotonic() >= marker_deadline:
-                    return False
-                self._bound.wait_for_timeout(min(50, max(1, (marker_deadline - time.monotonic()) * 1000)))
-            gate = 'page_plan'
-            offsets = range(0, max(total, 1), seed['Rows'])
-            if (type(max_pages) is not int or not 1 <= len(offsets) <= min(max_pages, 1000)
-                    or self._seen + len(offsets) - 1 > self._limits['responses']):
-                return False
-            queries = [{**seed, 'First': first} for first in offsets]
-            pages = 1
-            js = ('async (doc, spec) => {const same = ' + guard + ';'
-                  'if (same(doc, spec) !== true) return null;'
-                  'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
-                  'return same(doc, spec) === true ? reply : null;}')
-            for q in queries:
-                if q == seed:
-                    continue  # Retain original seed exactly once, even when it was not offset zero.
-                gate = 'page_guard'
-                if not bound():
-                    return False
-                before = self._seen
-                remaining = int((deadline - time.monotonic()) * 1000)
-                if remaining <= 0:
-                    gate = 'budget'
-                    return False
-                gate = 'page_transport'
-                reply = guarded_evaluate(js, {**spec, 'origin': ORIGIN,
-                    'method': 'POST', 'path': urlparse(endpoint).path, 'body': q,
-                    'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
-                    'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
-                self._cancel(check_cancel)
-                if isinstance(reply, dict) and reply.get('status') in (401, 403):
-                    gate = 'page_auth'
-                    self._reason('authorization-rejected')
-                    return False
-                if (not bound() or not isinstance(reply, dict) or reply.get('status') != 200
-                        or not isinstance(reply.get('raw'), str)):
-                    return False
-                gate = 'page_packet'
-                packet = take(q, before)
-                if packet is None:
-                    if time.monotonic() >= deadline:
-                        gate = 'budget'
-                    return False
-                if packet != reply['raw'].encode('utf-8'):
-                    raise JsonSafetyError('Direct Masa grid response contradicts original bytes')
-                gate = 'page_payload'
-                page_total(q, packet, total)
-                pages += 1
-            gate = 'final_guard'
-            if not bound():
-                return False
-            gate = 'request_inventory'
-            def fingerprint(item):
-                return json.dumps([item['method'], item['frame_url'], item['status'],
-                                   item['request_json']], sort_keys=True)
-            actual = [fingerprint(item) for item in self.request_observations() if item['url'] == endpoint]
-            expected = [json.dumps(['POST', self._bound_url, 200, q], sort_keys=True) for q in queries]
-            if sorted(actual) != sorted(expected):
-                return False
-            gate = 'verified'
-            complete = True
-            return True
-        except _UnsupportedMetadata:
-            self._cancel(check_cancel)
-            return False
-        except PlaywrightError:
-            gate = 'stale_document' if stale_document else 'driver_error'
-            self._cancel(check_cancel)
-            self._verify_binding()
-            return False
-        finally:
-            self._masa_last_gate = gate
-            if owner is not None:
-                try:
-                    owner.dispose()
-                except Exception:
-                    diagnostics.record('masa.direct_grid_cleanup_failed', level='WARNING')
-            diagnostics.record(
-                event_name,
-                table_ordinal=role[4] if role is not None else None,
-                status='COMPLETE' if complete else 'PARTIAL',
-                masa_direct_gate=gate,
-                masa_direct_role=role_token,
-                pages=pages, total=total,
-                duration_ms=(time.monotonic() - started) * 1000)
+class _L3bPaginatorMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def _initialize_l3b_paginator(self, owner, initial, total, deadline, check_cancel, bound):
         """At most one size selection and one First click; observe fresh packets."""
@@ -2725,36 +2659,81 @@ class DetailJsonCapture:
             self._cancel(check_cancel)
             return None, 'reset_timeout'
 
-    def _notify_attachment_progress(self, done, total, mode):
-        callback = getattr(self, 'on_attachment_progress', None)
-        if not callable(callback):
-            return
-        try:
-            callback('L3-B', done, total, None, mode=mode)
-        except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
-            pass
+_L3B_GUARD_JS = """(doc, spec) => {
+                const t=spec.table, grid=t?.closest('rshshr-citr-l3-grid2');
+                const form=grid?.closest('rshshr-citr-l3-form');
+                const wrapper=t?.closest('p-table');
+                const marker=wrapper?.querySelectorAll('.p-paginator-current');
+                const prev=wrapper?.querySelectorAll('.p-paginator-prev');
+                const next=wrapper?.querySelectorAll('.p-paginator-next');
+                return !!(doc === document && location.href === spec.route && t?.isConnected &&
+                    form && form.querySelectorAll('rshshr-citr-l3-grid2').length === 1 &&
+                    grid.querySelectorAll('table').length === 1 && wrapper &&
+                    wrapper.querySelectorAll('table').length === 1 && marker?.length === 1 &&
+                    marker[0].textContent === spec.marker &&
+                    (spec.total <= 10 || (prev?.length === 1 && next?.length === 1 &&
+                       !next[0].matches('[disabled],.p-disabled'))) &&
+                    !wrapper.querySelector('.p-paginator-prev:not([disabled]):not(.p-disabled)') &&
+                    wrapper.querySelector('.p-paginator-rpp-options .p-dropdown-label')?.textContent?.trim() === '10' &&
+                    navigator.language === 'id-ID' &&
+                    Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Jakarta');
+            }"""
 
-    def report_attachment_fallback(self):
-        """Bounded reset at the verified DOM fallback boundary; no new RPC."""
-        self._notify_attachment_progress(0, None, 'fallback')
 
-    def _report_l3b_progress(self, pages, total):
-        # Counts only; never expose query parameters, identity or source rows.
-        # Best-effort console output cannot authorize or interrupt capture.
-        diagnostics.record('corporate.l3b_api_progress', pages=pages, total=total,
-                           percent=100 * pages // total)
-        try:
-            print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
-        except (OSError, ValueError):
-            pass
-        self._notify_attachment_progress(pages, total, 'direct_api')
+def _l3b_bound(capture, owner, deadline, check_cancel):
+    capture._cancel(check_cancel)
+    capture._verify_binding()
+    if capture._reasons or time.monotonic() >= deadline:
+        return False
+    ok = capture._component_document.evaluate("""(doc, spec) => {
+        const t=spec.table, grid=t?.closest('rshshr-citr-l3-grid2');
+        const w=t?.closest('p-table'), f=grid?.closest('rshshr-citr-l3-form');
+        return doc===document && location.href===spec.route && !!t?.isConnected &&
+            !!f && f.querySelectorAll('rshshr-citr-l3-grid2').length===1 &&
+            grid.querySelectorAll('table').length===1 && !!w &&
+            w.querySelectorAll('table').length===1 && !!t.getClientRects().length &&
+            navigator.language==='id-ID' &&
+            Intl.DateTimeFormat().resolvedOptions().timeZone==='Asia/Jakarta';
+    }""", {'table': owner, 'route': capture._bound_url})
+    capture._cancel(check_cancel)
+    capture._verify_binding()
+    return ok is True and not capture._reasons and time.monotonic() < deadline
+
+
+def _l3b_guard_check(capture, guard, spec, deadline, check_cancel):
+    capture._cancel(check_cancel)
+    capture._verify_binding()
+    if capture._reasons or time.monotonic() >= deadline:
+        return False
+    guarded = capture._component_document.evaluate(guard, spec) is True
+    capture._cancel(check_cancel)
+    capture._verify_binding()
+    return guarded and not capture._reasons and time.monotonic() < deadline
+
+
+def _l3b_footer_matches(payload, snapshot):
+    from coretax_corporate_projection import _l3_integer, _l3_usd_exact, _number
+    from coretax_l3b_native import _payload
+    amounts = _payload(payload)
+    if not isinstance(amounts, dict) or set(amounts) != {'TaxBase', 'IncomeTax', 'IncomeTaxUsd'}:
+        return False
+    _l3_usd_exact(amounts['IncomeTaxUsd'], nullish=True)
+    totals = [_number(str(_l3_integer(amounts[key], nullish=True)), 0, locale='id-ID')
+              for key in ('TaxBase', 'IncomeTax')]
+    foot = snapshot.get('footer')
+    return not (not isinstance(foot, list) or len(foot) != 3
+                or any(not isinstance(row, list) or len(row) != 4 for row in foot)
+                or foot[0][0] not in ('TOTAL', 'JUMLAH') or foot[0][1:3] != totals)
+
+
+class _L3bPagesMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
     def acquire_l3b_pages(self, table, record, max_pages, check_cancel):
         """Opt-in native acquisition; original packets still pass all v1 gates."""
         from coretax_browser import TABLE_JS
         from coretax_corporate_projection import (
-            _L3_HEADERS, _L3_FOOTER_SPANS, _l3_integer, _l3_usd_exact, _number,
-            _project_corporate_catalog,
+            _L3_HEADERS, _L3_FOOTER_SPANS, _project_corporate_catalog,
         )
         from coretax_json import CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL, _UnsupportedMetadata
         from coretax_l3b_native import (
@@ -2791,43 +2770,10 @@ class DetailJsonCapture:
             owner = table.element_handle(timeout=1000)
             if owner is None:
                 return False
-            guard = """(doc, spec) => {
-                const t=spec.table, grid=t?.closest('rshshr-citr-l3-grid2');
-                const form=grid?.closest('rshshr-citr-l3-form');
-                const wrapper=t?.closest('p-table');
-                const marker=wrapper?.querySelectorAll('.p-paginator-current');
-                const prev=wrapper?.querySelectorAll('.p-paginator-prev');
-                const next=wrapper?.querySelectorAll('.p-paginator-next');
-                return !!(doc === document && location.href === spec.route && t?.isConnected &&
-                    form && form.querySelectorAll('rshshr-citr-l3-grid2').length === 1 &&
-                    grid.querySelectorAll('table').length === 1 && wrapper &&
-                    wrapper.querySelectorAll('table').length === 1 && marker?.length === 1 &&
-                    marker[0].textContent === spec.marker &&
-                    (spec.total <= 10 || (prev?.length === 1 && next?.length === 1 &&
-                       !next[0].matches('[disabled],.p-disabled'))) &&
-                    !wrapper.querySelector('.p-paginator-prev:not([disabled]):not(.p-disabled)') &&
-                    wrapper.querySelector('.p-paginator-rpp-options .p-dropdown-label')?.textContent?.trim() === '10' &&
-                    navigator.language === 'id-ID' &&
-                    Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Jakarta');
-            }"""
+            guard = _L3B_GUARD_JS
+
             def bound():
-                self._cancel(check_cancel)
-                self._verify_binding()
-                if self._reasons or time.monotonic() >= deadline:
-                    return False
-                ok = self._component_document.evaluate("""(doc, spec) => {
-                    const t=spec.table, grid=t?.closest('rshshr-citr-l3-grid2');
-                    const w=t?.closest('p-table'), f=grid?.closest('rshshr-citr-l3-form');
-                    return doc===document && location.href===spec.route && !!t?.isConnected &&
-                        !!f && f.querySelectorAll('rshshr-citr-l3-grid2').length===1 &&
-                        grid.querySelectorAll('table').length===1 && !!w &&
-                        w.querySelectorAll('table').length===1 && !!t.getClientRects().length &&
-                        navigator.language==='id-ID' &&
-                        Intl.DateTimeFormat().resolvedOptions().timeZone==='Asia/Jakarta';
-                }""", {'table': owner, 'route': self._bound_url})
-                self._cancel(check_cancel)
-                self._verify_binding()
-                return ok is True and not self._reasons and time.monotonic() < deadline
+                return _l3b_bound(self, owner, deadline, check_cancel)
 
             gate = 'initial_marker'
             if not bound():
@@ -2856,14 +2802,7 @@ class DetailJsonCapture:
             spec = {'table': owner, 'route': self._bound_url, 'marker': marker, 'total': total}
 
             def check():
-                self._cancel(check_cancel)
-                self._verify_binding()
-                if self._reasons or time.monotonic() >= deadline:
-                    return False
-                guarded = self._component_document.evaluate(guard, spec) is True
-                self._cancel(check_cancel)
-                self._verify_binding()
-                return guarded and not self._reasons and time.monotonic() < deadline
+                return _l3b_guard_check(self, guard, spec, deadline, check_cancel)
 
             gate = 'seed_guard'
             if not check():
@@ -2921,16 +2860,7 @@ class DetailJsonCapture:
             if not native_l3b_first_page_matches(display, source_rows, snapshot['rows'], labels):
                 return False
             gate = 'footer_mismatch'
-            amounts = _payload(footer)
-            if not isinstance(amounts, dict) or set(amounts) != {'TaxBase', 'IncomeTax', 'IncomeTaxUsd'}:
-                return False
-            _l3_usd_exact(amounts['IncomeTaxUsd'], nullish=True)
-            totals = [_number(str(_l3_integer(amounts[key], nullish=True)), 0, locale='id-ID')
-                      for key in ('TaxBase', 'IncomeTax')]
-            foot = snapshot.get('footer')
-            if (not isinstance(foot, list) or len(foot) != 3
-                    or any(not isinstance(row, list) or len(row) != 4 for row in foot)
-                    or foot[0][0] not in ('TOTAL', 'JUMLAH') or foot[0][1:3] != totals):
+            if not _l3b_footer_matches(footer, snapshot):
                 return False
             pages = 1
             self._report_l3b_progress(pages, len(plan))
@@ -2955,7 +2885,8 @@ class DetailJsonCapture:
                 if isinstance(reply, dict) and reply.get('status') in (401, 403):
                     self._reason('authorization-rejected')
                     return False
-                if not check() or not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
+                if (not check() or not isinstance(reply, dict) or reply.get('status') != 200
+                        or not isinstance(reply.get('raw'), str)):
                     return False
                 gate = 'page_packet'
                 raw = take(CORPORATE_L3_GRID_URL, query, after=before)
@@ -2992,294 +2923,639 @@ class DetailJsonCapture:
                                l3b_native_gate='verified' if complete else gate,
                                duration_ms=(time.monotonic() - started) * 1000)
 
-    def drain(self, check_cancel=None):
-        self._cancel(check_cancel)
-        self._verify_binding()
-        if self._result is not None:
-            return json.loads(json.dumps(self._result))
-        deadline = time.monotonic() + self._limits['drain_seconds']
-        while self._requests:
+_MASA_GRID_GUARD_JS = """(doc, spec) => {
+            const t=spec.table;
+            const visible=e=>!!(e?.isConnected && e.getClientRects().length &&
+                getComputedStyle(e).visibility==='visible');
+            const wrap=spec.gridIndex===null ? null : t?.closest('ui-grid');
+            const grid=(wrap || t)?.closest(spec.grid);
+            const form=grid?.closest(spec.form);
+            const panel=form?.closest('.p-tabview-panel');
+            if(!(doc===document && location.href===spec.route &&
+                 visible(t) && visible(grid) && visible(form) && visible(panel) &&
+                 document.querySelectorAll(spec.form).length===1 &&
+                 form.querySelectorAll(spec.grid).length===1 &&
+                 [...form.querySelectorAll('table')].filter(visible).length===spec.tableCount &&
+                 [...t.querySelectorAll('table')].filter(visible).length===1 &&
+                 t.closest(spec.form)===form)) return false;
+            if(spec.gridIndex!==null){
+                const grids=grid.querySelectorAll('ui-grid');
+                if(!(visible(wrap) && form.querySelectorAll('ui-grid').length===spec.tableCount &&
+                    grids.length===spec.tableCount && grids[spec.gridIndex]===wrap &&
+                    wrap.querySelectorAll('p-table').length===1 && wrap.querySelector('p-table')===t)) return false;
+            } else if(!(grid.querySelectorAll('p-table').length===1 && grid.querySelector('p-table')===t)) return false;
+            if(navigator.language!=='id-ID') return 'locale';
+            if(Intl.DateTimeFormat().resolvedOptions().timeZone!=='Asia/Jakarta') return 'timezone';
+            return true;
+        }"""
+
+_MASA_MARKER_JS = ('(doc, spec) => {const same = ' + _MASA_GRID_GUARD_JS + ';'
+                   'if (same(doc, spec) !== true) return null;'
+                   'const markers = spec.table.querySelectorAll(".p-paginator-current");'
+                   'return markers.length === 1 ? (markers[0].textContent || "") : null;}')
+
+
+def _masa_grid_page_total(q, raw, expected=None):
+    from coretax_corporate_projection import _active_grid_payload
+    from coretax_json import _UnsupportedMetadata, _corporate_integer
+    from coretax_l3b_native import _payload
+
+    payload = _payload(raw)
+    if not _active_grid_payload(payload):
+        raise _UnsupportedMetadata('unsupported_direct_masa_grid_payload')
+    n = _corporate_integer(payload['TotalRecords'])
+    if expected is not None and n != expected:
+        raise JsonSafetyError('Direct Masa grid source total changed within one query')
+    data = payload['Data']
+    if (not 0 <= n <= 100000 or not isinstance(data, list)
+            or any(not isinstance(row, dict) for row in data)
+            or q['First'] >= max(n, 1)
+            or len(data) != min(q['Rows'], n - q['First'])):
+        raise _UnsupportedMetadata('unsupported_direct_masa_grid_cardinality')
+    return n
+
+
+def _masa_wait_marker(capture, guarded_evaluate, spec, total, deadline, check_cancel, set_gate):
+    from coretax_json import _paginator_total
+
+    marker_deadline = min(deadline, time.monotonic() + 1)
+    while True:
+        capture._cancel(check_cancel)
+        capture._verify_binding()
+        if capture._reasons:
+            return False
+        if time.monotonic() >= deadline:
+            set_gate('budget')
+            return False
+        marker_text = guarded_evaluate(_MASA_MARKER_JS, spec)
+        capture._cancel(check_cancel)
+        capture._verify_binding()
+        if not isinstance(marker_text, str) or capture._reasons:
+            return False
+        if _paginator_total(marker_text) == total:
+            return True
+        if time.monotonic() >= marker_deadline:
+            return False
+        capture._bound.wait_for_timeout(min(50, max(1, (marker_deadline - time.monotonic()) * 1000)))
+
+
+def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
+                      guarded_evaluate, deadline, check_cancel, set_gate, set_pages):
+    from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+    pages = 1
+    js = ('async (doc, spec) => {const same = ' + _MASA_GRID_GUARD_JS + ';'
+          'if (same(doc, spec) !== true) return null;'
+          'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+          'return same(doc, spec) === true ? reply : null;}')
+    for q in queries:
+        if q == seed:
+            continue  # Retain original seed exactly once, even when it was not offset zero.
+        set_gate('page_guard')
+        if not bound():
+            return False, pages
+        before = capture._seen
+        remaining = int((deadline - time.monotonic()) * 1000)
+        if remaining <= 0:
+            set_gate('budget')
+            return False, pages
+        set_gate('page_transport')
+        reply = guarded_evaluate(js, {**spec, 'origin': ORIGIN,
+            'method': 'POST', 'path': urlparse(endpoint).path, 'body': q,
+            'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+            'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
+        capture._cancel(check_cancel)
+        if isinstance(reply, dict) and reply.get('status') in (401, 403):
+            set_gate('page_auth')
+            capture._reason('authorization-rejected')
+            return False, pages
+        if (not bound() or not isinstance(reply, dict) or reply.get('status') != 200
+                or not isinstance(reply.get('raw'), str)):
+            return False, pages
+        set_gate('page_packet')
+        packet = capture._l3b_take_packet(endpoint, q, 'POST',
+            min(deadline, time.monotonic() + 8), check_cancel, after=before)
+        if packet is None:
+            if time.monotonic() >= deadline:
+                set_gate('budget')
+            return False, pages
+        if packet != reply['raw'].encode('utf-8'):
+            raise JsonSafetyError('Direct Masa grid response contradicts original bytes')
+        set_gate('page_payload')
+        _masa_grid_page_total(q, packet, total)
+        pages += 1
+        set_pages(pages)
+    return True, pages
+
+
+def _masa_replacement_admitted(failed_sequences, replacement_sequence, *,
+                              reacquire_attempted, recorded_replacement):
+    return (
+        reacquire_attempted
+        and recorded_replacement == replacement_sequence
+        and all(replacement_sequence > failed_sequence
+                for failed_sequence in failed_sequences)
+    )
+
+
+def _masa_recovery_state(capture, endpoint):
+    failed_sequences = getattr(capture, '_masa_failed_seeds', {}).get(endpoint, set())
+    recorded_replacement = getattr(capture, '_masa_reacquired_sequences', {}).get(endpoint)
+    reacquire_attempted = endpoint in getattr(
+        capture, '_masa_seed_reacquire_attempted', set())
+    reentry_begun = reacquire_attempted or recorded_replacement is not None
+    recovery_floor = (recorded_replacement
+                      if failed_sequences and recorded_replacement is not None else None)
+    return (failed_sequences, recorded_replacement, reacquire_attempted,
+            reentry_begun, recovery_floor)
+
+
+def _masa_raise_if_wrong_record(query, record_id):
+    if (isinstance(query, dict) and 'ReturnSheetRecordId' in query and (
+            type(query['ReturnSheetRecordId']) is not str
+            or query['ReturnSheetRecordId'] != record_id)):
+        raise JsonSafetyError('Observed direct Masa grid belongs to a different selected return')
+
+
+def _masa_valid_initial_query(initial, bound_url, record_id):
+    query = initial['request_json']
+    _masa_raise_if_wrong_record(query, record_id)
+    return (isinstance(query, dict)
+            and initial['method'] == 'POST'
+            and initial['frame_url'] == bound_url
+            and initial['status'] in (None, 200))
+
+
+def _select_masa_initial_seed(capture, endpoint, record_id):
+    (failed_sequences, recorded_replacement, reacquire_attempted,
+     reentry_begun, recovery_floor) = _masa_recovery_state(capture, endpoint)
+    observations = [item for item in capture.request_observations()
+                    if item['url'] == endpoint
+                    and item['sequence'] not in failed_sequences]
+    if recovery_floor is not None:
+        observations = [item for item in observations
+                        if item['sequence'] >= recovery_floor]
+    if len(observations) != 1:
+        return False, 'initial_request', None, None, failed_sequences, recovery_floor
+    initial = observations[0]
+    if not _masa_valid_initial_query(initial, capture._bound_url, record_id):
+        return False, 'initial_request', None, None, failed_sequences, recovery_floor
+    if failed_sequences and not _masa_replacement_admitted(
+            failed_sequences, initial['sequence'],
+            reacquire_attempted=reacquire_attempted,
+            recorded_replacement=recorded_replacement):
+        if not reentry_begun:
+            # Ordinary first acquire: the observer owns one tab
+            # re-entry/reacquire attempt after this refusal.
+            return False, 'initial_request', None, None, failed_sequences, recovery_floor
+        capture._reason('request-failed')
+        return False, 'recovery_ownership', None, None, failed_sequences, recovery_floor
+    return True, 'initial_query', initial, initial['request_json'], failed_sequences, recovery_floor
+
+
+def _masa_grid_fingerprint(item):
+    return json.dumps([item['method'], item['frame_url'], item['status'],
+                       item['request_json']], sort_keys=True)
+
+
+def _masa_inventory_matches(capture, endpoint, queries, failed_sequences, recovery_floor):
+    observations = capture.request_observations()
+    if recovery_floor is not None:
+        observations = [item for item in observations
+                        if item['sequence'] >= recovery_floor]
+    actual = [_masa_grid_fingerprint(item) for item in observations
+              if item['url'] == endpoint
+              and item['sequence'] not in failed_sequences]
+    expected = [json.dumps(['POST', capture._bound_url, 200, q], sort_keys=True)
+                for q in queries]
+    return sorted(actual) == sorted(expected)
+
+
+def _masa_recovery_consumption(capture, endpoint, replacement_sequence, failed_sequences):
+    if not failed_sequences:
+        return True, None
+    recorded_replacement = getattr(capture, '_masa_reacquired_sequences', {}).get(endpoint)
+    reacquire_attempted = endpoint in getattr(
+        capture, '_masa_seed_reacquire_attempted', set())
+    if not _masa_replacement_admitted(
+            failed_sequences, replacement_sequence,
+            reacquire_attempted=reacquire_attempted,
+            recorded_replacement=recorded_replacement):
+        capture._reason('request-failed')
+        return False, 'recovery_ownership'
+    consumed_seeds = getattr(capture, '_masa_consumed_seeds', None)
+    if consumed_seeds is not None:
+        consumed_seeds.setdefault(endpoint, set()).update(failed_sequences)
+    return True, None
+
+
+class _MasaSeedMixin:
+    """Failed natural Masa grid seed quarantine/reacquire; no state of its own."""
+
+    def masa_failed_seed_sequences(self, endpoint):
+        return set(getattr(self, '_masa_failed_seeds', {}).get(endpoint, ()))
+
+    def masa_seed_reacquire_pending(self, endpoint):
+        return bool(self.masa_failed_seed_sequences(endpoint)
+                    and endpoint not in getattr(self, '_masa_seed_reacquire_attempted', set())
+                    and endpoint not in getattr(self, '_masa_consumed_seeds', {})
+                    and endpoint not in getattr(self, '_masa_completed_endpoints', set())
+                    and not self._reasons and self._result is None)
+
+    def begin_masa_seed_reacquire(self, endpoint):
+        attempted = getattr(self, '_masa_seed_reacquire_attempted', None)
+        if attempted is None or not self.masa_seed_reacquire_pending(endpoint):
+            return False
+        if endpoint in attempted:
+            return False
+        attempted.add(endpoint)
+        return True
+
+    def wait_masa_seed(self, endpoint, *, after_sequence, deadline, check_cancel=None):
+        # Wait for one fresh natural portal seed after tab re-entry. Failed
+        # quarantined observations never qualify; no request is synthesized.
+        failed = self.masa_failed_seed_sequences(endpoint)
+        while True:
+            if time.monotonic() >= deadline:
+                return False
             self._cancel(check_cancel)
             self._verify_binding()
-            if time.monotonic() >= deadline:
-                self._counts['pending'] = len(self._requests)
-                self._reason('response-pending')
-                break
-            ready = next(((request, entry) for request, entry in self._requests.items()
-                          if entry['state'] in ('finished', 'failed')), None)
-            if ready is None:
-                self._bound.wait_for_timeout(100)
-                continue
-            request, entry = ready
-            try:
-                if entry['state'] == 'failed':
-                    self._counts['failed'] += 1
-                else:
-                    self._process(entry, deadline, check_cancel)
-            finally:
-                self._requests.pop(request, None)
-            del request, entry, ready
-        self._requests.clear()
-        self._cancel(check_cancel)
-        self._verify_binding()
-        seen_before_clock = self._seen
-        clock_end = self._sample_clock(self._bound, check_cancel)
-        lifetime = self.observe_component_lifetime(check_cancel=check_cancel)
-        l8_lifetime = self.observe_l8_lifetime(check_cancel=check_cancel) if self._l8_requested else None
-        l7_lifetime = self.observe_l7_lifetime(check_cancel=check_cancel) if self._l7_requested else None
-        l10b_lifetime = self.observe_l10b_lifetime(check_cancel=check_cancel) if self._l10b_requested else None
-        # Produce every requested child candidate first; the joint snapshot may
-        # only narrow it, never create or repair it, and owns the final clock.
-        l10c_candidate = (self.observe_l10c_lifetime(check_cancel=check_cancel)
-                         if self._l10c_requested else None)
-        lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = self._final_lifetimes(
-            lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_candidate,
-            check_cancel=check_cancel)
-        if self._l10c_requested:
-            # The joint snapshot owns the final clock. Only an actually offered
-            # C fact needs its own last RPC to re-prove that clock; when C was
-            # never offered, the joint turn clock still belongs to this capture
-            # and must survive an unavailable C candidate.
-            if self._l10c_offered:
-                clock_end = None
-                if lifetime is not None and self._final_clock is not None:
-                    l10c_final = self.observe_l10c_lifetime(check_cancel=check_cancel, _final=True)
-                    if l10c_final is not None:
-                        l10c_lifetime = l10c_final
-                        clock_end = self._final_clock
-                    else:
-                        l10c_lifetime = None
-                if l10c_lifetime is None:
-                    self._reason('corporate-l10c-not-sealed')
-            elif self._final_clock is not None:
-                # No C fact to seal: the joint snapshot clock is the capture's
-                # final clock, not a pre-final sample.
-                clock_end = self._final_clock
-        self._cancel(check_cancel)
-        self._verify_binding()
-        if self._requests or self._seen != seen_before_clock:
-            # Evaluating environment metadata pumps browser events too. A late
-            # reply may already be excluded by MIME and absent from _requests.
-            # It is outside the final drain, never an empty/complete set.
-            self._counts['pending'] += len(self._requests)
-            self._reason('response-after-final-drain')
-            self._requests.clear()
-        result = {'version': 1, 'attempt': self.attempt, 'record_id': self.record_id,
-                  'scope': list(self.scope), 'source_url': self.source_url, 'detail_url': self._bound_url,
-                  'limits': dict(self._limits), 'counts': dict(self._counts),
-                  'complete': not self._reasons, 'reasons': list(self._reasons),
-                  'responses': list(self._responses), 'credentials_accessed': False}
-        if lifetime is not None:
-            result['component_lifetime'] = lifetime
-        if l8_lifetime is not None:
-            result['corporate_l8_lifetime'] = l8_lifetime
-        if l7_lifetime is not None and lifetime is not None:
-            result['corporate_l7_lifetime'] = l7_lifetime
-        if l10b_lifetime is not None and lifetime is not None:
-            result['corporate_l10b_lifetime'] = l10b_lifetime
-        if l10c_lifetime is not None and lifetime is not None:
-            result['corporate_l10c_lifetime'] = l10c_lifetime
-        if self._clock_start is not None and clock_end is not None:
-            try:
-                result['clock_interval'] = _capture_clock_interval({
-                    'attempt': self.attempt, 'start_ms': self._clock_start['epoch_ms'],
-                    'end_ms': clock_end['epoch_ms'], 'timezone': clock_end['timezone']}, self.attempt)
-            except JsonSafetyError:
-                pass  # An unavailable/reversed sample cannot authorize dated selection.
-        if (self._reference_providers is not None and lifetime is not None
-                and 'clock_interval' in result):
-            providers = deepcopy(self._reference_providers)
-            l4_receipt = providers.get('l4_acquisition')
-            if l4_receipt and any((url, sequence) not in self._l4_successful_envelopes
-                    or sum(item['url'] == url for item in self._observations) != 1
-                    for url, sequence in l4_receipt.items()):
-                providers.pop('l4_acquisition')
-            receipt = providers.get('l10a_acquisition')
-            if receipt and (not _valid_l10a_receipt(receipt, self._responses,
-                    self._l10a_successful_envelopes, self._bound_url)
-                    or any(sum(item['url'] == url for item in self._observations) != 1
-                           for url in receipt['responses'])):
-                providers.pop('l10a_acquisition')
-            rate_receipt = providers.get('induk_rate_acquisition')
-            if rate_receipt and (not _valid_induk_rate_receipt(rate_receipt, self._responses,
-                    self._induk_rate_successful_envelopes, self._bound_url)
-                    or any(sum(item['url'] == url for item in self._observations) != 1
-                           for url in rate_receipt)):
-                providers.pop('induk_rate_acquisition')
-            result['corporate_reference_providers'] = providers
-        raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
-        manifest = self._write('manifest.json', raw, check_cancel)
-        self._cancel(check_cancel)
-        self._manifest_hash = hashlib.sha256(raw).hexdigest()
-        self._result = {**result, 'manifest': manifest, 'manifest_sha256': self._manifest_hash}
-        return json.loads(json.dumps(self._result))
+            if self._reasons:
+                return False
+            fresh = [item for item in self.request_observations()
+                     if item['url'] == endpoint and item['method'] == 'POST'
+                     and item['sequence'] > after_sequence
+                     and item['sequence'] not in failed
+                     and item['status'] == 200]
+            if fresh:
+                if time.monotonic() >= deadline:
+                    return False
+                self._masa_reacquired_sequences[endpoint] = min(item['sequence'] for item in fresh)
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            sleep_ms = 100 if remaining == float('inf') else min(
+                100, max(1, int(remaining * 1000)))
+            self._bound.wait_for_timeout(sleep_ms)
 
-    def request_observations(self):
-        """Expose this attempt's bounded metadata, including excluded replies."""
-        self._cancel()
-        self._verify_binding()
-        keys = ('url', 'method', 'frame_url', 'sequence', 'request_json', 'status')
-        return json.loads(json.dumps([{key: item.get(key) for key in keys}
-                                      for item in self._observations
-                                      if item['target'] is self._bound]))
+    def _record_unconsumed_masa_seeds(self):
+        for endpoint, sequences in getattr(self, '_masa_failed_seeds', {}).items():
+            consumed = getattr(self, '_masa_consumed_seeds', {}).get(endpoint, set())
+            if any(sequence not in consumed for sequence in sequences):
+                self._reason('request-failed')
 
-    def iter_bodies(self, check_cancel=None):
+
+class _MasaGridMixin:
+    """Cohesive DetailJsonCapture behavior; no instance state of its own."""
+
+    def acquire_masa_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
+        """Acquire missing Masa/PPh21 grid pages from one admitted natural seed.
+
+        Never change a paginator, invent a query or mix partial sources. The
+        existing _pages() and native projection/replay contracts still consume
+        only the held original observed packets.
+        """
+        from playwright.sync_api import Error as PlaywrightError
+        from coretax_json import _UnsupportedMetadata
+
+        tax = (record.get('meta', {}).get('Jenis Pajak')
+               if isinstance(record, dict) and isinstance(record.get('meta'), dict) else None)
+        role = _masa_grid_roles().get((tax, endpoint))
+        role_event = role[5] if role is not None else None
+        role_token = {'masa.ppn_direct_acquisition': 'ppn',
+                      'masa.unifikasi_direct_acquisition': 'unifikasi',
+                      'pph21.direct_acquisition': 'pph21'}.get(role_event, 'unresolved')
+        event_name = role_event if role_event is not None else 'masa.direct_acquisition_refused'
+        owner, complete, pages, total, gate = None, False, 0, None, 'session'
+        stale_document = False
+        started = time.monotonic()
         self._cancel(check_cancel)
-        if self._result is None:
-            raise JsonSafetyError('Capture must be drained before resolving body references')
         try:
-            self._hold(self.folder / self._relative)
-            with locked_file(self.folder / self._result['manifest']) as stream:
-                manifest = stream.read()
-            if hashlib.sha256(manifest).hexdigest() != self._manifest_hash:
-                raise JsonSafetyError('Private capture manifest changed')
-            saved = _json(manifest)
-            if saved['attempt'] != self.attempt or saved['scope'] != self.scope or saved['record_id'] != self.record_id:
-                raise JsonSafetyError('Private capture scope or attempt changed')
-            clock = (_capture_clock_interval(saved['clock_interval'], self.attempt)
-                     if 'clock_interval' in saved else None)
-            lifetime = (_capture_component_lifetime(saved['component_lifetime'], attempt=self.attempt,
-                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
-                if 'component_lifetime' in saved else None)
-            providers = (_capture_corporate_reference_providers(saved['corporate_reference_providers'],
-                attempt=self.attempt, record_id=self.record_id,
-                source_url=self.source_url, detail_url=self._bound_url)
-                if 'corporate_reference_providers' in saved else None)
-            if providers is not None and (lifetime is None or clock is None):
-                raise JsonSafetyError('Private reference providers lack original lifetime or clock')
-            l8_lifetime = (_capture_l8_lifetime(saved['corporate_l8_lifetime'], attempt=self.attempt,
-                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
-                if 'corporate_l8_lifetime' in saved else None)
-            l7_lifetime = (_capture_l7_lifetime(saved['corporate_l7_lifetime'], attempt=self.attempt,
-                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
-                if 'corporate_l7_lifetime' in saved else None)
-            l10b_lifetime = (_capture_l10b_lifetime(saved['corporate_l10b_lifetime'], attempt=self.attempt,
-                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
-                if 'corporate_l10b_lifetime' in saved else None)
-            if l10b_lifetime is not None and lifetime is None:
-                raise JsonSafetyError('Private L10-B history lacks its component lifetime')
-            l10c_lifetime = (_capture_l10c_lifetime(saved['corporate_l10c_lifetime'], attempt=self.attempt,
-                record_id=self.record_id, source_url=self.source_url, detail_url=self._bound_url)
-                if 'corporate_l10c_lifetime' in saved else None)
-            if l7_lifetime is not None and lifetime is None:
-                raise JsonSafetyError('Private L7 history lacks its component lifetime')
-            if l10c_lifetime is not None and lifetime is None:
-                raise JsonSafetyError('Private L10-C history lacks its component lifetime')
-            if l8_lifetime is not None and lifetime is None:
-                raise JsonSafetyError('Private L8 history lacks its component lifetime')
-            from coretax_corporate_l10d import validate_lifetime
-            l10d_lifetime = (validate_lifetime(saved['corporate_l10d_lifetime'], lifetime)
-                if 'corporate_l10d_lifetime' in saved else None)
-            for descriptor in saved['responses']:
-                self._cancel(check_cancel)
-                relative = Path(descriptor['relative_path'])
-                if (relative.is_absolute() or '..' in relative.parts or relative.parent != self._relative
-                        or descriptor['attempt'] != self.attempt or 'clock_interval' in descriptor
-                        or 'component_lifetime' in descriptor or 'corporate_l8_lifetime' in descriptor
-                        or 'corporate_l7_lifetime' in descriptor or 'corporate_reference_providers' in descriptor or 'corporate_l10b_lifetime' in descriptor or 'corporate_l10c_lifetime' in descriptor or 'corporate_l10d_lifetime' in descriptor):
-                    raise JsonSafetyError('Unsafe private response reference')
-                self._hold(self.folder / self._relative)
-                with locked_file(self.folder / relative) as stream:
-                    raw = stream.read(self._limits['body_bytes'] + 1)
-                if (len(raw) != descriptor['bytes'] or len(raw) > self._limits['body_bytes']
-                        or hashlib.sha256(raw).hexdigest() != descriptor['sha256']):
-                    raise JsonSafetyError('Private response bytes changed')
-                self._cancel(check_cancel)
-                payload = _json(raw)
-                if _has_secret(payload):
-                    raise JsonSafetyError('Private response no longer meets privacy policy')
-                self._cancel(check_cancel)
-                context = dict(descriptor)
-                if clock is not None:
-                    context['clock_interval'] = dict(clock)
-                if lifetime is not None:
-                    context['component_lifetime'] = dict(lifetime)
-                if providers is not None:
-                    context['corporate_reference_providers'] = deepcopy(providers)
-                if l8_lifetime is not None:
-                    context['corporate_l8_lifetime'] = dict(l8_lifetime)
-                if l7_lifetime is not None:
-                    context['corporate_l7_lifetime'] = dict(l7_lifetime)
-                if l10b_lifetime is not None:
-                    context['corporate_l10b_lifetime'] = dict(l10b_lifetime)
-                if l10c_lifetime is not None:
-                    context['corporate_l10c_lifetime'] = dict(l10c_lifetime)
-                if l10d_lifetime is not None:
-                    context['corporate_l10d_lifetime'] = dict(l10d_lifetime)
-                yield {'body': raw, 'payload': payload, 'context': context}
-                del raw, payload
-        except (OSError, ValueError, KeyError, TypeError):
-            raise JsonSafetyError('Private capture references cannot be safely resolved') from None
+            self._verify_binding()
+            if role is None:
+                gate = 'endpoint_role'
+                return False
+            if not self.masa_api_first:
+                gate = 'family_opt_in'
+                return False
+            if self._result is not None or self._reasons:
+                gate = 'session'
+                return False
+            if record['record_id'] != self.record_id:
+                gate = 'record_identity'
+                return False
+            if table.page is not self._bound:
+                gate = 'binding'
+                return False
+            if self._masa_document is None:
+                gate = 'document'
+                return False
+            if getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
+                gate = 'route_policy'
+                return False
+            gate = 'owner'
+            owner = table.element_handle(timeout=1000)
+            if owner is None:
+                return False
+            form_selector, grid_selector, table_count, grid_index, _, _ = role
+            guard = _MASA_GRID_GUARD_JS
+            spec = {'table': owner, 'form': form_selector, 'grid': grid_selector,
+                    'tableCount': table_count, 'gridIndex': grid_index, 'route': self._bound_url}
 
-    def close(self):
+            def guarded_evaluate(script, arg):
+                nonlocal stale_document
+                try:
+                    return self._masa_document.evaluate(script, arg)
+                except PlaywrightError:
+                    stale_document = True
+                    raise
+
+            def bound():
+                nonlocal gate
+                self._cancel(check_cancel)
+                self._verify_binding()
+                if self._reasons:
+                    return False
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                    return False
+                ok = guarded_evaluate(guard, spec)
+                self._cancel(check_cancel)
+                self._verify_binding()
+                if ok is True:
+                    if not self._reasons and time.monotonic() < deadline:
+                        return True
+                    if time.monotonic() >= deadline:
+                        gate = 'budget'
+                    return False
+                if ok in ('locale', 'timezone'):
+                    gate = ok
+                return False
+
+            def set_gate(value):
+                nonlocal gate
+                gate = value
+
+            def set_pages(value):
+                nonlocal pages
+                pages = value
+
+            gate = 'guard'
+            if not bound():
+                return False
+            gate = 'initial_request'
+            (seed_ok, seed_gate, initial, query, failed_sequences,
+             recovery_floor) = _select_masa_initial_seed(self, endpoint, self.record_id)
+            if not seed_ok:
+                gate = seed_gate
+                return False
+            gate = seed_gate
+            ppn_normal_vat = tax == 'PPN' and '/returnsheet/api/loadndvat/' in endpoint
+            seed = _masa_reviewed_grid_query(
+                query, self.record_id, ppn_normal_vat=ppn_normal_vat)
+            gate = 'initial_packet'
+            raw = self._l3b_take_packet(endpoint, seed, 'POST',
+                min(deadline, time.monotonic() + 8), check_cancel, after=initial['sequence'] - 1)
+            if raw is None:
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                return False
+            if not bound():
+                return False
+            gate = 'initial_payload'
+            total = _masa_grid_page_total(seed, raw)
+            gate = 'marker_total'
+            if not _masa_wait_marker(self, guarded_evaluate, spec, total, deadline, check_cancel, set_gate):
+                return False
+            gate = 'page_plan'
+            offsets = range(0, max(total, 1), seed['Rows'])
+            if (type(max_pages) is not int or not 1 <= len(offsets) <= min(max_pages, 1000)
+                    or self._seen + len(offsets) - 1 > self._limits['responses']):
+                return False
+            queries = [{**seed, 'First': first} for first in offsets]
+            pages = 1
+            dispatch_depth = getattr(self, '_masa_dispatch_active', 0)
+            self._masa_dispatch_active = dispatch_depth + 1
+            try:
+                ok, pages = _masa_fetch_pages(
+                    self, endpoint, queries, seed, spec, total, bound, guarded_evaluate,
+                    deadline, check_cancel, set_gate, set_pages)
+            finally:
+                self._masa_dispatch_active = dispatch_depth
+            if not ok:
+                return False
+            gate = 'final_guard'
+            if not bound():
+                return False
+            gate = 'request_inventory'
+            if not _masa_inventory_matches(
+                    self, endpoint, queries, failed_sequences, recovery_floor):
+                return False
+            recovery_ok, recovery_gate = _masa_recovery_consumption(
+                self, endpoint, initial['sequence'], failed_sequences)
+            if not recovery_ok:
+                gate = recovery_gate
+                return False
+            completed_endpoints = getattr(self, '_masa_completed_endpoints', None)
+            if completed_endpoints is not None:
+                completed_endpoints.add(endpoint)
+            gate = 'verified'
+            complete = True
+            return True
+        except _UnsupportedMetadata:
+            self._cancel(check_cancel)
+            return False
+        except PlaywrightError:
+            gate = 'stale_document' if stale_document else 'driver_error'
+            self._cancel(check_cancel)
+            self._verify_binding()
+            return False
+        finally:
+            self._masa_last_gate = gate
+            if owner is not None:
+                try:
+                    owner.dispose()
+                except Exception:
+                    diagnostics.record('masa.direct_grid_cleanup_failed', level='WARNING')
+            diagnostics.record(
+                event_name,
+                table_ordinal=role[4] if role is not None else None,
+                status='COMPLETE' if complete else 'PARTIAL',
+                masa_direct_gate=gate,
+                masa_direct_role=role_token,
+                pages=pages, total=total,
+                duration_ms=(time.monotonic() - started) * 1000)
+
+class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSeedMixin):
+    """Enter before inspected View; bind only its verified page, then drain."""
+
+    def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,
+                 l3b_api_first=False, masa_api_first=False, on_attachment_progress=None):
+        if (not isinstance(scope, (list, tuple)) or len(scope) != 3
+                or not isinstance(scope[0], str) or not re.fullmatch(r'[0-9]{16}', scope[0])
+                or type(scope[1]) is not int or not 1900 <= scope[1] <= 2100
+                or scope[2] not in ('period', 'submission')):
+            raise JsonSafetyError('Invalid private capture scope; values are not normalized')
+        if type(ordinal) is not int or ordinal < 1:
+            raise JsonSafetyError('Private capture ordinal must be a positive integer')
+        if (not isinstance(record, dict) or not isinstance(record.get('record_id'), str)
+                or not record['record_id'] or record['record_id'] != record['record_id'].strip()
+                or '/' in record['record_id'] or '\\' in record['record_id']):
+            raise JsonSafetyError('Missing literal selected record identity')
+        source = record.get('list_url')
+        if not _safe_url(source):
+            raise JsonSafetyError('Private capture source is not authorized')
+        match = re.fullmatch(r'/returnsheets/id-ID/[^/]*returnsheets/([^/]+)/?', urlparse(source).path)
+        if not match or page.context is not context:
+            raise JsonSafetyError('Private capture taxpayer or browser context is unverified')
+        root = Path(folder)
+        if '..' in root.parts:
+            raise JsonSafetyError('Private capture path contains parent traversal')
+        self.context = context
+        self.page = page
+        self.folder = root.absolute()
+        self.scope = list(scope)
+        self.record_id = record['record_id']
+        meta = record.get('meta')
+        tax = meta.get('Jenis Pajak') if isinstance(meta, dict) else None
+        fields = record.get('source_fields', {})
+        corporate = (tax == 'PPh Badan' and isinstance(fields, dict)
+                     and fields.get('TaxTypeCode') == 'ICT_RCIT'
+                     and fields.get('ReturnSheetTypeCode') == 'ICT_RCITR')
+        self._reference_urls = (PPH21_REFERENCE_URLS if tax == 'PPh Pasal 21/26' else
+                                (UNIFIKASI_REFERENCE_URL,) if tax == 'PPh Unifikasi' else
+                                tuple(CORPORATE_REFERENCE_REQUESTS) if corporate else ())
+        self.source_url = source
+        self.taxpayer_id = match.group(1)
+        self.ordinal = ordinal
+        self.check_cancel = check_cancel
+        self.attempt = uuid4().hex
+        self._relative = Path('returns', 'json', f'{ordinal:04d}', self.attempt)
+        self._guard = DirectoryGuard()
+        self._listeners = []
+        self._requests = {}
+        self._observations = []
         self._active = False
-        self._requests.clear()
-        self._observations.clear()
-        if self._l10b_history is not None:
-            try:
-                self._l10b_history.evaluate('(h) => h.disconnect()')
-            except Exception:  # nosec B110 - Owned cleanup preserves Stop and original failure.
-                pass
-            try:
-                self._l10b_history.dispose()
-            except Exception:  # nosec B110 - Owned cleanup preserves Stop and original failure.
-                pass
-            self._l10b_history = None
-        if self._l10c_history is not None:
-            try:
-                self._l10c_history.evaluate('(h) => h.disconnect()')
-            except Exception:  # nosec B110 - Cleanup preserves original outcome.
-                pass
-            try:
-                self._l10c_history.dispose()
-            except Exception:  # nosec B110 - Cleanup preserves original outcome.
-                pass
-            self._l10c_history = None
-        self._l10d_history.close()
-        if self._l7_history is not None:
-            try:
-                self._l7_history.evaluate('(h) => h.disconnect()')
-            except Exception:  # nosec B110 - Owned cleanup must preserve the original outcome.
-                pass
-            try:
-                self._l7_history.dispose()
-            except Exception:  # nosec B110 - Owned cleanup must preserve the original outcome.
-                pass
-            self._l7_history = None
-        if self._l8_history is not None:
-            try:
-                self._l8_history.evaluate('(h) => h.disconnect()')
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass
-            try:
-                self._l8_history.dispose()
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass
-            self._l8_history = None
-        if self._component_listener is not None:
-            try:
-                self.page.remove_listener('framenavigated', self._component_listener)
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass
-            self._component_listener = None
-        if self._component_document is not None:
-            try:
-                self._component_document.dispose()
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass
-            self._component_document = None
-        if self._masa_document is not None:
-            from coretax_portal_request import dispose_owned_document
-            dispose_owned_document(self._masa_document)
-            self._masa_document = None
-        for event, callback in reversed(self._listeners):
-            try:
-                self.context.remove_listener(event, callback)
-            except Exception:  # nosec B110 - Owned cleanup is best effort; preserve the original outcome.
-                pass  # Context may already be disposed; never close user pages.
-        self._listeners.clear()
-        self._guard.close()
-
+        self._bound = None
+        self._bound_url = None
+        self._seen = 0
+        self._read_bytes = 0
+        self._responses = []
+        self._reasons = []
+        self._result = None
+        self._manifest_hash = None
+        self._clock_start = None
+        self._reference_providers = None
+        self._reference_providers_attempted = False
+        self._catalog_acquisition_attempts = set()
+        self._l4_dispatch_boundaries = {}
+        self._l4_successful_envelopes = set()
+        self._l10a_dispatch_boundaries = {}
+        self._l10a_successful_envelopes = set()
+        self._induk_rate_dispatch_boundaries = {}
+        self._induk_rate_successful_envelopes = set()
+        self._corporate = corporate
+        self.l3b_api_first = l3b_api_first is True and corporate
+        self._l3b_api_attempted = False
+        self.on_attachment_progress = on_attachment_progress
+        self.masa_api_first = tax in _masa_api_families(masa_api_first)
+        self._masa_tax = tax if self.masa_api_first else None
+        self._masa_document = None
+        self._masa_last_gate = None
+        self._masa_failed_seeds = {}
+        self._masa_seed_reacquire_attempted = set()
+        self._masa_consumed_seeds = {}
+        self._masa_completed_endpoints = set()
+        self._masa_direct_sequences = {}
+        self._masa_reacquired_sequences = {}
+        self._masa_dispatch_active = 0
+        self.l9_verified_totals = {}
+        self._view_called = False
+        self._component_document = None
+        self._component_listener = None
+        self._component_transitions = 0
+        self._component_target = None
+        self._component_invalid = False
+        self._component_observed = False
+        self._component_started = False
+        self._l8_history = None
+        self._l8_requested = False
+        self._l8_refusal = None
+        self._l7_history = None
+        self._l7_requested = False
+        self._l7_unavailable = False
+        self._l10b_history = None
+        self._l10b_requested = False
+        self._l10b_unavailable = False
+        self._l10c_history = None
+        self._l10c_requested = False
+        self._l10c_offered = False
+        self._l10c_unavailable = False
+        self._l10c_bind_reason = None
+        self._l10c_state_reason = None
+        self._l10c_unavailable_why = ''
+        self._l10c_clock_end = None
+        self._final_clock = None
+        from coretax_corporate_l10d import L10DHistory
+        self._l10d_history = L10DHistory()
+        self._counts = {'accepted': 0, 'pending': 0, 'excluded': 0, 'failed': 0}
+        self._limits = {'responses': MAX_RESPONSES, 'body_bytes': MAX_BODY_BYTES,
+                        'attempt_bytes': MAX_TOTAL_BYTES, 'drain_seconds': DRAIN_SECONDS}
+    def _cancel(self, callback=None):
+        if self.check_cancel:
+            self.check_cancel()
+        if callback is not None and callback is not self.check_cancel:
+            callback()
+    def _reason(self, reason):
+        if reason not in self._reasons:
+            self._reasons.append(reason)
+    def _hold(self, path):
+        expected = {parent: _ordinary_directory(parent) for parent in reversed([path, *path.parents])}
+        self._guard.include(expected)
+    def _sample_clock(self, page, check_cancel=None):
+        """Optional browser environment evidence; driver failures reveal no text."""
+        self._cancel(check_cancel)
+        try:
+            sample = page.evaluate(_BROWSER_CLOCK)
+        except Exception:
+            # Driver probes against test doubles or CDP may raise arbitrary errors.
+            # The fallback is unavailable proof; no exception text is forwarded.
+            sample = None
+        self._cancel(check_cancel)
+        if not isinstance(sample, dict) or set(sample) != {'epoch_ms', 'timezone'}:
+            return None
+        try:
+            _capture_clock_interval({'attempt': self.attempt, 'start_ms': sample['epoch_ms'],
+                                     'end_ms': sample['epoch_ms'], 'timezone': sample['timezone']}, self.attempt)
+        except JsonSafetyError:
+            return None
+        return dict(sample)
+    def __enter__(self):
+        self._cancel()
+        if self._active or self._listeners or self._result is not None:
+            raise JsonSafetyError('Private capture attempt cannot be restarted')
+        try:
+            self._hold(self.folder)
+            current = self.folder
+            for name in self._relative.parts:
+                self._cancel()
+                current = current / name
+                current.mkdir(exist_ok=name != self.attempt)
+                self._hold(current)
+            self._clock_start = self._sample_clock(self.page)
+            self._active = True
+            for event, callback in (('request', self._on_request), ('response', self._on_response),
+                                    ('requestfinished', self._on_finished), ('requestfailed', self._on_failed)):
+                self.context.on(event, callback)
+                self._listeners.append((event, callback))
+            return self
+        except (OSError, ValueError):
+            self.close()
+            raise JsonSafetyError('Private capture folder cannot be safely acquired') from None
+        except BaseException:
+            self.close()
+            raise
     def __exit__(self, exception_type, exception, traceback):
         try:
             self.close()

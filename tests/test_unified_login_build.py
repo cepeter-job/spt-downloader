@@ -26,6 +26,31 @@ def test_source_selftest_observes_removed_origin_and_forwarded_account(tmp_path)
     assert data['credentials_accessed'] is False and data['live_scrape'] is False
 
 
+def test_self_test_collects_tk_cycles_before_diagnostics_sink(tmp_path, monkeypatch):
+    import spt_gui
+    from spt_gui import self_test
+
+    events = []
+    original_collect = spt_gui.gc.collect
+
+    def collect(*args, **kwargs):
+        events.append('gc')
+        return original_collect(*args, **kwargs)
+
+    original_diagnostics_self_test = spt_gui.diagnostics.self_test
+
+    def diagnostics_self_test(root):
+        events.append('diagnostics')
+        return original_diagnostics_self_test(root)
+
+    monkeypatch.setattr(spt_gui.gc, 'collect', collect)
+    monkeypatch.setattr(spt_gui.diagnostics, 'self_test', diagnostics_self_test)
+
+    assert self_test(tmp_path / 'cleanup.json') == 0
+    diagnostics_index = events.index('diagnostics')
+    assert 'gc' in events[:diagnostics_index]
+
+
 def test_selftest_rejects_gui_that_drops_selected_account(tmp_path, monkeypatch):
     from spt_gui import App, self_test
     original = App.start

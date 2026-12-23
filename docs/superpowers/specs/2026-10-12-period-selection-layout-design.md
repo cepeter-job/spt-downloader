@@ -1,39 +1,45 @@
-# Desain pemilihan SPT dan workbook per masa
+<a id="desain-pemilihan-spt-dan-workbook-per-masa"></a>
+# SPT selection and per-masa workbook design
 
-Disetujui pengguna melalui chat pada 12 Oktober 2026 setelah menarik `feat/windows-desktop` ke `013dd19`. Desain ini membatasi revisi pada alur capture, ekspor, dan desktop yang sudah ada.
+Approved by the user via chat on 12 October 2026 after pulling `feat/windows-desktop` to `013dd19`. This design limits revisions to the existing capture, export, and desktop flows.
 
-**Batas publikasi terbaru:** PR #6 mencakup Tugas 1–2. PDF, autentikasi/teks, dan follow-up base/konteks PDF terverifikasi pada head produk `89a3830d65bae04660f90d75992f06c78003088f` di draft PR #8; PR belum digabung. Tugas 5 dibuka kembali sesudah dokumentasi awal dan pengguna menyetujui regresi/perbaikan PDF. Lima kegagalan direproduksi, perbaikan direview, lalu seluruh 608 tes Windows lulus. Bukti eksekusi tetap terikat pada head produk tersebut; penerimaan portal live belum terbukti. Lihat [rencana](../plans/2026-10-12-period-selection-layout.md) dan [matriks sepuluh persyaratan](../reports/2026-10-13-feature-acceptance.md).
+**Latest publication boundary:** PR #6 covers Tasks 1–2. PDF, authentication/text, and PDF base/context follow-up are verified at product head `89a3830d65bae04660f90d75992f06c78003088f` in draft PR #8; the PR is not yet merged. Task 5 was reopened after initial documentation and the user approved the PDF regression/fix. Five failures were reproduced, the fix was reviewed, and then all 608 Windows tests passed. Execution evidence remains bound to that product head; live portal acceptance is not yet proven. See the [plan](../plans/2026-10-12-period-selection-layout.md) and [ten-requirement matrix](../reports/2026-10-13-feature-acceptance.md).
 
-## Kontrak output
+<a id="kontrak-output"></a>
+## Output contract
 
-- Pertahankan `resume.xlsx` sebagai indeks/audit proses terpilih dengan tautan relatif. Setelah penggantian desktop, indeks baru merangkum pilihan saat ini; workbook lama di luar pilihan yang tetap tersimpan tidak otomatis masuk indeks baru.
-- `SPT Masa 21`, `SPT Masa Unifikasi`, dan `SPT Masa PPN` memiliki folder terpisah, masing-masing tepat satu workbook per masa sumber literal. Normal dan seluruh pembetulan yang dipilih untuk masa yang sama berada dalam workbook tersebut, dengan sheet deskriptif yang berbeda.
-- SPT Badan tetap di `SPT_Badan.xlsx`, dengan satu sheet per form/bagian teramati, seperti Induk dan L1-D. Bedakan Normal/Pembetulan dan gunakan ordinal yang aman dari benturan nama. Jangan membuat form yang tidak teramati. Path bagian lengkap menjadi identitas agar bagian dari dua induk berbeda tidak tergabung.
-- Gunakan field/tabel datar yang dapat difilter, header dibekukan, lebar kolom, dan bukti sumber. Pertahankan ID/nilai mentah, baris duplikat, caption, serta asal pembetulan secara persis. Tambahkan angka analisis hanya setelah presisinya tervalidasi; teks sumber tidak berubah.
-- PDF Tugas 3: unduh hanya tautan PDF laporan keuangan/auditan yang sudah ada dan telah diperiksa sebagai aksi baca pada Induk Badan. Jangan membuat dokumen remote atau menebak URL API. Gunakan konteks browser yang berizin, origin HTTPS tepat, GET tanpa redirect, batas ukuran/tenggat/signature/footer/hash. Metadata saja bukan byte PDF. Hanya deklarasi COMPLETE terikat pada SPT terpilih ikut publikasi; kontrol yang belum didukung atau kegagalan tetap PARTIAL.
-- Resolusi target PDF mengikuti href native browser, termasuk base dokumen; guard href mentah tetap berlaku. Scope record dan URL dokumen observasi diperiksa sebelum GET, termasuk pada giliran JS yang memulai fetch. Pergantian detail setelah scan atau sebelum fetch tidak mengesahkan request yang tertinggal.
+- Keep `resume.xlsx` as the selected-process index/audit with relative links. After the desktop replacement, the new index summarizes the current selection; old workbooks outside the selection that remain stored do not automatically enter the new index.
+- `SPT Masa 21`, `SPT Masa Unifikasi`, and `SPT Masa PPN` have separate folders, each with exactly one workbook per literal source masa. Normal and all selected amendments for the same masa are in that workbook, with different descriptive sheets.
+- SPT Badan stays in `SPT_Badan.xlsx`, with one sheet per observed form/section, such as Induk and L1-D. Distinguish Normal/Amendment and use collision-safe ordinals. Do not create unobserved forms. The full section path becomes the identity so sections from two different parents are not merged.
+- Use flat filterable fields/tables, frozen headers, column widths, and source evidence. Preserve raw IDs/values, duplicate rows, captions, and amendment origin exactly. Add analysis numbers only after their precision is validated; source text is unchanged.
+- Task 3 PDF: download only existing financial/audit report PDF links that have been inspected as a read action on the Badan Induk. Do not create remote documents or guess API URLs. Use the authorized browser context, exact HTTPS origin, redirect-free GET, and size/deadline/signature/footer/hash limits. Metadata alone is not PDF bytes. Only COMPLETE declarations bound to the selected SPT are published; unsupported controls or failures remain PARTIAL.
+- PDF target resolution follows the browser's native href, including the document base; the raw-href guard remains in force. Record scope and observed document URL are checked before GET, including on the JS turn that starts the fetch. A detail change after scan or before fetch does not authorize a stale request.
 
-## Interaksi desktop pada implementasi Tugas 2
+<a id="interaksi-desktop-pada-implementasi-tugas-2"></a>
+## Desktop interaction in Task 2 implementation
 
-- Mulai dengan inventaris saja. Dialog menampilkan SPT teramati menurut jenis, masa, serta Normal/Pembetulan, dengan pencarian dan tanpa pilihan bawaan. **Sedot SPT terpilih** hanya aktif setelah pengguna memilih. Rincian hanya diambil untuk ID yang dikonfirmasi; subset dapat berstatus COMPLETE untuk subset yang dinyatakan itu.
-- Jawaban pemilihan/penggantian terikat pada job dan hanya dapat dipakai sekali. Pilihan kosong, jawaban usang, dan ID tidak sah tidak menjadi pilihan semua record. Stop atau menutup dialog pemilihan membatalkan pekerjaan. Dialog tidak menunggu secara blocking; polling dan callback widget tetap pada thread utama Tk.
-- Jika ada hasil sebelumnya, dialog menunjukkan folder ekspor terbaru yang dikenali dan daftar file yang akan diganti. **Jangan ganti**, Escape, atau menutup dialog menolak penggantian. **Ganti file tersebut** menyetujui folder/file yang ditampilkan, dengan pemeriksaan ulang sebelum publikasi.
-- Penggantian berlaku per file Excel: workbook masa/jenis terpilih diganti seluruhnya, termasuk bila file lama memuat SPT lain dalam masa/jenis yang sama. Workbook masa lain tetap utuh. Scope NPWP/tahun/basis, identitas folder/file, benturan path, dan symlink/junction tetap diperiksa. Staging, rollback, dan data pemulihan tidak memberikan jaminan transaksi atomik saat proses mati atau listrik padam.
+- Start with inventory only. The dialog displays observed SPT by type, masa, and Normal/Amendment, with search and no default selection. **Sedot SPT terpilih** is enabled only after the user selects. Details are fetched only for confirmed IDs; a subset may be COMPLETE for that declared subset.
+- Selection/replacement replies are bound to the job and single-use. Empty selections, stale replies, and invalid IDs do not become a select-all-records choice. Stop or closing the selection dialog cancels the work. The dialog does not block; polling and widget callbacks stay on the Tk main thread.
+- If prior results exist, the dialog shows the latest recognized export folder and the list of files to replace. **Jangan ganti**, Escape, or closing the dialog rejects replacement. **Ganti file tersebut** approves the displayed folder/files, with a re-check before publication.
+- Replacement applies per Excel file: the selected masa/type workbook is replaced entirely, including when the old file contains other SPT in the same masa/type. Other masa workbooks remain intact. NPWP/year/basis scope, folder/file identity, path collisions, and symlink/junction are still checked. Staging, rollback, and recovery data do not guarantee atomic transactions when the process dies or power is lost.
 
-Dialog dan protokol persetujuan ini khusus desktop. CLI tetap menentukan cakupan lewat argumen/checkpoint dan tidak memakai keputusan dari dialog desktop.
+This consent dialog and protocol are desktop-only. The CLI still determines scope via arguments/checkpoints and does not use desktop dialog decisions.
 
-## Autentikasi dan teks persis yang diterapkan pada Tugas 4
+<a id="autentikasi-dan-teks-persis-yang-diterapkan-pada-tugas-4"></a>
+## Authentication and exact text applied in Task 4
 
-- Celah kesiapan form awal direproduksi melalui fixture sintetis. Penantian terbatas hanya saat form belum siap; form siap tetap melewati pengenal strict yang sama. Pertahankan origin/account/control/action binding, jalur manual untuk challenge/unknown, serta larangan mencatat rahasia. Jangan mengklaim loop post-login yang tidak diubah sudah diperbaiki.
-- Header nyata dan caption OS: `Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang`
-- Pengaturan background: `jalankan proses sedot di background`
-- Deskripsi output: `Hasil Sedot berada di folder Downloads Windows`, menggantikan hint hierarki lama tanpa menghapus informasi setup. Self-test membaca widget nyata, bukan hanya string caption; build menolak attestation hilang/keliru.
-- Pertahankan subtitle penggunaan pribadi dan kredit yang sudah ada.
+- The early-form readiness gap was reproduced through a synthetic fixture. Bounded waiting occurs only while the form is not ready; a ready form still passes through the same strict recognition. Preserve origin/account/control/action binding, the manual path for challenge/unknown, and the prohibition on logging secrets. Do not claim the unchanged post-login loop was fixed.
+- Real header and OS caption: `Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang`
+- Background setting: `jalankan proses sedot di background`
+- Output description: `Hasil Sedot berada di folder Downloads Windows`, replacing the old hierarchy hint without removing setup information. Self-test reads real widgets, not only caption strings; the build rejects missing/wrong attestation.
+- Keep the existing personal-use subtitle and credits.
 
-## Verifikasi dan batas bukti
+<a id="verifikasi-dan-batas-bukti"></a>
+## Verification and evidence limits
 
-Bukti historis RED/GREEN pemilihan/overwrite dicatat pada [Tugas 2](../plans/2026-10-12-period-selection-layout.md#tugas-2-capture-sesuai-pilihan-dan-dialog-overwrite); dua profil Python pada bukti lama bukan profil aktif terbaru. Pada run `38360875900`, produksi GUI/worker CPython 3.14.8/GIL lulus 608 tes Windows dan 367 tes portable/241 deselected; source/frozen, persiapan worker/pemakaian ulang, serta artifact `11794902211` diverifikasi berdasarkan hash dan tree yang sama dengan head. Seluruh sepuluh kontrak dipetakan pada laporan penerimaan; angka test group beririsan. Fixture baru tetap sintetis; tidak ada eksekusi produk lokal untuk pekerjaan ini.
+Historical RED/GREEN evidence for selection/overwrite is recorded in [Task 2](../plans/2026-10-12-period-selection-layout.md#tugas-2-capture-sesuai-pilihan-dan-dialog-overwrite); the two Python profiles in the old evidence are not the latest active profile. On run `38360875900`, the GUI/worker production CPython 3.14.8/GIL passed 608 Windows tests and 367 portable tests/241 deselected; source/frozen, worker preparation/reuse, and artifact `11794902211` were verified by hash and tree matching the head. All ten contracts are mapped in the acceptance report; test-group counts overlap. New fixtures remain synthetic; there was no local product execution for this work.
 
-Kontrak otomatis byte/origin/redirect/pembatalan/custody PDF, kesiapan/binding autentikasi, teks global, dan header nyata Tugas 3–4 sudah dijalankan. Ini tidak membuktikan semua layout portal, keaslian isi laporan PDF, ACL server, seluruh perilaku keyboard/fokus, aksesibilitas Windows, atau performa inventaris besar. Penerimaan live berizin tetap terpisah dari penerimaan otomatis.
+The automated byte/origin/redirect/cancellation/PDF-custody contracts, authentication readiness/binding, global text, and real Task 3–4 header were run. This does not prove all portal layouts, the authenticity of PDF report contents, server ACLs, all keyboard/focus behavior, Windows accessibility, or large-inventory performance. Authorized live acceptance remains separate from automated acceptance.
 
-Probe DOM login pada desain awal mengalami timeout; pada tahap desain tersebut tidak ada capture wajib pajak nyata atau pengiriman kredensial. Sesudahnya, pengguna menyediakan capture JSON privat yang diperiksa lokal secara baca-saja di luar repo; data tersebut tidak diunggah atau dijadikan fixture. Tidak ada akses portal live untuk verifikasi Tugas 3–5 ini. Pengenalan portal dan kontrol keuangan memerlukan bukti nyata sebelum dinyatakan lulus penerimaan live. Commit/push mengikuti scope yang disetujui, tanpa merge/auto-merge. Pilot JSON-first Badan sebagai alternatif DOM baru dimulai setelah Tugas 5 ditutup, bukan menggantikan kontrak ini.
+The login DOM probe in the initial design timed out; at that design stage there was no real taxpayer capture or credential submission. Afterward, the user provided a private JSON capture inspected locally read-only outside the repo; that data was not uploaded or made into a fixture. There was no live portal access for this Task 3–5 verification. Portal recognition and financial controls require real evidence before they can be declared live-acceptance passed. Commit/push followed the approved scope, without merge/auto-merge. The Badan JSON-first pilot as a new DOM alternative started after Task 5 closed, not as a replacement for this contract.
+

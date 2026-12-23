@@ -34,7 +34,90 @@ _FRAME_BINDING = """(frame, expected) => {
 }"""
 
 
-class WorkingPaperPage:
+class _BoundEvaluationMixin:
+    def _evaluate_bound(self, script, request, *, write):
+        try:
+            self._read_local_guard()
+        except KkpRefused as error:
+            if write and error.reason in ('route_changed', 'frame_changed'):
+                raise KkpWriteNotSent(error.reason) from error
+            raise
+        # Keep the original ElementHandle, not a selector that could reacquire a
+        # replacement. Capture the child document and compare it again after fetch.
+        # The fixed shared script uses the child window's browser primitives;
+        # no dynamic eval, injected script element, or session token transfer.
+        combined = r"""async (frame, args) => {
+            const binding = (__BINDING__);
+            const parent = frame.ownerDocument.defaultView;
+            const reason = () => {
+                try {
+                    if (!parent || parent.location.href !== args.caseUrl)
+                        return 'route_changed';
+                    if (!binding(frame, args.frameUrl) || !frame.contentWindow
+                            || frame.contentWindow.location.href !== args.frameUrl)
+                        return 'frame_changed';
+                    return null;
+                } catch { return 'frame_changed'; }
+            };
+            const before = reason();
+            if (before) return {reason: before, stage: 'before'};
+            const child = frame.contentWindow, originalDocument = child.document;
+            let blockedBefore = null;
+            let attempted = false;
+            const result = await (async () => {
+                const {location, sessionStorage, document, performance, AbortController,
+                    URL, JSON, Date, Object, Array, Int32Array, Uint8Array, DataView} = child;
+                const originalFetch = child.fetch.bind(child);
+                // In the write pilot, check again at the actual fetch boundary.
+                // The fixed request script has exactly one fetch; a second
+                // attempted call is never dispatched, even if it is changed later.
+                const fetch = args.write ? (...params) => {
+                    if (attempted) throw new Error('duplicate dispatch');
+                    blockedBefore = reason();
+                    try {
+                        if (!blockedBefore && (frame.contentWindow !== child
+                                || child.document !== originalDocument))
+                            blockedBefore = 'frame_changed';
+                    } catch { blockedBefore = 'frame_changed'; }
+                    if (blockedBefore) throw new Error('binding refused');
+                    attempted = true;
+                    return originalFetch(...params);
+                } : originalFetch;
+                const setTimeout = child.setTimeout.bind(child);
+                const clearTimeout = child.clearTimeout.bind(child);
+                const btoa = child.btoa.bind(child);
+                return await (__REQUEST__)(args.request);
+            })();
+            if (blockedBefore && !attempted) return {reason: blockedBefore, stage: 'before'};
+            const after = reason();
+            if (after) return {reason: after, stage: 'after'};
+            if (frame.contentWindow !== child || child.document !== originalDocument)
+                return {reason: 'frame_changed', stage: 'after'};
+            return {result};
+        }"""
+        combined = combined.replace('__BINDING__', _FRAME_BINDING).replace('__REQUEST__', script)
+        result = self.frame_element.evaluate(combined, {
+            'caseUrl': self.url, 'frameUrl': self.frame_url, 'request': request, 'write': write,
+        })
+        # Stop remains authoritative. Only an exact pre-dispatch refusal envelope
+        # proves no write; exceptions or malformed results remain uncertain.
+        before_refusal = (write and isinstance(result, dict) and set(result) == {'reason', 'stage'}
+                          and result['stage'] == 'before' and result['reason'] in ('route_changed', 'frame_changed'))
+        try:
+            self._read_local_guard()
+        except KkpRefused as error:
+            if before_refusal and error.reason in ('route_changed', 'frame_changed'):
+                raise KkpWriteNotSent(error.reason) from error
+            raise
+        if before_refusal:
+            raise KkpWriteNotSent(result['reason'])
+        if not isinstance(result, dict) or set(result) != {'result'}:
+            reason = result.get('reason') if isinstance(result, dict) else None
+            raise KkpRefused('route_changed' if reason == 'route_changed' else 'frame_changed')
+        return result['result']
+
+
+class WorkingPaperPage(_BoundEvaluationMixin):
     """The exact case page and working-paper iframe that host every KKP API call."""
 
     def __init__(self, page, url, check_cancel, *, deletion=False):
@@ -130,87 +213,6 @@ class WorkingPaperPage:
     def evaluate_write(self, script, request):
         """Opt-in write transport; never retry or reacquire the bound handle."""
         return self._evaluate_bound(script, request, write=True)
-
-    def _evaluate_bound(self, script, request, *, write):
-        try:
-            self._read_local_guard()
-        except KkpRefused as error:
-            if write and error.reason in ('route_changed', 'frame_changed'):
-                raise KkpWriteNotSent(error.reason) from error
-            raise
-        # Keep the original ElementHandle, not a selector that could reacquire a
-        # replacement. Capture the child document and compare it again after fetch.
-        # The fixed shared script uses the child window's browser primitives;
-        # no dynamic eval, injected script element, or session token transfer.
-        combined = r"""async (frame, args) => {
-            const binding = (__BINDING__);
-            const parent = frame.ownerDocument.defaultView;
-            const reason = () => {
-                try {
-                    if (!parent || parent.location.href !== args.caseUrl)
-                        return 'route_changed';
-                    if (!binding(frame, args.frameUrl) || !frame.contentWindow
-                            || frame.contentWindow.location.href !== args.frameUrl)
-                        return 'frame_changed';
-                    return null;
-                } catch { return 'frame_changed'; }
-            };
-            const before = reason();
-            if (before) return {reason: before, stage: 'before'};
-            const child = frame.contentWindow, originalDocument = child.document;
-            let blockedBefore = null;
-            let attempted = false;
-            const result = await (async () => {
-                const {location, sessionStorage, document, performance, AbortController,
-                    URL, JSON, Date, Object, Array, Int32Array, Uint8Array, DataView} = child;
-                const originalFetch = child.fetch.bind(child);
-                // In the write pilot, check again at the actual fetch boundary.
-                // The fixed request script has exactly one fetch; a second
-                // attempted call is never dispatched, even if it is changed later.
-                const fetch = args.write ? (...params) => {
-                    if (attempted) throw new Error('duplicate dispatch');
-                    blockedBefore = reason();
-                    try {
-                        if (!blockedBefore && (frame.contentWindow !== child
-                                || child.document !== originalDocument))
-                            blockedBefore = 'frame_changed';
-                    } catch { blockedBefore = 'frame_changed'; }
-                    if (blockedBefore) throw new Error('binding refused');
-                    attempted = true;
-                    return originalFetch(...params);
-                } : originalFetch;
-                const setTimeout = child.setTimeout.bind(child);
-                const clearTimeout = child.clearTimeout.bind(child);
-                const btoa = child.btoa.bind(child);
-                return await (__REQUEST__)(args.request);
-            })();
-            if (blockedBefore && !attempted) return {reason: blockedBefore, stage: 'before'};
-            const after = reason();
-            if (after) return {reason: after, stage: 'after'};
-            if (frame.contentWindow !== child || child.document !== originalDocument)
-                return {reason: 'frame_changed', stage: 'after'};
-            return {result};
-        }"""
-        combined = combined.replace('__BINDING__', _FRAME_BINDING).replace('__REQUEST__', script)
-        result = self.frame_element.evaluate(combined, {
-            'caseUrl': self.url, 'frameUrl': self.frame_url, 'request': request, 'write': write,
-        })
-        # Stop remains authoritative. Only an exact pre-dispatch refusal envelope
-        # proves no write; exceptions or malformed results remain uncertain.
-        before_refusal = (write and isinstance(result, dict) and set(result) == {'reason', 'stage'}
-                          and result['stage'] == 'before' and result['reason'] in ('route_changed', 'frame_changed'))
-        try:
-            self._read_local_guard()
-        except KkpRefused as error:
-            if before_refusal and error.reason in ('route_changed', 'frame_changed'):
-                raise KkpWriteNotSent(error.reason) from error
-            raise
-        if before_refusal:
-            raise KkpWriteNotSent(result['reason'])
-        if not isinstance(result, dict) or set(result) != {'result'}:
-            reason = result.get('reason') if isinstance(result, dict) else None
-            raise KkpRefused('route_changed' if reason == 'route_changed' else 'frame_changed')
-        return result['result']
 
     def _open_button_parts(self):
         by_id = self.frame.locator('button[id="createWorkingPaper"]')

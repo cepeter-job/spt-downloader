@@ -50,14 +50,7 @@ selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
-Audit Program Generator membuka jendela Tk nontransient untuk draf lokal.
-Editor memvalidasi tautan Alur Kasus dan simpan/buka file JSON versi 1.
-Tautan yang lolos hanya boleh dibuka melalui tindakan operator. Kontrak
-[Audit Program](audit-program.md) mengizinkan satu panggilan **Simpan** Coretax
-yang sempit setelah profil payload lengkap ditinjau. Sampai jalur baca formulir,
-baca ulang dan pemetaan kode tersedia, jendela hanya menyimpan draf lokal dan
-tidak memanggil worker atau penulisan Coretax. Lihat
-[panduan](../audit-program-generator.md).
+Audit Program Generator opens a nontransient Tk window for local drafts. The editor validates the Case Flow link and saves/opens version-1 JSON files. Only links that pass validation may be opened through an operator action. The [Audit Program](audit-program.md) contract permits one narrow Coretax **Simpan** call after the payload profile has been fully reviewed. Until the form-read path, reload, and code mapping are available, the window only saves a local draft and does not call the worker or write to Coretax. See the [guide](../audit-program-generator.md).
 
 ## Capture-mode dependency boundary
 

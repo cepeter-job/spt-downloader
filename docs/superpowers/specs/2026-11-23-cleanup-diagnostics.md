@@ -1,64 +1,69 @@
-# Diagnostik pembersihan job: PARTIAL/FAILED dan auto-clean nol
+<a id="diagnostik-pembersihan-job-partialfailed-dan-auto-clean-nol"></a>
+# Job cleanup diagnostics: PARTIAL/FAILED and zero auto-clean
 
-**Status: usulan + implementasi pada PR ini; belum di-merge.**
+**Status: proposal + implementation in this PR; not yet merged.**
 
-## Latar
+<a id="latar"></a>
+## Background
 
-Pada `origin/main` (`4567dd5`), event yang terdaftar hanya `jobs.pruned`,
-`jobs.prune_preview`, dan `jobs.manual_pruned`. Tidak ada catatan untuk
-pembersihan manual PARTIAL/FAILED, dan auto-clean yang menghapus nol job
-tidak menghasilkan event sama sekali. Log tidak bisa menjawab berapa job
-dipilih, berapa berhasil, berapa ditolak, atau mengapa auto-clean tidak
-menghapus apa pun.
+On `origin/main` (`4567dd5`), the registered events are only `jobs.pruned`,
+`jobs.prune_preview`, and `jobs.manual_pruned`. There is no record for
+PARTIAL/FAILED manual cleanup, and an auto-clean that removes zero jobs
+produces no event at all. Logs cannot answer how many jobs were selected,
+how many succeeded, how many were rejected, or why auto-clean removed
+nothing.
 
-## Perilaku yang diusulkan
+<a id="perilaku-yang-diusulkan"></a>
+## Proposed behavior
 
-1. `jobs.incomplete_cleanup` mencatat tiga counter: `selected`, `removed`,
-   dan `rejected` (= `selected - removed`, jumlah **job** yang ditolak, bukan
-   jumlah baris alasan). Event ini dipancarkan sekali setelah konfirmasi dan
-   penghapusan sederhana selesai, bukan saat pratinjau.
-2. `jobs.incomplete_rejected` mencatat satu field enum `reason` tanpa ID job,
-   path, atau pesan bebas. Kategori: `active`, `unknown`, `global_recovery`,
-   `deadline`, `seal_or_recovery`, `no_terminal`, `wrong_status`, `recovery`,
-   `changed`, `error`, `disabled`. Tidak ada kategori agregat
-   `partial_delete`: keadaan sebagian dinyatakan oleh `removed < selected`
-   dan `incomplete`, bukan oleh alasan per job.
-3. `delete_incomplete_jobs(..., report_reasons=True)` mengembalikan field
-   tambahan `rejected` berupa tuple kategori; pemanggil lama tanpa opsi ini
-   tetap menerima bentuk hasil yang sama persis.
-4. `jobs.prune_attempt` dicatat oleh `prune_published_jobs()` untuk setiap
-   pemanggilan, termasuk ketika `removed == 0`. Field: `removed`, `eligible`,
-   dan enum `reason`: `removed`, `no_candidates`, `no_eligible_candidates`,
-   `verification_failed`, `disabled`. `verification_failed` lebih utama daripada
-   `removed` bila `incomplete=True`, sehingga kegagalan sebagian tidak tersembunyi
-   oleh keberhasilan sebagian; `removed` tetap menjadi counter terpisah.
-   `verification_failed` mencakup setiap kegagalan sungguhan: pemeriksaan
-   terputus (batas waktu atau galat OS saat penghapusan), kandidat yang buktinya
-   ada tetapi tidak lolos verifikasi (pohon sumber berubah, workbook berubah,
-   seal diganti, fingerprint bergeser), dan kandidat manual yang disetujui
-   tetapi hilang setelah pratinjau. Job tanpa seal atau dengan output yang sudah
-   dihapus manual dilewati sebagai housekeeping biasa, tetapi hanya setelah
-   seal-nya dibaca lewat reader terbatas yang sama dan skema, identitas job,
-   digest pohon sumber serta keamanan path output-nya terbukti.
-   Pemanggilan manual dengan
-   `allowed_ids=()` juga tercatat sebagai `no_candidates`.
-5. Semua field baru masuk allowlist COUNTERS/ENUMS di `diagnostics.py` dan
-   didokumentasikan di `docs/diagnostik.md`. Tidak ada field yang membawa
-   nilai, path, ID job, atau alasan bebas.
+1. `jobs.incomplete_cleanup` records three counters: `selected`, `removed`,
+   and `rejected` (= `selected - removed`, the number of **jobs** rejected,
+   not the number of reason rows). This event is emitted once after
+   confirmation and the simple deletion finish, not at preview time.
+2. `jobs.incomplete_rejected` records one enum field `reason` with no job ID,
+   path, or free-text message. Categories: `active`, `unknown`,
+   `global_recovery`, `deadline`, `seal_or_recovery`, `no_terminal`,
+   `wrong_status`, `recovery`, `changed`, `error`, `disabled`. There is no
+   aggregate `partial_delete` category: the partial state is expressed by
+   `removed < selected` and `incomplete`, not by a per-job reason.
+3. `delete_incomplete_jobs(..., report_reasons=True)` returns an additional
+   `rejected` field as a tuple of categories; old callers without this option
+   still receive exactly the same result shape.
+4. `jobs.prune_attempt` is recorded by `prune_published_jobs()` for every
+   call, including when `removed == 0`. Fields: `removed`, `eligible`, and
+   enum `reason`: `removed`, `no_candidates`, `no_eligible_candidates`,
+   `verification_failed`, `disabled`. `verification_failed` takes precedence
+   over `removed` when `incomplete=True`, so a partial failure is not hidden
+   by partial success; `removed` remains a separate counter.
+   `verification_failed` covers every real failure: an interrupted check
+   (timeout or OS error during deletion), a candidate whose evidence exists
+   but fails verification (source tree changed, workbook changed, seal
+   replaced, fingerprint shifted), and an approved manual candidate that
+   disappeared after preview. Jobs without a seal or with output already
+   manually deleted are skipped as ordinary housekeeping, but only after
+   their seal is read through the same bounded reader and its schema, job
+   identity, source-tree digest and output-path safety are proven. Manual
+   calls with `allowed_ids=()` are also recorded as `no_candidates`.
+5. All new fields enter the COUNTERS/ENUMS allowlist in `diagnostics.py` and
+   are documented in `docs/diagnostik.md`. No field carries values, paths,
+   job IDs, or free-text reasons.
 
-## Yang tidak berubah
+<a id="yang-tidak-berubah"></a>
+## What does not change
 
-- Tidak ada ambang penghapusan, verifikasi publikasi, retensi, atau segel yang
-  diubah. Tidak ada job COMPLETE tanpa bukti publikasi yang dihapus.
-- `jobs.pruned`, `jobs.prune_preview`, `jobs.manual_pruned` tetap dipancarkan
-   seperti sebelumnya.
-- Pemicu startup auto-clean (PR terpisah) tidak diubah di PR ini; karena
-  pencatatan berada di dalam `prune_published_jobs()`, kedua pemicu akan
-   tercatat setelah PR tersebut di-merge.
+- No deletion threshold, publication verification, retention, or seal is
+  changed. No COMPLETE job without publication evidence is deleted.
+- `jobs.pruned`, `jobs.prune_preview`, `jobs.manual_pruned` are still emitted
+  as before.
+- The auto-clean startup trigger (separate PR) is not changed in this PR;
+  because logging lives inside `prune_published_jobs()`, both triggers will
+  be recorded after that PR is merged.
 
-## Pengujian
+<a id="pengujian"></a>
+## Testing
 
-Tes offline: alasan penolakan untuk snapshot yang berubah; event
-`jobs.incomplete_cleanup` + `jobs.incomplete_rejected` pada alur UI; serta
-`jobs.prune_attempt` dengan `removed=0` dan alasan `no_eligible_candidates`.
-Hosted CI tetap menjadi otoritas seluruh shard.
+Offline tests: rejection reasons for changed snapshots;
+`jobs.incomplete_cleanup` + `jobs.incomplete_rejected` events on the UI flow;
+and `jobs.prune_attempt` with `removed=0` and reason
+`no_eligible_candidates`. Hosted CI remains the authority for all shards.
+

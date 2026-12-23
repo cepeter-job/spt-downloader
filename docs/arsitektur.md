@@ -1,615 +1,671 @@
-# Arsitektur dan kontrak yang harus dipertahankan
+<a id="arsitektur-dan-kontrak-yang-harus-dipertahankan"></a>
+# Architecture and contracts that must be retained
 
-[Kembali ke dokumentasi](README.md)
+[Back to documentation](README.md)
 
-Aplikasi memiliki mesin capture/export yang dipakai bersama oleh CLI dan desktop. Desktop menambahkan pengelolaan runtime, kredensial, kepemilikan proses, progres, dan publikasi ke Downloads. Perubahan antarmuka tidak boleh memperluas kewenangan mesin capture.
+The application has a capture/export engine shared by the CLI and desktop. The desktop adds runtime management, credentials, process ownership, progress, and publication to Downloads. Interface changes must not expand the capture engine's authority.
 
-## Peta modul
+<a id="peta-modul"></a>
+## Module map
 
-Untuk menelusuri fungsi dan tes saat mulai mengubah kode, gunakan [peta kode](peta-kode.md).
-Bagian ini menjelaskan tanggung jawab modul; bagian berikutnya menetapkan kontraknya.
+To locate functions and tests when starting to change code, use the [code map](peta-kode.md).
+This section describes module responsibilities; the following sections set their contracts.
 
-| Modul | Tanggung jawab |
+| Module | Responsibility |
 | --- | --- |
-| `coretax.py` | Entry point CLI, autentikasi manual CLI, orkestrasi, verifikasi set workbook, staging, dan rollback publikasi lokal. |
-| `coretax_browser.py` | Inventaris daftar, pengamatan respons UI, pemeriksaan origin/identitas, navigasi View, paginasi, serta checkpoint detail. |
-| `coretax_resume.py` | Manifest pilihan desktop terikat hash inventaris/scope/urutan/mode; pemulihan CLI tanpa memperluas pilihan. |
-| `coretax_inventory.py`, `coretax_json_capture.py` | Bukti filter periode dan katalog, serta pengamatan/penyimpanan respons JSON yang terikat pada record dan percobaan capture. |
-| `coretax_exporter.py` | Validasi scope dan nilai, deduplikasi ID, susunan workbook, serta tautan relatif. Tidak membuka browser. |
-| `coretax_json.py`, `coretax_masa_json.py` dan modul observer/projection terkait | Binding respons native ke identitas/scope dan proyeksi form; kelayakan diperiksa terpisah dari pilihan mode. |
-| `coretax_masa_templates.py`, `coretax_pph21.py`, `coretax_badan_template.py` | Renderer template terverifikasi, angka moneter dan aturan tampilan per jenis/form. |
-| `coretax_attachments.py`, `coretax_financial_post.py`, `coretax_pdf.py` | Penemuan href/kontrol PDF yang didukung, POST dokumen yang sudah ada, unduhan terbatas, deklarasi, serta verifikasi byte melalui stream yang tetap dipegang. |
-| `spt_gui.py`, `spt_desktop/app.py` | Entry point dan GUI Tkinter, pengaturan, tombol, serta self-test source/frozen. |
-| `spt_desktop/controller.py`, `events.py` | Protokol progres/terminal, otorisasi start, Stop, dan pemrosesan event pada thread GUI. |
-| `spt_desktop/interaction.py` | Permintaan/jawaban pilihan SPT dan penggantian hasil yang terikat pada job; payload privat terpisah dari sinyal stdout/stdin. |
-| `spt_desktop/runtime.py` | Pemilihan interpreter, resource worker eksplisit, fingerprint, setup dependensi, dan verifikasi kesiapan. |
-| `spt_desktop/worker.py` | Proses terisolasi untuk autentikasi dan capture/export. |
-| `spt_desktop/faktur.py` | Pencarian Appportal per bulan dan peran, binding hasil HTML, unduhan CSV portal, serta audit kelengkapan. |
-| `spt_desktop/auth.py`, `credentials.py` | Login pada form yang diperiksa, challenge manual, serta Windows Credential Manager berbasis origin. |
-| `spt_desktop/windows.py` | Instance lock dan Windows Job Object untuk kepemilikan pohon proses. |
-| `spt_desktop/profile_lifecycle.py` | Profil login sementara dengan penanda identitas dan lease proses; pembersihan konservatif setelah proses berakhir. |
-| `spt_desktop/paths.py`, `output.py`, `output_windows.py` | Known Folders, pemeriksaan folder/handle native, verifikasi salinan, serta publikasi Excel dan PDF ke Downloads. |
-| `spt_desktop/diagnostics.py`, `diagnostic_store.py` | Event diagnostik dengan field yang diizinkan, antrean terbatas, serta berkas log berotasi. |
-| `spt_desktop/build_info.py`, `publication_recovery.py` | Identitas build publik yang divalidasi dan journal pemulihan publikasi privat sebelum pemindahan output. |
-| `scripts/ci_route.py`, `ci_tests.py`, `ci_artifact.py` | Routing CI, bukti cakupan tes per runner/shard, dan pemeriksaan isi/hash artifact distribusi. |
-| `build_desktop.py` | Paket GUI tipis, bundel `uv`, allowlist resource, dan pemeriksaan executable hasil build. |
+| `coretax.py` | CLI entry point, CLI manual authentication, orchestration, workbook-set verification, staging, and local publication rollback. |
+| `coretax_browser.py` | List inventory, UI response observation, origin/identity checks, View navigation, pagination, and detail checkpoints. |
+| `coretax_resume.py` | Desktop selection manifest bound to inventory/scope/order/mode hashes; CLI recovery without expanding the selection. |
+| `coretax_inventory.py`, `coretax_json_capture.py` | Period-filter and catalog evidence, plus observation/storage of JSON responses bound to records and capture attempts. |
+| `coretax_exporter.py` | Scope and value validation, ID deduplication, workbook layout, and relative links. Does not open a browser. |
+| `coretax_json.py`, `coretax_masa_json.py` and related observer/projection modules | Native response binding to identity/scope and form projection; eligibility is checked separately from mode selection. |
+| `coretax_masa_templates.py`, `coretax_pph21.py`, `coretax_badan_template.py` | Verified template renderers, monetary numbers and display rules per type/form. |
+| `coretax_attachments.py`, `coretax_financial_post.py`, `coretax_pdf.py` | Discovery of supported PDF hrefs/controls, POST of existing documents, bounded downloads, declarations, and byte verification through held streams. |
+| `spt_gui.py`, `spt_desktop/app.py` | Entry point and Tkinter GUI, settings, buttons, and source/frozen self-tests. |
+| `spt_desktop/controller.py`, `events.py` | Progress/terminal protocol, start authorization, Stop, and event processing on the GUI thread. |
+| `spt_desktop/interaction.py` | SPT selection request/response and job-bound result replacement; private payloads separated from stdout/stdin signals. |
+| `spt_desktop/runtime.py` | Interpreter selection, explicit worker resources, fingerprinting, dependency setup, and readiness verification. |
+| `spt_desktop/worker.py` | Isolated process for authentication and capture/export. |
+| `spt_desktop/faktur.py` | Appportal search per month and role, HTML result binding, portal CSV downloads, and completeness audit. |
+| `spt_desktop/auth.py`, `credentials.py` | Login on inspected forms, manual challenges, and origin-based Windows Credential Manager. |
+| `spt_desktop/windows.py` | Instance lock and Windows Job Object for process-tree ownership. |
+| `spt_desktop/profile_lifecycle.py` | Temporary login profiles with identity markers and process leases; conservative cleanup after processes end. |
+| `spt_desktop/paths.py`, `output.py`, `output_windows.py` | Known Folders, native folder/handle checks, copy verification, and Excel and PDF publication to Downloads. |
+| `spt_desktop/diagnostics.py`, `diagnostic_store.py` | Diagnostic events with allowed fields, bounded queue, and rotating log files. |
+| `spt_desktop/build_info.py`, `publication_recovery.py` | Validated public build identity and private publication recovery journal before output moves. |
+| `scripts/ci_route.py`, `ci_tests.py`, `ci_artifact.py` | CI routing, test-coverage evidence per runner/shard, and distribution artifact content/hash checks. |
+| `build_desktop.py` | Thin GUI package, `uv` bundle, resource allowlist, and built-executable checks. |
 
-GUI memakai stdlib/Tkinter dan tidak mengimpor Playwright atau openpyxl ke prosesnya. Worker memasang dependensi pada runtime terisolasi. `WORKER_FILES` merupakan allowlist eksplisit; modul worker baru harus ditambahkan di sana bersama tes kontraknya. Jangan menggantinya dengan penyalinan direktori rekursif, karena checkout dapat berdampingan dengan profil, hasil, atau environment lokal.
+The GUI uses stdlib/Tkinter and does not import Playwright or openpyxl into its process. The worker installs dependencies in an isolated runtime. `WORKER_FILES` is an explicit allowlist; new worker modules must be added there along with their contract tests. Do not replace it with recursive directory copying, because a checkout may sit alongside profiles, results, or local environments.
 
 ## Coretax KKP Generator
 
-Tools membuka form batch terpisah dan memakai pilihan browser, mode browser,
-dan akun Satu Kemenkeu dari Pengaturan. URL kasus dikirim lewat stdin worker.
-Worker memverifikasi sesi sebelum membuka URL Komponen yang Disematkan, lalu
-mengikat iframe daftar `closing-conference` milik kasus dan komponen yang sama
-serta menunggu tombol **Buat Kertas Kerja** sebagai tanda komponen siap.
-Tombol itu tidak pernah diklik. Sejak 14 Desember 2026 seluruh pembacaan dan
-pembuatan memakai API working-paper Coretax sendiri (`spt_desktop/kkp_api.py`)
-di dalam iframe tersebut dengan sesi operator; token tidak pernah keluar dari
-halaman. Jalur lama yang mengisi formulir dan mengklik **Membuat** sudah
-dihapus.
+Tools opens a separate batch form and uses the browser choice, browser mode,
+and Satu Kemenkeu account from Settings. The case URL is sent through the
+worker's stdin. The worker verifies the session before opening the Embedded
+Component URL, then binds the `closing-conference` list iframe belonging to
+the same case and component and waits for the **Buat Kertas Kerja** button as
+a sign that the component is ready. That button is never clicked. Since
+14 December 2026 all reads and creation use Coretax's own working-paper API
+(`spt_desktop/kkp_api.py`) inside that iframe with the operator session;
+tokens never leave the page. The old path that filled the form and clicked
+**Membuat** has been removed.
 
-Katalog bawaan berisi label hasil pembaruan referensi Coretax untuk kelima
-jenis SPT (Badan Rupiah, Badan Dolar, PPh 21/26, Unifikasi, dan PPN) dan
-langsung tersedia di Tools pada profil baru. Jika ada beberapa jenis kertas
-kerja atau objek, operator memilih secara eksplisit; tidak ada pilihan jamak
-Unifikasi otomatis. Data lokal yang sah tetap menggantikan daftar bawaan per
-jenis SPT; pilihan yang masih sah dipertahankan saat memuat ulang. Tombol **Update Jenis KKP SPT Coretax** di jendela KKP
-menggunakan URL Komponen yang Disematkan yang sama dan membaca data referensi
-untuk semua jenis SPT yang didukung dengan filter yang sama seperti formulir.
-Katalog berhasil dimuat ulang tanpa meninggalkan jendela KKP; pembaruan gagal
-mempertahankan katalog sebelumnya. **List KKP yang Sudah Ada** membaca
-inventory lengkap kasus yang terikat pada wajib pajak, termasuk baris yang
-tidak memenuhi syarat penghapusan, lalu menampilkan label di panel kanan.
-Mode list tidak menjalankan create, context update atau delete, tidak meminta
-persetujuan tulis, dan tidak menggunakan filter periode/pilihan SPT.
-Daftar kosong adalah hasil sukses yang sah. Hanya caption yang lewat kanal
-privat job dengan receipt terikat digest; tidak ada ID sumber atau payload
-di stdout/log. Preview dibersihkan jika pengambilan gagal atau URL berubah.
-Saat jenis pajak belum tercantum di katalog, pilihannya diambil dari data
-referensi saat menyiapkan pratinjau. Pilihan SPT tampil di kiri dan daftar
-pratinjau serta hasil tetap di kanan.
+The built-in catalog contains labels from the Coretax reference update for
+all five SPT types (Badan Rupiah, Badan Dolar, PPh 21/26, Unifikasi, and PPN)
+and is directly available in Tools on a new profile. If multiple working-paper
+types or objects exist, the operator chooses explicitly; there is no automatic
+Unifikasi multi-selection. Valid local data still replaces the built-in list
+per SPT type; selections that remain valid are retained on reload. The **Update Jenis KKP SPT Coretax** button in the KKP
+window uses the same Embedded Component URL and reads reference data for all
+supported SPT types with the same filters as the form. A successful catalog
+reload stays within the KKP window; a failed update retains the previous
+catalog. **List KKP yang Sudah Ada** reads the complete inventory of cases
+bound to the taxpayer, including rows that do not qualify for deletion, then
+displays labels in the right panel.
+List mode does not run create, context update or delete, does not request
+write approval, and does not use period/SPT-selection filters.
+An empty list is a valid successful result. Only captions pass through the
+private job channel with a digest-bound receipt; no source IDs or payloads go
+to stdout/logs. The preview is cleared if retrieval fails or the URL changes.
+When a tax type is not yet listed in the catalog, its choice is taken from
+reference data when preparing the preview. The SPT selection appears on the
+left and the preview list and results stay on the right.
 
-Pratinjau memuat satu baris Badan untuk rentang terpilih dan satu baris per
-bulan dan objek terpilih untuk setiap jenis Masa. Rentang maksimal 12 bulan
-inklusif boleh melintasi tahun (contoh Oktober 2024 - September 2025).
-Untuk Badan, rentang tahun buku tetap satu baris; dua kandidat kode tahun
-awal/akhir diperiksa terhadap caption persis dalam referensi PERIOD aktif.
-Jika kode hilang atau ambigu, batch ditolak sebelum konfirmasi dan penulisan.
-Daftar dan pratinjau hapus KKP lintas tahun menggunakan caption referensi
-asli, bukan tebakan tahun dari kode. PPh 21, Unifikasi, dan PPN
-mendukung satu, beberapa, atau seluruh objek yang tersedia dalam satu jenis
-kertas kerja. Tidak ada pembatasan khusus kombinasi Unifikasi; objek harus
-unik dan cocok dengan referensi Coretax terkini. Proses bisnis
-Pemeriksaan, pemilik Audit, dan komentar kosong berlaku untuk seluruh batch.
-Baris yang sudah ada dikenali dengan kode persis dari daftar lengkap kasus.
-Satu konfirmasi pada daftar lengkap mengizinkan satu permintaan `create` untuk
-setiap baris yang belum ada. Jika pembacaan terakhir daftar sebelum `create`
-mencapai batas waktu 30 detik, worker boleh mengulang pembacaan sekali dengan
-cek Stop, iframe kasus, dan sesi yang sama. Daftar lengkap harus tetap sama
-sebelum `create` dan bertambah tepat satu baris yang cocok sesudahnya.
-Baris yang sudah ada ikut diverifikasi melalui pemeriksaan daftar lengkap
-sebelum atau sesudah `create`. Jika semua baris sudah ada, worker memeriksa
-daftar lengkap sekali setelah konfirmasi sebelum menyatakan COMPLETE.
-Permintaan tulis dikirim sekali. Perubahan lain, hasil ambigu, atau Stop
-mengakhiri batch.
+The preview loads one Badan row for the selected range and one row per
+selected month and object for each Masa type. The maximum range is 12
+inclusive months and may cross years (for example October 2024 - September
+2025).
+For Badan, the fiscal-year range stays one row; two start/end year-code
+candidates are checked against exact captions in the active PERIOD reference.
+If a code is missing or ambiguous, the batch is rejected before confirmation
+and writing. Cross-year KKP deletion lists and previews use the original
+reference captions, not year guesses from codes. PPh 21, Unifikasi, and PPN
+support one, several, or all available objects within one working-paper type.
+There is no special restriction on Unifikasi combinations; objects must be
+unique and match the current Coretax reference. The business process
+Review, Audit owner, and empty comments apply to the whole batch.
+Existing rows are recognized by exact code from the complete case list.
+One confirmation on the complete list authorizes one `create` request for
+each row that does not yet exist. If the last list read before `create` hits
+the 30-second timeout, the worker may repeat the read once with the same Stop
+check, case iframe, and session. The complete list must remain identical
+before `create` and gain exactly one matching row afterward.
+Existing rows are also verified through a complete-list check before or after
+`create`. If all rows already exist, the worker checks the complete list once
+after confirmation before declaring COMPLETE.
+Write requests are sent once. Any other change, ambiguous result, or Stop
+ends the batch.
 
-Setelah pembuatan dimulai dan batch gagal atau terhenti, **Coba lagi** muncul
-di sebelah **Load dan Buat KKP**. Worker baru membaca ulang daftar
-untuk kasus, wajib pajak, dan urutan pilihan yang sama. Baris yang ditemukan
-ditandai **Sudah ada**. Jika baris yang mungkin sudah dikirim masih belum
-ditemukan, periksa statusnya di Coretax sebelum melanjutkan. Baris yang
-ditolak secara eksplisit dapat kembali ditawarkan. Setiap kelanjutan
-memerlukan konfirmasi baru.
+After creation starts and the batch fails or stops, **Coba lagi** appears next
+to **Load dan Buat KKP**. A new worker re-reads the list for the same case,
+taxpayer, and selection order. Rows found are marked **Sudah ada**. If a row
+that may already have been submitted is still not found, check its status in
+Coretax before continuing. Explicitly rejected rows may be offered again.
+Every continuation requires a new confirmation.
 
-Status COMPLETE KKP menyatakan rekonsiliasi batch dan tidak menerbitkan
+KKP COMPLETE status states batch reconciliation and does not publish a
 workbook.
 
-Jika URL Komponen yang Disematkan kosong, kedua tombol **Load dan Buat KKP**
-dan **Pilih dan Hapus KKP** menampilkan pesan merah di bawah kolom URL,
-tanpa membuka browser atau memulai worker. Pesan hilang saat URL diisi;
-URL yang tidak sesuai kontrak tetap ditolak.
+If the Embedded Component URL is empty, both the **Load dan Buat KKP** and
+**Pilih dan Hapus KKP** buttons show a red message below the URL field,
+without opening a browser or starting a worker. The message disappears when
+the URL is filled; URLs that do not match the contract remain rejected.
 
-**Pilih dan Hapus KKP** memuat draf Audit lokal dari kasus yang sama.
-Operator memilih satu atau beberapa baris (Ctrl/Shift), atau seluruh draf
-yang memenuhi syarat melalui checklist Pilih Semua KKP, lalu mengonfirmasi jumlah.
-Worker mengikat pilihan ke ID pemilik KKP dari Coretax. Sebelum setiap
-penghapusan, kasus dan inventaris lengkap diperiksa ulang. Setiap permintaan
-dikirim sekali dan diverifikasi sebelum melanjutkan baris berikutnya.
-Batch berhenti pada penolakan, perubahan inventaris, atau hasil tidak pasti;
-baris sebelumnya tetap terhitung terverifikasi. Tidak ada penghapusan ulang
-otomatis. COMPLETE hanya jika semua baris yang dikonfirmasi terverifikasi.
-Popup **hapus kkp selesai** muncul sekali setelah COMPLETE yang cocok
-dengan seluruh pilihan terkonfirmasi. PARTIAL, CANCELLED, ERROR, BLOCKED
-atau hasil yang tidak cocok tidak memunculkan popup sukses.
-Jika daftar sudah cocok dan respons belum terkonfirmasi, status tetap PARTIAL
-dan baris ditandai **Tidak ada di daftar**. Jawaban **Tidak** langsung
-membatalkan permintaan. Worker menjelaskan secara terpisah jika kasus tertutup,
-KKP telah disetujui di EWS, atau konteks Kertas Kerja belum tersedia.
+**Pilih dan Hapus KKP** loads local Audit drafts from the same case. The
+operator selects one or more rows (Ctrl/Shift), or all eligible drafts through
+the Pilih Semua KKP checklist, then confirms the count. The worker binds the
+selection to the KKP owner IDs from Coretax. Before each deletion, the case
+and complete inventory are rechecked. Each request is sent once and verified
+before moving to the next row. The batch stops on rejection, inventory change,
+or uncertain result; previous rows remain counted as verified. There is no
+automatic re-deletion. COMPLETE only if all confirmed rows are verified. The
+**hapus kkp selesai** popup appears once after a COMPLETE matching all
+confirmed selections. PARTIAL, CANCELLED, ERROR, BLOCKED or a mismatched result
+does not show the success popup.
+If the list already matches and the response is not yet confirmed, the status
+stays PARTIAL and rows are marked **Tidak ada di daftar**. The **Tidak** answer
+immediately cancels the request. The worker explains separately if the case is
+closed, the KKP has been approved in EWS, or the Kertas Kerja context is not yet
+available.
 
 ## Download KKP EWS
 
-Tools meminta tautan kasus **My Cases** dan meneruskannya lewat izin start privat.
-Worker mengikuti pengaturan headless dengan profil milik aplikasi dan login Satu
-Kemenkeu; browser terlihat hanya diperlukan untuk login manual. Di tab kasus yang sama, detail-assignment mengikat identitas kasus dan
-daftar `excelfiles.ewsfiles`. Download-file mengambil `originFile` dengan
-`typeField=ORIGINAL`. Sesi tetap di browser. Worker memeriksa nama yang aman
-sebelum unduhan dan mengikat file yang diterima pada respons GET tersebut.
+Tools requests the **My Cases** case link and passes it through the private
+start permission. The worker follows the headless setting with an
+application-owned profile and Satu Kemenkeu login; a visible browser is only
+required for manual login. In the same case tab, detail-assignment binds the
+case identity and the `excelfiles.ewsfiles` list. Download-file fetches
+`originFile` with `typeField=ORIGINAL`. The session stays in the browser. The
+worker checks for a safe name before download and binds the received file to
+that GET response.
 
-NPWP 16 digit dan nama WP diambil dari halaman kasus EWS. Tata letak Informasi Penugasan mendukung nilai input readonly/disabled yang terlihat dan terikat pada label tepat. Kedua identitas harus berasal dari kontrol terverifikasi bila menggunakan tata letak ini. Diagnosis metadata mencatat status NPWP, nama WP, periode dan bentuk sumber tanpa identitas atau nilai mentah.
+The 16-digit NPWP and WP name are taken from the EWS case page. The Assignment
+Information layout supports visible readonly/disabled input values bound to
+exact labels. Both identities must come from verified controls when using this
+layout. Metadata diagnostics record NPWP status, WP name, period and source
+form without identities or raw values.
 
-Periode kasus menentukan tahun awal. Contoh sintetis `01122025` berarti 2025 dan `102024-092025` berarti 2024. Jika label Periode kasus tidak ada, gunakan `taxYear` dari `result.excelfiles.ewsfiles` yang terikat pada kasus yang sama. Daftar harus terisi dan setiap baris, termasuk baris tanpa file atau baris dengan jenis pajak yang tidak didukung, harus memiliki tahun bilangan bulat 1900–2100 yang sama. Label Periode kosong, tidak valid, atau bertentangan tetap memblokir pekerjaan. Periode di tabel Kertas Kerja berlaku untuk masing-masing baris.
+The case period determines the start year. The synthetic example `01122025`
+means 2025 and `102024-092025` means 2024. If the case Periode label is absent,
+use `taxYear` from `result.excelfiles.ewsfiles` bound to the same case. The
+list must be populated and every row, including rows without a file or rows with
+an unsupported tax type, must have the same integer year 1900–2100. An empty,
+invalid, or contradictory Periode label still blocks work. The period in the
+Kertas Kerja table applies to each row.
 
-Seperti Detail Faktur, gunakan resolver NPWP dan tahun bersama, dengan pemeriksaan scope resume.xlsx bila tersedia. Hasil diterbitkan di `Downloads/NPWP - Nama WP/Tahun/KKP EWS/`. Retry PARTIAL memeriksa monitor dan membandingkan file lama dengan unduhan dari kasus EWS yang sama. Publikasi hanya menambah file yang belum ada dan memperbarui monitor. Hasil COMPLETE tetap dilindungi. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui. PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
-Folder pajak hanya dibuat jika berisi minimal satu file asli `.xlsm` yang berhasil
-diverifikasi (tidak membuat folder SPT kosong). File yang disimpan dinamai sesuai label `Masa Pajak` dari `taxPeriodCode` (dengan pembeda jenis pajak/nomor urut bila dalam satu folder ada masa yang sama, atau mempertahankan `originFile` yang tervalidasi bila `taxPeriodCode` kosong/tidak terbaca), sedangkan monitor BIFF8 `monitor.xls` (`no`, `file name`, `Jenis Pajak`, `Masa Pajak`) tetap mencatat nama asli `originFile` untuk file asli `.xlsm`
-yang berhasil diverifikasi. Secara default aliran alternatif Windows `:Zone.Identifier` dipertahankan; hanya bila operator mencentang opsi opt-in per pekerjaan pada dialog tautan EWS (`unblock=True`), worker menghapus aliran `:Zone.Identifier` setelah verifikasi paket `.xlsm` selesai tanpa mengubah isi file utama. Perubahan dan unggahan KKP tetap dilakukan oleh
-operator di portal.
+As with Detail Faktur, use the shared NPWP and year resolver, with resume.xlsx
+scope checks when available. Results are published to
+`Downloads/NPWP - Nama WP/Tahun/KKP EWS/`. A PARTIAL retry checks the monitor and
+compares old files against downloads from the same EWS case. Publication only
+adds files that do not yet exist and updates the monitor. COMPLETE results
+stay protected. Filters follow the SPT list and tax objects from the KKP
+Generator catalog, including final PPh, all Unifikasi objects, PPh 26, and
+PPN/PPnBM. Badan Rupiah/Dolar are merged if the currency is unknown. PPh 26 is
+stored once because its object exists in two SPT types.
+Tax folders are created only if they contain at least one original `.xlsm`
+file that was successfully verified (no empty SPT folders are created). Saved
+files are named according to the `Masa Pajak` label from `taxPeriodCode` (with
+a tax-type/sequence discriminator if one folder contains the same period, or
+retaining the validated `originFile` if `taxPeriodCode` is empty/unreadable),
+while the BIFF8 monitor `monitor.xls` (`no`, `file name`, `Jenis Pajak`,
+`Masa Pajak`) still records the original `originFile` name for original `.xlsm`
+files that were successfully verified. By default the Windows alternate stream
+`:Zone.Identifier` is retained; only when the operator checks the per-job
+opt-in option on the EWS link dialog (`unblock=True`) does the worker remove
+the `:Zone.Identifier` stream after `.xlsm` package verification completes,
+without changing the main file contents. KKP changes and uploads remain done
+by the operator in the portal.
 
-## Detail faktur Appportal
+<a id="detail-faktur-appportal"></a>
+## Appportal invoice detail
 
-Menu **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** memuat `objekfakturct/index.php`
-ke dalam `portal/index.php`. Pada pengamatan live, halaman modul yang dibuka
-langsung tidak memuat jQuery dan tombol **Cari** tidak mengirim pencarian.
-Melalui menu portal, **Cari** mengirim POST baca ke `hasil_oracle.php` dan
-menampilkan fragmen HTML. Field lingkup pencarian adalah `thpj`, `masa`,
-`faktur`, `pkpm`, `status`, dan `npwp`. Probe struktur live 10 Desember
-2026 pada dua peran mengonfirmasi satu field tambahan `kasus` yang kosong.
-Probe memakai identitas sintetis dan membatalkan POST sebelum dikirim.
-Worker memeriksa bahwa modul menawarkan filter yang diminta, lalu mengirim
-enam field tersebut dan satu `kasus` kosong melalui sesi browser milik worker.
-Setiap POST berjalan sendiri dari dokumen portal yang sudah diverifikasi.
-Worker memeriksa status, tipe dan URL respons tanpa mengikuti redirect.
-Fragmen tidak dipasang ke halaman. Parser mencocokkan NPWP, judul masa,
-dan teks sumber judul kolom dalam urutan yang diperiksa.
+The **Aplikasi Konfirmasi A → Detil e-Faktur CTAS** menu loads
+`objekfakturct/index.php` into `portal/index.php`. In live observation, the
+module page opened directly did not load jQuery and the **Cari** button did not
+submit a search. Through the portal menu, **Cari** sends a read POST to
+`hasil_oracle.php` and displays an HTML fragment. The search-scope fields are
+`thpj`, `masa`, `faktur`, `pkpm`, `status`, and `npwp`. A live structure probe
+on 10 December 2026 across two roles confirmed one additional empty field
+`kasus`. The probe used synthetic identities and cancelled the POST before it
+was sent. The worker checks that the module offers the requested filters, then
+sends those six fields and one empty `kasus` through the worker-owned browser
+session. Each POST runs on its own from an already verified portal document.
+The worker checks response status, type and URL without following redirects.
+Fragments are not mounted into the page. The parser matches NPWP, period title,
+and column-title source text in the checked order.
 
-Setelah identitas dan periode hasil terverifikasi, diagnostik
-`faktur.result_shape` dan `faktur.result_cell_shape` mencatat jumlah sel,
-posisi, colspan/rowspan, klasifikasi label tetap serta jumlah kontrol unduhan
-yang dikenal (maksimum 12 sel). Tidak ada teks bebas, HTML, identitas wajib
-pajak, URL, atau nilai token unduhan yang dicatat. Diagnostik ini tidak
-mengubah kontrak hasil maupun membuka akses ke unduhan yang belum terverifikasi.
+After result identity and period are verified, the `faktur.result_shape` and
+`faktur.result_cell_shape` diagnostics record cell counts, positions,
+colspan/rowspan, fixed-label classification and the number of recognized
+download controls (maximum 12 cells). No free text, HTML, taxpayer identities,
+URLs, or download token values are recorded. These diagnostics neither change
+the result contract nor open access to unverified downloads.
 
-Konfirmasi operator pada 11 Desember 2026: hasil Penjual untuk masa tanpa
-faktur dapat berisi tujuh sel tanpa kontrol unduhan dan label
-`hanya ada di masa 02, 03, ...` (daftar masa lain). Kontrak menerima daftar
-bulan eksplisit 01?12 yang unik, tidak memuat masa yang sedang diminta,
-dan berada pada sel biasa tanpa kontrol unduhan. Notasi elipsis pada
-dokumentasi bukan bagian dari label yang diterima. Setiap masa dan peran
-tetap dicari sendiri; daftar tersebut bukan bukti unduhan untuk masa lain.
-Label tak dikenal, daftar bertentangan atau kontrol tak terverifikasi tetap
-ditolak. Bukti ini berasal dari konfirmasi operator, bukan penerimaan
-live atas implementasi baru.
+Operator confirmation on 11 December 2026: Penjual results for a period without
+invoices may contain seven cells with no download control and the label
+`hanya ada di masa 02, 03, ...` (a list of other periods). The contract accepts
+a unique explicit list of months 01?12 that does not contain the period being
+requested and sits in an ordinary cell without a download control. The
+ellipsis notation in documentation is not part of the accepted label. Each
+period and role is still searched separately; that list is not download
+evidence for other periods. Unknown labels, contradictory lists or unverified
+controls remain rejected. This evidence comes from operator confirmation, not
+live acceptance of a new implementation.
 
-Worker memeriksa kedua kontrol sebelum mengambil CSV lewat
-`download_oracle1.php` dan `download_oracle_detil.php`. Nilai `enwp1` berasal
-dari masing-masing kontrol dan hanya dipegang di memori. Nama lampiran harus
-mengikat jenis berkas, NPWP, tahun, masa, dan peran. Worker mengambil kedua CSV
-secara berurutan dengan byte asli, batas ukuran dan waktu, serta pemeriksaan
-Stop. Audit membedakan unduhan lengkap, hasil kosong terverifikasi, hasil
-PARTIAL, dan scope yang belum diproses. Penerimaan live transport ini
-memerlukan pengujian EXE dari revisi yang sama.
+The worker checks both controls before fetching CSVs through
+`download_oracle1.php` and `download_oracle_detil.php`. The `enwp1` values come
+from the respective controls and are held only in memory. Attachment names
+must bind file type, NPWP, year, period, and role. The worker fetches both CSVs
+sequentially with original bytes, size and time limits, and Stop checks. The
+audit distinguishes complete downloads, verified empty results, PARTIAL
+results, and unprocessed scope. Live acceptance of this transport requires EXE
+testing from the same revision.
 
-Jika mode background memerlukan login manual, worker memverifikasi sesi yang
-baru masuk di browser background sebelum membuka modul. Untuk hasil, worker
-memakai folder tahun berdasarkan NPWP yang sama, di subfolder Detail Faktur.
-Nama portal bukan kunci identitas. Resolver memakai kembali satu root NPWP yang
-ada; untuk duplikasi, hanya satu root dengan label terbukti oleh resume.xlsx
-SPT yang sah dapat dipilih. Bukti scope historis dibaca tanpa dipindahkan.
-Jika nama belum terverifikasi dan tidak ada bukti SPT yang sesuai, hanya audit
-PARTIAL yang dipublikasikan. Penggabungan serta perubahan label folder lama
-memerlukan migrasi terverifikasi tersendiri.
+If background mode requires manual login, the worker verifies the newly logged-in
+session in the background browser before opening the module. For results, the
+worker uses year folders under the same NPWP, in the Detail Faktur subfolder.
+The portal name is not an identity key. The resolver reuses one existing NPWP
+root; for duplicates, only one root whose label is proven by a valid SPT
+resume.xlsx may be selected. Historical scope evidence is read without being
+moved. If the name is not yet verified and there is no matching SPT evidence,
+only a PARTIAL audit is published. Merging and changing old folder labels
+requires a separate verified migration.
 
-## Bukti JSON SPT
+<a id="bukti-json-spt"></a>
+## SPT JSON evidence
 
-Hasil mode JSON-hybrid menyimpan manifest capture dan byte respons asli yang
-dideklarasikan record terpilih di `json/<nama SPT>/<ordinal>/<attempt>/` dalam folder hasil
-SPT untuk CLI dan penyimpanan job privat. Publikasi desktop baru ke Downloads
-hanya berisi Excel dan PDF; bukti JSON asli tetap diverifikasi dan disimpan di
-job privat. Jika run historis memiliki folder JSON, bukti lama dipertahankan.
-Konflik JSON di folder tahun kanonis menolak publikasi tanpa menghapus bukti lama. Metadata job mencatat
-`desktop_output_policy=workbooks-pdfs-v1`; job lama tetap dapat dipulihkan.
-Nama tetap folder bukti privat adalah
-`PPh Badan`, `SPT PPh 21`, `SPT PPh Unifikasi`, dan `PPN`; jenis lain memakai
-`SPT Lainnya`. Ordinal asli tetap memisahkan setiap record. Metadata run baru
-mendeklarasikan `json_output_layout=tax-kind-v1`; tanpa field ini pembaca memakai
-layout lama `json/<ordinal>/<attempt>/`. Layout eksplisit lain ditolak. Ekspor
-ulang membaca layout sumber dan menghasilkan layout baru, tanpa menghapus bukti
-lama; kedua lokasi bukti terpilih diperiksa sebelum penggantian. Penyimpanan checkpoint
-privat `returns/json/` tetap kompatibel; hanya prefix lokasi salinan publikasi
-yang berubah. Isi manifest tetap literal, termasuk reference checkpoint asal;
-salinan ini merupakan bukti, bukan job mandiri untuk resume. Deklarasi `output_json`
-terpisah dari `output_files` Excel. Verifikasi identitas/scope, hash, privasi dan
-budget tetap wajib sebelum penyalinan dari stream yang dipegang serta sesudah
-staging/publikasi. Snapshot persetujuan dan journal pemulihan mencakup JSON;
-attempt lama yang tidak dipilih tetap dipertahankan saat overwrite. File job lain
-tidak disalin, mode DOM murni tidak membuat folder JSON, dan keberadaan salinan
-tidak mengubah status PARTIAL maupun kelayakan native.
+JSON-hybrid mode results store the capture manifest and original response
+bytes declared by selected records in
+`json/<SPT name>/<ordinal>/<attempt>/` inside the SPT result folder for the CLI
+and in private job storage. New desktop publication to Downloads contains only
+Excel and PDF; original JSON evidence remains verified and stored in the
+private job. If a historical run has a JSON folder, old evidence is retained.
+A JSON conflict in the canonical year folder rejects publication without
+deleting old evidence. Job metadata records
+`desktop_output_policy=workbooks-pdfs-v1`; old jobs remain recoverable.
+The fixed private evidence folder names are
+`PPh Badan`, `SPT PPh 21`, `SPT PPh Unifikasi`, and `PPN`; other types use
+`SPT Lainnya`. The original ordinal still separates each record. New run
+metadata declares `json_output_layout=tax-kind-v1`; without this field readers
+use the old layout `json/<ordinal>/<attempt>/`. Any other explicit layout is
+rejected. Re-export reads the source layout and produces the new layout without
+deleting old evidence; both selected evidence locations are checked before
+replacement. Private checkpoint storage `returns/json/` stays compatible; only
+the publication copy location prefix changes. Manifest contents stay literal,
+including the originating checkpoint reference; these copies are evidence, not
+standalone jobs for resume. The `output_json` declaration is separate from the
+Excel `output_files`. Identity/scope, hash, privacy and budget verification
+remain required before copying from held streams and after
+staging/publication. Consent snapshots and recovery journals include JSON; old
+unselected attempts are retained on overwrite. Other job files are not copied,
+pure DOM mode creates no JSON folder, and the existence of copies changes
+neither PARTIAL status nor native eligibility.
 
-## Identitas, scope, dan provenance
+<a id="identitas-scope-dan-provenance"></a>
+## Identity, scope, and provenance
 
-`validate_scope` menerima NPWP tepat 16 digit ASCII. Nol awal merupakan bagian dari identitas. Tahun pajak berada dalam rentang 1900 sampai 2100; input GUI/CLI harus memenuhi bentuk empat digit. Jangan menerapkan `strip()`, menghapus pemisah, mengonversi NPWP menjadi angka, atau memilih kecocokan sebagian untuk membantu input yang salah.
+`validate_scope` accepts an NPWP of exactly 16 ASCII digits. Leading zeros are part of the identity. The tax year is in the range 1900 to 2100; GUI/CLI input must be four digits. Do not apply `strip()`, remove separators, convert the NPWP to a number, or choose partial matches to accommodate wrong input.
 
-Scope terdiri dari NPWP, tahun, dan `year_basis`. Bawaan `period` memakai masa/tahun pajak; `submission` memakai tanggal penyampaian. Metadata periode yang tidak dapat ditafsirkan secara terverifikasi menjadi error. Pola periode migrasi hanya ditafsirkan sesuai pola teramati yang divalidasi, dan nilai aslinya tetap disimpan.
+Scope consists of NPWP, year, and `year_basis`. The default `period` uses tax period/year; `submission` uses the filing date. Period metadata that cannot be interpreted in a verified way becomes an error. Migration period patterns are interpreted only according to validated observed patterns, and the original value is retained.
 
-Rantai provenance yang dijaga:
+The maintained provenance chain:
 
-1. Pencarian kembali ke origin HTTPS dan path pencarian yang diizinkan sebelum NPWP dimasukkan.
-2. Tepat satu baris dipilih, dengan sel NPWP sama persis dan nama wajib pajak berasal dari baris tersebut.
-3. URL daftar membuktikan identitas wajib pajak. Inventaris baru hanya mengikuti satu navigasi SPT Dilaporkan yang teramati dan terikat ke wajib pajak yang sama. Halaman awal setelah Pilih boleh berupa draft, tetapi daftar draft/arsip/status lain tidak dipindai. Navigasi Dilaporkan yang hilang, ambigu atau berpindah identitas tidak disertifikasi sebagai daftar kosong.
-4. Respons daftar harus memiliki skema yang didukung, status sukses eksplisit, dan jumlah baris yang cocok dengan DOM. `TotalRecords` direkonsiliasi dengan seluruh halaman.
-5. Kontrol View yang dikenali membuka detail; URL detail harus memuat segmen identitas wajib pajak dan SPT yang dipilih.
-6. Checkpoint detail harus cocok dengan scope, ID, metadata, posisi/halaman daftar, serta provenance inventaris sebelum digabungkan.
+1. The search returns to an allowed HTTPS origin and search path before the NPWP is entered.
+2. Exactly one row is selected, with an exact NPWP cell and the taxpayer name coming from that row.
+3. The list URL proves taxpayer identity. New inventory follows only one observed SPT Dilaporkan navigation bound to the same taxpayer. The initial page after Pilih may be a draft, but draft/archive/other-status lists are not scanned. A missing, ambiguous, or identity-switching Dilaporkan navigation is not certified as an empty list.
+4. The list response must have a supported schema, an explicit success status, and a row count matching the DOM. `TotalRecords` is reconciled across all pages.
+5. A recognized View control opens detail; the detail URL must contain identity segments for the selected taxpayer and SPT.
+6. Detail checkpoints must match scope, IDs, metadata, list position/page, and inventory provenance before being merged.
 
-`RecordId` yang berulang pada beberapa status digabungkan hanya bila metadata konsisten; `source_occurrences` mempertahankan asal kemunculannya. Pasangan periode kode/label hanya boleh diterima dengan katalog sumber yang valid, segar dan tidak ambigu; nilai setiap kemunculan tetap literal. [Catatan period-alias](period-metadata-conflict.md) menjelaskan batas bukti tersebut. Pembetulan dengan ID berbeda tetap berbeda. Konflik metadata tanpa bukti ekuivalensi tetap kegagalan validasi, bukan dasar memilih salah satu nilai.
+A repeated `RecordId` across statuses is merged only when metadata is consistent; `source_occurrences` preserves its occurrence origins. Code/label period pairs may be accepted only with a valid, fresh and unambiguous source catalog; each occurrence value stays literal. The [period-alias note](period-metadata-conflict.md) explains those evidence limits. Corrections with different IDs stay distinct. Metadata conflicts without equivalence evidence remain validation failures, not a basis for choosing one value.
 
-Rekonsiliasi lintas-status tetap diperlukan untuk membaca bukti lama; inventaris
-baru tidak memperluas scope ke arsip. Manifest pilihan dan checkpoint lama tidak
-ditulis ulang agar terlihat berasal dari pemindaian Dilaporkan yang baru.
+Cross-status reconciliation is still required to read old evidence; new
+inventory does not expand scope to archives. Old selection manifests and
+checkpoints are not rewritten to look as if they came from a new Dilaporkan
+scan.
 
-Metadata scope per-record yang tidak tersedia pada capture lama tidak dapat membuktikan NPWP secara independen. Jangan menyimpulkan provenance legacy yang tidak tersimpan. Capture baru membawa metadata scope; pemeriksaan yang tersedia tetap wajib dilakukan saat ekspor ulang.
+Per-record scope metadata unavailable in old captures cannot independently prove the NPWP. Do not infer unrecorded legacy provenance. New captures carry scope metadata; available checks remain required during re-export.
 
-Binding periode native menerima kode sumber literal yang sama persis atau caption
-terverifikasi yang sudah didukung. Nilai metadata inventaris/checkpoint tidak
-dinormalisasi. Pemeriksaan custody respons, batas bulan dan tahun scope tetap
-mendahului penerimaan; kode tahunan Badan tetap Januari sampai Desember dan
-rentang Masa tetap tidak didukung. Kode periode pada payload utama harus cocok
-dengan kode literal pilihan meskipun bukti listing belum tersedia. Perbedaan
-kode/tahun tetap kontradiksi identitas, bukan dasar memperbaiki caption atau
-menyatakan fallback berhasil.
+Native period binding accepts the exact same literal source code or an
+already supported verified caption. Inventory/checkpoint metadata values are
+not normalized. Response custody checks and scope month/year limits still
+take precedence over acceptance; Badan annual codes remain January to
+December and Masa ranges remain unsupported. The period code on the main
+payload must match the literal selection code even when listing evidence is
+not yet available. Code/year differences remain identity contradictions, not
+a basis for correcting captions or declaring a fallback successful.
 
-Katalog grid PPh21/Unifikasi dapat memakai pemilihan versi bertanggal hanya bila
-interval jam browser milik percobaan capture membuktikan pilihan yang sama pada
-kedua batas dan setiap cutoff di dalamnya. Metadata opsional manifest versi 1
-diambil sebelum View dan setelah drain akhir, lalu diteruskan ke packet serta
-checkpoint tanpa mengubah byte respons. Replay tidak membaca jam mesin saat ini.
-Metadata tersimpan yang rusak, berbeda percobaan, atau tercampur antar-packet
-ditolak sebelum fallback. Ketiadaan bukti mempertahankan batas dukungan lama;
-aturan kode unik dropdown Model/PERIOD tidak dilonggarkan.
+The PPh21/Unifikasi grid catalog may use dated version selection only when
+the browser clock interval owned by the capture attempt proves the same
+selection at both bounds and every cutoff within them. Optional manifest
+version 1 metadata is taken before View and after the final drain, then passed
+to packets and checkpoints without changing response bytes. Replay does not
+read the current machine clock. Corrupt stored metadata, a different attempt,
+or mixed-across-packet metadata is rejected before fallback. Absence of
+evidence retains the old support boundary; the Model/PERIOD dropdown unique-code
+rule is not relaxed.
 
-Sebelum memilih versi grid, katalog ordinary PPh21/Unifikasi dan COUNTRY_CODE
-corporate mengikuti urutan cache sumber untuk seluruh Details. Default adalah
-CodeDescription literal dalam urutan UTF-16 stabil. Hanya ParameterData baris
-mentah pertama dengan substring tepat `"DisplayIndex":` yang mengaktifkan
-sort DisplayIndex; subset aman menerima satu keluarga integer JSON aman atau
-string literal, tanpa koersi tipe. Kelompok Code dibentuk sesudah sort, sedangkan
-bukti kandidat dan path terpilih tetap memakai urutan/indeks respons asli.
-ParameterData dipertahankan dalam provenance. Metadata malformed atau key yang
-tidak terbukti tetap unsupported; waktu replay, dropdown Model/PERIOD dan
-perizinan request tidak berubah.
-Kontradiksi language eksplisit pada katalog/detail diperiksa sebelum fallback
-metadata, termasuk packet tanpa form teramati. Kode ordinary berulang pada
-PPh21/Unifikasi memerlukan `reference_order_build` pada Induk: hash positif
-vendor termuat yang menyediakan comparator. Observer mengukur sekali melalui
-pembaca asset berbatas yang ada; asset absen tidak di-fetch. Proof absen tetap
-kompatibel untuk kode unik, proof salah tetap unsupported, dan digest terverifikasi
-disimpan bersama provenance nilai terpilih. Projector murni hanya menyatakan
-`requires_vendor`; tidak mengklaim browser telah memuat asset.
-Proof vendor ini memerlukan script yang terhubung atau resource ber-initiator
-script. Entry fetch/preload saja tidak cukup; pemeriksaan dan pembaca hash
-berbatas berjalan dalam satu evaluasi. Pembaca source generik tidak diubah.
+Before choosing a grid version, the ordinary PPh21/Unifikasi catalog and
+corporate COUNTRY_CODE follow the source cache order for all Details. The
+default is literal CodeDescription in stable UTF-16 order. Only the first raw
+ParameterData row containing the exact substring `"DisplayIndex":` enables
+DisplayIndex sorting; the safe subset accepts one family of safe JSON integers
+or literal strings, with no type coercion. Code groups are formed after
+sorting, while candidate evidence and selected paths keep the original response
+order/index. ParameterData is retained in provenance. Malformed metadata or
+unproven keys remain unsupported; replay timing, Model/PERIOD dropdowns and
+request permissions are unchanged.
+Explicit language contradictions on catalog/detail are checked before metadata
+fallback, including packets with no observed form. Repeated ordinary codes in
+PPh21/Unifikasi require `reference_order_build` on Induk: a positive hash of the
+loaded vendor that provides the comparator. The observer measures once through
+the existing bounded asset reader; absent assets are not fetched. Absence proof
+stays compatible for unique codes, wrong proof stays unsupported, and verified
+digests are stored with the selected-value provenance. The pure projector only
+declares `requires_vendor`; it does not claim the browser loaded the asset.
+This vendor proof requires a connected script or a script-initiator resource.
+Fetch/preload entries alone are insufficient; the bounded hash check and reader
+run in one evaluation. The generic source reader is unchanged.
 
-Sampel lingkungan akhir juga dapat memompa event jaringan. Request baru pada
-batas itu membuat capture PARTIAL meskipun responsnya sudah dikeluarkan oleh
-filter MIME; hitungan pending dari timeout sebelumnya tetap dipertahankan.
-Byte terlambat tidak dibaca. Grammar tanggal, source pin, batas dukungan dan bukti
-runner dicatat pada [laporan katalog bertanggal](superpowers/reports/2026-10-23-dated-reference-catalogs.md).
+Final environment sampling may also pump network events. New requests at that
+boundary make the capture PARTIAL even if their responses were already dropped
+by the MIME filter; pending counts from earlier timeouts are retained. Late
+bytes are not read. Date grammar, source pins, support limits and runner
+evidence are recorded in the [dated catalog report](superpowers/reports/2026-10-23-dated-reference-catalogs.md).
 
-Setiap primary PPN, termasuk Normal, harus menyatakan ReturnSheetStatusCode=SUBMITTED: status hilang tidak eligible, kontradiksi fatal sebelum fallback. Proyeksi pilihan PPN `AskedTo` membuktikan nilai akhir dari lifecycle sumber. Ekspor A1 saja tidak cukup: blok kalender harus mencakup nilai ekspor awal dan akhir, atau predicate quartet invoice/fasilitas yang terbukti, atau interval attempt milik capture yang seluruhnya belum melewati batas tahun/periode pembukuan. Predicate null fasilitas memakai kode literal AS.09-01/AS.09-02. Cabang Normal nonnegative merekonsiliasi dua operand tersimpan terhadap empat/enam komponen VAT berurutan sebelum memakai saldo akhir; sumber atau operasi tidak aman tetap fallback. Helper saldo bersama hanya menerima pecahan langsung yang tepat dalam binary64, selain subset integral, dan setiap operasi antara harus tepat serta dalam batas presisi. FORWARD_REFUND tanpa bukti event clear, kalender aktif dan Normal-negative belum didukung. Semua nilai/path asli, clock luar PeriodYear dan audit tetap dipertahankan. Lihat [ledger dan rencana pilihan PPN](superpowers/plans/2026-10-23-ppn-choice-invariants.md).
+Every primary PPN, including Normal, must declare ReturnSheetStatusCode=SUBMITTED: a missing status is not eligible, a contradiction is fatal before fallback. The PPN `AskedTo` choice projection proves the final value from the source lifecycle. A1 export alone is insufficient: the calendar block must cover both start and end export values, or a proven invoice/facility quartet predicate, or capture-owned attempt intervals that have not all passed the bookkeeping year/period boundary. The null-facility predicate uses literal codes AS.09-01/AS.09-02. The nonnegative Normal branch reconciles two stored operands against four/six VAT components in order before using the final balance; unsafe sources or operations remain fallback. The shared balance helper accepts only exact direct fractions in binary64, besides the integral subset, and every intermediate operation must be exact and within precision bounds. FORWARD_REFUND without clear-event evidence, an active calendar and Normal-negative is not yet supported. All original values/paths, the external PeriodYear clock and audits are retained. See the [PPN choice ledger and plan](superpowers/plans/2026-10-23-ppn-choice-invariants.md).
 
-## Batas akses baca
+<a id="batas-akses-baca"></a>
+## Read-access boundary
 
-Manifest capture dapat menyimpan bukti opsional `component_lifetime` untuk
-transisi SPA dari pemilik list submitted yang terlihat ke pemilik corporate
-yang unik. Context harus milik worker dengan Service Worker diblokir; capture
-menahan Document asli dan tepat satu navigasi main frame ke URL terpilih dengan
-`?view=true`. Pemeriksaan akhir masuk ke fence drain yang sama dengan clock,
-agar request terlambat tidak mendapat COMPLETE. Detour atau penggantian
-Document yang diketahui tetap fatal. POST pengganti laporan keuangan yang
-persis dikenali hanya memasang veto tanpa membaca body/header atau menambah
-izin request. Replay memvalidasi attempt/record/URL, menolak override per
-descriptor dan bukti packet yang tercampur, lalu menyalin metadata tervalidasi.
-Capture lama tanpa bukti tetap dapat dibaca; metadata saja tidak memberikan
-kelayakan native L1-D atau membuktikan mapping/PDF.
+The capture manifest may store optional `component_lifetime` evidence for the
+SPA transition from the visible submitted-list owner to the unique corporate
+owner. The context must be worker-owned with Service Workers blocked; capture
+retains the original Document and exactly one main-frame navigation to the
+selected URL with `?view=true`. Final checks enter the same drain fence as the
+clock, so late requests do not receive COMPLETE. Known Document detours or
+replacements remain fatal. An exact recognized financial-report replacement
+POST only sets a veto without reading body/headers or adding request
+permissions. Replay validates attempt/record/URL, rejects per-descriptor
+overrides and mixed-packet evidence, then copies validated metadata. Old
+captures without evidence remain readable; metadata alone grants neither L1-D
+native eligibility nor mapping/PDF proof.
 
-Cabang native L1-D juga memerlukan tiga pin corporate/main/vendor yang termuat,
-rute literal submitted `?view=true`, model sumber yang cocok, Induk teramati
-lebih dahulu, klasifikasi luar BC04 dan boolean IsMigrated eksplisit. Observer
-memeriksa satu form L1-D yang terlihat, tiga komponen tabel, rantai grid keuangan
-pertama dan kelompok accordion A/B melalui pemeriksa struktur corporate yang
-sama. Ketiga pin memerlukan bukti provider script, bukan fetch/preload saja;
-rantai ancestor p-table dan wrapper keuangan pertama harus memuat tabel yang
-benar-benar diperiksa. Header, colspan footer dan source_structure boleh dibaca; nilai body,
-footer dan input tidak dibaca dari DOM. Adapter memakai CurrentFormData.L1dFormData
-setelah encoding PreviousFormData tervalidasi, memproyeksikan kode/mask/total yang
-terbukti dan mengikat provenance ke respons/container/path asli. Bukti hilang
-memakai fallback seluruh record; kontradiksi lifetime/encoding tetap fatal.
-Replay memerlukan custody manifest yang sama. Pemetaan Induk, PDF keuangan dan
-form corporate lain tetap mempunyai gate tersendiri.
+The L1-D native branch also requires three loaded corporate/main/vendor pins,
+the literal submitted route `?view=true`, a matching source model, Induk
+observed first, outside-BC04 classification and an explicit IsMigrated boolean.
+The observer checks one visible L1-D form, three table components, the first
+financial-grid chain and A/B accordion groups through the same corporate
+structure checker. All three pins require script-provider evidence, not
+fetch/preload alone; the p-table ancestor chain and first financial wrapper
+must contain the actually checked table. Headers, footer colspan and
+source_structure may be read; body, footer and input values are not read from
+the DOM. The adapter uses CurrentFormData.L1dFormData after validated
+PreviousFormData encoding, projects proven code/mask/totals and binds
+provenance to the original response/container/path. Missing evidence uses
+whole-record fallback; lifetime/encoding contradictions remain fatal. Replay
+requires the same manifest custody. Induk mapping, financial PDFs and other
+corporate forms still have their own gates.
 
-Helper murni L11-A dipisahkan dari bukti admission, observer dan dispatcher.
-Subset current-only memerlukan predecessor null, empat inventori halaman lengkap,
-Facilities/Recapitulation dan lima struktur tabel tanpa footer. Index sumber,
-identitas dan tahun tetap literal; PartnerName teks tidak diubah menjadi uang.
-Enam biaya dijumlahkan berurutan dengan pemeriksaan setiap intermediate, lalu
-clamp nol hanya pada hasil akhir sebelum rekonsiliasi total. Input biaya null
-tetap kosong pada tampilan dan tersimpan sebagai null dalam provenance.
-Dua belas field IV.B tetap canonical serta belum terpetakan; template dan
-rentang format yang disetujui tidak berubah.
+The pure L11-A helper is separated from admission evidence, observer and
+dispatcher. The current-only subset requires a null predecessor, four complete
+page inventories, Facilities/Recapitulation and five table structures without
+footers. Source Index, identity and year stay literal; PartnerName text is not
+converted to currency. Six costs are summed in order with checks on every
+intermediate, then clamped to zero only on the final result before total
+reconciliation. Null cost inputs stay empty in the display and are stored as
+null in provenance.
+The twelve IV.B fields remain canonical and unmapped; approved templates and
+format ranges are unchanged.
 
-Integrasi native L11-A memakai marker corporate-l11a-v1, tiga pin provider
-script termuat, lifetime SPA segar, route submitted literal ?view=true, Induk
-sebelumnya dan flag IsDeclareEntertainmentExpense numerik1 pada outer/current
-untuk proof lama. Marker opsional `visibility_binding=current-induk-enabled-v1`
-mengizinkan outer yang absen bila current numerik1 dan tab/panel/form aktif yang
-tepat dibuktikan ulang sesudah observasi. Outer null, nol, boolean atau string,
-current hilang dan marker eksplisit yang tidak dikenal tetap unsupported.
-PreviousFormData wajib eksplisit dan tidak boleh memuat predecessor L11A
-nonnull. Observer mengikat lima grid beserta seluruh grup/header/ancestry,
-termasuk IV/IV.A, sebelum dan sesudah empat paginator miliknya. Adapter hanya
-mengizinkan request tujuh field yang diinspeksi, kapasitas10, empat inventori
-Data/TotalRecords lengkap serta lima GET singleton atau pasangan literal
-DEDUCTION_METHOD,TYPE_OF_FULFILLMENT. Tidak membaca nilai bisnis DOM/cache atau
-meminta katalog tambahan. Path Payload/catalog/detail asli tetap dipertahankan
-meskipun urutan dua katalog dalam payload berbeda. Tipe katalog yang dibandingkan
-wajib diminta endpoint asalnya; marker salah tetap merupakan bentuk unsupported.
-Overlap singleton/pasangan yang sama mengikat seluruh empat sampai enam route
-yang telah ditinjau beserta semua sequence suksesnya. Pilih sequence asli paling
-awal per jenis secara deterministik dan simpan provenance setiap route; respons
-sekunder gagal atau tidak terikat tidak boleh tersembunyi. Katalog bertipe sama
-yang berubah lintas endpoint tetap fatal sebelum fallback,
-termasuk metadata, urutan
-duplicate, jenis JSON dan token angka. Identitas/snapshot/count grid diketahui
-juga fatal tanpa binding; count dibedakan per endpoint dan query selain First.
-Profil `corporate-l11a-entertainment-only-v1` dapat dipakai saat observer tidak
-melihat permintaan katalog L11-A dan tidak ada paket katalog L11-A dalam capture.
-Profil ini mensyaratkan `Facilities` eksplisit `null`, Entertainment berisi data,
-serta tiga grid server lain terbukti lengkap dengan total nol dan `Data` kosong.
-Aturan provider, kepemilikan form, cakupan halaman, provenance dan rekonsiliasi
-rekap yang sama tetap berlaku. Bukti katalog yang hanya sebagian tetap tidak
-memenuhi syarat.
-L3 dan L11-A memeriksa paket auxiliary masing-masing. Tidak mengubah template,
-dua belas field IV.B unresolved, batas capture/PDF atau syarat penerimaan live.
+L11-A native integration uses the corporate-l11a-v1 marker, three loaded
+script-provider pins, fresh SPA lifetime, the literal submitted route
+?view=true, prior Induk and a numeric1 IsDeclareEntertainmentExpense flag on
+outer/current for old proof. The optional marker
+`visibility_binding=current-induk-enabled-v1` allows an absent outer when current
+is numeric1 and the exact active tab/panel/form is re-proven after observation.
+Null, zero, boolean or string outer, missing current and unknown explicit
+markers remain unsupported.
+PreviousFormData must be explicit and must not carry a nonnull L11A
+predecessor. The observer binds five grids with all groups/headers/ancestry,
+including IV/IV.A, before and after their four paginators. The adapter allows
+only inspected seven-field requests, capacity10, four complete
+Data/TotalRecords inventories and five singleton GETs or literal
+DEDUCTION_METHOD,TYPE_OF_FULFILLMENT pairs. It does not read DOM/cache business
+values or request additional catalogs. Original Payload/catalog/detail paths are
+retained even if the order of two catalogs in the payload differs. A compared
+catalog type must be requested from its originating endpoint; a wrong marker
+remains a form of unsupported.
+Overlap of the same singleton/pair binds all four to six reviewed routes with
+all their successful sequences. Deterministically choose the earliest original
+sequence per type and store provenance for every route; failed or unbound
+secondary responses must not be hidden. Same-typed catalogs that differ across
+endpoints remain fatal before fallback,
+including metadata, duplicate order,
+JSON type and number tokens. Known grid identity/snapshot/count is also fatal
+without binding; counts are distinguished per endpoint and query other than
+First.
+The `corporate-l11a-entertainment-only-v1` profile can be used when the observer
+sees no L11-A catalog request and there is no L11-A catalog packet in the
+capture. This profile requires an explicit `Facilities` `null`, Entertainment
+containing data, and three other server grids proven complete with zero totals
+and empty `Data`.
+The same provider, form ownership, page coverage, provenance and recap
+reconciliation rules still apply. Partial-only catalog evidence remains
+ineligible.
+L3 and L11-A each check their own auxiliary packets. It does not change
+templates, the twelve unresolved IV.B fields, capture/PDF limits or live
+acceptance requirements.
 
-Helper murni L8 memproyeksikan delapan baris fisik dan satu footer dari root
-CalculationFacilitiesIncomeTaxRateReduction; helper ini belum memberikan
-kelayakan native, observer, dispatch atau izin transport. Subset ICT_RCIT/id-ID
-memerlukan tahun numerik literal original MainFormData.TaxYear dan outer
-PeriodYear yang sama dalam 2020..2100, operand integral nonnegatif aman tanpa
-signed zero, omzet paling banyak 4,8 miliar serta research nol. Share tangkapan
-harus cocok dengan mask ribuan taxable utama; pajak 11%/nol dan total tangkapan
-wajib rekonsiliasi tanpa mengganti nilai. Provenance mempertahankan token/path
-original, tujuan sel dan kontribusi kedua pajak terhadap footer. ExchangeRateValue
-opsional numerik/null hanya merupakan bukti kontrol parent yang tidak dipakai.
-Caller tetap harus membuktikan input original sama dengan input final stabil,
-rate internal grid sebesar 1 dan lifetime/route Rupiah yang sesuai. Invariant rate 1 pada
-grid segar tidak membuktikan stabilitas main, cache callback, readiness async
-atau admission native. Renderer, template, raw capture dan Audit tetap utuh.
-Lihat [rencana L8 murni](superpowers/plans/2026-10-24-corporate-l8-pure.md).
+The pure L8 helper projects eight physical rows and one footer from the
+CalculationFacilitiesIncomeTaxRateReduction root; this helper does not yet
+grant native eligibility, observer, dispatch or transport permission. The
+ICT_RCIT/id-ID subset requires the literal original numeric year
+MainFormData.TaxYear and matching outer PeriodYear within 2020..2100, safe
+nonnegative integral operands without signed zero, turnover at most 4.8
+billion and zero research. Captured shares must match the main taxable
+thousands mask; the 11%/zero tax and captured totals must reconcile without
+changing values. Provenance retains original tokens/paths, cell destinations
+and the contribution of both taxes to the footer. Optional numeric/null
+ExchangeRateValue is only evidence of an unused parent control.
+The caller must still prove the original input equals the stable final input,
+the grid internal rate is 1 and the Rupiah lifetime/route match. The rate-1
+invariant on a fresh grid does not prove main stability, callback cache, async
+readiness or native admission. Renderers, templates, raw capture and Audit
+stay intact. See the [pure L8 plan](superpowers/plans/2026-10-24-corporate-l8-pure.md).
 
-Integrasi native L8 terpisah memakai tiga provider script corporate/main/vendor,
-id-ID/Asia/Jakarta, route submitted literal `?view=true` dan Induk sebelumnya.
-Capture mempersenjatai pengamatan struktur sebelum View: tidak ada root Badan
-atau host L7/L13A/L13B, termasuk yang tersembunyi. Identitas root yang kemudian
-muncul harus tetap unik dan tersambung; pelepasan/replacement/duplikasi tetap
-fatal setelah reinsertion, sedangkan host dependen yang sempat muncul tetap
-unsupported. Budget 4096 record/node dapat membuat bukti tidak tersedia. Tidak
-ada pembacaan input, body/footer bisnis atau state Angular. Sampling akhir
-tetap di dalam fence respons terlambat; observer/handle dilepas saat cleanup.
-Metadata opsional `corporate_l8_lifetime` dimiliki manifest dan memerlukan bukti
-component lifetime lama. Replay memvalidasi seluruh binding serta kesamaan
-antar-paket; descriptor override atau bukti hadir yang rusak tetap fatal.
+The separate L8 native integration uses three corporate/main/vendor script
+providers, id-ID/Asia/Jakarta, the literal submitted route `?view=true` and
+prior Induk. Capture arms structure observation before View: no Badan root or
+L7/L13A/L13B host, including hidden ones. Root identities that later appear
+must stay unique and connected; removal/replacement/duplication stays fatal
+even after reinsertion, while dependent hosts that briefly appeared remain
+unsupported. The 4096 record/node budget can make evidence unavailable. There
+is no reading of inputs, business body/footer or Angular state. Final sampling
+stays inside the late-response fence; observer/handles are released at cleanup.
+Optional `corporate_l8_lifetime` metadata is manifest-owned and requires old
+component-lifetime evidence. Replay validates all bindings and cross-packet
+equality; descriptor overrides or corrupt present evidence remain fatal.
 
-Adapter L8 membatasi current fresh rupiah: rate outer/main TX03, annual literal
-numerik 1/12, kedua predecessor eksplisit null dan lima flag visibility literal
-numerik nol pada kedua owner. Root dependen harus tidak hadir, termasuk menolak
-null yang belum dipetakan. Net integral nonnegatif aman harus sama dengan fiscal
-net; empat total pengurang harus nol dan taxable harus cocok dengan truncation
-ribuan. Helper murni tetap memeriksa seluruh share/pajak/footer asli. Semua path
-operand/control original mengikat response sequence dan container asal; outer
-PeriodYear tetap pada Payload. Tidak ada fetch katalog/timer quietness, perubahan
-template atau izin transport baru. Cabang lain memakai fallback satu record;
-capture, mapping Induk, PDF dan penerimaan live tetap terpisah. Lihat
-[desain native L8](superpowers/specs/2026-10-26-corporate-l8-native-design.md).
+The L8 adapter limits to fresh current rupiah: outer/main TX03 rate, literal
+numeric annual 1/12, both predecessors explicitly null and five literal
+numeric-zero visibility flags on both owners. Dependent roots must be absent,
+including rejecting unmapped null. Safe nonnegative integral net must equal
+fiscal net; the four deduction totals must be zero and taxable must match
+thousands truncation. The pure helper still checks all original
+shares/taxes/footers. All original operand/control paths bind the originating
+response sequence and container; outer PeriodYear stays on the Payload. There
+is no catalog fetch/quietness timer, template change or new transport
+permission. Other branches use one-record fallback; capture, Induk mapping, PDF
+and live acceptance stay separate. See the
+[L8 native design](superpowers/specs/2026-10-26-corporate-l8-native-design.md).
 
-Helper murni L3 belum memberikan kelayakan native atau izin transport baru.
-Ia memproyeksikan body A dari current source dan body B dari page metadata yang
-sudah dinormalisasi caller, dengan alias aktif IncomeTax/WithholdingSlipsNumber/
-WithholdingSlipsDate dan nomor baris lokal per halaman. Footer B berasal dari
-payload footer yang ditangkap serta operand model kredit luar negeri; body B
-tidak dijumlahkan sebagai pengganti footer. Subset aritmetika integral memeriksa
-setiap operand/intermediate lima belas digit. Provenance menyimpan token sumber,
-jenis sumber/page dan destination, termasuk kontrol yang kemudian ditimpa atau
-tidak ditampilkan. Dua field standalone tetap literal dan belum terpetakan;
-observer, custody katalog/footer, native dispatch, Induk dan PDF tetap terpisah.
-Tanggal kosong string pada A mengikuti konversi null yang eksplisit. Pada B,
-null tetap kosong, tetapi string kosong ditolak karena consumer tanggalnya berbeda.
+The pure L3 helper does not yet grant native eligibility or new transport
+permission. It projects body A from the current source and body B from page
+metadata already normalized by the caller, with active aliases
+IncomeTax/WithholdingSlipsNumber/WithholdingSlipsDate and local row numbers per
+page. Footer B comes from the captured footer payload and foreign-tax-credit
+model operands; body B is not summed in place of the footer. The integral
+arithmetic subset checks every operand/intermediate to fifteen digits.
+Provenance stores source tokens, source/page type and destination, including
+controls later overwritten or not displayed. Two standalone fields stay literal
+and unmapped; observer, catalog/footer custody, native dispatch, Induk and PDF
+stay separate. Empty-string dates on A follow explicit null conversion. On B,
+null stays empty, but empty strings are rejected because their date consumer
+differs.
 
-Integrasi native L3 memakai marker terpisah corporate-l3-v1: lifetime SPA milik
-capture yang masih segar, route submitted literal ?view=true, Induk sebelumnya,
-encoding predecessor eksplisit dan flag IsIncomeTaxOverseas numerik1 pada outer
-serta current MainFormData untuk proof lama. Marker current-induk-enabled-v1
-memakai batas absent-outer/current-numerik1 dan observasi aktif ulang yang sama
-dengan L11-A; tidak mengisi atau menormalisasi field sumber yang hilang.
-Observer membuktikan tiga provider script termuat dan
-hash, dua grid/ui-grid/p-table/form beserta grup/header/span, lalu hanya memutar
-paginator B yang dimiliki. Tidak ada pembacaan nilai bisnis DOM atau cache.
-Adapter mengikat request B sepuluh baris dan footer yang benar-benar diamati,
-menyimpan payload decoded asli beserta event untuk provenance, serta memerlukan
-empat GET katalog singleton yang diinspeksi. Urutan comparator/version dan path
-ordinal katalog asli dipertahankan; katalog hilang tidak di-fetch. Kontradiksi
-identitas/snapshot B/footer dan locale/snapshot katalog tetap fatal sebelum
-fallback. Skema Index grid generik lama tidak dilonggarkan. Final drain, Stop,
-custody JSON, dua field belum terpetakan, Induk/PDF dan penerimaan live terpisah.
+L3 native integration uses the separate corporate-l3-v1 marker: capture-owned
+SPA lifetime still fresh, the literal submitted route ?view=true, prior Induk,
+explicit predecessor encoding and a numeric1 IsIncomeTaxOverseas flag on outer
+and current MainFormData for old proof. The current-induk-enabled-v1 marker uses
+the absent-outer/current-numeric1 boundary and the same active re-observation as
+L11-A; it does not fill or normalize missing source fields.
+The observer proves three loaded script providers and
+hashes, two grid/ui-grid/p-table/form with groups/headers/spans, then turns only
+its owned B paginator. There is no reading of DOM or cache business values.
+The adapter binds the ten-row B request and the actually observed footer,
+stores the original decoded payload with events for provenance, and requires
+four inspected singleton catalog GETs. Comparator/version order and original
+catalog ordinal paths are retained; missing catalogs are not fetched. B
+identity/snapshot/footer and catalog locale/snapshot contradictions stay fatal
+before fallback. The old generic grid Index schema is not relaxed. Final drain,
+Stop, JSON custody, two unmapped fields, Induk/PDF and live acceptance are
+separate.
 
-Consumer halaman native L3/L11-A menerima envelope Data/TotalRecords dengan
-Index opsional yang harus literal null. Metadata ini dipertahankan sebagai
-provenance bertipe tanpa memengaruhi Index bisnis di setiap baris. Index envelope
-nonnull, field tambahan lain dan Result-only tetap unsupported; kontrak grid
-generik dan request sepuluh baris tidak berubah.
+L3/L11-A native page consumers accept a Data/TotalRecords envelope with an
+optional Index that must be literal null. This metadata is retained as typed
+provenance without affecting the business Index in each row. Nonnull envelope
+Index, other extra fields and Result-only remain unsupported; the generic grid
+contract and ten-row request are unchanged.
 
 
-Proyeksi semantik L7/L11-C menerima URL submitted literal tanpa query untuk
-checkpoint lama, atau URL identik dengan `?view=true` seperti aksi View yang
-diinspeksi. Route proof harus tetap persis sama dengan frame respons. Perubahan
-ini mempertahankan pemeriksaan identitas, status submitted, sumber, query lain
-dan route history yang sudah ada.
+The L7/L11-C semantic projection accepts a literal submitted URL without query
+for old checkpoints, or a URL identical with `?view=true` like the inspected
+View action. Proof routes must stay exactly equal to the response frame. This
+change retains existing identity, submitted-status, source, other-query and
+history-route checks.
 
-Proyeksi bisnis Badan L7 berada di `coretax_corporate_projection.py`, terpisah dari
-observer struktur dan pemeriksaan custody pada adapter. Cabang native memerlukan
-dua source pin yang termuat, rute submitted literal, sumber current serta field
-`PreviousFormData` yang hadir dengan encoding didukung, baris tahun berjalan,
-angka integral aman, dan enam total tangkapan yang cocok dengan consumer sumber.
-Baris/nol awal/duplikasi tetap literal; penyesuaian laba nol pada baris pertama
-tahun berjalan mencatat nilai asal dan kontribusi Induk pada provenance. Bentuk
-tak didukung memakai fallback seluruh record. Binding lama tanpa marker semantik
-tetap berupa evidence leaves; itu bukan bukti pemetaan template. Status pengujian,
-artefak, batas cabang dan pekerjaan lain tercatat pada
-[laporan L7](superpowers/reports/2026-10-23-corporate-l7-semantic.md).
+The L7 Badan business projection lives in `coretax_corporate_projection.py`,
+separate from the structure observer and adapter custody checks. The native
+branch requires two loaded source pins, the literal submitted route, a current
+source and a present `PreviousFormData` field with supported encoding, current-year
+rows, safe integral numbers, and six captured totals matching the source
+consumer. Rows/leading zeros/duplicates stay literal; zero profit adjustments on
+the first current-year row record the original value and Induk contribution in
+provenance. Unsupported forms use whole-record fallback. Old bindings without
+the semantic marker remain evidence leaves; they are not template-mapping
+proof. Test status, artifacts, branch limits and other work are recorded in the
+[L7 report](superpowers/reports/2026-10-23-corporate-l7-semantic.md).
 
-Cabang semantik L11-C terpisah memakai pin corporate/main/vendor yang termuat, rute submitted rupiah biasa, struktur offline enam belas kolom dan footer fisik dengan prefix nomor kosong. Enam total tangkapan harus cocok dengan operasi integral berurutan yang aman; source tidak diganti hasil hitungan. Tanggal terbatas pada subset ISO tervalidasi di Asia/Jakarta, dengan Number dan Number2 tetap berbeda. Label negara hanya berasal dari GET COUNTRY_CODE id-ID yang benar-benar teramati, ber-byte custody dan berurutan pada attempt yang sama; tidak ada fetch buatan atau pembacaan cache. Katalog tambahan yang tidak dipakai L7/legacy tetap melewati seluruh pemeriksaan keselamatan dan snapshot tanpa menjadi respons bisnis tak terikat. Bentuk tak terbukti tetap fallback seluruh record. Lihat [rencana dan ledger L11-C](superpowers/plans/2026-10-23-corporate-l11c-semantic.md).
+The separate L11-C semantic branch uses loaded corporate/main/vendor pins, the ordinary rupiah submitted route, an offline sixteen-column structure and a physical footer with an empty number prefix. Six captured totals must match safe sequential integral operations; sources are not replaced by computed results. Dates are limited to a validated ISO subset in Asia/Jakarta, with Number and Number2 kept distinct. Country labels come only from a genuinely observed id-ID COUNTRY_CODE GET, byte-custodied and sequential on the same attempt; there is no artificial fetch or cache reading. Additional catalogs unused by L7/legacy still pass all safety and snapshot checks without becoming unbound business responses. Unproven forms remain whole-record fallback. See the [L11-C plan and ledger](superpowers/plans/2026-10-23-corporate-l11c-semantic.md).
 
-`ListObserver` mengamati respons JSON dari tindakan UI milik browser. Ia menyimpan respons terakhir dan nomor urut yang terus bertambah, bukan seluruh riwayat respons dalam RAM. Ia tidak membaca cookie/header autentikasi dan tidak menjalankan request API penulisan tersendiri.
+`ListObserver` observes JSON responses from browser-owned UI actions. It stores the last response and an increasing sequence number, not the entire response history in RAM. It does not read cookies/authentication headers and does not run its own write API requests.
 
-Pemulihan daftar menahan handle identitas Document yang pertama kali commit pada
-route/path/query submitted yang diinspeksi. Notifikasi router pada Document yang
-sama dapat diterima; reload atau perpindahan route/query/taxpayer tetap ditolak,
-termasuk detour yang kembali ke URL asal. Request document main-frame berikutnya
-langsung memveto attempt, juga saat pengambilan handle memompa event. Request
-grid post-commit tetap ditahan secara terbatas selama pengambilan identitas,
-tetapi wait/View memerlukan identitas yang terbukti. Probe tidak membaca nilai
-bisnis dan tetap memeriksa Stop; handle dilepas pada retry, failure dan close.
-Fresh marker, request lama yang dikecualikan, batas 128 pending, error terminal,
-satu retry khusus timeout, metadata dan RecordId tidak dilonggarkan.
-RPC identitas boleh masih pending sesudah goto selesai. Hanya wait respons yang
-menunggu keadaan itu dalam deadline yang sama, sambil memeriksa Stop, route,
-request, filter dan error terminal. Identitas terlambat/tidak selesai ditolak
-sebagai kegagalan ownership tanpa retry; respons yang belum datang sesudah
-identitas terbukti tetap memakai aturan retry timeout lama. Token attempt
-mencegah callback lama memasang handle atau mengubah flag attempt berikutnya,
-termasuk setelah close/reset. Flag pending bertahan sampai validasi selesai.
-Periksa token lagi sesudah RPC validasi sebelum callback mengubah state gagal,
-juga untuk notifikasi berulang. Deadline akuisisi berakhir setelah validasi
-tepat waktu; batas tunggu loading-overlay yang terpisah tetap dipertahankan.
-State dan error filter dibaca ulang setelah RPC; tiap record/metadata dan sumber
-tepat sebelum View diperiksa lagi. Klik memakai elemen View yang ditahan sebelum
-persiapan JSON, lalu handle dilepas tanpa menutupi Stop/error awal. Navigasi View
-pada tab yang sama tetap dinilai oleh guard detail dan lifecycle yang sudah ada.
+List recovery holds the identity handle of the Document first committed on the
+inspected submitted route/path/query. Router notifications on the same Document
+are acceptable; reloads or route/query/taxpayer changes remain rejected,
+including detours that return to the originating URL. A later main-frame
+document request immediately vetoes the attempt, including when handle
+acquisition pumps events. Post-commit grid requests stay bounded during identity
+acquisition, but wait/View require proven identity. Probes do not read business
+values and keep checking Stop; handles are released on retry, failure and close.
+Fresh markers, excluded old requests, the 128 pending limit, terminal errors,
+the single timeout-only retry, metadata and RecordId are not relaxed.
+The identity RPC may still be pending after goto finishes. Only response waits
+for that state within the same deadline, while checking Stop, route, request,
+filter and terminal errors. Late/incomplete identity is rejected as an ownership
+failure without retry; responses not yet arrived after identity is proven still
+use the old timeout-retry rule. The attempt token prevents old callbacks from
+installing a handle or changing the next attempt's flags, including after
+close/reset. Pending flags persist until validation finishes.
+Check the token again after the validation RPC before a callback changes failure
+state, including for repeated notifications. The acquisition deadline ends
+after on-time validation; the separate loading-overlay wait limit is retained.
+Filter state and errors are re-read after the RPC; each record/metadata and the
+source immediately before View are checked again. Clicks use the View element
+retained before JSON preparation, then the handle is released without masking
+Stop/initial errors. View navigation in the same tab is still judged by existing
+detail and lifecycle guards.
 
-Capture memakai kontrol baca yang sudah dikenali: pencarian wajib pajak, Pilih, navigasi status, View, tab, accordion, ukuran halaman, serta paginasi. Tombol submit, batal SPT, kirim email, pembuatan dokumen, dan aksi baris yang tidak dikenal tidak boleh dijadikan fallback. Bila selector View berubah, hasil tetap terblokir/parsial sampai layout baru diperiksa dan fixture regresinya tersedia.
+Capture uses recognized read controls: taxpayer search, Pilih, status navigation, View, tabs, accordions, page size, and pagination. Submit, SPT cancellation, email sending, document creation and unknown row actions must not be used as fallback. If the View selector changes, results stay blocked/partial until the new layout is checked and regression fixtures exist.
 
-PDF keuangan/auditan didukung melalui href baca biasa atau kontrol Unduh pada grid FinancialStatement yang teramati pada Induk Badan terverifikasi. [Adapter POST](pdf-keuangan-post.md) memverifikasi source pin, kepemilikan kontrol serta request akhir, membatalkan request aplikasi sebelum satu replay stream terbatas, dan menolak perpindahan scope/redirect. Identitas, origin, byte, ukuran, signature/hash dan custody tetap diperiksa; metadata saja bukan unduhan. PDF/BPE/lampiran lain, pembuatan dokumen jarak jauh dan drill-down per baris tetap di luar cakupan. Tab dinonaktifkan tidak dijelajahi. Capture detail harus memiliki field atau tabel terstruktur yang bermakna; halaman kosong atau layout tak dikenal tidak disertifikasi lengkap.
+Financial/audit PDFs are supported through ordinary read hrefs or Unduh controls on the FinancialStatement grid observed on a verified Badan Induk. The [POST adapter](pdf-keuangan-post.md) verifies source pins, control ownership and the final request, cancels application requests before one bounded stream replay, and rejects scope/redirect changes. Identity, origin, bytes, size, signature/hash and custody are still checked; metadata alone is not a download. Other PDF/BPE/attachments, remote document generation and per-row drill-down stay out of scope. Disabled tabs are not explored. Detail capture must have meaningful structured fields or tables; empty pages or unknown layouts are not certified complete.
 
-## Kredensial dan autentikasi desktop
+<a id="kredensial-dan-autentikasi-desktop"></a>
+## Desktop credentials and authentication
 
-Kredensial desktop hanya boleh diambil dari Windows Credential Manager untuk `LOGIN_ORIGIN` Satu yang tetap dan identifier akun terpilih. Pengguna tidak memilih URL origin. Preferensi allowlist menyimpan browser, headless, identifier dan mode sumber detail; nilai `login_origin` dipaksa ke konstanta aplikasi. Akun kosong memilih login manual tanpa membaca credential tersimpan. Password, token dan cookie tidak masuk file preferensi atau event GUI. Urutan tindakan pengguna ada pada [README](../README.md#login-tersimpan); caption/fokus Pengaturan ada pada [pola UI](ui-ux/pola-dan-status.md#pengaturan-dan-login-tersimpan).
+Desktop credentials may only be retrieved from Windows Credential Manager for the fixed Satu `LOGIN_ORIGIN` and the selected account identifier. The user does not choose an origin URL. Allowlist preferences store browser, headless, identifier and detail-source mode; the `login_origin` value is forced to the application constant. An empty account chooses manual login without reading stored credentials. Passwords, tokens and cookies do not enter preference files or GUI events. The user action sequence is in the [README](../README.md#login-tersimpan); Settings caption/focus is in the [UI patterns](ui-ux/pola-dan-status.md#pengaturan-dan-login-tersimpan).
 
-Login tersimpan mengikat elemen/form yang telah diperiksa. Origin, identitas kontrol, dan tujuan submit hasil resolusi browser diperiksa kembali sebelum setiap aksi kredensial, dengan pemeriksaan Stop pada batas yang sama. Perubahan form, tujuan, challenge, atau field yang tidak dikenal memerlukan login manual pada browser terlihat.
+Saved login binds inspected elements/forms. Origin, control identity, and the submit destination from browser resolution are rechecked before every credential action, with Stop checks at the same boundaries. Form, destination, challenge, or unknown-field changes require manual login in a visible browser.
 
-Rute home Coretax adalah isyarat untuk menuju pencarian, bukan bukti autentikasi. Kontrol pencarian wajib pajak yang terlihat menjadi marker kesiapan. Autentikasi berjalan melalui `authenticate_owned` saat Mulai unduh. Setiap unduhan dengan akun tersimpan menggunakan profil sementara baru dan mencocokkan identifier sebelum mengisi form; sesi SSO yang belum terkait akun tersebut ditolak untuk login otomatis. Akun kosong memakai alur manual. Tidak ada operasi pemeriksaan kredensial terpisah, command `--check-login`, atau penerimaan event `login_check` pada controller.
+The Coretax home route is a cue to navigate to search, not authentication proof. A visible taxpayer search control becomes the readiness marker. Authentication runs through `authenticate_owned` when download starts. Every download with a saved account uses a new temporary profile and matches the identifier before filling the form; an SSO session not yet linked to that account is rejected for automatic login. An empty account uses the manual flow. There is no separate credential-check operation, no `--check-login` command, and no acceptance of a `login_check` event on the controller.
 
-Profil sementara `login-check` dari versi lama tetap dapat dibersihkan oleh reaper setelah kepemilikan dan akhir proses terverifikasi. Schema diagnostik lama tetap dapat dibaca, tetapi alur produk baru tidak memancarkan operasi tersebut.
+Old-version `login-check` temporary profiles can still be cleaned by the reaper after ownership and process end are verified. Old diagnostic schemas remain readable, but the new product flow does not emit that operation.
 
-Jangan meneruskan exception browser atau Credential Manager mentah ke log GUI. Diagnostics dapat mengandung sumber halaman, identifier, URL proxy, atau rahasia. Jangan mewariskan flag debug kredensial Playwright.
+Do not pass raw browser or Credential Manager exceptions to GUI logs. Diagnostics may contain page source, identifiers, proxy URLs, or secrets. Do not pass Playwright credential debug flags.
 
-## Status dan Stop
+<a id="status-dan-stop"></a>
+## Status and Stop
 
-Run data membedakan kelengkapan inventaris, detail, tabel, dan keseluruhan run. Flag harus berupa boolean yang benar; nilai seperti string `"true"` tidak diterima sebagai bukti COMPLETE. Inventaris parsial, error capture, detail belum lengkap, tabel parsial, dan duplikasi ID eksplisit menghalangi klaim lengkap.
+Run data distinguishes inventory, detail, table and whole-run completeness. Flags must be real booleans; values such as the string `"true"` are not accepted as COMPLETE evidence. Partial inventory, capture errors, incomplete details, partial tables, and explicit ID duplication block complete claims.
 
-| Kanal | Status/kode |
+| Channel | Status/code |
 | --- | --- |
-| CLI | COMPLETE `0`, PARTIAL `2`, terblokir `1`, interupsi `130`. |
-| Worker ekspor desktop | COMPLETE `0`, PARTIAL `2`, BLOCKED `3`, CANCELLED `4`, ERROR `1`. |
+| CLI | COMPLETE `0`, PARTIAL `2`, blocked `1`, interruption `130`. |
+| Desktop export worker | COMPLETE `0`, PARTIAL `2`, BLOCKED `3`, CANCELLED `4`, ERROR `1`. |
 
-Jangan menyamakan exit code CLI dengan worker. Controller memerlukan event terminal yang sesuai dengan `job_id`, operasi, exit code, hasil yang diverifikasi, dan selesainya pembersihan proses. Exit `0` saja tidak berarti berhasil. Progres tahap merupakan informasi pekerjaan; persentase 100 hanya muncul pada COMPLETE final.
+Do not equate CLI exit codes with worker codes. The controller requires terminal events matching `job_id`, operation, exit code, verified result, and completed process cleanup. Exit `0` alone does not mean success. Stage progress is job information; 100 percent appears only on final COMPLETE.
 
-Worker menunggu izin `start` melalui protokol parent. Anak proses Windows dibuat suspended, dimasukkan ke Job Object, baru dilanjutkan. Ini penting karena launcher virtualenv dapat membuat interpreter anak sebelum kode Python mulai berjalan. Memindahkan assignment ke dalam worker akan membuka celah kepemilikan proses.
+The worker waits for `start` permission through the parent protocol. Windows child processes are created suspended, placed in the Job Object, then resumed. This matters because the virtualenv launcher may create a child interpreter before Python code starts running. Moving assignment into the worker would open a process-ownership gap.
 
-Stop memiliki prioritas atas start/progres yang terlambat. Pembatalan kooperatif diperiksa di batas capture dan publikasi; `CaptureCancelled` melewati penanganan `Exception` per-record. Setelah tenggat 15 detik, controller menutup pohon proses miliknya. UI tetap memproses pembaca sampai EOF, kemudian menguras event akhir. Semua callback Tk berjalan pada thread utama. Jangan menghentikan browser pribadi atau proses lain di mesin.
+Stop has priority over late start/progress. Cooperative cancellation is checked at capture and publication boundaries; `CaptureCancelled` bypasses per-record `Exception` handling. After a 15-second deadline, the controller closes its process tree. The UI keeps processing readers until EOF, then drains final events. All Tk callbacks run on the main thread. Do not stop personal browsers or other processes on the machine.
 
-## Kontrak Excel dan transaksi publikasi
+<a id="kontrak-excel-dan-transaksi-publikasi"></a>
+## Excel contract and publication transactions
 
-`coretax_exporter` memvalidasi scope, completion dan nilai sebelum menghasilkan workbook. Checkpoint tidak diubah oleh renderer. Identitas dan teks biasa tetap literal, termasuk nol awal dan string yang menyerupai formula. Slot moneter terverifikasi pada template dapat ditulis sebagai angka Excel dengan aturan id-ID dan pemeriksaan presisi sebelum konversi; teks malformed atau presisi tidak aman tetap literal, bukan ditebak/dibulatkan. Hitungan turunan tetap numerik. Nilai yang melanggar batas representasi Excel ditolak. Hanya URL HTTP/HTTPS menjadi hyperlink aktif.
+`coretax_exporter` validates scope, completion and values before producing a workbook. Checkpoints are not changed by renderers. Identity and plain text stay literal, including leading zeros and formula-like strings. Verified monetary slots in templates may be written as Excel numbers with id-ID rules and precision checks before conversion; malformed text or unsafe precision stays literal, not guessed/rounded. Derived counts remain numeric. Values exceeding Excel representation limits are rejected. Only HTTP/HTTPS URLs become active hyperlinks.
 
-Set hasil terdiri dari `resume.xlsx` dan workbook per jenis pajak, masa/tahun sumber literal, dan `Model SPT` literal. Normal dan setiap nomor pembetulan selalu memiliki file terpisah. Folder masa tetap `SPT Masa 21`, `SPT Masa Unifikasi`, dan `SPT Masa PPN`; Badan dan jenis lainnya juga menyertakan masa/model pada nama file. Ringkasan, Daftar SPT, dan Audit hanya berada di resume; setiap file SPT berisi seluruh form teramati milik modelnya tanpa banner/tautan umum/header/footer cetak tambahan. Sheet memakai nama form sederhana dan suffix angka minimal untuk benturan lokal; caption sumber lengkap tetap dipertahankan. Tautan resume relatif mengikat file model dan sheet pertama yang tepat. Benturan nama file tanpa membedakan kapital ditolak berdasarkan identitas jenis/masa/model asli, bukan label pembetulan turunan.
+The result set consists of `resume.xlsx` and workbooks per tax type, literal source period/year, and literal `Model SPT`. Normal and every correction number always have separate files. Period folders remain `SPT Masa 21`, `SPT Masa Unifikasi`, and `SPT Masa PPN`; Badan and other types also include period/model in filenames. Summary, Daftar SPT, and Audit live only in the resume; each SPT file contains all observed forms belonging to its model without extra banners/general links/print headers or footers. Sheets use simple form names and minimal numeric suffixes for local collisions; full source captions are retained. Relative resume links bind the exact model file and first sheet. Filename collisions without case distinction are rejected based on original type/period/model identity, not derived correction labels.
 
-Ketika publikasi mempertahankan workbook lama, indeks resume mencakup seluruh workbook yang terverifikasi dalam folder, sedangkan laporan pemetaan pada Audit hanya mencakup pengambilan terbaru. Proof workbook versi 1 tidak menyimpan laporan pemetaan lama. Periksa checkpoint asal untuk menilai pemetaan file yang dipertahankan; laporan yang tidak tercantum tidak membuktikan nol field belum terpetakan atau pemetaan COMPLETE.
+When publication retains old workbooks, the resume index includes every verified workbook in the folder, while the Audit mapping report covers only the latest capture. Version 1 workbook proof does not store old mapping reports. Check the originating checkpoint to assess retained-file mapping; unlisted reports do not prove zero unmapped fields or COMPLETE mapping.
 
-PPh Pasal 21/26 memakai template yang disetujui hanya untuk Induk, L-IA, L-IB, L-II, dan L-III yang teramati. Form tersebut tidak menampilkan blok sumber mentah tambahan. Checkpoint tetap utuh; field/header/kelompok ambigu, footer tidak didukung, dan tabel tidak lengkap tetap dilaporkan belum terpetakan/PARTIAL pada Audit resume untuk pengambilan tersebut. Form yang tidak didukung tetap memakai renderer generik. Penghilangan blok tampilan tidak mengubah kelengkapan capture atau kelayakan native JSON.
+PPh Pasal 21/26 uses approved templates only for observed Induk, L-IA, L-IB, L-II, and L-III. Those forms do not show additional raw source blocks. Checkpoints stay intact; ambiguous fields/headers/groups, unsupported footers, and incomplete tables remain reported unmapped/PARTIAL in the resume Audit for that capture. Unsupported forms still use the generic renderer. Removing display blocks does not change capture completeness or JSON native eligibility.
 
-Template Badan yang telah disanitasi berada di `resources/corporate_format.xlsx`; `coretax_badan_template.py` menyalin hanya lampiran referensi yang benar-benar teramati. Referensi tampilan bersih yang disetujui operator menambahkan Induk dua kolom dan L8 tiga kolom melalui caption/style statis dalam source, tanpa menyalin workbook pribadi. Induk mengikat field melalui identitas field, caption dan kelompok yang unik; L8 memerlukan kelompok dan header teramati yang sesuai. Nama literal L10-B/L10-D dikecualikan dari workbook baru, bukan dari checkpoint. Pembacaan proof dan tautan workbook lama memakai namespace sheet fisik yang tersimpan, tanpa menerapkan pengecualian baru pada file lama.
+Sanitized Badan templates are in `resources/corporate_format.xlsx`; `coretax_badan_template.py` copies only actually observed reference appendices. The operator-approved clean display reference adds two-column Induk and three-column L8 through static captions/styles in source, without copying private workbooks. Induk binds fields through unique field identity, captions and groups; L8 requires matching observed groups and headers. The literal L10-B/L10-D names are excluded from new workbooks, not from checkpoints. Proof reads and old workbook links use the stored physical sheet namespace, without applying new exclusions to old files.
 
-Induk hanya mengikat field dan tidak memiliki blok worksheet untuk tabel dokumen. Tabel grid dokumen di bawah `I. LAMPIRAN LAINNYA` (header `NO.`, `NAMA DOKUMEN`, `TINDAKAN`, satu baris per dokumen) memang sengaja tetap belum terpetakan: `_induk()` mencatat setiap tabel Induk sebagai `complete=False` pada laporan pemetaan, sehingga baris tersebut muncul sebagai belum terikat pada Audit resume. Ini bukan kehilangan data dan bukan kegagalan tangkapan. Dokumen PDF-nya diunduh terpisah dan dinyatakan COMPLETE sebagai attachment (`output_attachments`), tidak disalin ke sheet Induk. Tabel Induk tidak boleh ditambahkan ke template Induk dua kolom hanya untuk menghapus hitungan `unmapped_tables`/`unmapped_rows`; Anotasi yang mengubahnya menjadi COMPLETE tanpa izin terpisah tidak diperbolehkan. Provisi yang sama berlaku untuk field HEADER yang redundan dan untuk semua tabel Induk lain yang belum memiliki slot yang disetujui.
+Induk only binds fields and has no worksheet block for document tables. The document grid table under `I. LAMPIRAN LAINNYA` (headers `NO.`, `NAMA DOKUMEN`, `TINDAKAN`, one row per document) is intentionally left unmapped: `_induk()` records every Induk table as `complete=False` in the mapping report, so those rows appear unbound in the resume Audit. This is not data loss and not a capture failure. Its PDF documents are downloaded separately and declared COMPLETE as attachments (`output_attachments`), not copied to the Induk sheet. Induk tables must not be added to the two-column Induk template just to clear `unmapped_tables`/`unmapped_rows` counts; annotations that turn them COMPLETE without separate permission are not allowed. The same provision applies to redundant HEADER fields and to all other Induk tables without approved slots.
 
-Pemetaan tabel memerlukan header yang sesuai; header berulang L1-D/L9 juga memerlukan komponen pemilik dan kelompok dari `source_structure`. Metadata itu hanya ditambahkan setelah kepemilikan form DOM teramati, tidak memberikan kelayakan native JSON. Checkpoint lama tanpa pembeda struktur tidak boleh diperkaya dengan tebakan urutan atau nilai. Baris ambigu, footer tidak didukung, dan field tanpa slot tetap terlihat sebagai bukti mentah dengan laporan pemetaan belum lengkap. Nilai moneter id-ID yang aman memakai angka Excel; angka dengan presisi tidak aman tetap literal. Total berasal dari footer tangkapan, bukan penjumlahan ulang.
+Table mapping requires matching headers; repeated L1-D/L9 headers also require the owning component and group from `source_structure`. That metadata is added only after DOM form ownership is observed; it does not grant JSON native eligibility. Old checkpoints without structure discriminators must not be enriched with guessed order or values. Ambiguous rows, unsupported footers, and fields without slots remain visible as raw evidence with incomplete mapping reports. Safe id-ID monetary values use Excel numbers; numbers with unsafe precision stay literal. Totals come from captured footers, not re-summing.
 
-Footer Badan memakai posisi fisik dan colspan sumber. Label total boleh berada setelah sel kosong di dalam rentang merge template yang sama, tetapi label bertentangan atau colspan tidak sesuai tetap ditolak. Kode akun footer L1-D dipertahankan sebagai teks; total terakhir tetap pada baris 101 untuk kapasitas referensi. L3 mendukung tiga footer teramati: JUMLAH, KREDIT PAJAK LUAR NEGERI, dan JUMLAH KREDIT PAJAK, tanpa menghitung ulang nilainya. Pertumbuhan baris menggeser footer bersama layout.
+Badan footers use physical source position and colspan. Total labels may sit after empty cells within the same template merge range, but contradictory labels or mismatched colspan remain rejected. L1-D footer account codes are retained as text; the final total stays on row 101 for reference capacity. L3 supports three observed footers: JUMLAH, KREDIT PAJAK LUAR NEGERI, and JUMLAH KREDIT PAJAK, without recomputing their values. Row growth shifts the footer with the layout.
 
-Sesuai pengecualian tampilan yang disetujui, Induk, L1-D, L2, L3, L4, L6, L7, L8, L9, L10-A, L10-C, L11-A, dan L11-B tidak menampilkan blok tambahan/belum dipetakan maupun salinan teks halaman. Checkpoint tetap utuh dan Audit pada resume tetap melaporkan field/tabel/baris yang belum terikat; penghilangan tampilan tidak menjadikannya COMPLETE. L11-C DOM mengikat hanya footer satu baris dengan prefix kosong, label TOTAL pada colspan B:F, dan struktur 16 kolom yang cocok dengan template JUMLAH A:F; sumber literal tidak diubah. Dua kontrol HEADER yang redundan dicatat sebagai belum terpetakan di Audit, tanpa menambahkan ulang teks halaman jika tepat satu tabel L11-C terpetakan penuh dan kontrol HEADER tidak duplikat. Header, footer, atau field lain yang tidak didukung tetap ditampilkan sebagai bukti mentah, dan tidak dianggap COMPLETE. Lampiran Badan lainnya tetap menampilkan bukti mentah yang belum didukung.
+Under the approved display exceptions, Induk, L1-D, L2, L3, L4, L6, L7, L8, L9, L10-A, L10-C, L11-A, and L11-B do not show additional/unmapped blocks or copies of page text. Checkpoints stay intact and the resume Audit still reports unbound fields/tables/rows; display removal does not make them COMPLETE. L11-C DOM binds only the one-row footer with an empty prefix, the TOTAL label on colspan B:F, and a 16-column structure matching the JUMLAH A:F template; literal source is unchanged. Two redundant HEADER controls are recorded as unmapped in the Audit, without re-adding page text when exactly one L11-C table is fully mapped and the HEADER controls are not duplicates. Unsupported headers, footers or other fields are still shown as raw evidence and are not considered COMPLETE. Other Badan appendices still show unsupported raw evidence.
 
-Pengecualian DOM yang terbatas pada L2, L3-A dan L11-B mengizinkan hanya
-label TOTAL yang ditangkap dalam satu footer dengan header yang benar,
-colspan fisik teramati, serta label JUMLAH dan merge yang sesuai pada
-referensi. L2 Tabel 1 memakai [1,5,1,1,1] ke A9:F9 dan Tabel 2
-[1,5,1,2,1,2] ke A22:F22; L3-A [1,4,1,1,2,1] ke A4:E4.
-L11-B memakai [3,1x13] ke A13:C13, [1x14] ke A23, dan
-[1x5] ke A32. Nama label sumber dan bukti colspan tidak ditulis
-ulang; perubahan bentuk, ejaan, prefix atau owner tetap gagal tertutup.
-Form L3-B yang baru menangkap sebagian halaman tetap tidak boleh dipetakan
-sebagai COMPLETE walaupun footer L3-A kini didukung. DER hanya merujuk
-angka total rata-rata utang/modal yang telah dipetakan dan diverifikasi.
+DOM exceptions limited to L2, L3-A and L11-B allow only the TOTAL label
+captured in one footer with the correct header, observed physical colspan,
+and matching JUMLAH label and merge in the reference. L2 Table 1 uses
+[1,5,1,1,1] to A9:F9 and Table 2 [1,5,1,2,1,2] to A22:F22; L3-A
+uses [1,4,1,1,2,1] to A4:E4. L11-B uses [3,1x13] to A13:C13,
+[1x14] to A23, and [1x5] to A32. Source label names and colspan
+evidence are not rewritten; changes to form, spelling, prefix or owner still
+fail closed. The new L3-B form that captures part of a page must still not be
+mapped COMPLETE even though the L3-A footer is now supported. DER refers only
+to mapped and verified average debt/equity total figures.
 
-Kapasitas body tabel referensi dipadatkan menjadi jumlah baris tangkapan yang berisi nilai, dengan satu slot body untuk tabel kosong. Nol dan False tetap merupakan isi. Hanya rentang body yang diketahui boleh dipadatkan; header, total tangkapan, pemisah, merge dan style tetap dipertahankan. Footer dan formula DER mengikuti pemadatan maupun pertumbuhan. L1-D menghilangkan tiga baris judul/identitas tampilan beserta satu baris kosong sebelum header pertama; metadata sumber tetap berada dalam checkpoint dan proof workbook. Induk menghilangkan field kosong tanpa mengisi default; satu baris pemisah identitas/perhitungan tetap ada bila kedua blok berisi data. Seluruh accounting Badan memakai nol desimal sesuai ketentuan operator terbaru, termasuk style referensi dan slot moneter baru. Nilai numerik tersimpan tetap persis tanpa dibulatkan; rasio DER dan tampilan persentase tetap memakai dua desimal. Pemadatan tidak mengubah jumlah/source_total atau bukti kelengkapan capture.
+Reference table body capacity is compacted to the number of captured rows containing values, with one body slot for an empty table. Zero and False remain content. Only known body ranges may be compacted; headers, captured totals, separators, merges and styles are retained. Footers and DER formulas follow both compaction and growth. L1-D removes three display title/identity rows plus one empty row before the first header; source metadata stays in the checkpoint and workbook proof. Induk removes empty fields without filling defaults; one identity/calculation separator row remains if both blocks contain data. All Badan accounting uses zero decimals per the latest operator requirement, including reference styles and new monetary slots. Stored numeric values stay exact without rounding; DER ratios and percentage displays still use two decimals. Compaction does not change counts/source_total or capture completeness evidence.
 
-Rentang moneter yang disetujui pada L1-D, L2, L3, L6, L7, L9, L10-A, L11-A, dan L11-B memakai format akuntansi pada sel yang dapat ditulis. Header, kode, dan nilai yang tidak aman tetap literal. Persentase L2 pada kolom yang terikat ke header persentase memakai pecahan numerik dengan pemeriksaan sintaks dan presisi; pemberian format persen pada sel teks tidak mengubah teks menjadi angka. Penambahan baris menyalin format aslinya dan mempertahankan merge label.
+Approved monetary ranges on L1-D, L2, L3, L6, L7, L9, L10-A, L11-A, and L11-B use accounting format on writable cells. Headers, codes and unsafe values stay literal. L2 percentages in columns bound to percentage headers use numeric fractions with syntax and precision checks; applying percent format to text cells does not turn text into numbers. Row insertion copies the original format and retains label merges.
 
-Normalisasi negatif L1-D hanya berlaku untuk caption pengurang akumulasi penyusutan yang cocok tepat pada kelompok sumber yang terverifikasi. L9 menerima caption kelompok `LAINNYA` dan `KELOMPOK LAINNYA` di bawah pemilik komponen yang sesuai; capture lama tanpa bukti pemilik tetap belum terpetakan. Nilai sumber dan checkpoint tidak diubah oleh aturan tampilan tersebut.
+L1-D negative normalization applies only to accumulated-depreciation deduction captions that match exactly on a verified source group. L9 accepts the `LAINNYA` and `KELOMPOK LAINNYA` group captions under the matching component owner; old captures without owner evidence remain unmapped. Source and checkpoint values are not changed by these display rules.
 
-PERHITUNGAN DER pada L11-B merujuk total rata-rata utang dan modal yang teramati dan berhasil dipetakan secara unik. Referensi rumus mengikuti perpindahan baris ketika tabel tumbuh. Rasio hanya tersedia bila kedua operand numerik aman dan modal bukan nol. Operand hilang/tidak aman atau modal nol menghasilkan alasan DER parsial tersendiri pada audit, tanpa menambah hitungan field/tabel/baris sumber yang belum terpetakan secara fiktif.
+PERHITUNGAN DER on L11-B refers to observed average debt and equity totals that were uniquely mapped. Formula references follow row movement when the table grows. The ratio is available only when both numeric operands are safe and equity is nonzero. Missing/unsafe operands or zero equity produce a separate partial DER reason in the audit, without fictitiously adding unmapped source field/table/row counts.
 
-Pada Unifikasi, seluruh form referensi yang disetujui dan teramati, termasuk Induk, memakai tampilan bersih tanpa blok mentah tambahan. Checkpoint dan hitungan unresolved tetap dipertahankan. Kolom tarif DAFTAR-I menyimpan pecahan Excel berformat persen; nilai sumber `2,50` menjadi `0.025`, bukan `2.5`. Spacer tidak diperlakukan sebagai tarif/footer. Pertahankan pemisah kosong sebelum kelompok BPNR dan tepat satu baris kosong sebelum total LAMPIRAN-I; posisi mengikuti jumlah baris data yang teramati. Aturan tampilan ini tidak mengubah kelengkapan capture atau kelayakan native JSON.
+On Unifikasi, all approved and observed reference forms, including Induk, use the clean display without additional raw blocks. Checkpoints and unresolved counts are retained. DAFTAR-I rate columns store Excel percent-formatted fractions; the source value `2,50` becomes `0.025`, not `2.5`. Spacers are not treated as rates/footers. Keep the empty separator before the BPNR group and exactly one empty row before the LAMPIRAN-I total; position follows the observed number of data rows. These display rules do not change capture completeness or JSON native eligibility.
 
-Pada form PPN A-2, sel B15 memakai perataan tengah.
+On the PPN A-2 form, cell B15 uses center alignment.
 
-Identitas form seluruh jenis memakai path bagian sumber lengkap. `Induk / Rincian` dan `L1-D / Rincian` tetap menjadi sheet terpisah walaupun nama akhirnya sama; subbagian pada form yang sama tetap berada di sheet form itu. Caption sumber lengkap dan baris duplikat tetap disimpan; nama pendek sheet hanya membantu navigasi.
+All form types use the full source section path as identity. `Induk / Rincian` and `L1-D / Rincian` remain separate sheets even if their final names are the same; subsections of the same form stay on that form's sheet. Full source captions and duplicate rows are retained; short sheet names only aid navigation.
 
-SPT forms-only memakai JSON berversi dalam `Workbook.properties.identifier` (core document properties), bukan sheet tersembunyi. Deklarasi menyimpan NPWP/tahun/dasar tahun/status, metadata dan ID record, scope, nama bagian sumber lengkap, serta deklarasi PDF. Pembaca menolak schema/tipe/key duplikat yang salah dan memeriksa nama/urutan/visibility sheet fisik; verifier output baru mencocokkan seluruh proof dengan capture terpilih. Pembaca overwrite masih mendukung workbook lama tanpa proof melalui header/index/Audit fisik. Bukti ini bukan autentikasi data: stream PDF tetap dipegang dan ukuran/signature/hash-nya diperiksa secara independen.
+SPT forms-only uses versioned JSON in `Workbook.properties.identifier` (core document properties), not a hidden sheet. The declaration stores NPWP/year/year-basis/status, record metadata and IDs, scope, full source section names, and PDF declarations. Readers reject wrong schema/type/duplicate keys and check physical sheet names/order/visibility; the new output verifier matches all proof to the selected capture. The overwrite reader still supports old workbooks without proof through physical header/index/Audit. This evidence is not data authentication: PDF streams remain held and their size/signature/hash is checked independently.
 
-Renderer generik memakai tabel berfilter/freeze panes tanpa menggabungkan sel data; template yang disetujui mempertahankan style, merge, dimensi dan page layout aslinya. Kolom analisis generik dan slot moneter template memakai aturan masing-masing, bukan konversi semua teks menjadi angka. Kolom numerik opsional hanya tersedia untuk label/format yang didukung dan presisi yang dapat dipertahankan. Nilai `Decimal` sumber dibandingkan dengan representasi 15 digit yang didukung sebelum angka turunan diterima, agar konversi ke `float` tidak lebih dulu menyembunyikan pembulatan. Bila tidak lolos, nilai analisis tidak diisi dan teks sumber tetap utuh. Caption sumber disimpan terpisah bila header filter perlu disambiguasi. Header sumber yang kebetulan sama dengan suffix hasil disambiguasi juga tetap menghasilkan nama kolom tabel yang unik.
+The generic renderer uses filtered tables/freeze panes without merging data cells; approved templates retain their original styles, merges, dimensions and page layout. Generic analysis columns and template monetary slots use their respective rules, not conversion of all text to numbers. Optional numeric columns are available only for supported labels/formats and maintainable precision. Source `Decimal` values are compared against the supported 15-digit representation before derived numbers are accepted, so `float` conversion does not hide rounding first. If it fails, analysis values are left empty and source text stays intact. Source captions are stored separately when filter headers need disambiguation. Source headers that happen to equal a result suffix are also disambiguated, still producing unique table column names.
 
-Publikasi lokal oleh `coretax.save_output` mengikuti urutan berikut:
+Local publication by `coretax.save_output` follows this sequence:
 
-1. Periksa scope run serta proof fisik workbook baru atau header workbook lama secara independen dari `run.json`.
-2. Tulis set baru ke direktori staging. Pemindaian menyamakan bentuk path relatif/absolut secara leksikal sebelum mengecualikan staging, tanpa mengikuti symlink atau junction untuk menutupi path yang tidak sah.
-3. Baca ulang set, jumlah, tipe sel identitas, status, serta tautan workbook/pembetulan. Pemeriksaan tetap berjalan dengan `python -O` karena menggunakan exception eksplisit. Setelah lolos, pin SHA-256 setiap berkas JSON/XLSX yang dipilih dan manifest `run.json`.
-4. Buat backup, lalu bandingkan digest berkas staging dan hasil setiap pemindahan. Sebelum menyatakan selesai, verifikasi ulang keseluruhan workbook terpasang dan byte `run.json` saat backup masih tersedia. Pengecualian direktori staging hanya boleh mengarah ke `.spt-export-*` milik folder itu sendiri.
-5. Bila penggantian atau verifikasi akhir gagal, coba rollback. Pertahankan staging/backup bila publikasi atau pemulihan tidak selesai. Jalur CLI ini tidak menjamin transaksi atomik lintas beberapa file ketika proses mati atau listrik padam; journal pemulihan proses mati merupakan tanggung jawab jalur desktop.
+1. Check run scope and the physical proof of new workbooks or old workbook headers independently of `run.json`.
+2. Write the new set to a staging directory. The scan lexicographically matches relative/absolute path forms before excluding staging, without following symlinks or junctions to cover unauthorized paths.
+3. Re-read the set, counts, identity cell types, statuses, and workbook/correction links. Checks still run under `python -O` because they use explicit exceptions. After passing, pin SHA-256 of every selected JSON/XLSX file and the `run.json` manifest.
+4. Create a backup, then compare staging and result digests after every move. Before declaring done, re-verify the whole installed workbook and the `run.json` bytes while the backup is still available. Staging-directory exclusions may point only to `.spt-export-*` owned by that same folder.
+5. If replacement or final verification fails, attempt rollback. Retain staging/backup if publication or recovery does not finish. This CLI path does not guarantee an atomic multi-file transaction when the process dies or power is lost; the process-death recovery journal is the desktop path's responsibility.
 
-Unduhan PDF keuangan baru memakai nama file datar `LK_<record-key>_<document-key>.pdf` langsung berdampingan dengan Excel di folder hasil, tanpa subfolder `attachments`. Kunci record dan dokumen menjaga keunikan lintas SPT; `relative_path` tetap menjadi target tautan dan deklarasi byte yang sama, tanpa mengubah penyalin atau writer Excel. Proof/capture lama dengan path bersubfolder tetap dapat dibaca tanpa ditulis ulang; bila unduhan datar baru bertemu hasil lama dengan PDF bersubfolder, validasi semua deklarasi COMPLETE lama sebelum publikasi ke folder tahun kanonis, tanpa memindahkan file lama. Konflik pada folder kanonis ditolak.
+New financial PDF downloads use the flat filename `LK_<record-key>_<document-key>.pdf` directly beside the Excel in the result folder, without an `attachments` subfolder. Record and document keys preserve cross-SPT uniqueness; `relative_path` remains the link target and same byte declaration, without changing the copier or Excel writer. Old proof/captures with subfolder paths remain readable without being rewritten; if new flat downloads meet old results with subfoldered PDFs, validate all old COMPLETE declarations before publication to the canonical year folder, without moving old files. Conflicts in the canonical folder are rejected.
 
-Desktop menyalin set Excel serta PDF COMPLETE yang dideklarasikan ke staging di Downloads, mencocokkan SHA-256 setiap salinan dan memegang stream PDF yang diverifikasi, lalu memverifikasi ulang workbook sebelum publikasi. Target baru memakai folder final baru; target lama mengganti hanya file terpilih melalui journal/rollback native. Path harus tetap berada dalam Downloads hasil Known Folder setelah resolusi; junction/symlink tidak boleh mengalihkan publikasi ke luar tujuan. JSON pemulihan dan profil tetap berada di LocalAppData.
+The desktop copies the Excel set and declared COMPLETE PDFs to staging in Downloads, matches SHA-256 of every copy and holds the verified PDF streams, then re-verifies workbooks before publication. New targets use a new final folder; old targets replace only selected files through native journal/rollback. Paths must remain inside the Known Folder Downloads result after resolution; junctions/symlinks must not redirect publication outside the destination. Recovery JSON and profiles stay in LocalAppData.
 
-Hasil gabungan lama tetap dibaca melalui proof/header/index/Audit fisik serta tautan resume yang cocok; scope yang salah ditolak. Untuk layout run historis yang terverifikasi, desktop memilih folder tahun kanonis tanpa mengganti workbook/PDF lama; CLI meminta folder baru bila set nama berbeda. Konflik layout, identitas periode atau JSON lama pada folder tahun kanonis ditolak dan hasil baru dipertahankan di job privat. Pada target dengan layout terpisah yang lolos pemeriksaan, resume mengindeks workbook lama yang sah bersama hasil baru; COMPLETE job tetap hanya untuk pilihan saat ini, bukan bukti file lama diunduh ulang. Penggantian resume saja tidak meminta consent. Penggantian file SPT/PDF terpilih tetap meminta consent; worker tidak mencantumkan resume pada daftar consent tersebut. Snapshot folder/file, fingerprint, revalidation, native directory guards, Stop dan rollback tetap berlaku pada jalur otomatis. Penolakan consent membatalkan seluruh publikasi dan tidak memperbarui resume.
+Old merged results are still read through physical proof/header/index/Audit and matching resume links; wrong scope is rejected. For verified historical run layouts, the desktop chooses the canonical year folder without replacing old workbooks/PDFs; the CLI requests a new folder if the name sets differ. Layout, period-identity or old-JSON conflicts in the canonical year folder are rejected and new results stay in the private job. On targets with a separate layout that pass checks, the resume indexes valid old workbooks together with new results; job COMPLETE remains only for the current selection, not proof that old files were downloaded again. Resume replacement alone does not request consent. Replacing selected SPT/PDF files still requests consent; the worker does not list the resume in that consent list. Folder/file snapshots, fingerprinting, revalidation, native directory guards, Stop and rollback still apply on the automatic path. Consent refusal cancels all publication and does not update the resume.
 
-Bila ID SPT yang sama sudah berada pada nama workbook dengan periode literal berbeda, desktop memvalidasi seluruh scope, tautan indeks dan deklarasi PDF COMPLETE lama lalu memilih folder baru. File lama tetap utuh; resume baru hanya mengindeks hasil job baru, termasuk status PARTIAL yang sebenarnya. Identitas jenis pajak/model yang berubah atau bukti fisik lama yang tidak valid tetap ditolak. Jalur ini tidak menyamakan dua periode dan tidak mengendurkan consent untuk penggantian nama file yang sama; lihat [bukti alias periode](period-metadata-conflict.md).
+If the same SPT ID already appears in a workbook name with a different literal period, the desktop validates the full scope, index links and old COMPLETE PDF declarations then chooses a new folder. Old files stay intact; the new resume indexes only the new job's results, including actual PARTIAL status. Changed tax-type/model identity or invalid old physical evidence remains rejected. This path does not equate the two periods and does not relax consent for same-filename replacement; see the [period alias evidence](period-metadata-conflict.md).
 
-Rollback menangani kegagalan penggantian biasa dan exception. Sebelum pemindahan pertama, backup privat di-flush dan journal serta notice ditulis atomik. Setiap entri dengan fingerprint lama/baru dan nama pemulihan satu volume disimpan sebelum file dipindahkan; index dipublikasikan terakhir. `recover_publication` dapat memulihkan journal `pending` setelah proses mati, hanya bila scope, direktori, file lama, backup dan file terpasang tetap cocok. Perubahan bersamaan menyebabkan penolakan dan seluruh bukti dipertahankan. Journal `committed` memverifikasi hasil yang sudah selesai, tanpa menggantinya dengan versi lama. Journal `restored` dapat diverifikasi ulang. Lihat [prosedur pemulihan](pemulihan-publikasi.md).
+Rollback handles ordinary replacement failures and exceptions. Before the first move, the private backup is flushed and the journal and notice are written atomically. Every entry with old/new fingerprints and one-volume recovery names is stored before files are moved; the index is published last. `recover_publication` can recover a `pending` journal after process death only if scope, directories, old files, backup and installed files still match. Concurrent changes cause rejection and all evidence is retained. A `committed` journal verifies finished results without replacing them with an old version. A `restored` journal can be re-verified. See the [recovery procedure](pemulihan-publikasi.md).
 
-Penggantian beberapa berkas tetap bukan transaksi filesystem atomik saat listrik padam atau kegagalan penyimpanan. Journal membantu pemulihan process death yang diuji; ia tidak mengautentikasi private state terhadap administrator yang menguasai akun. Jangan menghapus data pemulihan untuk membuat direktori terlihat bersih. Bila pemeriksaan menolak, pertahankan semua versi, rebuild capture ke folder baru dan lakukan pemeriksaan privat.
+Replacing multiple files remains a non-atomic filesystem transaction on power loss or storage failure. The journal helps tested process-death recovery; it does not authenticate private state against an administrator who controls the account. Do not delete recovery data to make a directory look clean. If checks reject, retain all versions, rebuild the capture into a new folder and perform private checks.
 
-## Saat mengubah perilaku
+<a id="saat-mengubah-perilaku"></a>
+## When changing behavior
 
-Tambahkan fixture sintetis untuk kondisi yang berubah, lalu verifikasi invariant yang relevan: identitas, scope, byte/nilai output setelah gagal, tautan pembetulan, COMPLETE/PARTIAL, Stop, dan kepemilikan proses. Perbaikan tampilan tidak perlu mengubah kontrak event atau capture. Perubahan resource/dependensi harus disertai pembaruan fingerprint, allowlist, dan tes readiness bila kontraknya berubah. Lihat [pengembangan](pengembangan.md) dan [kebijakan Python](python-314.md).
+Add synthetic fixtures for changed conditions, then verify relevant invariants: identity, scope, output bytes/values after failure, correction links, COMPLETE/PARTIAL, Stop, and process ownership. Display fixes do not need to change event or capture contracts. Resource/dependency changes must include fingerprint, allowlist and readiness-test updates when their contracts change. See [development](pengembangan.md) and the [Python policy](python-314.md).
 
 
-Pemetaan tambahan Induk PPN memakai tanggal sumber yang valid secara kalender
-dan pilihan Ganti SPT sebelumnya yang tertangkap pada Pembetulan. Pilihan ini
-tetap terpisah dari sel nominal pembetulan. Identitas tampilan dan rekening
-yang sudah disetujui untuk tidak ditampilkan tetap dicatat dalam Audit.
+Additional Induk PPN mapping uses calendar-valid source dates
+and the previous Ganti SPT selection captured on the Correction. This selection
+stays separate from the correction nominal cells. Display identities and
+accounts already approved not to be shown are still recorded in the Audit.
 
-Induk Badan DOM dapat menampilkan kontrol laporan keuangan, pernyataan
-transaksi dan penandatangan dari pemilik yang telah diperiksa. Grid dokumen
-tetap berada pada checkpoint, dengan PDF terverifikasi diterbitkan terpisah.
-Untuk Induk JSON, rotasi penyedia hanya menambah satu kombinasi hash v9 yang
-ditinjau. Bukti kontrol dan katalog dari pengambilan yang sama tetap wajib.
-Ekspor ulang dari checkpoint v3 tidak memperoleh bukti v9 dari build baru.
+The Badan DOM Induk may show financial-report controls, transaction
+statements and signers from an inspected owner. Document grids stay in the
+checkpoint, with verified PDFs published separately.
+For JSON Induk, provider rotation only adds one reviewed v9 hash combination.
+Control and catalog evidence from the same capture remains required.
+Re-export from v3 checkpoints does not obtain v9 evidence from a new build.
+

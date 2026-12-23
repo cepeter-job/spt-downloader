@@ -1,70 +1,73 @@
-# Promosi release dan verifikasi rollback
+<a id="promosi-release-dan-verifikasi-rollback"></a>
+# Release promotion and rollback verification
 
-[Kembali ke CI/rilis](ci-dan-rilis.md)
+[Back to CI/release](ci-dan-rilis.md)
 
-[release-promotion.yml](../.github/workflows/release-promotion.yml) menyediakan
-promosi opt-in dari **artifact ID yang persis** milik build push `main` yang telah
-berhasil. Default `publish=false` hanya menyiapkan kandidat beserta bukti yang dapat
-ditinjau. Workflow tidak membangun ulang aplikasi dan tidak memakai artifact dari
-PR, fork, dispatch build, run gagal, atau attempt lain.
+[release-promotion.yml](../.github/workflows/release-promotion.yml) provides
+opt-in promotion from the **exact artifact ID** of a successful `main` push
+build. The default `publish=false` only prepares a candidate with reviewable
+evidence. The workflow does not rebuild the application and does not use
+artifacts from PRs, forks, build dispatches, failed runs, or other attempts.
 
-Promosi menerima format delapan berkas terbaru, termasuk `update.json` yang
-harus identik dengan `build-info.json`, serta format tujuh berkas sebelumnya
-untuk mempertahankan rollback historis. Artifact lama yang hanya mempunyai
-lima berkas tetap tidak memenuhi skema promosi ini. Keduanya memerlukan lima
-attestation yang sama; `update.json` pada format baru dicakup checksum manifest
-dan digest ZIP yang sudah di-attest. Format tujuh berkas hanya untuk
-kompatibilitas distribusi dan rollback historis: **artifact legacy tidak
-mengandung `update.json` dan tidak boleh digunakan sebagai sumber manifest
-pembaruan Cloudflare**. Untuk publikasi manifest, pilih hanya artifact delapan
-berkas dari push `main` yang sudah terverifikasi. Ketersediaan workflow dan tes
-sintetis tidak membuktikan bahwa release produksi sudah diterbitkan atau rollback
-pada mesin pengguna sudah dilakukan.
+Promotion accepts the current eight-file format, including `update.json`, which
+must be identical to `build-info.json`, and the previous seven-file format to
+preserve historical rollback. Old artifacts with only five files still do not
+meet this promotion schema. Both require the same five attestations;
+`update.json` in the new format is covered by the manifest checksum and the
+attested ZIP digest. The seven-file format is only for distribution
+compatibility and historical rollback: **legacy artifacts do not contain
+`update.json` and must not be used as the source of the Cloudflare update
+manifest**. For manifest publication, select only verified eight-file
+artifacts from a `main` push. Workflow availability and synthetic tests do not
+prove that a production release has been published or that a rollback on a
+user machine has been performed.
 
-## Identitas dan gate sumber
+<a id="identitas-dan-gate-sumber"></a>
+## Identity and source gates
 
-Operator memasukkan run ID, attempt, commit 40 karakter, artifact ID dan
-`source_python_version` dari satu build `main` yang berhasil. Versi sumber wajib
-ditulis lengkap sebagai angka ASCII `major.minor.patch`, tanpa leading zero atau
-suffix. Nilainya tidak memakai default pin produksi terbaru: promosi dan rollback
-harus tetap mengikat versi build asal. Verifier membaca metadata run, seluruh job pada attempt
-tersebut, serta metadata artifact. Route, portable, kedua shard Windows, audit,
-package, provenance dan check gabungan harus tepat sekali berhasil pada identitas
-yang sama. Nama artifact, ukuran, digest SHA-256, branch, repository asal dan status
-kedaluwarsa diperiksa sebelum arsip diunduh.
+The operator enters the run ID, attempt, 40-character commit, artifact ID and
+`source_python_version` from one successful `main` build. The source version must be
+written in full as ASCII digits `major.minor.patch`, without leading zeros or a
+suffix. Its value does not use the latest production pin default: promotion and rollback
+must stay bound to the original build version. The verifier reads the run metadata, all jobs on that
+attempt, and the artifact metadata. Route, portable, both Windows shards, audit,
+package, provenance and the combined check must succeed exactly once on the same
+identity. Artifact name, size, SHA-256 digest, branch, source repository and expiry
+status are checked before the archive is downloaded.
 
-Digest dan ukuran ZIP diperiksa sebelum ekstraksi. ZIP wajib berisi tepat tujuh
-(legacy) atau delapan (baru) nama distribusi; path di luar root, direktori
-tambahan, tautan, duplikasi nama, enkripsi dan ukuran di luar batas ditolak.
-Manifest checksum mencakup enam (legacy) atau tujuh (baru) payload. Pada
-format baru, `update.json` juga wajib cocok dengan commit, run ID, dan
-attempt sumber; core frozen self-test, identitas build, dan ikatan SBOM ke
-executable selalu diverifikasi. Verifier
-release menggunakan kontrak pengiriman yang stabil; pemulihan release lama tidak
-bergantung pada daftar kontrol GUI pada source terbaru.
+The ZIP digest and size are checked before extraction. The ZIP must contain exactly seven
+(legacy) or eight (new) distribution names; paths outside the root, extra
+directories, links, duplicate names, encryption and out-of-bounds sizes are rejected.
+The checksum manifest covers six (legacy) or seven (new) payloads. In the
+new format, `update.json` must also match the source commit, run ID, and
+attempt; the frozen self-test core, build identity, and SBOM binding to the
+executable are always verified. The release
+verifier uses a stable delivery contract; recovery of an old release does not
+depend on the GUI control list in the latest source.
 
-Kelima subject berikut wajib mempunyai provenance yang cocok:
+The following five subjects must have matching provenance:
 
-| Subject | Fungsi |
+| Subject | Function |
 | --- | --- |
-| `SPTDownloader.exe` | Mengikat byte executable akhir. |
-| `SHA256SUMS.txt` | Mengikat manifest enam (legacy) atau tujuh (baru) berkas distribusi, termasuk `update.json` pada format baru. |
-| `build-info.json` | Mengikat commit, run ID dan attempt yang tertanam dalam aplikasi. |
-| `distribution-sbom.json` | Mengikat inventaris native dan ruang lingkup worker. |
-| `SPTDownloader-Windows-x64.zip` | Mengikat byte arsip Actions asli, termasuk setelah retensinya berakhir. |
+| `SPTDownloader.exe` | Binds the final executable bytes. |
+| `SHA256SUMS.txt` | Binds the six-file (legacy) or seven-file (new) distribution manifest, including `update.json` in the new format. |
+| `build-info.json` | Binds the commit, run ID and attempt embedded in the application. |
+| `distribution-sbom.json` | Binds the native inventory and worker scope. |
+| `SPTDownloader-Windows-x64.zip` | Binds the original Actions archive bytes, including after its retention expires. |
 
-Verifikasi memakai `gh attestation verify` dengan repository, signer workflow
+Verification uses `gh attestation verify` with the repository, workflow signer
 `.github/workflows/windows-build.yml`, source ref `refs/heads/main`, source digest,
-signer digest dan penolakan self-hosted runner. Bundle disimpan lalu diverifikasi
-ulang; JSON hasil verifikasi sebelumnya tidak menggantikan pemeriksaan signature.
-Opsi tersebut mengikuti [manual resmi GitHub CLI](https://cli.github.com/manual/gh_attestation_verify).
-Pengunduhan bundle mengikuti [gh attestation download](https://cli.github.com/manual/gh_attestation_download).
+signer digest and self-hosted runner rejection. Bundles are saved and then
+re-verified; previous verification-result JSON does not replace signature checks.
+These options follow the [official GitHub CLI manual](https://cli.github.com/manual/gh_attestation_verify).
+Bundle download follows [gh attestation download](https://cli.github.com/manual/gh_attestation_download).
 
-## Menyiapkan kandidat tanpa publikasi
+<a id="menyiapkan-kandidat-tanpa-publikasi"></a>
+## Preparing a candidate without publication
 
-Gunakan GitHub Actions → **Verify or promote a retained Windows release** →
-**Run workflow**, pilih `main`, isi identitas sumber dan tag baru, biarkan
-`rollback_tag` kosong serta `publish=false`. Pemanggilan CLI yang ekuivalen:
+Use GitHub Actions → **Verify or promote a retained Windows release** →
+**Run workflow**, select `main`, fill in the source identity and new tag, leave
+`rollback_tag` empty and `publish=false`. Equivalent CLI invocation:
 
 ```powershell
 $SptRepo = "cepeter-job/spt-downloader"
@@ -77,79 +80,82 @@ $SptNewTag = "v2026.10.22"
 gh workflow run release-promotion.yml --repo $SptRepo --ref main -f source_run_id=$SptRun -f source_run_attempt=$SptAttempt -f source_commit=$SptCommit -f source_python_version=$SptPython -f artifact_id=$SptArtifact -f tag=$SptNewTag -f publish=false
 ```
 
-Perintah ini memicu verifikasi pada runner; tidak menjalankan produk di komputer
-operator. Baca kembali run dispatch yang terbentuk dan cocokkan semua input serta
-SHA workflow. Artifact `release-candidate-<workflow-sha>-attempt<nomor>` berisi ZIP
-asli, receipt sumber, hasil verifikasi, lima bundle Sigstore dan manifest aset.
-Kandidat ini mempunyai retensi 14 hari. Belum ada release/tag baru dan belum ada
-klaim penerimaan akun nyata.
+This command triggers verification on the runner; it does not run the product on the
+operator's computer. Read back the resulting dispatch run and match all inputs and
+the workflow SHA. The `release-candidate-<workflow-sha>-attempt<nomor>` artifact contains the original
+ZIP, source receipt, verification results, five Sigstore bundles and the asset manifest.
+This candidate has a 14-day retention. There is no new release/tag yet and no
+real-account acceptance claim.
 
-## Publikasi eksplisit
+<a id="publikasi-eksplisit"></a>
+## Explicit publication
 
-Setelah kandidat dan identitasnya ditinjau, dispatch ulang dengan input sama dan
-`publish=true`. Job verify tetap berjalan penuh. Job publish hanya tersedia dari
-`refs/heads/main`, mempunyai `contents: write` dan `attestations: read`, serta
-membaca kandidat menggunakan artifact ID output job verify pada run yang sama.
-Job verify hanya mempunyai `contents: read`, `actions: read` dan `attestations: read`.
+After the candidate and its identity are reviewed, redispatch with the same inputs and
+`publish=true`. The verify job still runs in full. The publish job is only available from
+`refs/heads/main`, has `contents: write` and `attestations: read`, and
+reads the candidate using the verify job's output artifact ID on the same run.
+The verify job has only `contents: read`, `actions: read` and `attestations: read`.
 
-Publisher memverifikasi ulang kandidat dan kelima signature sebelum mutasi remote.
-Tag/release yang sudah ada ditolak. Ref baru dibuat secara create-only pada SHA
-sumber, kemudian REST `POST /releases` membuat draft dan mengembalikan release ID.
-ID numerik yang sama digunakan untuk upload aset, readback draft, perubahan status
-publikasi dan readback akhir. Endpoint pencarian release berdasarkan tag hanya
-digunakan untuk release yang telah diterbitkan, bukan untuk menemukan draft baru.
-Setiap aset draft diunduh kembali berdasarkan asset ID, diperiksa digest/ukurannya,
-dibandingkan dengan kandidat, dan diverifikasi lagi. Tepat sebelum publikasi,
-tag harus masih menunjuk langsung ke SHA sumber yang sama; tag yang berpindah atau
-berubah menjadi annotated tag menghentikan proses dengan draft tetap privat.
-Baru sesudah itu draft dipublikasikan sebagai release terbaru; aset serta tag
-dibaca kembali setelah publikasi.
+The publisher re-verifies the candidate and all five signatures before any remote mutation.
+Existing tags/releases are rejected. A new ref is created create-only at the source
+SHA, then REST `POST /releases` creates a draft and returns the release ID.
+The same numeric ID is used for asset upload, draft readback, publication status
+change and final readback. The release lookup endpoint by tag is only
+used for published releases, not to find a new draft.
+Each draft asset is downloaded back by asset ID, its digest/size checked,
+compared with the candidate, and verified again. Immediately before publication,
+the tag must still point directly to the same source SHA; a tag that moved or
+changed into an annotated tag stops the process with the draft kept private.
+Only afterward is the draft published as the latest release; assets and tag
+are read back after publication.
 
-Tidak ada force-update, `--clobber`, penghapusan otomatis atau penggantian release
-lama. Bila publikasi gagal di tengah, draft/tag yang sudah dibuat dibiarkan untuk
-ditinjau; jangan menganggap rerun dapat menimpanya. Proses mengikuti kontrak
+There is no force-update, `--clobber`, automatic deletion or replacement of an old
+release. If publication fails midway, the draft/tag already created are left for
+review; do not assume a rerun can overwrite them. The process follows the
 [REST create/get/update release](https://docs.github.com/en/rest/releases/releases),
 [upload release asset](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
-dan input berkas/JSON [gh api](https://cli.github.com/manual/gh_api).
-Pemeriksaan tag tidak mengunci ref secara atomik selama request publikasi.
-Immutability release dan perlindungan tag merupakan pengaturan GitHub yang
-terpisah; workflow tidak mengaktifkan atau mengasumsikan pengaturan tersebut.
+and [gh api](https://cli.github.com/manual/gh_api) file/JSON input contracts.
+Tag checks do not atomically lock the ref during the publication request.
+Release immutability and tag protection are separate GitHub
+settings; the workflow does not enable or assume those settings.
 
-GitHub membatasi create/update release ketika commit target mempunyai perubahan
-berkas `.github/workflows/` dibanding default branch saat ini. Operasi tersebut
-dapat memerlukan izin `Workflows: write`, yang tidak tersedia untuk `GITHUB_TOKEN`.
-Akibatnya promosi ulang sumber lama dapat berhenti dengan 403/404 meskipun semua
-byte dan signature valid. Verifikasi kandidat dan pembacaan release lama tetap
-tersedia; workflow tidak otomatis mengganti token atau memperluas izin. Publikasi
-yang terhalang memerlukan keputusan maintainer dan credential/prosedur manual
-yang diotorisasi secara terpisah. Batas ini mengikuti
-[persyaratan izin create release](https://docs.github.com/en/rest/releases/releases#create-a-release)
-dan [update release](https://docs.github.com/en/rest/releases/releases#update-a-release).
+GitHub restricts release create/update when the target commit has changes to
+`.github/workflows/` files compared with the current default branch. The operation
+may require `Workflows: write` permission, which is not available to `GITHUB_TOKEN`.
+As a result, re-promoting an old source may stop with 403/404 even though all
+bytes and signatures are valid. Candidate verification and old-release readback remain
+available; the workflow does not automatically swap tokens or expand permissions. A blocked
+publication requires a maintainer decision and separately authorized manual
+credentials/procedure. This boundary follows the
+[create-release permission requirements](https://docs.github.com/en/rest/releases/releases#create-a-release)
+and [update release](https://docs.github.com/en/rest/releases/releases#update-a-release).
 
-## Memeriksa dan menggunakan release terdahulu
+<a id="memeriksa-dan-menggunakan-release-terdahulu"></a>
+## Inspecting and using a previous release
 
-Isi `rollback_tag` dengan tag release terdahulu, identitas sumber dengan run,
-attempt, SHA, artifact ID dan `source_python_version` asli yang tercatat pada receipt release tersebut,
-serta `publish=false`. `tag` diisi nama kandidat pemulihan baru yang aman. Jalur ini
-membaca aset release berdasarkan ID dan memverifikasi tag → commit, digest aset,
-manifest, identitas payload dan kelima bundle provenance. Ia tidak memerlukan
-artifact atau run Actions lama masih tersedia.
+Fill `rollback_tag` with the previous release tag, the source identity with the original run,
+attempt, SHA, artifact ID and `source_python_version` recorded on that release receipt,
+and `publish=false`. Fill `tag` with a safe new recovery-candidate name. This path
+reads release assets by ID and verifies tag → commit, asset digest,
+manifest, payload identity and all five provenance bundles. It does not require
+the old Actions artifact or run to still be available.
 
-Setelah verifikasi sukses, operator dapat memilih executable release lama untuk
-distribusi sesuai prosedur penerimaan yang berizin. Bila perlu menerbitkan ulang
-byte lama sebagai release terbaru, gunakan **tag baru** dan `publish=true` bila
-izin create/update release untuk commit sumber tersebut mencukupi; sumber dan
-byte lama tetap sama, release sebelumnya tetap utuh. Pemulihan executable
-tidak melakukan downgrade otomatis, menghapus output, mengubah checkpoint,
-mengganti credential store atau mengklaim kompatibilitas data pengguna. Simpan
-identitas build yang akan dipulihkan dan verifikasi ruang lingkup penerimaan
-sesuai [panduan penerimaan manual](penerimaan-manual.md).
+After successful verification, the operator may choose the old release executable for
+distribution according to the authorized acceptance procedure. If old bytes must be republished
+as the latest release, use a **new tag** and `publish=true` if the
+release create/update permissions for that source commit are sufficient; the source and
+old bytes stay the same, and the previous release remains intact. Executable recovery
+does not automatically downgrade, delete output, change checkpoints,
+replace the credential store, or claim user-data compatibility. Record the
+build identity to be recovered and verify the acceptance scope
+according to the [manual acceptance guide](penerimaan-manual.md).
 
-Tes delivery memakai metadata, arsip dan adapter signature yang jelas sintetis
-untuk membuktikan penolakan sumber salah, perubahan byte/receipt/bundle, kegagalan
-readback draft, tag yang berubah sebelum publikasi, pengikatan release ID serta
-upaya publish di luar main. Versi Python sumber diuji terpisah dari pin produksi
-saat ini. Tes tersebut tidak menyatakan
-signature sintetis sebagai signature GitHub yang sah. Keberhasilan promosi nyata
-memerlukan run dispatch yang membaca dan memverifikasi attestation GitHub aktual;
-penerimaan rollback nyata memerlukan bukti terpisah pada target berizin.
+Delivery tests use clearly synthetic metadata, archives and signature adapters
+to prove wrong-source rejection, byte/receipt/bundle changes, draft readback
+failure, a tag changed before publication, release ID binding and
+publish attempts outside main. The source Python version is tested separately from the
+current production pin. These tests do not present
+synthetic signatures as valid GitHub signatures. Real promotion success
+requires a dispatch run that reads and verifies actual GitHub attestations;
+real rollback acceptance requires separate evidence on an authorized target.
+
