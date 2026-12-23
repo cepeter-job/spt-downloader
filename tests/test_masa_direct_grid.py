@@ -106,7 +106,7 @@ function load(g){const c=JSON.parse(g.dataset.config);
     const filters=cfg.defect==='filtered'?[{Field:'X'}]:[];
     const body={ReturnSheetRecordId:cfg.record,First:c.first,Rows:rows,Filters:filters,SortField:sortField,SortOrder:1,LanguageId:'id-ID'};
     if(c.endpoint.indexOf('/loadndvat/')!==-1)body.IsNormalVAT=true;
-    return send(c.endpoint,body);}
+    return send(c.endpoint,body).catch(()=>{delete g.dataset.loaded;});}
 function turn(button,sign){window.turnClicks++;const g=button.closest('p-table'),c=JSON.parse(g.dataset.config);c.first+=sign*c.rows;g.dataset.config=JSON.stringify(c);load(g);}
 function footer(g){const c=JSON.parse(g.dataset.config);
     if(c.endpoint!=='/loadndvat/lc-grid')return;
@@ -268,6 +268,11 @@ class DirectUnifikasiFixture(UnifikasiNativeFixture):
             total = self.totals[suffix]
             rows = [{**deepcopy(base_row), 'TaxBase': 1200 + i} for i in range(total)]
             q = req.post_data_json
+            if (self.direct_defect == 'failed-seed' and suffix == 'attachment-i'
+                    and req.header_value('authorization') is None
+                    and not getattr(self, 'seed_failed', False)):
+                self.seed_failed = True
+                return route.abort()
             if req.header_value('authorization') is not None:
                 self.direct.append((suffix, q['First']))
                 if self.direct_defect == 'auth':
@@ -685,6 +690,30 @@ def test_unifikasi_direct_refusals_and_fatal_guards(browser, tmp_path, monkeypat
         fixture.context.close()
 
 
+def test_unifikasi_failed_seed_reacquired_by_tab_reentry(browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    diag_root = tmp_path / 'diag'
+    fixture = DirectUnifikasiFixture(browser, defect='failed-seed')
+    try:
+        with diagnostics.session(diag_root, 'worker') as log:
+            result, manifest, _forms = _run_masa_capture(
+                fixture, MASA_FRAME, tmp_path, masa_api_first='unifikasi')
+            assert log.flush()
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert manifest['complete'] and 'request-failed' not in manifest['reasons']
+        assert fixture.seed_failed
+        assert fixture.page.evaluate('window.turnClicks') == 0
+        events = [row for row in diagnostic_records(diag_root)
+                  if row['event'] == 'masa.seed_reacquired']
+        assert [e['masa_seed_reacquire'] for e in events] == ['reacquired']
+        failed = [row for row in diagnostic_records(diag_root)
+                  if row['event'] == 'json.request_failed']
+        assert [e['failed_endpoint_role'] for e in failed] == ['unifikasi_attachment_i']
+    finally:
+        fixture.context.close()
+
+
 @pytest.mark.parametrize('branch_summary', [False, True])
 def test_pph21_direct_binds_each_group_and_matches_passive_workbook(
         browser, tmp_path, monkeypatch, branch_summary):
@@ -1044,6 +1073,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
     obs = [observation(seed, 1)]
     if defect == 'ambiguous':
         obs.append(observation(seed, 2))
+    if defect == 'failed-seed':
+        obs = [observation(seed, 1, status=None), observation(seed, 2)]
     counters = {'guard': 0, 'dispatch': 0, 'dispose': 0}
     reasons = ['prior'] if defect == 'prior-reason' else []
 
@@ -1141,6 +1172,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         request_observations=lambda: list(obs),
         _l3b_take_packet=take,
         _reason=reasons.append,
+        _masa_failed_seeds={endpoint: {1}} if defect == 'failed-seed' else {},
     )
     table = SimpleNamespace(
         page=page if defect != 'binding' else SimpleNamespace(),
@@ -1163,7 +1195,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             with pytest.raises(JsonSafetyError):
                 acquire()
         else:
-            assert acquire() is (defect in ('cleanup', 'grouped-marker'))
+            assert acquire() is (defect in ('cleanup', 'grouped-marker', 'failed-seed'))
         assert log.flush()
 
     if defect == 'auth-401':
@@ -1175,7 +1207,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
     expected_dispatch = 24 if defect == 'grouped-marker' else (1 if defect in (
         'http-error', 'auth-401', 'direct-missing', 'bytes', 'final-owner', 'extra-request',
         'cleanup', 'driver-stop', 'driver-binding', 'stale-transport', 'between-pages',
-        'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status',
+        'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'failed-seed',
     ) else 0)
     assert counters['dispatch'] == expected_dispatch
     neutral = defect in ('unknown-endpoint', 'cross-tax-endpoint')
@@ -1203,7 +1235,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'record-identity': 'record_identity', 'binding': 'binding', 'prior-result': 'session',
         'prior-reason': 'session', 'locale': 'locale', 'timezone': 'timezone',
         'stale-document': 'stale_document', 'stale-transport': 'stale_document',
-        'grouped-marker': 'verified',
+        'grouped-marker': 'verified', 'failed-seed': 'verified',
     }[defect]
     assert emitted[0]['masa_direct_gate'] == expected_gate
     if defect == 'cleanup':

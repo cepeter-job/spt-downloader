@@ -1888,7 +1888,18 @@ class _RequestEventsMixin:
         entry = self._requests.get(request)
         if entry is not None:
             entry['state'] = 'failed'
-            self._reason('request-failed')
+            # One failed natural Masa grid seed quarantines only itself: the
+            # observer re-enters the tab for one fresh natural seed, then
+            # direct acquisition resumes from that seed. No synthetic retry.
+            # Every other failure keeps the global poison reason.
+            quarantined = False
+            if (getattr(self, 'masa_api_first', False)
+                    and entry['method'] == 'POST'
+                    and (self._masa_tax, entry['url']) in _masa_grid_roles()):
+                self._masa_failed_seeds.setdefault(entry['url'], set()).add(entry['sequence'])
+                quarantined = entry['url'] not in self._masa_seed_reacquire_attempted
+            if not quarantined:
+                self._reason('request-failed')
             diagnostics.record('json.request_failed', level='WARNING',
                                failed_endpoint_role=self._failed_endpoint_role(entry['url']))
 
@@ -2982,6 +2993,42 @@ def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
+    def masa_failed_seed_sequences(self, endpoint):
+        return set(getattr(self, '_masa_failed_seeds', {}).get(endpoint, ()))
+
+    def masa_seed_reacquire_pending(self, endpoint):
+        return bool(self.masa_failed_seed_sequences(endpoint)
+                    and endpoint not in getattr(self, '_masa_seed_reacquire_attempted', set())
+                    and not self._reasons and self._result is None)
+
+    def begin_masa_seed_reacquire(self, endpoint):
+        attempted = getattr(self, '_masa_seed_reacquire_attempted', None)
+        if attempted is None:
+            return False
+        if endpoint in attempted:
+            return False
+        attempted.add(endpoint)
+        return True
+
+    def wait_masa_seed(self, endpoint, *, after_sequence, deadline, check_cancel=None):
+        # Wait for one fresh natural portal seed after tab re-entry. Failed
+        # quarantined observations never qualify; no request is synthesized.
+        failed = self.masa_failed_seed_sequences(endpoint)
+        while time.monotonic() < deadline:
+            self._cancel(check_cancel)
+            self._verify_binding()
+            if self._reasons:
+                return False
+            fresh = [item for item in self.request_observations()
+                     if item['url'] == endpoint and item['method'] == 'POST'
+                     and item['sequence'] > after_sequence
+                     and item['sequence'] not in failed
+                     and item['status'] in (None, 200)]
+            if fresh:
+                return True
+            self._bound.wait_for_timeout(100)
+        return False
+
     def acquire_masa_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
         """Acquire missing Masa/PPh21 grid pages from one admitted natural seed.
 
@@ -3078,7 +3125,10 @@ class _MasaGridMixin:
             if not bound():
                 return False
             gate = 'initial_request'
-            observations = [item for item in self.request_observations() if item['url'] == endpoint]
+            failed_sequences = getattr(self, '_masa_failed_seeds', {}).get(endpoint, set())
+            observations = [item for item in self.request_observations()
+                            if item['url'] == endpoint
+                            and item['sequence'] not in failed_sequences]
             if len(observations) != 1:
                 return False
             initial = observations[0]
@@ -3126,7 +3176,9 @@ class _MasaGridMixin:
             def fingerprint(item):
                 return json.dumps([item['method'], item['frame_url'], item['status'],
                                    item['request_json']], sort_keys=True)
-            actual = [fingerprint(item) for item in self.request_observations() if item['url'] == endpoint]
+            actual = [fingerprint(item) for item in self.request_observations()
+                      if item['url'] == endpoint
+                      and item['sequence'] not in failed_sequences]
             expected = [json.dumps(['POST', self._bound_url, 200, q], sort_keys=True) for q in queries]
             if sorted(actual) != sorted(expected):
                 return False
@@ -3229,8 +3281,11 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self.l3b_api_first = l3b_api_first is True and corporate
         self._l3b_api_attempted = False
         self.masa_api_first = tax in _masa_api_families(masa_api_first)
+        self._masa_tax = tax if self.masa_api_first else None
         self._masa_document = None
         self._masa_last_gate = None
+        self._masa_failed_seeds = {}
+        self._masa_seed_reacquire_attempted = set()
         self.l9_verified_totals = {}
         self._view_called = False
         self._component_document = None

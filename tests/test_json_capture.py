@@ -311,6 +311,51 @@ def test_failed_request_is_partial_and_exception_text_never_reaches_manifest(tmp
     assert all(b'fixture-sensitive-marker' not in p.read_bytes() for p in tmp_path.rglob('*') if p.is_file())
 
 
+def test_failed_masa_grid_seed_quarantines_once_for_tab_reacquire(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    selected = record()
+    selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
+    grid_url = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
+    post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
+                                  ordinal=7, masa_api_first='unifikasi') as capture:
+        capture.bind_detail_page(page)
+        first = Request(page, url=grid_url, post=post)
+        context.emit('request', first)
+        context.emit('requestfailed', first)
+        assert 'request-failed' not in capture._reasons
+        assert capture.masa_seed_reacquire_pending(grid_url)
+        assert capture.masa_failed_seed_sequences(grid_url) == {capture._observations[-1]['sequence']}
+        assert capture.begin_masa_seed_reacquire(grid_url)
+        assert not capture.masa_seed_reacquire_pending(grid_url)
+        second = Request(page, url=grid_url, post=post)
+        context.emit('request', second)
+        context.emit('requestfailed', second)
+        assert 'request-failed' in capture._reasons
+        result = capture.drain()
+        assert result['complete'] is False and 'request-failed' in result['reasons']
+
+
+def test_failed_masa_primary_still_poisons_capture(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    selected = record()
+    selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
+    primary_url = ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax'
+    with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
+                                  ordinal=7, masa_api_first='unifikasi') as capture:
+        capture.bind_detail_page(page)
+        request = Request(page, url=primary_url, post={'RecordId': RECORD})
+        context.emit('request', request)
+        context.emit('requestfailed', request)
+        assert 'request-failed' in capture._reasons
+        result = capture.drain()
+        assert result['complete'] is False
+
+
 @pytest.mark.parametrize('raw', [b'not-json', b'{"bad":NaN}', b'{"bad":Infinity}', b'\xff'])
 def test_invalid_json_cannot_be_persisted_as_safe_decoder_input(tmp_path, raw):
     module = capture_module()
