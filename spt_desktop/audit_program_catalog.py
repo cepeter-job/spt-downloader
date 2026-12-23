@@ -16,7 +16,7 @@ _FILE = 'audit-program-catalog.json'
 _BUNDLED_FILE = 'resources/audit-program-catalog-default.json'
 _VERSION = 1
 _MAX_BYTES = 1024 * 1024
-_CODE = re.compile(r'[A-Za-z0-9_]{1,120}')
+_CODE = re.compile(r'[A-Za-z0-9_ ]{1,120}')
 SECTIONS = (
     'working_papers', 'return_sheet_types', 'methods', 'techniques',
     'document_versions', 'audit_purposes',
@@ -74,7 +74,8 @@ def _parse_item(item):
     if not isinstance(item, dict):
         raise AuditCatalogError('catalog')
     code, caption, raw = item.get('Code'), item.get('CodeDescription'), item.get('ParameterData')
-    if not isinstance(code, str) or not _CODE.fullmatch(code) or not isinstance(caption, str):
+    if (not isinstance(code, str) or code != code.strip()
+            or not _CODE.fullmatch(code) or not isinstance(caption, str)):
         raise AuditCatalogError('catalog')
     if raw in (None, ''):
         parameters = {}
@@ -142,7 +143,8 @@ def _validate(entries, *, complete):
             raise AuditCatalogError('catalog')
         captions = set()
         for code, caption in values.items():
-            if (not isinstance(code, str) or not _CODE.fullmatch(code)
+            if (not isinstance(code, str) or code != code.strip()
+                    or not _CODE.fullmatch(code)
                     or not _valid_label(caption) or caption in captions):
                 raise AuditCatalogError('catalog')
             captions.add(caption)
