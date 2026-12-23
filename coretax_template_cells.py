@@ -164,41 +164,14 @@ def _grow(sheet, boundary, count, style_row):
 
 
 def _compact_rows(sheet, deleted):
-    """Remove only declared empty rows, preserving merges and row dimensions."""
-    ordered = sorted(set(deleted))
-    for row in ordered:
-        if row < 1 or any(c.value is not None and str(c.value).strip() for c in sheet[row]):
-            raise ValueError('Pemadatan template menargetkan baris berisi data.')
-    runs = []
-    for row in ordered:
-        if runs and runs[-1][0] + runs[-1][1] == row:
-            runs[-1][1] += 1
-        else:
-            runs.append([row, 1])
-    for first, count in reversed(runs):
-        last = first + count - 1
-        moving = [copy(m) for m in sheet.merged_cells.ranges if m.max_row >= first]
-        if any(m.min_row < first <= m.max_row or m.min_row <= last < m.max_row for m in moving):
-            raise ValueError('Pemadatan body memotong merge template.')
-        for region in moving:
-            sheet.unmerge_cells(str(region))
-        dimensions = [(r, sheet.row_dimensions.pop(r)) for r in list(sheet.row_dimensions) if r >= first]
-        sheet.delete_rows(first, count)
-        for row, dimension in dimensions:
-            if row > last:
-                dimension.index = row - count
-                sheet.row_dimensions[row - count] = dimension
-        for region in moving:
-            if region.min_row > last:
-                region.shift(row_shift=-count)
-                sheet.merge_cells(str(region))
+    """Validate and remove declared empty rows via the shared run-removal primitive."""
+    ordered = _ordered_deleted_rows(deleted)
+    _validate_deleted_rows(sheet, ordered)
+    _remove_deleted_runs(sheet, ordered)
 
 
 def _ordered_deleted_rows(deleted):
-    try:
-        return sorted(set(deleted))
-    except TypeError:
-        return sorted(set(list(deleted)))
+    return sorted(set(deleted))
 
 
 def _validate_deleted_rows(sheet, ordered):

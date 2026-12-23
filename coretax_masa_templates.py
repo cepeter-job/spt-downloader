@@ -8,8 +8,8 @@ import re
 
 from coretax_template_cells import (load_template_workbook, _key, _write, _mapping,
                                     _grow, _body_rows, _header_key, _table_projection,
-                                    _parse_percent_rate, _unmapped_identities,
-                                    _compact_layout as _shared_compact_layout)
+                                    _compact_rows, _whole_accounting, _parse_percent_rate,
+                                    _unmapped_identities)
 
 
 def canonical_form(tax, form):
@@ -564,7 +564,8 @@ def _ppn_appendix(sheet, blocks, sections, form):
     return fields, pending
 
 def _compact_layout(sheet, deleted):
-    _shared_compact_layout(sheet, deleted, whole_accounting=True, validate=True)
+    _whole_accounting(sheet)
+    _compact_rows(sheet, deleted)
 
 
 # Exact signatures of reviewed controls outside the approved clean layouts.
