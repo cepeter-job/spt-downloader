@@ -1,76 +1,82 @@
-# Teks antarmuka dari XML (developer saja)
+<a id="teks-antarmuka-dari-xml-developer-saja"></a>
+# Interface text from XML (developers only)
 
-Teks presentasi desktop berada di [`resources/ui/id-ID.xml`](../../resources/ui/id-ID.xml).
-Ini adalah **sumber yang diedit developer** melalui repository lokal atau PR GitHub.
-Pengguna EXE tidak dapat mengubah teks, memuat ulang XML, atau mengesampingkan
-teks yang telah dibundel.
+Desktop presentation text lives in [`resources/ui/id-ID.xml`](../../resources/ui/id-ID.xml).
+This is the **source edited by developers** through a local repository or GitHub
+PR. EXE users cannot change text, reload XML, or override bundled text.
 
-## Cakupan
+<a id="cakupan"></a>
+## Scope
 
-Katalog mengelola teks di `spt_desktop/ui_views.py`, `spt_desktop/app.py`,
-dan dialog startup `spt_gui.py`, termasuk:
+The catalog manages text in `spt_desktop/ui_views.py`, `spt_desktop/app.py`,
+and the `spt_gui.py` startup dialog, including:
 
-- Form utama, status dan tahapan, tombol, label tabel, pemilihan SPT, dan
-  konfirmasi overwrite.
-- **Pengaturan**, label browser/mode, penyimpanan login, notifikasi pembaruan.
-- **Dashboard penyimpanan job**, pemangkasan job COMPLETE lama, pemilihan dan
-  konfirmasi penghapusan job PARTIAL/gagal, kegagalan serta pesan hasilnya.
-- Teks yang memuat angka/nilai dinamis (jumlah job, MiB, NPWP, tahun pajak).
+- Main form, status and stages, buttons, table labels, SPT selection, and
+  overwrite confirmation.
+- **Pengaturan** (Settings), browser/mode labels, login storage, update notifications.
+- **Dashboard penyimpanan job** (Job storage dashboard), pruning of old COMPLETE jobs, selection and
+  deletion confirmation for PARTIAL/failed jobs, failures and their result
+  messages.
+- Text containing dynamic numbers/values (job count, MiB, NPWP, tax year).
 
-**Batas yang sengaja tidak masuk:** kode sumber Coretax yang juga dipakai
-untuk parsing, nama bulan yang dipakai mengidentifikasi masa, status/enum
-COMPLETE/PARTIAL sebagai data, nilai browser `msedge`/`chrome` yang menjadi
-pilihan backend, ID job, data perpajakan, serta pesan yang diterima dari
-worker/controller sebagai data protokol dan diagnostik. Pesan yang ditampilkan
-untuk setup, autentikasi, progres SPT/MPN/faktur, persetujuan, hasil dan kegagalan
-sekarang memakai ID XML `worker.*` atau `download.blocked.coretax_language`.
-Kode presentasi tetap di `spt_desktop/event_messages.py`; fallback worker lama
-hanya dipakai untuk klasifikasi yang tepat pada batas produsen. Event lama tanpa
-kode tetap kompatibel; kode tak dikenal ditolak, dan pesan produsen baru yang
-belum dipetakan menampilkan pesan generik XML. Counter dan versi Python memakai
-parameter terikat; worker tidak membaca XML. CLI dan diagnostik tetap terpisah.
-Mengedit XML tidak boleh mengubah keputusan
-consent, aturan penghapusan, atau keberhasilan scraping.
+**Deliberately out of scope:** Coretax source code also used for parsing, month
+names used to identify masa, COMPLETE/PARTIAL status/enums as data, the
+`msedge`/`chrome` browser values used as backend choices, job IDs, tax data, and
+messages received from worker/controller as protocol and diagnostic data.
+Messages shown for setup, authentication, SPT/MPN/faktur progress, consent,
+results, and failures now use XML IDs `worker.*` or
+`download.blocked.coretax_language`. Presentation code stays in
+`spt_desktop/event_messages.py`; the old worker fallback is used only for
+correct classification at the producer boundary. Old events without codes remain
+compatible; unknown codes are refused, and new unmapped producer messages show
+the generic XML message. Counters and Python versions use bound parameters; the
+worker does not read XML. CLI and diagnostics remain separate. Editing XML must
+not change consent decisions, deletion rules, or scraping success.
 
-## Mengubah teks
+<a id="mengubah-teks"></a>
+## Changing text
 
-1. Edit isi `<string id="...">...</string>`. **Jangan ubah atau hapus ID.**
-2. Escape karakter `&` sebagai `&amp;` dan `<` sebagai `&lt;`. Baris baru
-   di dalam nilai merupakan bagian dari teks yang ditampilkan.
-3. Untuk teks dinamis seperti `{total}`, `{removed}`, `{value1}`,
-   dan `{value2}`, pertahankan placeholder yang sudah ada. Nama serta jumlah
-   placeholder diatur oleh `spt_desktop/ui_text_schema.py` dan tervalidasi
-   sebelum build. Jangan menaruh format specifier seperti `{value1:.2f}`.
-4. Buka PR. CI harus lulus portable, Windows, audit, dan self-test EXE.
-   **Perubahan redaksi nilai tidak memerlukan pembaruan ekspektasi literal di test.**
-   Test mencocokkan teks widget dan hasil self-test dengan nilai XML yang
-   dikompilasi. Penggantian ID atau placeholder, XML tidak valid, penghilangan
-   widget, dan regresi fungsional tetap dapat menggagalkan CI.
-   Teks persetujuan penghapusan dan pesan keselamatan harus tetap ditinjau
-   secara substantif dalam review, meski tidak dikunci ke kalimat tertentu.
+1. Edit the contents of `<string id="...">...</string>`. **Do not change or
+   remove the ID.**
+2. Escape `&` as `&amp;` and `<` as `&lt;`. Newlines inside a value are part of
+   the displayed text.
+3. For dynamic text such as `{total}`, `{removed}`, `{value1}`, and `{value2}`,
+   keep the existing placeholders. Placeholder names and counts are governed by
+   `spt_desktop/ui_text_schema.py` and validated before build. Do not put format
+   specifiers such as `{value1:.2f}`.
+4. Open a PR. CI must pass portable, Windows, audit, and EXE self-test.
+   **Wording-only value changes do not require updating literal test
+   expectations.** Tests match widget text and self-test results against the
+   compiled XML values. ID or placeholder replacement, invalid XML, widget
+   removal, and functional regressions can still fail CI. Deletion-consent text
+   and safety messages must still be reviewed substantively in review, even
+   though they are not locked to specific sentences.
 
-`copy_text(key, **values)` tetap menangani string statis dan tiga template
-angka lama dengan pemeriksaan ketat: `selection.summary`,
+`copy_text(key, **values)` still handles static strings and three old numeric
+templates with strict checks: `selection.summary`,
 `overwrite.files_count`, `download.details.body`. `format_text(key, **values)`
-melayani teks presentasi dinamis dengan daftar parameter bernama yang dibatasi
-`DISPLAY_PARAMETERS`; tipe nilai hanya `str` atau `int` (bukan `bool`).
-Parameter dihitung dan diformat di Python sebelum masuk template jika
-memerlukan penampilan desimal khusus.
+serves dynamic presentation text with a named-parameter list restricted by
+`DISPLAY_PARAMETERS`; value types are only `str` or `int` (not `bool`).
+Parameters are computed and formatted in Python before entering the template
+when they need special decimal display.
 
-## Alur build
+<a id="alur-build"></a>
+## Build flow
 
-- Di checkout developer, `spt_desktop/ui_copy.py` membaca XML repo.
-- Pada Windows build, `build_desktop.py` menjalankan generator
-  `scripts/compile_ui_copy.py`. Generator memvalidasi XML dan menolak ID
-  statis yang masih direferensikan aplikasi tetapi hilang dari katalog.
-- Generator menulis `spt_desktop/_ui_copy_generated.py` (diabaikan Git).
-  PyInstaller memasukkan konstanta hasil generate ke dalam EXE `--onefile`.
-- Saat dijalankan dalam EXE beku, UI mengambil konstanta Python internal,
-  **bukan XML di filesystem pengguna**.
+- In a developer checkout, `spt_desktop/ui_copy.py` reads the repo XML.
+- On Windows build, `build_desktop.py` runs the
+  `scripts/compile_ui_copy.py` generator. The generator validates XML and rejects
+  static IDs that the application still references but that are missing from the
+  catalog.
+- The generator writes `spt_desktop/_ui_copy_generated.py` (Git-ignored).
+  PyInstaller bundles the generated constants into the `--onefile` EXE.
+- When running in the frozen EXE, the UI uses the internal Python constants,
+  **not XML on the user's filesystem**.
 
-Untuk pemeriksaan sintetis: `tests/test_desktop_ui_copy.py`,
-`tests/test_desktop_ui_xml.py`, dan `tests/test_desktop_ui_full_catalog.py`.
-Semua runtime/test produk tetap dilaksanakan pada runner GitHub sesuai
-[aturan repository](../../AGENTS.md).
+For synthetic checks: `tests/test_desktop_ui_copy.py`,
+`tests/test_desktop_ui_xml.py`, and `tests/test_desktop_ui_full_catalog.py`.
+All product runtime/tests remain executed on GitHub runners per the
+[repository rules](../../AGENTS.md).
 
-Lacak tindak lanjut di [issue #302](https://github.com/cepeter-job/spt-downloader/issues/302).
+Track follow-up in [issue #302](https://github.com/cepeter-job/spt-downloader/issues/302).
+

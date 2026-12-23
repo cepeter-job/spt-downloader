@@ -2,63 +2,69 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Memutakhirkan panduan pengembangan dan menjelaskan fungsi penting melalui peta kode serta komentar bahasa Indonesia yang sesuai dengan implementasi.
+**Goal:** Update the development guides and explain important functions through a code map and Indonesian-language comments that match the implementation.
 
-**Architecture:** Pertahankan perilaku aplikasi dan kontrak yang sudah ada. Panduan pemilik topik tetap menjadi rujukan; peta kode baru menghubungkan fungsi, alur data, dan tes tanpa menyalin kontrak arsitektur.
+**Architecture:** Preserve existing application behavior and contracts. Topic-owning guides remain the reference; the new code map connects functions, data flow, and tests without copying architecture contracts.
 
 **Tech Stack:** Python, Tkinter/ttk, Playwright, openpyxl, GitHub Actions, Markdown.
 
-**Spec:** Permintaan pemilik proyek pada 21 Oktober 2026 untuk audit/update development docs dan komentar kode bahasa Indonesia; batas implementasi mengikuti [AGENTS.md](../../../AGENTS.md) dan [arsitektur](../../arsitektur.md).
+**Spec:** Project owner request on 21 October 2026 to audit/update development docs and Indonesian code comments; implementation boundaries follow [AGENTS.md](../../../AGENTS.md) and [architecture](../../arsitektur.md).
 
 ## Global Constraints
 
-- Baseline audit: `main` pada `310ba143b1f3eb9739a29620ce3931e82fa5fd14`; periksa kembali main sebelum publikasi.
-- Perubahan Python hanya komentar `#`; jangan mengubah docstring, signature, nilai, impor, kontrol alur, atau dependensi.
-- Komentar menjelaskan maksud, syarat kebenaran, dan alasan keputusan; hindari mengulang operasi yang sudah jelas.
-- Pytest, import produk, Tk/browser, self-test, build, dan EXE hanya pada GitHub runner sesuai AGENTS.md; lokal hanya pemeriksaan sumber/AST/tautan/metadata.
-- Pertahankan bukti historis, fixture, workflow, data pribadi, dan pekerjaan PR lain.
+- Audit baseline: `main` at `310ba143b1f3eb9739a29620ce3931e82fa5fd14`; re-check main before publication.
+- Python changes are `#` comments only; do not change docstrings, signatures, values, imports, control flow, or dependencies.
+- Comments explain intent, correctness conditions, and decision reasons; avoid restating operations that are already obvious.
+- Pytest, product imports, Tk/browser, self-tests, builds, and EXE only on GitHub runners per AGENTS.md; locally only source/AST/link/metadata checks.
+- Preserve historical evidence, fixtures, workflows, private data, and other PR work.
 
 ## Review Focus
 
-- Panduan harus membedakan perintah runner, pemeriksaan sumber lokal, dan acceptance operator.
-- Nama fungsi, modul, opsi CLI, pin, dan nama artifact harus cocok dengan sumber.
-- Komentar tidak boleh menyatakan jaminan COMPLETE, atomisitas, atau privasi yang lebih kuat daripada kode.
-- Semua Python yang disentuh harus memiliki AST dan token bermakna yang sama dengan baseline.
-- Klaim CI harus mengacu pada revisi/run yang benar; hasil historis bukan bukti kandidat.
+- Guides must distinguish runner commands, local source checks, and operator acceptance.
+- Function names, modules, CLI options, pins, and artifact names must match the source.
+- Comments must not claim stronger COMPLETE, atomicity, or privacy guarantees than the code.
+- Every touched Python file must have the same AST and meaningful tokens as the baseline.
+- CI claims must reference the correct revision/run; historical results are not candidate evidence.
 
 ## Tasks
 
-### 1. Audit dan rencana koreksi
+<a id="1-audit-dan-rencana-koreksi"></a>
+### 1. Audit and correction plan
 
-- [x] Baca AGENTS.md, verifikasi baseline main dan PR terbuka, serta siapkan branch terpisah.
-- [x] Bagi audit dokumentasi, capture/export, dan desktop untuk pemeriksaan sumber independen.
-- [x] Catat temuan yang dapat dibuktikan dan pemilik dokumen yang perlu diperbarui.
+- [x] Read AGENTS.md, verify the main baseline and open PRs, and prepare an isolated branch.
+- [x] Split the audit into documentation, capture/export, and desktop for independent source review.
+- [x] Record provable findings and the document owners that need updating.
 
-### 2. Perbarui panduan kontributor
+<a id="2-perbarui-panduan-kontributor"></a>
+### 2. Update contributor guides
 
 **Files:** `README.md`, `docs/README.md`, `docs/pengembangan.md`, `docs/ci-dan-rilis.md`, `docs/python-314.md`, `docs/arsitektur.md`, `docs/peta-kode.md`.
 
-- [x] Perbaiki petunjuk runtime/artifact dan alur verifikasi melalui PR/GitHub runner.
-- [x] Tulis peta fungsi dan alur CLI/desktop/capture/publikasi/CI dengan tautan sumber serta tes terkait.
-- [x] Tautkan peta kode dari panduan aktif; simpan hasil audit pada laporan bertanggal tanpa menulis ulang bukti lama.
+- [x] Fix runtime/artifact instructions and the verification flow via PR/GitHub runner.
+- [x] Write function and flow maps for CLI/desktop/capture/publication/CI with source links and related tests.
+- [x] Link the code map from the active guide; store audit results in a dated report without rewriting old evidence.
 
-### 3. Tambahkan komentar yang membantu perubahan berikutnya
+<a id="3-tambahkan-komentar-yang-membantu-perubahan-berikutnya"></a>
+### 3. Add comments that help future changes
 
-**Files:** Modul capture/export `coretax*.py`, lifecycle pada `spt_desktop/`, dan helper CI yang dipilih setelah audit.
+**Files:** capture/export modules `coretax*.py`, lifecycle in `spt_desktop/`, and CI helpers selected after the audit.
 
-- [x] Tambahkan komentar bahasa Indonesia pada invariant capture, fallback, kepemilikan proses, pembatalan, publikasi, dan cakupan CI.
-- [x] Pertahankan semua token yang bukan komentar; jangan menambah tes baru untuk teks komentar.
+- [x] Add Indonesian comments on capture invariants, fallback, process ownership, cancellation, publication, and CI coverage.
+- [x] Preserve all non-comment tokens; do not add new tests for comment text.
 
-### 4. Review dan verifikasi
+<a id="4-review-dan-verifikasi"></a>
+### 4. Review and verification
 
-- [x] Bandingkan AST/token setiap Python yang berubah dengan baseline tanpa mengimpor produk.
-- [x] Periksa diff, whitespace, tautan lokal/anchor, dan kecocokan rujukan fungsi/tes.
-- [x] Minta review independen atas akurasi dokumen dan komentar, lalu perbaiki temuan.
+- [x] Compare AST/tokens of every changed Python file against baseline without importing the product.
+- [x] Check diff, whitespace, local links/anchors, and matching function/test references.
+- [x] Request independent review of document and comment accuracy, then fix findings.
 
-### 5. Publikasi dan bukti
+<a id="5-publikasi-dan-bukti"></a>
+### 5. Publication and evidence
 
-Status dua langkah berikut dicatat pada PR/run kandidat setelah snapshot sumber
-ini dipublikasikan; checklist rencana ini bukan penunjuk hasil CI terbaru.
+The following two-step status is recorded on the candidate PR/run after this source
+snapshot is published; this plan checklist is not an indicator of the latest CI results.
 
-- [x] Publikasikan commit dan [PR #68](https://github.com/cepeter-job/spt-downloader/pull/68) dengan temuan, cakupan, serta batas verifikasi yang konkret.
-- [ ] Baca hasil CI pada revisi kandidat dan laporkan status, tanpa mengubah gate atau mengklaim acceptance live.
+- [x] Publish the commit and [PR #68](https://github.com/cepeter-job/spt-downloader/pull/68) with findings, scope, and concrete verification limits.
+- [ ] Read CI results at the candidate revision and report status, without changing gates or claiming live acceptance.
+

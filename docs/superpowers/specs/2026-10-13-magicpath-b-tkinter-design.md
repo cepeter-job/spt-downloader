@@ -1,50 +1,56 @@
-# Spesifikasi implementasi MagicPath B → Tkinter/ttk
+<a id="spesifikasi-implementasi-magicpath-b--tkinterttk"></a>
+<a id="spesifikasi-implementasi-magicpath-b-tkinterttk"></a>
+# MagicPath B → Tkinter/ttk implementation specification
 
-**Penyesuaian konsolidasi, 13 Oktober 2026:** permintaan PR #14 menghapus footer nama pribadi dan ID `app.credit`; subtitle umum serta lima teks terkunci lainnya tetap. Katalog aktif berisi 43 ID. SPT kini hanya berisi worksheet form; Ringkasan/Daftar SPT/Audit berada di `resume.xlsx`. Resume boleh diganti otomatis setelah verifikasi, sedangkan SPT/PDF tetap meminta persetujuan.
+**Consolidation adjustment, 13 October 2026:** the PR #14 request removed the personal-name footer and the `app.credit` ID; the general subtitle and five other locked texts remain. The active catalog contains 43 IDs. The SPT workbook now contains only form worksheets; Ringkasan/Daftar SPT/Audit are in `resume.xlsx`. The resume may be replaced automatically after verification, while SPT/PDF still require approval.
 
-**Proyek:** `cepeter-job/spt-downloader`
-**Revisi:** B-TK-1 · 13 Oktober 2026
-**Baseline kode:** `be67f5153a07ce100048d67191a02ca1d0fca1db` (`main` setelah konsolidasi PR #8)
-**Baseline visual:** MagicPath komponen `460285747178659840`, revisi `460301118992445440`, `warmly-meadow-4315`
-**Status:** spesifikasi untuk review. Arah B dan Tkinter/ttk sudah dipilih; dokumen ini tidak menyatakan implementasi, penerimaan Windows, merge, atau deployment sudah dilakukan.
+**Project:** `cepeter-job/spt-downloader`
+**Revision:** B-TK-1 · 13 October 2026
+**Code baseline:** `be67f5153a07ce100048d67191a02ca1d0fca1db` (`main` after the PR #8 consolidation)
+**Visual baseline:** MagicPath component `460285747178659840`, revision `460301118992445440`, `warmly-meadow-4315`
+**Status:** specification for review. Direction B and Tkinter/ttk have been selected; this document does not state that implementation, Windows acceptance, merge, or deployment has been done.
 
-[Prototipe B](https://designs.magicpath.ai/v1/warmly-meadow-4315) · [Kode yang ditinjau](https://github.com/cepeter-job/spt-downloader/tree/be67f5153a07ce100048d67191a02ca1d0fca1db) · [Panduan UI/UX](../../ui-ux/README.md)
+[Prototype B](https://designs.magicpath.ai/v1/warmly-meadow-4315) · [Reviewed code](https://github.com/cepeter-job/spt-downloader/tree/be67f5153a07ce100048d67191a02ca1d0fca1db) · [UI/UX guide](../../ui-ux/README.md)
 
-## 1. Keputusan implementasi
+<a id="1-keputusan-implementasi"></a>
+## 1. Implementation decisions
 
-Gunakan struktur visual B: satu jendela kerja dengan header, empat penanda tahap, area formulir/proses/hasil, ringkasan pekerjaan, dan footer. Gunakan widget Tkinter/ttk yang sebenarnya, bukan React, webview, atau gambar SVG sebagai antarmuka interaktif. Pengaturan serta persetujuan pemilihan/penggantian tetap dialog terpisah.
+Use visual structure B: one work window with a header, four stage markers, a form/progress/result area, a job summary, and a footer. Use real Tkinter/ttk widgets, not React, webview, or SVG images as the interactive interface. Settings and selection/overwrite approval remain separate dialogs.
 
-**Jangan menyalin perilaku prototipe secara harfiah.** Kode sudah lebih maju: pengguna memilih SPT setelah inventaris dibaca, penggantian file memerlukan persetujuan, Excel disusun per masa, dan PDF keuangan/auditan Badan tertentu sudah didukung. Struktur B diterapkan di atas kontrak ini, bukan dengan menghapusnya. Sumber: [App][app], [worker][worker], [interaction][interaction], [publikasi][output], [instruksi repo][agents].
+**Do not copy the prototype's behavior literally.** The code is already further along: the user selects SPT after the inventory is read, file replacement requires approval, Excel is arranged per period, and certain Badan financial/audit PDFs are already supported. Structure B is applied on top of these contracts, not by removing them. Sources: [App][app], [worker][worker], [interaction][interaction], [publication][output], [repo instructions][agents].
 
-Acuan keputusan: batas bisnis/keamanan yang tetap diwajibkan, keputusan eksplisit pemilik yang paling baru, spesifikasi ini setelah disetujui, lalu visual MagicPath dan catatan desain lama. Tes yang mengunci permintaan pemilik menjadi bukti maksud baseline, bukan larangan untuk perubahan yang kelak disetujui secara eksplisit. Konflik fakta diselesaikan menggunakan kode dan tes, bukan kalimat mockup. Nilai visual di bawah merupakan target desain, bukan hasil pengukuran aplikasi.
+Decision precedence: the still-required business/safety boundaries, the latest explicit owner decision, this specification once approved, then the MagicPath visuals and old design notes. Tests that lock owner requests are evidence of baseline intent, not a ban on later explicitly approved changes. Factual conflicts are resolved using code and tests, not mockup wording. The visual values below are design targets, not application measurement results.
 
-Batas pekerjaan ini adalah dokumentasi. Tahap berikutnya memerlukan review spesifikasi, rencana implementasi terpisah, kemudian perubahan kecil dengan tes. Figma dan Penpot bukan dependensi pengembangan atau gerbang penerimaan.
+This work's boundary is documentation. The next stage requires specification review, a separate implementation plan, then small changes with tests. Figma and Penpot are not development dependencies or acceptance gates.
 
-## 2. Perubahan yang wajib dibawa dari kode terbaru
+<a id="2-perubahan-yang-wajib-dibawa-dari-kode-terbaru"></a>
+## 2. Changes that must be carried over from the latest code
 
-| Area | Prototipe/dokumen B sebelumnya | Kontrak baseline dan keputusan sekarang |
+| Area | Previous B prototype/document | Current baseline contract and decision |
 | --- | --- | --- |
-| Pemilihan SPT | Form langsung menuju detail; petunjuk mengatakan semua masa ikut diunduh. | Inventaris terlebih dahulu; pilihan awal kosong; detail hanya untuk ID yang dikonfirmasi. Tambahkan representasi visual dialog yang sudah ada. |
-| Pencarian daftar | Belum ada dalam B. | Cari jenis pajak, masa, model/pembetulan, atau ID. Mengubah pencarian mengosongkan pilihan, termasuk yang tersembunyi. |
-| Penggantian hasil | Belum ada dalam B. | Tampilkan folder aktual dan semua path yang akan diganti. Tolak/X/Escape berarti tidak menyetujui penggantian, bukan lanjut dengan pilihan lain. |
-| Makna COMPLETE | Mudah terbaca sebagai seluruh SPT dalam tahun. | Berlaku untuk subset yang disetujui dan cakupan yang didukung. Jangan mengklaim semua SPT tahunan telah diunduh. |
-| Susunan Excel | Satu workbook per jenis; semua file rata dalam satu folder. | Workbook masa berada dalam subfolder; Badan memakai sheet per form/pembetulan. Pertahankan seluruh hierarki dan tautan relatif. |
-| PDF | Kalimat B menolak semua PDF. | PDF laporan keuangan/auditan Badan dari tautan baca yang didukung dapat ikut dipublikasikan setelah verifikasi. BPE/lampiran lain tetap tidak dijanjikan. |
-| Identitas aplikasi | Judul generik dan checkbox dengan bahasa B. | Pertahankan tiga teks khusus pemilik, subtitle, dan tombol `Sedot SPT terpilih` yang sudah dikontrak tes. |
-| Runtime | Catatan lama merujuk Python 3.11. | Profil produksi pada [runtime][runtime] adalah CPython `3.14.8`; redesign tidak mengubah pin, dependensi, atau allowlist worker. |
-| Bukti penerimaan | Laporan/README masih dapat menyebut PR #8 draft. | Status historis bukan status branch terbaru. Pin spesifikasi ke commit; jangan menganggap catatan lama sebagai bukti eksekusi baru. |
+| SPT selection | Form went straight to details; instructions said all periods were downloaded too. | Inventory first; initial selection empty; details only for confirmed IDs. Add a visual representation of the existing dialog. |
+| List search | Not present in B. | Search tax type, period, model/amendment, or ID. Changing the search clears the selection, including hidden items. |
+| Result replacement | Not present in B. | Show the actual folder and all paths to be replaced. Decline/X/Escape means not approving replacement, not continuing with another choice. |
+| Meaning of COMPLETE | Easily read as all SPT for the year. | Applies to the approved subset and supported scope. Do not claim all annual SPT were downloaded. |
+| Excel layout | One workbook per type; all files flat in one folder. | Period workbooks are in subfolders; Badan uses a sheet per form/amendment. Preserve the full hierarchy and relative links. |
+| PDF | B wording rejected all PDFs. | Badan financial/audit report PDFs from supported read links may also be published after verification. BPE/other attachments remain not promised. |
+| Application identity | Generic title and checkbox in B language. | Keep the three owner-specific texts, subtitle, and the `Sedot SPT terpilih` button already locked by tests. |
+| Runtime | Old notes reference Python 3.11. | The production profile in [runtime][runtime] is CPython `3.14.8`; the redesign does not change pins, dependencies, or the worker allowlist. |
+| Acceptance evidence | Reports/README may still call PR #8 a draft. | Historical status is not the latest branch status. Pin the specification to a commit; do not treat old notes as new execution evidence. |
 
-Tes sumber penting: [pemilihan GUI][selection-tests], [teks yang diminta][text-tests]. Jumlah tes yang disebut laporan lama tidak dipakai sebagai bukti bahwa spesifikasi atau implementasi berikutnya sudah lulus.
+Key source tests: [GUI selection][selection-tests], [requested text][text-tests]. The test counts mentioned in old reports are not used as evidence that this specification or the later implementation passes.
 
-## 3. Lingkup dan hal yang tidak ditambahkan
+<a id="3-lingkup-dan-hal-yang-tidak-ditambahkan"></a>
+## 3. Scope and what is not added
 
-Yang termasuk: struktur visual B; teks natural; validasi inline; tahap dan metrik yang benar; hasil lengkap/belum lengkap; login; dialog pemilihan dan penggantian yang sudah ada; konfirmasi edit Pengaturan belum disimpan; layout jendela kecil; keyboard, aksesibilitas, dan pembatasan pekerjaan GUI.
+Included: visual structure B; natural text; inline validation; correct stages and metrics; complete/incomplete results; login; the existing selection and replacement dialogs; confirmation for unsaved Settings edits; small-window layout; keyboard, accessibility, and GUI work boundaries.
 
-Yang dipertahankan tanpa perluasan: pencarian/seleksi ID, asal data, format Excel/PDF, verifikasi hasil, private consent channel, pembatalan, login origin allowlist, Credential Manager, dan CLI. Sumber: [AGENTS][agents].
+Retained without expansion: ID search/selection, data sources, Excel/PDF formats, result verification, private consent channel, cancellation, login origin allowlist, Credential Manager, and CLI. Source: [AGENTS][agents].
 
-Tidak termasuk: antrean banyak NPWP, pekerjaan paralel, riwayat, resume GUI, retry hanya SPT gagal, pemilihan lokasi baru, dark mode, JSON-first capture, generator PDF, atau migrasi toolkit. Tidak ada tombol kosong untuk fitur tersebut. PDF yang sudah ada dan pemilihan SPT **bukan fitur baru** dalam pekerjaan redesign ini.
+Not included: multiple-NPWP queues, parallel work, history, GUI resume, retry of only failed SPT, new location selection, dark mode, JSON-first capture, PDF generator, or toolkit migration. There are no empty buttons for these features. Existing PDF and SPT selection are **not new features** in this redesign work.
 
-## 4. Alur dan inventaris permukaan
+<a id="4-alur-dan-inventaris-permukaan"></a>
+## 4. Flow and surface inventory
 
 ```text
 Form → Persiapan → Autentikasi [↔ login manual di browser]
@@ -57,28 +63,30 @@ Stop → sedang menghentikan → terminal yang disahkan controller.
 Pengaturan → simpan / cek login / hapus login adalah cabang terpisah.
 ```
 
-Empat penanda tetap ringkas: **Masuk ke Coretax · Daftar SPT · Mengambil rincian · Hasil unduhan**. Penanda kedua mencakup inventaris dan pilihan; penanda keempat mencakup Excel, publikasi, dan persetujuan penggantian. Perubahan dari “Hasil Excel” menjadi “Hasil unduhan” mengakomodasi keluaran PDF yang sudah ada. Penanda bukan tombol navigasi. Saat form masih idle, belum ada tahap berjalan.
+The four markers stay concise: **Masuk ke Coretax · Daftar SPT · Mengambil rincian · Hasil unduhan**. The second marker covers inventory and selection; the fourth covers Excel, publication, and replacement approval. The change from “Hasil Excel” to “Hasil unduhan” accommodates the existing PDF output. Markers are not navigation buttons. When the form is still idle, no stage is running yet.
 
-| ID permukaan | Isi dan varian wajib | Implementasi |
+| Surface ID | Required content and variants | Implementation |
 | --- | --- | --- |
-| B01 | Form kosong/terisi; error NPWP; error tahun. | Frame utama. |
-| B02 | Persiapan, autentikasi, tindakan login manual. | Panel status pada area kerja yang sama. |
-| B03 | Membaca inventaris dan jumlah sementara. | Panel status; jangan menyamakan jumlah scan dengan ID unik. |
-| B04 | Pilih SPT: belum memilih, memilih, filter tanpa hasil, sedang mengisi daftar, permintaan kedaluwarsa. | `Toplevel` + `Treeview` + dua scrollbar. |
-| B05 | Mengambil rincian; jumlah diproses/lengkap/belum pasti. | Panel proses. Tidak ada progres PDF terpisah tanpa data event. |
-| B06 | File Excel selesai dibuat; publikasi/cleanup belum selesai. | Panel proses; hasil belum dapat dibuka. |
-| B07 | Ganti hasil: folder/path panjang, daftar file, setuju, tolak, permintaan tidak berlaku lagi. | `Toplevel` + daftar path. |
-| B08 | COMPLETE, COMPLETE kosong, PARTIAL dengan/tanpa output, CANCELLED, BLOCKED, ERROR. | Panel hasil pada area kerja. |
-| B09 | Stop diminta / tutup aplikasi saat aktif. | Panel stopping dan dialog konfirmasi tutup. |
-| B10 | Pengaturan normal, dirty, save gagal, hapus login, semua hasil cek login, cek sedang dibatalkan. | `Toplevel`; dialog kecil hanya untuk keputusan. |
-| B11 | Folder hilang / gagal membuka folder; aplikasi sudah berjalan / gagal startup. | Pesan native dengan tindakan yang sesuai. |
-| B12 | Layout compact dan teks panjang untuk seluruh keluarga di atas. | Reflow/scroll, bukan fungsi bisnis lain. |
+| B01 | Empty/filled form; NPWP error; year error. | Main frame. |
+| B02 | Preparation, authentication, manual login action. | Status panel in the same work area. |
+| B03 | Reading inventory and temporary counts. | Status panel; do not equate scan count with unique IDs. |
+| B04 | Select SPT: not yet selected, selecting, filter with no results, list being populated, expired request. | `Toplevel` + `Treeview` + two scrollbars. |
+| B05 | Fetching details; processed/complete/uncertain counts. | Progress panel. No separate PDF progress without event data. |
+| B06 | Excel file finished being created; publication/cleanup not yet done. | Progress panel; result cannot be opened yet. |
+| B07 | Replace result: long folder/path, file list, approve, decline, request no longer valid. | `Toplevel` + path list. |
+| B08 | COMPLETE, empty COMPLETE, PARTIAL with/without output, CANCELLED, BLOCKED, ERROR. | Result panel in the work area. |
+| B09 | Stop requested / close application while active. | Stopping panel and close-confirmation dialog. |
+| B10 | Settings normal, dirty, save failed, delete login, all login-check results, check being cancelled. | `Toplevel`; small dialog only for decisions. |
+| B11 | Folder missing / failed to open folder; application already running / startup failed. | Native message with appropriate actions. |
+| B12 | Compact layout and long text for the whole family above. | Reflow/scroll, not other business functions. |
 
-Daftar ini menggantikan asumsi bahwa paket 36 mockup lama sudah mencakup seluruh kode terbaru. B04/B07 dan konteks hasil PDF/masa harus mendapat bukti visual saat implementasi; tidak ada klaim MagicPath sudah memuatnya.
+This list replaces the assumption that the old 36-mockup package already covered all the latest code. B04/B07 and the PDF/period result context must receive visual evidence during implementation; there is no claim that MagicPath already contains them.
 
-## 5. Pemetaan layout dan widget
+<a id="5-pemetaan-layout-dan-widget"></a>
+## 5. Layout and widget mapping
 
-### 5.1 Jendela kerja
+<a id="51-jendela-kerja"></a>
+### 5.1 Work window
 
 ```text
 Tk root — titlebar Windows asli
@@ -92,161 +100,170 @@ Tk root — titlebar Windows asli
    └─ footer: results_label yang diminta
 ```
 
-Teks header panjang milik pemilik tetap satu `Title.TLabel` yang nyata, membungkus sesuai lebar tersedia. Caption Windows dan isi heading harus sama persis. Jangan menyembunyikan heading di balik caption, menggantinya dengan slogan B, atau memperbesar minimum jendela untuk menutupi masalah layout. `results_label` tampil tepat sekali. Sumber kontrak: [test_desktop_requested_text.py][text-tests].
+The owner's long header text stays one real `Title.TLabel`, wrapping to the available width. The Windows caption and heading content must match exactly. Do not hide the heading behind the caption, replace it with B slogans, or enlarge the window minimum to cover layout problems. `results_label` appears exactly once. Contract source: [test_desktop_requested_text.py][text-tests].
 
-Form, panel proses, dan panel hasil dibuat satu kali lalu ditukar visibility-nya dengan `grid_remove`/`grid`. Ringkasan mempertahankan NPWP/tahun yang diterima saat `start`, bukan field yang dapat berubah selama job. Hanya nilai dari pekerjaan aktif yang boleh masuk ringkasan.
+The form, progress panel, and result panel are created once and their visibility swapped with `grid_remove`/`grid`. The summary retains the NPWP/year accepted at `start`, not fields that can change during the job. Only values from the active job may enter the summary.
 
-### 5.2 Ukuran dan reflow
+<a id="52-ukuran-dan-reflow"></a>
+### 5.2 Sizes and reflow
 
-| Parameter | Target B-TK-1 |
+| Parameter | B-TK-1 target |
 | --- | --- |
-| Jendela regular | 1120 × 800 DIP sebagai ukuran rancangan, dibatasi work area layar. |
-| Dua kolom | Lebar client setidaknya 960 DIP: ringkasan sekitar 244 DIP, gap 24 DIP, area utama mengambil sisa. |
-| Compact | Di bawah 960 DIP, ringkasan berpindah ke atas area utama; tidak dihilangkan. |
-| Form satu kolom | Jika lebar isi kurang dari 560 DIP atau teks aktual tidak muat. |
-| Penanda tahap | Empat kolom; pada compact menjadi 2 × 2, tanpa mengurangi ukuran huruf. |
-| Spasi | 4/8/12/16/24/32 DIP; padding shell regular 24–32, compact 16. |
-| Kontrol | Sasaran tinggi 40–44 DIP, minimal mengikuti tinggi font + padding native. |
-| Tabel pilihan | Target dialog 920 × 600 DIP jika work area cukup; isi/kolom boleh digulir dua arah. |
-| Pengaturan/penggantian | Ukuran mengikuti konten dan work area; baris tombol tidak berada di luar viewport. |
+| Regular window | 1120 × 800 DIP as design size, bounded by the screen work area. |
+| Two columns | Client width at least 960 DIP: summary about 244 DIP, gap 24 DIP, main area takes the rest. |
+| Compact | Below 960 DIP, the summary moves above the main area; it is not removed. |
+| Single-column form | If content width is below 560 DIP or the actual text does not fit. |
+| Stage markers | Four columns; in compact becomes 2 × 2, without reducing font size. |
+| Spacing | 4/8/12/16/24/32 DIP; shell padding regular 24–32, compact 16. |
+| Controls | Target height 40–44 DIP, at minimum following font height + native padding. |
+| Selection table | Dialog target 920 × 600 DIP if the work area allows; content/columns may scroll in both directions. |
+| Settings/replacement | Size follows content and work area; the button row is not outside the viewport. |
 
-Breakpoint adalah adaptasi desktop dari B, bukan salinan CSS. Nilai DIP tidak langsung dianggap piksel Tk. Gunakan satu helper skala terpusat berdasarkan DPI efektif yang terukur; font point dan ukuran piksel jangan diskalakan dua kali. Catat Windows scaling serta Tcl/Tk patchlevel pada bukti runner. Perubahan process DPI awareness dilakukan sebelum pembuatan root dan hanya jika memang diperlukan serta diuji; jangan menggantinya di tengah sesi.
+Breakpoints are a desktop adaptation of B, not a CSS copy. DIP values are not directly treated as Tk pixels. Use one centralized scale helper based on measured effective DPI; do not scale point fonts and pixel sizes twice. Record Windows scaling and Tcl/Tk patchlevel in runner evidence. Process DPI awareness changes are made before root creation and only if truly needed and tested; do not change it mid-session.
 
-Pertahankan pengujian permintaan geometry 540 × 390 dan 900 × 700, lalu tambahkan 640 × 560 dan 1120 × 800 pada matriks yang disepakati. Ukuran aktual boleh menyesuaikan kebutuhan konten sebagaimana baseline, tetapi harus muat di work area. Pada work area pendek, beri scroll pada isi, bukan memaksa minimum melampaui layar. Jangan meluluskan tes clipping hanya dengan membuat jendela melebihi layar.
+Keep the geometry request tests 540 × 390 and 900 × 700, then add 640 × 560 and 1120 × 800 to the agreed matrix. Actual sizes may adapt to content needs as in the baseline, but must fit the work area. On a short work area, scroll the content rather than forcing a minimum beyond the screen. Do not pass clipping tests merely by making the window larger than the screen.
 
-Gunakan `grid` untuk hubungan antarkelompok, `pack` hanya dalam container berbeda; jangan mencampur kedua geometry manager pada parent yang sama. `<Configure>` memperbarui wraplength/lebar isi dengan debounce 75 ms dan satu callback tertunda. Pertahankan fokus, isi input, pilihan valid, serta posisi scroll yang masuk akal saat reflow. `Canvas` boleh menjadi viewport untuk frame widget yang digulir, bukan tempat menggambar tombol/field palsu. Tabel memakai scroll native `Treeview`.
+Use `grid` for relationships between groups, `pack` only inside different containers; do not mix the two geometry managers on the same parent. `<Configure>` updates wraplength/content width with a 75 ms debounce and one pending callback. Preserve focus, input content, valid selection, and a reasonable scroll position on reflow. `Canvas` may be the viewport for a scrolled widget frame, not a place to draw fake buttons/fields. Tables use native `Treeview` scrolling.
 
-### 5.3 Komponen konkret
+<a id="53-komponen-konkret"></a>
+### 5.3 Concrete components
 
-| Elemen MagicPath | Tkinter/ttk | Kontrak |
+| MagicPath element | Tkinter/ttk | Contract |
 | --- | --- | --- |
-| Header/card | `Frame`, `Label`, `Separator` | Hirarki, spacing, keterbacaan; bukan shadow/gradient wajib. |
-| Isian | `Entry` + `StringVar` + helper/error `Label` | NPWP tetap string; label permanen. |
-| Dropdown browser/situs | `Combobox(state='readonly')` | Label browser berbeda dari nilai internal, situs dari allowlist. |
-| Primary/secondary | `Button` + style map | State disabled/focus nyata, bukan perubahan warna saja. |
-| Stage strip | Label nomor/nama + status teks | Tidak bisa melompati pilihan/verifikasi. |
-| Progress | `Progressbar` determinate/indeterminate | Angka dari controller; tidak membuat animasi progres rekaan. |
-| Metrik | `Label` terikat state | Data tidak diketahui tidak diisi nol. |
-| Daftar SPT/path | `Treeview`, `Scrollbar` | ID sumber tidak dijadikan Tcl item ID. |
-| Pengaturan/consent | `Toplevel.transient` + grab + restore focus | `WM_DELETE_WINDOW`, Escape, Stop ditangani sesuai jenis dialog. |
-| Rincian | Frame disclosure + label/teks read-only yang dibatasi | Status teknis aman; bukan dump payload atau log pajak. |
+| Header/card | `Frame`, `Label`, `Separator` | Hierarchy, spacing, readability; not mandatory shadow/gradient. |
+| Input | `Entry` + `StringVar` + helper/error `Label` | NPWP stays a string; permanent label. |
+| Browser/site dropdown | `Combobox(state='readonly')` | Browser label differs from internal value, site from allowlist. |
+| Primary/secondary | `Button` + style map | Real disabled/focus states, not color changes alone. |
+| Stage strip | Number/name labels + text status | Cannot skip selection/verification. |
+| Progress | `Progressbar` determinate/indeterminate | Numbers from the controller; do not fabricate progress animation. |
+| Metrics | State-bound `Label` | Unknown data is not filled with zero. |
+| SPT/path list | `Treeview`, `Scrollbar` | Source IDs are not used as Tcl item IDs. |
+| Settings/consent | `Toplevel.transient` + grab + focus restore | `WM_DELETE_WINDOW`, Escape, Stop handled according to dialog type. |
+| Details | Disclosure frame + restricted read-only labels/text | Safe technical status; not a payload dump or tax log. |
 
-Gunakan tema ttk Windows yang tersedia; jangan mengganti dengan toolkit pihak ketiga agar sudut menjadi identik. Beberapa pilihan style native tidak mengikuti semua warna CSS. Keterbacaan, fokus, dan state disabled lebih penting daripada radius/shadow pixel-perfect. Rujukan API: [Tkinter][tkinter] dan [ttk][ttk].
+Use the available Windows ttk theme; do not replace it with a third-party toolkit to make corners identical. Some native style options do not follow all CSS colors. Readability, focus, and disabled states matter more than pixel-perfect radius/shadow. API references: [Tkinter][tkinter] and [ttk][ttk].
 
-## 6. Batas modul dan API
+<a id="6-batas-modul-dan-api"></a>
+## 6. Module and API boundaries
 
-Pertahankan `App(root, workspace, controller=None)` sebagai titik integrasi dan dependency injection tes. Metode aksi `start`, `stop`, `settings`, `selection_dialog`, `overwrite_dialog`, `on_event`, `open_result`, dan `request_close` tidak hilang hanya karena view dipisah. Pertahankan handle widget yang masih dipakai self-test, atau migrasikan pengujiannya secara eksplisit dalam PR yang sama tanpa mengurangi kontrak.
+Keep `App(root, workspace, controller=None)` as the integration point and test dependency injection. The action methods `start`, `stop`, `settings`, `selection_dialog`, `overwrite_dialog`, `on_event`, `open_result`, and `request_close` do not disappear just because views are split. Keep widget handles still used by self-tests, or migrate their tests explicitly in the same PR without reducing the contract.
 
-| Modul | Tanggung jawab yang ditetapkan |
+| Module | Assigned responsibility |
 | --- | --- |
-| `spt_desktop/app.py` — ada | Koordinator aksi, controller, operasi aktif, lifecycle dialog, penjadwalan Tk, serta integrasi state/view. Jangan memindahkan otorisasi worker ke renderer. |
-| `spt_desktop/ui_state.py` — usulan | State presentasi dan pemetaan event murni; tidak mengimpor Tk, filesystem output, Playwright, atau openpyxl. |
-| `spt_desktop/ui_copy.py` — usulan | ID teks, template bernama, mapping caption browser; tanpa framework i18n baru. |
-| `spt_desktop/ui_theme.py` — usulan | Named fonts, style map, spacing/skala, aturan layout. Nilai tidak disalin ke setiap view. |
-| `spt_desktop/ui_views.py` — usulan | Widget area kerja dan pembaruan inkremental; fungsi pembangun dialog dapat tetap dekat lifecycle App sampai ada kebutuhan nyata untuk dipisah. |
+| `spt_desktop/app.py` — existing | Coordinator of actions, controller, active operations, dialog lifecycle, Tk scheduling, and state/view integration. Do not move worker authorization to the renderer. |
+| `spt_desktop/ui_state.py` — proposed | Presentation state and pure event mapping; does not import Tk, output filesystem, Playwright, or openpyxl. |
+| `spt_desktop/ui_copy.py` — proposed | Text IDs, named templates, browser caption mapping; no new i18n framework. |
+| `spt_desktop/ui_theme.py` — proposed | Named fonts, style map, spacing/scale, layout rules. Values are not copied into every view. |
+| `spt_desktop/ui_views.py` — proposed | Work-area widgets and incremental updates; dialog builder functions may stay close to the App lifecycle until there is a real need to split them. |
 
-Empat modul baru ini adalah batas tanggung jawab, bukan perintah membuat interface generik, event bus, dependency container, atau kelas untuk setiap label. Split tambahan dilakukan hanya bila kode yang benar-benar muncul memerlukannya.
+These four new modules are responsibility boundaries, not an order to create generic interfaces, event buses, dependency containers, or a class for every label. Additional splits happen only if the code that actually emerges requires them.
 
-API controller tetap: `start(npwp, year, browser, headless)`, `start_login_check(origin, account, browser, headless)`, `poll()`, `stop()`, `close()`, `read_request(event)`, dan `respond(kind, request_id, payload)`. Teks GUI tidak memerlukan event field baru. Nilai return `respond` harus dihormati: `False` bukan persetujuan sukses. Sumber: [controller][controller].
+The controller API stays: `start(npwp, year, browser, headless)`, `start_login_check(origin, account, browser, headless)`, `poll()`, `stop()`, `close()`, `read_request(event)`, and `respond(kind, request_id, payload)`. GUI text does not require new event fields. The return value of `respond` must be honored: `False` is not successful approval. Source: [controller][controller].
 
-State presentasi minimal menyimpan `operation`, `job_id`, `view_state`, `stage`, `percent`, snapshot NPWP/tahun, counters opsional, status terminal, output yang disahkan, dan konteks consent yang sedang ditampilkan. Detail selection disimpan hanya selama diperlukan. Status login serta hasil ekspor terakhir dipisahkan agar cek login tidak menimpa ringkasan hasil ekspor.
+The minimal presentation state holds `operation`, `job_id`, `view_state`, `stage`, `percent`, NPWP/year snapshot, optional counters, terminal status, validated output, and the consent context currently shown. Selection details are kept only as long as needed. Login status and last export result are separated so a login check does not overwrite the export result summary.
 
-`controller.active`, validitas job/request, serta terminal controller tetap otoritas. Reducer tidak membuat boolean “selesai” berdasarkan persen. Perubahan job mengosongkan counters, error, consent, dan alasan keputusan lokal yang lama. Simpan hanya konteks yang diperlukan, bukan seluruh payload/tax records dalam state global.
+`controller.active`, job/request validity, and the controller terminal remain authoritative. The reducer does not create a “done” boolean from percentage. A job change clears counters, errors, consent, and old local decision reasons. Keep only required context, not whole payloads/tax records in global state.
 
-## 7. Pemetaan event → state → tindakan
+<a id="7-pemetaan-event--state--tindakan"></a>
+<a id="7-pemetaan-event-state-tindakan"></a>
+## 7. Event → state → action mapping
 
-| Bukti/pemicu | State tampilan | Perilaku wajib |
+| Evidence/trigger | Display state | Required behavior |
 | --- | --- | --- |
-| Belum mulai | `idle` | Form aktif, tidak ada tahap berjalan, Mulai tersedia sesuai validasi. |
-| Input tidak sah | `form_invalid` | Tidak memanggil worker; error di field dan fokus ke error pertama. |
-| Start diterima, event setup | `preparing` | Indeterminate; NPWP/tahun/Pengaturan dikunci; Stop tersedia. |
-| `progress`, stage `authentication` | `authenticating` | “Memeriksa akses ke Coretax”; stage saja tidak membuktikan login sudah berhasil. |
-| `login_required` | `login_required` | Instruksi pindah ke browser, tanpa tombol yang mengesahkan login sendiri. |
-| `progress`, stage `inventory` | `inventory` | Counter sesuai makna inventaris; jangan dianggap jumlah SPT lengkap. |
-| `selection_required` yang aktif | `awaiting_selection` | Dialog dibuka sekali; angka progres ditahan, tidak dibuat naik selama menunggu pengguna. |
-| Jawaban selection diterima controller | `selection_submitted` | Tutup dialog; simpan jumlah pilihan yang benar-benar disetujui; tunggu event detail. |
-| `progress`, stage `details` | `capturing` | `processed/total/verified` milik subset. PDF berada dalam pekerjaan ini, tanpa counter PDF palsu. |
-| `progress`, stage `export` | `exported` | Event datang setelah workbook dibuat/diverifikasi; teks “File Excel sudah dibuat”, bukan klaim sedang membuat tahap yang belum teramati. |
-| `progress`, stage `publish` | `publishing` | 99% belum selesai. Hasil tidak dapat dibuka. |
-| `overwrite_required` yang aktif | `awaiting_overwrite` | Folder dan daftar file exact; aksi aman default; tidak ada timeout yang berarti setuju. |
-| Overwrite setuju diterima | `publishing` | Tetap menunggu controller; klik setuju belum berarti file berhasil diganti. |
-| Overwrite ditolak diterima | `cancellation_pending` | Tunggu terminal; jangan menampilkan sukses atau menjalankan ekspor lain. |
-| Stop pada state aktif | `stopping` | Stop dikirim sekali, dialog invalid, Mulai/Pengaturan tetap terkunci sampai terminal. |
-| Terminal `COMPLETE` dari controller | `complete` | Buka output sah; jelas berlaku untuk pilihan saat ini. |
-| COMPLETE + bukti scope kosong | `empty_complete` | “Tidak ada SPT yang ditemukan”; bukan hasil filter pencarian kosong. |
-| Terminal `PARTIAL` | `partial` | Peringatan; buka hasil hanya bila output sah tersedia. |
-| Terminal `CANCELLED` | `cancelled` | Tidak ada sukses; checkpoint yang tersedia dipertahankan; mulai lagi bukan resume. |
-| Terminal `BLOCKED` / `ERROR` | `blocked` / `error` | Judul aman dan tindakan relevan; jangan menebak sebab yang tidak diberikan secara terstruktur. |
-| Operasi `login_check` | `login_*` | Jalur tersendiri; semua persen nol/tanpa output ekspor; jangan masuk state hasil unduhan. |
+| Not started | `idle` | Form active, no stage running, Start available according to validation. |
+| Invalid input | `form_invalid` | Does not call the worker; field errors and focus on the first error. |
+| Start accepted, setup event | `preparing` | Indeterminate; NPWP/year/Settings locked; Stop available. |
+| `progress`, stage `authentication` | `authenticating` | “Memeriksa akses ke Coretax”; the stage alone does not prove login succeeded. |
+| `login_required` | `login_required` | Instructions to move to the browser, with no button that approves login itself. |
+| `progress`, stage `inventory` | `inventory` | Counters match inventory meaning; do not treat as total SPT count. |
+| Active `selection_required` | `awaiting_selection` | Dialog opens once; progress numbers are held, not made to rise while waiting for the user. |
+| Selection answer received by controller | `selection_submitted` | Close dialog; store the number of selections actually approved; wait for detail events. |
+| `progress`, stage `details` | `capturing` | `processed/total/verified` belong to the subset. PDF is within this job, with no fake PDF counter. |
+| `progress`, stage `export` | `exported` | Event arrives after the workbook is created/verified; text “File Excel sudah dibuat”, not a claim of currently creating an unobserved stage. |
+| `progress`, stage `publish` | `publishing` | 99% is not complete. Result cannot be opened. |
+| Active `overwrite_required` | `awaiting_overwrite` | Exact folder and file list; safe default action; no timeout means approval. |
+| Overwrite approval received | `publishing` | Still waits for the controller; clicking approve does not yet mean files were replaced successfully. |
+| Overwrite decline received | `cancellation_pending` | Wait for terminal; do not show success or run another export. |
+| Stop in an active state | `stopping` | Stop sent once, dialog invalid, Start/Settings stay locked until terminal. |
+| Terminal `COMPLETE` from controller | `complete` | Open validated output; clearly applies to the current selection. |
+| COMPLETE + empty-scope evidence | `empty_complete` | “Tidak ada SPT yang ditemukan”; not an empty search-filter result. |
+| Terminal `PARTIAL` | `partial` | Warning; open results only if validated output is available. |
+| Terminal `CANCELLED` | `cancelled` | No success; available checkpoints are retained; starting again is not a resume. |
+| Terminal `BLOCKED` / `ERROR` | `blocked` / `error` | Safe title and relevant actions; do not guess causes not provided structurally. |
+| `login_check` operation | `login_*` | Separate path; all percentages zero/no export output; do not enter download-result state. |
 
-Prioritas: job/operasi tidak cocok → abaikan; stopping/closing atau terminal → tidak boleh membuka consent baru; consent aktif → state menunggu; sisanya → progress normal. Callback lama tidak boleh menghentikan job baru. Pending callback ditokenisasi dengan job/request dan generasi view; hasil baca/render tertunda diperiksa ulang sebelum diterapkan.
+Priority: job/operation mismatch → ignore; stopping/closing or terminal → must not open new consent; active consent → waiting state; the rest → normal progress. Old callbacks must not stop a new job. Pending callbacks are tokenized with job/request and view generation; delayed read/render results are rechecked before being applied.
 
-Batas transport sekarang: baris event maksimal 16.384 karakter; `request_id` hex 32 karakter hanya untuk consent; payload besar dibaca dari pesan privat, maksimal 16 MiB; queue controller 128 event. Jangan menaruh daftar SPT/path privat ke stdout/stdin untuk memudahkan view. Sumber: [controller][controller], [interaction][interaction].
+Current transport limits: event lines at most 16,384 characters; 32-character hex `request_id` only for consent; large payloads read from private messages, at most 16 MiB; controller queue 128 events. Do not put private SPT/path lists on stdout/stdin for the view's convenience. Sources: [controller][controller], [interaction][interaction].
 
-`Progress` memberi bobot autentikasi 5, inventaris 5–20, detail 20–90, export 95, publish 99, dan 100 hanya COMPLETE. Jangan hitung ulang persen di GUI. Pada inventaris, `processed/total` adalah progres unit inventaris, bukan denominator SPT terpilih; `scanned` tidak otomatis jumlah ID unik. Pada detail, tampilkan “SPT diproses”, “Lengkap”, dan “Belum pasti lengkap” dengan selisih `processed - verified` hanya jika semua counter sah. Nilai tidak ada tetap tidak diketahui; jangan mempertahankan denominator inventaris sebagai denominator detail. Sumber: [events][events].
+`Progress` gives weights authentication 5, inventory 5–20, details 20–90, export 95, publish 99, and 100 only for COMPLETE. Do not recompute percentages in the GUI. In inventory, `processed/total` is inventory-unit progress, not the selected-SPT denominator; `scanned` is not automatically the unique ID count. In details, show “SPT diproses”, “Lengkap”, and “Belum pasti lengkap” with the `processed - verified` difference only if all counters are valid. Missing values stay unknown; do not retain the inventory denominator as the detail denominator. Source: [events][events].
 
-Terminal tidak membawa semua counters atau manifest output. Pertahankan counters sah terakhir dari job yang sama; jangan membaca Excel atau `run.json` di main thread untuk mengarang ringkasan tambahan. Jika belum ada data jumlah, sembunyikan metrik tersebut. Tampilan kosong memerlukan terminal COMPLETE dan bukti detail `0/0` dari jalur kosong yang sah; kesalahan jaringan/daftar terfilter kosong tidak memenuhi syarat.
+Terminals do not carry all counters or the output manifest. Retain the last valid counters from the same job; do not read Excel or `run.json` on the main thread to fabricate an additional summary. If count data is not yet available, hide that metric. An empty display requires a COMPLETE terminal and `0/0` detail evidence from a valid empty path; network errors/empty filtered lists do not qualify.
 
-## 8. Dialog pemilihan SPT: kontrak rinci
+<a id="8-dialog-pemilihan-spt-kontrak-rinci"></a>
+## 8. SPT selection dialog: detailed contract
 
-Dialog mempertahankan kolom **Jenis pajak · Masa pajak · Normal / pembetulan · ID SPT** dari metadata teramati. Nilai cell tetap literal. Tidak menggabungkan pembetulan berbeda, menormalkan ID, atau mengganti label sumber dengan dugaan.
+The dialog retains the columns **Jenis pajak · Masa pajak · Normal / pembetulan · ID SPT** from observed metadata. Cell values stay literal. Do not merge different amendments, normalize IDs, or replace source labels with guesses.
 
-Pilihan awal kosong, tombol **Sedot SPT terpilih** nonaktif. Pilihan ganda memakai Ctrl/Shift dan navigasi keyboard `Treeview`. Search menggunakan casefold/trim pada query pencarian saja; aturan ini tidak diterapkan pada NPWP. Setiap perubahan filter menghapus semua pilihan, bukan menyimpan hidden selection. Setelah filter berubah, tampilkan petunjuk “Pencarian berubah. Pilih lagi SPT yang akan diunduh.” ketika sebelumnya ada pilihan. Pengosongan pilihan sudah dikontrak tes baseline; petunjuk setelah filter berubah merupakan tambahan copy. Sumber: [tes pilihan][selection-tests].
+Initial selection is empty, the **Sedot SPT terpilih** button disabled. Multiple selection uses Ctrl/Shift and `Treeview` keyboard navigation. Search applies casefold/trim to the search query only; this rule is not applied to NPWP. Every filter change clears all selections rather than keeping a hidden selection. After the filter changes, show the hint “Pencarian berubah. Pilih lagi SPT yang akan diunduh.” when there was a prior selection. Selection clearing is already locked by baseline tests; the post-filter hint is added copy. Source: [selection tests][selection-tests].
 
-Ringkasan dialog: “{selected} SPT dipilih · {visible} dari {inventory} SPT ditampilkan.” Semua angka berasal dari payload valid dan row model. Bedakan “Tidak ada SPT yang cocok dengan pencarian” dari “Daftar ini tidak memuat SPT yang bisa dipilih.” Tidak ada default pilih semua dan tidak ada submit kosong.
+Dialog summary: “{selected} SPT dipilih · {visible} dari {inventory} SPT ditampilkan.” All numbers come from valid payloads and row models. Distinguish “Tidak ada SPT yang cocok dengan pencarian” from “Daftar ini tidak memuat SPT yang bisa dipilih.” There is no default select-all and no empty submit.
 
-Jalankan `read_request(event)` melalui controller, bukan membaca path yang dibentuk view. `record_id` dipetakan ke IID lokal, misalnya `record-17`; karakter Tcl pada ID sumber tidak dieksekusi. Pada confirm, kirim hanya `{'selected_ids': [...]}` ke `respond('selection', request_id, payload)`, urutan mengikuti inventaris. Snapshot pilihan harus benar-benar masih terlihat dan terpilih pada generasi filter terakhir.
+Run `read_request(event)` through the controller, not by reading view-constructed paths. `record_id` is mapped to a local IID, for example `record-17`; Tcl characters in source IDs are not executed. On confirm, send only `{'selected_ids': [...]}` to `respond('selection', request_id, payload)`, in inventory order. The selection snapshot must actually still be visible and selected in the latest filter generation.
 
-X, Escape, dan **Hentikan unduhan** membatalkan job tanpa menyetujui pilihan. Fokus awal pada pencarian. Stop/terminal menghancurkan dialog, melepas grab, dan membuang callbacks/traces. Satu request tidak dapat membuka dialog kedua atau dijawab dua kali; request asing tidak mengganti dialog aktif. Callback dari dialog lama hanya ditutup, tidak memengaruhi pekerjaan berikutnya.
+X, Escape, and **Hentikan unduhan** cancel the job without approving the selection. Initial focus is on search. Stop/terminal destroys the dialog, releases the grab, and discards callbacks/traces. One request cannot open a second dialog or be answered twice; foreign requests do not replace the active dialog. Callbacks from an old dialog are only closed, and do not affect later work.
 
-Worker memberi tenggat consent 600 detik. View tidak meresetnya saat filter/resize dan tidak mengubah timeout menjadi pilihan default. Teks bantuan boleh menyebut batas sampai 10 menit, tetapi tidak menampilkan countdown exact dari perkiraan waktu event diterima. Timeout saat ini dapat tiba sebagai ERROR generik; tanpa reason code terstruktur, jangan mengklaim penyebab timeout secara pasti.
+The worker gives a 600-second consent deadline. The view does not reset it on filter/resize and does not turn timeout into a default choice. Help text may mention a limit of up to 10 minutes, but must not show an exact countdown from an estimated event-arrival time. A timeout may currently arrive as a generic ERROR; without a structured reason code, do not claim a definite timeout cause.
 
-Untuk daftar besar, sisipkan/filter row bertahap melalui `after` dengan generasi render. Saat render belum selesai, submit nonaktif; setiap batch memeriksa job/request/cancel. Jangan memotong jumlah record agar terlihat cepat. Mulai dengan batch maksimum 100 row atau 8 ms kerja callback, lalu ukur di runner. Batas payload privat tetap berlaku. Pembacaan JSON besar di callback baseline adalah risiko statis yang perlu diukur, bukan bukti hang teramati. Bila melebihi anggaran, gunakan satu jalur I/O terjadwal di controller dengan hasil bertag job/request; tidak ada Tk di thread pembaca, tidak ada akses path tanpa validasi, dan semua pemeriksaan sebelum kirim consent tetap dilakukan ulang. Optimisasi ini tidak mengubah format IPC.
+For large lists, insert/filter rows incrementally via `after` with a render generation. While rendering is incomplete, submit is disabled; each batch checks job/request/cancel. Do not truncate record counts to look fast. Start with batches of at most 100 rows or 8 ms of callback work, then measure on the runner. Private payload limits still apply. Large JSON reads in baseline callbacks are a static risk to measure, not evidence of an observed hang. If over budget, use one scheduled I/O path in the controller with job/request-tagged results; no Tk in the reader thread, no path access without validation, and all checks before sending consent are still redone. This optimization does not change the IPC format.
 
-## 9. Dialog penggantian hasil: tidak ada persetujuan tersirat
+<a id="9-dialog-penggantian-hasil-tidak-ada-persetujuan-tersirat"></a>
+## 9. Result replacement dialog: no implied approval
 
-Gunakan payload `files` dan `folder` yang telah dibaca controller. Tampilkan folder aktual dan setiap path yang akan diganti, termasuk PDF bila tercantum. Daftar berscroll dua arah; path tidak direduksi menjadi basename yang dapat menutupi perbedaan subfolder. Tidak memindai Downloads dari view atau memilih folder “terbaru” sendiri.
+Use the `files` and `folder` payload already read by the controller. Show the actual folder and every path to be replaced, including PDFs if listed. The list scrolls in both directions; paths are not reduced to basenames that could hide subfolder differences. Do not scan Downloads from the view or pick the “newest” folder yourself.
 
-Copy inti:
+Core copy:
 
 > **Ganti hasil sebelumnya?**
 > File di bawah akan diganti seluruhnya dengan hasil pilihan kali ini. SPT lain yang sebelumnya berada dalam file yang sama tidak ikut dipertahankan. File lain yang tidak tercantum tetap ada.
 
-**Jangan ganti** menerima fokus awal dan mengirim `{'overwrite': False}`; Escape/X sama dengan pilihan tersebut. **Ganti file tersebut** mengirim `{'overwrite': True}`. Alt+S tetap Stop langsung, bukan persetujuan. Hanya controller/worker yang menulis jawaban dan memulai publikasi. Worker saat ini selalu mengirim folder untuk permintaan penggantian, tetapi validator dialog baseline masih menerima payload tanpa folder. B-TK-1 menetapkan penguatan presentasi: payload tanpa konteks folder tidak boleh membuka aksi persetujuan destruktif. Ini perubahan yang harus diuji, bukan klaim perilaku baseline. Fixture lama tanpa folder perlu diperbarui atau dipakai khusus untuk menguji jalur penolakan; jangan melemahkan persetujuan demi fixture.
+**Jangan ganti** receives initial focus and sends `{'overwrite': False}`; Escape/X equals that choice. **Ganti file tersebut** sends `{'overwrite': True}`. Alt+S remains immediate Stop, not approval. Only the controller/worker writes the answer and starts publication. The current worker always sends a folder for overwrite requests, but the baseline dialog validator still accepts payloads without a folder. B-TK-1 specifies a presentation hardening: a payload without folder context must not open a destructive approval action. This is a change to be tested, not a claim of baseline behavior. Old fixtures without a folder need updating or to be used only to test the decline path; do not weaken approval for the sake of fixtures.
 
-Persetujuan mengganti file secara utuh, **bukan merge baris**. File masa lain yang tidak terganti tetap ada; `resume.xlsx` baru mengindeks pilihan proses saat ini, bukan mengindeks ulang semua file lama dalam folder. Keduanya harus dijelaskan tanpa menjanjikan seluruh folder homogen/baru. Pemeriksaan identitas folder, hash file, path, rollback, dan penggantian setelah consent tetap tanggung jawab [output.py][output] dan tidak diubah oleh view.
+Approval replaces files wholesale, **not a row merge**. Other period files that are not replaced remain; the new `resume.xlsx` indexes only the current processed selection, not re-index all old files in the folder. Both must be explained without promising the whole folder is homogeneous/new. Folder identity checks, file hashes, paths, rollback, and post-consent replacement remain the responsibility of [output.py][output] and are not changed by the view.
 
-Jawaban gagal/stale tidak dicoba otomatis. Ketika keputusan tidak bisa dikirim, App mengikuti pembatalan aman yang ada. Jangan mengatakan “file sudah diganti” sebelum terminal berhasil. Jangan menawarkan alternatif folder baru yang tidak didukung GUI.
+Failed/stale answers are not retried automatically. When a decision cannot be sent, the App follows the existing safe cancellation. Do not say “file sudah diganti” before a successful terminal. Do not offer a new-folder alternative that the GUI does not support.
 
-## 10. Hasil Excel/PDF dan batas klaim
+<a id="10-hasil-excelpdf-dan-batas-klaim"></a>
+## 10. Excel/PDF results and claim limits
 
-COMPLETE memerlukan event terminal sah, exit code cocok, output valid, serta cleanup milik aplikasi selesai. `os.startfile` hanya memakai path yang diloloskan controller. Handle error membuka folder dibedakan: folder tidak lagi ada versus folder ada tetapi Windows gagal membukanya. Tidak menebak path pengganti.
+COMPLETE requires a valid terminal event, matching exit code, valid output, and the application's own cleanup to finish. `os.startfile` uses only paths passed by the controller. Folder-open error handling is distinguished: folder no longer exists versus folder exists but Windows failed to open it. Do not guess replacement paths.
 
-| Keadaan | Judul dan tindakan |
+| State | Title and actions |
 | --- | --- |
-| COMPLETE | **File Excel sudah siap**. Isi: “Hasil untuk SPT yang dipilih sudah disimpan dan diperiksa.” Tombol **Buka folder hasil** dan **Unduh SPT lain**. |
-| PARTIAL dengan output | **Hasil unduhan belum lengkap**. Isi: “Ada data yang belum bisa dipastikan lengkap. Lihat lembar Audit di resume.xlsx untuk rinciannya.” Tombol **Buka hasil sementara**. Tidak ada centang sukses. |
-| PARTIAL tanpa output | Judul sama; jelaskan belum ada folder hasil yang bisa dibuka. Tombol buka tidak tersedia. |
-| COMPLETE kosong | **Tidak ada SPT yang ditemukan**. Sebut NPWP/tahun; buka ringkasan hanya jika output sah tersedia. |
+| COMPLETE | **File Excel sudah siap**. Body: “Hasil untuk SPT yang dipilih sudah disimpan dan diperiksa.” Buttons **Buka folder hasil** and **Unduh SPT lain**. |
+| PARTIAL with output | **Hasil unduhan belum lengkap**. Body: “Ada data yang belum bisa dipastikan lengkap. Lihat lembar Audit di resume.xlsx untuk rinciannya.” Button **Buka hasil sementara**. No success checkmark. |
+| PARTIAL without output | Same title; explain there is no result folder to open yet. Open button unavailable. |
+| Empty COMPLETE | **Tidak ada SPT yang ditemukan**. State NPWP/year; open summary only if valid output is available. |
 | CANCELLED | **Unduhan dihentikan**. “Data sementara yang sudah dibuat tetap disimpan di komputer. Mulai lagi akan menjalankan unduhan baru.” |
-| Penolakan ganti yang berakhir CANCELLED | Boleh menambah “Penggantian file tidak disetujui” dari keputusan lokal yang terikat job; jangan memakai alasan ini untuk job lain atau menutupi ERROR. |
-| BLOCKED/ERROR | Pesan aman; tidak menyatakan hasil lengkap. Tombol kembali/pengaturan bila operasi sudah tidak aktif. |
+| Replacement decline ending in CANCELLED | May add “Penggantian file tidak disetujui” from the job-bound local decision; do not use this reason for other jobs or to cover up ERROR. |
+| BLOCKED/ERROR | Safe message; does not state a complete result. Back/settings buttons if the operation is no longer active. |
 
-Info hasil yang benar:
+Correct result information:
 
 > Simpan seluruh folder hasil beserta subfoldernya. Jangan mengganti nama file agar tautannya tetap berfungsi. PDF laporan keuangan/auditan Badan ikut disimpan jika tersedia melalui tautan yang didukung dan lolos pemeriksaan. BPE dan lampiran lain belum termasuk.
 
-Kalimat ini menjelaskan kemampuan bersyarat, bukan menyatakan PDF tertentu berhasil diunduh. Jangan menampilkan jumlah PDF, nama WP, daftar file aktual, atau persentase PDF bila data tersebut tidak tersedia pada kontrak presentasi. Metadata lampiran bukan bukti byte PDF sudah tersimpan. Daftar path overwrite hanya membuktikan rencana penggantian, bukan hasil publikasi.
+This sentence describes a conditional capability, not a claim that a particular PDF was downloaded successfully. Do not show PDF counts, taxpayer names, actual file lists, or PDF percentages if that data is not available under the presentation contract. Attachment metadata is not proof that PDF bytes were saved. The overwrite path list only proves a replacement plan, not a publication result.
 
-Susunan yang dipertahankan: `resume.xlsx`; `SPT_Badan.xlsx`; `SPT Masa 21/SPT_21_<masa>.xlsx`; `SPT Masa Unifikasi/SPT_Unifikasi_<masa>.xlsx`; `SPT Masa PPN/SPT_PPN_<masa>.xlsx`; serta workbook jenis lain yang teramati. Nama masa berasal dari sumber; view tidak membentuk nama sendiri. Path PDF mengikuti deklarasi backend, tidak ditebak. Kontrak detail: [AGENTS][agents], [README baseline][readme], [publikasi][output].
+Retained layout: `resume.xlsx`; `SPT_Badan.xlsx`; `SPT Masa 21/SPT_21_<masa>.xlsx`; `SPT Masa Unifikasi/SPT_Unifikasi_<masa>.xlsx`; `SPT Masa PPN/SPT_PPN_<masa>.xlsx`; and other observed type workbooks. Period names come from the source; the view does not form its own names. PDF paths follow the backend declaration, not guesses. Detailed contracts: [AGENTS][agents], [baseline README][readme], [publication][output].
 
-## 11. Teks final dan pengecualian milik pemilik
+<a id="11-teks-final-dan-pengecualian-milik-pemilik"></a>
+## 11. Final text and owner exceptions
 
-Bahasa utama memakai kalimat pendek, natural, dan spesifik. Istilah `worker`, `cleanup`, `job_id`, `request_id`, `COMPLETE`, dan `PARTIAL` tidak menjadi petunjuk utama. Kode status dapat tampil di **Lihat rincian**. Jangan memasukkan instruksi developer atau watermark prototipe ke aplikasi produksi.
+The main language uses short, natural, specific sentences. The terms `worker`, `cleanup`, `job_id`, `request_id`, `COMPLETE`, and `PARTIAL` are not the primary guidance. Status codes may appear under **Lihat rincian**. Do not put developer instructions or prototype watermarks into the production application.
 
-Teks berikut **dikunci**, termasuk kapitalisasi dan tanda baca:
+The following texts are **locked**, including capitalization and punctuation:
 
-| ID presentasi | Teks |
+| Presentation ID | Text |
 | --- | --- |
 | `app.title` | Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang |
 | `settings.background.label` | jalankan proses sedot di background |
@@ -254,11 +271,11 @@ Teks berikut **dikunci**, termasuk kapitalisasi dan tanda baca:
 | `app.subtitle` | Coretax → Excel · for personal use only |
 | `selection.confirm` | Sedot SPT terpilih |
 
-Tiga teks pertama dikunci oleh [tes requested text][text-tests], subtitle ikut self-test, dan selection confirm dipakai [tes consent GUI][selection-tests]. Jangan “memanusiakan” lagi teks ini dengan menghapus humor yang sengaja diminta. Humor tidak diperluas ke error, peringatan kehilangan data, atau persetujuan penggantian.
+The first three texts are locked by the [requested text tests][text-tests], the subtitle is covered by the self-test, and the selection confirm is used by the [GUI consent tests][selection-tests]. Do not “humanize” these texts again by removing the deliberately requested humor. Humor is not extended to errors, data-loss warnings, or replacement consent.
 
-Katalog berikut merupakan delta terhadap katalog B-copy-2; ID lama dipakai ulang ketika maknanya sama, tidak membuat ID berdasarkan isi kalimat.
+The following catalog is a delta against the B-copy-2 catalog; old IDs are reused when the meaning is the same, and IDs are not created from sentence content.
 
-| ID | Teks/template B-TK-1 |
+| ID | B-TK-1 text/template |
 | --- | --- |
 | `form.title` | Masukkan NPWP dan tahun pajak |
 | `form.help` | Setelah daftar muncul, pilih SPT yang ingin diunduh. |
@@ -299,128 +316,135 @@ Katalog berikut merupakan delta terhadap katalog B-copy-2; ID lama dipakai ulang
 | `settings.dirty.title` | Perubahan belum disimpan |
 | `login.unverified.title` | Password belum bisa dipastikan |
 
-Template memeriksa parameter bernama dan jenis nilainya; key tidak ditemukan adalah cacat presentasi yang diuji, bukan alasan menampilkan exception ke pengguna. Counter terkait SPT tidak dirangkai dengan string persen. Teks raw source dalam tabel bukan objek penerjemahan.
+Templates check named parameters and their value types; a missing key is a tested presentation defect, not a reason to show an exception to the user. SPT-related counters are not concatenated with percent strings. The raw source texts in the table are not translation objects.
 
-Label lama seperti `Mulai`, `Cek Kredensial`, atau `Buka Hasil` yang bukan tiga teks khusus dapat diganti sesuai katalog. Tes/self-test yang menilai label tersebut harus diperbarui bersama view untuk menegaskan fungsi dan teks baru; jangan menghapus tes hanya agar perubahan kata lulus. Jika hint teknis “Setup Python/uv otomatis saat Mulai.” dipindahkan ke rincian, ubah kontrak penempatan secara eksplisit sambil tetap mempertahankan informasi setup dan bukti tiga teks khusus.
+Old labels such as `Mulai`, `Cek Kredensial`, or `Buka Hasil` that are not the three special texts may be changed according to the catalog. Tests/self-tests asserting those labels must be updated together with the view to assert the function and new text; do not delete tests just so a wording change passes. If the technical hint “Setup Python/uv otomatis saat Mulai.” is moved to details, explicitly change the placement contract while keeping the setup information and evidence for the three special texts.
 
-## 12. Pengaturan dan login
+<a id="12-pengaturan-dan-login"></a>
+## 12. Settings and login
 
-Urutan tab dalam dialog: situs login → nama pengguna → password baru → browser → checkbox background → Simpan → Cek login → Batalkan cek bila aktif → Hapus login → Tutup. Domain berasal dari `ALLOWED_ORIGINS`, bukan input URL bebas. Caption Microsoft Edge/Google Chrome dipetakan ke `msedge`/`chrome`; nilai tersimpan tidak berubah.
+Tab order in the dialog: situs login → nama pengguna → password baru → browser → checkbox background → Simpan → Cek login → Batalkan cek bila aktif → Hapus login → Tutup. Domains come from `ALLOWED_ORIGINS`, not free URL input. Microsoft Edge/Google Chrome captions are mapped to `msedge`/`chrome`; stored values do not change.
 
-`dirty` berasal dari perbandingan nilai dengan preferensi tersimpan ditambah password baru yang tidak kosong. Mengetik lalu mengembalikan nilai semula tidak meninggalkan dirty palsu. Ubah browser tidak boleh dianggap sudah disimpan hanya karena combobox ditutup.
+`dirty` comes from comparing values with stored preferences plus a nonempty new password. Typing and then restoring the original value does not leave a false dirty state. Changing the browser must not be considered saved just because the combobox closed.
 
-Simpan berhasil tidak membuktikan password benar. Password kosong mempertahankan entri sesuai kontrak penyimpanan; perubahan akun yang memerlukan password baru mendapat pesan dekat field. Jangan menjanjikan transaksi atomik antara Credential Manager dan file preferensi. Jika salah satu write gagal, dialog tetap terbuka, status tidak mengatakan semua tersimpan, dan status login tetap belum dicek. Penghapusan hanya untuk origin terpilih, bukan akun portal, login situs lain, atau file hasil.
+A successful Simpan does not prove the password is correct. An empty password retains the entry per the storage contract; account changes requiring a new password get a message near the field. Do not promise an atomic transaction between Credential Manager and the preferences file. If either write fails, the dialog stays open, the status does not say everything was saved, and login status remains unchecked. Deletion applies only to the selected origin, not the portal account, other-site logins, or result files.
 
-Cek login tersedia hanya ketika tidak ada operasi lain, tidak dirty, dan akun nonkosong yang valid tersimpan. Selama cek: kontrol edit/Simpan/Hapus dikunci; Batalkan cek aktif; tidak ada ekspor. X/Escape meminta pembatalan dan menunggu controller selesai sebelum menutup dialog. Hasil ekspor sebelumnya tidak hilang atau berubah menjadi hasil pengecekan.
+Cek login is available only when there is no other operation, not dirty, and a valid nonempty account is stored. During a check: edit/Simpan/Hapus controls are locked; Batalkan cek is active; no export. X/Escape requests cancellation and waits for the controller to finish before closing the dialog. Previous export results are not lost or changed into check results.
 
-| Status login | Judul dan makna |
+| Login status | Title and meaning |
 | --- | --- |
-| Belum diuji | Login belum dicek. |
-| Aktif | Mengecek login… Mencoba sekali dengan akun yang disimpan. |
-| `LOGIN_OK` | Login berhasil. Akun/password tersimpan benar-benar dipakai dan akses diverifikasi. |
-| `LOGIN_UNVERIFIED` | Password belum bisa dipastikan. Ini tidak berarti password salah. |
-| `LOGIN_MANUAL` | Perlu login di browser. Lakukan saat mulai unduh. |
-| `LOGIN_BLOCKED` | Login belum bisa dicek. Periksa situs login dan akun. |
-| `LOGIN_ERROR` / `ERROR` | Cek login belum berhasil. Periksa koneksi intranet dan browser. |
-| Permintaan batal | Membatalkan cek login…; bukan terminal CANCELLED buatan view. |
-| `CANCELLED` | Cek login dibatalkan. Tidak ada SPT yang diunduh. |
+| Not tested | Login belum dicek. |
+| Active | Mengecek login… Trying once with the stored account. |
+| `LOGIN_OK` | Login berhasil. The stored account/password was actually used and access was verified. |
+| `LOGIN_UNVERIFIED` | Password belum bisa dipastikan. This does not mean the password is wrong. |
+| `LOGIN_MANUAL` | Perlu login di browser. Do this when starting the download. |
+| `LOGIN_BLOCKED` | Login belum bisa dicek. Check the login site and account. |
+| `LOGIN_ERROR` / `ERROR` | Cek login belum berhasil. Check the intranet connection and browser. |
+| Cancel request | Membatalkan cek login…; not a view-made CANCELLED terminal. |
+| `CANCELLED` | Cek login dibatalkan. No SPT were downloaded. |
 
-SSO, timeout, atau sebab lain tidak ditebak melalui pencocokan substring pesan. Bila tidak ada reason code aman, gunakan judul generik di tabel. Pesan aman worker boleh muncul sebagai rincian, tetapi tidak dijadikan protokol baru. Sumber: [auth][auth], [controller][controller].
+SSO, timeout, or other causes are not guessed through message substring matching. If there is no safe reason code, use the generic title in the table. Safe worker messages may appear as details, but are not made into a new protocol. Sources: [auth][auth], [controller][controller].
 
-Tutup Pengaturan idle dengan perubahan membuka dialog **Perubahan belum disimpan**: Simpan, Abaikan, Kembali. Escape/X pada konfirmasi berarti Kembali. Simpan hanya menutup setelah seluruh penyimpanan yang diperlukan berhasil. Ini peningkatan UX yang belum ada di baseline, bukan klaim kode sudah mengimplementasikannya.
+Closing idle Settings with changes opens the **Perubahan belum disimpan** dialog: Simpan, Abaikan, Kembali. Escape/X on the confirmation means Kembali. Simpan only closes after all required saves succeed. This is a UX improvement not yet in the baseline, not a claim the code already implements it.
 
-## 13. Keyboard, fokus, dan aksesibilitas
+<a id="13-keyboard-fokus-dan-aksesibilitas"></a>
+## 13. Keyboard, focus, and accessibility
 
-Urutan fokus mengikuti urutan baca sesudah reflow, bukan urutan pembuatan widget yang kebetulan. Form memulai fokus pada NPWP. Submit invalid mempertahankan teks dan memfokuskan error pertama. Perubahan progres tidak mencuri fokus. Sesudah hasil selesai, fokus ke tindakan hasil yang tersedia hanya pada transisi eksplisit, bukan setiap event; jangan mengambil fokus OS dari browser login yang sedang digunakan.
+Focus order follows reading order after reflow, not the incidental widget creation order. The form starts focus on NPWP. Invalid submit preserves text and focuses the first error. Progress changes do not steal focus. After results finish, move focus to an available result action only on an explicit transition, not every event; do not take OS focus from a login browser in use.
 
-Alt+M tetap start; Alt+S tetap Stop; Alt+P Pengaturan; Alt+C cek login. Karena S/C bukan huruf pada beberapa label Indonesia, tampilkan shortcut dalam bantuan/rincian dan jangan menggarisbawahi karakter yang salah. Enter pada isian form mengikuti guard start yang sama; Enter/Space pada button mengaktifkan button yang mendapat fokus. Jangan memasang Return global yang dapat menyetujui overwrite saat fokus berada pada tabel atau field lain.
+Alt+M remains start; Alt+S remains Stop; Alt+P Settings; Alt+C login check. Because S/C are not letters in some Indonesian labels, show shortcuts in help/details and do not underline the wrong character. Enter on form inputs follows the same start guard; Enter/Space on a button activates the focused button. Do not install a global Return that could approve overwrite while focus is on a table or other field.
 
-Semantik Escape/X dibedakan: pemilihan SPT → cancel job; overwrite → jawaban false; Pengaturan saat cek → cancel cek lalu tunggu; dirty confirmation → kembali; dialog hapus/tutup aplikasi → pilihan aman. Dialog restore fokus ke pemicu yang masih hidup; bila pemicu nonaktif gunakan Stop saat job aktif atau NPWP saat idle. Callback/traces/after milik dialog dibersihkan sebelum destroy dan sebelum job berikutnya.
+Escape/X semantics are distinguished: SPT selection → cancel job; overwrite → false answer; Settings during check → cancel check then wait; dirty confirmation → back; delete/close-application dialog → safe choice. Dialogs restore focus to the still-alive trigger; if the trigger is disabled, use Stop when a job is active or NPWP when idle. Dialog callbacks/traces/after are cleared before destroy and before the next job.
 
-Target: kontras teks biasa 4,5:1, teks besar dan komponen relevan 3:1; state tidak hanya warna. Gunakan warna sistem pada High Contrast. Sasaran ukuran kontrol 40–44 DIP adalah keputusan produk, bukan klaim angka wajib universal Windows. Rujukan [WCAG 2.2][wcag] dipakai sebagai acuan visual; aksesibilitas native harus diuji terpisah.
+Targets: normal text contrast 4.5:1, large text and relevant components 3:1; states not by color alone. Use system colors in High Contrast. The 40–44 DIP control-size target is a product decision, not a claim of a universal Windows requirement. Reference [WCAG 2.2][wcag] is used as a visual reference; native accessibility must be tested separately.
 
-Label yang terlihat dan tag HTML pada MagicPath tidak membuktikan name/role/value/focus terbaca pada Tkinter. Uji Narrator/NVDA dan inspeksi UI Automation pada Windows, terutama hubungan label-input, selection/table, state disabled, dialog, serta pesan status. Jika kontrol kritis tidak terbaca, catat sebagai blocker aksesibilitas; jangan mengklaim compliance atau mengganti toolkit diam-diam. Prinsip fokus dan keyboard: [Microsoft][keyboard].
+Visible labels and HTML tags in MagicPath do not prove readable name/role/value/focus in Tkinter. Test Narrator/NVDA and UI Automation inspection on Windows, especially label-input relationships, selection/table, disabled states, dialogs, and status messages. If a critical control is unreadable, record it as an accessibility blocker; do not claim compliance or silently change toolkits. Focus and keyboard principles: [Microsoft][keyboard].
 
-## 14. Performa, lifecycle, dan kerahasiaan
+<a id="14-performa-lifecycle-dan-kerahasiaan"></a>
+## 14. Performance, lifecycle, and privacy
 
-GUI tidak mengimpor Playwright, openpyxl, `coretax_exporter`, atau `spt_desktop.output`. Semua parsing workbook/PDF, hash file hasil, login, dan download tetap worker. Setup tidak berjalan ketika sekadar membuka aplikasi. Source/frozen GUI tetap tipis; modul UI baru tidak dimasukkan ke `WORKER_FILES`. Sumber: [runtime][runtime], [AGENTS][agents].
+The GUI does not import Playwright, openpyxl, `coretax_exporter`, or `spt_desktop.output`. All workbook/PDF parsing, result file hashing, login, and download stay in the worker. Setup does not run just from opening the application. Source/frozen GUI stays thin; new UI modules are not added to `WORKER_FILES`. Sources: [runtime][runtime], [AGENTS][agents].
 
-Pertahankan loop polling `after(100, ...)` sebagai baseline awal, update hanya properti yang berubah, dan hanya satu timer indeterminate progress aktif. Pergantian job/dialog membatalkan callback tertunda yang relevan. Jangan memakai `sleep`, nested `update()` untuk menunggu worker, atau loop blocking di callback. Model event Tk membutuhkan handler singkat; rujukan [Python][tkinter].
+Keep the `after(100, ...)` polling loop as the initial baseline, update only changed properties, and have only one active indeterminate-progress timer. Job/dialog changes cancel relevant pending callbacks. Do not use `sleep`, nested `update()` to wait for the worker, or blocking loops in callbacks. The Tk event model requires short handlers; reference [Python][tkinter].
 
-**Anggaran usulan, belum diukur:** p95 feedback aksi/pembatalan ≤100 ms pada harness sintetis; p95 callback render ≤16 ms dengan batching daftar; startup p95 tidak lebih dari 10% baseline pada mesin/runner sebanding; working set GUI idle tidak naik lebih dari 10 MiB; setelah 100 siklus sintetis, tidak ada pertumbuhan jumlah widget, trace, callback, atau thread yang tertinggal. Ukur warm/cold start serta GUI terpisah dari worker/browser. Noise antar-runner tidak dijadikan klaim regresi/lulus; tetapkan toleransi dari pengukuran berulang.
+**Proposed budget, not yet measured:** p95 action/cancellation feedback ≤100 ms on the synthetic harness; p95 render callback ≤16 ms with list batching; p95 startup no more than 10% over baseline on a comparable machine/runner; idle GUI working set does not grow more than 10 MiB; after 100 synthetic cycles, no growth in widget, trace, callback, or leftover thread counts. Measure warm/cold start and the GUI separately from worker/browser. Inter-runner noise is not used as a regression/pass claim; set tolerance from repeated measurements.
 
-Tenggat cleanup worker 15 detik bukan ETA total penutupan GUI: pembaca/EOF tetap dituntaskan oleh controller. Data sementara belum tentu sempat dibuat pada kegagalan awal; pesan harus mengatakan “yang sudah dibuat”, bukan menjamin checkpoint selalu ada.
+The 15-second worker cleanup deadline is not the total GUI close ETA: reader/EOF are still drained by the controller. Temporary data may not have been created on an early failure; the message must say “yang sudah dibuat”, not guarantee a checkpoint always exists.
 
-NPWP, nama WP, ID SPT, path output, dan isi PDF/Excel tetap data privat. Boleh terlihat pada jendela lokal yang diperlukan, tidak masuk telemetry, log publik, PR, MagicPath, snapshot CI publik, atau payload bantuan otomatis. Rincian presentasi hanya status/tahap/counter aman; simpan maksimal 100 entri status ringkas jika riwayat rincian memang diperlukan, bukan seluruh event. Tidak menambah cloud analytics.
+NPWP, taxpayer name, SPT IDs, output paths, and PDF/Excel contents remain private data. They may be visible in required local windows, but must not enter telemetry, public logs, PRs, MagicPath, public CI snapshots, or automated help payloads. Presentation details are only safe status/stage/counters; keep at most 100 concise status entries if detail history is truly needed, not all events. Do not add cloud analytics.
 
-## 15. Matriks penerimaan implementasi
+<a id="15-matriks-penerimaan-implementasi"></a>
+## 15. Implementation acceptance matrix
 
-Semua baris adalah kriteria masa depan, bukan hasil tes pada penulisan spesifikasi. Fixture sintetis; tes perilaku memakai API publik dan efek yang terlihat. Nama keluarga tes existing dirujuk dari [laporan baseline][report] dan file yang ditinjau, bukan klaim bahwa setiap skenario baru sudah ada.
+All rows are future criteria, not test results at specification writing. Synthetic fixtures; behavior tests use the public API and visible effects. Existing test family names are referenced from the [baseline report][report] and reviewed files, not a claim that every new scenario already exists.
 
-| ID | Kasus | Bukti yang harus ada |
+| ID | Case | Required evidence |
 | --- | --- | --- |
-| AC01 | Shell B dan tiga teks khusus | Caption, satu Title.TLabel nyata, results_label tepat sekali, checkbox terikat preferensi; source/frozen melaporkan teks aktual. |
-| AC02 | Input NPWP/tahun | Nol awal terjaga; Unicode digit/spasi/pemisah/tahun dua digit ditolak; tidak ada koreksi otomatis atau worker start. |
-| AC03 | Start ganda | Klik/Enter/Alt+M tidak membuat job kedua; field terkunci selama pekerjaan aktif. |
-| AC04 | Setup/auth | Indeterminate tanpa ETA; login manual tidak memiliki tombol “sudah login” yang mengesahkan sesi sendiri. |
-| AC05 | Counter dan 99% | Unit inventory tidak menjadi total SPT; detail memakai subset; field tidak ada bukan nol; 99% tidak membuka output. |
-| AC06 | Pilihan awal | Daftar terisi tetapi tidak terpilih; submit nonaktif; payload tidak pernah otomatis “semua”. |
-| AC07 | Pencarian | Filter menghapus pilihan; ID tersembunyi tidak terkirim; no-match berbeda dari inventaris kosong. |
-| AC08 | ID literal | ID berkarakter Tcl diperlakukan sebagai data; row menggunakan IID lokal; urutan ID mengikuti inventaris. |
-| AC09 | Consent sekali | Duplikat request/click menghasilkan paling banyak satu jawaban; invalid payload tidak mendapat persetujuan. |
-| AC10 | Consent stale | Stop, terminal, close, job baru, filter/render tertunda, atau `respond=False` tidak membuka kembali/menyetujui dialog. |
-| AC11 | Tenggat consent | Habis waktu tidak berarti pilih semua atau overwrite true; GUI tidak mereset tenggat. |
-| AC12 | Overwrite exact | Folder dan seluruh path terlihat; PDF ikut tampil jika ada; tanpa folder tidak ada approve; aksi aman mendapat fokus. |
-| AC13 | Menolak ganti | Button/X/Escape mengirim false; file lama tidak dipublikasikan ulang; status menunggu terminal, bukan sukses. |
-| AC14 | Replace semantik | File yang diganti tidak diklaim merge; file lain tetap; indeks baru hanya pilihan saat ini. |
-| AC15 | Hasil final | COMPLETE/PARTIAL hanya dari controller; output tidak sah tidak bisa dibuka; pilihan subset dinyatakan. |
-| AC16 | Scope kosong | Hanya jalur teramati kosong + COMPLETE yang menghasilkan empty-success; error/filter kosong bukan empty-success. |
-| AC17 | PDF | Tidak ada janji seluruh PDF terambil atau counter rekaan; metadata saja tidak disebut download; kontrak PDF tetap lulus. |
-| AC18 | Stop/close | Stopping berbeda dari CANCELLED; cleanup/EOF selesai; callback lama tidak menghentikan job baru. |
-| AC19 | Pengaturan dirty | Simpan/Abaikan/Kembali, Escape, perubahan dikembalikan ke nilai awal, dan kegagalan simpan punya state benar. |
-| AC20 | Login check | Operasi terpisah, semua status login terpetakan, SSO/timeout bukan password salah, tanpa ekspor atau perubahan hasil ekspor sebelumnya. |
-| AC21 | Penyimpanan | Failure injection Credential Manager/preferences/delete tidak menghasilkan sukses palsu; password tidak muncul pada output tes/log. |
-| AC22 | Folder hasil | Bedakan folder hilang dan gagal membuka; tidak menebak lokasi atau mengubah status job. |
-| AC23 | Reflow | Regular/compact, label panjang, path panjang, DPI 100/125/150/200%, text scaling, dan multi-monitor; tidak menambah minimum melewati work area. |
-| AC24 | Keyboard | Semua aksi punya jalur keyboard; fokus aman; Tab order setelah reflow sesuai visual; grab/restore bersih. |
-| AC25 | Teknologi bantu | Name/role/value/state tabel, field, modal, dan hasil diperiksa di Windows; kekurangan tidak ditutupi screenshot. |
-| AC26 | Lifecycle/performa | 100 siklus sintetis tanpa kebocoran resource UI; pengukuran latency/working set mengikuti anggaran dan mesin yang dicatat. |
-| AC27 | Kontrak output | Regresi period layout, split output, numeric/raw values, PDF capture/publication, collision, overwrite, dan rollback tidak melemah. |
-| AC28 | Distribusi | Build source/frozen, resource allowlist, exact run/commit/artifact-ID readback; tidak menyamakan docs-green dengan penerimaan produk. |
+| AC01 | B shell and three special texts | Caption, one real Title.TLabel, results_label exactly once, preference-bound checkbox; source/frozen report actual text. |
+| AC02 | NPWP/year input | Leading zeroes preserved; Unicode digits/spaces/separators/two-digit year rejected; no auto-correction or worker start. |
+| AC03 | Double start | Click/Enter/Alt+M does not create a second job; fields locked during active work. |
+| AC04 | Setup/auth | Indeterminate without ETA; manual login has no “sudah login” button that approves the session itself. |
+| AC05 | Counters and 99% | Inventory units do not become SPT total; details use subset; missing field is not zero; 99% does not open output. |
+| AC06 | Initial selection | List populated but not selected; submit disabled; payload never automatically “all”. |
+| AC07 | Search | Filter clears selection; hidden IDs not sent; no-match differs from empty inventory. |
+| AC08 | Literal IDs | Tcl-character IDs treated as data; rows use local IID; ID order follows inventory. |
+| AC09 | Consent once | Duplicate requests/clicks produce at most one answer; invalid payload gets no approval. |
+| AC10 | Stale consent | Stop, terminal, close, new job, delayed filter/render, or `respond=False` does not reopen/approve the dialog. |
+| AC11 | Consent deadline | Timeout does not mean select-all or overwrite true; GUI does not reset the deadline. |
+| AC12 | Exact overwrite | Folder and all paths visible; PDF shown too if present; no folder means no approve; safe action gets focus. |
+| AC13 | Decline replacement | Button/X/Escape sends false; old files not republished; status waits for terminal, not success. |
+| AC14 | Replace semantics | Replaced files not claimed as merge; other files remain; new index only the current selection. |
+| AC15 | Final result | COMPLETE/PARTIAL only from controller; invalid output cannot be opened; subset selection stated. |
+| AC16 | Empty scope | Only an observed empty path + COMPLETE produces empty-success; error/empty filter is not empty-success. |
+| AC17 | PDF | No promise all PDFs fetched or fabricated counters; metadata alone is not called a download; PDF contract still passes. |
+| AC18 | Stop/close | Stopping differs from CANCELLED; cleanup/EOF finishes; old callbacks do not stop a new job. |
+| AC19 | Dirty settings | Simpan/Abaikan/Kembali, Escape, changes restored to initial values, and save failure has the correct state. |
+| AC20 | Login check | Separate operation, all login states mapped, SSO/timeout not wrong password, no export or change to previous export results. |
+| AC21 | Storage | Credential Manager/preferences/delete failure injection produces no false success; password does not appear in test output/logs. |
+| AC22 | Result folder | Distinguish missing folder from failed open; do not guess location or change job status. |
+| AC23 | Reflow | Regular/compact, long labels, long paths, DPI 100/125/150/200%, text scaling, and multi-monitor; no minimum beyond work area. |
+| AC24 | Keyboard | All actions have a keyboard path; safe focus; Tab order after reflow matches visual; clean grab/restore. |
+| AC25 | Assistive technology | Table/field/modal/result name/role/value/state checked on Windows; shortcomings not covered by screenshots. |
+| AC26 | Lifecycle/performance | 100 synthetic cycles without UI resource leaks; latency/working set measurements follow budget and recorded machine. |
+| AC27 | Output contract | Period layout, output split, numeric/raw values, PDF capture/publication, collision, overwrite, and rollback regressions do not weaken. |
+| AC28 | Distribution | Source/frozen build, resource allowlist, exact run/commit/artifact-ID readback; do not equate docs-green with product acceptance. |
 
-Pertahankan keluarga tes `test_desktop_selection_gui.py`, `test_desktop_selection_transport.py`, `test_desktop_consent_lifecycle.py`, `test_desktop_selected_capture.py`, `test_desktop_overwrite.py`, `test_desktop_overwrite_safety.py`, `test_desktop_requested_text.py`, `test_desktop_login_check.py`, serta `test_period_layout.py` dan `test_financial_*.py`. Tambahkan tes murni untuk state/copy dan tes widget untuk perbedaan B; jangan hanya menguji string HTML prototipe.
+Keep the test families `test_desktop_selection_gui.py`, `test_desktop_selection_transport.py`, `test_desktop_consent_lifecycle.py`, `test_desktop_selected_capture.py`, `test_desktop_overwrite.py`, `test_desktop_overwrite_safety.py`, `test_desktop_requested_text.py`, `test_desktop_login_check.py`, as well as `test_period_layout.py` and `test_financial_*.py`. Add pure tests for state/copy and widget tests for the B differences; do not only test prototype HTML strings.
 
-**Kebijakan eksekusi wajib:** sesuai [AGENTS][agents], pytest, product import, Tk/browser fixture, source/frozen self-test, build, dan EXE hanya di GitHub runner. Lokal hanya pemeriksaan dokumen/source/AST dan hash/metadata, bukan bukti runtime. Jangan mengubah workflow, ruleset, coverage, atau artifact verification demi mendapatkan GREEN. Ikuti [panduan pengembangan](../../pengembangan.md) dan [CI/rilis](../../ci-dan-rilis.md) pada branch pelaksanaan; pin exact head setiap klaim.
+**Mandatory execution policy:** per [AGENTS][agents], pytest, product imports, Tk/browser fixtures, source/frozen self-tests, builds, and EXE are GitHub-runner-only. Locally only document/source/AST and hash/metadata checks are allowed, not runtime evidence. Do not change workflows, rulesets, coverage, or artifact verification to get GREEN. Follow the [development guide](../../pengembangan.md) and [CI/release](../../ci-dan-rilis.md) on the implementation branch; pin exact head for every claim.
 
-Penerimaan Coretax/Excel/UI manual masih ditunda sampai konsolidasi perubahan siap. Dokumen ini tidak memulai portal live atau meminta data pajak asli. Rencanakan penerimaan berizin setelah implementasi gabungan, bukan menganggap fixture runner sebagai pengganti.
+Manual Coretax/Excel/UI acceptance remains postponed until the consolidated changes are ready. This document does not start a live portal or request real tax data. Plan authorized acceptance after the combined implementation, rather than treating runner fixtures as a substitute.
 
-## 16. Urutan implementasi setelah review
+<a id="16-urutan-implementasi-setelah-review"></a>
+## 16. Implementation order after review
 
-| Irisan | Lingkup perubahan | Gerbang |
+| Slice | Change scope | Gate |
 | --- | --- | --- |
-| 1 — State, copy, dan shell | Modul presentasi minimum, token/native styles, header terkunci, form + summary + tahap. | AC01–05; API controller dan protokol tidak berubah. |
-| 2 — Pemilihan dan penggantian | Terapkan visual B pada dialog existing; search/selection tetap eksplisit; expiry/stale/folder binding tetap aman. | AC06–14 dan AC18; regresi consent/overwrite. |
-| 3 — Proses, hasil, login | Copy terbaru subset/PDF; hasil sah; Pengaturan dirty/error; pemisahan cek login. | AC15–22; tidak ada data/counter palsu. |
-| 4 — Reflow dan aksesibilitas | Jendela kecil, DPI, keyboard, native accessibility, batching/performa berbukti. | AC23–26; tidak menyembunyikan informasi kritis. |
-| 5 — Regresi/distribusi | Seluruh kontrak output, source/frozen, exact artifact, lalu penerimaan manual yang disetujui. | AC27–28; keputusan rilis terpisah. |
+| 1 — State, copy, and shell | Minimal presentation modules, tokens/native styles, locked header, form + summary + stages. | AC01–05; controller API and protocol unchanged. |
+| 2 — Selection and replacement | Apply B visuals to existing dialogs; search/selection stays explicit; expiry/stale/folder binding stays safe. | AC06–14 and AC18; consent/overwrite regression. |
+| 3 — Progress, results, login | Latest subset/PDF copy; valid results; dirty/error Settings; login-check separation. | AC15–22; no fake data/counters. |
+| 4 — Reflow and accessibility | Small windows, DPI, keyboard, native accessibility, evidence-backed batching/performance. | AC23–26; do not hide critical information. |
+| 5 — Regression/distribution | All output contracts, source/frozen, exact artifact, then approved manual acceptance. | AC27–28; separate release decision. |
 
-Ini urutan irisan perubahan, bukan implementation plan berisi langkah eksekusi yang sudah disetujui. Jangan mengerjakan migrasi Python lagi atau membuat backend baru hanya karena nama file prototipe React. Pilih ukuran PR yang dapat direview; catat acceptance ID yang disentuh dan bukti yang masih kosong.
+This is an order of change slices, not an implementation plan of approved execution steps. Do not redo the Python migration or create a new backend just because of React prototype filenames. Choose reviewable PR sizes; record the acceptance IDs touched and the evidence still missing.
 
-## 17. Pemeliharaan spesifikasi dan drift
+<a id="17-pemeliharaan-spesifikasi-dan-drift"></a>
+## 17. Specification maintenance and drift
 
-Saat menambah fitur, gunakan [template fitur](../../ui-ux/checklist-fitur.md): kebutuhan pengguna, perubahan alur/status, data yang tersedia, efek tombol, batas privasi, tes, dan acceptance. Cantumkan code commit dan revision MagicPath yang dibandingkan. Dokumentasi harus membedakan: sudah ada di kode; perubahan tampilan yang ditetapkan; peningkatan UX belum diterapkan; serta perilaku prototipe yang bukan kontrak produksi.
+When adding a feature, use the [feature template](../../ui-ux/checklist-fitur.md): user needs, flow/state changes, available data, button effects, privacy limits, tests, and acceptance. List the code commit and MagicPath revision compared. Documentation must distinguish: already in code; specified display changes; UX improvements not yet implemented; and prototype behavior that is not a production contract.
 
-Keputusan drift B-TK-1 yang harus konsisten di dokumen pendamping: tidak lagi “semua masa otomatis”; tidak lagi mengecualikan seluruh PDF secara mutlak; hasil tidak selalu satu workbook per jenis; preserve humor/teks khusus; API consent dan semantik Escape/X mengikuti baseline; COMPLETE hanya subset. Perbarui `docs/ui-ux/README.md`, katalog bahasa, dan pola status bersama spesifikasi agar dua pedoman aktif tidak bertentangan.
+The B-TK-1 drift decisions that must be consistent in companion documents: no longer “semua masa otomatis”; no longer absolutely excluding all PDFs; results not always one workbook per type; preserve humor/special texts; consent API and Escape/X semantics follow baseline; COMPLETE only for the subset. Update `docs/ui-ux/README.md`, the language catalog, and status patterns together with the specification so the two active guides do not conflict.
 
-Ketika `main` bergerak, bandingkan minimal App/controller/interaction/worker/output/runtime, tes consent/teks, dan perubahan output/PDF sebelum implementasi. Tidak perlu merancang ulang B jika hanya CI yang berubah; tetapi perubahan event/selection/output harus direkonsiliasi sebelum membuat kode.
+When `main` moves, compare at minimum App/controller/interaction/worker/output/runtime, consent/text tests, and output/PDF changes before implementation. B does not need redesign if only CI changed; but event/selection/output changes must be reconciled before writing code.
 
-## 18. Bukti dan batas dokumen ini
+<a id="18-bukti-dan-batas-dokumen-ini"></a>
+## 18. Evidence and limits of this document
 
-Sumber dan tes baseline serta source TSX/CSS MagicPath B dibaca. Pratinjau tersimpan MagicPath diperiksa untuk struktur visual; belum ada pengujian interaksi semua state di browser, pengukuran aplikasi, atau uji Windows pada pekerjaan spesifikasi ini. Tidak ada perubahan MagicPath atau kode produk. Spesifikasi menyediakan keputusan dan kriteria uji, bukan klaim implementasi sudah bekerja.
+Baseline sources and tests and MagicPath B TSX/CSS source were read. Saved MagicPath previews were inspected for visual structure; there is not yet interaction testing of all states in a browser, application measurement, or Windows testing in this specification work. No MagicPath or product code was changed. The specification provides decisions and test criteria, not a claim that implementation already works.
 
-Baseline UI mempunyai blob `6fdae0910c3883ae9f7fa6b7e0f647020a0d520f`; controller `1d4c15b61e2071688ae82b29e6a85c1ada2a1dea`; interaction `a431e63ca8674bc620f9f53585bf1ecb6c2d2aba`; worker `bf184f0692e0be3efc2db52f823fa0acf0c39baf`; events `05f1816c21a2592f46f23170114149d049525751`; runtime `fdba1701a57dea6769813f3927a26078df409147`. Ini identitas sumber, bukan hasil build.
+The UI baseline has blob `6fdae0910c3883ae9f7fa6b7e0f647020a0d520f`; controller `1d4c15b61e2071688ae82b29e6a85c1ada2a1dea`; interaction `a431e63ca8674bc620f9f53585bf1ecb6c2d2aba`; worker `bf184f0692e0be3efc2db52f823fa0acf0c39baf`; events `05f1816c21a2592f46f23170114149d049525751`; runtime `fdba1701a57dea6769813f3927a26078df409147`. These are source identities, not build results.
 
-**Keputusan berikutnya:** review B-TK-1, terutama penyesuaian prototipe terhadap pemilihan SPT, consent penggantian, PDF, dan teks yang dikunci. Setelah disetujui, turunkan irisan pertama menjadi rencana implementasi dan tes runner.
+**Next decision:** review B-TK-1, especially the prototype adjustments for SPT selection, replacement consent, PDF, and locked texts. Once approved, derive the first slice into an implementation plan and runner tests.
 
 [app]: https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/spt_desktop/app.py
 [controller]: https://github.com/cepeter-job/spt-downloader/blob/be67f5153a07ce100048d67191a02ca1d0fca1db/spt_desktop/controller.py
@@ -439,3 +463,4 @@ Baseline UI mempunyai blob `6fdae0910c3883ae9f7fa6b7e0f647020a0d520f`; controlle
 [ttk]: https://docs.python.org/3.14/library/tkinter.ttk.html
 [wcag]: https://www.w3.org/TR/WCAG22/
 [keyboard]: https://learn.microsoft.com/en-us/windows/apps/design/accessibility/keyboard-accessibility
+

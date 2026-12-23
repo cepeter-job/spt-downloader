@@ -1,63 +1,74 @@
-# Audit dokumentasi pengembangan dan komentar kode — 21 Oktober 2026
+<a id="audit-dokumentasi-pengembangan-dan-komentar-kode--21-oktober-2026"></a>
+<a id="audit-dokumentasi-pengembangan-dan-komentar-kode-21-oktober-2026"></a>
+# Developer documentation and code comment audit — 21 October 2026
 
-[Kembali ke dokumentasi](../README.md) · [Peta kode](../peta-kode.md)
+[Back to documentation](../README.md) · [Code map](../peta-kode.md)
 
-## Basis dan cakupan
+<a id="basis-dan-cakupan"></a>
+## Basis and scope
 
-Audit memakai `main` pada `310ba143b1f3eb9739a29620ce3931e82fa5fd14`, setelah
-konsolidasi PR #66. Pemeriksaan mencakup README, indeks dokumentasi, panduan
-pengembangan, kebijakan Python, arsitektur, CI/rilis, serta implementasi dan tes
-yang dirujuk oleh panduan tersebut. Pada saat audit dimulai, PR #67 menangani
-fixture login; perubahan fixture itu berada di luar cakupan audit ini.
+The audit used `main` at `310ba143b1f3eb9739a29620ce3931e82fa5fd14`, after the
+PR #66 consolidation. The review covered the README, documentation index,
+development guide, Python policy, architecture, CI/release, and the
+implementation and tests referenced by those guides. When the audit began,
+PR #67 was handling login fixtures; those fixture changes were outside this
+audit's scope.
 
-Saat [PR #68](https://github.com/cepeter-job/spt-downloader/pull/68) dipublikasikan,
-PR #67 sudah tergabung pada `3b86549fba893c7307046fa0c3cdcf7801e4c01c`. Branch
-dokumentasi diselaraskan dengan main tersebut; diff terhadap main tetap hanya
-dokumentasi dan komentar. Basis temuan audit di atas tetap dipertahankan.
+When [PR #68](https://github.com/cepeter-job/spt-downloader/pull/68) was
+published, PR #67 had already merged into
+`3b86549fba893c7307046fa0c3cdcf7801e4c01c`. The documentation branch was aligned
+with that main; the diff against main remained documentation and comments only.
+The audit findings basis above is retained.
 
-Panduan aktif sudah menjelaskan sebagian besar kontrak data dan keselamatan.
-Koreksi difokuskan pada petunjuk yang tertinggal dan hubungan antara panduan
-dengan fungsi yang benar-benar dijalankan. Spesifikasi, benchmark, dan laporan
-acceptance historis dipertahankan sebagai bukti pada revisinya masing-masing.
+The active guides already document most data and safety contracts. Corrections
+focused on outdated instructions and on the relationship between the guides
+and the functions actually executed. Specifications, benchmarks, and historical
+acceptance reports are retained as evidence at their respective revisions.
 
-## Temuan dan perubahan
+<a id="temuan-dan-perubahan"></a>
+## Findings and changes
 
-| Temuan pada baseline | Dampak bagi kontributor | Perubahan yang dilakukan |
+| Baseline finding | Impact on contributors | Change made |
 | --- | --- | --- |
-| README masih menyebut persiapan Python 3.14; contoh artifact belum memuat suffix attempt yang dipakai workflow. | Tahap migrasi dan artifact yang harus dipilih menjadi tidak jelas. | README menunjuk kebijakan Python produksi dan nama artifact lengkap; pemilihan menyertakan run/attempt serta artifact ID. |
-| Panduan menyebut batas GitHub-runner-only tetapi alur utamanya langsung berupa pengujian/build lokal. | Pembaca dapat mengikuti contoh pada lingkungan yang tidak diizinkan oleh AGENTS.md. | [Pengembangan](../pengembangan.md) mendahulukan PR, checks, run, dan dispatch; perintah lingkungan/test/build menjadi referensi runner. |
-| Panduan artifact dan pembaruan lock belum cukup membedakan inspeksi file lokal dari helper yang mengimpor produk. | Verifier atau updater dapat disangka pemeriksaan sumber yang boleh dijalankan lokal. | [CI/rilis](../ci-dan-rilis.md) dan [kebijakan Python](../python-314.md) menjelaskan konteks runner dan interpreter; hash/metadata tetap dibedakan dari eksekusi. |
-| Peta modul belum mencakup beberapa pemilik bukti dan belum menghubungkan fungsi dengan alur/pengujian. | Kontributor harus menelusuri banyak file sebelum tahu tempat perubahan, terutama batas GUI/worker dan dua tahap publikasi. | [Arsitektur](../arsitektur.md) melengkapi pemilik modul; [peta kode](../peta-kode.md) menghubungkan entry point, fungsi, bentuk data, dan tes. |
-| Alasan di balik sebagian cabang penting masih tersirat atau hanya dijelaskan dalam komentar Inggris. | Refactor berisiko salah memahami fallback, kelengkapan, Stop, kepemilikan file/proses, atau cakupan shard. | Komentar `#` bahasa Indonesia menjelaskan invariant terpilih pada capture/export, desktop, dan helper CI. |
+| README still mentioned Python 3.14 setup; the artifact example did not yet include the attempt suffix used by the workflow. | The migration steps and which artifact to select were unclear. | README points to the production Python policy and full artifact names; selection includes run/attempt and artifact ID. |
+| The guides stated the GitHub-runner-only boundary, but the main flow went straight to local testing/building. | Readers could follow examples in environments not permitted by AGENTS.md. | [Development](../pengembangan.md) puts PR, checks, run, and dispatch first; environment/test/build commands become runner reference. |
+| The artifact and lock-update guides did not sufficiently distinguish local file inspection from helpers that import the product. | A verifier or updater could be mistaken for a source check permitted to run locally. | [CI/release](../ci-dan-rilis.md) and [Python policy](../python-314.md) explain runner and interpreter context; hash/metadata remain distinguished from execution. |
+| The module map did not yet cover some evidence owners and did not connect functions to flows/tests. | Contributors had to trace many files before knowing where to change, especially the GUI/worker boundary and the two publication stages. | [Architecture](../arsitektur.md) completes module owners; [code map](../peta-kode.md) connects entry points, functions, data shapes, and tests. |
+| The reasons behind some important branches were still implicit or explained only in English comments. | A refactor risked misunderstanding fallback, completeness, Stop, file/process ownership, or shard scope. | Indonesian-language `#` comments explain selected invariants in capture/export, desktop, and CI helpers. |
 
-## Batas perubahan kode
+<a id="batas-perubahan-kode"></a>
+## Code change limits
 
-Perubahan pada berkas Python hanya komentar `#`. Docstring, signature, impor,
-nilai default, algoritme, schema, exception, dan perintah tetap sama. Tidak ada
-perubahan fixture, dependensi, resource template, atau workflow. Komentar dipilih
-untuk menjelaskan maksud dan alasan, bukan menerjemahkan setiap baris kode.
+Changes to Python files are `#` comments only. Docstrings, signatures, imports,
+default values, algorithms, schemas, exceptions, and commands remain the same.
+There are no changes to fixtures, dependencies, template resources, or workflows.
+Comments were chosen to explain intent and reasons, not to translate every line
+of code.
 
-Pemeriksaan struktur AST dan token nonkomentar membandingkan file yang berubah
-dengan baseline tanpa mengimpor modul produk. Kesetaraan ini membuktikan cakupan
-edit sumber; bukan bukti bahwa pytest, browser, GUI, build, atau acceptance live
-telah dijalankan. Komentar dalam `.py` tetap memicu jalur CI penuh, dan perubahan
-byte resource worker tetap mengubah fingerprint sumber.
+AST structure and non-comment token checks compared the changed files with the
+baseline without importing product modules. This equivalence proves the scope
+of source edits; it is not proof that pytest, browser, GUI, build, or live
+acceptance were run. Comments in `.py` still trigger the full CI path, and worker
+resource byte changes still alter the source fingerprint.
 
-## Verifikasi dan pemeliharaan
+<a id="verifikasi-dan-pemeliharaan"></a>
+## Verification and maintenance
 
-Review memeriksa kecocokan nama fungsi/tes, path dan anchor lokal, pin serta bentuk
-artifact terhadap sumber, dan `git diff --check`. Hasil CI kandidat harus dibaca
-pada PR/run yang memuat perubahan ini; hasil run baseline atau laporan lama
-tidak diwariskan sebagai bukti kandidat. Bedakan SHA head PR dari SHA merge yang
-di-checkout workflow, dan catat nomor attempt.
+Review checked function/test name matches, local paths and anchors, pins and
+artifact forms against the source, and `git diff --check`. Candidate CI results
+must be read on the PR/run containing these changes; baseline run results or old
+reports are not inherited as candidate evidence. Distinguish the PR head SHA
+from the merge SHA checked out by the workflow, and record the attempt number.
 
-Pemeriksaan sumber pada 21 berkas Python memastikan AST, token nonkomentar,
-dan seluruh baris nonkomentar identik dengan baseline. Pemeriksaan tautan mencakup
-265 path/anchor lokal dalam sembilan dokumen yang berubah. Review independen
-memperjelas satu komentar pada catatan observasi JSON: `request_json` tetap
-menyimpan metadata request terbatas; yang tidak ditahan pada catatan tersebut
-adalah objek request/response driver dan byte body respons.
+Source checks on 21 Python files confirmed that AST, non-comment tokens, and all
+non-comment lines are identical to the baseline. Link checks covered 265 local
+paths/anchors across nine changed documents. Independent review clarified one
+comment in the JSON observation notes: `request_json` still stores limited
+request metadata; what is not retained in that note is the driver
+request/response object and the response body bytes.
 
-Jika kontrak berubah lagi, perbarui panduan pemilik topik, peta fungsi yang
-terpengaruh, dan komentar yang menjelaskan invariant tersebut pada PR yang sama.
-Jangan memperbarui snapshot historis agar tampak seperti hasil versi terbaru.
+If the contract changes again, update the topic owner guide, the affected
+function map, and the comments explaining those invariants in the same PR. Do
+not update historical snapshots to make them look like the latest version's
+results.
+

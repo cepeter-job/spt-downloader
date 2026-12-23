@@ -2,7 +2,7 @@
 
 Keep changes small, explicit and covered by behavior tests. Before merging a PR, verify the latest `main` and review how the preceding merged PR's functions, tests and contracts interact with your change.
 
-Start with the [code map](docs/peta-kode.md) and read **only the relevant sections** of the [development contract index](docs/contracts/README.md) before changing behavior. These contracts still apply; the index is not permission to broaden them. Update the owning guide when behavior, architecture, output or verification changes. Keep detailed profiles, measurements and issue history out of this file. Panduan kontributor: [docs/README.md](docs/README.md).
+Start with the [code map](docs/peta-kode.md) and read **only the relevant sections** of the [development contract index](docs/contracts/README.md) before changing behavior. These contracts still apply; the index is not permission to broaden them. Update the owning guide when behavior, architecture, output or verification changes. Keep detailed profiles, measurements and issue history out of this file. Contributor guide: [docs/README.md](docs/README.md).
 
 ## Data and access safety
 

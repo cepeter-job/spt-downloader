@@ -1,44 +1,62 @@
-# Diagnostik lokal untuk bugfixing — Implementation Plan
+<a id="diagnostik-lokal-untuk-bugfixing--implementation-plan"></a>
+<a id="diagnostik-lokal-untuk-bugfixing-implementation-plan"></a>
+# Local diagnostics for bug fixing — Implementation Plan
 
-**Goal:** PR terpisah dari main b8c0389 menambahkan logging lokal yang membantu mencari sumber kegagalan tanpa merekam data pajak, rahasia, atau mengubah hasil pekerjaan.
-**Architecture:** Satu sink JSONL per proses/session dengan antrian terbatas. Instrumentasi memakai event/field allowlist, bukan menyalin stdout/stderr atau objek aplikasi. GUI, worker dan CLI berbagi modul stdlib; korelasi job memakai digest dari ID pekerjaan, bukan NPWP/record ID.
-**Tech Stack:** CPython 3.14.8/GIL; stdlib; DirectoryGuard Windows yang sudah ada. Tidak ada dependency/CI/PR18 change, telemetry, browser tracing atau upload otomatis.
-**Spec:** kontrak di bawah adalah lingkup implementasi yang diminta pengguna; bukan klaim acceptance sampai gate runner lulus.
+**Goal:** A PR separate from main b8c0389 adds local logging that helps locate failure sources without recording tax data, secrets, or changing job results.
 
-## Kontrak dan batas
+**Architecture:** One JSONL sink per process/session with a bounded queue. Instrumentation uses an event/field allowlist, not copying stdout/stderr or application objects. GUI, worker, and CLI share stdlib modules; job correlation uses a digest of the job ID, not an NPWP or record ID.
 
-- Path desktop: `%LOCALAPPDATA%\SPTDownloader\logs`; CLI menggunakan workspace diagnostik yang sama pada Windows, state lokal pada Linux. `SPT_LOG_ROOT` boleh menunjuk direktori absolut khusus diagnostik; tidak digunakan untuk mengarahkan hasil pajak. Tidak membuat log saat import. Root relatif ditolak.
-- Level `SPT_LOG_LEVEL=INFO|DEBUG|OFF`; INFO lifecycle, fase, hasil/error; DEBUG progress dan detail penolakan protokol. Tidak ada mode unsafe/HTTP bodies. OFF tidak mematikan validasi produk, audit workbook atau checkpoint.
-- JSONL schema 1: UTC, severity, fixed event, role, session UUID, job reference digest, sequence, elapsed/duration, fixed phase/status/operation, counters, exit/error codes. Error hanya tipe allowlist serta maksimal delapan frame file/function/line allowlist. Tidak ada message exception, chain, locals, source line, full path, URL, NPWP/tahun/nama WP, akun/sandi/cookie/token, request/reply payload, nama/hash PDF, environment, raw stdout/stderr.
-- Maksimal record 4 KiB, antrian 256 record; overflow dicatat sebagai hitungan dropped. I/O hanya pada thread sink. Flush/close menunggu maksimal dua detik, tidak mengubah exception/exit/protokol bisnis.
-- File unik per session/segmen, maksimal 1 MiB per file dan tiga segmen per session. Retensi tujuh hari dan anggaran 32 file per folder; cleanup hanya nama format milik logger dan file regular satu hardlink yang tidak aktif. File aktif tidak dihapus; jika kapasitas tidak bisa direklamasi, logging boleh berhenti tanpa menggagalkan aplikasi. Dokumen menyebut batas konkurensi/kerusakan storage, bukan jaminan forensik.
-- Windows lexical directory guards, exclusive file creation, no-follow checks, inode validation; path redirect/reparse ditolak. Tidak menghapus checkpoint, profil, output atau file asing. Tidak ada janji perlindungan terhadap administrator/proses malicious yang menguasai akun atau filesystem.
-- Fase: startup/setup, authentication, inventory/details, consent, PDF, export/verify/publish/rollback, Stop/forced cleanup, reconciliation terminal, GUI callback/poll. Logger tidak menetapkan COMPLETE dan tidak membaca data sumber untuk diagnostik.
-- Akses pengguna: tombol `Buka folder log` pada Pengaturan, tanpa mengubah teks terkunci. Kegagalan membuka log memakai pesan aman. CLI normal dan worker protocol stdout tidak diduplikasi ke file.
+**Tech Stack:** CPython 3.14.8/GIL; stdlib; the existing Windows DirectoryGuard. No dependency/CI/PR18 change, telemetry, browser tracing, or automatic upload.
+
+**Spec:** The contract below is the implementation scope requested by the user; it is not an acceptance claim until the runner gate passes.
+
+<a id="kontrak-dan-batas"></a>
+## Contract and limits
+
+- Desktop path: `%LOCALAPPDATA%\SPTDownloader\logs`; CLI uses the same diagnostic workspace on Windows, local state on Linux. `SPT_LOG_ROOT` may point to a dedicated absolute diagnostic directory; it is not used to redirect tax results. No logs are created on import. Relative roots are rejected.
+
+- Level `SPT_LOG_LEVEL=INFO|DEBUG|OFF`; INFO records lifecycle, phases, outcomes/errors; DEBUG adds progress and protocol-refusal details. No unsafe mode or HTTP bodies. OFF does not disable product validation, workbook audit, or checkpoints.
+
+- JSONL schema 1: UTC, severity, fixed event, role, session UUID, job reference digest, sequence, elapsed/duration, fixed phase/status/operation, counters, exit/error codes. Errors contain only allowlisted types and at most eight allowlisted file/function/line frames. No exception message, chain, locals, source line, full path, URL, NPWP/year/WP name, account/password/cookie/token, request/reply payload, PDF name/hash, environment, or raw stdout/stderr.
+
+- Maximum record 4 KiB, queue 256 records; overflow is recorded as a dropped count. I/O runs only on the sink thread. Flush/close waits at most two seconds and does not change business exceptions, exit codes, or protocol.
+
+- One unique file per session/segment, maximum 1 MiB per file and three segments per session. Seven-day retention and a 32-file budget per folder; cleanup applies only to logger-owned names and regular single-hardlink inactive files. Active files are not deleted; if capacity cannot be reclaimed, logging may stop without failing the application. The document states concurrency/storage-damage limits, not a forensic guarantee.
+
+- Phases: startup/setup, authentication, inventory/details, consent, PDF, export/verify/publish/rollback, Stop/forced cleanup, terminal reconciliation, GUI callback/poll. The logger does not set COMPLETE and does not read source data for diagnostics.
+
+- User access: the **Open log folder** button in Settings, without changing locked text. Failure to open logs uses a safe message. CLI normal output and worker protocol stdout are not duplicated to the file.
 
 ## Review focus
 
-1. Injection melalui exception/field/frame tidak boleh tersimpan, bahkan ketika level DEBUG.
-2. Disk full/permission/rotation/thread failure tidak boleh mengganti outcome produk.
-3. GUI/worker tidak berbagi handler atau file aktif; queue dan retensi tetap terbatas.
-4. Stop/stale IPC/exit mismatch tidak boleh menjadi COMPLETE atau consent ulang.
-5. Frozen build benar-benar memuat modul diagnostik; self-test menulis/membaca log sintetis di scratch, bukan profil pengguna.
+1. Injection through exception/field/frame must not be stored, even at DEBUG.
 
-## Eksekusi
+2. Disk full/permission/rotation/thread failure must not change the product outcome.
 
-- [x] T1: Tambah kontrak sintetis backend dan integrasi; publish test-only PR; baca RED GitHub runner sebelum source.
-- [x] T2: Implementasi diagnostic_store.py dan diagnostics.py, instrumentasi entry/controller/worker/runtime/capture/PDF/export/publish/GUI. Pertahankan API bisnis.
-- [ ] T3: Review independen source + privacy/path/concurrency; perbaiki blocker; jalankan full Windows/portable/source/frozen/build via workflow yang ada.
-- [ ] T4: Baca artefak exact ID/digest/report; dokumentasikan cara mereproduksi bug dan batas logging. PR tetap terpisah dan tidak merged.
+3. GUI/worker must not share a handler or active file; queue and retention stay bounded.
 
-## Referensi desain
+4. Stop/stale IPC/exit mismatch must not become COMPLETE or re-consent.
 
-Python Logging Cookbook: file handler multi-proses tidak boleh memakai file bersama tanpa serialisasi; OWASP Logging Cheat Sheet: allowlist, minimisasi data, pengujian kegagalan logging, batas penyimpanan. Tidak ada sertifikasi kepatuhan hukum atau security audit menyeluruh yang diklaim.
+<a id="eksekusi"></a>
+## Execution
 
-## Bukti antara dan penutupan
+- [x] T1: Add synthetic backend contract and integration; publish test-only PR; read RED GitHub runner before source.
 
-T1 test-only `cb170751e4155be9857166daf36656b8d28e6af7` pada run `38682575566` membuktikan 40 kegagalan kontrak baru dengan 748 tes lama lulus. Integrasi `f4b37ae39d6c748d7fddaaf0ba1642e3528965a7`, run `38683897790`, mengungkap sembilan kegagalan Windows (786 lulus) dan satu portable; root discovery, concurrent mkdir, metadata retensi Windows, orphan lease, dan Stop sebelum izin kemudian diperbaiki setelah bukti itu.
+- [ ] T3: Independent source + privacy/path/concurrency review; fix blockers; run full Windows/portable/source/frozen/build through the existing workflow.
 
-Commit `66cf0ad98b538c9a2e554af193a5e5a578359f44`, run `38686052589`, lulus 794 tes Windows dan seluruh 369 portable, tetapi satu race test masih gagal bersama peringatan finalizer Tk di luar thread GUI. Fixture self-test baru belum melakukan `gc.collect()` pada thread GUI seperti fixture native lainnya. Cleanup itu ditambahkan tanpa mengubah batas waktu/semua assertion race; dua thread yang benar-benar mencapai mkdir kini juga dipastikan. Tidak ada pelonggaran protokol, default logger, CI, atau skip tes.
+- [ ] T4: Read exact ID/digest/report artifacts; document how to reproduce the bug and logging limits. PR stays separate and is not merged.
 
-Review sumber/integrasi privasi dan perbaikan dilakukan secara independen. T3/T4 hanya ditutup setelah run final dan artefak commit yang sama berhasil; koordinat immutable dan hasil terbarunya dicatat di [PR #19](https://github.com/cepeter-job/spt-downloader/pull/19), agar bukti historis di dokumen ini tidak dianggap sebagai hasil commit setelahnya. Penerimaan portal nyata, integrasi PR #18, dan merge tidak termasuk pekerjaan logging ini.
+<a id="referensi-desain"></a>
+## Design references
+
+Python Logging Cookbook: multi-process file handlers must not share a file without serialization; OWASP Logging Cheat Sheet: allowlist, data minimization, logging failure tests, storage limits. No legal compliance certification or full security audit is claimed.
+
+<a id="bukti-antara-dan-penutupan"></a>
+## Interim evidence and closure
+
+T1 test-only `cb170751e4155be9857166daf36656b8d28e6af7` on run `38682575566` proved 40 new contract failures with 748 old tests passing. Integration `f4b37ae39d6c748d7fddaaf0ba1642e3528965a7`, run `38683897790`, exposed nine Windows failures (786 passed) and one portable; root discovery, concurrent mkdir, Windows retention metadata, orphan lease, and Stop before permission were later fixed after that evidence.
+
+Commit `66cf0ad98b538c9a2e554af193a5e5a578359f44`, run `38686052589`, passed 794 Windows tests and all 369 portable tests, but one race test still failed together with a Tk finalizer warning outside the GUI thread. The new self-test fixture had not called `gc.collect()` on the GUI thread like other native fixtures. That cleanup was added without changing all race assertion timeouts; two threads that truly reach mkdir are now also asserted. No protocol, default logger, CI, or test skips were relaxed.
+
+Source/integration privacy review and fixes were done independently. T3/T4 are closed only after the final run and artifacts from the same commit succeed; immutable coordinates and the latest result are recorded in [PR #19](https://github.com/cepeter-job/spt-downloader/pull/19), so the historical evidence in this document is not treated as the result of later commits. Real portal acceptance, PR #18 integration, and merge are not part of this logging work.
+

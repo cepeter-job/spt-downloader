@@ -1,118 +1,128 @@
-# PDF laporan keuangan melalui POST
+<a id="pdf-laporan-keuangan-melalui-post"></a>
+# Financial statement PDF via POST
 
-[Kembali ke arsitektur](arsitektur.md)
+[Back to architecture](arsitektur.md)
 
-Induk Badan dapat menampilkan dokumen yang sudah ada melalui tombol **Unduh**,
-tanpa href PDF permanen. URL `blob:` dibuat di browser setelah respons diterima;
-URL tersebut bukan alamat sumber yang dapat dipakai ulang pada sesi berikutnya.
+The Induk Badan can display existing documents through the **Unduh** button,
+without a permanent PDF href. A `blob:` URL is created in the browser after the
+response is received; that URL is not a reusable source address for the next
+session.
 
-## Binding sumber yang ditinjau
+<a id="binding-sumber-yang-ditinjau"></a>
+## Reviewed source binding
 
-Pada bundle corporate `525.ec1edffbb4a91d20.js`, komponen
-`rshshr-citr-main-form` memasang koleksi `FinancialStatement` pada
-`ui-grid-documents`. Event `buttonDownloadClick` menyerahkan baris ke
-`onDownloadDocuments`; handler membentuk `DocumentId` dari baris dan
-`TaxpayerAggregateIdentifier` dari wajib pajak terpilih. Service pada bundle
-`main.cccfdb820c20596c.js` mengirim POST `/documentmanagement/api/download`
-dengan respons blob. Interceptor menambahkan autentikasi dan `Request_From`,
-serta dapat mengganti identitas wajib pajak pada konfigurasi portal.
+In corporate bundle `525.ec1edffbb4a91d20.js`, the `rshshr-citr-main-form`
+component attaches the `FinancialStatement` collection to
+`ui-grid-documents`. The `buttonDownloadClick` event hands the row to
+`onDownloadDocuments`; the handler builds `DocumentId` from the row and
+`TaxpayerAggregateIdentifier` from the selected taxpayer. A service in bundle
+`main.cccfdb820c20596c.js` sends POST `/documentmanagement/api/download` with a
+blob response. The interceptor adds authentication and `Request_From`, and may
+replace the taxpayer identity in the portal configuration.
 
-| Bundle | SHA-256 yang ditinjau |
+| Bundle | Reviewed SHA-256 |
 | --- | --- |
 | `525.ec1edffbb4a91d20.js` | `fcd6d4a9244d6562a294675e802732562a9510621fbb9abbe651fa4de143048d` |
 | `main.cccfdb820c20596c.js` | `696ac66dc2897c937c7df7b466382dffdf25651837a20e0a4d4235787f3c9afd` |
 
-Handler yang sama juga melayani lampiran lain. Nama endpoint, teks Unduh, ikon,
-ekstensi file, atau URL blob saja tidak membuktikan kepemilikan laporan keuangan.
-Pemeriksaan sumber statis menjelaskan maksud klien; hasil unduhan nyata tetap
-memerlukan pemeriksaan sesi, identitas dan byte pada setiap pengambilan.
+The same handler also serves other attachments. The endpoint name, Unduh text,
+icon, file extension, or blob URL alone does not prove financial-statement
+ownership. Static source inspection explains client intent; real download
+results still require session, identity, and byte checks on every retrieval.
 
-## Batas adapter
+<a id="batas-adapter"></a>
+## Adapter boundaries
 
-Kolektor harus lebih dahulu berhasil membaca panel Induk yang terlihat dan
-terikat ke tab/view saat ini. Jika penantian Induk gagal, Audit mencatat kegagalan
-panel dan lampiran PARTIAL; alur POST belum dijalankan. Bedakan kondisi ini dari
-penolakan kontrol/build atau respons PDF setelah discovery.
+The collector must first successfully read the visible Induk panel bound to the
+current tab/view. If the Induk wait fails, Audit records a panel failure and
+PARTIAL attachments; the POST flow has not yet run. Distinguish this condition
+from a control/build refusal or a PDF response after discovery.
 
-Penantian panel memakai satu tenggat 30 detik. Setiap pembacaan locator mendapat
-sisa waktu yang tersedia, maksimum satu detik, dengan pemeriksaan Stop sebelum
-setiap pembacaan. Pembacaan terakhir yang selesai sesudah tenggat tidak boleh
-mengizinkan capture. Ini menghindari pengulangan batas mikro 100 ms pada Induk
-yang sibuk tanpa memperpanjang tenggat total atau melonggarkan binding panel.
-Setelah tenggat habis, satu probe struktur memiliki batas terpisah satu detik;
-hasilnya hanya membantu diagnosis dan tidak mengizinkan unduhan.
+The panel wait uses one 30-second deadline. Each locator read gets the remaining
+available time, at most one second, with a Stop check before every read. A
+final read that completes after the deadline must not allow capture. This
+avoids repeated 100 ms micro-limits on a busy Induk without extending the total
+deadline or loosening panel binding. After the deadline expires, one structure
+probe has a separate one-second limit; its result only aids diagnosis and does
+not allow download.
 
-Adapter hanya mengaktifkan tombol yang terikat ke tabel laporan keuangan pada
-Induk Badan yang sedang diverifikasi. Bundle yang digunakan halaman harus cocok
-dengan pin di atas. Kontrol atau build yang tidak didukung tetap PARTIAL.
-Detail dari SPT Dilaporkan memakai path yang teramati
+The adapter enables only buttons bound to the financial-statement table on the
+Induk Badan being verified. The bundle used by the page must match the pins
+above. Unsupported controls or builds remain PARTIAL. Details from SPT
+Dilaporkan use the observed path
 `/returnsheets/id-ID/corporate-income-tax-return/{taxpayer}/{record}/ICT_RCIT/{context}`.
-Adapter mengikat posisi taxpayer dan record ke pilihan terverifikasi; context
-harus satu segmen UUID yang sudah ada pada URL aktif. Context tidak dibentuk
-atau ditebak. Detail submitted tersebut mendukung query mode baca yang teramati
-secara literal `?view=true`, selain bentuk tanpa query yang sudah didukung.
-Duplikat, parameter tambahan, encoding alternatif, kapitalisasi lain dan nilai
-selain `true` ditolak. Route lama `corporatereturnsheets/{taxpayer}/{record}`
-tetap didukung tanpa query. Jenis route/form lain, fragment, segmen tambahan,
-atau perpindahan URL lengkap sesudah discovery tidak mengizinkan POST.
-`Request_From` tetap harus sama persis dengan URL dokumen, termasuk query mode
-baca. Flag ini tidak memberikan izin POST untuk endpoint atau scope lain.
-Konteks browser milik desktop/CLI dibuat dengan Service Worker diblokir agar
-request tidak dapat melewati route pemeriksaan. POST pada konteks reuse/CDP
-yang kebijakannya tidak dibuktikan tetap tidak didukung; href biasa tetap dapat
-melalui pemeriksaan GET yang sudah ada.
+The adapter binds the taxpayer and record positions to the verified selection;
+context must be one UUID segment already present in the active URL. Context is
+not constructed or guessed. Those submitted details support the observed
+read-mode query literally `?view=true`, in addition to the already supported
+no-query form. Duplicates, extra parameters, alternative encodings, other
+capitalization, and values other than `true` are rejected. The old route
+`corporatereturnsheets/{taxpayer}/{record}` remains supported without a query.
+Other route/form types, fragments, extra segments, or complete URL navigation
+after discovery do not allow POST. `Request_From` must remain exactly equal to
+the document URL, including the read-mode query. This flag grants no POST
+permission for other endpoints or scopes. Browser contexts owned by the
+desktop/CLI are created with the Service Worker blocked so requests cannot
+bypass inspection routes. POST in reuse/CDP contexts whose policy is not proven
+remains unsupported; ordinary hrefs can still pass through the existing GET
+inspection.
 
-Request aplikasi ditangkap dan dibatalkan sebelum dikirim. Adapter memeriksa
-method POST, frame utama, origin dan path persis, dua field body yang ditinjau,
-identitas wajib pajak akhir, serta `Request_From` yang cocok dengan detail aktif.
-Request ganda, perpindahan scope dan tindakan tulis lain membatalkan pengambilan.
-Body dan header autentikasi yang diperlukan hanya hidup sementara dalam memori;
-keduanya tidak masuk log, checkpoint atau laporan riset.
+Application requests are captured and canceled before being sent. The adapter
+checks the POST method, main frame, exact origin and path, the two reviewed
+body fields, final taxpayer identity, and a `Request_From` matching the active
+details. Duplicate requests, scope switches, and other write actions cancel the
+retrieval. Required authentication body and headers live only temporarily in
+memory; they do not enter logs, checkpoints, or research reports.
 
-Satu replay memakai browser terautentikasi yang sama dan reader stream PDF yang
-sudah ada. Redirect ditolak, ukuran dokumen yang diterima dibatasi 20 MiB,
-MIME harus PDF, dan signature, trailer serta SHA-256 harus valid. Batas reader
-bukan jaminan bahwa browser tidak melakukan buffering jaringan internal.
-Stop tetap diperiksa sebelum request, selama pembacaan dan sebelum penyimpanan.
-Route sementara, reader dan envelope request selalu dibersihkan.
+One replay uses the same authenticated browser and the existing PDF stream
+reader. Redirects are refused, the accepted document size is limited to 20 MiB,
+the MIME must be PDF, and the signature, trailer, and SHA-256 must be valid.
+The reader limit is not a guarantee that the browser performs no internal
+network buffering. Stop is still checked before the request, during reading,
+and before storage. Temporary routes, readers, and request envelopes are
+always cleaned up.
 
-Callback route mencatat penolakan pertama sebagai `pdf.request_rejected`
-sebelum error lanjutan melaporkan state invalid. Field `pdf_guard` hanya menerima
-enam tahap tetap: `context`, `route`, `count`, `body`, `authentication`, dan
-`replay`. Frame module/function/baris yang diizinkan menunjuk pemeriksaan awal;
-pemeriksaan field, nilai, identitas akhir dan header tetap terpisah agar lokasi
-penolakannya dapat dibedakan tanpa mencatat nilainya. Pesan exception, traceback
-mentah, URL, header, body, nama file dan identifier tidak disimpan. Exception
-diringkas saat callback masih berjalan, tanpa menahannya untuk log berikutnya.
-Event ini hanya bukti diagnosis; semua izin request dan syarat byte COMPLETE
-tetap berlaku, dan Stop tetap cancellation.
+The route callback records the first refusal as `pdf.request_rejected` before
+follow-up errors report invalid state. The `pdf_guard` field accepts only six
+fixed stages: `context`, `route`, `count`, `body`, `authentication`, and
+`replay`. Allowed module/function/line frames point to the initial check;
+field, value, final-identity, and header checks stay separate so the refusal
+location can be distinguished without recording its value. Exception messages,
+raw tracebacks, URLs, headers, bodies, filenames, and identifiers are not
+stored. Exceptions are summarized while the callback is still running, without
+retaining them for later logs. This event is diagnosis evidence only; all
+request permissions and COMPLETE byte requirements still apply, and Stop
+remains cancellation.
 
-Nilai Authorization sementara dibatasi **65536 karakter**, termasuk prefix tipe
-token. Batas lokal 8192 karakter sebelumnya menolak header interceptor yang lebih
-besar; ini merupakan budget memori aplikasi, bukan ukuran token yang ditentukan
-oleh [OAuth RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.1).
-Header yang hilang, kosong, memuat karakter tidak aman atau melewati budget tetap
-ditolak. Nilai yang tertangkap harus diteruskan persis pada satu replay yang sama;
-adapter tidak membuat/mengubah kredensial atau memberikan izin POST tambahan.
-Pemeriksaan presence, ukuran dan sintaks memiliki frame error terpisah.
+Temporary Authorization values are limited to **65536 characters**, including
+the token-type prefix. The previous local 8192-character limit refused larger
+interceptor headers; this is an application memory budget, not a token size
+defined by [OAuth RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.1).
+Missing, empty, unsafe-character, or over-budget headers are still refused.
+Captured values must be passed exactly on the same single replay; the adapter
+does not create/change credentials or grant additional POST permission.
+Presence, size, and syntax checks have separate error frames.
 
-Setelah seluruh validasi envelope lolos, `pdf.request_captured` hanya mencatat
-kategori tetap `authorization_budget=within_8k` atau `above_8k`. Panjang persis,
-header dan token tidak dicatat. Event capture ini dapat mendahului kegagalan
-request ganda, replay, respons atau byte; hanya deklarasi PDF COMPLETE dengan
-byte/hash dan custody yang sesuai membuktikan hasil unduhan.
+After all envelope validations pass, `pdf.request_captured` records only the
+fixed category `authorization_budget=within_8k` or `above_8k`. Exact lengths,
+headers, and tokens are not recorded. This capture event may precede
+duplicate-request, replay, response, or byte failures; only a COMPLETE PDF
+declaration with matching bytes/hash and custody proves the download result.
 
-Hanya byte yang lolos seluruh pemeriksaan menjadi deklarasi COMPLETE. Nama
-file, tautan relatif, penahanan stream, pemeriksaan salinan dan publikasi memakai
-kontrak PDF yang sama dengan href biasa. Kegagalan atau kontrol yang tidak dikenal
-tetap PARTIAL. Adapter tidak memberi izin umum untuk POST, tidak membuat dokumen
-jarak jauh, dan tidak menebak identifier dokumen.
+Only bytes that pass every check become a COMPLETE declaration. Filenames,
+relative links, stream retention, copy checks, and publication use the same PDF
+contract as ordinary hrefs. Failures or unknown controls remain PARTIAL. The
+adapter grants no general POST permission, creates no remote documents, and
+does not guess document identifiers.
 
-## Verifikasi
+<a id="verifikasi"></a>
+## Verification
 
-Fixture sintetis Edge pada GitHub runner memeriksa binding kontrol, autentikasi,
-satu replay, penolakan scope/body/build yang salah, redirect, byte tidak valid,
-batas ukuran dan Stop. Hasil sintetis dan artifact CI tidak membuktikan bahwa
-akun nyata sudah berhasil mengunduh laporan keuangan. Operator berizin tetap
-memeriksa hasil live melalui [penerimaan manual](penerimaan-manual.md), tanpa
-mengirim data wajib pajak atau kredensial ke repository.
+Synthetic Edge fixtures on GitHub runners verify control binding,
+authentication, single replay, wrong scope/body/build refusals, redirects,
+invalid bytes, size limits, and Stop. Synthetic results and CI artifacts do
+not prove that a real account successfully downloaded a financial statement.
+The authorized operator still checks live results through [manual
+acceptance](penerimaan-manual.md), without sending taxpayer data or credentials
+to the repository.
+

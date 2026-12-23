@@ -1,35 +1,39 @@
-# Pemilihan jamak penghapusan KKP
+<a id="pemilihan-jamak-penghapusan-kkp"></a>
+# KKP multi-delete selection
 
-Status: catatan desain retrospektif untuk PR #460; belum di-merge.
-Permintaan operator memperluas pemilihan dari satu draf ke beberapa draf
-atau semua draf yang memenuhi syarat. Perubahan AGENTS.md disengaja untuk
-mencerminkan cakupan tersebut; tidak memperluas jenis aksi Coretax lain.
+Status: retrospective design note for PR #460; not yet merged. The operator
+request expands selection from one draft to several drafts or all eligible
+drafts. The AGENTS.md change is intentional to reflect that scope; it does
+not expand to other Coretax action types.
 
-## Kontrak keselamatan
+<a id="kontrak-keselamatan"></a>
+## Safety contract
 
-- Daftar tetap terikat pada satu kasus Audit, wajib pajak yang sama,
-  status draf yang diizinkan, identitas valid, dan kombinasi unik.
-- Checklist Pilih Semua KKP memilih baris pratinjau yang memenuhi syarat, bukan
-  seluruh KKP di Coretax. Tidak ada penghapusan saat pemilihan.
-- Konfirmasi default Tidak menunjukkan jumlah pilihan. Jawaban memuat
-  indeks unik yang valid dan digest pratinjau; worker mengikatnya ke
-  identitas asli. Tidak ada wildcard atau konfirmasi implisit.
-- Urutan stabil; sebelum setiap penghapusan, verifikasi ulang kasus dan
-  inventaris lengkap. Kirim satu permintaan dan rekonsiliasi tepat satu
-  pengurangan yang diharapkan. Tidak ada retry otomatis untuk hasil
-  penghapusan yang belum pasti.
-- Pada perubahan inventaris, penolakan, ketidakpastian atau Stop, jangan
-  lanjutkan baris berikutnya. Pertahankan jumlah penghapusan terverifikasi;
-  baris berikutnya yang belum pasti harus diperiksa operator.
-- COMPLETE hanya jika semua pilihan terverifikasi. Log hanya agregat,
-  tanpa ID, isi KKP, atau data wajib pajak.
+- The list remains bound to one Audit case, the same taxpayer, allowed
+  draft statuses, valid identity, and unique combinations.
+- The Pilih Semua KKP checklist selects eligible preview rows, not every
+  KKP in Coretax. No deletion happens at selection time.
+- The confirmation defaulting to Tidak shows the selection count. The
+  answer contains valid unique indices and the preview digest; the worker
+  binds them to the original identity. There are no wildcards or implicit
+  confirmation.
+- Stable order; before each deletion, re-verify the case and complete
+  inventory. Send one request and reconcile exactly one expected reduction.
+  There is no automatic retry for an uncertain deletion result.
+- On inventory change, rejection, uncertainty or Stop, do not continue to
+  the next row. Keep the verified deletion count; the next uncertain row
+  must be checked by the operator.
+- COMPLETE only if all selections are verified. Logs are aggregate only,
+  without IDs, KKP contents, or taxpayer data.
 
-## Bukti dan batas penerimaan
+<a id="bukti-dan-batas-penerimaan"></a>
+## Evidence and acceptance limits
 
-Live penghapusan tunggal lulus pada build 4d7998a. Live pratinjau build
-fbaa1b0 menemukan 61 dari 61 baris eligible; tidak menghapus baris.
-Tes sintetis mencakup semua pilihan, subset, digest usang, indeks
-duplikat, penolakan dan perubahan inventaris setelah penghapusan pertama,
-serta pelaporan progress/terminal. Live penghapusan jamak build fbc3b9a lulus untuk batch 3/3 dan 43/43,
-masing-masing dengan terminal COMPLETE, exit 0, dan semua API delete HTTP 200.
-Rincian waktu tercatat di docs/diagnostik.md.
+Live single deletion passed on build 4d7998a. Live preview on build
+fbaa1b0 found 61 of 61 eligible rows; it deleted no rows. Synthetic tests
+cover all-selection, subset, stale digest, duplicate indices, rejection and
+inventory change after the first deletion, plus progress/terminal reporting.
+Live multi-deletion on build fbc3b9a passed for batch 3/3 and 43/43, each
+with terminal COMPLETE, exit 0, and all delete APIs HTTP 200. Timing details
+are recorded in docs/diagnostik.md.
+

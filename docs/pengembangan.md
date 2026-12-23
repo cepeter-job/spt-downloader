@@ -1,101 +1,107 @@
-# Pengembangan dan kontribusi
+<a id="pengembangan-dan-kontribusi"></a>
+# Development and contribution
 
-[Kembali ke dokumentasi](README.md)
+[Back to documentation](README.md)
 
-Panduan ini menjelaskan alur kontribusi dan referensi perintah yang dipakai runner.
-Mulai dari [peta kode](peta-kode.md) untuk menemukan pemilik perilaku yang akan diubah.
-Kebijakan versi/lock ada pada [kebijakan Python](python-314.md); verifikasi distribusi
-ada pada [CI dan rilis](ci-dan-rilis.md#memverifikasi-artifact).
+This guide describes the contribution workflow and the command reference used by the runner.
+Start with the [code map](peta-kode.md) to find the owner of the behavior you want to change.
+Version/lock policy is in the [Python policy](python-314.md); distribution
+verification is in [CI and release](ci-dan-rilis.md#memverifikasi-artifact).
 
-**Untuk pekerjaan berotorisasi yang disebut pada [AGENTS.md](../AGENTS.md#verification),
-pytest, import produk, native/Tk/browser, source/frozen self-test, build dan EXE hanya
-dijalankan pada GitHub runner.** Lokal dipakai untuk menyunting dan memeriksa
-source/dokumen/AST serta hash/metadata. Pemeriksaan tersebut tidak membuktikan perilaku
-runtime. Contoh perintah runner di bawah tidak mengubah batas eksekusi ini.
+**For the authorized work mentioned in [AGENTS.md](../AGENTS.md#verification),
+pytest, product imports, native/Tk/browser fixtures, source/frozen self-tests, builds and EXE execution run only on GitHub runners.** Local machines are used for editing and checking
+source/docs/AST and hashes/metadata. Those checks do not prove runtime
+behavior. The runner command examples below do not change this execution boundary.
 
-## Prasyarat dan checkout
+<a id="prasyarat-dan-checkout"></a>
+## Prerequisites and checkout
 
-Untuk menyiapkan perubahan, gunakan editor, Git, dan akses ke repository. GitHub CLI
-`gh` dengan akses repository dapat dipakai untuk membaca PR/run dan meminta dispatch.
-Runner Windows x64 memverifikasi GUI Tk, Edge, Credential Manager, Known Folders, Job
-Objects, dan executable frozen; runner Linux menjalankan subset portable. Akses
-intranet atau akun Coretax tidak diperlukan untuk development sintetis.
+To prepare changes, use an editor, Git, and repository access. The GitHub CLI
+`gh` with repository access can be used to read PRs/runs and request dispatches.
+The Windows x64 runner verifies the Tk GUI, Edge, Credential Manager, Known Folders, Job
+Objects, and the frozen executable; the Linux runner runs the portable subset. Intranet
+access or a Coretax account is not needed for synthetic development.
 
-Gunakan profil `production` CPython x64/GIL dan pin uv pada [tabel versi](python-314.md#versi-yang-didukung). Contoh perintah berikut mengikuti pin tersebut; saat memutakhirkan toolchain, cocokkan contoh dengan `runtime.py`. Jangan memakai `latest`, minor saja, atau Python sistem sebagai pengganti pin.
+Use the `production` CPython x64/GIL profile and the uv pin in the [version table](python-314.md#versi-yang-didukung). The command examples below follow that pin; when upgrading the toolchain, match the examples to `runtime.py`. Do not use `latest`, a minor-only version, or system Python in place of the pin.
 
-Clone repositori dan buat branch perubahan dari `main` yang sudah diperbarui. Nama seperti `fix/checkpoint-scope` atau `feat/export-layout` cukup menjelaskan maksudnya. Jangan memindahkan profil browser, capture JSON, workbook nyata, atau kredensial ke checkout. Simpan data dan ruang tes di direktori terpisah.
+Clone the repository and create a change branch from an updated `main`. Names like `fix/checkpoint-scope` or `feat/export-layout` explain the intent well enough. Do not move browser profiles, JSON captures, real workbooks, or credentials into the checkout. Keep data and test workspaces in separate directories.
 
-## Pemilik konfigurasi tooling
+<a id="pemilik-konfigurasi-tooling"></a>
+## Tooling configuration owners
 
-Konfigurasi pytest/mypy berada di `pyproject.toml`; pilihan lint
-berada di `ruff.toml`. Coverage hanya memakai `.coveragerc`, dengan pilihan
-eksplisit `--rcfile=.coveragerc` pada seluruh perintah CI run/XML/JSON.
-`RUNNER_TEMP` wajib tersedia agar berkas data tetap di scratch runner;
-konfigurasi mempertahankan branch coverage, omit yang ada dan `fail_under=0`.
-Laporan portable belum mewakili coverage Windows/browser/native/worker.
-Jangan menambahkan salinan `[tool.coverage.*]` yang melewatkan kontrak ini.
+The pytest/mypy configuration is in `pyproject.toml`; lint choices
+are in `ruff.toml`. Coverage uses only `.coveragerc`, with the explicit
+`--rcfile=.coveragerc` option on every CI run/XML/JSON command.
+`RUNNER_TEMP` must be available so data files stay in the runner scratch;
+the configuration keeps branch coverage, the existing omits and `fail_under=0`.
+Portable reports do not yet represent Windows/browser/native/worker coverage.
+Do not add a `[tool.coverage.*]` copy that bypasses this contract.
 
-Distribusi aplikasi tetap berupa EXE, dengan identitas commit/run/attempt.
-`pyproject.toml` tidak mendeklarasikan paket PEP517 atau versi rilis Python;
-instalasi development memakai lock, bukan `pip install .`. Baca
-[kebijakan metadata distribusi](ci-dan-rilis.md#kebijakan-metadata-distribusi).
+The application distribution remains an EXE, with commit/run/attempt identity.
+`pyproject.toml` does not declare a PEP517 package or a Python release version;
+development installation uses the lock, not `pip install .`. Read the
+[distribution metadata policy](ci-dan-rilis.md#kebijakan-metadata-distribusi).
 
-Ruff memeriksa F401 pada seluruh repository. Impor fixture pytest yang dipakai
-melalui injeksi dan nama kompatibilitas tetap diekspor secara eksplisit dengan
-alias nama yang sama. Jangan memakai autofix untuk menghapusnya. Subset Bugbear
-B006/B012/B016/B018/B020 ditambahkan setelah baseline/triase; aturan lain tetap
-memerlukan keputusan kontrak, terutama panjang pasangan `zip` dan lifetime callback.
+Ruff checks F401 across the whole repository. Pytest fixture imports used
+through injection and compatibility names remain explicitly exported with
+same-name aliases. Do not use autofix to remove them. The Bugbear subset
+B006/B012/B016/B018/B020 was added after baseline/triage; other rules still
+require a contract decision, especially `zip` pair lengths and callback lifetime.
 
-Mypy memakai scope stdlib terbatas di `pyproject.toml`; Bandit memeriksa modul
-produk dengan pengecualian rule lokal yang ditinjau. Keduanya memakai environment
-`locks/quality.txt` terpisah, juga diaudit sebagai dependensi. Baca
-[scope, triase dan gate negatif](audits/2026-10-29-quality-gates.md) sebelum
-memperluasnya. Ini tidak mengganti validasi runtime atau gate Windows penuh.
+Mypy uses a limited stdlib scope in `pyproject.toml`; Bandit checks product
+modules with reviewed local rule exceptions. Both use the separate
+`locks/quality.txt` environment, also audited as a dependency. Read
+[scope, triage and negative gates](audits/2026-10-29-quality-gates.md) before
+expanding them. This does not replace runtime validation or the full Windows gate.
 
-## Alur verifikasi melalui GitHub Actions
+<a id="alur-verifikasi-melalui-github-actions"></a>
+## Verification workflow through GitHub Actions
 
-1. Tentukan modul, kontrak, dan tes terkait melalui [peta kode](peta-kode.md) serta
-   [arsitektur](arsitektur.md). Untuk perubahan perilaku, siapkan reproduksi sintetis.
-2. Sunting perubahan, periksa diff dan tautan, lalu catat SHA penuh dari `git rev-parse HEAD`
-   setelah commit. AST dapat membandingkan struktur kode untuk perubahan komentar;
-   jangan mengimpor produk hanya untuk membaca konstanta atau menghitung tes.
-3. Ajukan PR menuju `main`. Workflow berjalan pada peristiwa PR; push ke branch
-   perubahan tanpa PR tidak otomatis memicu workflow build. Baca hasil dengan
-   [perintah PR/run](ci-dan-rilis.md#menjalankan-dan-membaca-verifikasi).
-4. Cocokkan head PR, commit yang benar-benar diuji, run ID, attempt, dan gate yang
-   diwajibkan. Perubahan `.py`, termasuk komentar, tetap menjalankan jalur kode penuh.
-   Jalur dokumentasi aman dapat melewati runtime sesuai pemilih CI.
-5. Untuk perubahan yang menghasilkan executable, lanjutkan sampai
-   [artifact dibaca kembali dan diverifikasi](ci-dan-rilis.md#memverifikasi-artifact).
-   Catat scope yang dibuktikan dan pisahkan dari penerimaan portal nyata.
+1. Identify the relevant modules, contracts and tests through the [code map](peta-kode.md) and
+   [architecture](arsitektur.md). For behavior changes, prepare a synthetic reproduction.
+2. Make the edits, check the diff and links, then record the full SHA from `git rev-parse HEAD`
+   after committing. AST can compare code structure for comment-only changes;
+   do not import the product just to read constants or count tests.
+3. Open a PR targeting `main`. The workflow runs on PR events; pushing to a change
+   branch without a PR does not automatically trigger the build workflow. Read results with
+   the [PR/run commands](ci-dan-rilis.md#menjalankan-dan-membaca-verifikasi).
+4. Match the PR head, the commit actually tested, run ID, attempt, and required gates.
+   Changes to `.py`, including comments, still run the full code path.
+   Safe documentation-only paths may skip runtime according to the CI selector.
+5. For changes that produce an executable, continue until the
+   [artifact is read back and verified](ci-dan-rilis.md#memverifikasi-artifact).
+   Record the proven scope and keep it separate from live portal acceptance.
 
-CI normal menjalankan suite Windows lengkap melalui empat shard, serta subset
-portable, audit, bootstrap worker, source/frozen self-test, build, dan verifikasi
-artifact. Dispatch manual tersedia untuk pemeriksaan tambahan atau kontrol serial;
-jangan mengubah workflow atau selector untuk membuat hasil menjadi hijau.
+Normal CI runs the full Windows suite across four shards, plus the portable
+subset, audit, worker bootstrap, source/frozen self-tests, build, and artifact
+verification. Manual dispatch is available for additional checks or serial control;
+do not change workflows or selectors to make results green.
 
-## Laporan kontrak sumber offline
+<a id="laporan-kontrak-sumber-offline"></a>
+## Offline source contract report
 
-[PR #441](https://github.com/cepeter-job/spt-downloader/pull/441) menambahkan `scripts/offline_source_contracts.py` untuk memeriksa drift pada selector pytest sintetis yang tetap, termasuk parity deklarasi identitas Induk Badan dan bentuk Branch ID Summary PPh 21. Pada runner Windows yang disiapkan sesuai kebijakan verifikasi, jalankan dari root checkout:
+[PR #441](https://github.com/cepeter-job/spt-downloader/pull/441) adds `scripts/offline_source_contracts.py` to check drift in the fixed synthetic pytest selectors, including the Induk Badan identity declaration parity and the PPh 21 Branch ID Summary form. On a Windows runner prepared according to the verification policy, run from the checkout root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.offline_source_contracts
 ```
 
-Laporan memisahkan kontrak DOM, native, mapping dan publikasi, mencatat fingerprint bukti serta kategori tetap. Jangan masukkan capture live, kredensial, file pilihan pengguna, atau pin runtime sebagai input. Hasilnya bukan bukti build portal yang sedang aktif, tidak memberikan izin admission baru, dan tidak menggantikan suite penuh atau penerimaan live.
+The report separates DOM, native, mapping and publication contracts, records evidence fingerprints and fixed categories. Do not feed live captures, credentials, user preference files, or runtime pins as inputs. The result is not proof of a currently active portal build, grants no new admission permission, and does not replace the full suite or live acceptance.
 
-## Referensi perintah pada runner
+<a id="referensi-perintah-pada-runner"></a>
+## Runner command reference
 
-Bagian ini membantu membaca atau mendiagnosis langkah CI. Jalankan melalui pekerjaan
-GitHub runner yang sesuai dengan scope perubahan. Sumber lengkap, termasuk manifest
-koleksi, JUnit, cache, dan guard kegagalan, tetap
-[windows-build.yml](../.github/workflows/windows-build.yml). Menjalankan satu perintah
-referensi tidak menggantikan seluruh gate workflow.
+This section helps read or diagnose CI steps. Run them through the GitHub runner
+job that matches the change scope. The complete source, including collection
+manifests, JUnit, cache, and failure guards, remains
+[windows-build.yml](../.github/workflows/windows-build.yml). Running one reference
+command does not replace the full workflow gate.
 
-### Setup Windows dengan PowerShell
+<a id="setup-windows-dengan-powershell"></a>
+### Windows setup with PowerShell
 
-Workflow menyiapkan `uv` yang dipin dari distribusi resmi. Contoh berikut memakai
-root checkout di runner Windows; pastikan versi `uv` sesuai kebijakan:
+The workflow prepares a pinned `uv` from the official distribution. The following example uses
+the checkout root on a Windows runner; make sure the `uv` version matches policy:
 
 ```powershell
 uv --version
@@ -105,20 +111,21 @@ uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :al
 .venv/Scripts/python.exe --version
 ```
 
-Managed Python menghindari ketergantungan pada installer Windows Python lama. `--no-bin` dan `--no-registry` mencegah registrasi interpreter/global executable oleh langkah instalasi ini. `uv pip sync` membuat paket environment cocok dengan lock, termasuk dependensi transitif dan hash. Jangan menambahkan `--trusted-host` atau menonaktifkan verifikasi TLS ketika unduhan gagal.
+Managed Python avoids dependence on the old Windows Python installer. `--no-bin` and `--no-registry` prevent this installation step from registering interpreters/global executables. `uv pip sync` makes the environment packages match the lock, including transitive dependencies and hashes. Do not add `--trusted-host` or disable TLS verification when downloads fail.
 
-`setup.cmd` adalah jalur setup CLI pengguna dan memasang dependensi runtime. Script tersebut memeriksa versi `uv` exact lalu membentuk ulang `.venv` khusus checkout; jangan menyimpan pekerjaan atau data di dalam `.venv`. Untuk development, gunakan `locks/test.txt`; untuk packaging gunakan `locks/build.txt`. Build lock juga menyediakan dependensi pengujian. Perubahan lock dijelaskan di [kebijakan Python](python-314.md#memperbarui-dependensi-dan-lock).
+`setup.cmd` is the user CLI setup path and installs runtime dependencies. That script checks the exact `uv` version and then rebuilds the checkout-specific `.venv`; do not store work or data inside `.venv`. For development use `locks/test.txt`; for packaging use `locks/build.txt`. The build lock also provides test dependencies. Lock changes are described in the [Python policy](python-314.md#memperbarui-dependensi-dan-lock).
 
-Pemeriksaan otomatis Tk dan GUI tanpa akun memakai fixture suite serta
+Automated Tk and GUI checks without an account use the suite fixtures and the
 [source/frozen self-test](#membuat-executable-windows).
 
 <a id="pengujian-lokal"></a>
 
-### Pengujian pada runner
+<a id="pengujian-pada-runner"></a>
+### Testing on the runner
 
-`--basetemp` harus menunjuk direktori scratch khusus di luar repositori. Pytest dapat
-mengosongkan direktori tersebut; jangan menunjuk folder profil, Downloads, atau
-checkpoint. Contoh memakai `RUNNER_TEMP` milik job Windows:
+`--basetemp` must point to a dedicated scratch directory outside the repository. Pytest may
+empty that directory; do not point it at a profile folder, Downloads, or
+checkpoints. The example uses the Windows job's `RUNNER_TEMP`:
 
 ```powershell
 $SptTestTemp = Join-Path $env:RUNNER_TEMP "spt-pytest-reference"
@@ -126,50 +133,53 @@ $SptTestTemp = Join-Path $env:RUNNER_TEMP "spt-pytest-reference"
 .venv/Scripts/python.exe -m pytest tests -p scripts.ci_tests --ci-workload windows -q --basetemp "$SptTestTemp/windows"
 ```
 
-Workload portable memberi feedback awal. Workload Windows tanpa `--ci-shard`
-menjalankan seluruh suite, termasuk logika portable, lalu browser/Tk/native yang
-nyata bila tesnya memerlukan hal tersebut; fixture dan payload tetap sintetis.
-Contoh Windows di atas adalah bentuk serial. CI reguler memberi masing-masing
-runner `--ci-shard 0/4`, `1/4`, `2/4`, atau `3/4`, disertai `--ci-manifest`, lalu
-memverifikasi gabungan inventory sebelum packaging. Jangan menjalankan beberapa
-tes GUI/Job Object sekaligus pada workspace atau profil yang sama.
+The portable workload gives early feedback. The Windows workload without `--ci-shard`
+runs the full suite, including portable logic, then real browser/Tk/native where
+the tests require it; fixtures and payloads remain synthetic.
+The Windows example above is the serial form. Regular CI gives each
+runner `--ci-shard 0/4`, `1/4`, `2/4`, or `3/4`, together with `--ci-manifest`, then
+verifies the combined inventory before packaging. Do not run multiple
+GUI/Job Object tests at once on the same workspace or profile.
 
-Perintah workload `windows` di atas mencakup suite lengkap dalam mode serial;
-tidak perlu menjalankan ulang suite tanpa selector untuk menduplikasi hasil.
-Kelulusan perintah itu saja belum menggantikan bukti inventory, artifact, dan
-seluruh gate workflow.
+The `windows` workload command above covers the full suite in serial mode;
+there is no need to rerun the suite without selectors to duplicate results.
+Passing that command alone does not replace inventory, artifact, and
+full workflow gate evidence.
 
-Untuk diagnosis terarah pada runner yang disiapkan bagi pemeriksaan tersebut,
-contoh pemilihan kasus ekspor adalah sebagai berikut. Gate CI tetap memerlukan
-suite lengkap:
+For targeted diagnosis on a runner prepared for those checks,
+an export-case selection example follows. The CI gate still requires the
+full suite:
 
 ```powershell
 .venv/Scripts/python.exe -m pytest tests/test_export_safety.py tests/test_output_safety.py tests/test_split_output.py -q --basetemp "$SptTestTemp/export"
 ```
 
-#### Apa yang dibuktikan tiap lapisan
+<a id="apa-yang-dibuktikan-tiap-lapisan"></a>
+#### What each layer proves
 
-| Lapisan | Membuktikan | Batas bukti |
+| Layer | Proves | Evidence limit |
 | --- | --- | --- |
-| Tes portable | Scope, nilai literal, ekspor, protokol, runtime sintetis, dan logika tanpa kebutuhan native. | Tidak membuktikan Edge, Tk, Credential Manager, atau proses Windows aktual. |
-| Browser fixture | Playwright mengendalikan Edge pada HTML/respons lokal yang terkontrol; selector, paginasi, dan binding diuji. | Tidak membuktikan layout portal intranet terkini. |
-| GUI/native Windows | Perilaku Tk, Known Folders, junction, lock, proses anak, dan lifecycle sesuai kasus tes. | Tidak membuktikan kredensial/akun nyata. |
-| Source self-test | GUI dan resource source dapat dibuka, kontrol tersedia, Known Folder dapat diresolusi. | Tidak memasang worker atau mengambil data Coretax nyata. |
-| Frozen self-test | Executable hasil packaging dapat dibuka dan berisi resource serta `uv` yang diwajibkan. | Tidak menggantikan acceptance runtime/bootstrap dan portal nyata. |
-| Penerimaan manual berizin | Alur pada mesin, browser, portal, serta Excel aktual dengan scope yang disepakati. | Berlaku pada build, waktu, akun, dan scope yang diperiksa. |
+| Portable tests | Scope, literal values, export, protocol, synthetic runtime, and logic with no native requirement. | Does not prove Edge, Tk, Credential Manager, or actual Windows processes. |
+| Browser fixture | Playwright drives Edge on controlled local HTML/responses; selectors, pagination and binding are tested. | Does not prove the current intranet portal layout. |
+| Windows GUI/native | Tk behavior, Known Folders, junctions, locks, child processes, and lifecycle per the test cases. | Does not prove real credentials/accounts. |
+| Source self-test | The GUI and source resources open, controls are available, Known Folders resolve. | Does not install the worker or fetch real Coretax data. |
+| Frozen self-test | The packaged executable opens and contains the required resources and `uv`. | Does not replace runtime/bootstrap and live portal acceptance. |
+| Authorized manual acceptance | The flow on the actual machine, browser, portal and Excel within the agreed scope. | Applies to the inspected build, time, account and scope. |
 
-Tes yang dilewati karena platform bukan kegagalan, tetapi juga bukan bukti lulus untuk platform tersebut. Catat lingkungan dan batas verifikasi di PR. Tes baru selalu terjangkau suite Windows penuh; tambahkan ke subset portable setelah dependensi/fixture dan kebutuhan platformnya ditinjau.
+Tests skipped because of the platform are not failures, but they are also not passing evidence for that platform. Record the environment and verification limits in the PR. New tests always run in the full Windows suite; add them to the portable subset only after their dependencies/fixtures and platform needs are reviewed.
 
-#### Merawat kontrak tes
+<a id="merawat-kontrak-tes"></a>
+#### Maintaining test contracts
 
-Ekspektasi katalog UI disimpan sebagai nilai literal yang ditinjau di `tests/test_desktop_ui_copy.py`, bukan dibaca dari tabel atau nomor bab dokumen desain. Dokumen menjelaskan keputusan; perubahan format Markdown tidak boleh mengubah hasil tes produk. Perubahan kata yang disengaja harus memperbarui implementasi, ekspektasi tes, dan dokumentasi terkait dalam PR yang sama. Jangan menghasilkan ekspektasi saat tes berjalan dari `COPY` milik aplikasi, karena itu tidak mendeteksi regresi.
+UI catalog expectations are stored as reviewed literal values in `tests/test_desktop_ui_copy.py`, not read from design-document tables or chapter numbers. Documents explain decisions; Markdown formatting changes must not change product test results. Intentional wording changes must update the implementation, test expectations and related documentation in the same PR. Do not generate expectations at test runtime from the application's `COPY`, because that does not detect regressions.
 
-Konsolidasi hanya kasus yang benar-benar identik: tulis di PR tes yang dihapus, tes penerusnya, serta kesamaan input, setup, dan assertion. Satu pemanggilan source self-test yang berhasil dapat memeriksa beberapa bagian laporan tanpa menjalankan GUI yang sama lagi. Pertahankan kasus negatif, pengujian widget nyata, isolasi kredensial/proses, dan self-test executable frozen secara terpisah. Jumlah tes boleh berkurang; kontrak perilaku dan gate CI tidak boleh melemah.
+Consolidate only truly identical cases: state in the PR which tests were removed, their successor tests, and the matching inputs, setup and assertions. One successful source self-test invocation may check several report sections without running the same GUI again. Keep negative cases, real-widget tests, credential/process isolation and frozen executable self-tests separate. Test counts may decrease; behavior contracts and CI gates must not weaken.
 
-### Linux atau container
+<a id="linux-atau-container"></a>
+### Linux or container
 
-Runner Linux memberi bukti untuk logika portable. Instal interpreter produksi dan
-lock tes ke `.venv`, lalu jalankan workload portable dari root checkout:
+The Linux runner gives evidence for portable logic. Install the production interpreter and
+test lock into `.venv`, then run the portable workload from the checkout root:
 
 ```bash
 uv python install cpython-3.14.8-linux-x86_64-gnu --no-bin --no-registry
@@ -178,14 +188,15 @@ uv pip sync --python .venv/bin/python --require-hashes --only-binary :all: locks
 .venv/bin/python -m pytest tests -p scripts.ci_tests --ci-workload portable -q --basetemp "$RUNNER_TEMP/spt-pytest-portable"
 ```
 
-Direktori di bawah `RUNNER_TEMP` hanya untuk tes job tersebut. Jangan menghapus
-kegagalan tes dengan mengubah selector atau mock semata-mata karena Edge/display
-tidak tersedia. Lapisan Windows tetap dijalankan oleh job Windows pada CI.
+Directories under `RUNNER_TEMP` are only for that job's tests. Do not clear
+test failures by changing selectors or mocks merely because Edge/display
+is unavailable. The Windows layer is still run by the Windows job on CI.
 
-### Membuat executable Windows
+<a id="membuat-executable-windows"></a>
+### Building the Windows executable
 
-Pada runner Windows, sinkronkan build lock, periksa GUI source, lalu bangun
-executable produksi:
+On a Windows runner, sync the build lock, check the source GUI, then build the
+production executable:
 
 ```powershell
 uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/build.txt
@@ -193,88 +204,94 @@ uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :al
 .venv/Scripts/python.exe build_desktop.py --python-profile production --output dist
 ```
 
-`build_desktop.py` memeriksa platform/interpreter/toolchain, membuat executable windowed, dan menjalankan frozen `--self-test`. Build harus gagal bila GUI, resource worker, bundel `uv`, atau pemeriksaan self-test tidak sesuai. Tes/build tidak memakai akun nyata. Folder `dist` dan output sementara tidak masuk version control.
+`build_desktop.py` checks the platform/interpreter/toolchain, builds the windowed executable, and runs the frozen `--self-test`. The build must fail if the GUI, worker resources, `uv` bundle, or self-test checks do not match. Tests/build do not use real accounts. The `dist` folder and temporary output do not enter version control.
 
-Output build belum menjadi artifact distribusi yang terverifikasi sampai workflow
-menambahkan manifest checksum, mengunggah set berkas yang tepat, dan membaca kembali
-byte dari artifact ID tersebut. Ikuti [CI dan rilis](ci-dan-rilis.md) untuk
-pemeriksaannya. Jangan mengemas seluruh `dist`, workspace, atau folder hasil capture
-secara rekursif.
+Build output is not yet a verified distribution artifact until the workflow
+adds the checksum manifest, uploads the correct file set, and reads back the
+bytes from that artifact ID. Follow [CI and release](ci-dan-rilis.md) for
+the checks. Do not recursively package the whole `dist`, workspace, or capture-output
+folder.
 
-Executable produksi dan worker wajib memenuhi pin produksi yang sama. Lihat [verifikasi produksi](python-314.md#verifikasi-produksi) dan [langkah pemulihan](python-314.md#batas-dan-langkah-kembali).
+The production executable and worker must meet the same production pin. See [production verification](python-314.md#verifikasi-produksi) and [recovery steps](python-314.md#batas-dan-langkah-kembali).
 
-## Kontribusi dan review
+<a id="kontribusi-dan-review"></a>
+## Contribution and review
 
-Satu PR sebaiknya menyelesaikan satu masalah yang dapat diperiksa. Jelaskan masalah dan dampaknya, perubahan perilaku, alasan desain, bukti verifikasi, serta batas yang masih tersisa. Bila UI hanya berubah pada teks atau tata letak, jangan memperluas scope capture atau protokol worker tanpa kebutuhan yang jelas.
+One PR should resolve one verifiable issue. Explain the problem and its impact, the behavior change, design reasons, verification evidence, and remaining limits. If the UI changes only text or layout, do not expand capture scope or the worker protocol without a clear need.
 
-Untuk bug perilaku, buat reproduksi sintetis yang menunjukkan kegagalan sebelumnya dan menguji hasil yang diharapkan. Pilih assertion pada kontrak: NPWP tetap teks, ID pembetulan berbeda, byte hasil lama pulih setelah gagal, Stop tidak memulai ulang worker, atau status COMPLETE benar. Hindari tes yang hanya menyalin implementasi. Perubahan dokumentasi/komentar sederhana cukup diperiksa diff, tautan, dan kesetaraan logika bila perlu.
+For behavior bugs, create a synthetic reproduction that shows the previous failure and tests the expected result. Choose assertions on the contract: NPWP stays text, amendment IDs differ, old result bytes recover after failure, Stop does not restart the worker, or COMPLETE status is correct. Avoid tests that only copy the implementation. Simple documentation/comment changes only need diff, link, and logic-equivalence checks where relevant.
 
-### Komentar kode dalam bahasa Indonesia
+<a id="komentar-kode-dalam-bahasa-indonesia"></a>
+### Code comments in Indonesian
 
-Gunakan komentar `#` untuk menjelaskan alasan keputusan, aturan yang harus tetap
-benar, atau batas proses/sumber data yang mudah terlewat. Tempatkan dekat guard atau
-langkah yang bergantung pada alasan itu. Contoh: `# Periksa ulang scope karena folder
-dapat berubah setelah persetujuan pengguna.` Komentar seperti `# Tambah satu` di atas
-`count += 1` tidak membantu pembaca memahami kontrak.
+Use `#` comments to explain the reason for a decision, rules that must stay
+true, or process/data-source limits that are easy to miss. Place them near the guard or
+step that depends on that reason. Example: `# Periksa ulang scope karena folder
+dapat berubah setelah persetujuan pengguna.` Comments like `# Tambah satu` above
+`count += 1` do not help the reader understand the contract.
 
-Pertahankan nama API, identifier, kunci protokol, serta status literal seperti
-`COMPLETE` dan `PARTIAL`. Perbarui komentar ketika perilaku berubah dan tautkan
-penjelasan lintas modul ke [peta kode](peta-kode.md) atau panduan pemilik kontraknya.
-Untuk perubahan komentar saja, pertahankan statement, signature, dan nilai string
-program; bandingkan AST bila perlu dan laporkan pemeriksaan tersebut sebagai bukti
-source. CI tetap memilih workload berdasarkan path yang berubah.
+Keep API names, identifiers, protocol keys, and literal statuses such as
+`COMPLETE` and `PARTIAL`. Update comments when behavior changes and link
+cross-module explanations to the [code map](peta-kode.md) or the owning contract guide.
+For comment-only changes, preserve program statements, signatures, and string
+values; compare AST if needed and report that check as source evidence.
+CI still selects workloads based on changed paths.
 
-### Checklist PR
+<a id="checklist-pr"></a>
+### PR checklist
 
-Sebelum meminta penggabungan PR:
+Before asking for a PR merge:
 
-1. Baca [arsitektur](arsitektur.md) pada area yang berubah dan pertahankan [LICENSE](../LICENSE).
-2. Jalankan verifikasi melalui CI; perubahan browser/Tk/native memerlukan bukti Windows. Perubahan toolchain memerlukan suite dan build profil produksi, serta bukti instalasi worker baru/pakai ulang. Tunggu check gabungan **Windows tests and dependency audit**, check wajib lain seperti **CodeQL**, dan review yang dipersyaratkan pada revisi PR yang akan digabungkan. Simpan tautan run serta identitas head/merge, attempt, dan artifact yang relevan.
-3. Perbarui dokumentasi jika command, output, runtime, resource, atau kontrak berubah.
-4. Jalankan `git diff --check`, `git status --short`, dan tinjau diff. Tinjau juga `git diff --cached --name-only` serta konten staged sebelum push.
-5. Pastikan tidak ada NPWP nyata, JSON capture, workbook/PDF, cookie, log rahasia, profil, environment, sertifikat privat, atau token dalam perubahan.
+1. Read the [architecture](arsitektur.md) in the changed area and preserve the [LICENSE](../LICENSE).
+2. Run verification through CI; browser/Tk/native changes require Windows evidence. Toolchain changes require the production-profile suite and build, plus evidence of new/reused worker installation. Wait for the combined **Windows tests and dependency audit** check, other required checks such as **CodeQL**, and the required review on the PR revision to be merged. Save the run link and relevant head/merge identity, attempt, and artifact.
+3. Update documentation if commands, output, runtime, resources, or contracts change.
+4. Run `git diff --check`, `git status --short`, and review the diff. Also review `git diff --cached --name-only` and the staged content before pushing.
+5. Make sure no real NPWP, capture JSON, workbook/PDF, cookies, secret logs, profiles, environments, private certificates, or tokens are in the change.
 
-`main` merupakan branch integrasi untuk CLI dan desktop. Setelah PR tergabung dan commit/artifact yang dimaksud terverifikasi, hapus hanya branch perubahan yang sudah terintegrasi dan tidak lagi dipakai. Jangan menghapus branch yang memiliki commit unik, menjadi dasar PR aktif, atau menyimpan pekerjaan orang lain. Status perlindungan branch merupakan pengaturan GitHub tersendiri; keberadaan workflow tidak mengaktifkan ruleset secara otomatis.
+`main` is the integration branch for CLI and desktop. After a PR merges and the intended commit/artifact is verified, delete only change branches that are integrated and no longer used. Do not delete branches with unique commits, that are the base of an active PR, or that hold someone else's work. Branch protection status is a separate GitHub setting; the presence of a workflow does not automatically enable rulesets.
 
-## Menganalisis kinerja
+<a id="menganalisis-kinerja"></a>
+## Analyzing performance
 
-Pisahkan waktu setup/unduhan, navigasi browser, capture, verifikasi Excel, dan publikasi. Gunakan fixture sintetis yang sama, versi toolchain yang sama, serta jumlah SPT/halaman yang sama untuk perbandingan. Catat waktu, beban CPU/memori bila diukur, dan status hasil.
+Separate setup/download time, browser navigation, capture, Excel verification, and publication. Use the same synthetic fixtures, the same toolchain version, and the same number of SPT/pages for comparison. Record times, CPU/memory load if measured, and the result status.
 
-Hindari paralelisasi browser yang berbagi sesi atau menaikkan worker pytest tanpa mengukur dampaknya. Optimasi progres tidak boleh menghapus pemeriksaan akhir atas checkpoint, scope, atau file. Dokumentasikan pengurangan pekerjaan yang benar-benar terjadi; jangan mengklaim persentase percepatan tanpa benchmark sebelum/sesudah yang sebanding.
+Avoid parallelizing browsers that share a session or raising pytest worker counts without measuring the impact. Progress optimization must not remove final checks on checkpoints, scope, or files. Document work reductions that actually occur; do not claim speedup percentages without comparable before/after benchmarks.
 
 
-## Fixture pengujian bersama
+<a id="fixture-pengujian-bersama"></a>
+## Shared test fixtures
 
-Helper yang dipakai lintas modul pengujian berada di `tests/support_*.py`, bukan
-`test_*.py`. Gunakan owner yang sesuai: data run sintetis, bukti PDF, template,
-protokol browser, laporan build, atau GUI. Modul support tidak berisi tes yang
-ikut dikoleksi dan tidak membuka browser, koneksi, atau window ketika diimpor.
-Pada pemindahan helper tanpa optimasi perilaku, pertahankan scope dan teardown
-semula; jangan memindahkan guard autouse lokal ke seluruh suite. Modul data tidak
-boleh menarik dependensi Tk atau Playwright hanya karena helper GUI memakai data
-yang sama.
+Helpers used across test modules live in `tests/support_*.py`, not
+`test_*.py`. Use the appropriate owner: synthetic run data, PDF evidence, templates,
+browser protocol, build reports, or GUI. Support modules contain no tests that are
+collected and do not open a browser, connection, or window when imported.
+When moving a helper without behavior optimization, preserve the original scope and teardown;
+do not move local autouse guards to the whole suite. Data modules must not
+pull in Tk or Playwright dependencies just because a GUI helper uses the same
+data.
 
-Untuk optimasi browser sintetis, ukur setup, eksekusi, dan teardown bersama-sama.
-`support_isolated_browser` memakai satu proses Edge per modul, tetapi membuat
-context baru untuk setiap kasus dan menutupnya melalui `finally`, termasuk popup
-saat kasus gagal. Gunakan pola ini untuk modul yang tidak menguji penghentian
-proses browser itu sendiri. Kesiapan fixture dapat ditunggu melalui sinyal
-permintaan yang selesai; respons gagal tetap harus mencapai pemeriksaan penolakan
-yang sesuai. Jeda yang sengaja menguji timeout atau kondisi terlambat tetap diperlukan.
+For synthetic browser optimization, measure setup, execution and teardown together.
+`support_isolated_browser` uses one Edge process per module, but creates a
+new context for each case and closes it through `finally`, including popups
+when a case fails. Use this pattern for modules that do not test browser-process
+termination itself. Fixture readiness can be awaited through completed-request
+signals; failed responses must still reach the appropriate rejection
+checks. Deliberate delays that test timeouts or late conditions remain necessary.
 
-Daftarkan fixture `browser` dan dependensi fixture lain secara eksplisit pada
-setiap modul consumer; mengimpor fungsi helper atau fixture `page` saja tidak
-mendaftarkan seluruh dependensinya. Minta browser hanya pada tes yang memakainya,
-agar tes data dan ekspor tetap tidak membuka proses browser. Helper yang membuat
-context sendiri harus menerima browser secara eksplisit dan menutup context dalam
-`finally`. Pertahankan opsi khusus seperti timezone, level route page/context,
-timeout, dan metrik per pemakaian. Monkeypatch kelas Playwright tetap berscope
-fungsi; bila satu tes membuka beberapa helper, batasi patch dengan
-`monkeypatch.context()` dan tutup context browser sebelum patch dipulihkan.
+Register the `browser` fixture and other fixture dependencies explicitly in
+every consumer module; importing a helper function or the `page` fixture alone does
+not register all its dependencies. Request a browser only in tests that use it,
+so data and export tests do not open browser processes. Helpers that create
+their own context must receive the browser explicitly and close the context in
+`finally`. Preserve special options such as timezone, page/context route level,
+timeout, and per-use metrics. Playwright class monkeypatching stays function-scoped;
+if one test opens several helpers, bound the patch with
+`monkeypatch.context()` and close the browser context before the patch is restored.
 
-Pada pemindahan owner, pertahankan identitas kelas dan arah monkeypatch. Contoh:
-`support_browser_protocol.META` dan `View` harus dipakai oleh simulator yang sama;
-menambal modul pengujian lama tidak boleh menjadi mekanisme kompatibilitas.
-Jangan menggabungkan byte PDF atau konstanta template berbeda hanya karena
-nama variabelnya sama. Buktikan bahwa node ID, parameter, assertion, dan fixture
-teardown tetap sama melalui suite Windows lengkap serta inventory CI.
+When moving ownership, preserve class identity and monkeypatch direction. Example:
+`support_browser_protocol.META` and `View` must be used by the same simulator;
+patching old test modules must not become a compatibility mechanism.
+Do not merge different PDF bytes or template constants just because
+their variable names are the same. Prove that node IDs, parameters, assertions and
+teardown fixtures stay the same through the full Windows suite and CI inventory.
+
