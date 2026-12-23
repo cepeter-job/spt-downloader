@@ -1,3 +1,4 @@
+<a id="magicpath-b--tahap-2-dialog-pilihan-spt-dan-penggantian-hasil"></a>
 <a id="magicpath-b-tahap-2-dialog-pilihan-spt-dan-penggantian-hasil"></a>
 # MagicPath B — Phase 2: SPT selection and result-replacement dialogs
 

@@ -1,3 +1,4 @@
+<a id="prioritas-4--pengukuran-dan-optimasi-fixture-browser-sintetis"></a>
 <a id="prioritas-4-pengukuran-dan-optimasi-fixture-browser-sintetis"></a>
 # Priority 4 — synthetic browser fixture measurement and optimization
 

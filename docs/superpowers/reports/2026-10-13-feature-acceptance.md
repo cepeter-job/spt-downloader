@@ -34,6 +34,7 @@ The figures show selected nodes in the relevant contract files, not counts of ne
 
 The Masa/form contracts are proven through workbook counts, Normal/Pembetulan sheets, complete section paths, tables/filters/freeze panes, relative links, raw text values, duplicates, and analysis figures without precision loss. The selection/replacement contracts check scope, folder/file identity, old bytes, cancellation, and recovery. The PDF contracts reject unsupported origins/redirects/controls, check MIME/size/deadline/signature/footer/hash, and publish only COMPLETE declarations bound to the selected SPT. Hashes preserve byte integrity, not proof of report-content authenticity or server ACLs.
 
+<a id="red--green-tugas-34"></a>
 <a id="red-green-tugas-34"></a>
 ## RED → GREEN Tasks 3–4
 

@@ -1,3 +1,4 @@
+<a id="diagnostik-lokal-untuk-bugfixing--implementation-plan"></a>
 <a id="diagnostik-lokal-untuk-bugfixing-implementation-plan"></a>
 # Local diagnostics for bug fixing — Implementation Plan
 

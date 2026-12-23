@@ -1,3 +1,4 @@
+<a id="spesifikasi-implementasi-magicpath-b--tkinterttk"></a>
 <a id="spesifikasi-implementasi-magicpath-b-tkinterttk"></a>
 # MagicPath B → Tkinter/ttk implementation specification
 
@@ -163,6 +164,7 @@ The minimal presentation state holds `operation`, `job_id`, `view_state`, `stage
 
 `controller.active`, job/request validity, and the controller terminal remain authoritative. The reducer does not create a “done” boolean from percentage. A job change clears counters, errors, consent, and old local decision reasons. Keep only required context, not whole payloads/tax records in global state.
 
+<a id="7-pemetaan-event--state--tindakan"></a>
 <a id="7-pemetaan-event-state-tindakan"></a>
 ## 7. Event → state → action mapping
 

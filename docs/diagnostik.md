@@ -432,6 +432,7 @@ not prove the live issue is resolved. Accounting session setup precedes
 capture and contributes no source evidence; final status still requires MPN
 inventory, details, drain, and publication.
 
+<a id="tahap-penolakan-corporate-json--mpn-143"></a>
 <a id="tahap-penolakan-corporate-json-mpn-143"></a>
 ### Corporate JSON / MPN refusal stages (#143)
 
@@ -901,6 +902,7 @@ not passive events. Avoid claims of throughput/completeness improvement
 from single-run differences, especially if catalog digests changed. Use it
 as a basis for determining the bottleneck stage for separate investigation.
 
+<a id="sample-cpu-proses-anak-milik-worker--opt-in-khusus-windows-161"></a>
 <a id="sample-cpu-proses-anak-milik-worker-opt-in-khusus-windows-161"></a>
 ### Worker child-process CPU sampling — opt-in, Windows only (#161)
 
@@ -1853,6 +1855,7 @@ To compare list recovery after View on the same tab, start the CLI or applicatio
 
 Event `faktur.csv_encoding_rejected` marks only CSV encoding rejection. Event `pdf.source_rejected` uses `pdf_source_reason` to distinguish unavailable pin, unobserved or ambiguous script, unavailable probe, differing digest, and changed document. Neither contains source values.
 
+<a id="live-acceptance-penghapusan-kkp---16-desember-2026"></a>
 <a id="live-acceptance-penghapusan-kkp-16-desember-2026"></a>
 ### Live acceptance of KKP deletion - 16 December 2026
 
@@ -1862,6 +1865,7 @@ Event `kkp.delete_candidates` records only aggregates: `total` inventory, `count
 
 Next live preview (build `fbaa1b0`, 16 December 2026) recorded total 61, count 61, eligible 61, rejected 0; the operator cancelled without deletion. Both metadata warnings have `storage_inventory` context, not KKP. For multi-selection, `consent.replied` counts confirmed rows; progress and terminal count verified deletions.
 
+<a id="live-acceptance-penghapusan-jamak---16-desember-2026"></a>
 <a id="live-acceptance-penghapusan-jamak-16-desember-2026"></a>
 #### Live acceptance of multi-deletion - 16 December 2026
 

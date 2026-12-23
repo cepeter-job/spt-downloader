@@ -1,3 +1,4 @@
+<a id="magicpath-b--tahap-1-state-copy-dan-shell--implementation-plan"></a>
 <a id="magicpath-b-tahap-1-state-copy-dan-shell-implementation-plan"></a>
 # MagicPath B — Phase 1: State, Copy, and Shell — Implementation Plan
 
@@ -143,6 +144,7 @@ Runner cycle for each task:
 <a id="5-tugas-implementasi"></a>
 ## 5. Implementation tasks
 
+<a id="t1--katalog-teks-yang-natural-dan-tetap-menjaga-teks-pemilik"></a>
 <a id="t1-katalog-teks-yang-natural-dan-tetap-menjaga-teks-pemilik"></a>
 ### T1 — Natural text catalog that preserves owner texts
 
@@ -182,6 +184,7 @@ Add `test_locked_owner_copy_is_literal` for the whole 3.1 table and `test_templa
 - [ ] **Step 4 — Prove GREEN for the T1 command and the full Windows suite.** Add a pure-import AST check in the tests; do not call local AST checks test evidence.
 - [ ] **Step 5 — Review and record the T1 checkpoint.** Check the diff of the five locked texts and the form.help content, record RED/GREEN SHA and node IDs. Do not continue if texts are missing or templates silently accept wrong parameters.
 
+<a id="t2--state-dan-counter-terpisah-dari-widget"></a>
 <a id="t2-state-dan-counter-terpisah-dari-widget"></a>
 ### T2 — State and counters separated from widgets
 
@@ -225,6 +228,7 @@ Add the following tests with precise assertions: `test_foreign_or_missing_job_id
 - [ ] **Step 4 — Prove GREEN T1/T2 and the full Windows suite.** Ensure tests check state/value, not internal helper call order. Add an import boundary test so Tk/exporter/output do not come in transitively.
 - [ ] **Step 5 — Record the T2 checkpoint and review the state table against B-TK-1 section 7.** Check output contains no real NPWP/records/paths; all fixtures are synthetic.
 
+<a id="t3--bangun-shell-ttk-yang-dapat-diuji-tanpa-worker"></a>
 <a id="t3-bangun-shell-ttk-yang-dapat-diuji-tanpa-worker"></a>
 ### T3 — Build a testable ttk shell without the worker
 
@@ -259,6 +263,7 @@ def test_dip_conversion_is_applied_once():
 - [ ] **Step 4 — Prove GREEN T1–T3/full suite.** Capture synthetic regular and compact shell screenshots from the runner. State/focus/text checks are done alongside screenshots; not inferred from screenshots alone. High Contrast is not claimed to pass until tested on Windows.
 - [ ] **Step 5 — Visual review and record the T3 checkpoint.** Ensure long titles are actually visible, the summary is not lost, and buttons remain reachable. Not a Figma/Penpot review; neither is required to run the product.
 
+<a id="t4--sambungkan-shell-ke-app-tanpa-mengubah-consent-atau-backend"></a>
 <a id="t4-sambungkan-shell-ke-app-tanpa-mengubah-consent-atau-backend"></a>
 ### T4 — Connect the shell to App without changing consent or the backend
 
@@ -292,6 +297,7 @@ In `spt_gui.self_test`, use a private self-test-only controller stub, with only 
 - [ ] **Step 4 — Prove GREEN T4 and the GUI/consent regressions, then the full Windows suite.** Focused runner regression: `.venv\Scripts\python.exe -m pytest tests/test_desktop_ui_integration.py tests/test_desktop_selection_gui.py tests/test_desktop_consent_lifecycle.py tests/test_desktop_requested_text.py -q --basetemp "$env:RUNNER_TEMP/spt-b-integration"`. Run without a real browser/account.
 - [ ] **Step 5 — Review the T4 checkpoint against file boundaries.** The controller/interaction/worker/output/capture/runtime diff must be empty. If a real need requires backend changes, stop the slice and revise the plan; do not slip them in as UI cleanup.
 
+<a id="t5--gerbang-runner-artifact-dan-serah-terima-irisan-pertama"></a>
 <a id="t5-gerbang-runner-artifact-dan-serah-terima-irisan-pertama"></a>
 ### T5 — Runner gates, artifacts, and first-slice handoff
 

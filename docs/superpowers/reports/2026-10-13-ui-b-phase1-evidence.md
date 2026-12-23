@@ -1,3 +1,4 @@
+<a id="b-tk-p1--bukti-implementasi-tahap-1"></a>
 <a id="b-tk-p1-bukti-implementasi-tahap-1"></a>
 # B-TK-P1 — Phase 1 implementation evidence
 
@@ -31,6 +32,7 @@ The regression `test_new_login_check_gets_its_own_poll_failure_cleanup` was publ
 
 Full suite after the fix: **713 passed**. Cleanup is not claimed complete merely because of a monitoring error; the UI still waits for controller authority.
 
+<a id="3-jejak-red--green"></a>
 <a id="3-jejak-red-green"></a>
 ## 3. RED → GREEN trail
 

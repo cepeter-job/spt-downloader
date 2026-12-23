@@ -14,6 +14,7 @@ Live deletion 43/43: 1.200,74 s after confirmation, 43 case reads
 share is not yet known. PR #456 removed redundant reads for existing
 generate rows, not pre/post reads for new create rows.
 
+<a id="p1-dan-p3---pengukuran"></a>
 <a id="p1-dan-p3-pengukuran"></a>
 ## P1 and P3 - measurement
 
@@ -37,6 +38,7 @@ Small fixtures are not live payload sizes and do not infer server or
 live guard cost. Repeat the measurements on PR artifacts with generate
 and delete batches that the operator has already authorized.
 
+<a id="p2---redundansi-dan-keputusan-keselamatan"></a>
 <a id="p2-redundansi-dan-keputusan-keselamatan"></a>
 ## P2 - redundancy and safety decision
 
@@ -62,6 +64,7 @@ baseline as the single source of truth; a separate set index is not
 worth the benefit at a maximum of 500 rows. There is no change to
 fingerprint, dispatch order, retry, guard or authorization.
 
+<a id="p4---bukti-api-bulk"></a>
 <a id="p4-bukti-api-bulk"></a>
 ## P4 - bulk API evidence
 

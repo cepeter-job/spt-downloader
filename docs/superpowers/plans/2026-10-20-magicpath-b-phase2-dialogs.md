@@ -73,6 +73,7 @@ On T1/T2, commit/push the `test:` tests first; read the RED node and bind head/m
 <a id="4-tugas-implementasi"></a>
 ## 4. Implementation tasks
 
+<a id="t1--selection-konteks-keyboard-dan-layout-native"></a>
 <a id="t1-selection-konteks-keyboard-dan-layout-native"></a>
 ### T1 — Selection: context, keyboard and native layout
 
@@ -131,6 +132,7 @@ The Alt+J wrapper calls the existing `sort_type()` handler and returns `'break'`
 - [ ] **Step 4 — Prove the T1 GREEN recipe and full Windows suite.** Existing selection/sorting/consent, locked copy, lifecycle, source/frozen self-tests still pass. A withdrawn root fixture is not screenshot evidence; visual testing is in T3. No worker/IPC changes.
 - [ ] **Step 5 — Commit the solution and record the checkpoint.** Message `feat: refine selection dialog context and native keyboard layout`. Ledger contains RED/GREEN head/merge/run, nodes, fixture delta, and evidence not yet available. Do not start T2 while the suite is red.
 
+<a id="t2--overwrite-folder-wajib-dan-keputusan-exact"></a>
 <a id="t2-overwrite-folder-wajib-dan-keputusan-exact"></a>
 ### T2 — Overwrite: required folder and exact decisions
 
@@ -187,6 +189,7 @@ Escape/X/decline → `_reply_interaction(..., {'overwrite': False})`; explicit a
 Expected: snapshot-changed/newer-folder/deadline/Stop/rollback tests still pass, no real account data.
 - [ ] **Step 5 — Commit the solution and record the checkpoint.** Message `feat: require exact folder context for overwrite confirmation`. Bind head/merge/run; backend/output/CI diff must be empty. Do not declare Phase 2 complete before T3.
 
+<a id="t3--verifikasi-gabungan-bukan-penambahan-fitur"></a>
 <a id="t3-verifikasi-gabungan-bukan-penambahan-fitur"></a>
 ### T3 — Combined verification, not feature addition
 
