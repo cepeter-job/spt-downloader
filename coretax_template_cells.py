@@ -30,6 +30,27 @@ def _key(value):
     return re.sub(r'[\W_]+', '', str(value or '').casefold())
 
 
+def _remove_rows(sheet, first, count):
+    """Delete an approved body range while moving merges and row dimensions."""
+    last = first + count - 1
+    moving = [copy(region) for region in sheet.merged_cells.ranges if region.max_row >= first]
+    if any(region.min_row < first <= region.max_row or region.min_row <= last < region.max_row
+           for region in moving):
+        raise ValueError('Pemadatan body memotong merge template.')
+    for region in moving:
+        sheet.unmerge_cells(str(region))
+    dimensions = [(row, sheet.row_dimensions.pop(row)) for row in list(sheet.row_dimensions) if row >= first]
+    sheet.delete_rows(first, count)
+    for row, dimension in dimensions:
+        if row > last:
+            dimension.index = row - count
+            sheet.row_dimensions[row - count] = dimension
+    for region in moving:
+        if region.min_row > last:
+            region.shift(row_shift=-count)
+            sheet.merge_cells(str(region))
+
+
 def _write(sheet, row, column, value):
     cell = sheet.cell(row, column)
     cell.value = value if value is not None else ''

@@ -10,7 +10,7 @@ from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Border, Color, Side
 
 from coretax_template_cells import (load_template_workbook, _write, _grow,
-                                    _raw_evidence, _unmapped_identities)
+                                    _raw_evidence, _unmapped_identities, _remove_rows)
 
 FORMS = ['L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L9', 'L10-A', 'L10-C',
          'L11-A', 'L11-B', 'L11-C']
@@ -577,26 +577,6 @@ def _l8(sheet, sections):
         sheet.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
     return _clean_report(fields, pending, form='l8', source_tables=tables)
 
-
-def _remove_rows(sheet, first, count):
-    """Delete an approved body range while moving merges and row dimensions."""
-    last = first + count - 1
-    moving = [copy(region) for region in sheet.merged_cells.ranges if region.max_row >= first]
-    if any(region.min_row < first <= region.max_row or region.min_row <= last < region.max_row
-           for region in moving):
-        raise ValueError('Pemadatan body memotong merge template.')
-    for region in moving:
-        sheet.unmerge_cells(str(region))
-    dimensions = [(row, sheet.row_dimensions.pop(row)) for row in list(sheet.row_dimensions) if row >= first]
-    sheet.delete_rows(first, count)
-    for row, dimension in dimensions:
-        if row > last:
-            dimension.index = row - count
-            sheet.row_dimensions[row - count] = dimension
-    for region in moving:
-        if region.min_row > last:
-            region.shift(row_shift=-count)
-            sheet.merge_cells(str(region))
 
 
 def _compact_layout(sheet, form, deleted, der_row, averages):
