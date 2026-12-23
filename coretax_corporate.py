@@ -388,44 +388,91 @@ def _enabled_form_binding(form, tab, caption):
                 pass
 
 
-def _native_panel(page, view, tab, caption, record, check_cancel):
+def _native_panel(page, view, tab, caption, record, check_cancel, *, deadline=None):
     """Tunggu binding tab terbaru, lalu pertahankan batas struktur native."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
     from coretax_browser import (_check_cancel, _wait_tab_panel, wait_idle,
                                  verify_detail_url, list_taxpayer_id)
     _check_cancel(check_cancel)
-    initial_id = tab.get_attribute('aria-controls')
-    allowed_href = (None, '', '#') + (('#' + initial_id,) if initial_id else ())
-    if tab.get_attribute('href') not in allowed_href:
+    if deadline is not None and time.monotonic() >= deadline:
         return None
-    if tab.inner_text().strip() != caption:
-        return None
-    tab.click()
-    wait_idle(page, settle=False)
-    verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
-    panel = _wait_tab_panel(view, tab, caption, check_cancel,
-                            initial_panel_id=initial_id or None)
-    _check_cancel(check_cancel)
-    current_id = tab.get_attribute('aria-controls')
-    allowed_href = (None, '', '#') + (('#' + current_id,) if current_id else ())
-    if tab.get_attribute('href') not in allowed_href:
-        return None
-    # Native bindings still reject duplicate IDs, including nested targets.
-    if current_id and view.locator('[id=' + json.dumps(current_id) + ']').count() != 1:
-        return None
-    owner = view.element_handle()
-    try:
-        direct = panel.evaluate('''(e, owner) => {
-            const parent = e.parentElement;
-            const panels = parent.matches('p-tabpanel') ? parent.parentElement : parent;
-            return e.matches('.p-tabview-panel') && panels.matches('.p-tabview-panels') &&
-                panels.parentElement === owner && e.closest('.p-tabview') === owner;
-        }''', owner)
-        if direct is not True:
+
+    def remaining_ms():
+        if deadline is None:
             return None
-    finally:
-        owner.dispose()
-    verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
-    return panel
+        remaining = deadline - time.monotonic()
+        return max(1, int(remaining * 1000)) if remaining > 0 else 0
+
+    def timeout_kwargs():
+        ms = remaining_ms()
+        return {} if ms is None else {'timeout': ms}
+
+    try:
+        ms = remaining_ms()
+        if ms == 0:
+            return None
+        initial_id = tab.get_attribute('aria-controls', **timeout_kwargs())
+        allowed_href = (None, '', '#') + (('#' + initial_id,) if initial_id else ())
+        ms = remaining_ms()
+        if ms == 0:
+            return None
+        if tab.get_attribute('href', **timeout_kwargs()) not in allowed_href:
+            return None
+        ms = remaining_ms()
+        if ms == 0:
+            return None
+        if tab.inner_text(**timeout_kwargs()).strip() != caption:
+            return None
+        ms = remaining_ms()
+        if ms == 0:
+            return None
+        tab.click(**timeout_kwargs())
+        if deadline is None:
+            wait_idle(page, settle=False)
+        else:
+            ms = remaining_ms()
+            if ms == 0:
+                raise PlaywrightTimeoutError('Masa panel deadline exhausted before idle wait')
+            wait_idle(page, settle=False, timeout_ms=ms)
+        verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+        panel = _wait_tab_panel(view, tab, caption, check_cancel,
+                                initial_panel_id=initial_id or None, deadline=deadline)
+        _check_cancel(check_cancel)
+        ms = remaining_ms()
+        if ms == 0:
+            return None
+        current_id = tab.get_attribute('aria-controls', **timeout_kwargs())
+        allowed_href = (None, '', '#') + (('#' + current_id,) if current_id else ())
+        ms = remaining_ms()
+        if ms == 0:
+            return None
+        if tab.get_attribute('href', **timeout_kwargs()) not in allowed_href:
+            return None
+        # Native bindings still reject duplicate IDs, including nested targets.
+        ms = remaining_ms()
+        if ms == 0:
+            return None
+        if current_id and view.locator('[id=' + json.dumps(current_id) + ']').count() != 1:
+            return None
+        owner = view.element_handle(**timeout_kwargs())
+        try:
+            direct = panel.evaluate('''(e, owner) => {
+                const parent = e.parentElement;
+                const panels = parent.matches('p-tabpanel') ? parent.parentElement : parent;
+                return e.matches('.p-tabview-panel') && panels.matches('.p-tabview-panels') &&
+                    panels.parentElement === owner && e.closest('.p-tabview') === owner;
+            }''', owner, **timeout_kwargs())
+            if direct is not True:
+                return None
+        finally:
+            owner.dispose()
+        verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
+        return panel
+    except PlaywrightTimeoutError:
+        _check_cancel(check_cancel)
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
+        raise
 
 
 def _turn_grid(page, table, max_pages, check_cancel, *, reverse_from_last=False, restore_first=False):

@@ -296,7 +296,7 @@ def _reacquire_failed_seed(page, view, tab, name, record, capture, endpoint,
         sequence = item.get('sequence')
         if type(sequence) is int and sequence > after:
             after = sequence
-    if _native_panel(page, view, tab, name, record, check_cancel) is None:
+    if _native_panel(page, view, tab, name, record, check_cancel, deadline=deadline) is None:
         diagnostics.record('masa.seed_reacquired', masa_seed_reacquire='invalid')
         return False
     if wait_seed(endpoint, after_sequence=after, deadline=deadline,
@@ -320,12 +320,17 @@ def _failure_gate(capture):
 
 def _acquire_or_reacquire(page, view, tab, name, record, capture, table, endpoint,
                           max_pages, check_cancel, deadline, tab_deadline):
+    if deadline is None:
+        recovery_deadline = tab_deadline
+    elif tab_deadline is None:
+        recovery_deadline = deadline
+    else:
+        recovery_deadline = min(deadline, tab_deadline)
     reacquired = _reacquire_failed_seed(
         page, view, tab, name, record, capture, endpoint,
-        min(tab_deadline, time.monotonic() + _MASA_GRID_BUDGET_SECONDS), check_cancel)
-    retry_deadline = min(tab_deadline, time.monotonic() + _MASA_GRID_BUDGET_SECONDS)
+        recovery_deadline, check_cancel)
     return bool(reacquired and capture.acquire_masa_grid(
-        table, record, endpoint, max_pages, check_cancel, retry_deadline))
+        table, record, endpoint, max_pages, check_cancel, recovery_deadline))
 
 
 def _masa_builds(page, tax, check_cancel):

@@ -714,6 +714,102 @@ def test_unifikasi_failed_seed_reacquired_by_tab_reentry(browser, tmp_path, monk
         fixture.context.close()
 
 
+@pytest.mark.parametrize('observer_mod,endpoint', [
+    (masa_observer, ORIGIN + '/returnsheet/api/loadndvat/la2-grid'),
+    (pph21_observer, GRID_API_URL + 'l1a-grid'),
+])
+def test_masa_reacquire_and_retry_share_one_absolute_deadline(
+        monkeypatch, observer_mod, endpoint):
+    calls = []
+
+    def reacquire(page, view, tab, name, record, capture, ep, deadline, check_cancel):
+        calls.append((ep, deadline))
+        return True
+
+    monkeypatch.setattr(masa_observer, '_reacquire_failed_seed', reacquire)
+    acquired = []
+
+    def acquire_masa_grid(*args):
+        acquired.append(args[5])
+        return True
+
+    capture = SimpleNamespace(acquire_masa_grid=acquire_masa_grid)
+    now = time.monotonic()
+    grid_deadline = now + 30
+    tab_deadline = now + 240
+    result = observer_mod._acquire_or_reacquire(
+        None, None, None, 'INDUK', None, capture, None, endpoint,
+        10, None, grid_deadline, tab_deadline)
+    assert result is True
+    assert calls == [(endpoint, grid_deadline)]
+    assert acquired == [grid_deadline]
+
+
+class _DeadlineTab:
+    def __init__(self):
+        self.clicks = []
+        self.attributes = {'aria-controls': 'p1', 'href': '#p1'}
+
+    def get_attribute(self, name, timeout=None):
+        return self.attributes[name]
+
+    def inner_text(self, timeout=None):
+        return 'INDUK'
+
+    def click(self, timeout=None):
+        self.clicks.append(timeout)
+
+
+def test_native_panel_reacquire_deadline_caps_click_and_wait(monkeypatch):
+    page = SimpleNamespace(url=MASA_FRAME)
+    owner = SimpleNamespace(dispose=lambda: None)
+    panel = SimpleNamespace(evaluate=lambda js, arg, timeout=None: True)
+    view = SimpleNamespace(
+        locator=lambda selector: SimpleNamespace(count=lambda: 1),
+        element_handle=lambda timeout=None: owner,
+    )
+    record = {'list_url': MASA_FRAME, 'record_id': RECORD}
+
+    expired = _DeadlineTab()
+    assert masa_observer._native_panel(
+        page, view, expired, 'INDUK', record, None, deadline=time.monotonic() - 1) is None
+    assert expired.clicks == []
+
+    stopped = _DeadlineTab()
+
+    def stop():
+        raise driver.CaptureCancelled('SYNTHETIC STOP')
+
+    with pytest.raises(driver.CaptureCancelled):
+        masa_observer._native_panel(
+            page, view, stopped, 'INDUK', record, stop, deadline=time.monotonic() + 10)
+    assert stopped.clicks == []
+
+    wait_calls = []
+    panel_deadlines = []
+
+    def wait_idle(page, settle=True, timeout_ms=None):
+        wait_calls.append(timeout_ms)
+
+    def wait_panel(view, tab, caption, check_cancel, initial_panel_id=None, deadline=None):
+        panel_deadlines.append(deadline)
+        return panel
+
+    monkeypatch.setattr(driver, 'wait_idle', wait_idle)
+    monkeypatch.setattr(driver, '_wait_tab_panel', wait_panel)
+    monkeypatch.setattr(driver, 'verify_detail_url', lambda *args, **kwargs: None)
+    monkeypatch.setattr(driver, 'list_taxpayer_id', lambda url: '0000000000000001')
+
+    deadline = time.monotonic() + 0.2
+    tab = _DeadlineTab()
+    result = masa_observer._native_panel(
+        page, view, tab, 'INDUK', record, None, deadline=deadline)
+    assert result is panel
+    assert len(tab.clicks) == 1 and 0 < tab.clicks[0] <= 200
+    assert wait_calls and 0 < wait_calls[0] <= 200
+    assert panel_deadlines == [deadline]
+
+
 @pytest.mark.parametrize('branch_summary', [False, True])
 def test_pph21_direct_binds_each_group_and_matches_passive_workbook(
         browser, tmp_path, monkeypatch, branch_summary):
@@ -1019,6 +1115,7 @@ def test_cli_masa_api_first_forwards_selected_family_to_collect_details(
     'driver-stop', 'driver-binding', 'between-pages', 'record-identity', 'binding',
     'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'stale-transport',
     'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
+    'failed-seed',
 ])
 def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
@@ -1172,6 +1269,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         _l3b_take_packet=take,
         _reason=reasons.append,
         _masa_failed_seeds={endpoint: {1}} if defect == 'failed-seed' else {},
+        _masa_consumed_seeds={},
+        _masa_dispatch_active=0,
     )
     table = SimpleNamespace(
         page=page if defect != 'binding' else SimpleNamespace(),
@@ -1194,7 +1293,11 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             with pytest.raises(JsonSafetyError):
                 acquire()
         else:
-            assert acquire() is (defect in ('cleanup', 'grouped-marker', 'failed-seed'))
+            acquired = acquire()
+            assert acquired is (defect in ('cleanup', 'grouped-marker', 'failed-seed'))
+            assert fake._masa_dispatch_active == 0
+            if defect == 'failed-seed':
+                assert fake._masa_consumed_seeds == {endpoint: {1}}
         assert log.flush()
 
     if defect == 'auth-401':
