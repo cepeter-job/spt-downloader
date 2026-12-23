@@ -2090,14 +2090,18 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
             'custody_count': len(raw_rows), 'custody_digest': _corporate_contract_digest(raw_table)}
 
 
-def _induk_rate_source_valid(report, contract, events, proof, source, rate_source, missing_rate_start):
-    if not isinstance(rate_source, dict):
+def _induk_rate_source_valid(report, events, proof, source, rate_source, expected):
+    """Return the missing-start marker when valid, or None when invalid."""
+    if rate_source is None:
         return False
+    if not isinstance(rate_source, dict):
+        return None
     expected_rate_keys = {'sequence', 'sequences', 'sha256', 'index'}
+    missing_rate_start = 'valid_from_presence' in rate_source
     if missing_rate_start:
         if (report['kind'] != INDUK_LIVE_KIND
                 or rate_source['valid_from_presence'] != 'missing'):
-            return False
+            return None
         expected_rate_keys.add('valid_from_presence')
     if (set(rate_source) != expected_rate_keys
             or type(rate_source['sequence']) is not int or type(rate_source['index']) is not int
@@ -2107,13 +2111,13 @@ def _induk_rate_source_valid(report, contract, events, proof, source, rate_sourc
             or not rate_source['sequences'] or any(type(n) is not int for n in rate_source['sequences'])
             or rate_source['sequences'] != sorted(set(rate_source['sequences']))
             or rate_source['sequence'] != rate_source['sequences'][0]):
-        return False
+        return None
     candidates = [item for item in events if item.get('url') == CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']]
     if (sorted(item['sequence'] for item in candidates) != rate_source['sequences']
             or any(item.get('method') != 'GET' or item.get('request_json') is not None
                    or type(item.get('status')) is not int or not 200 <= item['status'] < 300
                    or item.get('sha256') != rate_source['sha256'] for item in candidates)):
-        return False
+        return None
     acquired = (source.get('corporate_reference_providers') or {}).get('induk_rate_acquisition')
     if 'TaxRate:acquired' in proof['controls']:
         if (report['kind'] != INDUK_LIVE_KIND or len(candidates) != 1
@@ -2121,10 +2125,11 @@ def _induk_rate_source_valid(report, contract, events, proof, source, rate_sourc
                                 rate_source['sequence']}
                 or type(candidates[0].get('bytes')) is not int
                 or not 0 < candidates[0]['bytes'] <= INDUK_RATE_CATALOG_MAX_BYTES):
-            return False
+            return None
     elif acquired:
-        return False
-    return True
+        return None
+    expected.append(_INDUK_RATE_FIELD)
+    return missing_rate_start
 
 
 def induk_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
@@ -2199,11 +2204,11 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
                     or 'rate_source' not in report or report['rate_source'] != contract['rate_source']):
                 return False
             rate_source = contract['rate_source']
-            missing_rate_start = isinstance(rate_source, dict) and 'valid_from_presence' in rate_source
-            if rate_source is not None and not _induk_rate_source_valid(
-                    report, contract, events, proof, source, rate_source, missing_rate_start):
+            validated = _induk_rate_source_valid(
+                report, events, proof, source, rate_source, expected)
+            if validated is None:
                 return False
-            expected.append(_INDUK_RATE_FIELD)
+            missing_rate_start = validated
         elif 'rate_source' in report or 'rate_source' in contract:
             return False
         dependent_footers = set()
