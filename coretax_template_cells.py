@@ -59,6 +59,48 @@ def _write(sheet, row, column, value):
         cell.data_type = 's'
 
 
+def _write_amount(sheet, row, column, value, *, subtract=False, number_format=None,
+                  max_fraction=2, currency_marker=False, accept_number_types=False,
+                  blank_strings=('',), normalize_blank_to_none=False,
+                  strict_str_roundtrip=False):
+    """Convert verified monetary slots only; retain unsafe source literals."""
+    if number_format is not None:
+        sheet.cell(row, column).number_format = number_format
+    text = value
+    if isinstance(text, str):
+        if text in blank_strings:
+            _write(sheet, row, column, None if normalize_blank_to_none else text)
+            return True
+        if currency_marker:
+            marker = re.fullmatch(r'Rp\.?\s*\|\s*([^|]+)', text)
+            if marker:
+                text = marker.group(1)
+        fraction = r'(?:,[0-9]{1,' + str(max_fraction) + r'})?'
+        if not re.fullmatch(r'-?(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+|0|[1-9][0-9]*)' + fraction, text):
+            _write(sheet, row, column, value)
+            return False
+        number = Decimal(text.replace('.', '').replace(',', '.'))
+    elif accept_number_types and type(text) in (int, float):
+        number = Decimal(str(text))
+    elif text is None:
+        _write(sheet, row, column, None)
+        return True
+    else:
+        _write(sheet, row, column, value)
+        return False
+    if not number.is_finite() or Decimal(format(number, '.15g')) != number:
+        _write(sheet, row, column, value)
+        return False
+    converted = float(number)
+    if not math.isfinite(converted):
+        _write(sheet, row, column, value)
+        return False
+    if strict_str_roundtrip and Decimal(str(converted)) != number:
+        _write(sheet, row, column, value)
+        return False
+    _write(sheet, row, column, -abs(converted) if subtract else converted)
+    return True
+
 def _parse_percent_rate(value):
     """Return a safe Excel fraction and validity for unsigned percentage points."""
     if value is None or value == '':
