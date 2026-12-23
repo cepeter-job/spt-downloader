@@ -442,6 +442,10 @@ def test_audit_program_defaults_choose_normal_code_when_reordered(window):
     assert editor.fields['purpose'].get() == reordered['audit_purposes']['COMPLIANCE']
 
 
+def _paper_list_items(editor):
+    return tuple(editor.paper_list.get(index) for index in range(editor.paper_list.size()))
+
+
 def test_audit_program_catalog_set_catalog_reconciles_renamed_captions_by_code(window):
     from spt_desktop.audit_program import validate_draft
 
@@ -453,6 +457,7 @@ def test_audit_program_catalog_set_catalog_reconciles_renamed_captions_by_code(w
     changed = _audit_catalog_with_changes()
     assert editor.set_catalog(changed)
     snapshot = editor._snapshot()
+    assert _paper_list_items(editor) == tuple(changed['working_papers'].values())
     assert snapshot.working_papers == ('Kertas Kerja Umum Sintetis',)
     assert snapshot.positions[0].working_paper == 'Kertas Kerja Umum Sintetis'
     assert snapshot.positions[0].return_type == 'SPT Badan Sintetis'
@@ -489,6 +494,9 @@ def test_audit_program_catalog_set_catalog_reconciles_reordered_and_swapped_code
     changed['working_papers']['WP_VAT_VAT'] = old_caption
     assert editor.set_catalog(changed)
     snapshot = editor._snapshot()
+    assert _paper_list_items(editor) == tuple(changed['working_papers'].values())
+    assert tuple(editor.paper_list.get(index)
+                 for index in editor.paper_list.curselection()) == (other_caption,)
     assert snapshot.working_papers == (other_caption,)
     assert snapshot.document_version == 'Normal'
     assert snapshot.positions[0].working_paper == other_caption
@@ -503,15 +511,79 @@ def test_audit_program_catalog_set_catalog_refuses_removed_selected_code(window)
            '00000000-0000-4000-8000-000000000001')
     app.show_audit_program()
     editor, _ = _commit_loaded_audit_draft(app, url)
-    previous_catalog = editor._catalog
     before = editor._snapshot()
     removed = copy.deepcopy(load_bundled_catalog())
     del removed['working_papers']['WP_ICT_CI_GTS']
     assert editor.set_catalog(removed) is False
-    assert editor._catalog is previous_catalog
+    assert editor._catalog is removed
+    assert editor._catalog_recovery
     assert editor._snapshot() == before
     assert not editor._live_loaded and editor.save_button.instate(['disabled'])
-    assert editor.status.get() == copy_text('audit_program.error.catalog')
+    assert editor.status.get() == copy_text('audit_program.catalog_recovery')
+
+
+def _audit_draft_with_catalog(url, catalog):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition
+
+    paper = next(iter(catalog['working_papers'].values()))
+    return AuditDraft(
+        case_url=url,
+        document_version=catalog['document_versions']['Normal'],
+        purpose=catalog['audit_purposes']['COMPLIANCE'],
+        period_start='2025-01', period_end='2025-12',
+        working_papers=(paper,),
+        positions=(AuditPosition(
+            paper, next(iter(catalog['return_sheet_types'].values())),
+            'EWS_SYNTHETIC_001',
+            method=next(iter(catalog['methods'].values())),
+            technique=next(iter(catalog['techniques'].values())),
+        ),),
+    )
+
+
+def test_audit_program_catalog_recovery_confirms_before_live_load(window, monkeypatch):
+    import copy
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    previous = editor._snapshot()
+    removed = copy.deepcopy(load_bundled_catalog())
+    del removed['working_papers']['WP_ICT_CI_GTS']
+    assert editor.set_catalog(removed) is False
+    prompts = []
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda *args, **kwargs: prompts.append(args[1]) or False)
+    editor._load_live()
+    assert prompts == [copy_text('audit_program.catalog_confirm')]
+    assert not controller.audit_starts
+    assert editor._snapshot() == previous and editor._catalog_recovery
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda *args, **kwargs: True)
+    editor._load_live()
+    assert controller.audit_starts == [(url, 'msedge', True, '', False)]
+    assert editor._load_active and editor._snapshot() == previous
+    editor.update_load({'type': 'terminal', 'status': 'BLOCKED', 'message': 'Synthetic'})
+    assert editor._catalog_recovery and editor._snapshot() == previous
+    assert not editor._load_active and editor.save_button.instate(['disabled'])
+    controller.active = False
+    editor._load_live()
+    assert len(controller.audit_starts) == 2
+    assert editor._load_active and editor._snapshot() == previous
+    replacement = _audit_draft_with_catalog(url, removed)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(replacement)})
+    editor.mark_staged_accepted()
+    editor.update_load({'type': 'terminal', 'status': 'COMPLETE', 'message': 'Synthetic'})
+    assert not editor._load_active and not editor._catalog_recovery
+    assert editor._snapshot() == replacement
+    assert _paper_list_items(editor) == tuple(removed['working_papers'].values())
+    assert editor._live_loaded and editor.save_button.instate(['!disabled'])
+    controller.active = False
 
 
 def test_audit_program_presents_loaded_live_packet(window, monkeypatch):

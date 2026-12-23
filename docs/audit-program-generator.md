@@ -97,11 +97,15 @@ the local draft; the operator can still change other fields before saving.
   `COMPLETE` without Stop; failure, cancellation, or Stop preserves the previous
   catalog bytes and discards the staged file. The editor reloads the catalog
   only after that completion and reconciles the draft, position rows and
-  baseline by stable catalog code; a catalog that removes a code used by the
-  active draft is refused, invalidates loaded provenance and **Simpan**, and
-  keeps the previous editor catalog and draft unchanged. Defaults
-  select the `Normal` and `COMPLIANCE` codes explicitly. Bundled defaults live
-  in `resources/audit-program-catalog-default.json`.
+  baseline by stable catalog code and rebuilds the working-paper listbox from
+  the active catalog before selecting entries. A catalog that removes a code
+  used by the active draft is refused, adopts the new workspace catalog as the
+  active catalog, invalidates loaded provenance and **Simpan**, and preserves
+  the previous draft unchanged in an explicit recovery state. Closing and the
+  next live load require confirmation; the previous draft remains intact until
+  a successful live-load terminal commits its replacement. Defaults select the
+  `Normal` and `COMPLIANCE` codes explicitly. Bundled defaults live in
+  `resources/audit-program-catalog-default.json`.
 - **Simpan**: active only after **Muat Data dari Coretax** has loaded data once
   for the same case link. The button validates the draft, asks for a JSON file
   location, then writes the draft atomically. It does not write to Coretax.

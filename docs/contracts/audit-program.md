@@ -160,12 +160,19 @@ terminal keeps the previous bytes and discards the staged file. The editor
 reloads the workspace catalog only after that verified completion. It
 reconciles the active draft, position rows and baseline by stable catalog code,
 so reordered entries or renamed captions preserve the selected working papers
-and profile. A successful refresh whose catalog removes a code used by the
-active draft is refused explicitly, invalidates loaded provenance and
-**Simpan**, and keeps the previous editor catalog and draft unchanged instead
-of silently dropping selections or rewriting rows. The
-normal document-version default is selected by the `Normal` code and the
-purpose default by the `COMPLIANCE` code, not by server order.
+and profile; the working-paper listbox is rebuilt from the active catalog before
+selection so renamed or reordered entries keep their stable-code selection. A
+successful refresh whose catalog removes a code used by the active draft is
+refused explicitly and adopts the new workspace catalog as the active catalog,
+without dropping the previous draft. It invalidates loaded provenance and
+**Simpan** and enters an explicit recovery state: the previous draft remains
+visible and unchanged, closing requires confirmation, and **Muat Data dari
+Coretax** requires an explicit confirmation before starting another live load.
+The previous draft stays intact until a matched successful live-load terminal
+commits the replacement; a failed, rejected or stopped load keeps the previous
+draft and recovery state. The normal document-version default is selected by
+the `Normal` code and the purpose default by the `COMPLIANCE` code, not by
+server order.
 
 The bundled `resources/audit-program-catalog-default.json` supplies the
 reviewed default captions. Catalog-aware validation and payload mapping use the

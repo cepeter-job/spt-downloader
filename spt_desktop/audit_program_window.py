@@ -57,6 +57,17 @@ class _AuditProgramCatalog:
     def _techniques(self):
         return tuple(self._catalog['techniques'].values())
 
+    def _configure_catalog_choices(self):
+        self.version_entry.configure(values=self._document_versions())
+        self.purpose_entry.configure(values=(self._purpose_caption(),))
+
+    def _catalog_is_complete(self, entries, previous):
+        try:
+            reconcile_draft_catalog(AuditDraft(document_version='', purpose=''), previous, entries)
+        except AuditCatalogError:
+            return False
+        return True
+
     def set_catalog(self, entries):
         """Reconcile caption choices by stable code after a verified refresh."""
         old_catalog = self._catalog
@@ -66,13 +77,19 @@ class _AuditProgramCatalog:
             baseline = reconcile_draft_catalog(self._baseline, old_catalog, entries)
         except AuditCatalogError:
             self._invalidate_loaded()
-            self.status.set(copy_text('audit_program.error.catalog'))
+            if not self._catalog_is_complete(entries, old_catalog):
+                self.status.set(copy_text('audit_program.error.catalog'))
+                return False
+            self._catalog = entries
+            self._configure_catalog_choices()
+            self._catalog_recovery = True
+            self.status.set(copy_text('audit_program.catalog_recovery'))
             return False
         if not migrated.working_papers and not self._live_loaded:
             migrated = replace(migrated, working_papers=tuple(entries['working_papers'].values()))
         self._catalog = entries
-        self.version_entry.configure(values=self._document_versions())
-        self.purpose_entry.configure(values=(self._purpose_caption(),))
+        self._catalog_recovery = False
+        self._configure_catalog_choices()
         self._populate(migrated)
         self._baseline = baseline
         return True
@@ -86,6 +103,15 @@ class _AuditProgramCatalog:
             self.status.set(copy_text('audit_program.error.catalog'))
             return False
         return self.set_catalog(entries)
+
+    def _confirm_catalog_recovery(self):
+        if not self._catalog_recovery:
+            return True
+        if messagebox.askyesno(self.title(), copy_text('audit_program.catalog_confirm'),
+                               parent=self, default='no'):
+            return True
+        self.status.set(copy_text('audit_program.catalog_recovery'))
+        return False
 
 
 class _AuditProgramLayout:
@@ -216,8 +242,10 @@ class _AuditProgramLayout:
         self._paper_order = draft.working_papers
         paper_state = str(self.paper_list.cget('state'))
         self.paper_list.configure(state='normal')
-        self.paper_list.selection_clear(0, 'end')
+        self.paper_list.delete(0, 'end')
         papers = self._working_papers()
+        self.paper_list.insert('end', *papers)
+        self.paper_list.selection_clear(0, 'end')
         for paper in draft.working_papers:
             self.paper_list.selection_set(papers.index(paper))
         self.paper_list.configure(state=paper_state)
@@ -447,7 +475,10 @@ class _AuditProgramLoad:
         except AuditDraftError as error:
             self._set_error(str(error))
             return
-        if not self.allow_discard():
+        if self._catalog_recovery:
+            if not self._confirm_catalog_recovery():
+                return
+        elif not self.allow_discard():
             return
         if self._start_load is None:
             self.status.set(copy_text('audit_program.error.start'))
@@ -530,6 +561,7 @@ class _AuditProgramLoad:
             return False
         self._live_loaded = False
         self._loaded_case_url = None
+        self._catalog_recovery = False
         self._populate(draft)
         self._live_loaded = True
         self._loaded_case_url = draft.case_url
@@ -573,6 +605,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._load_active = False
         self._sync_active = False
         self._live_loaded = False
+        self._catalog_recovery = False
         self._loaded_case_url = None
         self._staged_draft = None
         self._staged_accepted = False
@@ -626,8 +659,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
     def allow_discard(self):
         if self._position_editor_open():
             return False
-        return self._snapshot() == self._baseline or messagebox.askyesno(
-            self.title(), copy_text('audit_program.discard'), parent=self, default='no')
+        return (not self._catalog_recovery and self._snapshot() == self._baseline) or (
+            messagebox.askyesno(self.title(), copy_text('audit_program.discard'),
+                                parent=self, default='no'))
 
     def _close_requested(self):
         if self._load_active:

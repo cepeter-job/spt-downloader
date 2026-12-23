@@ -65,8 +65,9 @@ link after a successful load invalidates the live-data status. **Sync Data
 Coretax** starts the `audit_program` worker in `sync_catalog` mode to refresh
 the reference catalog through the reviewed read path, stages the validated
 catalog per job, commits workspace bytes only after verified terminal `COMPLETE`
-without Stop, and reconciles editor selections by stable code. No Coretax write
-is made. The
+without Stop, reconciles editor selections by stable code, and preserves an
+incompatible previous draft in an explicit confirmed recovery state. No
+Coretax write is made. The
 [Audit Program](audit-program.md) contract permits one narrow Coretax **Simpan**
 call after the payload profile has been fully reviewed. The desktop window
 still saves a local draft and does not call the Coretax write. See the
