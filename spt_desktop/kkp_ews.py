@@ -184,6 +184,15 @@ class EwsWorkbook:
     period: str = field(default='', repr=False)
     saved_name: str = field(default='', repr=False)
     period_parsed: bool = field(default=False, repr=False)
+    row_id: str = field(default='', repr=False)
+
+
+@dataclass(frozen=True)
+class EwsUpload:
+    row_id: str = field(repr=False)
+    folder: str
+    saved_name: str = field(repr=False)
+    path: Path = field(repr=False)
 
 
 def _filename(value):
@@ -233,7 +242,8 @@ def _assign_saved_names(rows):
                 suffix += 1
             assigned[index] = _filename(candidate)
             folder_used.add(candidate.upper())
-    return [EwsWorkbook(row.filename, row.folder, row.tax, row.period, name, row.period_parsed)
+    return [EwsWorkbook(row.filename, row.folder, row.tax, row.period, name, row.period_parsed,
+                        getattr(row, 'row_id', ''))
             for row, name in zip(rows, assigned)]
 
 
@@ -268,8 +278,84 @@ def plan_ews_downloads(case, packet, *, catalog=None):
             raise EwsRefused('filename_collision')
         destinations.add(key)
         period, parsed = _parse_row_period(row.get('taxPeriodCode'))
-        planned.append(EwsWorkbook(filename, folder, tax_label, period, filename, parsed))
+        row_id = row.get('_id')
+        if not isinstance(row_id, str):
+            row_id = ''
+        planned.append(EwsWorkbook(filename, folder, tax_label, period, filename, parsed, row_id))
     return _assign_saved_names(planned), pending
+
+
+def _plain_directory(path):
+    try:
+        info = path.lstat()
+    except OSError:
+        raise EwsRefused('upload_folder') from None
+    if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+            or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise EwsRefused('upload_folder')
+    return path
+
+
+def _upload_file(path):
+    try:
+        info = path.lstat()
+    except OSError:
+        raise EwsRefused('upload_missing') from None
+    if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)
+            or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not 0 < info.st_size <= _MAX_WORKBOOK_BYTES):
+        raise EwsRefused('upload_missing')
+    return path
+
+
+def plan_ews_uploads(case, packet, folder, *, catalog=None):
+    """Bind local KKP files in the selected folder to the bound EWS upload rows."""
+    result = packet.get('result') if isinstance(packet, dict) else None
+    if not isinstance(result, dict):
+        raise EwsRefused('upload_inventory')
+    _verified_inventory_rows(case, packet)
+    status_update = result.get('statusUpdate')
+    if status_update not in ('FIRST_UPDATE', 'FINAL_UPDATE'):
+        raise EwsRefused('upload_state')
+    field_name = 'firstFile' if status_update == 'FIRST_UPDATE' else 'finalFile'
+    case_type = result.get('caseTypeEws')
+    if (not isinstance(case_type, str) or not case_type or len(case_type) > 64
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in case_type)):
+        raise EwsRefused('upload_state')
+    target_role = result.get('targetRole')
+    if type(target_role) is not int or target_role == 0:
+        raise EwsRefused('upload_role')
+    try:
+        base = Path(folder)
+    except (TypeError, ValueError):
+        raise EwsRefused('upload_folder') from None
+    if not isinstance(folder, str) or not folder or len(folder) > 4096 or '\x00' in folder or not base.is_absolute():
+        raise EwsRefused('upload_folder')
+    _plain_directory(base)
+    planned, pending = plan_ews_downloads(case, packet, catalog=catalog)
+    if pending:
+        raise EwsRefused('upload_pending')
+    if not planned:
+        raise EwsRefused('upload_empty')
+    required_sheet = '0_0' if case_type == 'TAX_SUPERVISORY' else None
+    uploads, seen = [], set()
+    for row in planned:
+        row_id = row.row_id
+        if (not isinstance(row_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', row_id)
+                or row_id in seen):
+            raise EwsRefused('upload_inventory')
+        seen.add(row_id)
+        try:
+            folder_path = _plain_directory(base / row.folder)
+        except EwsRefused:
+            raise EwsRefused('upload_missing') from None
+        target = _upload_file(folder_path / row.saved_name)
+        try:
+            _verify_macro_workbook(target, required_sheet=required_sheet)
+        except EwsRefused:
+            raise EwsRefused('upload_workbook') from None
+        uploads.append(EwsUpload(row_id, row.folder, row.saved_name, target))
+    return uploads, status_update, field_name
 
 
 class EwsManualLoginRequired(AuthBlocked):
@@ -373,10 +459,19 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout, readTimeout}
                     ? value : null;
             });
             const files = result?.excelfiles?.ewsfiles;
-            return {result: {caseID: result?.caseID, excelfiles: {ewsfiles:
+            const bounded = (value, limit) => typeof value === 'string' && value.length <= limit ? value : null;
+            const boundedInt = (value, low, high) => Number.isInteger(value) && value >= low && value <= high ? value : null;
+            return {result: {caseID: result?.caseID,
+                caseTypeEws: bounded(result?.caseTypeEws, 64),
+                statusUpdate: bounded(result?.statusUpdate, 64),
+                processUpload: boundedInt(result?.processUpload, 0, 100),
+                targetRole: boundedInt(result?.targetRole, 0, 1000),
+                excelfiles: {ewsfiles:
                 Array.isArray(files) && files.length <= 2000
-                    ? files.map(file => ({ewsTypeName: file?.ewsTypeName, originFile: file?.originFile,
-                        taxYear: file?.taxYear ?? null, taxPeriodCode: file?.taxPeriodCode ?? null}))
+                    ? files.map(file => ({_id: bounded(file?._id, 128),
+                        ewsTypeName: file?.ewsTypeName, originFile: file?.originFile,
+                        taxYear: file?.taxYear ?? null, taxPeriodCode: file?.taxPeriodCode ?? null,
+                        firstFile: bounded(file?.firstFile, 512), finalFile: bounded(file?.finalFile, 512)}))
                     : null}}};
         }
         const href = URL.createObjectURL(data);
@@ -389,6 +484,85 @@ _EWS_GET = r"""async ({caseUrl, path, filename, byteLimit, timeout, readTimeout}
             URL.revokeObjectURL(href);
         }
         return {download: href};
+    } catch {
+        return {error: 'transport'};
+    } finally {
+        clearTimeout(timer);
+    }
+}"""
+
+
+# The upload POST stays inside the owned tab with the same session token. Only
+# the boolean outcome returns; server messages and file bytes never do.
+_EWS_UPLOAD = r"""async ({caseUrl, fileBase64, filename, id, field, statusUpdate, timeout, readTimeout}) => {
+    if (location.href !== caseUrl) return {error: 'case_binding'};
+    let token;
+    try {
+        const cookie = document.cookie.split('; ').find(value => value.startsWith('DJP-ACCESS-TOKEN='));
+        token = cookie && decodeURIComponent(cookie.slice('DJP-ACCESS-TOKEN='.length).replace(/^"(.*)"$/, '$1'));
+    } catch {
+        return {error: 'session'};
+    }
+    if (!token || token.length > 16384 || /[\x00-\x1f\x7f]/.test(token)) return {error: 'session'};
+    let bytes;
+    try {
+        const binary = atob(fileBase64);
+        bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    } catch {
+        return {error: 'file'};
+    }
+    const file = new File([bytes], filename, {type: 'application/vnd.ms-excel.sheet.macroEnabled.12'});
+    const form = new FormData();
+    form.append('file', file);
+    form.append('id', id);
+    form.append('field', field);
+    form.append('statusUpdate', statusUpdate);
+    const url = new URL('/api/v1/upload-assignment', location.origin);
+    const controller = new AbortController();
+    let timer = setTimeout(() => controller.abort(), timeout);
+    try {
+        const response = await fetch(url, {method: 'POST', redirect: 'manual', credentials: 'same-origin',
+            cache: 'no-store', signal: controller.signal, body: form,
+            headers: {Authorization: token, Accept: 'application/json'}});
+        if (response.status === 401 || response.status === 403) return {error: 'session'};
+        if (response.url !== url.href || response.redirected || response.type === 'opaqueredirect') {
+            return {error: 'response'};
+        }
+        if (!response.ok) return {error: 'response'};
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), readTimeout);
+        const reader = response.body && response.body.getReader();
+        if (!reader) return {error: 'response'};
+        const chunks = [];
+        let total = 0;
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > 65536) {
+                await reader.cancel();
+                return {error: 'response'};
+            }
+            chunks.push(value);
+        }
+        if (controller.signal.aborted) return {error: 'response'};
+        if (location.href !== caseUrl) return {error: 'case_binding'};
+        const merged = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+            merged.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        const text = new TextDecoder().decode(merged);
+        let body;
+        try {
+            body = JSON.parse(text);
+        } catch {
+            return {error: 'response'};
+        }
+        if (body?.success === true) return {success: true};
+        return {rejected: true};
     } catch {
         return {error: 'transport'};
     } finally {
@@ -762,6 +936,36 @@ class EwsReader:
         _verified_inventory_rows(self.case, packet)
         return packet
 
+    def upload(self, row, field_name, status_update, data):
+        from base64 import b64encode
+
+        self.check_cancel()
+        reply = self.page.evaluate(_EWS_UPLOAD, {
+            'caseUrl': self.case.url,
+            'fileBase64': b64encode(data).decode('ascii'),
+            'filename': row.saved_name,
+            'id': row.row_id,
+            'field': field_name,
+            'statusUpdate': status_update,
+            'timeout': _REQUEST_TIMEOUT_MS,
+            'readTimeout': _WORKBOOK_READ_TIMEOUT_MS,
+        })
+        self.check_cancel()
+        if not isinstance(reply, dict):
+            raise EwsRefused('response')
+        reason = reply.get('error')
+        if reason == 'session':
+            raise AuthBlocked('EWS session')
+        if reason == 'case_binding':
+            raise AuthBlocked('case_binding')
+        if reply.get('success') is True:
+            return
+        if reply.get('rejected') is True:
+            raise EwsRefused('upload_rejected')
+        if reason in ('response', 'transport'):
+            raise EwsRefused(reason)
+        raise EwsRefused('response')
+
     def save(self, filename, destination):
         from playwright.sync_api import Error as PlaywrightError
 
@@ -794,12 +998,9 @@ def _package_xml(archive, name, maximum):
     return ElementTree.fromstring(data.decode('utf-8'))  # nosec B314
 
 
-def _verify_macro_workbook(path):
-    """Check the workbook package without extracting or executing its data."""
-    from .output_windows import locked_file
-
+def _verify_macro_workbook_stream(stream, required_sheet=None):
     try:
-        with locked_file(path) as stream, ZipFile(stream) as archive:
+        with ZipFile(stream) as archive:
             manifest = _package_xml(archive, '[Content_Types].xml', 256 * 1024)
             relations = _package_xml(archive, '_rels/.rels', 256 * 1024)
             book = _package_xml(archive, 'xl/workbook.xml', 8 * 1024 * 1024)
@@ -808,12 +1009,35 @@ def _verify_macro_workbook(path):
             targets = [(item.get('Target'), item.get('TargetMode', 'Internal'))
                        for item in relations.findall(_PACKAGE_REL_NS + 'Relationship')
                        if item.get('Type') == _OFFICE_DOCUMENT_REL]
+            sheets = book.findall(f'{_WORKBOOK_NS}sheets/{_WORKBOOK_NS}sheet')
             if (manifest.tag != _CONTENT_TYPES_NS + 'Types' or overrides != [_XLSM_WORKBOOK_TYPE]
                     or relations.tag != _PACKAGE_REL_NS + 'Relationships'
                     or targets not in ([('xl/workbook.xml', 'Internal')], [('/xl/workbook.xml', 'Internal')])
                     or book.tag != _WORKBOOK_NS + 'workbook'
-                    or book.find(f'{_WORKBOOK_NS}sheets/{_WORKBOOK_NS}sheet') is None):
+                    or not sheets
+                    or (required_sheet is not None
+                        and not any(sheet.get('name') == required_sheet for sheet in sheets))):
                 raise EwsRefused('workbook')
+    except (BadZipFile, ElementTree.ParseError, RuntimeError, OSError, UnicodeError, ZlibError):
+        raise EwsRefused('workbook') from None
+
+
+def _verify_macro_workbook(path, *, required_sheet=None):
+    """Check the workbook package without extracting or executing its data."""
+    from .output_windows import locked_file
+
+    try:
+        with locked_file(path) as stream:
+            _verify_macro_workbook_stream(stream, required_sheet)
+    except (BadZipFile, ElementTree.ParseError, RuntimeError, OSError, UnicodeError, ZlibError):
+        raise EwsRefused('workbook') from None
+
+
+def _verify_macro_workbook_bytes(data, *, required_sheet=None):
+    if not isinstance(data, (bytes, bytearray)) or not 0 < len(data) <= _MAX_WORKBOOK_BYTES:
+        raise EwsRefused('workbook')
+    try:
+        _verify_macro_workbook_stream(io.BytesIO(data), required_sheet)
     except (BadZipFile, ElementTree.ParseError, RuntimeError, OSError, UnicodeError, ZlibError):
         raise EwsRefused('workbook') from None
 
@@ -1394,4 +1618,187 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         boundary_event('error', 'unknown')
         diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='ERROR')
         progress.finished(False, None, status='ERROR', message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.')
+        return 1
+
+def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, headless,
+                       playwright_factory, requests=None):
+    progress = Progress(job_id, emit)
+    boundary = 'input'
+
+    def boundary_event(outcome, reason=None):
+        fields = {'job_id': job_id, 'operation': 'kkp_ews_upload',
+                  'kkp_ews_boundary': boundary, 'kkp_ews_outcome': outcome}
+        if reason is not None:
+            allowed = diagnostics.ENUMS['kkp_ews_failure']
+            fields['kkp_ews_failure'] = reason if reason in allowed else 'unknown'
+        diagnostics.record('kkp_ews_upload.boundary', **fields)
+
+    def login_required():
+        emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication', 'percent': 0,
+              'message': 'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.'})
+
+    try:
+        check_cancel()
+        if not isinstance(payload, dict) or set(payload) != {'url', 'account', 'folder'}:
+            raise EwsRefused('input')
+        case = EwsCase.parse(payload['url'])
+        account = payload['account']
+        if (not isinstance(account, str) or len(account) > 256 or '\0' in account
+                or (account and not account.strip())):
+            raise EwsRefused('account')
+        folder = payload['folder']
+        if (not isinstance(folder, str) or not folder or len(folder) > 4096 or '\0' in folder):
+            raise EwsRefused('upload_folder')
+        if requests is None:
+            raise EwsRefused('input')
+        if type(headless) is not bool:
+            raise EwsRefused('input')
+        diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews_upload',
+                           headless=headless)
+        boundary = 'browser'
+        with contextlib.ExitStack() as browser_scope:
+            profile = browser_scope.enter_context(temporary_profile(root, 'login-run'))
+            playwright = browser_scope.enter_context(system_ca_manager(playwright_factory()))
+            check_cancel()
+
+            def launch(hidden):
+                check_cancel()
+                owned = playwright.chromium.launch_persistent_context(
+                    str(profile), channel=browser, headless=hidden, accept_downloads=True,
+                    service_workers='block', chromium_sandbox=True, locale='id-ID', timezone_id='Asia/Jakarta')
+
+                def close_context():
+                    with contextlib.suppress(Exception):
+                        owned.close()
+
+                browser_scope.callback(close_context)
+                return owned, owned.pages[0] if owned.pages else owned.new_page()
+
+            context, page = launch(headless)
+            boundary = 'case_open'
+            try:
+                open_ews_case(page, case, account, login_required, check_cancel,
+                              wait_seconds=20 if headless else 300, allow_manual=not headless)
+            except EwsManualLoginRequired:
+                context.close()
+                context, page = launch(False)
+                open_ews_case(page, case, account, login_required, check_cancel)
+                context.close()
+                for attempt in range(3):
+                    try:
+                        context, page = launch(True)
+                        break
+                    except Exception:
+                        if attempt == 2:
+                            raise
+                        check_cancel()
+                        time.sleep(0.5 * (attempt + 1))
+                open_ews_case(page, case, '', login_required, check_cancel,
+                              wait_seconds=20, allow_manual=False)
+            boundary_event('verified')
+            reader = EwsReader(page, case, check_cancel, job_id=job_id)
+            boundary = 'inventory'
+            inventory = reader.inventory()
+            boundary_event('verified')
+            boundary = 'upload_preflight'
+            uploads, status_update, field_name = plan_ews_uploads(
+                case, inventory, folder, catalog=load_catalog(root))
+            total = len(uploads)
+            diagnostics.record('kkp_ews_upload.inventory', job_id=job_id, total=total,
+                               eligible=total, unsupported=0)
+            boundary_event('verified')
+            boundary = 'upload'
+            reply = requests.request('upload', {
+                'folder': str(Path(folder)),
+                'files': [f'{row.folder}/{row.saved_name}' for row in uploads],
+                'field': field_name,
+            }, progress.percent)
+            if (not isinstance(reply, dict) or set(reply) != {'upload'}
+                    or type(reply['upload']) is not bool):
+                raise EwsRefused('upload_response')
+            if reply['upload'] is not True:
+                progress.finished(False, None, status='CANCELLED',
+                                  message='Unggahan KKP EWS dihentikan.')
+                return 4
+            required_sheet = '0_0' if (
+                inventory.get('result', {}).get('caseTypeEws') == 'TAX_SUPERVISORY') else None
+            uploaded, failed = 0, None
+            progress.kkp_ews_upload(0, total, 0)
+            for index, row in enumerate(uploads, 1):
+                check_cancel()
+                try:
+                    from .output_windows import locked_file
+
+                    with locked_file(row.path) as stream:
+                        data = stream.read(_MAX_WORKBOOK_BYTES + 1)
+                    if not 0 < len(data) <= _MAX_WORKBOOK_BYTES:
+                        raise EwsRefused('upload_file')
+                    _verify_macro_workbook_bytes(data, required_sheet=required_sheet)
+                    reader.upload(row, field_name, status_update, data)
+                except AuthBlocked:
+                    diagnostics.record('kkp_ews_upload.file_failed', job_id=job_id, ordinal=index,
+                                       kkp_ews_failure='session')
+                    raise
+                except EwsRefused as error:
+                    reason = str(error)
+                    failed = 'upload_workbook' if reason == 'workbook' else (
+                        reason if reason in diagnostics.ENUMS['kkp_ews_failure'] else 'unknown')
+                    diagnostics.record('kkp_ews_upload.file_failed', job_id=job_id, ordinal=index,
+                                       kkp_ews_failure=failed)
+                    break
+                except OSError:
+                    failed = 'upload_file'
+                    diagnostics.record('kkp_ews_upload.file_failed', job_id=job_id, ordinal=index,
+                                       kkp_ews_failure=failed)
+                    break
+                uploaded += 1
+                progress.kkp_ews_upload(index, total, uploaded)
+            boundary_event('verified')
+            output = str(Path(folder))
+            if failed is None and uploaded == total:
+                progress.finished(True, output, message='Unggahan KKP EWS selesai.')
+                return 0
+            if uploaded:
+                progress.finished(False, output,
+                                  message='Sebagian KKP EWS sudah terunggah, tetapi sebagian gagal. Periksa status EWS.')
+                return 2
+            message = ({
+                'upload_rejected': 'EWS menolak unggahan KKP EWS.',
+                'upload_workbook': 'File KKP EWS tidak valid atau bukan workbook macro yang didukung.',
+                'upload_file': 'File KKP EWS tidak dapat dibaca ulang.',
+            }.get(failed, 'Unggahan KKP EWS gagal. Periksa status EWS.'))
+            progress.finished(False, None, status='BLOCKED', message=message)
+            return 3
+        raise EwsRefused('input')
+    except CaptureCancelled:
+        progress.finished(False, None, status='CANCELLED', message='Unggahan KKP EWS dihentikan.')
+        return 4
+    except AuthBlocked as error:
+        boundary_event('blocked', 'case_binding' if str(error) == 'case_binding' else 'session')
+        progress.finished(False, None, status='BLOCKED',
+                          message='Login atau akses kasus EWS belum terverifikasi.')
+        return 3
+    except EwsRefused as error:
+        boundary_event('blocked', str(error))
+        diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews_upload',
+                           error=error, status='BLOCKED')
+        message = ({
+            'upload_folder': 'Folder KKP EWS tidak ditemukan atau tidak valid.',
+            'upload_state': 'Status unggah KKP EWS pada kasus ini tidak dapat diverifikasi.',
+            'upload_role': 'Akun ini belum berwenang mengunggah KKP EWS pada kasus ini.',
+            'upload_missing': 'File KKP EWS yang diunggah belum lengkap di folder terpilih.',
+            'upload_workbook': 'File KKP EWS tidak valid atau bukan workbook macro yang didukung.',
+            'upload_inventory': 'Daftar atau ID baris KKP EWS belum dapat diverifikasi.',
+            'upload_pending': 'Sebagian baris KKP EWS belum memiliki file asli di kasus ini.',
+            'upload_empty': 'Kasus ini tidak memiliki KKP yang didukung untuk diunggah.',
+            'upload_response': 'Konfirmasi unggahan KKP EWS tidak valid.',
+        }.get(str(error), 'Kasus, daftar, atau file KKP EWS belum dapat diverifikasi.'))
+        progress.finished(False, None, status='BLOCKED', message=message)
+        return 3
+    except Exception as error:
+        boundary_event('error', 'unknown')
+        diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews_upload',
+                           error=error, status='ERROR')
+        progress.finished(False, None, status='ERROR',
+                          message='Unggahan KKP EWS gagal. Periksa akses EWS dan folder KKP.')
         return 1

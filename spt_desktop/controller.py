@@ -82,7 +82,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews') or not _valid_attachment_event(event, operation, kind):return None
+    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload') or not _valid_attachment_event(event, operation, kind):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']
         if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')
@@ -178,6 +178,23 @@ class _JobLaunchMixin:
             raise ValueError('Opsi unblock KKP tidak valid.')
         return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
                                   start_payload={'url': url, 'account': account, 'unblock': unblock})
+
+    def start_kkp_ews_upload(self, url, folder, browser='msedge', headless=True, *, account=''):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        kkp_ews_case_parts(url)
+        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+            raise ValueError('Akun login tidak valid.')
+        if (not isinstance(folder, str) or not folder.strip() or len(folder) > 4096
+                or '\0' in folder or not os.path.isabs(folder)):
+            raise ValueError('Folder KKP EWS tidak valid.')
+        if not Path(folder).is_dir():
+            raise ValueError('Folder KKP EWS tidak ditemukan.')
+        if type(headless) is not bool:
+            raise ValueError('Mode browser tidak valid.')
+        self._kkp_ews_folder = Path(folder).resolve()
+        return self._start_worker(['--kkp-ews-upload'], browser, headless, 'kkp_ews_upload',
+                                  start_payload={'url': url, 'account': account, 'folder': folder})
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -310,6 +327,15 @@ class _JobConsentMixin:
                 raise ValueError('KKP request does not match the active operation')
             if self._kkp_inventory_only:
                 inventory_display_rows(packet)
+        if kind == 'upload':
+            if (set(packet) != {'folder', 'files', 'field'}
+                    or not isinstance(packet.get('folder'), str) or not packet['folder']
+                    or len(packet['folder']) > 4096
+                    or packet.get('field') not in ('firstFile', 'finalFile')
+                    or not isinstance(packet.get('files'), list) or not packet['files']
+                    or len(packet['files']) > 2000
+                    or any(not isinstance(item, str) or not item or len(item) > 512 for item in packet['files'])):
+                raise ValueError('Upload request is invalid')
         return packet
 
     def respond(self,kind,request_id,payload):
@@ -343,6 +369,10 @@ class _JobConsentMixin:
             elif (step not in ('worksheet', 'tax_object') or set(payload) != {'option'}
                   or not isinstance(payload['option'], str) or payload['option'] not in request['options']):
                 raise ValueError('Invalid KKP option')
+        elif kind=='upload':
+            if set(payload) != {'upload'} or type(payload['upload']) is not bool:
+                raise ValueError('Invalid upload response')
+            count = len(request['files']) if payload['upload'] else 0
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False
@@ -359,7 +389,7 @@ class _JobConsentMixin:
             return False
         if not (kind == 'kkp' and self._kkp_inventory_only):
             diagnostics.record('consent.replied', job_id=job_id, kind=kind,
-                               accepted=payload.get('confirm', payload.get('overwrite', True)),
+                               accepted=payload.get('confirm', payload.get('overwrite', payload.get('upload', True))),
                                count=count)
         return True
 
@@ -442,7 +472,8 @@ class _JobLifecycleMixin:
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
-                                            if self.operation == 'kkp_ews' else
+                                            if self.operation == 'kkp_ews' else 'Unggahan KKP EWS dihentikan.'
+                                            if self.operation == 'kkp_ews_upload' else
                                             'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
@@ -450,7 +481,8 @@ class _JobLifecycleMixin:
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
                    'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
-                                            if self.operation == 'kkp_ews' else
+                                            if self.operation == 'kkp_ews' else 'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.'
+                                            if self.operation == 'kkp_ews_upload' else
                                             'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.')},
                                    self.operation, local=True)
             if self._kkp_create_row:
@@ -465,6 +497,9 @@ class _JobLifecycleMixin:
                              and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
                 elif self.operation == 'kkp_ews':
                     valid = valid_kkp_ews_output(output, downloads, self.job_id)
+                elif self.operation == 'kkp_ews_upload':
+                    valid = (getattr(self, '_kkp_ews_folder', None) is not None
+                             and output.is_dir() and output.resolve() == self._kkp_ews_folder)
                 else:
                     valid = (output.is_dir() and output.is_relative_to(downloads)
                              and (output/'resume.xlsx').is_file())
@@ -478,12 +513,13 @@ class _JobLifecycleMixin:
         self._pending_request=None
         self._seen_requests.clear()
         self._kkp_inventory_only=False
+        self._kkp_ews_folder=None
         self._readers=[]
         self._faktur_scope=None
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.
-        if self.operation not in ('kkp', 'kkp_ews'):
+        if self.operation not in ('kkp', 'kkp_ews', 'kkp_ews_upload'):
             record_terminal_status(self.root, self.job_id, event.get('status'))
         diagnostics.record('worker.finished', job_id=self.job_id, operation=self.operation,
                            status=event.get('status'), exit_code=exit_code)
@@ -539,6 +575,7 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self.active=False
         self.operation='export'
         self._faktur_scope=None
+        self._kkp_ews_folder=None
         self.job_id=None
         self.process=None
         self._job=None

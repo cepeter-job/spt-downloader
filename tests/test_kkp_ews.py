@@ -20,7 +20,7 @@ from spt_desktop import kkp_ews
 from spt_desktop.auth import AuthBlocked
 from spt_desktop.paths import KKP_EWS_FOLDERS, kkp_ews_output, kkp_ews_scope, valid_kkp_ews_output
 from spt_desktop.kkp_ews import (
-    EwsCase, EwsReader, EwsRefused, collect_ews, plan_ews_downloads,
+    EwsCase, EwsReader, EwsRefused, collect_ews, plan_ews_downloads, plan_ews_uploads,
 )
 
 CASE_UUID = '11111111-2222-4333-8444-555555555555'
@@ -2076,3 +2076,213 @@ def test_ews_error_summary_preserves_allowlisted_frames_and_type(tmp_path, monke
     monitor_summary = kkp_ews.diagnostics._error_summary(monitor_exists.value)
     assert any(frame['file'] == 'spt_desktop/kkp_ews.py' and frame['function'] == '_write_monitor'
                for frame in monitor_summary['frames'])
+
+
+def _upload_packet(*, status='FIRST_UPDATE', case_type='AUDIT', target_role=1, extra_rows=()):
+    rows = [
+        {**_row('PPh Badan Sektor General, Trading, and Service Corporate Income Tax', BADAN,
+                period='01122025'), '_id': '000000000000000000000001'},
+        {**_row('PPh Pasal 21', PPH21, period='01012025'), '_id': '000000000000000000000002'},
+        *extra_rows,
+    ]
+    return {'result': {'caseID': CASE_UUID, 'caseTypeEws': case_type,
+                       'statusUpdate': status, 'processUpload': 2, 'targetRole': target_role,
+                       'excelfiles': {'ewsfiles': rows}}}
+
+
+def _upload_folder(tmp_path, *, sheet_name='Synthetic'):
+    folder = tmp_path / 'KKP EWS'
+    (folder / 'SPT Badan').mkdir(parents=True)
+    (folder / 'SPT PPh 21').mkdir(parents=True)
+    book = _book(workbook=(
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheets><sheet name="{sheet_name}" sheetId="1"/></sheets></workbook>'))
+    (folder / 'SPT Badan' / 'Januari - Desember 2025.xlsm').write_bytes(book)
+    (folder / 'SPT PPh 21' / 'Januari 2025.xlsm').write_bytes(book)
+    return folder, book
+
+
+def test_plan_ews_uploads_uses_case_status_and_saved_local_names(tmp_path):
+    case = EwsCase.parse(URL)
+    folder, _ = _upload_folder(tmp_path)
+    uploads, status, field = plan_ews_uploads(case, _upload_packet(), folder)
+    assert (status, field) == ('FIRST_UPDATE', 'firstFile')
+    assert [(row.row_id, row.folder, row.saved_name) for row in uploads] == [
+        ('000000000000000000000001', 'SPT Badan', 'Januari - Desember 2025.xlsm'),
+        ('000000000000000000000002', 'SPT PPh 21', 'Januari 2025.xlsm'),
+    ]
+    assert all(row.path.is_file() for row in uploads)
+    _, _, final_field = plan_ews_uploads(
+        case, _upload_packet(status='FINAL_UPDATE'), folder)
+    assert final_field == 'finalFile'
+
+
+def test_plan_ews_uploads_refuses_bad_status_role_missing_and_supervisory_sheet(tmp_path):
+    case = EwsCase.parse(URL)
+    folder, _ = _upload_folder(tmp_path)
+    for packet, reason in (
+        (_upload_packet(status='DRAFT'), 'upload_state'),
+        (_upload_packet(target_role=0), 'upload_role'),
+    ):
+        with pytest.raises(EwsRefused, match=reason):
+            plan_ews_uploads(case, packet, folder)
+    (folder / 'SPT PPh 21' / 'Januari 2025.xlsm').unlink()
+    with pytest.raises(EwsRefused, match='upload_missing'):
+        plan_ews_uploads(case, _upload_packet(), folder)
+    folder2, _ = _upload_folder(tmp_path / 'second')
+    with pytest.raises(EwsRefused, match='upload_workbook'):
+        plan_ews_uploads(case, _upload_packet(case_type='TAX_SUPERVISORY'), folder2)
+    folder3, _ = _upload_folder(tmp_path / 'third', sheet_name='0_0')
+    uploads, _, _ = plan_ews_uploads(
+        case, _upload_packet(case_type='TAX_SUPERVISORY'), folder3)
+    assert len(uploads) == 2
+    with pytest.raises(EwsRefused, match='upload_pending'):
+        plan_ews_uploads(case, _upload_packet(extra_rows=(
+            _row('PPh Pasal 21', None, period='02022025'),)), folder3)
+
+
+def test_run_kkp_ews_upload_confirms_then_uploads_verified_bytes(tmp_path, monkeypatch):
+    from spt_desktop.event_messages import annotate_message
+
+    folder, book = _upload_folder(tmp_path)
+    packet = _upload_packet()
+    events, calls, requests_seen = [], [], []
+
+    class Requests:
+        def request(self, kind, payload, percent):
+            requests_seen.append((kind, payload))
+            return {'upload': True}
+
+    def upload(self, row, field_name, status_update, data):
+        calls.append((row.row_id, row.saved_name, field_name, status_update, data))
+
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
+    monkeypatch.setattr(EwsReader, 'inventory', lambda reader: packet)
+    monkeypatch.setattr(EwsReader, 'upload', upload)
+    page = SimpleNamespace()
+    context_stub = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(
+        launch_persistent_context=lambda *a, **kw: context_stub))
+    assert kkp_ews.run_kkp_ews_upload(
+        {'url': URL, 'account': '', 'folder': str(folder)}, tmp_path / 'workspace', 'a1' * 16,
+        'msedge', events.append, lambda: None, headless=True,
+        playwright_factory=lambda: nullcontext(engine), requests=Requests()) == 0
+    assert requests_seen == [('upload', {
+        'folder': str(folder),
+        'files': ['SPT Badan/Januari - Desember 2025.xlsm', 'SPT PPh 21/Januari 2025.xlsm'],
+        'field': 'firstFile'})]
+    assert [(row_id, saved, field, status, len(data)) for row_id, saved, field, status, data in calls] == [
+        ('000000000000000000000001', 'Januari - Desember 2025.xlsm', 'firstFile', 'FIRST_UPDATE', len(book)),
+        ('000000000000000000000002', 'Januari 2025.xlsm', 'firstFile', 'FIRST_UPDATE', len(book)),
+    ]
+    terminal = events[-1]
+    assert terminal['status'] == 'COMPLETE' and terminal['output'] == str(folder)
+    assert terminal['message'] == 'Unggahan KKP EWS selesai.'
+    assert annotate_message(terminal, 'kkp_ews_upload')['message_code'] == 'kkp_ews_upload.complete'
+    progress = [event for event in events if event['type'] == 'progress']
+    assert progress and progress[-1]['verified'] == 2
+
+
+def test_run_kkp_ews_upload_declined_cancels_without_posting(tmp_path, monkeypatch):
+    folder, _ = _upload_folder(tmp_path)
+    events, calls = [], []
+
+    class Requests:
+        def request(self, kind, payload, percent):
+            return {'upload': False}
+
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
+    monkeypatch.setattr(EwsReader, 'inventory', lambda reader: _upload_packet())
+    monkeypatch.setattr(EwsReader, 'upload', lambda *args: calls.append(args))
+    page = SimpleNamespace()
+    context_stub = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(
+        launch_persistent_context=lambda *a, **kw: context_stub))
+    assert kkp_ews.run_kkp_ews_upload(
+        {'url': URL, 'account': '', 'folder': str(folder)}, tmp_path / 'workspace', 'b2' * 16,
+        'msedge', events.append, lambda: None, headless=True,
+        playwright_factory=lambda: nullcontext(engine), requests=Requests()) == 4
+    assert events[-1]['status'] == 'CANCELLED' and not calls
+
+
+def test_run_kkp_ews_upload_first_rejection_is_blocked(tmp_path, monkeypatch):
+    from spt_desktop.event_messages import annotate_message
+
+    folder, _ = _upload_folder(tmp_path)
+    events = []
+
+    class Requests:
+        def request(self, kind, payload, percent):
+            return {'upload': True}
+
+    def reject(self, *args):
+        raise EwsRefused('upload_rejected')
+
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
+    monkeypatch.setattr(EwsReader, 'inventory', lambda reader: _upload_packet())
+    monkeypatch.setattr(EwsReader, 'upload', reject)
+    page = SimpleNamespace()
+    context_stub = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(
+        launch_persistent_context=lambda *a, **kw: context_stub))
+    assert kkp_ews.run_kkp_ews_upload(
+        {'url': URL, 'account': '', 'folder': str(folder)}, tmp_path / 'workspace', 'c3' * 16,
+        'msedge', events.append, lambda: None, headless=True,
+        playwright_factory=lambda: nullcontext(engine), requests=Requests()) == 3
+    terminal = events[-1]
+    assert terminal['status'] == 'BLOCKED'
+    assert terminal['message'] == 'EWS menolak unggahan KKP EWS.'
+    assert annotate_message(terminal, 'kkp_ews_upload')['message_code'] == 'kkp_ews_upload.rejected'
+
+
+def test_controller_sends_upload_folder_privately(tmp_path, monkeypatch):
+    from spt_desktop import controller as jobs
+
+    controller = jobs.JobController(tmp_path, lambda event: None)
+    starts = []
+
+    def start(args, browser, headless, operation, *, start_payload):
+        starts.append((args, browser, headless, operation, start_payload))
+        return 'synthetic-job'
+
+    monkeypatch.setattr(controller, '_start_worker', start)
+    folder = tmp_path / 'KKP EWS'
+    folder.mkdir()
+    with pytest.raises(ValueError):
+        controller.start_kkp_ews_upload(URL.replace('https:', 'http:'), str(folder))
+    with pytest.raises(ValueError):
+        controller.start_kkp_ews_upload(URL, 'relative')
+    with pytest.raises(ValueError):
+        controller.start_kkp_ews_upload(URL, str(tmp_path / 'missing'))
+    assert controller.start_kkp_ews_upload(
+        URL, str(folder), account='synthetic-account') == 'synthetic-job'
+    assert starts == [
+        (['--kkp-ews-upload'], 'msedge', True, 'kkp_ews_upload',
+         {'url': URL, 'account': 'synthetic-account', 'folder': str(folder)})
+    ]
+
+
+def test_reader_upload_posts_only_bound_fields_and_maps_rejection():
+    calls = []
+
+    def evaluate(script, payload):
+        calls.append((script, payload))
+        return {'success': True}
+
+    page = SimpleNamespace(evaluate=evaluate)
+    case = EwsCase.parse(URL)
+    row = SimpleNamespace(row_id='000000000000000000000001', saved_name='Januari 2025.xlsm')
+    EwsReader(page, case, lambda: None).upload(row, 'firstFile', 'FIRST_UPDATE', b'abc')
+    script, payload = calls[0]
+    assert 'upload-assignment' in script and 'multipart/form-data' not in script
+    assert payload == {
+        'caseUrl': URL, 'fileBase64': 'YWJj', 'filename': 'Januari 2025.xlsm',
+        'id': '000000000000000000000001', 'field': 'firstFile',
+        'statusUpdate': 'FIRST_UPDATE', 'timeout': 60_000, 'readTimeout': 300_000,
+    }
+    rejected = EwsReader(SimpleNamespace(evaluate=lambda *_: {'rejected': True}), case, lambda: None)
+    with pytest.raises(EwsRefused, match='upload_rejected'):
+        rejected.upload(row, 'firstFile', 'FIRST_UPDATE', b'abc')
+    expired = EwsReader(SimpleNamespace(evaluate=lambda *_: {'error': 'session'}), case, lambda: None)
+    with pytest.raises(AuthBlocked):
+        expired.upload(row, 'firstFile', 'FIRST_UPDATE', b'abc')

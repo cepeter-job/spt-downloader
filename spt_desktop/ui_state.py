@@ -48,7 +48,8 @@ class ExportState:
 _STAGE_STATES = {
     'authentication': 'authenticating', 'inventory': 'inventory',
     'details': 'capturing', 'mpn': 'capturing_mpn', 'faktur': 'capturing_faktur',
-    'kkp_ews': 'capturing_kkp_ews', 'export': 'exported', 'publish': 'publishing',
+    'kkp_ews': 'capturing_kkp_ews', 'kkp_ews_upload': 'capturing_kkp_ews_upload',
+    'export': 'exported', 'publish': 'publishing',
 }
 _TERMINAL_STATES = {
     'COMPLETE': 'complete', 'PARTIAL': 'partial', 'CANCELLED': 'cancelled',
@@ -175,7 +176,7 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
         return replace(state, view_state='preparing', percent=None)
     if type(percent) is not int or not 0 <= percent < 100:
         return state
-    if kind in ('selection_required', 'overwrite_required'):
+    if kind in ('selection_required', 'overwrite_required', 'upload_required'):
         request_id = event.get('request_id')
         if not isinstance(request_id, str) or not re.fullmatch(r'[0-9a-f]{32}', request_id):
             return state
@@ -201,7 +202,8 @@ def mark_stopping(state: ExportState) -> ExportState:
 
 
 def record_reply(state: ExportState, *, job_id: str, kind: str, request_id: str,
-                 selected_count: int | None = None, overwrite: bool | None = None) -> ExportState:
+                 selected_count: int | None = None, overwrite: bool | None = None,
+                 upload: bool | None = None) -> ExportState:
     """Record a controller-accepted reply, never grant consent from presentation."""
     if (job_id != state.job_id or state.consent != (kind, request_id)
             or state.terminal_status or state.view_state in _STOPPING):
@@ -212,4 +214,7 @@ def record_reply(state: ExportState, *, job_id: str, kind: str, request_id: str,
                        details=Counters(processed=0, total=selected_count, verified=0))
     if kind == 'overwrite' and type(overwrite) is bool:
         return replace(state, view_state='publishing' if overwrite else 'cancellation_pending', consent=None)
+    if kind == 'upload' and type(upload) is bool:
+        return replace(state, view_state='capturing_kkp_ews_upload' if upload else 'cancellation_pending',
+                       consent=None)
     return state

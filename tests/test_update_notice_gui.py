@@ -277,8 +277,8 @@ def test_automatic_notice_deferred_until_idle_dialog_closed(tmp_path, dialog_kin
             dialog = app.settings()
             close_text = copy_text('settings.widget.tutup')
         else:
-            app.show_tools()
-            dialog = app._tools_dialog
+            app.download_faktur()
+            dialog = app._tool_scope_dialog
             close_text = copy_text('tools.close')
         notice = update_notice.UpdateNotice('b' * 40, '420', 1)
         app._update_pending = True

@@ -30,11 +30,15 @@ offline tests and frozen GUI self-test gates. See
 
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.
-The selection reply contains only the confirmed SPT IDs. Tools beside the
-result button starts **Unduh MPN** or **Unduh detail faktur** using the NPWP and
-tax year entered in that tool's own dialog. **Unduh MPN** uses the scoped-only
-acquisition described in the [MPN contract](mpn.md) for that year.
-**Coretax KKP Generator** uses its own case and period fields.
+The selection reply contains only the confirmed SPT IDs. Compact tool buttons
+in the main window start **Unduh MPN**, **Unduh detail faktur**, **Coretax KKP
+Generator**, **Download KKP EWS**, **Upload KKP EWS** or **Audit Program
+Generator** without a separate Tools launcher dialog. **Unduh MPN** and **Unduh
+detail faktur** use the NPWP and tax year entered in that tool's own dialog.
+**Unduh MPN** uses the scoped-only acquisition described in the [MPN
+contract](mpn.md) for that year. **Coretax KKP Generator** uses its own case and
+period fields. **Upload KKP EWS** uses its case URL and folder dialog and
+requires the private upload confirmation before any POST.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
 PPh Unifikasi (case-insensitive full captions). Both independently combine
 with PPN and the latest-model modifier. Rank the whole

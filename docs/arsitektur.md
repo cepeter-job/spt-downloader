@@ -38,8 +38,8 @@ GUI memakai stdlib/Tkinter dan tidak mengimpor Playwright atau openpyxl ke prose
 
 ## Coretax KKP Generator
 
-Tools membuka form batch terpisah dan memakai pilihan browser, mode browser,
-dan akun Satu Kemenkeu dari Pengaturan. URL kasus dikirim lewat stdin worker.
+Tombol alat ringkas di jendela utama membuka form batch terpisah dan memakai
+pilihan browser, mode browser, dan akun Satu Kemenkeu dari Pengaturan. URL kasus dikirim lewat stdin worker.
 Worker memverifikasi sesi sebelum membuka URL Komponen yang Disematkan, lalu
 mengikat iframe daftar `closing-conference` milik kasus dan komponen yang sama
 serta menunggu tombol **Buat Kertas Kerja** sebagai tanda komponen siap.
@@ -51,7 +51,7 @@ dihapus.
 
 Katalog bawaan berisi label hasil pembaruan referensi Coretax untuk kelima
 jenis SPT (Badan Rupiah, Badan Dolar, PPh 21/26, Unifikasi, dan PPN) dan
-langsung tersedia di Tools pada profil baru. Jika ada beberapa jenis kertas
+langsung tersedia pada profil baru. Jika ada beberapa jenis kertas
 kerja atau objek, operator memilih secara eksplisit; tidak ada pilihan jamak
 Unifikasi otomatis. Data lokal yang sah tetap menggantikan daftar bawaan per
 jenis SPT; pilihan yang masih sah dipertahankan saat memuat ulang. Tombol **Update Jenis KKP SPT Coretax** di jendela KKP
@@ -129,7 +129,8 @@ KKP telah disetujui di EWS, atau konteks Kertas Kerja belum tersedia.
 
 ## Download KKP EWS
 
-Tools meminta tautan kasus **My Cases** dan meneruskannya lewat izin start privat.
+Tombol ringkas **Download KKP EWS** meminta tautan kasus **My Cases** dan
+meneruskannya lewat izin start privat.
 Worker mengikuti pengaturan headless dengan profil milik aplikasi dan login Satu
 Kemenkeu; browser terlihat hanya diperlukan untuk login manual. Di tab kasus yang sama, detail-assignment mengikat identitas kasus dan
 daftar `excelfiles.ewsfiles`. Download-file mengambil `originFile` dengan
@@ -143,8 +144,11 @@ Periode kasus menentukan tahun awal. Contoh sintetis `01122025` berarti 2025 dan
 Seperti Detail Faktur, gunakan resolver NPWP dan tahun bersama, dengan pemeriksaan scope resume.xlsx bila tersedia. Hasil diterbitkan di `Downloads/NPWP - Nama WP/Tahun/KKP EWS/`. Retry PARTIAL memeriksa monitor dan membandingkan file lama dengan unduhan dari kasus EWS yang sama. Publikasi hanya menambah file yang belum ada dan memperbarui monitor. Hasil COMPLETE tetap dilindungi. Filter mengikuti daftar SPT dan objek pajak dari katalog KKP Generator, termasuk PPh final, seluruh objek Unifikasi, PPh 26, serta PPN/PPnBM. Badan Rupiah/Dolar digabung jika mata uang tidak diketahui. PPh 26 disimpan sekali karena objeknya ada di dua jenis SPT.
 Folder pajak hanya dibuat jika berisi minimal satu file asli `.xlsm` yang berhasil
 diverifikasi (tidak membuat folder SPT kosong). File yang disimpan dinamai sesuai label `Masa Pajak` dari `taxPeriodCode` (dengan pembeda jenis pajak/nomor urut bila dalam satu folder ada masa yang sama, atau mempertahankan `originFile` yang tervalidasi bila `taxPeriodCode` kosong/tidak terbaca), sedangkan monitor BIFF8 `monitor.xls` (`no`, `file name`, `Jenis Pajak`, `Masa Pajak`) tetap mencatat nama asli `originFile` untuk file asli `.xlsm`
-yang berhasil diverifikasi. Secara default aliran alternatif Windows `:Zone.Identifier` dipertahankan; hanya bila operator mencentang opsi opt-in per pekerjaan pada dialog tautan EWS (`unblock=True`), worker menghapus aliran `:Zone.Identifier` setelah verifikasi paket `.xlsm` selesai tanpa mengubah isi file utama. Perubahan dan unggahan KKP tetap dilakukan oleh
-operator di portal.
+yang berhasil diverifikasi. Secara default aliran alternatif Windows `:Zone.Identifier` dipertahankan; hanya bila operator mencentang opsi opt-in per pekerjaan pada dialog tautan EWS (`unblock=True`), worker menghapus aliran `:Zone.Identifier` setelah verifikasi paket `.xlsm` selesai tanpa mengubah isi file utama. Perubahan KKP tetap dilakukan oleh operator di portal. Tombol ringkas **Upload KKP
+EWS** memverifikasi folder KKP terpilih terhadap `statusUpdate` tingkat atas
+kasus (`FIRST_UPDATE` ke `firstFile`, `FINAL_UPDATE` ke `finalFile`), meminta
+konfirmasi privat berisi daftar file, lalu mengirim satu POST
+`upload-assignment` per file terverifikasi tanpa retry otomatis.
 
 ## Detail faktur Appportal
 

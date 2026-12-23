@@ -175,99 +175,49 @@ def tool_buttons(dialog):
     return {widget.cget('text'): widget for widget in descendants(dialog) if widget.winfo_class() == 'TButton'}
 
 
-@pytest.mark.parametrize('dismissal', ['button', 'escape', 'window'])
-def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
+def test_compact_tool_buttons_live_in_main_window(window):
     root, app, controller, _ = window
-    root.geometry('900x620+110+100')
-    root.update()
-    tool_button = app.view.tools_button
-    assert tool_button.cget('text') == copy_text('tools.title')
-    tool_button.invoke()
+    root.geometry('900x620')
     settle(root)
-    dialog = app._tools_dialog
-    assert dialog.winfo_viewable() and str(dialog.transient()) == str(root)
-    assert dialog.title() == copy_text('tools.title')
-    assert root.grab_current() is dialog
-    assert dialog.winfo_width() >= app.view.px(500)
-    assert dialog.winfo_height() >= app.view.px(340)
-    center_x = root.winfo_rootx() + root.winfo_width() / 2
-    center_y = root.winfo_rooty() + root.winfo_height() / 2
-    assert abs(dialog.winfo_rootx() + dialog.winfo_width() / 2 - center_x) <= app.view.px(16)
-    assert abs(dialog.winfo_rooty() + dialog.winfo_height() / 2 - center_y) <= app.view.px(24)
-    buttons = tool_buttons(dialog)
-    assert set(buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                            copy_text('tools.kkp'), copy_text('tools.kkp_ews'),
-                            copy_text('tools.audit_program'), copy_text('tools.close')}
-    faktur, mpn = buttons[copy_text('tools.faktur')], buttons[copy_text('tools.mpn')]
-    assert all(button.winfo_viewable() and button.winfo_width() >= button.winfo_reqwidth()
-               for button in (faktur, mpn))
-    assert all(button.winfo_width() < button.master.winfo_width() for button in (faktur, mpn))
-    assert faktur.winfo_rooty() + faktur.winfo_height() < mpn.winfo_rooty()
-    close = buttons[copy_text('tools.close')]
-    assert root.focus_get() is close
-    app.show_tools()
-    assert app._tools_dialog is dialog
-
-    if dismissal == 'button':
-        close.invoke()
-    elif dismissal == 'escape':
-        close.event_generate('<Escape>')
-    else:
-        dialog.tk.call(dialog.protocol('WM_DELETE_WINDOW'))
-    root.update()
-    assert app._tools_dialog is None and not dialog.winfo_exists()
-    assert root.grab_current() is None and root.focus_get() is tool_button
-    assert not controller.starts and not controller.faktur_starts
+    expected = (
+        (app.view.faktur_button, 'tools.faktur.compact', app.download_faktur),
+        (app.view.mpn_button, 'tools.mpn.compact', app.start_mpn),
+        (app.view.kkp_button, 'tools.kkp.compact', app.show_kkp),
+        (app.view.kkp_ews_button, 'tools.kkp_ews.compact', app.download_kkp_ews),
+        (app.view.kkp_ews_upload_button, 'tools.kkp_ews_upload.compact', app.upload_kkp_ews),
+        (app.view.audit_program_button, 'tools.audit_program.compact', app.show_audit_program),
+    )
+    for button, key, command in expected:
+        assert button.cget('text') == copy_text(key)
+        assert button.cget('style') == 'Compact.SPT.TButton'
+        assert button.winfo_ismapped()
+    assert app._tools_dialog is None
+    assert not hasattr(app.view, 'tools_button')
 
 
-def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
-    from tkinter import ttk
+def test_compact_tool_buttons_fit_without_hiding_actions(window):
     root, app, _, _ = window
-    style = ttk.Style(root)
-    original = {name: (style.lookup(name, 'font'), style.lookup(name, 'padding'))
-                for name in ('SPT.TLabel', 'SPT.TButton', 'SPT.Primary.TButton')}
-    app.show_tools()
+    root.geometry('540x390')
     settle(root)
-    dialog = app._tools_dialog
-    buttons = tool_buttons(dialog)
-    for key in ('tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews',
-                'tools.audit_program', 'tools.close'):
-        button = buttons[copy_text(key)]
-        name = button.cget('style')
-        expected = 'SPT.Tools.TButton' if key == 'tools.close' else 'SPT.Tools.Primary.TButton'
-        assert name == expected
-        assert int(root.tk.call('font', 'actual', style.lookup(name, 'font'), '-size')) == 10
-        assert tuple(map(int, root.tk.splitlist(style.lookup(name, 'padding')))) == (
-            app.view.px(8), app.view.px(4))
-    body = dialog.winfo_children()[0]
-    assert int(buttons[copy_text('tools.close')].grid_info()['row']) == 6
-    labels = [w for parent in (body, *body.winfo_children())
-              for w in parent.winfo_children() if w.winfo_class() == 'TLabel']
-    assert {w.cget('text') for w in labels} == {
-        copy_text('tools.scope'), copy_text('tools.faktur.help'), copy_text('tools.mpn.help'),
-        copy_text('tools.kkp.help'), copy_text('tools.kkp_ews.help'),
-        copy_text('tools.audit_program.help')}
-    for label in labels:
-        assert label.cget('style') == 'SPT.Caption.TLabel'
-        assert int(root.tk.call('font', 'actual', style.lookup(label.cget('style'), 'font'), '-size')) == 9
-    assert original == {name: (style.lookup(name, 'font'), style.lookup(name, 'padding'))
-                        for name in original}
+    buttons = app.view._tool_buttons
+    assert all(button.winfo_ismapped() for button in buttons)
+    assert all(button.winfo_x() + button.winfo_width() <= app.view.tools_bar.winfo_width() for button in buttons)
+    actions = (app.view.start_button, app.view.stop_button, app.view.open_button)
+    assert len({action.winfo_y() for action in actions}) == 1
+    assert all(action.winfo_ismapped() for action in actions)
 
 
 def test_audit_program_tools_opens_one_maximizable_window(window):
     from spt_desktop.audit_program_window import AuditProgramWindow
 
     root, app, controller, _ = window
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.audit_program')].invoke()
+    app.view.audit_program_button.invoke()
     root.update()
     editor = app._audit_program_window
     assert isinstance(editor, AuditProgramWindow) and editor.winfo_viewable()
     assert not editor.transient() and editor.resizable() == (1, 1)
     assert not root.grab_current() and not controller.active
-    assert app._tools_dialog is None
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.audit_program')].invoke()
+    app.view.audit_program_button.invoke()
     assert app._audit_program_window is editor
     editor.tk.call(editor.protocol('WM_DELETE_WINDOW'))
     assert not editor.winfo_exists() and app._audit_program_window is None
@@ -385,12 +335,9 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     app.year.set(main_scope[1])
     app.preferences.update(browser='chrome', headless=True, detail_source='json-first',
                            identifier='SYNTHETIC_SATU_ACCOUNT')
-    app.view.tools_button.invoke()
-    tools = app._tools_dialog
-    tool_buttons(tools)[copy_text(tool)].invoke()
+    (app.view.mpn_button if tool == 'tools.mpn' else app.view.faktur_button).invoke()
     settle(root)
     dialog = app._tool_scope_dialog
-    assert app._tools_dialog is None and not tools.winfo_exists()
     assert root.grab_current() is dialog and dialog.title() == copy_text(tool)
     npwp, year = tool_scope_entries(dialog)
     assert (npwp.get(), year.get()) == ('', '')
@@ -440,11 +387,10 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     assert (app.view.scope_npwp.get(), app.view.scope_year.get()) == ('0000000000000002', '2025')
     assert app._ui_state.job_id == controller.job_id
     assert app.status.get() == copy_text(f'{tool}.preparing')
-    assert app.view.tools_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
-    app.show_tools()
+    assert app.view.mpn_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
     app.download_faktur()
     app.start_mpn()
-    assert app._tool_scope_dialog is None and app._tools_dialog is None
+    assert app._tool_scope_dialog is None
     assert len(controller.starts) + len(controller.faktur_starts) == 1
     app.stop_button.invoke()
     assert controller.stops == 1
@@ -638,7 +584,7 @@ def test_compact_terminal_focus_targets_visible_outcome_after_reveal(
     expected = getattr(app, focus_name)
     assert focus is expected, 'Focus must remain on an actionable visible control after result scroll'
     assert expected.winfo_ismapped() and expected.instate(['!disabled'])
-    assert app.start_button.winfo_y() == app.open_button.winfo_y() == app.view.tools_button.winfo_y()
+    assert app.start_button.winfo_y() == app.open_button.winfo_y()
     assert app.view.result_title_label.winfo_ismapped()
     top = app.view.canvas.winfo_rooty()
     bottom = top + app.view.canvas.winfo_height()
@@ -708,8 +654,7 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     save_catalog(app.workspace, {'ppn': {'Synthetic A': ['One'], 'Synthetic B': ['Synthetic object']}})
     app.preferences.update(browser='chrome', headless=False, identifier='Synthetic account')
     app.year.set('2025')
-    app.view.tools_button.invoke()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp')].invoke()
+    app.view.kkp_button.invoke()
     root.update()
     dialog = app._kkp_dialog
     assert dialog.winfo_viewable() and app._tools_dialog is None
@@ -1230,8 +1175,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
         return controller.job_id
 
     monkeypatch.setattr(controller, 'start_kkp_ews', start, raising=False)
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
     entry, = tool_scope_entries(dialog)
@@ -1285,8 +1229,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     assert app.open_button.instate(['!disabled'])
 
     # Opt-in unblock applies only when explicitly checked and resets on reopen.
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
     entry, = tool_scope_entries(dialog)
@@ -1301,8 +1244,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     assert started[-1] == (case, app.preferences['browser'], app.preferences['headless'],
                            app.preferences['identifier'], True)
     controller.active = False
-    app.show_tools()
-    tool_buttons(app._tools_dialog)[copy_text('tools.kkp_ews')].invoke()
+    app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
     reopened_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()
@@ -1462,3 +1404,84 @@ def test_kkp_url_placeholder_reveals_caret_on_mouse_and_keyboard_focus(window):
     root.update()
     assert not dialog._url_placeholder.winfo_ismapped()
     assert dialog.url.get() == 'synthetic'
+
+
+def test_upload_kkp_ews_dialog_collects_case_and_folder(window, monkeypatch, tmp_path):
+    root, app, controller, _messages = window
+    case = ('https://ews.intranet.pajak.go.id/mycase/11111111-2222-4333-8444-555555555555'
+            '?caseId=0123456789abcdef01234567')
+    folder = tmp_path / 'KKP EWS'
+    folder.mkdir()
+    started = []
+
+    def start_upload(url, selected, browser, headless, *, account):
+        started.append((url, selected, browser, headless, account))
+        controller.operation, controller.job_id, controller.active = 'kkp_ews_upload', 'synthetic-upload', True
+        return controller.job_id
+
+    monkeypatch.setattr(controller, 'start_kkp_ews_upload', start_upload, raising=False)
+    app.view.kkp_ews_upload_button.invoke()
+    dialog = app._tool_scope_dialog
+    settle(root)
+    assert dialog.title() == copy_text('tools.kkp_ews_upload')
+    entries = [widget for widget in dialog.winfo_children()[0].winfo_children()
+               for widget in (widget, *widget.winfo_children()) if widget.winfo_class() == 'TEntry']
+    assert len(entries) == 2
+    url_entry, folder_entry = entries
+    assert url_entry.get() == folder_entry.get() == ''
+    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
+    root.update()
+    assert url_entry.instate(['invalid']) and not started
+    url_entry.insert(0, 'https://ews.intranet.pajak.go.id/')
+    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
+    assert url_entry.instate(['invalid']) and not started
+    url_entry.delete(0, 'end')
+    url_entry.insert(0, case)
+    folder_entry.insert(0, str(tmp_path / 'missing'))
+    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
+    assert folder_entry.instate(['invalid']) and not started
+    folder_entry.delete(0, 'end')
+    folder_entry.insert(0, str(folder))
+    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
+    root.update()
+    assert app._tool_scope_dialog is None
+    assert started == [(case, str(folder), app.preferences['browser'],
+                        app.preferences['headless'], app.preferences['identifier'])]
+    assert app.status.get() == copy_text('tools.kkp_ews_upload.preparing')
+    assert app.view.kkp_ews_upload_button.instate(['disabled'])
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                  'percent': 100, 'output': str(folder), 'message': 'Unggahan KKP EWS selesai.'})
+    assert app._result == folder
+
+
+def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
+    from spt_desktop.ui_state import begin_export
+
+    root, app, controller, _messages = window
+    folder = tmp_path / 'KKP EWS'
+    folder.mkdir()
+    controller.job_id = 'a' * 32
+    controller.active = True
+    controller.operation = 'kkp_ews_upload'
+    app._ui_state = begin_export(controller.job_id, '', '')
+    replies = []
+    request_id = 'b' * 32
+    payload = {'folder': str(folder), 'files': ['SPT Badan/Januari - Desember 2025.xlsm'],
+               'field': 'firstFile'}
+    monkeypatch.setattr(controller, 'read_request', lambda event: payload, raising=False)
+    monkeypatch.setattr(controller, 'respond',
+                        lambda kind, req, reply: replies.append((kind, req, reply)) or True)
+    app.on_event({'job_id': controller.job_id, 'type': 'upload_required',
+                  'request_id': request_id, 'stage': 'upload', 'percent': 0,
+                  'message': 'Konfirmasi unggahan KKP EWS.'})
+    root.update()
+    interaction = app._interaction
+    assert interaction is not None and interaction['key'] == (controller.job_id, 'upload', request_id)
+    dialog = interaction['dialog']
+    buttons = tool_buttons(dialog)
+    assert copy_text('upload.confirm') in buttons and copy_text('upload.cancel') in buttons
+    buttons[copy_text('upload.confirm')].invoke()
+    root.update()
+    assert replies == [('upload', request_id, {'upload': True})]
+    assert app._interaction is None

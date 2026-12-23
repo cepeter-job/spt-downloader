@@ -8,7 +8,8 @@ from .ui_theme import configure_theme, effective_scale, dip_to_px, layout_policy
 
 
 _STAGE_INDEX = {'authentication': 0, 'inventory': 1, 'selection': 1,
-                'details': 2, 'mpn': 2, 'faktur': 2, 'kkp_ews': 2, 'export': 3, 'publish': 3, 'overwrite': 3}
+                'details': 2, 'mpn': 2, 'faktur': 2, 'kkp_ews': 2, 'kkp_ews_upload': 2,
+                'export': 3, 'publish': 3, 'overwrite': 3, 'upload': 3}
 _TITLES = {
     'preparing': copy_text('view.state.title.menyiapkan.aplikasi'), 'authenticating': copy_text('view.state.title.memeriksa.akses.ke.coretax'),
     'login_required': copy_text('view.state.title.selesaikan.login.di.browser'), 'inventory': copy_text('view.state.title.membaca.daftar.spt'),
@@ -17,6 +18,7 @@ _TITLES = {
     'capturing_mpn': copy_text('tools.mpn.progress'),
     'capturing_faktur': copy_text('tools.faktur.progress'),
     'capturing_kkp_ews': copy_text('tools.kkp_ews.progress'),
+    'capturing_kkp_ews_upload': copy_text('tools.kkp_ews_upload.progress'),
     'publishing': copy_text('download.publish.title'), 'awaiting_overwrite': copy_text('view.state.title.periksa.file.yang.akan.diganti'),
     'cancellation_pending': copy_text('view.state.title.menunggu.proses.berhenti'), 'stopping': copy_text('download.stopping.title'),
     'complete': copy_text('download.complete.title'), 'empty_complete': copy_text('view.state.title.tidak.ada.spt.yang.ditemukan'),
@@ -110,7 +112,7 @@ class _MainViewRenderMixin:
         self.request_reflow()
 
     def set_busy(self, active: bool, *, stopping: bool = False) -> None:
-        for widget in (self.start_button, self.settings_button, self.tools_button, self.npwp_entry, self.year_entry):
+        for widget in (self.start_button, self.settings_button, *self._tool_buttons, self.npwp_entry, self.year_entry):
             widget.state(['disabled' if active else '!disabled'])
         self.stop_button.state(['!disabled' if active and not stopping else 'disabled'])
 
@@ -296,6 +298,20 @@ class _MainViewReflowMixin:
             button.grid(row=1 if wrap else 0, column=ordinal - 2 if wrap else ordinal, sticky='w',
                         padx=(0, action_gap if ordinal < last_action else 0),
                         pady=(self.px(4) if wrap else 0, 0))
+        rows = [[]]
+        row_width = 0
+        for button in self._tool_buttons:
+            width = button.winfo_reqwidth()
+            if rows[-1] and row_width + action_gap + width > outer:
+                rows.append([])
+                row_width = 0
+            rows[-1].append(button)
+            row_width += width + (action_gap if len(rows[-1]) > 1 else 0)
+        for row_index, row_buttons in enumerate(rows):
+            for column, button in enumerate(row_buttons):
+                button.grid(row=row_index, column=column, sticky='w',
+                            padx=(0, action_gap if column < len(row_buttons) - 1 else 0),
+                            pady=(self.px(4) if row_index else 0, 0))
         self._update_scrollregion()
         if self._pending_reveal is not None and self._reveal_after is None:
             # Tk may still be arranging the newly re-gridded compact summary
@@ -354,7 +370,20 @@ class _MainViewLifecycleMixin:
 class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMixin, ttk.Frame):
     def __init__(self, master, *, year_default: str, on_start: Callable[[], object],
                  on_stop: Callable[[], object], on_settings: Callable[[], object],
-                 on_open_result: Callable[[], object], on_tools: Callable[[], object]):
+                 on_open_result: Callable[[], object], on_tools: Callable[[], object] | None = None,
+                 on_faktur: Callable[[], object] | None = None,
+                 on_mpn: Callable[[], object] | None = None,
+                 on_kkp: Callable[[], object] | None = None,
+                 on_kkp_ews: Callable[[], object] | None = None,
+                 on_kkp_ews_upload: Callable[[], object] | None = None,
+                 on_audit_program: Callable[[], object] | None = None):
+        fallback_tools = on_tools if on_tools is not None else (lambda: None)
+        on_faktur = fallback_tools if on_faktur is None else on_faktur
+        on_mpn = fallback_tools if on_mpn is None else on_mpn
+        on_kkp = fallback_tools if on_kkp is None else on_kkp
+        on_kkp_ews = fallback_tools if on_kkp_ews is None else on_kkp_ews
+        on_kkp_ews_upload = fallback_tools if on_kkp_ews_upload is None else on_kkp_ews_upload
+        on_audit_program = fallback_tools if on_audit_program is None else on_audit_program
         super().__init__(master, style='SPT.Shell.TFrame')
         self.window = master.winfo_toplevel()
         configure_theme(self.window)
@@ -426,23 +455,38 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
             self._scope_holders.append(holder)
         self._build_form()
         self._build_status()
-        self.action_bar = ttk.Frame(self, style='SPT.Shell.TFrame')
-        self.action_bar.grid(row=3, column=0, sticky='ew', pady=(self.px(12), self.px(8)))
-        # Keep the native button height and use the actual labels for width.
         style = ttk.Style(self)
         style.configure('Action.SPT.TButton', padding=self.px(8))
         style.configure('Action.SPT.Primary.TButton', padding=self.px(8))
+        style.configure('Compact.SPT.TButton', padding=self.px(6))
+        self.tools_bar = ttk.Frame(self, style='SPT.Shell.TFrame')
+        self.tools_bar.grid(row=3, column=0, sticky='ew', pady=(self.px(8), 0))
+        self.faktur_button = ttk.Button(self.tools_bar, text=copy_text('tools.faktur.compact'),
+                                        command=on_faktur, width=0, style='Compact.SPT.TButton')
+        self.mpn_button = ttk.Button(self.tools_bar, text=copy_text('tools.mpn.compact'),
+                                     command=on_mpn, width=0, style='Compact.SPT.TButton')
+        self.kkp_button = ttk.Button(self.tools_bar, text=copy_text('tools.kkp.compact'),
+                                     command=on_kkp, width=0, style='Compact.SPT.TButton')
+        self.kkp_ews_button = ttk.Button(self.tools_bar, text=copy_text('tools.kkp_ews.compact'),
+                                         command=on_kkp_ews, width=0, style='Compact.SPT.TButton')
+        self.kkp_ews_upload_button = ttk.Button(self.tools_bar, text=copy_text('tools.kkp_ews_upload.compact'),
+                                                command=on_kkp_ews_upload, width=0, style='Compact.SPT.TButton')
+        self.audit_program_button = ttk.Button(self.tools_bar, text=copy_text('tools.audit_program.compact'),
+                                               command=on_audit_program, width=0, style='Compact.SPT.TButton')
+        self._tool_buttons = (self.faktur_button, self.mpn_button, self.kkp_button,
+                              self.kkp_ews_button, self.kkp_ews_upload_button, self.audit_program_button)
+        self.action_bar = ttk.Frame(self, style='SPT.Shell.TFrame')
+        self.action_bar.grid(row=4, column=0, sticky='ew', pady=(self.px(12), self.px(8)))
+        # Keep the native button height and use the actual labels for width.
         self.start_button = ttk.Button(self.action_bar, text=copy_text('action.start'), command=on_start,
                                        underline=0, width=0, style='Action.SPT.Primary.TButton')
         self.stop_button = ttk.Button(self.action_bar, text=copy_text('action.stop'), command=on_stop,
                                       state='disabled', width=0, style='Action.SPT.TButton')
         self.open_button = ttk.Button(self.action_bar, text=copy_text('action.open_result'), command=on_open_result,
                                       state='disabled', width=0, style='Action.SPT.TButton')
-        self.tools_button = ttk.Button(self.action_bar, text=copy_text('tools.title'), command=on_tools,
-                                       width=0, style='Action.SPT.TButton')
-        self._actions = (self.start_button, self.stop_button, self.open_button, self.tools_button)
+        self._actions = (self.start_button, self.stop_button, self.open_button)
         self.footer = ttk.Frame(self, style='SPT.Shell.TFrame')
-        self.footer.grid(row=4, column=0, sticky='ew')
+        self.footer.grid(row=5, column=0, sticky='ew')
         self.footer.columnconfigure(0, weight=1)
         self.results_label = ttk.Label(self.footer, text=copy_text('results.location_hint'), style='SPT.Stage.TLabel', wraplength=self.px(500))
         self.results_label.grid(row=0, column=0, sticky='ew')

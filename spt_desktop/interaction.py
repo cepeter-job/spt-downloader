@@ -22,10 +22,11 @@ class ConsentTimeout(TimeoutError):
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
-                      'kkp': ('kkp',)}
+                      'upload': ('kkp_ews_upload',), 'kkp': ('kkp',)}
 _REQUEST_MESSAGES = {
     'selection': 'Pilih SPT yang akan disedot.',
     'overwrite': 'Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.',
+    'upload': 'Konfirmasi unggahan KKP EWS.',
     'kkp': 'Tinjau pilihan dan pratinjau Kertas Kerja.',
 }
 
@@ -185,7 +186,7 @@ class Requests:
         finally:
             with self._lock:
                 self._pending = None
-            if kind == 'kkp':
+            if kind in ('kkp', 'upload'):
                 for is_reply in (False, True):
                     try:
                         _message_path(self.folder, self.job_id, request_id, is_reply).unlink(missing_ok=True)

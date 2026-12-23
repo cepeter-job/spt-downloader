@@ -31,7 +31,7 @@ from .interaction import ConsentTimeout, Requests, replacement_consent, select_r
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
-from .kkp_ews import run_kkp_ews
+from .kkp_ews import run_kkp_ews, run_kkp_ews_upload
 from .kkp_runtime_probe import monitor as kkp_runtime_monitor
 from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
@@ -577,6 +577,7 @@ def main(argv=None):
     tool.add_argument('--faktur', action='store_true')
     tool.add_argument('--kkp', action='store_true')
     tool.add_argument('--kkp-ews', action='store_true')
+    tool.add_argument('--kkp-ews-upload', action='store_true')
     parser.add_argument('--mpn-scoped-only', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
@@ -584,7 +585,7 @@ def main(argv=None):
         parser.error('--mpn-scoped-only requires --mpn-only')
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
-    if not (args.kkp or args.kkp_ews):
+    if not (args.kkp or args.kkp_ews or args.kkp_ews_upload):
         try:validate_scope(args.npwp,args.year)
         except ValueError:return 1
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
@@ -595,7 +596,9 @@ def _authorized(args):
     started,cancelled=threading.Event(),threading.Event()
     kkp = getattr(args, 'kkp', False)
     kkp_ews = getattr(args, 'kkp_ews', False)
-    operation = 'kkp_ews' if kkp_ews else 'kkp' if kkp else 'faktur' if args.faktur else 'export'
+    kkp_ews_upload = getattr(args, 'kkp_ews_upload', False)
+    operation = ('kkp_ews_upload' if kkp_ews_upload else 'kkp_ews' if kkp_ews
+                 else 'kkp' if kkp else 'faktur' if args.faktur else 'export')
     start_payload = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
     # stderr agar tidak mencemari protokol yang dibaca controller.
@@ -620,7 +623,7 @@ def _authorized(args):
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
             if item.get('command')=='start':
-                if (kkp or kkp_ews) and not started.is_set():
+                if (kkp or kkp_ews or kkp_ews_upload) and not started.is_set():
                     start_payload = item.get('payload')
                 started.set()
             elif item.get('command')=='stop':
@@ -633,7 +636,8 @@ def _authorized(args):
                 started.set()
             elif (requests is not None and not cancelled.is_set()
                   and set(item)=={'job_id','command','request_id'}
-                  and item['command'] in (('kkp',) if kkp else ('selection','overwrite'))):
+                  and item['command'] in (('kkp',) if kkp else ('upload',) if kkp_ews_upload
+                                          else ('selection','overwrite'))):
                 requests.respond(item['command'],item['request_id'])
     threading.Thread(target=listen,daemon=True).start()
     if not started.wait(30):
@@ -648,6 +652,10 @@ def _authorized(args):
             return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
                                headless=not args.visible, playwright_factory=playwright_factory,
                                requests=requests)
+        if kkp_ews_upload:
+            return run_kkp_ews_upload(start_payload, args.root, args.job_id, args.browser, emit,
+                                      check_cancel, headless=not args.visible,
+                                      playwright_factory=playwright_factory, requests=requests)
         if kkp:
             return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
                            emit, check_cancel, requests)

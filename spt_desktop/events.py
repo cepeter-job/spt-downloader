@@ -60,6 +60,13 @@ class Progress:
                    f'KKP EWS terverifikasi {verified}/{total}.',
                    processed=done, total=total, verified=verified)
 
+    def kkp_ews_upload(self, done, total, verified):
+        if type(verified) is not int or not 0 <= verified <= done:
+            raise ValueError('Invalid uploaded count')
+        self._send('kkp_ews_upload', 5 + 90 * self._fraction(done, total),
+                   f'KKP EWS terunggah {verified}/{total}.',
+                   processed=done, total=total, verified=verified)
+
     def attachment(self, label, done, total, verified=None, *, mode=None):
         if (not isinstance(label, str) or label not in ATTACHMENT_LABELS
                 or type(done) is not int or done < 0
