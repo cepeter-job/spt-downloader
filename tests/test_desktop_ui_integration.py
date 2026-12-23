@@ -1244,6 +1244,8 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     assert started[-1] == (case, app.preferences['browser'], app.preferences['headless'],
                            app.preferences['identifier'], True)
     controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                  'percent': 100, 'output': str(tmp_path), 'message': 'Unduhan selesai.'})
     app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()

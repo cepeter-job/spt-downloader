@@ -648,28 +648,35 @@ def _authorized(args):
     diagnostic_session = (contextlib.nullcontext() if cancelled.is_set() else
         diagnostics.session(diagnostics.default_root(args.root), 'worker', job_id=args.job_id))
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
-        if kkp_ews:
-            return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
-                               headless=not args.visible, playwright_factory=playwright_factory,
-                               requests=requests)
-        if kkp_ews_upload:
-            return run_kkp_ews_upload(start_payload, args.root, args.job_id, args.browser, emit,
-                                      check_cancel, headless=not args.visible,
-                                      playwright_factory=playwright_factory, requests=requests)
-        if kkp:
-            return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
-                           emit, check_cancel, requests)
-        if args.faktur:
-            return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
-                              headless=not args.visible, requests=requests)
-        source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
-        source_options['account']=args.account or ''
-        if args.mpn_only:
-            source_options['mpn_only'] = True
-        if args.mpn_scoped_only:
-            source_options['mpn_scoped_only'] = True
-        return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
-                       emit,cancelled.is_set,requests=requests,**source_options)
+        return _dispatch_worker_operation(
+            args, start_payload, emit, check_cancel, cancelled, requests, kkp, kkp_ews,
+            kkp_ews_upload)
+
+
+def _dispatch_worker_operation(args, start_payload, emit, check_cancel, cancelled, requests,
+                               kkp, kkp_ews, kkp_ews_upload):
+    if kkp_ews:
+        return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
+                           headless=not args.visible, playwright_factory=playwright_factory,
+                           requests=requests)
+    if kkp_ews_upload:
+        return run_kkp_ews_upload(start_payload, args.root, args.job_id, args.browser, emit,
+                                  check_cancel, headless=not args.visible,
+                                  playwright_factory=playwright_factory, requests=requests)
+    if kkp:
+        return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
+                       emit, check_cancel, requests)
+    if args.faktur:
+        return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
+                          headless=not args.visible, requests=requests)
+    source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
+    source_options['account']=args.account or ''
+    if args.mpn_only:
+        source_options['mpn_only'] = True
+    if args.mpn_scoped_only:
+        source_options['mpn_scoped_only'] = True
+    return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
+                   emit,cancelled.is_set,requests=requests,**source_options)
 
 
 if __name__=='__main__':

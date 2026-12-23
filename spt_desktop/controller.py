@@ -338,6 +338,17 @@ class _JobConsentMixin:
                 raise ValueError('Upload request is invalid')
         return packet
 
+    def _selection_reply_count(self, request, payload):
+        if set(payload) != {'selected_ids'}:
+            raise ValueError('Invalid selection response')
+        select_records(request,payload['selected_ids'])
+        return len(payload['selected_ids'])
+
+    def _upload_reply_count(self, request, payload):
+        if set(payload) != {'upload'} or type(payload['upload']) is not bool:
+            raise ValueError('Invalid upload response')
+        return len(request['files']) if payload['upload'] else 0
+
     def respond(self,kind,request_id,payload):
         job_id=self.job_id
         if not self._request_active(job_id,kind,request_id):return False
@@ -345,10 +356,7 @@ class _JobConsentMixin:
         if not isinstance(payload,dict):raise ValueError('Invalid consent response')
         count = 0
         if kind=='selection':
-            if set(payload) != {'selected_ids'}:
-                raise ValueError('Invalid selection response')
-            select_records(request,payload['selected_ids'])
-            count = len(payload['selected_ids'])
+            count = self._selection_reply_count(request, payload)
         elif kind=='kkp':
             step = request.get('step')
             if step == 'inventory':
@@ -370,9 +378,7 @@ class _JobConsentMixin:
                   or not isinstance(payload['option'], str) or payload['option'] not in request['options']):
                 raise ValueError('Invalid KKP option')
         elif kind=='upload':
-            if set(payload) != {'upload'} or type(payload['upload']) is not bool:
-                raise ValueError('Invalid upload response')
-            count = len(request['files']) if payload['upload'] else 0
+            count = self._upload_reply_count(request, payload)
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False
@@ -442,6 +448,31 @@ class _JobLifecycleMixin:
                 event={**event,'percent':self._percent}
                 self.on_event(event)
 
+    def _validated_terminal_output(self, event):
+        if not event.get('output'):
+            return event
+        try:
+            path = Path(event['output'])
+            output = path if self.operation == 'kkp_ews' else path.resolve()
+            downloads = downloads_folder().resolve()
+            if self.operation == 'faktur':
+                valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
+                         and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
+            elif self.operation == 'kkp_ews':
+                valid = valid_kkp_ews_output(output, downloads, self.job_id)
+            elif self.operation == 'kkp_ews_upload':
+                valid = (getattr(self, '_kkp_ews_folder', None) is not None
+                         and output.is_dir() and output.resolve() == self._kkp_ews_folder)
+            else:
+                valid = (output.is_dir() and output.is_relative_to(downloads)
+                         and (output/'resume.xlsx').is_file())
+        except (OSError, ValueError):
+            valid = False
+        if not valid:
+            return annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
+                   'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
+        return event
+
     def _finish(self,exit_code):
         if self._job:
             self._job.close()
@@ -487,26 +518,7 @@ class _JobLifecycleMixin:
                                    self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
-        if event.get('output'):
-            try:
-                path = Path(event['output'])
-                output = path if self.operation == 'kkp_ews' else path.resolve()
-                downloads = downloads_folder().resolve()
-                if self.operation == 'faktur':
-                    valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
-                             and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
-                elif self.operation == 'kkp_ews':
-                    valid = valid_kkp_ews_output(output, downloads, self.job_id)
-                elif self.operation == 'kkp_ews_upload':
-                    valid = (getattr(self, '_kkp_ews_folder', None) is not None
-                             and output.is_dir() and output.resolve() == self._kkp_ews_folder)
-                else:
-                    valid = (output.is_dir() and output.is_relative_to(downloads)
-                             and (output/'resume.xlsx').is_file())
-            except (OSError, ValueError):valid=False
-            if not valid:
-                event=annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
-                       'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
+        event = self._validated_terminal_output(event)
         self.process=None
         self._terminal=None
         self._kkp_create_row=0

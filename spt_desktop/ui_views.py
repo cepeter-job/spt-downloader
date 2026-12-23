@@ -291,6 +291,15 @@ class _MainViewReflowMixin:
         self._wrap(self.results_label, outer)
         self._wrap(self.bugreport_label, outer)
         action_gap = self.px(6)
+        self._layout_action_buttons(outer, action_gap)
+        self._layout_tool_buttons(outer, action_gap)
+        self._update_scrollregion()
+        if self._pending_reveal is not None and self._reveal_after is None:
+            # Tk may still be arranging the newly re-gridded compact summary
+            # during the next idle; reveal against its settled measurements.
+            self._reveal_after = self.after(60, self._reveal_priority)
+
+    def _layout_action_buttons(self, outer, action_gap):
         last_action = len(self._actions) - 1
         action_width = sum(button.winfo_reqwidth() for button in self._actions) + last_action * action_gap
         for ordinal, button in enumerate(self._actions):
@@ -298,6 +307,8 @@ class _MainViewReflowMixin:
             button.grid(row=1 if wrap else 0, column=ordinal - 2 if wrap else ordinal, sticky='w',
                         padx=(0, action_gap if ordinal < last_action else 0),
                         pady=(self.px(4) if wrap else 0, 0))
+
+    def _layout_tool_buttons(self, outer, action_gap):
         rows = [[]]
         row_width = 0
         for button in self._tool_buttons:
@@ -312,11 +323,6 @@ class _MainViewReflowMixin:
                 button.grid(row=row_index, column=column, sticky='w',
                             padx=(0, action_gap if column < len(row_buttons) - 1 else 0),
                             pady=(self.px(4) if row_index else 0, 0))
-        self._update_scrollregion()
-        if self._pending_reveal is not None and self._reveal_after is None:
-            # Tk may still be arranging the newly re-gridded compact summary
-            # during the next idle; reveal against its settled measurements.
-            self._reveal_after = self.after(60, self._reveal_priority)
 
     def _update_scrollregion(self, event=None):
         if not self._disposed:

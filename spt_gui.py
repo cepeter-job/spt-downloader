@@ -146,19 +146,18 @@ def _self_test_footer(app, root):
 
 def _self_test_tools(app, root):
     require(app.start_button.cget('text') == copy_text('action.start'), "start button caption")
-    require(app.view.tools_button.cget('text') == copy_text('tools.title'), "tools button caption")
-    app.view.tools_button.invoke()
-    root.update_idletasks()
-    tools = app._tools_dialog
-    require(tools is not None and tools.winfo_ismapped() and str(tools.transient()) == str(root),
-            "desktop tools window")
-    tool_buttons = {w.cget('text'): w for w in _descendants(tools)
-                    if w.winfo_class() == 'TButton'}
-    require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                                  copy_text('tools.kkp'), copy_text('tools.kkp_ews'),
-                                  copy_text('tools.audit_program'), copy_text('tools.close')},
-            "desktop tool choices")
-    tool_buttons[copy_text('tools.kkp')].invoke()
+    compact = {
+        app.view.faktur_button: 'tools.faktur.compact',
+        app.view.mpn_button: 'tools.mpn.compact',
+        app.view.kkp_button: 'tools.kkp.compact',
+        app.view.kkp_ews_button: 'tools.kkp_ews.compact',
+        app.view.kkp_ews_upload_button: 'tools.kkp_ews_upload.compact',
+        app.view.audit_program_button: 'tools.audit_program.compact',
+    }
+    require(all(button.cget('text') == copy_text(key) and button.winfo_ismapped()
+                for button, key in compact.items()), "compact main-window tool buttons")
+    require(app._tools_dialog is None, "no separate tools launcher")
+    app.view.kkp_button.invoke()
     root.update_idletasks()
     kkp = app._kkp_dialog
     require(kkp is not None and kkp.winfo_ismapped()
@@ -169,12 +168,7 @@ def _self_test_tools(app, root):
             and kkp.choice_fields['unifikasi'].objects.size() >= 3,
             "bundled KKP catalog available offline for every tax")
     app._close_kkp()
-    app.view.tools_button.invoke()
-    root.update_idletasks()
-    tools = app._tools_dialog
-    tool_buttons = {w.cget('text'): w for w in _descendants(tools)
-                    if w.winfo_class() == 'TButton'}
-    tool_buttons[copy_text('tools.audit_program')].invoke()
+    app.view.audit_program_button.invoke()
     root.update_idletasks()
     audit_program = app._audit_program_window
     require(audit_program is not None and audit_program.winfo_ismapped()
@@ -186,14 +180,6 @@ def _self_test_tools(app, root):
     require(audit_program.state() == 'zoomed', "Audit Program editor can maximize")
     audit_program.state('normal')
     app._close_audit_program()
-    app.view.tools_button.invoke()
-    root.update_idletasks()
-    tools = app._tools_dialog
-    tool_buttons = {w.cget('text'): w for w in _descendants(tools)
-                    if w.winfo_class() == 'TButton'}
-    tool_buttons[copy_text('tools.close')].invoke()
-    require(app._tools_dialog is None and not tools.winfo_exists() and root.grab_current() is None,
-            "desktop tools window closes")
 
 
 def _self_test_settings(app, root, folder):
