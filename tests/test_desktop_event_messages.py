@@ -27,6 +27,8 @@ def test_event_message_catalog_contract(code, monkeypatch):
             event['percent'] = 100
     if spec.kind in ('selection_required', 'overwrite_required', 'kkp_required'):
         event['request_id'] = 'a' * 32
+    if spec.key in ('worker.progress.attachment', 'worker.progress.attachment_unknown_total'):
+        event.update(attachment='L3-B', attachment_mode='direct_api')
     event.update({key: value for key, value in values.items() if key != 'version'})
     coded = annotate_message(event, operation, local=spec.local)
     assert coded['message_code'] == code
@@ -78,6 +80,13 @@ def test_actual_progress_emitters_have_reviewed_codes():
         'progress.authenticated', 'progress.inventory', 'progress.details',
         'progress.mpn_scope', 'progress.mpn', 'progress.exported',
         'progress.publishing', 'terminal.complete',
+    ]
+    emitted.clear()
+    progress = Progress('synthetic-copy', emitted.append)
+    progress.attachment('L3-B', 1, 3, 1, mode='direct_api')
+    progress.attachment('L3-B', 2, None, None, mode='fallback')
+    assert [annotate_message(event, 'export')['message_code'] for event in emitted] == [
+        'progress.attachment', 'progress.attachment_unknown_total',
     ]
     emitted.clear()
     progress = Progress('synthetic-copy', emitted.append)

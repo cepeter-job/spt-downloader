@@ -4,12 +4,28 @@ import re
 from typing import Mapping, NotRequired, TypedDict, cast
 
 
+ATTACHMENT_LABELS = frozenset({'L3-B'})
+ATTACHMENT_MODES = frozenset({'direct_api', 'observed_json', 'dom', 'fallback'})
+ATTACHMENT_KEYS = frozenset({'attachment', 'attachment_done', 'attachment_total',
+                             'attachment_verified', 'attachment_mode'})
+_SPT_COUNT_KEYS = frozenset({'processed', 'total', 'verified', 'scanned'})
+
+
 @dataclass(frozen=True)
 class Counters:
     processed: int | None = None
     total: int | None = None
     verified: int | None = None
     scanned: int | None = None
+
+
+@dataclass(frozen=True)
+class AttachmentProgress:
+    label: str | None = None
+    done: int | None = None
+    total: int | None = None
+    verified: int | None = None
+    mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -22,6 +38,7 @@ class ExportState:
     year: str = ''
     inventory: Counters | None = None
     details: Counters | None = None
+    attachment: AttachmentProgress | None = None
     selected_count: int | None = None
     terminal_status: str | None = None
     output: str | None = None
@@ -46,6 +63,7 @@ class _ProgressChanges(TypedDict):
     percent: int
     inventory: NotRequired[Counters | None]
     details: NotRequired[Counters | None]
+    attachment: NotRequired[AttachmentProgress | None]
 
 
 def scope_errors(npwp: str, year: str) -> dict[str, str]:
@@ -83,6 +101,48 @@ def _counters(event: Mapping[str, object]) -> Counters | None:
     return Counters(**counts)
 
 
+def _attachment_progress(event: Mapping[str, object]) -> tuple[bool, AttachmentProgress | None]:
+    if not any(key in event for key in ATTACHMENT_KEYS):
+        return True, None
+    if 'attachment' not in event or 'attachment_done' not in event:
+        return False, None
+    if any(key in event for key in _SPT_COUNT_KEYS):
+        return False, None
+    label = event.get('attachment')
+    if not isinstance(label, str) or label not in ATTACHMENT_LABELS:
+        return False, None
+    done = event.get('attachment_done')
+    if type(done) is not int or done < 0:
+        return False, None
+    total = event.get('attachment_total')
+    if total is not None and (type(total) is not int or total < done):
+        return False, None
+    verified = event.get('attachment_verified')
+    if verified is not None and (type(verified) is not int or verified < 0
+                                 or (total is not None and verified > total)
+                                 or verified > done):
+        return False, None
+    mode = event.get('attachment_mode')
+    if mode is not None and (not isinstance(mode, str) or mode not in ATTACHMENT_MODES):
+        return False, None
+    return True, AttachmentProgress(label=label, done=done, total=total, verified=verified, mode=mode)
+
+
+def _progress_changes(event: Mapping[str, object], stage: str, percent: int,
+                      attachment: AttachmentProgress | None) -> _ProgressChanges:
+    changes: _ProgressChanges = {'view_state': _STAGE_STATES[stage], 'stage': stage, 'percent': percent}
+    if stage == 'inventory':
+        changes['inventory'] = _counters(event)
+    elif stage == 'details':
+        if attachment is None:
+            changes['details'] = _counters(event)
+    if stage != 'details' or attachment is None:
+        changes['attachment'] = None
+    else:
+        changes['attachment'] = attachment
+    return changes
+
+
 def reduce_export(state: ExportState, event: Mapping[str, object], *,
                   controller_active: bool) -> ExportState:
     if not state.job_id or event.get('job_id') != state.job_id or state.terminal_status:
@@ -107,7 +167,8 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
                 and state.details.processed == state.details.total == state.details.verified == 0):
             view_state = 'empty_complete'
         return replace(state, view_state=view_state, terminal_status=status, percent=percent,
-                       output=output if status in ('COMPLETE', 'PARTIAL') else None, consent=None)
+                       output=output if status in ('COMPLETE', 'PARTIAL') else None, consent=None,
+                       attachment=None)
     if not controller_active or state.view_state in _STOPPING or state.consent is not None:
         return state
     if kind == 'setup':
@@ -126,18 +187,17 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
     stage = event.get('stage')
     if kind != 'progress' or not isinstance(stage, str) or stage not in _STAGE_STATES:
         return state
-    changes: _ProgressChanges = {'view_state': _STAGE_STATES[stage], 'stage': stage, 'percent': percent}
-    if stage == 'inventory':
-        changes['inventory'] = _counters(event)
-    elif stage == 'details':
-        changes['details'] = _counters(event)
+    valid, attachment = _attachment_progress(event)
+    if not valid:
+        return state
+    changes = _progress_changes(event, stage, percent, attachment)
     return replace(state, **changes)
 
 
 def mark_stopping(state: ExportState) -> ExportState:
     if not state.job_id or state.terminal_status or state.view_state == 'stopping':
         return state
-    return replace(state, view_state='stopping', consent=None)
+    return replace(state, view_state='stopping', consent=None, attachment=None)
 
 
 def record_reply(state: ExportState, *, job_id: str, kind: str, request_id: str,

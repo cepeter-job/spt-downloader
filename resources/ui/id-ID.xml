@@ -403,11 +403,16 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="view.hint.selesaikan.login.captcha.atau.mfa">Selesaikan login, CAPTCHA, atau MFA di browser aplikasi. Sedotan berlanjut setelah akses siap.</string>
   <string id="view.hint.tunggu.sampai.proses.berhenti.data">Tunggu sampai proses berhenti. Data sementara yang sudah dibuat tetap disimpan.</string>
   <string id="view.metric.baris.terbaca.scanned">Baris terbaca: {scanned}</string>
-  <string id="view.metric.belum.pasti.lengkap.value1">Belum pasti lengkap: {value1}</string>
+  <string id="view.metric.belum.pasti.lengkap.value1">Partial: {value1}</string>
   <string id="view.metric.caption.processed.total">{caption}: {processed} / {total}</string>
   <string id="view.metric.lengkap.verified">Lengkap: {verified}</string>
   <string id="view.metric.title.bagian.daftar.dibaca">Bagian daftar dibaca</string>
   <string id="view.metric.title.spt.diproses">SPT diproses</string>
+  <string id="view.metric.title.lampiran.diproses">Lampiran diproses</string>
+  <string id="view.metric.lampiran.progress">Lampiran {label}: {done}{total} halaman{mode}</string>
+  <string id="view.metric.lampiran.mode.observed_json">JSON teramati</string>
+  <string id="view.metric.lampiran.mode.dom">DOM</string>
+  <string id="view.metric.lampiran.mode.fallback">fallback</string>
   <string id="view.state.title.membaca.daftar.spt">Membaca daftar SPT</string>
   <string id="view.state.title.memeriksa.akses.ke.coretax">Memeriksa akses ke Coretax</string>
   <string id="view.state.title.mengambil.rincian.spt">Mengambil rincian SPT</string>
@@ -432,6 +437,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.progress.home">Beranda Coretax terdeteksi; membuka Pencarian WP untuk verifikasi sesi…</string>
   <string id="worker.progress.inventory">Membaca daftar SPT…</string>
   <string id="worker.progress.details">SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.attachment">Lampiran L3-B: {attachment_done}/{attachment_total}.</string>
+  <string id="worker.progress.attachment_unknown_total">Lampiran L3-B: {attachment_done} halaman; total belum diketahui.</string>
   <string id="worker.progress.mpn_scope">Memeriksa NPWP sebelum membaca MPN…</string>
   <string id="worker.progress.mpn">MPN: induk dibaca {processed}/{total}; pembayaran terpilih {verified}.</string>
   <string id="worker.progress.faktur">Detail faktur: {processed}/{total} kombinasi masa pajak dan peran selesai diproses.</string>

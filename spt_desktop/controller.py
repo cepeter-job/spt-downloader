@@ -16,6 +16,7 @@ from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDE
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
                     kkp_ews_case_parts, valid_kkp_ews_output)
 from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
+from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
@@ -35,6 +36,29 @@ def validate_job_scope(npwp,year):
     return npwp,int(text)
 
 
+def _valid_attachment_event(event, operation, kind):
+    if not any(key in event for key in ATTACHMENT_KEYS):
+        return True
+    if operation != 'export' or kind != 'progress' or event.get('stage') != 'details':
+        return False
+    if 'attachment' not in event or 'attachment_done' not in event:
+        return False
+    if any(key in event for key in ('processed', 'total', 'verified', 'scanned')):
+        return False
+    if not isinstance(event['attachment'], str) or event['attachment'] not in ATTACHMENT_LABELS:
+        return False
+    if 'attachment_mode' in event and (not isinstance(event['attachment_mode'], str)
+                                       or event['attachment_mode'] not in ATTACHMENT_MODES):
+        return False
+    if any(type(event[k]) is not int or event[k] < 0 for k in ('attachment_done', 'attachment_total', 'attachment_verified') if k in event):
+        return False
+    if 'attachment_total' in event and event['attachment_done'] > event['attachment_total']:
+        return False
+    if 'attachment_verified' in event and event['attachment_verified'] > event['attachment_done']:
+        return False
+    return True
+
+
 def parse_event(line,job_id,operation='export'):
     # Stdout worker adalah kanal protokol; hanya event terbatas milik job
     # dan operasi aktif yang boleh diteruskan ke state GUI.
@@ -43,7 +67,8 @@ def parse_event(line,job_id,operation='export'):
     except (ValueError,TypeError):return None
     if not isinstance(event,dict) or event.get('job_id')!=job_id:return None
     allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id',
-             'message_code','kkp_create_row','kkp_create_rejected'}
+             'message_code','kkp_create_row','kkp_create_rejected','attachment','attachment_done','attachment_total',
+             'attachment_verified','attachment_mode'}
     if set(event)-allowed:return None
     percent=event.get('percent')
     if type(percent) is not int or not 0<=percent<=100:return None
@@ -57,7 +82,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews'):return None
+    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews') or not _valid_attachment_event(event, operation, kind):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']
         if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')

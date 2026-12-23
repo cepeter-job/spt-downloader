@@ -43,7 +43,7 @@ WORKER_FILES = (
     RUNTIME_LOCK,
     'spt_desktop/__init__.py', 'spt_desktop/paths.py', 'spt_desktop/json_policy.py',
     'spt_desktop/credentials.py', 'spt_desktop/windows.py',
-    'spt_desktop/events.py', 'spt_desktop/auth.py', 'spt_desktop/output.py',
+    'spt_desktop/events.py', 'spt_desktop/ui_state.py', 'spt_desktop/auth.py', 'spt_desktop/output.py',
     'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
     'spt_desktop/faktur.py', 'spt_desktop/faktur_checkpoint.py', 'spt_desktop/faktur_excel.py',
     'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
@@ -135,6 +135,9 @@ def worker_environment():
     # Separate read-only Win32 child-CPU sampling for existing RPCs.
     if os.environ.get('SPT_DIAG_HOST_CPU') == '1':
         environment['SPT_DIAG_HOST_CPU'] = '1'
+    # Explicit opt-in L3-B attachment progress pilot; never on by default.
+    if os.environ.get('SPT_L3B_ATTACHMENT_PILOT') == '1':
+        environment['SPT_L3B_ATTACHMENT_PILOT'] = '1'
     # Opt-in KKP host memory/paging/process telemetry, never passed to bootstrap.
     if os.environ.get('SPT_DIAG_KKP_RUNTIME') == '1':
         environment['SPT_DIAG_KKP_RUNTIME'] = '1'
