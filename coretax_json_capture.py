@@ -3197,9 +3197,18 @@ class _MasaGridMixin:
                 return False
             gate = 'initial_request'
             failed_sequences = getattr(self, '_masa_failed_seeds', {}).get(endpoint, set())
+            recorded_replacement = getattr(self, '_masa_reacquired_sequences', {}).get(endpoint)
+            reacquire_attempted = endpoint in getattr(
+                self, '_masa_seed_reacquire_attempted', set())
+            recovery_reentry_begun = reacquire_attempted or recorded_replacement is not None
+            recovery_floor = (recorded_replacement
+                              if failed_sequences and recorded_replacement is not None else None)
             observations = [item for item in self.request_observations()
                             if item['url'] == endpoint
                             and item['sequence'] not in failed_sequences]
+            if recovery_floor is not None:
+                observations = [item for item in observations
+                                if item['sequence'] >= recovery_floor]
             if len(observations) != 1:
                 return False
             initial = observations[0]
@@ -3210,6 +3219,23 @@ class _MasaGridMixin:
             if (not isinstance(query, dict) or initial['method'] != 'POST'
                     or initial['frame_url'] != self._bound_url or initial['status'] not in (None, 200)):
                 return False
+            if failed_sequences:
+                replacement_sequence = initial['sequence']
+                recovery_valid = (
+                    reacquire_attempted
+                    and recorded_replacement == replacement_sequence
+                    and all(replacement_sequence > failed_sequence
+                            for failed_sequence in failed_sequences)
+                )
+                if not recovery_valid:
+                    if not recovery_reentry_begun:
+                        # Ordinary first acquire: the observer owns one tab
+                        # re-entry/reacquire attempt after this refusal.
+                        gate = 'initial_request'
+                        return False
+                    self._reason('request-failed')
+                    gate = 'recovery_ownership'
+                    return False
             gate = 'initial_query'
             ppn_normal_vat = tax == 'PPN' and '/returnsheet/api/loadndvat/' in endpoint
             seed = _masa_reviewed_grid_query(
@@ -3252,7 +3278,11 @@ class _MasaGridMixin:
             def fingerprint(item):
                 return json.dumps([item['method'], item['frame_url'], item['status'],
                                    item['request_json']], sort_keys=True)
-            actual = [fingerprint(item) for item in self.request_observations()
+            inventory_observations = self.request_observations()
+            if recovery_floor is not None:
+                inventory_observations = [item for item in inventory_observations
+                                          if item['sequence'] >= recovery_floor]
+            actual = [fingerprint(item) for item in inventory_observations
                       if item['url'] == endpoint
                       and item['sequence'] not in failed_sequences]
             expected = [json.dumps(['POST', self._bound_url, 200, q], sort_keys=True) for q in queries]

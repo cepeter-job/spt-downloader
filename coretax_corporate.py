@@ -431,9 +431,11 @@ def _native_panel(page, view, tab, caption, record, check_cancel, *, deadline=No
         if tab.get_attribute('href', timeout=timeout) not in allowed_href:
             return None
         # Native bindings still reject duplicate IDs, including nested targets.
+        if current_id:
+            timeout = operation_timeout()
+            if view.locator('[id=' + json.dumps(current_id) + ']').count() != 1:
+                return None
         timeout = operation_timeout()
-        if current_id and view.locator('[id=' + json.dumps(current_id) + ']').count() != 1:
-            return None
         owner = view.element_handle(timeout=timeout)
         try:
             timeout = operation_timeout()
@@ -447,6 +449,7 @@ def _native_panel(page, view, tab, caption, record, check_cancel, *, deadline=No
                 return None
         finally:
             owner.dispose()
+        timeout = operation_timeout()
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']), record['record_id'])
         return panel
     except PlaywrightTimeoutError:
