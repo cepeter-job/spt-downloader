@@ -1,4 +1,4 @@
-﻿"""Hosted synthetic benchmark for fragmented row compaction (#410); no production change.
+"""Hosted synthetic benchmark for fragmented row compaction (#410); no production change.
 
 Measures the current Corporate ``_compact_layout``/``_remove_rows`` path and the
 Masa ``_compact_rows`` path on identical synthetic sheets. Each sample runs in
@@ -317,11 +317,11 @@ def _write_summary(report):
     commit = report['commit']
     lines = ['## Row compaction benchmark', '',
              f"Commit: {commit}; OS: {sys.platform}; Python: {platform.python_version()}.", '',
-             '| Case | Engine | OK | Median s | Max s | Delete calls | Rows deleted | Peak RSS MiB | Peak ÔêÆ baseline MiB | Traced Python MiB |',
+             '| Case | Engine | OK | Median s | Max s | Delete calls | Rows deleted | Peak RSS MiB | Peak − baseline MiB | Traced Python MiB |',
              '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|']
 
     def display(row, key, divisor=1):
-        return f'{row[key] / divisor:.2f}' if key in row else 'ÔÇö'
+        return f'{row[key] / divisor:.2f}' if key in row else '—'
 
     for row in report['summaries']:
         print('COMPACTION_SUMMARY ' + json.dumps(row, sort_keys=True), flush=True)

@@ -1,4 +1,4 @@
-﻿name: Run row compaction benchmark
+name: Run row compaction benchmark
 
 on:
   workflow_dispatch:

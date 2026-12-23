@@ -1,4 +1,4 @@
-﻿"""Row-compaction parity for Corporate and Masa; synthetic sheets only (#410)."""
+"""Row-compaction parity for Corporate and Masa; synthetic sheets only (#410)."""
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
