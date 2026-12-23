@@ -257,7 +257,9 @@ def _run_worker_sync(tmp_path, monkeypatch, *, check_cancel=None, close_error=No
             pass
 
         def read_reference(self):
-            return _reference_groups()
+            from spt_desktop.audit_program_catalog import REFERENCE_TYPE_NAMES, parse_reference
+
+            return parse_reference(_reference_groups(), REFERENCE_TYPE_NAMES)
 
     @contextmanager
     def fake_profile(root, kind):
