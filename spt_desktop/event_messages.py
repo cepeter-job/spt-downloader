@@ -99,6 +99,12 @@ MESSAGES = {
     "progress.details": MessageSpec(
         "worker.progress.details", "progress", "details", None, "export", "none",
         "SPT diproses {processed}/{total}; terverifikasi {verified}.", ("processed", "total", "verified"), False),
+    "progress.attachment": MessageSpec(
+        "worker.progress.attachment", "progress", "details", None, "export", "none",
+        "Lampiran L3-B: {attachment_done}/{attachment_total}.", ("attachment_done", "attachment_total"), False),
+    "progress.attachment_unknown_total": MessageSpec(
+        "worker.progress.attachment_unknown_total", "progress", "details", None, "export", "none",
+        "Lampiran L3-B: {attachment_done} halaman; total belum diketahui.", ("attachment_done",), False),
     "progress.mpn_scope": MessageSpec(
         "worker.progress.mpn_scope", "progress", "mpn", None, "export", "none",
         "Memeriksa NPWP sebelum membaca MPN…", (), False),
@@ -447,6 +453,31 @@ def _values(event: Mapping[str, object], spec: MessageSpec) -> dict[str, str | i
     return values
 
 
+def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool) -> bool:
+    from .ui_state import ATTACHMENT_LABELS, ATTACHMENT_MODES
+    label = event.get('attachment')
+    if not isinstance(label, str) or label not in ATTACHMENT_LABELS:
+        return False
+    done = event.get('attachment_done')
+    if type(done) is not int or done < 0:
+        return False
+    total = event.get('attachment_total')
+    if unknown_total:
+        if total is not None:
+            return False
+    elif type(total) is not int or total < done:
+        return False
+    verified = event.get('attachment_verified')
+    if verified is not None and (type(verified) is not int or verified < 0
+                                 or (total is not None and verified > total)
+                                 or verified > done):
+        return False
+    mode = event.get('attachment_mode')
+    if mode is not None and (not isinstance(mode, str) or mode not in ATTACHMENT_MODES):
+        return False
+    return not any(key in event for key in ('processed', 'total', 'verified', 'scanned'))
+
+
 def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, local: bool) -> bool:
     if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews') or spec.local != local
             or spec.operation not in ('*', operation)):
@@ -458,6 +489,10 @@ def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, loc
     if (spec.output == 'none' and output is not None
             or spec.output == 'present' and (not isinstance(output, str) or not output)):
         return False
+    if spec.key in ('worker.progress.attachment', 'worker.progress.attachment_unknown_total'):
+        unknown_total = spec.key.endswith('unknown_total')
+        if not _attachment_message_matches(event, unknown_total):
+            return False
     return _values(event, spec) is not None
 
 

@@ -25,6 +25,21 @@ _TITLES = {
 }
 
 
+def _attachment_metrics(attachment):
+    if attachment is None or attachment.label is None:
+        return []
+    total_text = f"/{attachment.total}" if attachment.total is not None else ""
+    mode_text = ''
+    if attachment.mode and attachment.mode != 'direct_api':
+        mode_text = f" ({copy_text('view.metric.lampiran.mode.' + attachment.mode)})"
+    metrics = [format_text('view.metric.lampiran.progress', label=attachment.label,
+                           done=attachment.done if attachment.done is not None else 0,
+                           total=total_text, mode=mode_text)]
+    if attachment.verified is not None:
+        metrics.append(format_text('view.metric.lengkap.verified', verified=attachment.verified))
+    return metrics
+
+
 class MainView(ttk.Frame):
     def __init__(self, master, *, year_default: str, on_start: Callable[[], object],
                  on_stop: Callable[[], object], on_settings: Callable[[], object],
@@ -219,6 +234,7 @@ class MainView(ttk.Frame):
                 metrics.append(format_text('view.metric.lengkap.verified', verified=counts.verified))
                 if counts.processed is not None:
                     metrics.append(format_text('view.metric.belum.pasti.lengkap.value1', value1=counts.processed - counts.verified))
+        metrics.extend(_attachment_metrics(state.attachment))
         self.metric_text.set('\n'.join(metrics))
         is_form = state.view_state in ('idle', 'form_invalid') or state.terminal_status is not None
         if is_form:
