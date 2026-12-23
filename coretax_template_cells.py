@@ -194,20 +194,21 @@ def _compact_rows(sheet, deleted):
                 sheet.merge_cells(str(region))
 
 
-def _compact_layout(sheet, deleted, *, der_row=None, averages=None,
-                    whole_accounting=False, validate=False):
-    """Shared compaction: remove deleted rows, optionally accounting + DER remap."""
-    if whole_accounting:
-        _whole_accounting(sheet)
+def _ordered_deleted_rows(deleted):
     try:
-        ordered = sorted(set(deleted))
+        return sorted(set(deleted))
     except TypeError:
-        ordered = sorted(set(list(deleted)))
-    if validate:
-        for row in ordered:
-            if row < 1 or any(c.value is not None and str(c.value).strip()
-                              for c in sheet[row]):
-                raise ValueError('Pemadatan template menargetkan baris berisi data.')
+        return sorted(set(list(deleted)))
+
+
+def _validate_deleted_rows(sheet, ordered):
+    for row in ordered:
+        if row < 1 or any(c.value is not None and str(c.value).strip()
+                          for c in sheet[row]):
+            raise ValueError('Pemadatan template menargetkan baris berisi data.')
+
+
+def _remove_deleted_runs(sheet, ordered):
     runs = []
     for row in ordered:
         if runs and runs[-1][0] + runs[-1][1] == row:
@@ -216,8 +217,9 @@ def _compact_layout(sheet, deleted, *, der_row=None, averages=None,
             runs.append([row, 1])
     for first, count in reversed(runs):
         _remove_rows(sheet, first, count)
-    if der_row is None:
-        return None
+
+
+def _remap_compacted_layout(der_row, averages, ordered):
     def moved(row):
         return row - sum(old < row for old in ordered)
     new_averages = {}
@@ -226,6 +228,20 @@ def _compact_layout(sheet, deleted, *, der_row=None, averages=None,
             new_averages[index] = re.sub(
                 r'[0-9]+$', lambda match: str(moved(int(match.group(0)))), address)
     return moved(der_row), new_averages
+
+
+def _compact_layout(sheet, deleted, *, der_row=None, averages=None,
+                    whole_accounting=False, validate=False):
+    """Shared compaction: remove deleted rows, optionally accounting + DER remap."""
+    if whole_accounting:
+        _whole_accounting(sheet)
+    ordered = _ordered_deleted_rows(deleted)
+    if validate:
+        _validate_deleted_rows(sheet, ordered)
+    _remove_deleted_runs(sheet, ordered)
+    if der_row is None:
+        return None
+    return _remap_compacted_layout(der_row, averages, ordered)
 
 
 def _whole_accounting(sheet):

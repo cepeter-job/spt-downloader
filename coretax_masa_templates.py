@@ -8,8 +8,8 @@ import re
 
 from coretax_template_cells import (load_template_workbook, _key, _write, _mapping,
                                     _grow, _body_rows, _header_key, _table_projection,
-                                    _compact_rows, _whole_accounting, _parse_percent_rate,
-                                    _unmapped_identities, _compact_layout as _shared_compact_layout)
+                                    _parse_percent_rate, _unmapped_identities,
+                                    _compact_layout as _shared_compact_layout)
 
 
 def canonical_form(tax, form):

@@ -10,7 +10,7 @@ from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Border, Color, Side
 
 from coretax_template_cells import (load_template_workbook, _write, _grow,
-                                    _raw_evidence, _unmapped_identities, _remove_rows,
+                                    _raw_evidence, _unmapped_identities,
                                     _compact_layout as _shared_compact_layout)
 
 FORMS = ['L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L9', 'L10-A', 'L10-C',
