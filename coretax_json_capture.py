@@ -1827,7 +1827,7 @@ class _RequestEventsMixin:
             observation = {'target': target, 'frame_url': frame.url, 'url': request.url,
                            'method': request.method, 'request_json': request_json,
                            'sequence': self._seen, 'status': None}
-            self._record_masa_direct_sequence(request.url, self._seen)
+            direct_dispatch = self._record_masa_direct_sequence(request.url, self._seen)
             self._observations.append(observation)
             self._requests[request] = {**observation, 'frame': frame,
                                        'observation': observation,
@@ -1842,6 +1842,7 @@ class _RequestEventsMixin:
         direct_sequences = getattr(self, '_masa_direct_sequences', None)
         if direct_dispatch and direct_sequences is not None:
             direct_sequences.setdefault(url, set()).add(sequence)
+        return direct_dispatch
 
     def _on_response(self, response):
         entry = self._requests.get(response.request)
