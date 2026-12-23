@@ -1,4 +1,4 @@
-﻿"""Focused parity for the shared template amount writer wrappers."""
+"""Focused parity for the shared template amount writer wrappers."""
 
 from openpyxl import Workbook
 
