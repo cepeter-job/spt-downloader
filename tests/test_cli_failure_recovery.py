@@ -197,6 +197,24 @@ def test_already_closed_page_is_not_closed_again(cli):
     assert cli.exports == 0
 
 
+@pytest.mark.parametrize('stop', [False, True])
+def test_scoped_selection_failure_preserves_acquired_inventory_checkpoint(cli, monkeypatch, stop):
+    import coretax
+
+    def fail_selection(*args, **kwargs):
+        if stop:
+            raise KeyboardInterrupt(PRIVATE)
+        raise RuntimeError(PRIVATE)
+
+    monkeypatch.setattr(coretax, '_select_cli_tax_scope', fail_selection)
+    assert cli.invoke('--spt-only', 'ppn') == (130 if stop else 1)
+    saved = json.loads((cli.folder / 'run.json').read_bytes())
+    assert saved['complete'] is False and saved['errors']
+    assert saved['npwp'] == '0000000000000001' and saved['year'] == 2025
+    assert cli.exports == 0
+    assert (cli.folder / 'resume.xlsx').read_bytes() == cli.workbook
+
+
 @pytest.mark.parametrize('failure', ['startup', 'inventory'])
 def test_failure_before_inventory_does_not_overwrite_old_checkpoint(cli, failure):
     cli.failures[failure] = RuntimeError(PRIVATE)

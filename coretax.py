@@ -1131,16 +1131,19 @@ def _collect_fresh_run(args, work_page, npwp, year, folder):
     pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
     if args.direct_pagination_baseline:
         pilot_options['direct_pagination_baseline'] = args.direct_pagination_baseline
-    run = collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages,
-                            **pilot_options)
-    if args.tax_scope is not None:
-        # Full submitted-list metadata is needed to identify the
-        # type. Only the selected IDs can reach View; the persisted
-        # scope key binds resume and prevents widening.
-        run = _select_cli_tax_scope(
-            run, folder, scope_key=args.tax_scope,
-            detail_source=args.detail_source)
-    return run
+    return collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages,
+                             **pilot_options)
+
+
+def _select_fresh_scope(args, run, folder):
+    if args.tax_scope is None:
+        return run
+    # Full submitted-list metadata is needed to identify the
+    # type. Only the selected IDs can reach View; the persisted
+    # scope key binds resume and prevents widening.
+    return _select_cli_tax_scope(
+        run, folder, scope_key=args.tax_scope,
+        detail_source=args.detail_source)
 
 
 def _capture_return_details(args, work_page, run, folder):
@@ -1181,7 +1184,10 @@ def _run_cli_capture(args, npwp, year, folder, run, reused_profile):
                 run = _bind_mpn_run(work_page, npwp, year)
                 _collect_mpn_only_run(args, work_page, run, folder)
             elif run is None:
+                # Keep the acquired inventory assigned before scoped selection:
+                # selection failure/Stop must still reach _failed_cli_run.
                 run = _collect_fresh_run(args, work_page, npwp, year, folder)
+                run = _select_fresh_scope(args, run, folder)
             if not args.mpn_only:
                 run = _capture_return_details(args, work_page, run, folder)
             run['finished_at'] = datetime.now().astimezone().isoformat()
