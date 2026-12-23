@@ -458,6 +458,8 @@ def self_test(report=None):
             _self_test_start(app, automatic_login, mode_control)
             shortcut_report, sorting = _self_test_selection(app, root)
             _self_test_progress(app)
+            # Collect Tk garbage on this thread before the diagnostics sink starts.
+            gc.collect()
             diagnostic_report = diagnostics.self_test(Path(folder) / 'diagnostic-test')
             return _self_test_report(
                 report, folder, root, diagnostic_report,
