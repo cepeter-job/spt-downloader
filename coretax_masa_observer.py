@@ -292,11 +292,17 @@ def _reacquire_failed_seed(page, view, tab, name, record, capture, endpoint,
     if not pending(endpoint) or not begin(endpoint):
         return _reacquire_refusal(capture, endpoint, pending, begin)
     after = 0
-    for item in capture.request_observations():
-        sequence = item.get('sequence')
-        if type(sequence) is int and sequence > after:
-            after = sequence
-    if _native_panel(page, view, tab, name, record, check_cancel, deadline=deadline) is None:
+
+    def record_click_watermark():
+        nonlocal after
+        after = 0
+        for item in capture.request_observations():
+            sequence = item.get('sequence')
+            if type(sequence) is int and sequence > after:
+                after = sequence
+
+    if _native_panel(page, view, tab, name, record, check_cancel, deadline=deadline,
+                     before_click=record_click_watermark) is None:
         diagnostics.record('masa.seed_reacquired', masa_seed_reacquire='invalid')
         return False
     if wait_seed(endpoint, after_sequence=after, deadline=deadline,

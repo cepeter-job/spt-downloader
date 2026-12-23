@@ -910,6 +910,81 @@ def test_native_panel_deadline_refreshed_before_handle_and_return(monkeypatch, a
         assert handle_calls == [5000]
 
 
+def test_reacquire_watermark_ignores_spontaneous_seed_before_click(monkeypatch, tmp_path):
+    page = SimpleNamespace(url=MASA_FRAME)
+    owner = SimpleNamespace(dispose=lambda: None)
+    panel = SimpleNamespace(evaluate=lambda js, arg, timeout=None: True)
+    view = SimpleNamespace(
+        locator=lambda selector: SimpleNamespace(count=lambda: 1),
+        element_handle=lambda timeout=None: owner,
+    )
+    record = {'list_url': MASA_FRAME, 'record_id': RECORD}
+    endpoint = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
+    post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    obs = [
+        {'url': endpoint, 'method': 'POST', 'sequence': 1, 'status': None,
+         'frame_url': MASA_FRAME, 'request_json': post},
+    ]
+    monkeypatch.setattr(driver, 'wait_idle', lambda *a, **k: None)
+    monkeypatch.setattr(driver, '_wait_tab_panel', lambda *a, **k: panel)
+    monkeypatch.setattr(driver, 'verify_detail_url', lambda *a, **k: None)
+    monkeypatch.setattr(driver, 'list_taxpayer_id', lambda url: '0000000000000001')
+
+    wait_calls = []
+    begin_calls = []
+
+    def request_observations():
+        return list(obs)
+
+    def pending(ep):
+        return True
+
+    def begin(ep):
+        begin_calls.append(ep)
+        return True
+
+    def wait_seed(ep, *, after_sequence, deadline, check_cancel=None):
+        wait_calls.append(after_sequence)
+        return any(item['sequence'] > after_sequence
+                    and item['status'] == 200
+                    and item['sequence'] != 1
+                    for item in obs)
+
+    def acquire_spy(*args, **kwargs):
+        pytest.fail('direct acquisition after stale pre-click seed')
+
+    capture = SimpleNamespace(
+        masa_seed_reacquire_pending=pending,
+        begin_masa_seed_reacquire=begin,
+        request_observations=request_observations,
+        wait_masa_seed=wait_seed,
+        masa_failed_seed_sequences=lambda ep: {1},
+        acquire_masa_grid=acquire_spy,
+        _reasons=[],
+        _result=None,
+    )
+    tab = _DeadlineTab()
+    pumped = [False]
+
+    def on_attribute(name):
+        if name == 'aria-controls' and not pumped[0]:
+            pumped[0] = True
+            obs.append({'url': endpoint, 'method': 'POST', 'sequence': 2, 'status': 200,
+                        'frame_url': MASA_FRAME, 'request_json': post})
+
+    tab.on_attribute = on_attribute
+    with diagnostics.session(tmp_path / 'diag', 'worker') as log:
+        acquired = masa_observer._acquire_or_reacquire(
+            page, view, tab, 'INDUK', record, capture, None, endpoint, 10, None,
+            time.monotonic() + 30, time.monotonic() + 240)
+        assert log.flush()
+    assert acquired is False
+    assert begin_calls == [endpoint]
+    assert wait_calls == [2]
+    assert len(tab.clicks) == 1 and tab.clicks[0] > 0
+    assert [item['sequence'] for item in obs] == [1, 2]
+
+
 @pytest.mark.parametrize('branch_summary', [False, True])
 def test_pph21_direct_binds_each_group_and_matches_passive_workbook(
         browser, tmp_path, monkeypatch, branch_summary):
