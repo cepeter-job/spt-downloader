@@ -1,4 +1,5 @@
 """Approved corporate layout; ambiguous source blocks remain visible evidence."""
+from coretax_contract_literals import BALANCE_SHEET_SECTION, PPH_UNDER_OVERPAYMENT_SECTION, TAX_YEAR_OR_PART_LABEL
 from copy import copy
 from datetime import datetime
 from decimal import Decimal
@@ -60,13 +61,13 @@ def _present(value):
 def _reviewed_omissions(form, fields, source_tables):
     """Annotate the reviewed display exceptions, never resolve their binding."""
     headers = {
-        'l2': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'Nomor Identitas WP'),
+        'l2': ('TaxPeriodYear', TAX_YEAR_OR_PART_LABEL, 'Nomor Identitas WP'),
         'l3': ('TaxPeriodYear', 'TAHUN PAJAK', 'Nomor Identitas WP'),
         'l6': ('TaxPeriodYear', 'TAHUN PAJAK', 'Nomor Identitas WP'),
         'l8': ('TaxPeriodYear', 'TAHUN PAJAK', 'NPWP'),
         'l9': ('PeriodYear', 'TAHUN PAJAK', 'NPWP'),
         'l10-a': ('PeriodYear', 'Tahun Pajak', 'Nomor Identitas WP'),
-        'l11-c': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'Nomor Identitas WP'),
+        'l11-c': ('TaxPeriodYear', TAX_YEAR_OR_PART_LABEL, 'Nomor Identitas WP'),
     }
     unnamed = {
         'l2': {'A. DAFTAR PEMEGANG SAHAM/PEMILIK MODAL DAN JUMLAH DIVIDEN/PEMBAGIAN LABA YANG DIBAGIKAN SERTA DAFTAR SUSUNAN PENGURUS DAN KOMISARIS',
@@ -148,7 +149,7 @@ def _clean_report(fields, tables, *, form=None, source_tables=(), **derived):
 # Approved clean Induk captions. Match the observed owner, field and caption
 # together; an ordinal, repeated value or JSON alias is never binding evidence.
 _INDUK_IDENTITY = [
-    ('HEADER', 'TaxYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+    ('HEADER', 'TaxYear', TAX_YEAR_OR_PART_LABEL),
     ('HEADER', 'Status', 'Status'),
     ('HEADER', 'AccountingPeriodStart', 'Periode Pembukuan'),
     ('HEADER', 'AccountingPeriodEnd', 'Periode Pembukuan'),
@@ -174,12 +175,12 @@ _INDUK_CALCULATIONS = [
     ('E. PENGURANG PPh TERUTANG', '', '14. Angsuran PPh Pasal 25'),
     ('E. PENGURANG PPh TERUTANG', '', '15. Surat Tagihan Pajak PPh Pasal 25 (hanya pokok pajak)'),
     ('E. PENGURANG PPh TERUTANG', '', '16. Apakah Wajib Pajak memperoleh Fasilitas Pengurangan PPh Badan? * / Tidak / Ya'),
-    ('F. PPh KURANG/LEBIH BAYAR', '', '17.a. PPh yang Kurang/Lebih Bayar'),
-    ('F. PPh KURANG/LEBIH BAYAR', '', '17.b. Apakah terdapat Surat Keputusan Persetujuan Pengangsuran atau Penundaan Pembayaran Pajak? / Tidak / Ya'),
-    ('F. PPh KURANG/LEBIH BAYAR', '', '17.c. PPh yang masih harus dibayar atau lebih dibayar'),
-    ('F. PPh KURANG/LEBIH BAYAR', '', 'Ganti SPT sebelumnya'),
-    ('F. PPh KURANG/LEBIH BAYAR', '', '18.a. PPh yang kurang atau lebih bayar pada SPT yang dibetulkan / Ganti SPT sebelumnya'),
-    ('F. PPh KURANG/LEBIH BAYAR', '', '18.b. PPh yang kurang atau lebih bayar karena pembetulan'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, '', '17.a. PPh yang Kurang/Lebih Bayar'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, '', '17.b. Apakah terdapat Surat Keputusan Persetujuan Pengangsuran atau Penundaan Pembayaran Pajak? / Tidak / Ya'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, '', '17.c. PPh yang masih harus dibayar atau lebih dibayar'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, '', 'Ganti SPT sebelumnya'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, '', '18.a. PPh yang kurang atau lebih bayar pada SPT yang dibetulkan / Ganti SPT sebelumnya'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, '', '18.b. PPh yang kurang atau lebih bayar karena pembetulan'),
     ('D. PENGHITUNGAN PPh', 'TaxRate', '11. Tarif Pajak *'),
 ]
 _L8_GROUP = ('PERHITUNGAN FASILITAS PENGURANGAN TARIF PPh BAGI WAJIB PAJAK BADAN '
@@ -258,7 +259,7 @@ _DOM_INDUK_CHOICES = (
      '10. Apakah Wajib Pajak memperoleh Fasilitas Pengurangan Penghasilan Bruto untuk Kegiatan Penelitian dan Pengembangan Tertentu? * / Tidak / Ya'),
     ('E. PENGURANG PPh TERUTANG', 'IsIncomeTaxOverseas', _INDUK_CALCULATIONS[4][2]),
     ('E. PENGURANG PPh TERUTANG', 'IsIncomeTaxDeduction', _INDUK_CALCULATIONS[7][2]),
-    ('F. PPh KURANG/LEBIH BAYAR', 'IsApprovalInstallment', _INDUK_CALCULATIONS[9][2]),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'IsApprovalInstallment', _INDUK_CALCULATIONS[9][2]),
     (_DOM_INDUK_G_GROUP, 'IsCriteriaObligatedSubmit',
      '20. Apakah Wajib Pajak merupakan Wajib Pajak tertentu yang harus menyampaikan Laporan Penghitungan Angsuran PPh Pasal 25? * / Tidak / Ya'),
 )
@@ -684,8 +685,8 @@ def _l1d_role(table):
         return -1
     roles = {
         'rsh-citr-l1d-grid1': (0, ['A. LAPORAN LABA RUGI']),
-        'rsh-citr-l1d-grid2': (1, ['B. LAPORAN POSISI KEUANGAN']),
-        'rsh-citr-l1d-grid3': (2, ['B. LAPORAN POSISI KEUANGAN']),
+        'rsh-citr-l1d-grid2': (1, [BALANCE_SHEET_SECTION]),
+        'rsh-citr-l1d-grid3': (2, [BALANCE_SHEET_SECTION]),
     }
     index, groups = roles.get(structure.get('component'), (-1, None))
     return index if structure.get('groups') == groups else -1
@@ -797,7 +798,7 @@ def _l3_overseas_controls(sheet, fields, boundary, deleted):
 # Only these native header shortfalls have an already reviewed projection.
 # Keep DOM omissions and the historical checkpoint projection facts unchanged.
 _HEADER_EXTENSIONS = {
-    'l2': ('unmapped_l2_header_controls', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak',
+    'l2': ('unmapped_l2_header_controls', 'TaxPeriodYear', TAX_YEAR_OR_PART_LABEL,
            'A. DAFTAR PEMEGANG SAHAM/PEMILIK MODAL DAN JUMLAH DIVIDEN/PEMBAGIAN LABA YANG DIBAGIKAN SERTA DAFTAR SUSUNAN PENGURUS DAN KOMISARIS',
            'NO.'),
     'l10-a': ('l10a_header_slots_omitted', 'PeriodYear', 'Tahun Pajak',
@@ -877,7 +878,7 @@ def _native_header_extension(sheet, form, fields, sections):
 # 9 December baseline. Do not use these to admit native or unknown projections.
 # (year name, year caption, identity name, identity caption, width, A1, A2)
 _DOM_HEADER_LAYOUTS = {
-    'l2': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'CollectorTin', 'Nomor Identitas WP', 12,
+    'l2': ('TaxPeriodYear', TAX_YEAR_OR_PART_LABEL, 'CollectorTin', 'Nomor Identitas WP', 12,
            _HEADER_EXTENSIONS['l2'][3], 'NO.'),
     'l3': ('TaxPeriodYear', 'TAHUN PAJAK', 'CollectorTin', 'Nomor Identitas WP', 10,
            'A. PENGHASILAN DARI LUAR NEGERI', 'NO.'),
@@ -895,12 +896,12 @@ _DOM_HEADER_LAYOUTS = {
     'l10-c': ('PeriodYear', 'Tahun Pajak', 'CollectorTin', 'Nomor Identitas WP', 5,
               'DALAM HAL WAJIB PAJAK DALAM TAHUN PAJAK INI MELAKUKAN TRANSAKSI DENGAN '
               'PIHAK-PIHAK YANG MERUPAKAN PENDUDUK TAX HAVEN COUNTRY', 'NO.'),
-    'l11-a': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'CollectorTin', 'NPWP', 10,
+    'l11-a': ('TaxPeriodYear', TAX_YEAR_OR_PART_LABEL, 'CollectorTin', 'NPWP', 10,
               'RINCIAN BIAYA TERTENTU',
               ' I. DAFTAR NOMINATIF BIAYA PROMOSI DAN PENJUALAN, SERTA PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN '),
-    'l11-b': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'CollectorTin', 'NPWP', 16,
+    'l11-b': ('TaxPeriodYear', TAX_YEAR_OR_PART_LABEL, 'CollectorTin', 'NPWP', 16,
               'I. PERHITUNGAN EBITDA', '1. PENGHASILAN NETO KOMERSIAL'),
-    'l11-c': ('TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak', 'CollectorTin', 'Nomor Identitas WP', 16,
+    'l11-c': ('TaxPeriodYear', TAX_YEAR_OR_PART_LABEL, 'CollectorTin', 'Nomor Identitas WP', 16,
               'LAPORAN UTANG SWASTA LUAR NEGERI', 'NO.'),
 }
 
@@ -1183,7 +1184,7 @@ def _l11b_control_extension(sheet, fields, sections):
         return fields, False
     bound = []
     for group, name, caption in (
-            ('HEADER', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+            ('HEADER', 'TaxPeriodYear', TAX_YEAR_OR_PART_LABEL),
             ('HEADER', 'CollectorTin', 'NPWP'), ('', 'IsDocumentListForm', _L11B_CONTROL_QUESTION)):
         match = _exact_control(fields, group, name, caption)
         if match is None:

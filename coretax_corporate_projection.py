@@ -1,4 +1,5 @@
 """Source-bound corporate presentation with separately proved form branches."""
+from coretax_contract_literals import BALANCE_SHEET_SECTION, PPH_UNDER_OVERPAYMENT_SECTION, TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, localcontext
@@ -86,7 +87,7 @@ INDUK_ROOT = 'MainFormData'
 # coretax_badan_template._INDUK_IDENTITY declares them. A caption is never a
 # binding: every slot below also names the payload control it is read from.
 INDUK_IDENTITY_FIELDS = (
-    ('HEADER', 'TaxYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+    ('HEADER', 'TaxYear', TAX_YEAR_OR_PART_LABEL),
     ('HEADER', 'Status', 'Status'),
     ('HEADER', 'AccountingPeriodStart', 'Periode Pembukuan'),
     ('HEADER', 'AccountingPeriodEnd', 'Periode Pembukuan'),
@@ -182,9 +183,9 @@ INDUK_SUBMITTED_FIELDS = (
     ('E. PENGURANG PPh TERUTANG', 'TotalIncomeTaxOverseas', '13. Apakah terdapat kredit pajak yang dibayarkan di luar negeri dan/atau dipotong/pungut oleh pihak lain? / Tidak / Ya'),
     ('E. PENGURANG PPh TERUTANG', 'InstallmentOfIncome', '14. Angsuran PPh Pasal 25'),
     ('E. PENGURANG PPh TERUTANG', 'NoticeOfCollection', '15. Surat Tagihan Pajak PPh Pasal 25 (hanya pokok pajak)'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'UnderpaymentIncomeTax', '17.a. PPh yang Kurang/Lebih Bayar'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'TotalApprovalInstallment', '17.b. Apakah terdapat Surat Keputusan Persetujuan Pengangsuran atau Penundaan Pembayaran Pajak? / Tidak / Ya'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'IncomeTaxMustPaid', '17.c. PPh yang masih harus dibayar atau lebih dibayar'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'UnderpaymentIncomeTax', '17.a. PPh yang Kurang/Lebih Bayar'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'TotalApprovalInstallment', '17.b. Apakah terdapat Surat Keputusan Persetujuan Pengangsuran atau Penundaan Pembayaran Pajak? / Tidak / Ya'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'IncomeTaxMustPaid', '17.c. PPh yang masih harus dibayar atau lebih dibayar'),
 )
 # Original fixed-point no-activity submitted profile. These three inputs
 # are predicates, never aliases for the blank-name amount caption controls.
@@ -198,7 +199,7 @@ INDUK_INACTIVE_FIELDS = (
      '3. Apakah Wajib Pajak menerima atau memperoleh penghasilan yang tidak termasuk objek pajak? * / Tidak / Ya'),
     ('E. PENGURANG PPh TERUTANG', 'TotalIncomeTaxDeduction',
      '16. Apakah Wajib Pajak memperoleh Fasilitas Pengurangan PPh Badan? * / Tidak / Ya'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'UnderpaymentIncomeDueAmended',
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'UnderpaymentIncomeDueAmended',
      '18.b. PPh yang kurang atau lebih bayar karena pembetulan'),
 )
 
@@ -632,7 +633,7 @@ def _l1d_source_contract(root, payload, event, proof):
                 'footer_spans': [[1] * (10 if i == 0 else 3)], 'body_row_count': len(rows),
                 'source_total': len(rows), 'complete': True, 'source_structure': {'form': 'L1-D',
                     'component': f'rsh-citr-l1d-grid{i+1}',
-                    'groups': ['A. LAPORAN LABA RUGI' if i == 0 else 'B. LAPORAN POSISI KEUANGAN']}}
+                    'groups': ['A. LAPORAN LABA RUGI' if i == 0 else BALANCE_SHEET_SECTION]}}
 
     tables = [table(0, body, footer)]
     for i, key in enumerate(('L1dAssets', 'L1dLiabilitiesAndEquity'), 1):
@@ -688,7 +689,7 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
         raise _UnsupportedMetadata('missing_corporate_l1d_component_lifetime')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -726,7 +727,7 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
         raise _UnsupportedMetadata('unverified_corporate_l1d_table_catalog')
     for index, table in enumerate(tables):
         structure = {'form': 'L1-D', 'component': f'rsh-citr-l1d-grid{index + 1}',
-                     'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}
+                     'groups': ['A. LAPORAN LABA RUGI' if index == 0 else BALANCE_SHEET_SECTION]}
         if (not isinstance(table, dict)
                 or set(table) != {'component', 'headers', 'footer_spans', 'source_structure'}
                 or table['component'] != structure['component'] or table['source_structure'] != structure):
@@ -947,7 +948,7 @@ def _apply_l8(binding, section, observed_forms, *, root, payload, record, event,
         raise _UnsupportedMetadata('unverified_corporate_l8_semantic_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -1419,8 +1420,8 @@ _INDUK_INDEPENDENT_KINDS = (INDUK_INDEPENDENT_KIND, INDUK_LIVE_KIND)
 _INDUK_FISCAL_KINDS = (INDUK_FISCAL_KIND, INDUK_AMENDMENT_KIND)
 _INDUK_DEPENDENT_KINDS = (INDUK_DEPENDENT_KIND, *_INDUK_FISCAL_KINDS)
 INDUK_AMENDMENT_FIELDS = (
-    ('F. PPh KURANG/LEBIH BAYAR', 'ReplacementPrevious', 'Ganti SPT sebelumnya'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'UnderpaymentIncomeInAmended',
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'ReplacementPrevious', 'Ganti SPT sebelumnya'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'UnderpaymentIncomeInAmended',
      '18.a. PPh yang kurang atau lebih bayar pada SPT yang dibetulkan / Ganti SPT sebelumnya'),
     INDUK_INACTIVE_FIELDS[-1],
 )
@@ -1813,7 +1814,7 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
     urls = set(current_urls)
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     # Disabled controls also describe a read-only submitted record, so v3 evidence
     # alone never selects the inactive projection: the original fixed point decides.
@@ -2760,7 +2761,7 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
         if bool(acquired) != reacquired:
             raise _UnsupportedMetadata('unverified_corporate_l4_acquisition')
         route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-            str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+            str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                     fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
         # Submitted Amendment NNN is source-proven for the current View with
         # observed original catalogs. Active catalog reacquisition remains
@@ -3314,7 +3315,7 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         raise _UnsupportedMetadata('unverified_corporate_l10a_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     receipt = (event.get('corporate_reference_providers') or {}).get('l10a_acquisition')
@@ -3514,7 +3515,7 @@ def _apply_l10a(binding, section, observed_forms, *, root, payload, record, even
         raise _UnsupportedMetadata('unverified_corporate_l10a_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -3958,7 +3959,7 @@ def _l2_owner_source_contract(form, payload, event, catalogs, sources):
     for kind, catalog in catalogs.items():
         values.extend({**entry, 'response_sequence': sources[kind]['sequence'], 'container': ['Payload'],
                        'destination': {'form': 'L2', 'reference': kind}} for entry in catalog['provenance'])
-    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', TAX_YEAR_OR_PART_LABEL),
                                 ('TIN', 'CollectorTin', 'Nomor Identitas WP')):
         fields.append({'group': 'HEADER', 'field': field, 'label': caption, 'value': str(payload[key])})
         add({**_evidence(payload[key], [key]), 'destination': {'form': 'L2', 'field': field},
@@ -4004,7 +4005,7 @@ def _apply_l2_owner(binding, section, observed_forms, *, root, payload, record, 
     proof = binding['projection']
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -4087,7 +4088,7 @@ def _apply_l2_owner(binding, section, observed_forms, *, root, payload, record, 
             or not re.fullmatch(r'[0-9]{4}', payload['PeriodYear'])):
         raise _UnsupportedMetadata('unsupported_corporate_l2_header_controls')
     section['fields'] = []
-    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', TAX_YEAR_OR_PART_LABEL),
                                 ('TIN', 'CollectorTin', 'Nomor Identitas WP')):
         section['fields'].append({'group': 'HEADER', 'field': field, 'label': caption, 'value': str(payload[key])})
         result['provenance'].append({**_evidence(payload[key], [key]), 'container': ['Payload'],
@@ -4707,7 +4708,7 @@ def _apply_l9(binding, section, observed_forms, *, root, payload, record, event,
         raise _UnsupportedMetadata('unverified_corporate_l9_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -4946,7 +4947,7 @@ def _apply_l10b(binding, section, observed_forms, *, root, payload, record, even
     proof = binding['projection']
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -5091,7 +5092,7 @@ def l10b_nondisplay_covered(section, provenance):
                 return False
             record = {'record_id': event['record_id'], 'source_status': 'SPT Dilaporkan',
                 'meta': {'Model SPT': literal}, 'source_fields': {
-                    'TaxpayerAggregateIdentifier': report['route'].split('/')[-4],
+                    TAXPAYER_AGGREGATE_FIELD: report['route'].split('/')[-4],
                     'TaxTypeCode': 'ICT_RCIT', 'ReturnSheetTypeCode': 'ICT_RCITR',
                     'ReturnSheetModel': literal,
                     'TaxPeriodCode': root['TaxPeriodCode'],
@@ -5197,7 +5198,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
             raise _UnsupportedMetadata('unsupported_corporate_semantic_binding')
         fields = record.get('source_fields', {})
         route = (ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-            str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+            str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                     fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))))
         literal_model = record.get('meta', {}).get('Model SPT')
         model = ('NORMAL' if literal_model == 'Normal' else 'AMENDMENT'
@@ -5503,7 +5504,7 @@ def project_l1d(form, *, migrated, headers, footer_spans, tax_type, locale, time
             'footer_spans': deepcopy(footer_spans[index]), 'body_row_count': len(rows),
             'source_total': len(rows), 'complete': True, 'source_structure': {'form': 'L1-D',
                 'component': f'rsh-citr-l1d-grid{index + 1}',
-                'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}}
+                'groups': ['A. LAPORAN LABA RUGI' if index == 0 else BALANCE_SHEET_SECTION]}}
 
     tables = [table(0, body, footer)]
     for index, root in enumerate(('L1dAssets', 'L1dLiabilitiesAndEquity'), 1):
@@ -5579,7 +5580,7 @@ _L1A_TREE_FIELDS = (*_L1D_FIELDS[:6], 'CorrectionCode', _L1D_FIELDS[-1])
 
 def l1a_source_structure(index):
     return {'form': 'L1-A', 'component': f'rsh-citr-l1a-grid{index + 1}',
-            'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}
+            'groups': ['A. LAPORAN LABA RUGI' if index == 0 else BALANCE_SHEET_SECTION]}
 
 
 def _l1a_money(value):
@@ -5748,7 +5749,7 @@ def _apply_l1a(binding, section, observed_forms, *, root, payload, record, event
         raise _UnsupportedMetadata('unverified_corporate_l1a_binding')
     fields, main = record.get('source_fields', {}), root.get('MainFormData')
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -6536,7 +6537,7 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
         raise _UnsupportedMetadata('unverified_corporate_l3_semantic_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -7012,7 +7013,7 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
         raise _UnsupportedMetadata('unverified_corporate_l11a_semantic_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'

@@ -11,6 +11,7 @@ case general information, reference data, the case working-paper list, the
 case-context update that the form performs, and the working-paper create and
 confirmed single-row delete calls.
 """
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import base64
 from collections import Counter
 from dataclasses import dataclass
@@ -338,7 +339,7 @@ def parse_rows(payload, case_id, *, for_delete=False):
         values = (owner.get('RecordId'), base.get('RecordId'), base.get('TaxReturnType'), base.get('TaxPeriod'),
                   base.get('WorkingPaperType'), base.get('TaxObjectType'), owner.get('WorkingPaperOwner'),
                   owner.get('BusinessProcess'))
-        taxpayer = (base.get('TaxpayerAggregateIdentifier'), base.get('TaxpayerTin'), base.get('TaxpayerName'))
+        taxpayer = (base.get(TAXPAYER_AGGREGATE_FIELD), base.get('TaxpayerTin'), base.get('TaxpayerName'))
         if not all(isinstance(value, str) for value in (*values, *taxpayer)):
             raise KkpRefused('api_shape')
         if owner.get('CaseAggregateIdentifier') != case_id:
@@ -369,7 +370,7 @@ def build_payload(planned, case, case_id, base_id, owner_id):
         'BaseData': {
             'RecordId': base_id, 'WorkingPaperType': planned.worksheet, 'TaxObjectType': planned.tax_object,
             'TaxPeriod': planned.period, 'TaxReturnType': planned.tax, 'TaxObjectNumber': None,
-            'Currency': planned.currency, 'TaxpayerAggregateIdentifier': case.taxpayer_id,
+            'Currency': planned.currency, TAXPAYER_AGGREGATE_FIELD: case.taxpayer_id,
             'TaxpayerName': case.taxpayer_name, 'TaxpayerTin': case.taxpayer_tin,
             'WorkingPaperStatus': CREATED, 'WorkingPaperData': json.dumps({}),
         },

@@ -1,4 +1,5 @@
 """Readonly corporate UI bindings pinned to reviewed public build bytes."""
+from coretax_contract_literals import BALANCE_SHEET_SECTION, TAXPAYER_AGGREGATE_FIELD
 import json
 import re
 import time
@@ -1051,7 +1052,7 @@ def _observe_l1_financial(page, form, capture, digest, check_cancel, *, name):
             return None
         structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
         if structure != {'form': name, 'component': selector,
-                         'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}:
+                         'groups': ['A. LAPORAN LABA RUGI' if index == 0 else BALANCE_SHEET_SECTION]}:
             return None
         metadata = table.evaluate(TABLE.replace('GROUP', '()=>""'))
         _check_cancel(check_cancel)
@@ -2546,7 +2547,7 @@ def _observe_form_l10a_setup(ctx):
     # owned table checks and original catalog/provider custody.
     fields = ctx.record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), ctx.record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), ctx.record['record_id'],
             fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     if ctx.page.url == route:
         ctx.binding['projection'] = {'kind': 'corporate-l10a-empty-v1',
