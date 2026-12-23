@@ -23,6 +23,56 @@ def _valid_account(account):
             and (not account or bool(account.strip())))
 
 
+def _valid_payload(payload):
+    return (isinstance(payload, dict) and set(payload) == {'url', 'account'}
+            and _valid_account(payload['account']))
+
+
+def _receipt_ok(reply, packet):
+    return (isinstance(reply, dict) and reply.get('received') is True
+            and reply.get('digest') == preview_digest(packet))
+
+
+def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
+                     requests, playwright_factory, send):
+    try:
+        url = validate_case_url(payload['url'])
+    except AuditDraftError as error:
+        raise AuditProgramRefused('case') from error
+    account = payload['account']
+    with (temporary_profile(root, 'login-run') as profile,
+          system_ca_manager(playwright_factory()) as playwright):
+        context, page = authenticate_owned(playwright, profile, browser, headless,
+                                           auth_event, check_cancel, account=account)
+        try:
+            send('progress', 'Memuat data Program Pemeriksaan dari Coretax…')
+            portal = AuditProgramPage(page, url, check_cancel)
+            api = AuditProgramApi(portal, check_cancel, portal.case_id)
+            sub_process_id, _ = portal.frame_ids()
+            workflow_step_id, _ = api.routing_binding(sub_process_id)
+            view_payload = api.view(sub_process_id, workflow_step_id)
+            draft = draft_from_view_payload(view_payload, url)
+            packet = {'step': 'loaded',
+                      'draft': draft_to_record(draft, require_positions=False,
+                                               require_papers=False)}
+            reply = requests.request('audit_program', packet, 5)
+            if reply == {'received': False}:
+                return None
+            if not _receipt_ok(reply, packet):
+                raise AuditProgramRefused('receipt')
+            check_cancel()
+            return draft
+        finally:
+            context.close()
+
+
+def _remove_requests_folder(requests):
+    try:
+        requests.folder.rmdir()
+    except OSError:
+        pass
+
+
 def run_audit_program_load(payload, root, job_id, browser, headless, emit, check_cancel,
                            requests, *, playwright_factory):
     """Load one live Audit Program draft and deliver it to the GUI."""
@@ -44,41 +94,15 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
 
     try:
         check_cancel()
-        if (not isinstance(payload, dict) or set(payload) != {'url', 'account'}
-                or not _valid_account(payload['account'])):
+        if not _valid_payload(payload):
             raise AuditProgramRefused('input')
-        try:
-            url = validate_case_url(payload['url'])
-        except AuditDraftError as error:
-            raise AuditProgramRefused('case') from error
-        account = payload['account']
         diagnostics.record('operation.started', job_id=job_id, operation='audit_program',
                            headless=headless)
-        with (temporary_profile(root, 'login-run') as profile,
-              system_ca_manager(playwright_factory()) as playwright):
-            context, page = authenticate_owned(playwright, profile, browser, headless,
-                                               auth_event, check_cancel, account=account)
-            try:
-                percent = 5
-                send('progress', 'Memuat data Program Pemeriksaan dari Coretax…')
-                portal = AuditProgramPage(page, url, check_cancel)
-                api = AuditProgramApi(portal, check_cancel, portal.case_id)
-                sub_process_id, _ = portal.frame_ids()
-                workflow_step_id, _ = api.routing_binding(sub_process_id)
-                view_payload = api.view(sub_process_id, workflow_step_id)
-                draft = draft_from_view_payload(view_payload, url)
-                packet = {'step': 'loaded',
-                          'draft': draft_to_record(draft, require_positions=False,
-                                                   require_papers=False)}
-                reply = requests.request('audit_program', packet, percent)
-                if reply == {'received': False}:
-                    return finish('CANCELLED', 'Pemuatan data Program Pemeriksaan dihentikan.', 4)
-                if (not isinstance(reply, dict) or reply.get('received') is not True
-                        or reply.get('digest') != preview_digest(packet)):
-                    raise AuditProgramRefused('receipt')
-                check_cancel()
-            finally:
-                context.close()
+        percent = 5
+        draft = _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
+                                 requests, playwright_factory, send)
+        if draft is None:
+            return finish('CANCELLED', 'Pemuatan data Program Pemeriksaan dihentikan.', 4)
         percent = 100
         return finish('COMPLETE', 'Data Program Pemeriksaan berhasil dimuat dari Coretax.', 0)
     except CaptureCancelled:
@@ -91,7 +115,4 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
                            error=error, level='ERROR', audit_program_refusal_reason=reason)
         return finish('BLOCKED', 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.', 3)
     finally:
-        try:
-            requests.folder.rmdir()
-        except OSError:
-            pass
+        _remove_requests_folder(requests)

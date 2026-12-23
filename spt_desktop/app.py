@@ -1377,11 +1377,11 @@ class _JobControlMixin:
         kind = event['type']
         if kind == 'terminal' and self.controller.active:
             return
-        if getattr(self.controller, 'operation', '') == 'kkp':
-            self._on_kkp_event(event)
-            return
-        if getattr(self.controller, 'operation', '') == 'audit_program':
-            self._on_audit_program_event(event)
+        handler = {'kkp': self._on_kkp_event,
+                   'audit_program': self._on_audit_program_event}.get(
+                       getattr(self.controller, 'operation', ''))
+        if handler is not None:
+            handler(event)
             return
         if kind in ('selection_required', 'overwrite_required'):
             if (not self._consent_job_active(job_id, kind.removesuffix('_required'))

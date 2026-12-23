@@ -288,6 +288,40 @@ class _JobLaunchMixin:
         return job_id
 
 
+def _kkp_reply_count(request, payload, inventory_only):
+    step = request.get('step')
+    if step == 'inventory':
+        if (not inventory_only or payload != {'received': True, 'digest': preview_digest(request)}
+                or payload.get('received') is not True):
+            raise ValueError('Invalid inventory receipt')
+        inventory_display_rows(request)
+        return 0
+    if step == 'confirm':
+        if (set(payload) != {'confirm', 'digest'} or type(payload['confirm']) is not bool
+                or payload['digest'] != preview_digest(request)):
+            raise ValueError('Invalid KKP confirmation')
+        # Count confirmed plan rows, including already-present rows.
+        return len(request['rows']) if payload['confirm'] else 0
+    if step == 'tax_objects':
+        select_tax_objects(request, payload)
+        return 0
+    if step == 'delete':
+        return len(select_kkp_deletion(request, payload))
+    if (step not in ('worksheet', 'tax_object') or set(payload) != {'option'}
+            or not isinstance(payload['option'], str) or payload['option'] not in request['options']):
+        raise ValueError('Invalid KKP option')
+    return 0
+
+
+def _validate_audit_program_reply(payload, request):
+    if payload == {'received': False}:
+        return
+    if (set(payload) == {'received', 'digest'} and payload.get('received') is True
+            and payload.get('digest') == preview_digest(request)):
+        return
+    raise ValueError('Invalid audit program receipt')
+
+
 class _JobConsentMixin:
     def stop(self):
         if not self.active:return
@@ -341,33 +375,10 @@ class _JobConsentMixin:
             select_records(request,payload['selected_ids'])
             count = len(payload['selected_ids'])
         elif kind=='kkp':
-            step = request.get('step')
-            if step == 'inventory':
-                if (not self._kkp_inventory_only or payload != {'received': True, 'digest': preview_digest(request)}
-                        or payload.get('received') is not True):
-                    raise ValueError('Invalid inventory receipt')
-                inventory_display_rows(request)
-            elif step == 'confirm':
-                if (set(payload) != {'confirm', 'digest'} or type(payload['confirm']) is not bool
-                        or payload['digest'] != preview_digest(request)):
-                    raise ValueError('Invalid KKP confirmation')
-                # Count confirmed plan rows, including already-present rows.
-                count = len(request['rows']) if payload['confirm'] else 0
-            elif step == 'tax_objects':
-                select_tax_objects(request, payload)
-            elif step == 'delete':
-                count = len(select_kkp_deletion(request, payload))
-            elif (step not in ('worksheet', 'tax_object') or set(payload) != {'option'}
-                  or not isinstance(payload['option'], str) or payload['option'] not in request['options']):
-                raise ValueError('Invalid KKP option')
+            count = _kkp_reply_count(request, payload, self._kkp_inventory_only)
         elif kind == 'audit_program':
-            if payload == {'received': False}:
-                count = 0
-            elif (set(payload) == {'received', 'digest'} and payload.get('received') is True
-                  and payload.get('digest') == preview_digest(request)):
-                count = 0
-            else:
-                raise ValueError('Invalid audit program receipt')
+            _validate_audit_program_reply(payload, request)
+            count = 0
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False

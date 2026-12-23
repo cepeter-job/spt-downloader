@@ -24,6 +24,46 @@ def draft():
     )
 
 
+class _FakeRequests:
+    def __init__(self, folder, requests_seen, reply):
+        self.folder = folder
+        self._requests_seen = requests_seen
+        self._reply = reply
+
+    def request(self, kind, packet, percent):
+        self._requests_seen.append((kind, packet, percent))
+        return self._reply(packet)
+
+
+class _FakeContext:
+    def __init__(self, closed):
+        self._closed = closed
+
+    def close(self):
+        self._closed.append(True)
+
+
+class _FakePage:
+    def __init__(self, page, url, check_cancel):
+        self.case_id = '00000000-0000-4000-8000-000000000001'
+
+    def frame_ids(self):
+        return ('00000000-0000-4000-8000-000000000002',
+                '00000000-0000-4000-8000-000000000003')
+
+
+class _FakeApi:
+    def __init__(self, portal, check_cancel, case_id):
+        pass
+
+    def routing_binding(self, sub_process_id):
+        return ('00000000-0000-4000-8000-000000000004',
+                '00000000-0000-4000-8000-000000000003')
+
+    def view(self, sub_process_id, workflow_step_id):
+        return {'synthetic': True}
+
+
 def test_load_packet_round_trips_one_draft():
     from spt_desktop.audit_program import draft_to_record, load_packet_draft
 
@@ -73,37 +113,6 @@ def _run_worker_load(monkeypatch, tmp_path, reply):
     folder = tmp_path / 'requests'
     folder.mkdir()
 
-    class FakeRequests:
-        def __init__(self):
-            self.folder = folder
-
-        def request(self, kind, packet, percent):
-            requests_seen.append((kind, packet, percent))
-            return reply(packet)
-
-    class FakeContext:
-        def close(self):
-            closed.append(True)
-
-    class FakePage:
-        def __init__(self, page, url, check_cancel):
-            self.case_id = '00000000-0000-4000-8000-000000000001'
-
-        def frame_ids(self):
-            return ('00000000-0000-4000-8000-000000000002',
-                    '00000000-0000-4000-8000-000000000003')
-
-    class FakeApi:
-        def __init__(self, portal, check_cancel, case_id):
-            pass
-
-        def routing_binding(self, sub_process_id):
-            return ('00000000-0000-4000-8000-000000000004',
-                    '00000000-0000-4000-8000-000000000003')
-
-        def view(self, sub_process_id, workflow_step_id):
-            return {'synthetic': True}
-
     @contextmanager
     def fake_profile(root, kind):
         yield tmp_path / 'profile'
@@ -113,18 +122,19 @@ def _run_worker_load(monkeypatch, tmp_path, reply):
         yield object()
 
     def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
-        return FakeContext(), object()
+        return _FakeContext(closed), object()
 
     monkeypatch.setattr(load, 'temporary_profile', fake_profile)
     monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
     monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
-    monkeypatch.setattr(load, 'AuditProgramPage', FakePage)
-    monkeypatch.setattr(load, 'AuditProgramApi', FakeApi)
+    monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
+    monkeypatch.setattr(load, 'AuditProgramApi', _FakeApi)
     monkeypatch.setattr(load, 'draft_from_view_payload', lambda payload, url: original)
     monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
     code = load.run_audit_program_load(
         {'url': CASE_URL, 'account': ''}, tmp_path, 'synthetic-job', 'msedge', True,
-        events.append, lambda: None, FakeRequests(), playwright_factory=lambda: object())
+        events.append, lambda: None, _FakeRequests(folder, requests_seen, reply),
+        playwright_factory=lambda: object())
     return code, events, requests_seen, closed, draft_to_record(
         original, require_positions=False, require_papers=False)
 
