@@ -114,8 +114,6 @@ def _attachment_progress(event: Mapping[str, object]) -> tuple[bool, AttachmentP
     mode = event.get('attachment_mode')
     if mode is not None and mode not in ('direct_api', 'observed_json', 'dom', 'fallback'):
         return False, None
-    if 'attachment' in event and 'attachment_done' not in event:
-        return False, None
     return True, AttachmentProgress(label=label, done=done, total=total, verified=verified, mode=mode)
 
 

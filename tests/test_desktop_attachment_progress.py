@@ -93,3 +93,17 @@ def test_reduce_export_attachment_progress_is_bounded_and_non_authoritative():
     # Missing counts do not clear prior attachment progress.
     missing = make_event(attachment='L3-B')
     assert reduce_export(state, missing, controller_active=True).attachment == state.attachment
+
+
+@pytest.mark.parametrize('values', [
+    {'attachment': '', 'attachment_done': 1},
+    {'attachment': 'x' * 65, 'attachment_done': 1},
+    {'attachment': 'L3-B', 'attachment_done': -1},
+    {'attachment': 'L3-B', 'attachment_done': True},
+    {'attachment': 'L3-B', 'attachment_done': 1, 'attachment_verified': -1},
+    {'attachment': 'L3-B', 'attachment_done': 1, 'attachment_verified': '1'},
+    {'attachment': 'L3-B', 'attachment_done': 1, 'attachment_mode': 'network'},
+])
+def test_reduce_export_ignores_invalid_attachment_progress(values):
+    state = begin_export('job-a', NPWP, '2025')
+    assert reduce_export(state, make_event(**values), controller_active=True) == state
