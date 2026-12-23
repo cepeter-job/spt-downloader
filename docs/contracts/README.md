@@ -1,6 +1,6 @@
 # Development contract index
 
-Start with [AGENTS.md](../../AGENTS.md) and the [code map](../peta-kode.md). Open only the sections that govern your change, including related gates when a change crosses boundaries. These pages retain the detailed rules formerly in the root instructions. They include dated decisions and evidence; historical profiles and measurements do not override later reviewed rules or establish current acceptance. If they appear to conflict, verify the current code, tests and reviewed decision before widening any boundary.
+Start with [AGENTS.md](../../AGENTS.md) and [code map](../peta-kode.md). Open only sections governing change, including related gates when crossing boundaries. Pages retain detailed rules from root instructions, dated decisions and evidence. Historical profiles and measurements don’t override later reviewed rules or establish current acceptance. If rules seem to conflict, verify current code, tests and reviewed decision before widening any boundary.
 
 | Changing… | Read… |
 | --- | --- |
@@ -21,4 +21,4 @@ Start with [AGENTS.md](../../AGENTS.md) and the [code map](../peta-kode.md). Ope
 | Private job retention, seals, storage dashboard or deletion | [Private maintenance](maintenance.md) |
 | CI, exact build evidence or CLI/manual acceptance | [Verification](verification.md), [CI and release](../ci-dan-rilis.md), [manual acceptance](../penerimaan-manual.md) |
 
-Update the relevant guide when a contract changes. Keep cross-references here rather than duplicating implementation details in `AGENTS.md` or introducing additional auto-loaded instruction files.
+Update relevant guide when contract changes. Keep cross-references here. Don’t duplicate implementation details in `AGENTS.md` or add auto-loaded instruction files.
