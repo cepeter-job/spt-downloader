@@ -29,7 +29,9 @@ def _attachment_metrics(attachment):
     if attachment is None or attachment.label is None:
         return []
     total_text = f"/{attachment.total}" if attachment.total is not None else ""
-    mode_text = f" ({copy_text('view.metric.lampiran.mode.' + attachment.mode)})" if attachment.mode else ""
+    mode_text = ''
+    if attachment.mode and attachment.mode != 'direct_api':
+        mode_text = f" ({copy_text('view.metric.lampiran.mode.' + attachment.mode)})"
     metrics = [format_text('view.metric.lampiran.progress', label=attachment.label,
                            done=attachment.done if attachment.done is not None else 0,
                            total=total_text, mode=mode_text)]

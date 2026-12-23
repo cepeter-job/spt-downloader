@@ -403,14 +403,13 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="view.hint.selesaikan.login.captcha.atau.mfa">Selesaikan login, CAPTCHA, atau MFA di browser aplikasi. Sedotan berlanjut setelah akses siap.</string>
   <string id="view.hint.tunggu.sampai.proses.berhenti.data">Tunggu sampai proses berhenti. Data sementara yang sudah dibuat tetap disimpan.</string>
   <string id="view.metric.baris.terbaca.scanned">Baris terbaca: {scanned}</string>
-  <string id="view.metric.belum.pasti.lengkap.value1">Belum pasti lengkap: {value1}</string>
+  <string id="view.metric.belum.pasti.lengkap.value1">Partial: {value1}</string>
   <string id="view.metric.caption.processed.total">{caption}: {processed} / {total}</string>
   <string id="view.metric.lengkap.verified">Lengkap: {verified}</string>
   <string id="view.metric.title.bagian.daftar.dibaca">Bagian daftar dibaca</string>
   <string id="view.metric.title.spt.diproses">SPT diproses</string>
   <string id="view.metric.title.lampiran.diproses">Lampiran diproses</string>
   <string id="view.metric.lampiran.progress">Lampiran {label}: {done}{total} halaman{mode}</string>
-  <string id="view.metric.lampiran.mode.direct_api">API langsung</string>
   <string id="view.metric.lampiran.mode.observed_json">JSON teramati</string>
   <string id="view.metric.lampiran.mode.dom">DOM</string>
   <string id="view.metric.lampiran.mode.fallback">fallback</string>

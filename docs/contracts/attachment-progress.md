@@ -124,6 +124,8 @@ Rules:
 
 - Show current attachment label and bounded counts.
 - Keep unknown totals as unknown; no ETA or throughput.
+- Direct API mode is the default and shows no mode suffix; other modes keep
+  their bounded label.
 - Preserve accessible Indonesian copy via `resources/ui/id-ID.xml`.
 - Do not add a new UI state machine.
 - Preserve modal consent, Stop, worker isolation, and frozen Windows UX.

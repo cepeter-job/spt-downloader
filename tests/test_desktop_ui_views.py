@@ -365,7 +365,7 @@ def test_compact_terminal_result_is_visible_without_manual_scroll(shell):
     assert _fits_scroll_viewport(view, view.result_status_label)
 
 
-def test_attachment_progress_shows_unknown_total_mode_and_preserved_spt_counters(shell):
+def test_attachment_progress_shows_unknown_total_without_direct_api_mode_and_preserved_spt_counters(shell):
     root, view, _ = shell
     from spt_desktop.ui_copy import copy_text, format_text
     from spt_desktop.ui_state import begin_export, reduce_export
@@ -379,9 +379,17 @@ def test_attachment_progress_shows_unknown_total_mode_and_preserved_spt_counters
     view.render(state, active=True)
     metrics = view.metric_text.get()
     expected_attachment = format_text('view.metric.lampiran.progress', label='L3-B', done=1,
-                                      total='', mode=' (' + copy_text('view.metric.lampiran.mode.direct_api') + ')')
+                                      total='', mode='')
     assert expected_attachment in metrics
+    assert 'API langsung' not in metrics
     assert '/' not in expected_attachment.split('halaman')[0].split(':')[-1]
+    state = reduce_export(state, {'job_id': 'job-a', 'type': 'progress', 'stage': 'details',
+                                  'percent': 45, 'attachment': 'L3-B', 'attachment_done': 0,
+                                  'attachment_mode': 'fallback'}, controller_active=True)
+    view.render(state, active=True)
+    fallback = format_text('view.metric.lampiran.progress', label='L3-B', done=0, total='',
+                           mode=' (' + copy_text('view.metric.lampiran.mode.fallback') + ')')
+    assert fallback in view.metric_text.get()
     assert copy_text('view.metric.title.spt.diproses') in metrics
     assert format_text('view.metric.caption.processed.total',
                        caption=copy_text('view.metric.title.spt.diproses'),
