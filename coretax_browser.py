@@ -4727,12 +4727,17 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     if isinstance(masa_direct, dict):
         detail_source_fields.update(
             masa_direct_gate=masa_direct.get('last_gate'),
+            masa_direct_attempted_endpoints=masa_direct.get('attempted_endpoints'),
+            masa_direct_quarantine_reason=masa_direct.get('quarantine_reason'),
             masa_direct_quarantined_endpoints=masa_direct.get('quarantined_endpoints'),
+            masa_direct_reacquire_attempted_endpoints=masa_direct.get('reacquire_attempted_endpoints'),
             masa_direct_reacquired_endpoints=masa_direct.get('reacquired_endpoints'),
-            masa_direct_completed_endpoints=masa_direct.get('completed_endpoints'))
+            masa_direct_completed_endpoints=masa_direct.get('completed_endpoints'),
+            masa_direct_pages=masa_direct.get('pages'),
+            masa_direct_total=masa_direct.get('total'))
     diagnostics.record('detail.source', **detail_source_fields)
     audit = {'version': 1, 'requested': detail_source, 'used': source_used,
-             'capture': manifest}
+             'source_reason': source_reason, 'capture': manifest}
     if decoded is not None:
         audit.update(coverage=decoded['coverage'], json=decoded['provenance'])
     audit['projection'] = {'complete': projection_complete}

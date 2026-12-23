@@ -54,16 +54,25 @@ def test_detail_source_masa_direct_diagnostics_survive_allowlist(tmp_path):
     with d.session(tmp_path, 'worker') as log:
         d.record('detail.source', source_requested='json-first', source_used='dom',
                  source_reason='capture_incomplete', tax_kind='unifikasi', ordinal=1,
-                 masa_direct_gate='marker_total', masa_direct_quarantined_endpoints=1,
-                 masa_direct_reacquired_endpoints=0, masa_direct_completed_endpoints=2)
+                 masa_direct_gate='marker_total', masa_direct_attempted_endpoints=3,
+                 masa_direct_quarantine_reason='seed_failed',
+                 masa_direct_quarantined_endpoints=1,
+                 masa_direct_reacquire_attempted_endpoints=1,
+                 masa_direct_reacquired_endpoints=0, masa_direct_completed_endpoints=2,
+                 masa_direct_pages=4, masa_direct_total=120)
         assert log.flush()
     row = next((r for r in logs(tmp_path) if r['event'] == 'detail.source'), None)
     assert row is not None
     assert row['source_used'] == 'dom'
     assert row['masa_direct_gate'] == 'marker_total'
+    assert row['masa_direct_attempted_endpoints'] == 3
+    assert row['masa_direct_quarantine_reason'] == 'seed_failed'
     assert row['masa_direct_quarantined_endpoints'] == 1
+    assert row['masa_direct_reacquire_attempted_endpoints'] == 1
     assert row['masa_direct_reacquired_endpoints'] == 0
     assert row['masa_direct_completed_endpoints'] == 2
+    assert row['masa_direct_pages'] == 4
+    assert row['masa_direct_total'] == 120
 
 
 @pytest.mark.parametrize('reason', ['history_capture_api', 'history_source_controls',

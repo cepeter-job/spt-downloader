@@ -1,5 +1,6 @@
 """Count-based progress never certifies a partial export as complete."""
 from . import diagnostics
+from .event_messages import DEFAULT_DETAIL_FALLBACK_CODE, DETAIL_FALLBACK_CODES, MESSAGES
 from .ui_state import ATTACHMENT_LABELS, ATTACHMENT_MODES
 
 
@@ -37,6 +38,14 @@ class Progress:
         self._send('details',20+55*self._fraction(done,total,empty=1),
                    f'SPT diproses {done}/{total}; terverifikasi {verified}.',
                    processed=done,total=total,verified=verified)
+
+    def detail_fallback(self,done,total,verified,reason=None):
+        if not 0 <= verified <= done: raise ValueError('Invalid verified count')
+        code = DETAIL_FALLBACK_CODES.get(reason, DEFAULT_DETAIL_FALLBACK_CODE)
+        message = MESSAGES[code].fallback.format(
+            processed=done, total=total, verified=verified)
+        self._send('details',20+55*self._fraction(done,total,empty=1),
+                   message, processed=done,total=total,verified=verified)
 
     def mpn_scope(self):
         self._send('mpn', 5, 'Memeriksa NPWP sebelum membaca MPN…')

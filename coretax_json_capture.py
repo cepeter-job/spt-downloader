@@ -3212,18 +3212,37 @@ class _MasaSeedMixin:
         if not getattr(self, 'masa_api_first', False):
             return None
         failed = getattr(self, '_masa_failed_seeds', {})
+        pages = getattr(self, '_masa_direct_attempt_pages', {})
+        totals = getattr(self, '_masa_direct_attempt_totals', {})
         return {
             'enabled': True,
             'last_gate': getattr(self, '_masa_last_gate', None),
+            'attempted_endpoints': len(getattr(self, '_masa_direct_attempted', set())),
             'quarantined_endpoints': len(failed),
+            'quarantine_reason': 'seed_failed' if failed else None,
             'reacquire_attempted_endpoints': len(getattr(self, '_masa_seed_reacquire_attempted', set())),
             'reacquired_endpoints': len(getattr(self, '_masa_reacquired_sequences', {})),
             'completed_endpoints': len(getattr(self, '_masa_completed_endpoints', set())),
+            'pages': sum(pages.values()),
+            'total': sum(totals.values()),
         }
 
 
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
+
+    def _note_masa_direct_attempt(self, endpoint):
+        attempted = getattr(self, '_masa_direct_attempted', None)
+        if attempted is not None:
+            attempted.add(endpoint)
+
+    def _record_masa_direct_result(self, endpoint, pages, total):
+        attempt_pages = getattr(self, '_masa_direct_attempt_pages', None)
+        if attempt_pages is not None:
+            attempt_pages[endpoint] = pages
+        attempt_totals = getattr(self, '_masa_direct_attempt_totals', None)
+        if type(total) is int and attempt_totals is not None:
+            attempt_totals[endpoint] = total
 
     def acquire_masa_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
         """Acquire missing Masa/PPh21 grid pages from one admitted natural seed.
@@ -3258,6 +3277,7 @@ class _MasaGridMixin:
             if self._result is not None or self._reasons:
                 gate = 'session'
                 return False
+            self._note_masa_direct_attempt(endpoint)
             if record['record_id'] != self.record_id:
                 gate = 'record_identity'
                 return False
@@ -3389,6 +3409,7 @@ class _MasaGridMixin:
             return False
         finally:
             self._masa_last_gate = gate
+            self._record_masa_direct_result(endpoint, pages, total)
             if owner is not None:
                 try:
                     owner.dispose()
@@ -3479,6 +3500,9 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self._masa_tax = tax if self.masa_api_first else None
         self._masa_document = None
         self._masa_last_gate = None
+        self._masa_direct_attempted = set()
+        self._masa_direct_attempt_pages = {}
+        self._masa_direct_attempt_totals = {}
         self._masa_failed_seeds = {}
         self._masa_seed_reacquire_attempted = set()
         self._masa_consumed_seeds = {}

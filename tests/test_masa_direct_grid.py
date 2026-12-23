@@ -466,17 +466,27 @@ def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
         replayed = adapt_masa_detail(held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
         assert replayed['eligible'] and replayed['coverage']['complete']
         assert replayed['sections'] == result['sections']
+        events = [row for row in diagnostic_records(diag_root) if row['event'] == 'masa.ppn_direct_acquisition']
         assert manifest['masa_direct'] == {
             'enabled': True,
             'last_gate': 'verified',
+            'attempted_endpoints': 6,
             'quarantined_endpoints': 0,
+            'quarantine_reason': None,
             'reacquire_attempted_endpoints': 0,
             'reacquired_endpoints': 0,
             'completed_endpoints': 6,
+            'pages': sum(event['pages'] for event in events),
+            'total': sum(event['total'] for event in events),
         }
-        events = [row for row in diagnostic_records(diag_root) if row['event'] == 'masa.ppn_direct_acquisition']
         assert len(events) == 6
         assert all(e['status'] == 'COMPLETE' and e['masa_direct_gate'] == 'verified' for e in events)
+        assert result['detail_source']['source_reason'] == 'native_verified'
+        detail_event = next(row for row in diagnostic_records(diag_root)
+                            if row['event'] == 'detail.source')
+        assert detail_event['masa_direct_attempted_endpoints'] == 6
+        assert detail_event['masa_direct_pages'] == sum(event['pages'] for event in events)
+        assert detail_event['masa_direct_total'] == sum(event['total'] for event in events)
         a2_event = next(e for e in events if e['table_ordinal'] == 2)
         assert a2_event['pages'] == 1 + len(expected) and a2_event['total'] == total
 
