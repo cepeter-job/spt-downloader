@@ -2381,7 +2381,7 @@ class _SettingsDialogMixin:
         prune_button.pack(side='left',padx=(0,8))
         incomplete_button=ttk.Button(storage_frame,text=copy_text('settings.widget.hapus.job.partial.gagal'),
             command=lambda: self._remove_incomplete_jobs(dialog,dirty))
-        incomplete_button.grid(row=4,column=0,columnspan=3,sticky='w',pady=(6,0))
+        incomplete_button.grid(row=5,column=0,columnspan=3,sticky='w',pady=(6,0))
         ttk.Button(buttons,text=copy_text('settings.widget.tutup'),command=close).pack(side='left')
         self._settings_close=close
         self._settings_refresh=refresh
