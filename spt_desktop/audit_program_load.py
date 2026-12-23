@@ -12,7 +12,8 @@ from .audit_program import AuditDraftError, draft_to_record, validate_case_url
 from .audit_program_api import AuditProgramApi, AuditProgramRefused
 from .audit_program_browser import AuditProgramPage
 from .audit_program_catalog import (
-    AuditCatalogError, catalog_entries, load_catalog, save_catalog,
+    AuditCatalogError, catalog_entries, discard_staged_catalog, load_catalog,
+    stage_catalog,
 )
 from .audit_program_payload import draft_from_view_payload
 from .auth import AuthBlocked, authenticate_owned
@@ -74,7 +75,7 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             context.close()
 
 
-def _read_live_catalog(payload, root, browser, headless, auth_event, check_cancel,
+def _read_live_catalog(payload, root, job_id, browser, headless, auth_event, check_cancel,
                        playwright_factory, send):
     try:
         url = validate_case_url(payload['url'])
@@ -92,7 +93,7 @@ def _read_live_catalog(payload, root, browser, headless, auth_event, check_cance
             groups = api.read_reference()
             try:
                 entries = catalog_entries(groups)
-                save_catalog(root, entries)
+                stage_catalog(root, job_id, entries)
             except AuditCatalogError as error:
                 raise AuditProgramRefused('catalog') from error
             check_cancel()
@@ -146,6 +147,7 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
               'percent': percent, 'message': message, **fields})
 
     auth_event = _auth_event(send)
+    completed = False
 
     def finish(status, message, code):
         diagnostics.record('operation.finished', job_id=job_id, operation='audit_program',
@@ -161,16 +163,20 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
                            headless=headless)
         percent = 5
         if sync:
-            _read_live_catalog(payload, root, browser, headless, auth_event, check_cancel,
-                               playwright_factory, send)
+            _read_live_catalog(payload, root, job_id, browser, headless, auth_event,
+                               check_cancel, playwright_factory, send)
             percent = 100
-            return finish('COMPLETE', messages['complete'], 0)
+            code = finish('COMPLETE', messages['complete'], 0)
+            completed = True
+            return code
         draft = _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                                  requests, playwright_factory, send)
         if draft is None:
             return finish('CANCELLED', messages['cancelled'], 4)
         percent = 100
-        return finish('COMPLETE', messages['complete'], 0)
+        code = finish('COMPLETE', messages['complete'], 0)
+        completed = True
+        return code
     except CaptureCancelled:
         return finish('CANCELLED', messages['cancelled'], 4)
     except (AuthBlocked, ConsentTimeout):
@@ -181,4 +187,6 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
                            error=error, level='ERROR', audit_program_refusal_reason=reason)
         return finish('BLOCKED', messages['blocked'], 3)
     finally:
+        if sync and not completed:
+            discard_staged_catalog(root, job_id)
         _remove_requests_folder(requests)

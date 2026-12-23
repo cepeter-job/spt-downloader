@@ -150,11 +150,22 @@ The editor button **Sync Data Coretax** refreshes the Audit Program reference
 catalog the same way the KKP catalog refresh works. It requires a valid case
 link, starts the owned `audit_program` worker with `mode: "sync_catalog"`, and
 uses the same browser and background preference as live load. The worker calls
-only the reviewed reference `GET` route, parses the six reference groups, and
-publishes the complete caption catalog atomically to the workspace file
-`audit-program-catalog.json`. It sends no Coretax write and no draft packet.
-The editor reloads the workspace catalog only after terminal `COMPLETE` without
-Stop; a failed, cancelled or stopped sync keeps the previous catalog.
+only the reviewed reference `GET` route, parses the six reference groups,
+validates the complete caption catalog, and stages it privately under a
+job-bound path. It sends no Coretax write and no draft packet. The controller
+publishes the staged catalog atomically to the workspace file
+`audit-program-catalog.json` only after the matching worker terminal is verified
+`COMPLETE` without an accepted Stop; a failed, cancelled, stopped or rejected
+terminal keeps the previous bytes and discards the staged file. The editor
+reloads the workspace catalog only after that verified completion. It
+reconciles the active draft, position rows and baseline by stable catalog code,
+so reordered entries or renamed captions preserve the selected working papers
+and profile. A successful refresh whose catalog removes a code used by the
+active draft is refused explicitly, invalidates loaded provenance and
+**Simpan**, and keeps the previous editor catalog and draft unchanged instead
+of silently dropping selections or rewriting rows. The
+normal document-version default is selected by the `Normal` code and the
+purpose default by the `COMPLIANCE` code, not by server order.
 
 The bundled `resources/audit-program-catalog-default.json` supplies the
 reviewed default captions. Catalog-aware validation and payload mapping use the

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -13,10 +14,12 @@ from .build_info import resource_root
 
 
 _FILE = 'audit-program-catalog.json'
+_STAGED_FILE = 'audit-program-catalog.staged.json'
 _BUNDLED_FILE = 'resources/audit-program-catalog-default.json'
 _VERSION = 1
 _MAX_BYTES = 1024 * 1024
 _CODE = re.compile(r'[A-Za-z0-9_ ]{1,120}')
+_JOB_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 SECTIONS = (
     'working_papers', 'return_sheet_types', 'methods', 'techniques',
     'document_versions', 'audit_purposes',
@@ -190,6 +193,70 @@ def load_catalog(root):
     return {**load_bundled_catalog(), **_read_catalog(Path(root) / _FILE)}
 
 
+def _serialized(entries):
+    data = json.dumps({'version': _VERSION, 'entries': entries},
+                      ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    if len(data) > _MAX_BYTES:
+        raise AuditCatalogError('catalog')
+    return data
+
+
+def _write_atomic(path, data):
+    temporary = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, prefix='.audit-program-catalog-', suffix='.tmp',
+                                delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _staged_path(root, job_id):
+    if not isinstance(job_id, str) or _JOB_ID.fullmatch(job_id) is None:
+        raise AuditCatalogError('catalog')
+    return Path(root) / 'jobs' / job_id / _STAGED_FILE
+
+
+def _discard_path(path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        return
+    try:
+        path.parent.rmdir()
+    except OSError:
+        pass
+
+
+def _valid_document(document):
+    return (isinstance(document, dict) and set(document) == {'version', 'entries'}
+            and type(document['version']) is int and document['version'] == _VERSION)
+
+
+def _read_complete_catalog(path):
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(_MAX_BYTES + 1)
+    except OSError as error:
+        raise AuditCatalogError('catalog') from error
+    if len(raw) > _MAX_BYTES:
+        raise AuditCatalogError('catalog')
+    try:
+        document = json.loads(raw)
+    except (ValueError, RecursionError) as error:
+        raise AuditCatalogError('catalog') from error
+    if not _valid_document(document):
+        raise AuditCatalogError('catalog')
+    entries = document['entries']
+    _validate(entries, complete=True)
+    return entries
+
+
 def save_catalog(root, entries):
     """Publish a complete refresh atomically, retaining other sections."""
     _validate(entries, complete=True)
@@ -203,17 +270,33 @@ def save_catalog(root, entries):
         else:
             import fcntl
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        data = json.dumps({'version': _VERSION, 'entries': {**_read_catalog(folder / _FILE), **entries}},
-                          ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-        if len(data) > _MAX_BYTES:
-            raise AuditCatalogError('catalog')
-        temporary = None
-        try:
-            with NamedTemporaryFile(dir=folder, prefix='audit-program-catalog-', suffix='.tmp',
-                                    delete=False) as stream:
-                temporary = Path(stream.name)
-                stream.write(data)
-            temporary.replace(folder / _FILE)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        data = _serialized({**_read_catalog(folder / _FILE), **entries})
+        _write_atomic(folder / _FILE, data)
+
+
+def stage_catalog(root, job_id, entries):
+    """Stage a complete refresh for one job without touching the published file."""
+    path = _staged_path(root, job_id)
+    _validate(entries, complete=True)
+    data = _serialized(entries)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(path, data)
+
+
+def commit_staged_catalog(root, job_id):
+    """Publish one job's staged refresh atomically; clean up on every outcome."""
+    path = _staged_path(root, job_id)
+    try:
+        entries = _read_complete_catalog(path)
+        save_catalog(root, entries)
+    finally:
+        _discard_path(path)
+
+
+def discard_staged_catalog(root, job_id):
+    """Remove one job's staged refresh if present; never touches published bytes."""
+    try:
+        path = _staged_path(root, job_id)
+    except AuditCatalogError:
+        return
+    _discard_path(path)

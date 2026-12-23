@@ -21,7 +21,10 @@ from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
 from .audit_program import AuditDraftError, load_packet_draft, validate_case_url
-from .audit_program_catalog import load_catalog as load_audit_program_catalog
+from .audit_program_catalog import (
+    AuditCatalogError, commit_staged_catalog, discard_staged_catalog,
+    load_catalog as load_audit_program_catalog,
+)
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
 from .job_maintenance import record_terminal_status
@@ -476,6 +479,24 @@ class _JobLifecycleMixin:
                 event={**event,'percent':self._percent}
                 self.on_event(event)
 
+    def _publish_audit_catalog(self, event):
+        if self.operation != 'audit_program' or not self._audit_program_sync:
+            return event
+        if event.get('status') != 'COMPLETE' or self._cancel.is_set():
+            discard_staged_catalog(self.root, self.job_id)
+            return event
+        try:
+            commit_staged_catalog(self.root, self.job_id)
+        except (OSError, AuditCatalogError):
+            discard_staged_catalog(self.root, self.job_id)
+            return annotate_message({
+                'job_id': self.job_id, 'type': 'terminal', 'stage': 'audit_program',
+                'status': 'ERROR', 'percent': self._percent, 'output': None,
+                'message': ('Worker berhenti tanpa hasil pembaruan daftar referensi '
+                            'Program Pemeriksaan terverifikasi.'),
+            }, self.operation, local=True)
+        return event
+
     def _finish(self,exit_code):
         if self._job:
             self._job.close()
@@ -544,6 +565,7 @@ class _JobLifecycleMixin:
             if not valid:
                 event=annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
                        'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
+        event = self._publish_audit_catalog(event)
         self.process=None
         self._terminal=None
         self._kkp_create_row=0

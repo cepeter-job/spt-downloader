@@ -1,5 +1,6 @@
 """Native editor for an operator-owned, local Program Pemeriksaan draft."""
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 import re
@@ -8,10 +9,10 @@ from tkinter import filedialog, messagebox, ttk
 
 from .audit_program import (
     AuditDraft, AuditDraftError, AuditPosition,
-    load_packet_draft, save_draft, save_template, validate_case_url, validate_draft,
-    validate_position, validate_template,
+    load_packet_draft, reconcile_draft_catalog, save_draft, save_template,
+    validate_case_url, validate_draft, validate_position, validate_template,
 )
-from .audit_program_catalog import load_bundled_catalog
+from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .ui_copy import copy_text
 from .ui_theme import configure_dialog, dip_to_px
 
@@ -28,6 +29,63 @@ _ERRORS = {
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
 }
+
+
+class _AuditProgramCatalog:
+    """Own caption choices and stable-code reconciliation for the catalog."""
+
+    def _working_papers(self):
+        return tuple(self._catalog['working_papers'].values())
+
+    def _document_versions(self):
+        return tuple(self._catalog['document_versions'].values())
+
+    def _normal_version_caption(self):
+        versions = self._catalog['document_versions']
+        return versions['Normal'] if 'Normal' in versions else next(iter(versions.values()))
+
+    def _purpose_caption(self):
+        return self._catalog['audit_purposes'].get(
+            'COMPLIANCE', copy_text('audit_program.purpose.compliance'))
+
+    def _return_types(self):
+        return tuple(self._catalog['return_sheet_types'].values())
+
+    def _methods(self):
+        return tuple(self._catalog['methods'].values())
+
+    def _techniques(self):
+        return tuple(self._catalog['techniques'].values())
+
+    def set_catalog(self, entries):
+        """Reconcile caption choices by stable code after a verified refresh."""
+        old_catalog = self._catalog
+        current = self._snapshot()
+        try:
+            migrated = reconcile_draft_catalog(current, old_catalog, entries)
+            baseline = reconcile_draft_catalog(self._baseline, old_catalog, entries)
+        except AuditCatalogError:
+            self._invalidate_loaded()
+            self.status.set(copy_text('audit_program.error.catalog'))
+            return False
+        if not migrated.working_papers and not self._live_loaded:
+            migrated = replace(migrated, working_papers=tuple(entries['working_papers'].values()))
+        self._catalog = entries
+        self.version_entry.configure(values=self._document_versions())
+        self.purpose_entry.configure(values=(self._purpose_caption(),))
+        self._populate(migrated)
+        self._baseline = baseline
+        return True
+
+    def _reload_catalog(self):
+        if self._catalog_loader is None:
+            return True
+        try:
+            entries = self._catalog_loader()
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.error.catalog'))
+            return False
+        return self.set_catalog(entries)
 
 
 class _AuditProgramLayout:
@@ -57,25 +115,6 @@ class _AuditProgramLayout:
                 entry.state(['readonly'])
         entry.grid(row=row + 1, column=col, sticky='ew')
         return entry
-
-    def _working_papers(self):
-        return tuple(self._catalog['working_papers'].values())
-
-    def _document_versions(self):
-        return tuple(self._catalog['document_versions'].values())
-
-    def _purpose_caption(self):
-        return self._catalog['audit_purposes'].get(
-            'COMPLIANCE', copy_text('audit_program.purpose.compliance'))
-
-    def _return_types(self):
-        return tuple(self._catalog['return_sheet_types'].values())
-
-    def _methods(self):
-        return tuple(self._catalog['methods'].values())
-
-    def _techniques(self):
-        return tuple(self._catalog['techniques'].values())
 
     def _make_case_tab(self, panel):
         panel.columnconfigure(0, weight=1)
@@ -191,30 +230,6 @@ class _AuditProgramLayout:
             box.insert('1.0', getattr(draft, name))
             box.configure(state=box_state)
         self._baseline = draft
-
-    def set_catalog(self, entries):
-        """Replace reference choices after a verified Coretax catalog refresh."""
-        self._catalog = entries
-        selected = self._selected_papers()
-        papers = self._working_papers()
-        keep = tuple(paper for paper in selected if paper in papers)
-        if not keep and not self._live_loaded:
-            keep = papers
-        self._paper_order = keep
-        paper_state = str(self.paper_list.cget('state'))
-        self.paper_list.configure(state='normal')
-        self.paper_list.delete(0, 'end')
-        self.paper_list.insert('end', *papers)
-        self.paper_list.selection_clear(0, 'end')
-        for paper in keep:
-            self.paper_list.selection_set(papers.index(paper))
-        self.paper_list.configure(state=paper_state)
-        self.version_entry.configure(values=self._document_versions())
-        self.purpose_entry.configure(values=(self._purpose_caption(),))
-        if self.fields['document_version'].get() not in self._document_versions():
-            self.fields['document_version'].set(self._document_versions()[0])
-        if self.fields['purpose'].get() not in (self._purpose_caption(),):
-            self.fields['purpose'].set(self._purpose_caption())
 
     def _set_error(self, code):
         self.status.set(copy_text(_ERRORS[code]))
@@ -524,16 +539,6 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.loaded_live'))
         return True
 
-    def _reload_catalog(self):
-        if self._catalog_loader is None:
-            return
-        try:
-            entries = self._catalog_loader()
-        except (OSError, ValueError):
-            self.status.set(copy_text('audit_program.error.catalog'))
-            return
-        self.set_catalog(entries)
-
     def update_load(self, event):
         message = event.get('message')
         if isinstance(message, str):
@@ -544,8 +549,7 @@ class _AuditProgramLoad:
         self._sync_active = False
         self._set_loading(False)
         if was_sync:
-            if event.get('status') == 'COMPLETE':
-                self._reload_catalog()
+            if event.get('status') == 'COMPLETE' and self._reload_catalog():
                 self.status.set(copy_text('audit_program.sync_complete'))
             return
         if event.get('status') == 'COMPLETE' and self.commit_loaded():
@@ -553,7 +557,8 @@ class _AuditProgramLoad:
         self.discard_staged()
 
 
-class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, _AuditProgramLoad, tk.Toplevel):
+class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramPositions,
+                         _AuditProgramLoad, tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  catalog=None, catalog_loader=None, year=None):
         super().__init__(root)
@@ -611,7 +616,7 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, _AuditProg
         default_year = (str(year) if isinstance(year, (str, int))
                         and re.fullmatch(r'[0-9]{4}', str(year)) else str(date.today().year))
         self._populate(AuditDraft(
-            document_version=self._document_versions()[0],
+            document_version=self._normal_version_caption(),
             purpose=self._purpose_caption(),
             period_start=f'{default_year}-01',
             period_end=f'{default_year}-12',

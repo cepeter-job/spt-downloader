@@ -617,8 +617,10 @@ FUNCTIONS = frozenset({'main', '_main', 'run_job', 'run_login_check', 'prepare',
     'view', 'routing_binding', 'read_reference', 'build_save_payload', 'validate_loaded_profile',
     'evaluate_read', 'evaluate_write', 'run_audit_program_load', 'draft_from_view_payload',
     'catalog_entries', 'parse_reference', 'load_catalog', 'save_catalog', 'load_bundled_catalog',
-    '_read_catalog', '_validate', '_live', '_caption', '_valid_label', '_read_live_catalog',
-    '_read_live_draft', '_messages',
+    'stage_catalog', 'commit_staged_catalog', 'discard_staged_catalog', '_staged_path',
+    '_discard_path', '_read_complete_catalog', '_write_atomic', '_publish_audit_catalog',
+    'reconcile_draft_catalog', '_read_catalog', '_validate', '_live', '_caption',
+    '_valid_label', '_read_live_catalog', '_read_live_draft', '_messages',
     'include', 'self_test'})
 _RUN_PROBE_LABEL_EVENTS = frozenset({
     'session.started', 'operation.started', 'operation.finished', 'session.closed'})

@@ -36,11 +36,14 @@ class _FakeRequests:
 
 
 class _FakeContext:
-    def __init__(self, closed):
+    def __init__(self, closed, error=None):
         self._closed = closed
+        self._error = error
 
     def close(self):
         self._closed.append(True)
+        if self._error is not None:
+            raise self._error
 
 
 class _FakePage:
@@ -240,10 +243,9 @@ def test_controller_starts_audit_program_catalog_sync(tmp_path, monkeypatch):
         controller.start_audit_program(CASE_URL, 'msedge', True, sync_catalog='yes')
 
 
-def test_worker_sync_saves_catalog_without_write(tmp_path, monkeypatch):
+def _run_worker_sync(tmp_path, monkeypatch, *, check_cancel=None, close_error=None):
     from contextlib import contextmanager
     from spt_desktop import audit_program_load as load
-    from spt_desktop.audit_program_catalog import load_catalog
 
     events = []
     closed = []
@@ -266,7 +268,7 @@ def test_worker_sync_saves_catalog_without_write(tmp_path, monkeypatch):
         yield object()
 
     def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
-        return _FakeContext(closed), object()
+        return _FakeContext(closed, close_error), object()
 
     def no_cancel():
         pass
@@ -282,14 +284,137 @@ def test_worker_sync_saves_catalog_without_write(tmp_path, monkeypatch):
     monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
     code = load.run_audit_program_load(
         {'url': CASE_URL, 'account': '', 'mode': 'sync_catalog'}, tmp_path, 'synthetic-sync',
-        'msedge', True, events.append, no_cancel, _FakeRequests(folder, [], lambda packet: {}),
-        playwright_factory=fake_playwright)
+        'msedge', True, events.append, check_cancel or no_cancel,
+        _FakeRequests(folder, [], lambda packet: {}), playwright_factory=fake_playwright)
+    return code, events, closed
+
+
+def _sync_staged_file(tmp_path):
+    return tmp_path / 'jobs' / 'synthetic-sync' / 'audit-program-catalog.staged.json'
+
+
+def test_worker_sync_stages_catalog_without_write_until_commit(tmp_path, monkeypatch):
+    from spt_desktop.audit_program_catalog import commit_staged_catalog, load_catalog
+
+    code, events, closed = _run_worker_sync(tmp_path, monkeypatch)
     assert code == 0
     assert closed == [True]
     assert events[-1]['type'] == 'terminal'
     assert events[-1]['status'] == 'COMPLETE'
     assert events[-1]['percent'] == 100
     assert events[-1]['stage'] == 'audit_program'
-    assert (tmp_path / 'audit-program-catalog.json').is_file()
-    assert load_catalog(tmp_path)['working_papers']
+    assert _sync_staged_file(tmp_path).is_file()
+    assert not (tmp_path / 'audit-program-catalog.json').exists()
     assert not (tmp_path / 'requests').exists()
+
+    commit_staged_catalog(tmp_path, 'synthetic-sync')
+    assert not _sync_staged_file(tmp_path).exists()
+    assert load_catalog(tmp_path)['working_papers']
+
+
+def test_worker_sync_stop_before_publication_preserves_catalog(tmp_path, monkeypatch):
+    from coretax_browser import CaptureCancelled
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+
+    save_catalog(tmp_path, load_bundled_catalog())
+    published = tmp_path / 'audit-program-catalog.json'
+    before = published.read_bytes()
+    calls = []
+
+    def stop_after_stage():
+        calls.append(True)
+        if len(calls) > 1:
+            raise CaptureCancelled('Stop requested')
+
+    code, events, closed = _run_worker_sync(
+        tmp_path, monkeypatch, check_cancel=stop_after_stage)
+    assert code == 4
+    assert closed == [True]
+    assert events[-1]['status'] == 'CANCELLED'
+    assert published.read_bytes() == before
+    assert not _sync_staged_file(tmp_path).exists()
+
+
+def test_worker_sync_close_failure_preserves_catalog(tmp_path, monkeypatch):
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+
+    save_catalog(tmp_path, load_bundled_catalog())
+    published = tmp_path / 'audit-program-catalog.json'
+    before = published.read_bytes()
+    code, events, closed = _run_worker_sync(
+        tmp_path, monkeypatch, close_error=OSError('synthetic close failure'))
+    assert code == 3
+    assert closed == [True]
+    assert events[-1]['status'] == 'BLOCKED'
+    assert published.read_bytes() == before
+    assert not _sync_staged_file(tmp_path).exists()
+
+
+def _finish_sync_controller(tmp_path, events, *, job_id='synthetic-sync', exit_code=0,
+                            cancel=False):
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, events.append)
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller._audit_program_sync = True
+    controller._audit_program_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    controller._percent = 90
+    controller.process = SimpleNamespace(
+        returncode=exit_code, poll=lambda: exit_code, stdin=io.StringIO(),
+        stdout=None, stderr=None)
+    controller._terminal = {
+        'job_id': job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'COMPLETE', 'percent': 100, 'output': None,
+        'message': 'Daftar referensi selesai.',
+    }
+    if cancel:
+        controller._cancel.set()
+    controller._finish(exit_code)
+    return controller
+
+
+def test_controller_publishes_staged_catalog_only_after_verified_complete(tmp_path):
+    from spt_desktop.audit_program_catalog import (
+        load_bundled_catalog, load_catalog, save_catalog, stage_catalog,
+    )
+
+    seed = load_bundled_catalog()
+    save_catalog(tmp_path, seed)
+    changed = load_bundled_catalog()
+    changed['methods']['AUDIT_METHODS_01'] = 'Langsung setelah sinkron'
+    stage_catalog(tmp_path, 'synthetic-sync', changed)
+    events = []
+    _finish_sync_controller(tmp_path, events)
+    assert events[-1]['status'] == 'COMPLETE'
+    assert load_catalog(tmp_path)['methods']['AUDIT_METHODS_01'] == 'Langsung setelah sinkron'
+    assert not _sync_staged_file(tmp_path).exists()
+
+
+def test_controller_stopped_or_rejected_sync_preserves_catalog(tmp_path):
+    from spt_desktop.audit_program_catalog import (
+        load_bundled_catalog, save_catalog, stage_catalog,
+    )
+
+    seed = load_bundled_catalog()
+    save_catalog(tmp_path, seed)
+    published = tmp_path / 'audit-program-catalog.json'
+    before = published.read_bytes()
+    changed = load_bundled_catalog()
+    changed['methods']['AUDIT_METHODS_01'] = 'Langsung setelah sinkron'
+
+    for label, options in (
+            ('stopped', {'cancel': True}),
+            ('exit mismatch', {'exit_code': 1})):
+        job = f'synthetic-{label.replace(" ", "-")}'
+        stage_catalog(tmp_path, job, changed)
+        events = []
+        _finish_sync_controller(
+            tmp_path, events, job_id=job, exit_code=options.get('exit_code', 0),
+            cancel=options.get('cancel', False))
+        assert events[-1]['status'] in ('CANCELLED', 'ERROR')
+        assert published.read_bytes() == before
+        assert not (tmp_path / 'jobs' / job / 'audit-program-catalog.staged.json').exists()

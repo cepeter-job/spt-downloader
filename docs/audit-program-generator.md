@@ -91,10 +91,16 @@ the local draft; the operator can still change other fields before saving.
 - **Sync Data Coretax**: validates the case link, then starts the
   `audit_program` worker in `sync_catalog` mode with the same browser/background
   settings as live load. The worker calls only the reviewed reference read
-  path, saves the complete caption catalog to the workspace file
-  `audit-program-catalog.json`, and sends no draft or Coretax write. The editor
-  reloads the catalog only after terminal `COMPLETE` without Stop; failure,
-  cancellation, or Stop preserves the previous catalog. Bundled defaults live
+  path, stages the validated complete caption catalog for that job, and sends
+  no draft or Coretax write. The controller publishes the staged catalog to the
+  workspace file `audit-program-catalog.json` only after verified terminal
+  `COMPLETE` without Stop; failure, cancellation, or Stop preserves the previous
+  catalog bytes and discards the staged file. The editor reloads the catalog
+  only after that completion and reconciles the draft, position rows and
+  baseline by stable catalog code; a catalog that removes a code used by the
+  active draft is refused, invalidates loaded provenance and **Simpan**, and
+  keeps the previous editor catalog and draft unchanged. Defaults
+  select the `Normal` and `COMPLIANCE` codes explicitly. Bundled defaults live
   in `resources/audit-program-catalog-default.json`.
 - **Simpan**: active only after **Muat Data dari Coretax** has loaded data once
   for the same case link. The button validates the draft, asks for a JSON file

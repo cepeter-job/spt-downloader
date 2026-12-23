@@ -378,6 +378,142 @@ def test_audit_program_sync_catalog_reloads_reference_choices(window, tmp_path):
     assert tool_buttons(editor)[copy_text('audit_program.sync_catalog')].instate(['!disabled'])
 
 
+def _audit_catalog_with_changes():
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    entries = copy.deepcopy(load_bundled_catalog())
+    entries['working_papers']['WP_ICT_CI_GTS'] = 'Kertas Kerja Umum Sintetis'
+    entries['return_sheet_types']['ICT_RCITR'] = 'SPT Badan Sintetis'
+    entries['methods']['AUDIT_METHODS_01'] = 'Metode Sintetis'
+    entries['techniques']['AUDIT_TECHNIQUES_14'] = 'Teknik Sintetis'
+    return entries
+
+
+def _audit_draft_from_catalog(url):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    catalog = load_bundled_catalog()
+    paper = catalog['working_papers']['WP_ICT_CI_GTS']
+    return AuditDraft(
+        case_url=url,
+        document_version=catalog['document_versions']['Normal'],
+        purpose=catalog['audit_purposes']['COMPLIANCE'],
+        period_start='2025-01', period_end='2025-12',
+        working_papers=(paper,),
+        positions=(AuditPosition(
+            paper, catalog['return_sheet_types']['ICT_RCITR'],
+            'EWS_ICT_CI_GTS_TOT01_ACC01',
+            method=catalog['methods']['AUDIT_METHODS_01'],
+            technique=catalog['techniques']['AUDIT_TECHNIQUES_14'],
+        ),),
+    )
+
+
+def _commit_loaded_audit_draft(app, url):
+    from spt_desktop.audit_program import draft_to_record
+
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    draft = _audit_draft_from_catalog(url)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    return editor, draft
+
+
+def test_audit_program_defaults_choose_normal_code_when_reordered(window):
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+
+    root, app, _, _ = window
+    reordered = copy.deepcopy(load_bundled_catalog())
+    versions = reordered['document_versions']
+    reordered['document_versions'] = {
+        'Perubahan': versions['Perubahan'],
+        'Perubahan Selanjutnya': versions['Perubahan Selanjutnya'],
+        'Normal': versions['Normal'],
+    }
+    save_catalog(app.workspace, reordered)
+    app.show_audit_program()
+    editor = app._audit_program_window
+    assert editor.fields['document_version'].get() == 'Normal'
+    assert editor.fields['purpose'].get() == reordered['audit_purposes']['COMPLIANCE']
+
+
+def test_audit_program_catalog_set_catalog_reconciles_renamed_captions_by_code(window):
+    from spt_desktop.audit_program import validate_draft
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    changed = _audit_catalog_with_changes()
+    assert editor.set_catalog(changed)
+    snapshot = editor._snapshot()
+    assert snapshot.working_papers == ('Kertas Kerja Umum Sintetis',)
+    assert snapshot.positions[0].working_paper == 'Kertas Kerja Umum Sintetis'
+    assert snapshot.positions[0].return_type == 'SPT Badan Sintetis'
+    assert snapshot.positions[0].method == 'Metode Sintetis'
+    assert snapshot.positions[0].technique == 'Teknik Sintetis'
+    assert snapshot.document_version == changed['document_versions']['Normal']
+    assert snapshot.purpose == changed['audit_purposes']['COMPLIANCE']
+    assert snapshot == editor._baseline
+    assert editor._live_loaded and editor.save_button.instate(['!disabled'])
+    validate_draft(snapshot, catalog=changed)
+
+
+def test_audit_program_catalog_set_catalog_reconciles_reordered_and_swapped_codes(window):
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    old = load_bundled_catalog()
+    changed = copy.deepcopy(old)
+    papers = list(changed['working_papers'].items())
+    changed['working_papers'] = dict(reversed(papers))
+    versions = changed['document_versions']
+    changed['document_versions'] = {
+        'Perubahan': versions['Perubahan'],
+        'Normal': versions['Normal'],
+    }
+    old_caption = old['working_papers']['WP_ICT_CI_GTS']
+    other_caption = old['working_papers']['WP_VAT_VAT']
+    changed['working_papers']['WP_ICT_CI_GTS'] = other_caption
+    changed['working_papers']['WP_VAT_VAT'] = old_caption
+    assert editor.set_catalog(changed)
+    snapshot = editor._snapshot()
+    assert snapshot.working_papers == (other_caption,)
+    assert snapshot.document_version == 'Normal'
+    assert snapshot.positions[0].working_paper == other_caption
+
+
+def test_audit_program_catalog_set_catalog_refuses_removed_selected_code(window):
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    previous_catalog = editor._catalog
+    before = editor._snapshot()
+    removed = copy.deepcopy(load_bundled_catalog())
+    del removed['working_papers']['WP_ICT_CI_GTS']
+    assert editor.set_catalog(removed) is False
+    assert editor._catalog is previous_catalog
+    assert editor._snapshot() == before
+    assert not editor._live_loaded and editor.save_button.instate(['disabled'])
+    assert editor.status.get() == copy_text('audit_program.error.catalog')
+
+
 def test_audit_program_presents_loaded_live_packet(window, monkeypatch):
     from spt_desktop import audit_program_window
     from spt_desktop.audit_program import (

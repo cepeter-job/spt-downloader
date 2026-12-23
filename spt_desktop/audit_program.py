@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 
-from .audit_program_catalog import load_bundled_catalog
+from .audit_program_catalog import (
+    SECTIONS, AuditCatalogError, load_bundled_catalog,
+)
 from .json_policy import strict_object_pairs
 
 
@@ -141,6 +143,88 @@ def validate_template(draft: AuditDraft, *, catalog=None) -> None:
         raise AuditDraftError('position')
     for position in draft.positions:
         validate_position(position, draft.working_papers)
+
+
+def _catalog_labels(catalog, section):
+    values = catalog.get(section) if isinstance(catalog, dict) else None
+    if not isinstance(values, dict) or not values:
+        raise AuditCatalogError('catalog')
+    return values
+
+
+def _catalog_sections(catalog):
+    if not isinstance(catalog, dict):
+        raise AuditCatalogError('catalog')
+    return {section: _catalog_labels(catalog, section) for section in SECTIONS}
+
+
+def _remap_catalog_caption(value, old_values, new_values):
+    if value == '':
+        return value
+    if value in old_values.values():
+        code = next(code for code, caption in old_values.items() if caption == value)
+    elif value in old_values:
+        code = value
+    elif value in new_values.values():
+        return value
+    else:
+        raise AuditCatalogError('catalog')
+    if code not in new_values:
+        raise AuditCatalogError('catalog')
+    return new_values[code]
+
+
+def _remap_technique_tokens(value, old_values, new_values):
+    if value == '':
+        return value
+    tokens = re.split(r'([;\n]+)', value)
+    for index in range(0, len(tokens), 2):
+        raw = tokens[index]
+        token = raw.strip()
+        if token:
+            mapped = _remap_catalog_caption(token, old_values, new_values)
+            prefix = raw[:len(raw) - len(raw.lstrip())]
+            suffix = raw[len(raw.rstrip()):]
+            tokens[index] = prefix + mapped + suffix
+    return ''.join(tokens)
+
+
+def _remap_catalog_positions(positions, old, new):
+    return tuple(AuditPosition(
+        working_paper=_remap_catalog_caption(
+            position.working_paper, old['working_papers'], new['working_papers']),
+        return_type=_remap_catalog_caption(
+            position.return_type, old['return_sheet_types'], new['return_sheet_types']),
+        position=position.position,
+        objective=position.objective,
+        method=_remap_catalog_caption(position.method, old['methods'], new['methods']),
+        technique=_remap_technique_tokens(
+            position.technique, old['techniques'], new['techniques']),
+        procedure=position.procedure,
+        assignee=position.assignee,
+    ) for position in positions)
+
+
+def reconcile_draft_catalog(draft, old_catalog, new_catalog):
+    """Reconcile caption based draft values by stable catalog code."""
+    old = _catalog_sections(old_catalog)
+    new = _catalog_sections(new_catalog)
+    return AuditDraft(
+        case_url=draft.case_url,
+        document_version=_remap_catalog_caption(
+            draft.document_version, old['document_versions'], new['document_versions']),
+        purpose=_remap_catalog_caption(
+            draft.purpose, old['audit_purposes'], new['audit_purposes']),
+        period_start=draft.period_start,
+        period_end=draft.period_end,
+        working_papers=tuple(
+            _remap_catalog_caption(paper, old['working_papers'], new['working_papers'])
+            for paper in draft.working_papers),
+        positions=_remap_catalog_positions(draft.positions, old, new),
+        business_process=draft.business_process,
+        documents_to_borrow=draft.documents_to_borrow,
+        attachments=draft.attachments,
+    )
 
 
 def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
