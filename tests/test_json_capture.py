@@ -9,6 +9,7 @@ import importlib.util
 import inspect
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import sys
 import weakref
@@ -62,6 +63,12 @@ class Page(Signals):
         callback, self.context.on_pump = self.context.on_pump, None
         if callback:
             callback()
+
+    def evaluate_handle(self, script):
+        return SimpleNamespace(
+            evaluate=lambda *args, **kwargs: None,
+            dispose=lambda: None,
+        )
 
 
 def new_capture(module, context, page, folder, **kwargs):
