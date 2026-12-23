@@ -336,6 +336,15 @@ class _AuditProgramLoad:
         if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
             self._invalidate_loaded()
 
+    def _release_case_trace(self, event):
+        if event.widget is not self:
+            return
+        try:
+            self.fields['case_url'].trace_remove('write', self._case_trace)
+        except tk.TclError:
+            # The variable may already be gone during root teardown.
+            pass
+
     def _save(self):
         if not self._live_loaded or self._load_active or self._position_editor_open():
             return
@@ -500,7 +509,8 @@ class AuditProgramWindow(_AuditProgramLayout, _AuditProgramPositions, _AuditProg
         self._make_positions_tab(self._tab(self.notebook, 'audit_program.tab.positions'))
         self._make_notes_tab(self._tab(self.notebook, 'audit_program.tab.notes'))
         self.notebook.enable_traversal()
-        self.fields['case_url'].trace_add('write', self._case_changed)
+        self._case_trace = self.fields['case_url'].trace_add('write', self._case_changed)
+        self.bind('<Destroy>', self._release_case_trace, add='+')
         default_year = (str(year) if isinstance(year, (str, int))
                         and re.fullmatch(r'[0-9]{4}', str(year)) else str(date.today().year))
         self._populate(AuditDraft(
