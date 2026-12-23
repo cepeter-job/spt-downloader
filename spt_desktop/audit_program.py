@@ -165,8 +165,6 @@ def _remap_catalog_caption(value, old_values, new_values):
         code = next(code for code, caption in old_values.items() if caption == value)
     elif value in old_values:
         code = value
-    elif value in new_values.values():
-        return value
     else:
         raise AuditCatalogError('catalog')
     if code not in new_values:

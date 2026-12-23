@@ -166,13 +166,16 @@ successful refresh whose catalog removes a code used by the active draft is
 refused explicitly and adopts the new workspace catalog as the active catalog,
 without dropping the previous draft. It invalidates loaded provenance and
 **Simpan** and enters an explicit recovery state: the previous draft remains
-visible and unchanged, closing requires confirmation, and **Muat Data dari
-Coretax** requires an explicit confirmation before starting another live load.
-The previous draft stays intact until a matched successful live-load terminal
-commits the replacement; a failed, rejected or stopped load keeps the previous
-draft and recovery state. The normal document-version default is selected by
-the `Normal` code and the purpose default by the `COMPLIANCE` code, not by
-server order.
+visible and unchanged, retains its separate draft-catalog binding, and cannot be
+remapped by further syncs or edited through template and position actions.
+Closing requires confirmation, and **Muat Data dari Coretax** requires an
+explicit confirmation before starting another live load. The previous draft
+stays intact until a matched successful live-load terminal commits the
+replacement; a failed, rejected or stopped load keeps the previous draft and
+recovery state. Caption reconciliation refuses any value not identified by the
+bound old catalog, even when that text appears in the new catalog under another
+code. The normal document-version default is selected by the `Normal` code and
+the purpose default by the `COMPLIANCE` code, not by server order.
 
 The bundled `resources/audit-program-catalog-default.json` supplies the
 reviewed default captions. Catalog-aware validation and payload mapping use the

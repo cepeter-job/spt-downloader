@@ -61,6 +61,16 @@ class _AuditProgramCatalog:
         self.version_entry.configure(values=self._document_versions())
         self.purpose_entry.configure(values=(self._purpose_caption(),))
 
+    def _lock_catalog_recovery_controls(self):
+        for widget in (self.template_button, self.sync_button, self.add_button,
+                       self.edit_button, self.remove_button):
+            widget.state(['disabled'])
+
+    def _release_catalog_recovery_controls(self):
+        for widget in (self.template_button, self.sync_button, self.add_button):
+            widget.state(['!disabled'])
+        self._update_position_selection()
+
     def _catalog_is_complete(self, entries, previous):
         try:
             reconcile_draft_catalog(AuditDraft(document_version='', purpose=''), previous, entries)
@@ -70,7 +80,15 @@ class _AuditProgramCatalog:
 
     def set_catalog(self, entries):
         """Reconcile caption choices by stable code after a verified refresh."""
-        old_catalog = self._catalog
+        old_catalog = self._draft_catalog
+        if self._catalog_recovery:
+            if not self._catalog_is_complete(entries, old_catalog):
+                self.status.set(copy_text('audit_program.error.catalog'))
+                return False
+            self._catalog = entries
+            self._configure_catalog_choices()
+            self.status.set(copy_text('audit_program.catalog_recovery'))
+            return False
         current = self._snapshot()
         try:
             migrated = reconcile_draft_catalog(current, old_catalog, entries)
@@ -83,11 +101,13 @@ class _AuditProgramCatalog:
             self._catalog = entries
             self._configure_catalog_choices()
             self._catalog_recovery = True
+            self._lock_catalog_recovery_controls()
             self.status.set(copy_text('audit_program.catalog_recovery'))
             return False
         if not migrated.working_papers and not self._live_loaded:
             migrated = replace(migrated, working_papers=tuple(entries['working_papers'].values()))
         self._catalog = entries
+        self._draft_catalog = entries
         self._catalog_recovery = False
         self._configure_catalog_choices()
         self._populate(migrated)
@@ -285,6 +305,8 @@ class _AuditProgramLayout:
             self.add_button.state(['!disabled'])
             self.save_button.state(['!disabled'] if self._live_loaded else ['disabled'])
             self._update_position_selection()
+        if self._catalog_recovery:
+            self._lock_catalog_recovery_controls()
 
 
 class _AuditProgramPositions:
@@ -310,7 +332,7 @@ class _AuditProgramPositions:
             self._edit_position(int(selected[0]))
 
     def _remove_selected(self):
-        if self._load_active or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._position_editor_open():
             return
         selected = self.position_table.selection()
         if selected:
@@ -326,7 +348,7 @@ class _AuditProgramPositions:
         return True
 
     def _edit_position(self, index):
-        if self._load_active or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._position_editor_open():
             return
         papers = self._selected_papers()
         if not papers:
@@ -395,7 +417,7 @@ class _AuditProgramLoad:
     """Stage, verify and commit one live-loaded draft."""
 
     def _save_template(self):
-        if self._load_active or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._position_editor_open():
             return
         draft = self._snapshot()
         try:
@@ -496,7 +518,7 @@ class _AuditProgramLoad:
         self._set_loading(True)
 
     def _sync_catalog(self):
-        if self._load_active or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._position_editor_open():
             return
         try:
             url = validate_case_url(self.fields['case_url'].get())
@@ -562,12 +584,14 @@ class _AuditProgramLoad:
         self._live_loaded = False
         self._loaded_case_url = None
         self._catalog_recovery = False
+        self._draft_catalog = self._catalog
         self._populate(draft)
         self._live_loaded = True
         self._loaded_case_url = draft.case_url
         self.discard_staged()
         if not self._load_active:
             self.save_button.state(['!disabled'])
+            self._release_catalog_recovery_controls()
         self.status.set(copy_text('audit_program.loaded_live'))
         return True
 
@@ -601,6 +625,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._stop_load = stop_load
         self._start_sync = start_sync
         self._catalog = catalog or load_bundled_catalog()
+        self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader
         self._load_active = False
         self._sync_active = False

@@ -512,10 +512,12 @@ def test_audit_program_catalog_set_catalog_refuses_removed_selected_code(window)
     app.show_audit_program()
     editor, _ = _commit_loaded_audit_draft(app, url)
     before = editor._snapshot()
+    previous_catalog = editor._draft_catalog
     removed = copy.deepcopy(load_bundled_catalog())
     del removed['working_papers']['WP_ICT_CI_GTS']
     assert editor.set_catalog(removed) is False
     assert editor._catalog is removed
+    assert editor._draft_catalog is previous_catalog
     assert editor._catalog_recovery
     assert editor._snapshot() == before
     assert not editor._live_loaded and editor.save_button.instate(['disabled'])
@@ -553,36 +555,61 @@ def test_audit_program_catalog_recovery_confirms_before_live_load(window, monkey
     app.show_audit_program()
     editor, _ = _commit_loaded_audit_draft(app, url)
     previous = editor._snapshot()
+    previous_catalog = editor._draft_catalog
     removed = copy.deepcopy(load_bundled_catalog())
+    old_caption = removed['working_papers']['WP_ICT_CI_GTS']
     del removed['working_papers']['WP_ICT_CI_GTS']
+    removed['working_papers']['WP_VAT_VAT'] = old_caption
     assert editor.set_catalog(removed) is False
+    assert editor._catalog is removed
+    assert editor._draft_catalog is previous_catalog
+    assert editor.set_catalog(removed) is False
+    assert editor._catalog is removed
+    assert editor._draft_catalog is previous_catalog
+    assert editor._catalog_recovery
+    assert editor._snapshot() == previous
+    assert editor.status.get() == copy_text('audit_program.catalog_recovery')
+    assert editor.template_button.instate(['disabled'])
+    assert editor.sync_button.instate(['disabled'])
+    assert editor.add_button.instate(['disabled'])
+    assert editor.edit_button.instate(['disabled'])
+    assert editor.remove_button.instate(['disabled'])
+    editor._sync_catalog()
+    assert not controller.audit_starts
     prompts = []
     monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
                         lambda *args, **kwargs: prompts.append(args[1]) or False)
     editor._load_live()
     assert prompts == [copy_text('audit_program.catalog_confirm')]
     assert not controller.audit_starts
-    assert editor._snapshot() == previous and editor._catalog_recovery
+    assert editor._snapshot() == previous
+    assert editor._catalog_recovery
     monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
                         lambda *args, **kwargs: True)
     editor._load_live()
     assert controller.audit_starts == [(url, 'msedge', True, '', False)]
-    assert editor._load_active and editor._snapshot() == previous
+    assert editor._load_active
+    assert editor._snapshot() == previous
     editor.update_load({'type': 'terminal', 'status': 'BLOCKED', 'message': 'Synthetic'})
-    assert editor._catalog_recovery and editor._snapshot() == previous
-    assert not editor._load_active and editor.save_button.instate(['disabled'])
+    assert editor._catalog_recovery
+    assert editor._snapshot() == previous
+    assert not editor._load_active
+    assert editor.save_button.instate(['disabled'])
     controller.active = False
     editor._load_live()
     assert len(controller.audit_starts) == 2
-    assert editor._load_active and editor._snapshot() == previous
+    assert editor._load_active
+    assert editor._snapshot() == previous
     replacement = _audit_draft_with_catalog(url, removed)
     assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(replacement)})
     editor.mark_staged_accepted()
     editor.update_load({'type': 'terminal', 'status': 'COMPLETE', 'message': 'Synthetic'})
-    assert not editor._load_active and not editor._catalog_recovery
+    assert not editor._load_active
+    assert not editor._catalog_recovery
     assert editor._snapshot() == replacement
     assert _paper_list_items(editor) == tuple(removed['working_papers'].values())
-    assert editor._live_loaded and editor.save_button.instate(['!disabled'])
+    assert editor._live_loaded
+    assert editor.save_button.instate(['!disabled'])
     controller.active = False
 
 

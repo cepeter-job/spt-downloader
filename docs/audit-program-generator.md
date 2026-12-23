@@ -101,10 +101,14 @@ the local draft; the operator can still change other fields before saving.
   the active catalog before selecting entries. A catalog that removes a code
   used by the active draft is refused, adopts the new workspace catalog as the
   active catalog, invalidates loaded provenance and **Simpan**, and preserves
-  the previous draft unchanged in an explicit recovery state. Closing and the
-  next live load require confirmation; the previous draft remains intact until
-  a successful live-load terminal commits its replacement. Defaults select the
-  `Normal` and `COMPLIANCE` codes explicitly. Bundled defaults live in
+  the previous draft unchanged in an explicit recovery state bound to its
+  original draft catalog. Sync, template and position actions stay locked
+  while recovery is active, so another refresh cannot remap retained captions;
+  closing and the next live load require confirmation. The previous draft
+  remains intact until a successful live-load terminal commits its replacement.
+  Reconciliation never treats an unidentified old caption as valid merely
+  because the new catalog reuses that text. Defaults select the `Normal` and
+  `COMPLIANCE` codes explicitly. Bundled defaults live in
   `resources/audit-program-catalog-default.json`.
 - **Simpan**: active only after **Muat Data dari Coretax** has loaded data once
   for the same case link. The button validates the draft, asks for a JSON file

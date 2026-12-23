@@ -143,6 +143,25 @@ def custom_catalog():
     return entries
 
 
+def test_reconcile_refuses_unidentified_old_caption_even_if_new_contains_it():
+    import copy
+    from spt_desktop.audit_program import (
+        AuditCatalogError, AuditDraft, reconcile_draft_catalog,
+    )
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    old = load_bundled_catalog()
+    new = copy.deepcopy(old)
+    new['working_papers']['WP_ICT_CI_GTS'] = 'Caption only in new catalog'
+    draft = AuditDraft(
+        document_version=old['document_versions']['Normal'],
+        purpose=old['audit_purposes']['COMPLIANCE'],
+        working_papers=('Caption only in new catalog',),
+    )
+    with pytest.raises(AuditCatalogError, match='catalog'):
+        reconcile_draft_catalog(draft, old, new)
+
+
 def test_draft_validation_uses_supplied_catalog():
     from spt_desktop.audit_program import (
         AuditDraft, AuditDraftError, AuditPosition, validate_draft,
