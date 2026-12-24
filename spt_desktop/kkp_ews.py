@@ -1137,52 +1137,45 @@ def _verify_macro_workbook_bytes(data, *, required_sheet=None):
 
 
 def _write_monitor(path, rows, check_cancel):
-    from xlwt import Alignment, Borders, Font, Workbook, XFStyle
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, Side
+    from openpyxl.utils import get_column_letter
 
-    book = Workbook(encoding='utf-8')
-    sheet = book.add_sheet('Monitor')
-    borders = Borders()
-    borders.left = borders.right = borders.top = borders.bottom = Borders.THIN
+    book = Workbook()
+    sheet = book.active
+    sheet.title = 'Monitor'
+    thin = Side(style='thin')
+    borders = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-    header_font = Font()
-    header_font.name = 'Arial'
-    header_font.height = 200
-    header_font.bold = True
-    header_align = Alignment()
-    header_align.horz = Alignment.HORZ_CENTER
-    header_align.vert = Alignment.VERT_CENTER
-    header_style = XFStyle()
-    header_style.font = header_font
-    header_style.alignment = header_align
-    header_style.borders = borders
+    header_font = Font(name='Arial', size=10, bold=True)
+    header_align = Alignment(horizontal='center', vertical='center')
+    header_style = (header_font, header_align, borders)
 
-    body_font = Font()
-    body_font.name = 'Arial'
-    body_font.height = 200
-    body_align = Alignment()
-    body_align.horz = Alignment.HORZ_GENERAL
-    body_align.vert = Alignment.VERT_BOTTOM
-    body_style = XFStyle()
-    body_style.font = body_font
-    body_style.alignment = body_align
-    body_style.borders = borders
+    body_font = Font(name='Arial', size=10)
+    body_align = Alignment(horizontal='general', vertical='bottom')
+    body_style = (body_font, body_align, borders)
 
-    # BIFF8 column widths are in 1/256th of a character; floors match the
-    # approved Monitor layout (4, 112, 23 and 15 characters).
+    # Column widths are in characters; floors match the approved Monitor
+    # layout (4, 112, 23 and 15 characters).
     headers = _MONITOR_HEADERS
     widths = (
-        min(65535, max(4, len(str(len(rows))) + 2) * 256),
-        min(65535, max(112, max((len(file.filename) for file in rows), default=0) + 4) * 256),
-        min(65535, max(23, max((len(file.tax) for file in rows), default=0) + 3) * 256),
-        min(65535, max(15, max((len(file.period) for file in rows), default=0) + 3) * 256),
+        min(255, max(4, len(str(len(rows))) + 2)),
+        min(255, max(112, max((len(file.filename) for file in rows), default=0) + 4)),
+        min(255, max(23, max((len(file.tax) for file in rows), default=0) + 3)),
+        min(255, max(15, max((len(file.period) for file in rows), default=0) + 3)),
     )
-    for column, width in enumerate(widths):
-        sheet.col(column).width = width
-    for column, caption in enumerate(headers):
-        sheet.write(0, column, caption, header_style)
+    for column, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(column)].width = width
+    for column, caption in enumerate(headers, 1):
+        cell = sheet.cell(row=1, column=column, value=caption)
+        cell.font, cell.alignment, cell.border = header_style
     for index, file in enumerate(rows, 1):
-        for column, value in enumerate((index, file.filename, file.tax, file.period)):
-            sheet.write(index, column, value, body_style)
+        for column, value in enumerate((index, file.filename, file.tax, file.period), 1):
+            cell = sheet.cell(row=index + 1, column=column, value=value)
+            if isinstance(value, str):
+                # Keep literal text such as '=SUM(A1)' as text, never a formula.
+                cell.data_type = 's'
+            cell.font, cell.alignment, cell.border = body_style
     buffer = io.BytesIO()
     book.save(buffer)
     payload = buffer.getvalue()
@@ -1227,7 +1220,6 @@ def _ews_relative_path(row):
 
 def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
     """Bind an existing partial layout to the current plan before reading any original."""
-    from xlrd import XL_CELL_NUMBER, XLRDError, open_workbook
     from .output import _fingerprint, _include_directories, _safe_path
     from .output_windows import locked_file
 
@@ -1256,39 +1248,65 @@ def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
                 raise EwsRefused('existing_output')
             existing[_ews_relative_path(planned[key])] = _fingerprint(workbook)
 
-    if not _safe_path(monitor).exists():
+    if _safe_path(monitor).exists():
+        monitor_state, recorded = _read_monitor_xlsx(monitor, locked_file)
+    else:
         if not existing:
             raise EwsRefused('existing_output')
         # An interrupted additive publish can leave verified workbooks without
         # an index. Each must still match the current source bytes.
         return existing, None, []
 
+    known = {(row.filename, row.tax, row.period) for row in rows if _ews_relative_path(row) in existing}
+    if len(recorded) != len(set(recorded)) or not set(recorded) <= known:
+        raise EwsRefused('existing_output')
+    return existing, monitor_state, recorded
+
+
+def _read_monitor_xlsx(monitor, locked_file):
+    """Read the OOXML monitor index written by the current build."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from .output import _fingerprint
+
     with locked_file(monitor) as stream:
         monitor_state = _fingerprint(monitor)
         if not 0 < monitor_state[2] <= _MAX_MONITOR_BYTES:
             raise EwsRefused('existing_output')
         try:
-            with open_workbook(file_contents=stream.read(_MAX_MONITOR_BYTES + 1)) as book:
-                if book.biff_version != 80 or book.sheet_names() != ['Monitor']:
-                    raise EwsRefused('existing_output')
-                sheet = book.sheet_by_index(0)
-                if (not 1 <= sheet.nrows <= _MAX_CASE_ROWS + 1 or sheet.ncols != len(_MONITOR_HEADERS)
-                        or tuple(sheet.row_values(0)) != _MONITOR_HEADERS):
-                    raise EwsRefused('existing_output')
-                recorded = []
-                for index in range(1, sheet.nrows):
-                    number, filename, tax, period = sheet.row_values(index)
-                    if (sheet.cell_type(index, 0) != XL_CELL_NUMBER or number != index
-                            or not all(isinstance(value, str) for value in (filename, tax, period))):
-                        raise EwsRefused('existing_output')
-                    recorded.append((filename, tax, period))
-        except XLRDError as error:
+            book = load_workbook(BytesIO(stream.read(_MAX_MONITOR_BYTES + 1)), read_only=True,
+                                 data_only=True)
+        except (BadZipFile, ZlibError, OSError, ValueError, KeyError,
+                ElementTree.ParseError) as error:
+            # openpyxl signals damaged packages through several exception types.
             raise EwsRefused('existing_output') from error
-
-    known = {(row.filename, row.tax, row.period) for row in rows if _ews_relative_path(row) in existing}
-    if len(recorded) != len(set(recorded)) or not set(recorded) <= known:
-        raise EwsRefused('existing_output')
-    return existing, monitor_state, recorded
+        try:
+            if book.sheetnames != ['Monitor']:
+                raise EwsRefused('existing_output')
+            sheet = book['Monitor']
+            grid = tuple(sheet.iter_rows(values_only=True))
+            if (not grid or not 1 <= len(grid) <= _MAX_CASE_ROWS + 1
+                    or len(grid[0]) != len(_MONITOR_HEADERS)
+                    or tuple(grid[0]) != _MONITOR_HEADERS):
+                raise EwsRefused('existing_output')
+            recorded = []
+            for index, row in enumerate(grid[1:], 1):
+                if len(row) != len(_MONITOR_HEADERS):
+                    raise EwsRefused('existing_output')
+                number, filename, tax, period = row
+                # Blank cells read back as None; normalize them to ''.
+                filename, tax, period = (value if value is not None else ''
+                                         for value in (filename, tax, period))
+                if (not isinstance(number, (int, float)) or isinstance(number, bool)
+                        or number != index
+                        or not all(isinstance(value, str) for value in (filename, tax, period))):
+                    raise EwsRefused('existing_output')
+                recorded.append((filename, tax, period))
+        finally:
+            book.close()
+    return monitor_state, recorded
 
 
 def _ews_folder_snapshot(final, guard, directories):
@@ -1346,13 +1364,32 @@ def _replace_ews_output(staging, final, snapshot, guard, directories, check_canc
     _remove_owned(backup, backup_identity, guard, directories)
 
 
+def _swap_ews_monitor(staging, monitor, prior, current, monitor_state, check_cancel):
+    """Replace the derived monitor last; restore the prior file if the swap fails."""
+    from .output import _fingerprint
+    from .output_windows import move_no_replace
+
+    if monitor_state is not None:
+        _retry_transient_lock(lambda: move_no_replace(current, prior), check_cancel)
+    try:
+        if monitor_state is not None and _fingerprint(prior) != monitor_state:
+            raise EwsRefused('existing_output')
+        _retry_transient_lock(lambda: move_no_replace(staging / KKP_EWS_MONITOR, monitor), check_cancel)
+    except BaseException:
+        if prior.exists() and not monitor.exists():
+            _retry_transient_lock(lambda: move_no_replace(prior, current), lambda: None)
+        raise
+    if prior.exists():
+        _retry_transient_lock(prior.unlink, lambda: None)
+
+
 def _publish_ews_additions(staging, final, existing, new, monitor_state, guard, directories, check_cancel):
     """Install only absent workbooks and refresh the derived monitor last."""
     from .output import _case_component, _fingerprint, _include_directories, _release_tree
     from .output_windows import locked_file, move_no_replace
 
     monitor = final / KKP_EWS_MONITOR
-    prior = staging / '.previous-monitor.xls'
+    prior = staging / f'.previous-{KKP_EWS_MONITOR}'
     with contextlib.ExitStack() as held:
         for relative, state in existing.items():
             check_cancel()
@@ -1361,8 +1398,11 @@ def _publish_ews_additions(staging, final, existing, new, monitor_state, guard, 
             if _fingerprint(target) != state:
                 raise EwsRefused('existing_output')
 
-        if monitor_state is not None and _fingerprint(monitor) != monitor_state:
-            raise EwsRefused('existing_output')
+        current = None
+        if monitor_state is not None:
+            if not monitor.exists() or _fingerprint(monitor) != monitor_state:
+                raise EwsRefused('existing_output')
+            current = monitor
         added_folders = set()
         for relative, state in new.items():
             check_cancel()
@@ -1385,18 +1425,7 @@ def _publish_ews_additions(staging, final, existing, new, monitor_state, guard, 
                 raise EwsRefused('existing_output')
 
         check_cancel()
-        if monitor_state is not None:
-            _retry_transient_lock(lambda: move_no_replace(monitor, prior), check_cancel)
-        try:
-            if monitor_state is not None and _fingerprint(prior) != monitor_state:
-                raise EwsRefused('existing_output')
-            _retry_transient_lock(lambda: move_no_replace(staging / KKP_EWS_MONITOR, monitor), check_cancel)
-        except BaseException:
-            if prior.exists() and not monitor.exists():
-                _retry_transient_lock(lambda: move_no_replace(prior, monitor), lambda: None)
-            raise
-        if prior.exists():
-            _retry_transient_lock(prior.unlink, lambda: None)
+        _swap_ews_monitor(staging, monitor, prior, current, monitor_state, check_cancel)
 
 
 def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel, progress, *,
@@ -1573,7 +1602,7 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
                 check_cancel()
                 _retry_transient_lock(lambda: move_no_replace(staging, final), check_cancel)
         finally:
-            if staging.exists() and not (staging / '.previous-monitor.xls').exists():
+            if staging.exists() and not (staging / f'.previous-{KKP_EWS_MONITOR}').exists():
                 _remove_owned(staging, ident, guard, directories)
     return final, len(saved), total
 
@@ -1681,9 +1710,9 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             return 0
         if unblock_failed:
             message = ('Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. '
-                       'Periksa monitor.xls lalu centang Unblock secara manual pada Properties.')
+                       'Periksa monitor.xlsx lalu centang Unblock secara manual pada Properties.')
         else:
-            message = 'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.'
+            message = 'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xlsx.'
         progress.finished(False, output, message=message)
         return 2
     except CaptureCancelled:

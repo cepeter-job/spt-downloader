@@ -40,11 +40,11 @@ MESSAGES = {
         'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.', (), False),
     "kkp_ews.partial": MessageSpec(
         "worker.kkp_ews.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews", 'present',
-        'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.', (), False),
+        'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xlsx.', (), False),
     "kkp_ews.partial_unblock_failed": MessageSpec(
         "worker.kkp_ews.partial_unblock_failed", 'terminal', 'finished', 'PARTIAL', "kkp_ews", 'present',
         'Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. '
-        'Periksa monitor.xls lalu centang Unblock secara manual pada Properties.', (), False),
+        'Periksa monitor.xlsx lalu centang Unblock secara manual pada Properties.', (), False),
     "kkp_ews.cancelled": MessageSpec(
         "worker.kkp_ews.cancelled", 'terminal', 'finished', 'CANCELLED', "kkp_ews", 'none',
         'Unduhan KKP EWS dihentikan.', (), False),

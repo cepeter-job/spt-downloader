@@ -13,7 +13,12 @@ from urllib.parse import parse_qs, quote, urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
-import xlrd
+import openpyxl
+
+
+def _monitor(path):
+    """Open a monitor workbook; openpyxl workbooks are not context managers."""
+    return nullcontext(openpyxl.load_workbook(path))
 
 from support_isolated_browser import browser as browser, context as context
 from spt_desktop import kkp_ews
@@ -171,32 +176,28 @@ def test_publication_verifies_macro_package_and_round_trips_real_xls(tmp_path, b
     assert (folder / 'SPT Badan' / 'Januari - Desember 2025.xlsm').read_bytes() == original
     assert not (folder / 'SPT Badan' / BADAN).exists()
     assert not (folder / 'SPT PPh 21').exists()
-    assert {entry.name for entry in folder.iterdir()} == {'monitor.xls', 'SPT Badan'}
-    with xlrd.open_workbook(str(folder / 'monitor.xls'), formatting_info=True) as monitor:
-        assert monitor.biff_version == 80
-        sheet = monitor.sheet_by_index(0)
-        assert [sheet.row_values(i) for i in range(sheet.nrows)] == [
-            ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
-            [1, BADAN, 'PPh Badan', 'Januari - Desember 2025'],
+    assert {entry.name for entry in folder.iterdir()} == {'monitor.xlsx', 'SPT Badan'}
+    with _monitor(folder / 'monitor.xlsx') as monitor:
+        assert monitor.sheetnames == ['Monitor']
+        sheet = monitor['Monitor']
+        assert [tuple(row) for row in sheet.iter_rows(values_only=True)] == [
+            ('no', 'file name', 'Jenis Pajak', 'Masa Pajak'),
+            (1, BADAN, 'PPh Badan', 'Januari - Desember 2025'),
         ]
-        assert sheet.cell(1, 1).ctype == xlrd.XL_CELL_TEXT
-        assert sheet.cell(1, 3).ctype == xlrd.XL_CELL_TEXT
-        for col in range(4):
-            header_xf = monitor.xf_list[sheet.cell_xf_index(0, col)]
-            header_font = monitor.font_list[header_xf.font_index]
-            assert header_font.name == 'Arial' and header_font.height == 200 and header_font.bold == 1
-            assert header_xf.alignment.hor_align == 2 and header_xf.alignment.vert_align == 1
-            assert (header_xf.border.left_line_style, header_xf.border.right_line_style,
-                    header_xf.border.top_line_style, header_xf.border.bottom_line_style) == (1, 1, 1, 1)
-            body_xf = monitor.xf_list[sheet.cell_xf_index(1, col)]
-            body_font = monitor.font_list[body_xf.font_index]
-            assert body_font.name == 'Arial' and body_font.height == 200 and body_font.bold == 0
-            assert (body_xf.border.left_line_style, body_xf.border.right_line_style,
-                    body_xf.border.top_line_style, body_xf.border.bottom_line_style) == (1, 1, 1, 1)
-        assert sheet.colinfo_map[0].width >= 4 * 256
-        assert sheet.colinfo_map[1].width >= 112 * 256
-        assert sheet.colinfo_map[2].width >= 23 * 256
-        assert sheet.colinfo_map[3].width >= 15 * 256
+        for column in range(1, 5):
+            header = sheet.cell(row=1, column=column)
+            assert header.font.name == 'Arial' and header.font.sz == 10 and header.font.bold
+            assert header.alignment.horizontal == 'center' and header.alignment.vertical == 'center'
+            assert all(side.style == 'thin' for side in
+                       (header.border.left, header.border.right, header.border.top, header.border.bottom))
+            body = sheet.cell(row=2, column=column)
+            assert body.font.name == 'Arial' and body.font.sz == 10 and not body.font.bold
+            assert all(side.style == 'thin' for side in
+                       (body.border.left, body.border.right, body.border.top, body.border.bottom))
+        assert sheet.column_dimensions['A'].width >= 4
+        assert sheet.column_dimensions['B'].width >= 112
+        assert sheet.column_dimensions['C'].width >= 23
+        assert sheet.column_dimensions['D'].width >= 15
 
 
 @pytest.mark.parametrize('second_status', [200, 403, 503])
@@ -266,14 +267,14 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
     pph21 = location / 'SPT PPh 21' / 'Januari 2025.xlsm'
     if second_forbidden:
         assert not (location / 'SPT PPh 21').exists()
-        assert {entry.name for entry in location.iterdir()} == {'monitor.xls', 'SPT Badan'}
+        assert {entry.name for entry in location.iterdir()} == {'monitor.xlsx', 'SPT Badan'}
     else:
         assert pph21.read_bytes() == book
-        assert {entry.name for entry in location.iterdir()} == {'monitor.xls', 'SPT Badan', 'SPT PPh 21'}
+        assert {entry.name for entry in location.iterdir()} == {'monitor.xlsx', 'SPT Badan', 'SPT PPh 21'}
         expected_rows.append([2, PPH21, 'PPh Pasal 21', 'Januari 2025'])
-    with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
-        sheet = monitor.sheet_by_index(0)
-        assert [sheet.row_values(i) for i in range(sheet.nrows)] == expected_rows
+    with _monitor(location / 'monitor.xlsx') as monitor:
+        sheet = monitor['Monitor']
+        assert [tuple(row) for row in sheet.iter_rows(values_only=True)] == expected_rows
     second_request = ('GET', '/api/v1/download-file', {'filename': [PPH21], 'typeField': ['ORIGINAL']}, token)
     assert requests == [
         ('GET', f'/api/v1/detail-assignment/{CASE_ID}', {}, token),
@@ -358,7 +359,7 @@ def test_existing_output_is_never_replaced(tmp_path, monkeypatch):
     existing = kkp_ews_output(scope, 'c' * 32)
     monkeypatch.setattr(kkp_ews, 'kkp_ews_output', lambda *_args, **_kwargs: existing)
     existing.mkdir(parents=True)
-    monitor = existing / 'monitor.xls'
+    monitor = existing / 'monitor.xlsx'
     monitor.write_bytes(b'previous run')
     with pytest.raises(EwsRefused, match='existing_output'):
         collect_ews(case, _case([]), lambda name, path: pytest.fail('no files'),
@@ -400,11 +401,12 @@ def test_unready_original_yields_header_only_monitor_and_partial_counts(tmp_path
     )
     assert (saved, total) == (0, 1)
     assert valid_kkp_ews_output(location, tmp_path, 'e' * 32, _scope(tmp_path).parent)
-    assert {entry.name for entry in location.iterdir()} == {'monitor.xls'}
-    with xlrd.open_workbook(str(location / 'monitor.xls')) as monitor:
-        sheet = monitor.sheet_by_index(0)
-        assert sheet.nrows == 1
-        assert sheet.row_values(0) == ['no', 'file name', 'Jenis Pajak', 'Masa Pajak']
+    assert {entry.name for entry in location.iterdir()} == {'monitor.xlsx'}
+    with _monitor(location / 'monitor.xlsx') as monitor:
+        sheet = monitor['Monitor']
+        rows = list(sheet.iter_rows(values_only=True))
+        assert len(rows) == 1
+        assert tuple(rows[0]) == ('no', 'file name', 'Jenis Pajak', 'Masa Pajak')
 
 
 def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp_path, monkeypatch):
@@ -457,7 +459,7 @@ def test_session_loss_after_inventory_publishes_only_the_monitor(tmp_path):
     )
     assert (saved, total) == (0, 1)
     assert valid_kkp_ews_output(location, tmp_path, 'f' * 32, _scope(tmp_path).parent)
-    assert {entry.name for entry in location.iterdir()} == {'monitor.xls'}
+    assert {entry.name for entry in location.iterdir()} == {'monitor.xlsx'}
 
 
 def test_stop_during_browser_teardown_aborts_publication(tmp_path):
@@ -490,7 +492,7 @@ def test_controller_output_layout_rejects_directory_reparse_points(tmp_path, mon
     badan.mkdir(parents=True)
     workbook = badan / BADAN
     workbook.touch()
-    (output / 'monitor.xls').touch()
+    (output / 'monitor.xlsx').touch()
     assert valid_kkp_ews_output(output, tmp_path, job, scope.parent)
 
     actual_lstat = Path.lstat
@@ -516,7 +518,7 @@ def test_controller_output_layout_rejects_empty_or_unexpected_entries(tmp_path, 
     else:
         output = kkp_ews_output(scope, job)
     output.mkdir(parents=True)
-    (output / 'monitor.xls').touch()
+    (output / 'monitor.xlsx').touch()
     assert valid_kkp_ews_output(output, tmp_path, job, scope.parent)
 
     empty = output / 'SPT PPh 21'
@@ -557,7 +559,7 @@ def test_stop_after_worker_exit_preserves_the_verified_publication(tmp_path, mon
     badan = output / 'SPT Badan'
     badan.mkdir(parents=True)
     (badan / BADAN).touch()
-    (output / 'monitor.xls').touch()
+    (output / 'monitor.xlsx').touch()
     controller._enqueue({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
                          'percent': 100, 'output': str(output)})
     assert controller.stop() is False
@@ -682,10 +684,11 @@ def test_all_five_types_publish_originals_and_monitor(tmp_path):
     assert valid_kkp_ews_output(output, tmp_path, '4' * 32, scope.parent)
     assert output == scope / 'KKP EWS'
     populated = {'SPT Badan': 1, 'SPT PPh 21': 2, 'SPT PPh 23': 1, 'SPT PPh 4 ayat 2': 1, 'SPT PPN': 1}
-    assert {entry.name for entry in output.iterdir()} == set(populated) | {'monitor.xls'}
+    assert {entry.name for entry in output.iterdir()} == set(populated) | {'monitor.xlsx'}
     assert {name: len(list((output / name).glob('*.xlsm'))) for name in populated} == populated
-    with xlrd.open_workbook(str(output / 'monitor.xls')) as monitor:
-        assert monitor.sheet_by_index(0).col_values(2)[1:] == [
+    with _monitor(output / 'monitor.xlsx') as monitor:
+        sheet = monitor['Monitor']
+        assert [row[2] for row in sheet.iter_rows(min_row=2, values_only=True)] == [
             'PPh Badan', 'PPh Pasal 21', 'PPh Pasal 23', 'PPh Pasal 4 ayat 2 Final', 'PPN', 'PPh Pasal 21']
 
 
@@ -868,19 +871,21 @@ def test_monitor_preserves_literal_period_and_blank_cell_borders(tmp_path):
     assert (folder / 'SPT Badan' / 'Oktober 2024 - September 2025.xlsm').is_file()
     assert (folder / 'SPT PPh 21' / 'literal.xlsm').is_file()
     assert (folder / 'SPT PPN' / 'missing-period.xlsm').is_file()
-    with xlrd.open_workbook(str(folder / 'monitor.xls'), formatting_info=True) as monitor:
-        sheet = monitor.sheet_by_index(0)
-        assert [sheet.row_values(i) for i in range(sheet.nrows)] == [
-            ['no', 'file name', 'Jenis Pajak', 'Masa Pajak'],
-            [1, 'annual.xlsm', 'PPh Badan', 'Oktober 2024 - September 2025'],
-            [2, 'literal.xlsm', 'PPh Pasal 21', '=SUM(A1)'],
-            [3, 'missing-period.xlsm', 'PPN', ''],
+    with _monitor(folder / 'monitor.xlsx') as monitor:
+        sheet = monitor['Monitor']
+        assert [tuple(row) for row in sheet.iter_rows(values_only=True)] == [
+            ('no', 'file name', 'Jenis Pajak', 'Masa Pajak'),
+            (1, 'annual.xlsm', 'PPh Badan', 'Oktober 2024 - September 2025'),
+            (2, 'literal.xlsm', 'PPh Pasal 21', '=SUM(A1)'),
+            # A blank period round-trips as None; the resume reader normalizes it to ''.
+            (3, 'missing-period.xlsm', 'PPN', None),
         ]
-        assert sheet.cell(2, 3).ctype == xlrd.XL_CELL_TEXT
-        assert sheet.cell(3, 3).ctype == xlrd.XL_CELL_BLANK
-        blank_xf = monitor.xf_list[sheet.cell_xf_index(3, 3)]
-        assert (blank_xf.border.left_line_style, blank_xf.border.right_line_style,
-                blank_xf.border.top_line_style, blank_xf.border.bottom_line_style) == (1, 1, 1, 1)
+        literal = sheet.cell(row=3, column=4)
+        assert literal.data_type == 's'
+        blank = sheet.cell(row=4, column=4)
+        assert (blank.value or '') == ''
+        assert all(side.style == 'thin' for side in
+                   (blank.border.left, blank.border.right, blank.border.top, blank.border.bottom))
 
 
 @pytest.mark.parametrize('period', [
@@ -1006,9 +1011,9 @@ def test_partial_retry_verifies_and_keeps_original_workbook(tmp_path):
     assert original.read_bytes() == body
     assert (original.stat().st_ino, original.stat().st_mtime_ns) == (previous.st_ino, previous.st_mtime_ns)
     assert (result / 'SPT PPh 21' / PPH21).read_bytes() == body
-    with xlrd.open_workbook(str(result / 'monitor.xls')) as monitor:
-        sheet = monitor.sheet_by_index(0)
-        assert sheet.col_values(1) == ['file name', BADAN, PPH21]
+    with _monitor(result / 'monitor.xlsx') as monitor:
+        sheet = monitor['Monitor']
+        assert [row[1] for row in sheet.iter_rows(values_only=True)] == ['file name', BADAN, PPH21]
 
 
 @pytest.mark.parametrize('decision', ['approve', 'decline', 'partial', 'install_failure'])
@@ -1120,7 +1125,7 @@ def test_partial_retry_refuses_unverifiable_original_and_preserves_result(tmp_pa
                      '<sheets><sheet name="Edited" sheetId="1"/></sheets></workbook>',
         ))
     workbook_before = original.read_bytes()
-    monitor_before = (result / 'monitor.xls').read_bytes()
+    monitor_before = (result / 'monitor.xlsx').read_bytes()
 
     def recheck(name, path):
         if kind == 'source_unavailable':
@@ -1145,7 +1150,7 @@ def test_partial_retry_refuses_unverifiable_original_and_preserves_result(tmp_pa
             collect_ews(EwsCase.parse(URL), inventory, recheck, tmp_path, 'b' * 32,
                         lambda: None, lambda *args: None, scope=scope)
     assert original.read_bytes() == workbook_before
-    assert (result / 'monitor.xls').read_bytes() == monitor_before
+    assert (result / 'monitor.xlsx').read_bytes() == monitor_before
     assert not (result / 'SPT PPh 21').exists()
 
 
@@ -1216,8 +1221,9 @@ def test_retry_reconciles_workbooks_added_before_monitor_refresh(tmp_path):
     assert (saved, total) == (2, 2)
     assert already_added.stat().st_ino == identity
     assert already_added.read_bytes() == body
-    with xlrd.open_workbook(str(result / 'monitor.xls')) as monitor:
-        assert monitor.sheet_by_index(0).col_values(1) == ['file name', BADAN, PPH21]
+    with _monitor(result / 'monitor.xlsx') as monitor:
+        sheet = monitor['Monitor']
+        assert [row[1] for row in sheet.iter_rows(values_only=True)] == ['file name', BADAN, PPH21]
 
 
 def test_transient_original_response_retries_once_and_preserves_exact_name(tmp_path, monkeypatch):
@@ -1969,7 +1975,7 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
     assert unblock_attempts == expected_retries * (len(kkp_ews._UNBLOCK_RETRY_DELAYS) + 1) + 1
     assert sleeps == list(kkp_ews._UNBLOCK_RETRY_DELAYS) * expected_retries
 
-    # Transient WinError 5 on tax_folder.mkdir and monitor.xls creation recovers cleanly.
+    # Transient WinError 5 on tax_folder.mkdir and monitor.xlsx creation recovers cleanly.
     sleeps.clear()
     mkdir_attempts = 0
     monitor_attempts = 0
@@ -1986,7 +1992,7 @@ def test_collect_ews_retries_transient_windows_move_locks_and_respects_stop(tmp_
 
     def flaky_open(self, mode='r', *args, **kwargs):
         nonlocal monitor_attempts
-        if self.name == 'monitor.xls' and mode == 'xb':
+        if self.name == 'monitor.xlsx' and mode == 'xb':
             monitor_attempts += 1
             if monitor_attempts == 1:
                 raise win_error(5)
@@ -2069,7 +2075,7 @@ def test_ews_error_summary_preserves_allowlisted_frames_and_type(tmp_path, monke
     assert any(frame['file'] == 'spt_desktop/kkp_ews.py' and frame['function'] == 'plan_ews_downloads'
                for frame in plan_summary['frames'])
 
-    existing = tmp_path / 'existing-monitor.xls'
+    existing = tmp_path / 'existing-monitor.xlsx'
     existing.write_bytes(b'existing')
     with pytest.raises(FileExistsError) as monitor_exists:
         kkp_ews._write_monitor(existing, [], lambda: None)
