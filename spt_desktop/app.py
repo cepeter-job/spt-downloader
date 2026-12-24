@@ -9,8 +9,10 @@ import time
 import webbrowser
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk,messagebox,filedialog
-from tkinter import font as tkfont
+import tkinter.ttk as ttk
+import tkinter.messagebox as messagebox
+import tkinter.filedialog as filedialog
+import tkinter.font as tkfont
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,

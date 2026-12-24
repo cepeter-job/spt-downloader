@@ -10,6 +10,7 @@ import coretax_corporate_projection as projection
 import support_json_corpus as corpus
 from test_corporate_l7_native import selected, envelope, bindings, packet, FRAME, PINS
 from test_corporate_l7_projection import ROOT, BODY, SUFFIXES
+from support_observer_fixture_data import negative_envelope
 from conftest import pin_override
 
 ROUTE = FRAME + '?view=true'
@@ -31,19 +32,6 @@ def component(fact):
             ('attempt', 'record_id', 'source_url', 'detail_url')} | {
                 'kind': 'corporate-submitted-spa-v1', 'transition_count': 1,
                 'same_document': True, 'source_owner': True, 'detail_owner': True}
-
-
-def negative_envelope():
-    value = envelope()
-    current = corpus.current_form()
-    current['MainFormData'].update(NetIncomeBeforeTax=corpus.Number('-1234'),
-        TaxYear=corpus.Number('2025'), IsIncomeUnder=corpus.Number('0'),
-        IsIncomeSolely=None, IsCarriedForward=corpus.Number('1'))
-    from test_corporate_l7_projection import raw_source
-    current[ROOT] = raw_source()
-    current[ROOT][BODY][1]['FiscalNetProfitIncome'] = corpus.Number('-1234')
-    value['Payload']['CurrentFormData'] = corpus.wire(current)
-    return value
 
 
 def offer(observed=None, *, pins=None):

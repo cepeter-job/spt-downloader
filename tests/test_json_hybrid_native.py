@@ -346,8 +346,7 @@ def test_real_native_bridge_binds_all_grid_roles_and_all_sixty_duplicate_rows(br
      'native_verified'),
 ])
 def test_detail_source_reason_classification(case, expected):
-    from coretax_browser import _detail_source_reason
-    assert _detail_source_reason(**case) == expected
+    assert driver._detail_source_reason(**case) == expected
 
 
 @pytest.mark.parametrize('extra_form', [('L10-A', 'rshshr-citr-l10a-form'), ('L99', 'synthetic-unknown-form')])
@@ -498,40 +497,34 @@ def test_corporate_contract_rejects_a_record_narrower_than_the_observed_forms():
     fewer sections than the observed forms declare. That record is marked
     complete and carries less than the DOM fallback, so the contract refuses it.
     """
-    from coretax_browser import _corporate_contract_complete
-
     forms = [{'name': 'Induk'}, {'name': 'L1-B'}, {'name': 'L3'}]
     narrow = {'sections': [{'name': 'Induk', 'fields': [{'value': '2025'}]}]}
-    assert _corporate_contract_complete(forms=forms, decoded=narrow) is False
+    assert driver._corporate_contract_complete(forms=forms, decoded=narrow) is False
 
     # Sections are published one-to-one from the observed forms, so a record
     # that merely lists every name is not proof: the projection ledger is.
     empty_leaves = {'sections': [{'name': 'Induk', 'fields': [{'value': '2025'}]},
                                  {'name': 'L1-B', 'fields': []},
                                  {'name': 'L3', 'fields': []}]}
-    assert _corporate_contract_complete(forms=forms, decoded=empty_leaves) is False
+    assert driver._corporate_contract_complete(forms=forms, decoded=empty_leaves) is False
 
     full = {'sections': [{'name': 'Induk', 'fields': [{'value': '2025'}]},
                          {'name': 'L1-B', 'fields': []},
                          {'name': 'L3', 'fields': []}],
             'provenance': {'projections': [{'form': 'Induk'}, {'form': 'L1-B'}, {'form': 'L3'}]}}
-    assert _corporate_contract_complete(forms=forms, decoded=full) is True
+    assert driver._corporate_contract_complete(forms=forms, decoded=full) is True
 
 
 def test_corporate_contract_ignores_disabled_and_undisplayed_forms():
     """Disabled tabs bind nothing and L10-B/L10-D are never displayed."""
-    from coretax_browser import _corporate_contract_complete
-
     forms = [{'name': 'Induk'}, {'name': 'L1-B', 'disabled': True},
              {'name': 'L10-B'}, {'name': 'L10-D'}]
     decoded = {'sections': [{'name': 'Induk', 'fields': [{'value': '2025'}]}]}
-    assert _corporate_contract_complete(forms=forms, decoded=decoded) is True
+    assert driver._corporate_contract_complete(forms=forms, decoded=decoded) is True
 
 
 def test_corporate_contract_requires_a_bound_induk_value():
     """An Induk with no value at all is not a complete record."""
-    from coretax_browser import _corporate_contract_complete
-
     forms = [{'name': 'Induk'}]
     empty = {'sections': [{'name': 'Induk', 'fields': [{'value': None}]}]}
-    assert _corporate_contract_complete(forms=forms, decoded=empty) is False
+    assert driver._corporate_contract_complete(forms=forms, decoded=empty) is False

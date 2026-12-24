@@ -505,8 +505,10 @@ View action. Proof routes must stay exactly equal to the response frame. This
 change retains existing identity, submitted-status, source, other-query and
 history-route checks.
 
-The L7 Badan business projection lives in `coretax_corporate_projection.py`,
-separate from the structure observer and adapter custody checks. The native
+The L7 Badan business projection lives in the per-form slice
+`coretax_corporate_projection_l7.py`, re-exported by
+`coretax_corporate_projection.py`, separate from the structure observer and
+adapter custody checks. The native
 branch requires two loaded source pins, the literal submitted route, a current
 source and a present `PreviousFormData` field with supported encoding, current-year
 rows, safe integral numbers, and six captured totals matching the source

@@ -7,6 +7,7 @@ import pytest
 
 from coretax_json import JsonSafetyError, _CorporateNumber, _UnsupportedMetadata, adapt_corporate_detail
 import support_json_corpus as corpus
+import support_corporate_native as shared
 
 GRID = corpus.ORIGIN + '/returnsheet/api/loadcit/l10a-grid'
 ROOT = 'DeclarationTransactionRelatedParties'
@@ -37,8 +38,7 @@ def project(rows, **overrides):
 
 
 def request(first=0):
-    return {'ReturnSheetRecordId': corpus.RECORD_ID, 'First': first, 'Rows': 10,
-            'SortField': '', 'SortOrder': 1, 'Filters': [], 'LanguageId': 'id-ID'}
+    return shared.request(first)
 
 
 def owned(packet, route=FRAME):

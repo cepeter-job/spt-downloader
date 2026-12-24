@@ -8,8 +8,8 @@ import pytest
 from coretax_json import JsonSafetyError
 from coretax_masa_json import adapt_masa_detail
 from masa_json_fixtures import packet
-from masa_projection_fixture import native_case
 from test_ppn_json_listing_binding import case as listing_case, seal, SCOPE
+from support_unifikasi_identity import source_case
 
 
 def listing():
@@ -60,18 +60,6 @@ def test_unifikasi_listing_cannot_rebind_untrusted_evidence(defect):
         record['record_id'] = '00000000-0000-4000-8000-000000000099'
     with pytest.raises(JsonSafetyError):
         bind(response, record)
-
-
-def source_case(model='Normal'):
-    case = native_case('PPh Unifikasi')
-    case['record']['meta']['Model SPT'] = model
-    case['record']['source_fields'].update(ReturnSheetModel=model, ReturnSheetStatusCode='SUBMITTED',
-                                          TaxTypeCode='ICT_WT', ReturnSheetTypeCode='ICT_WTR')
-    data = json.loads(case['packets'][0]['body'])['Payload']
-    data.update(ReturnSheetStatusCode='SUBMITTED',
-                ReturnSheetModel='NORMAL' if model == 'Normal' else 'AMENDMENT')
-    case['packets'][0] = packet('PPh Unifikasi', data)
-    return case
 
 
 def adapt(case):

@@ -115,10 +115,10 @@ def _decorate(sheet, footer):
 
 
 def _fixture(pattern, rows):
-    from openpyxl import Workbook
+    import openpyxl
     from openpyxl.cell.cell import MergedCell
 
-    workbook = Workbook()
+    workbook = openpyxl.Workbook()
     sheet = workbook.active
     sheet.title = 'synthetic'
     footer = rows + 2

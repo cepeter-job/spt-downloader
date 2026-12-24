@@ -2,7 +2,7 @@
 import json
 import re
 import time
-from time import perf_counter as _paginator_clock
+_paginator_clock = time.perf_counter
 from coretax_build_pins import load_build_pins, resolve_role_url
 from coretax_json import ORIGIN, JsonSafetyError
 

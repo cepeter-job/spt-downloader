@@ -17,6 +17,10 @@ Start with the [code map](docs/peta-kode.md) and read **only the relevant sectio
 - Keep exact-head CI, review, coverage, Windows packaging, offline source/frozen GUI self-tests and uploaded artifact readback. Bind evidence to the exact head/merge tree/run/attempt/artifact. In `spt_gui.self_test`, use explicit `require(condition, fixed_description)`, never `assert`. See [verification contracts](docs/contracts/verification.md) and [CI/rilis](docs/ci-dan-rilis.md).
 - Keep one owner per tool policy: `pyproject.toml` (pytest/mypy), `ruff.toml` (lint), `.coveragerc` (coverage). Preserve locked dependencies, explicit CI gates and compatible re-exports.
 
+## Merge readiness
+
+When a PR is ready to merge, give a conclusion report about the PR before merging: what the PR does, what has been done in the PR (changes, tests, review fixes), and the expected result (behavior and CI impact, residual risks), with exact head and base, review state, required checks and exact-head hosted evidence, unresolved blockers (including unresolved review threads), and a clear merge recommendation.
+
 ## Output contract
 
 Keep source custody, projection, mapping, PDF completion and publication as separate gates. Preserve private checkpoints and original evidence; do not fabricate values, promote PARTIAL, or rewrite historical results to pass verification. Follow the [output and recovery contracts](docs/contracts/output.md) and the applicable mapping/capture contracts in the index.

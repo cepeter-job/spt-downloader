@@ -1,6 +1,6 @@
 """A reusable native shell. Actions and job authority remain in App/controller."""
 import tkinter as tk
-from tkinter import ttk
+import tkinter.ttk as ttk
 from typing import Callable, Mapping
 from .ui_copy import copy_text, format_text, STAGE_LABELS
 from .ui_state import ExportState

@@ -7,7 +7,6 @@ import pytest
 
 import coretax_json as adapter
 from coretax_browser import CaptureCancelled
-from coretax_json import JsonSafetyError
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from support_json_network import exchange
 from test_corporate_component_lifetime import setup, selected, begin, navigate, LIST, DETAIL, SCOPE
@@ -113,8 +112,8 @@ def test_both_held_readers_reject_provider_override_and_malformed_fact(tmp_path,
         saved = {**changed, 'manifest': saved['manifest'], 'manifest_sha256': hashlib.sha256(raw).hexdigest()}
         capture._manifest_hash, capture._result = saved['manifest_sha256'], deepcopy(saved)
         record['detail_url'] = DETAIL
-        with pytest.raises(JsonSafetyError): list(capture.iter_bodies())
-        with pytest.raises(JsonSafetyError): checkpoint_bodies(tmp_path, saved, record, SCOPE)
+        with pytest.raises(adapter.JsonSafetyError): list(capture.iter_bodies())
+        with pytest.raises(adapter.JsonSafetyError): checkpoint_bodies(tmp_path, saved, record, SCOPE)
 
 
 def test_stop_after_provider_hash_is_not_demoted_to_unavailable(tmp_path):
@@ -144,7 +143,7 @@ def test_unavailable_hash_cannot_mask_same_document_contradiction(tmp_path, outc
                 return None
             return original(script, args)
         page.evaluate = changed
-        with pytest.raises(JsonSafetyError): observe(capture)
+        with pytest.raises(adapter.JsonSafetyError): observe(capture)
 
 
 def test_one_shot_stop_from_hash_rpc_is_never_swallowed(tmp_path):
@@ -188,4 +187,4 @@ def test_manifest_provider_validator_is_positive_exact_and_attempt_bound():
     for key in value:
         changed = deepcopy(value)
         del changed[key]
-        with pytest.raises(JsonSafetyError): method(changed, **options)
+        with pytest.raises(adapter.JsonSafetyError): method(changed, **options)

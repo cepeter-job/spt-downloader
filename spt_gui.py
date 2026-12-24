@@ -10,7 +10,7 @@ import sys
 import sysconfig
 import tempfile
 import tkinter as tk
-from tkinter import messagebox
+import tkinter.messagebox as messagebox
 from spt_desktop.app import App
 from spt_desktop.ui_copy import copy_text
 from spt_desktop.kkp_plan import TAXES

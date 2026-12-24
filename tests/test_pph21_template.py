@@ -13,21 +13,10 @@ import coretax_exporter as exporter
 from spt_desktop import runtime
 from support_pph21_numeric import money_row
 
-REFERENCE = Path(__file__).parent / 'fixtures' / 'pph21_format.xlsx'
 JANUARY = 'SPT Masa 21/SPT_21_Januari 2025_Normal.xlsx'
 FORMS = ['Induk', 'L-IA', 'L-IB', 'L-II', 'L-III']
 from support_templates import IA_HEADERS, assert_format, assert_layout, cells_with, run_for, section, table
-
-INDUK_HEADERS = ['NO.', 'URAIAN', 'KAP-KJS', 'JUMLAH (Rp)']
-
-
-def row(marker='SYNTHETIC EMPLOYEE', *, ia=False):
-    values = ['1', '0000000000000002', marker, 'SYNTHETIC-WITHHOLDING-001',
-              '02-01-2025', '21-100-01', '1.234,50', '123,45',
-              'SYNTHETIC FACILITY', 'SYNTHETIC COUNTRY', '0000000000000002000001',
-              '411121-100', 'SYNTHETIC STATUS']
-    return values[:7] + ['10,00'] + values[7:] if ia else values
-
+from support_pph21_template import REFERENCE, INDUK_HEADERS, row  # noqa: F401
 
 def export(run, folder, *, expected_file=JANUARY, reports=None):
     from support_masa_binding import reference_geometry

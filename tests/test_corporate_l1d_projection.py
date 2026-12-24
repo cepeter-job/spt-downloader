@@ -6,43 +6,12 @@ import json
 import pytest
 
 from coretax_json import _corporate_json, _UnsupportedMetadata
+from support_observer_fixture_data import (L1D_TREE_FIELDS as TREE_FIELDS, L1D_ORDER as ORDER,  # noqa: F401
+    L1D_CODES as CODES,  # noqa: F401
+    L1D_ASSETS as ASSETS, L1D_ASSET_CALC as ASSET_CALC,  # noqa: F401
+    L1D_DEBTS as DEBTS, L1D_DEBT_CALC as DEBT_CALC, L1D_EQUITY as EQUITY,  # noqa: F401
+    L1D_HEADERS as HEADERS, L1D_SPANS as SPANS, l1d_source as source)  # noqa: F401
 
-TREE_FIELDS = ('Amount', 'NonTaxableObject', 'SubjectToFinalTax', 'NonFinal',
-               'PositiveFiscalCorrection', 'NegativeFiscalCorrection', 'FinalAmount')
-ORDER = ['Pendapatan:', '4021', '4013', '5020', '4300', '4199', 'Beban Usaha',
-    *[str(code) for code in range(5311, 5323)], '5399', '5400', '4500',
-    'Pendapatan Non Usaha', '4501', '4503', '4511', '4599', '4600',
-    'Beban Non Usaha', '5405', '5409', '5421', '5499', '5500', '4700']
-CODES = [value for value in ORDER if value.isdecimal()]
-ASSETS = ['1101', '1122', '1123', '1124', '1125', '1131', '1181', '1200', '1401',
-    '1421', '1422', '1423', '1499', '1501', '1521', '1522', '1551', '1599',
-    '1600', '1601', '1611', '1651', '1658', '1698']
-ASSET_CALC = ['1101', '1122', '1123', '1124', '1125', '-1131', '1181', '1200', '1401',
-    '1421', '1423', '1422', '1499', '1501', '1521', '-1522', '1551', '1599',
-    '1600', '-1601', '1611', '1651', '-1658', '1698']
-DEBTS = ['2102', '2103', '2111', '2186', '2187', '2191', '2192', '2195', '2201',
-    '2202', '2203', '2228', '2301', '2303', '2304', '2312', '2321', '2322', '2998']
-DEBT_CALC = DEBTS[:16] + ['2322', '2321', '2998']
-EQUITY = ['3102', '3120', '3200', '3297', '3298']
-HEADERS = [['KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL', 'TIDAK TERMASUK OBJEK PAJAK',
-    'DIKENAKAN PPh BERSIFAT FINAL', 'OBJEK PAJAK TIDAK FINAL',
-    'PENYESUAIAN FISKAL POSITIF', 'PENYESUAIAN FISKAL NEGATIF',
-    'KODE PENYESUAIAN FISKAL', 'NILAI FISKAL'],
-    ['KODE AKUN', 'NAMA AKUN', 'NILAI'], ['KODE AKUN', 'NAMA AKUN', 'NILAI']]
-SPANS = [[[1] * 10], [[1, 1, 1]], [[1, 1, 1]]]
-
-
-def source():
-    rows = []
-    for code in CODES:
-        data = {'AccountCode': code, 'Description': 'SYNTHETIC ' + code,
-                'CorrectionCode': ['0001', '0001'], 'BlockFields': {}}
-        data.update({field: 0 for field in TREE_FIELDS})
-        rows.append({'Data': data, 'Expanded': True, 'Children': []})
-    assets = {'AC' + code: 0 for code in [*ASSETS, '1700']}
-    debts = {'AC' + code: 0 for code in [*DEBTS, *EQUITY, '2999', '3299', '3300']}
-    return {'L1dTreeData': rows, 'L1dAssets': assets, 'L1dLiabilitiesAndEquity': debts,
-            'L1dTreeTotalRow': {field: 0 for field in TREE_FIELDS}}
 
 
 def project(raw=None, *, migrated=False, headers=None, spans=None):

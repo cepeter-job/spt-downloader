@@ -59,8 +59,8 @@ def test_current_view_query_reaches_native_capture_and_saved_workbook(
         browser, tmp_path, monkeypatch, popup, model, form):
     import coretax_browser as driver
     from test_corporate_l7_native import L7Fixture, FRAME, assert_saved_l7
-    from test_corporate_l11c_native import L11CFixture, assert_saved
-    factory, saved = (L7Fixture, assert_saved_l7) if form == 'L7' else (L11CFixture, assert_saved)
+    import test_corporate_l11c_native as reference
+    factory, saved = (L7Fixture, assert_saved_l7) if form == 'L7' else (reference.L11CFixture, reference.assert_saved)
     fixture = factory(browser, tmp_path, monkeypatch, popup=popup, model=model,
                       frame_url=FRAME + '?view=true')
     monkeypatch.setattr(driver, 'capture_detail', lambda *args, **kwargs:

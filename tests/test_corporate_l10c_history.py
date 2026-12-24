@@ -46,7 +46,7 @@ def bind(page, history, phase):
 
 def test_corporate_observer_calls_the_real_c_owned_binding_protocol(browser):
     import coretax_corporate as observer
-    from coretax_json_capture import DetailJsonCapture
+    import coretax_json_capture as capture
     inspect = getattr(observer, '_observe_l10c_history', None)
     assert callable(inspect), 'Source-only RED: C child producer has no observer caller'
     context = browser.new_context()
@@ -66,7 +66,7 @@ def test_corporate_observer_calls_the_real_c_owned_binding_protocol(browser):
             return {'kind': 'corporate-l10c-spa-v1'}
 
     try:
-        assert callable(DetailJsonCapture.bind_l10c_structure)
+        assert callable(capture.DetailJsonCapture.bind_l10c_structure)
         assert inspect(page.locator('rshshr-citr-l10c-form'), page.locator('[role=tab]'),
                        page.locator('.p-tabview-panel'), Capture(), None) is None
         assert calls == ['start', 'end', 'sample']
@@ -106,8 +106,8 @@ def test_real_l10c_history_binds_owned_disabled_controls_without_values(browser)
         assert bind(page, history, 'start') == {'available': True, 'changed': False, 'complete': False, 'why': ''}
         assert bind(page, history, 'end') == {'available': True, 'changed': False, 'complete': True, 'why': ''}
         assert history.evaluate('(h) => h.sample()')['complete'] is True
-        from coretax_json_capture import _L10C_FINAL_SAMPLE
-        final = history.evaluate(_L10C_FINAL_SAMPLE)
+        import coretax_json_capture as capture
+        final = history.evaluate(capture._L10C_FINAL_SAMPLE)
         assert final['state']['complete'] is True and type(final['clock']['epoch_ms']) is int
         assert isinstance(final['clock']['timezone'], str)
         page.evaluate('''() => {const li=document.querySelector('li');
