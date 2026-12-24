@@ -16,7 +16,7 @@ from spt_desktop.json_policy import (
 )
 from coretax_build_pins import DECEMBER_7_VENDOR_SHA256, load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
-from coretax_portal_request import CORETAX_ORIGIN as ORIGIN
+from coretax_portal_request import CORETAX_ORIGIN as ORIGIN, trusted_origin as _portal_trusted_origin
 
 PPH21_REFERENCE_URL = (ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
                        'EBUPOT_TAX_CERTIFICATE,COUNTRY_CODE,EBUPOT_STATUS')
@@ -430,14 +430,8 @@ def _select_reference_version(candidates, clock_interval=None):
 
 
 def _trusted_origin(value):
-    if not isinstance(value, str) or value != value.strip() or '\\' in value or any(ord(c) < 32 for c in value):
-        return False
-    try:
-        parsed = urlparse(value)
-        return (parsed.scheme == 'https' and parsed.hostname == urlparse(ORIGIN).hostname
-                and parsed.port in (None, 443) and parsed.username is None and parsed.password is None)
-    except ValueError:
-        return False
+    # Thin ORIGIN-binding wrapper; the single trust implementation is coretax_portal_request.trusted_origin.
+    return _portal_trusted_origin(value, ORIGIN)
 
 
 def _object_pairs(pairs):
