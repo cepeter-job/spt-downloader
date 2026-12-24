@@ -2694,6 +2694,50 @@ def test_controller_force_stop_without_terminal_preserves_upload_caution(
     assert terminal['message_code'] == 'kkp_ews_upload.controller_uncertain'
 
 
+@pytest.mark.parametrize('verified, percent', [(0, 5), (1, 50)])
+def test_controller_unexpected_upload_exit_preserves_caution_without_cancel(
+        tmp_path, monkeypatch, verified, percent):
+    folder, _ = _upload_folder(tmp_path)
+    jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'progress', 'stage': 'kkp_ews_upload',
+        'percent': percent, 'message': f'KKP EWS terunggah {verified}/2.',
+        'processed': 1 if verified else 0, 'total': 2, 'verified': verified,
+    })
+    assert controller.poll() is True
+    assert not controller._cancel.is_set()
+    assert process.stdin.getvalue() == ''
+    process.returncode = 1
+    assert controller.poll() is False
+    assert not controller._cancel.is_set()
+    assert job.closed and not controller.active
+    terminal = events[-1]
+    assert terminal['status'] == 'PARTIAL'
+    assert terminal['output'] == str(folder.resolve())
+    assert terminal['verified'] == verified and terminal['total'] == 2
+    assert terminal['message'] == (
+        f'Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan '
+        f'({verified}/2 terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+    assert terminal['message_code'] == 'kkp_ews_upload.controller_uncertain'
+
+
+def test_controller_pre_dispatch_cancel_without_progress_is_cancelled(tmp_path, monkeypatch):
+    folder, _ = _upload_folder(tmp_path)
+    jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
+    controller.stop()
+    process.returncode = 4
+    assert controller.poll() is False
+    assert job.closed and not controller.active
+    terminal = events[-1]
+    assert terminal['status'] == 'CANCELLED'
+    assert terminal['output'] is None
+    assert 'verified' not in terminal and 'total' not in terminal
+    assert terminal['message_code'] == 'kkp_ews_upload.controller_cancelled'
+
+
 def test_controller_stop_keeps_final_upload_complete_acknowledgement(tmp_path, monkeypatch):
     folder, _ = _upload_folder(tmp_path)
     jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)

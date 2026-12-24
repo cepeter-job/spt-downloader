@@ -1420,7 +1420,11 @@ class _JobControlMixin:
             if (not self._consent_job_active(job_id, kind.removesuffix('_required'))
                     or (job_id, event.get('request_id')) in self._interaction_seen):
                 return
-        state = reduce_export(self._ui_state, event, controller_active=self.controller.active)
+        state = reduce_export(
+            self._ui_state, event,
+            controller_active=self.controller.active,
+            operation=getattr(self.controller, 'operation', None),
+        )
         if state is self._ui_state:
             return
         self._ui_state = state

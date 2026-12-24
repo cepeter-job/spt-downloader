@@ -145,7 +145,7 @@ def _progress_changes(event: Mapping[str, object], stage: str, percent: int,
 
 
 def reduce_export(state: ExportState, event: Mapping[str, object], *,
-                  controller_active: bool) -> ExportState:
+                  controller_active: bool, operation: str | None = None) -> ExportState:
     if not state.job_id or event.get('job_id') != state.job_id or state.terminal_status:
         return state
     kind = event.get('type')
@@ -157,7 +157,14 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
                 or (status == 'COMPLETE') != (percent == 100)):
             return state
         if state.view_state in _STOPPING and status == 'COMPLETE':
-            return state
+            # Unggahan adalah operasi tulis: COMPLETE terverifikasi yang balapan
+            # dengan Stop tetap ditampilkan. Pembatalan baca-saja dan penolakan
+            # persetujuan tetap menolak COMPLETE pada state stopping lainnya.
+            trusted_upload_stop = (
+                operation == 'kkp_ews_upload' and state.view_state == 'stopping'
+            )
+            if not trusted_upload_stop:
+                return state
         output = event.get('output')
         if output is not None and (not isinstance(output, str) or not output or len(output) > 4096):
             return state

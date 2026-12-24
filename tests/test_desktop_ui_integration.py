@@ -1457,6 +1457,45 @@ def test_upload_kkp_ews_dialog_collects_case_and_folder(window, monkeypatch, tmp
     assert app._result == folder
 
 
+def test_upload_stop_keeps_valid_complete_result_and_controls(window, tmp_path):
+    from spt_desktop.ui_state import begin_export
+
+    root, app, controller, _messages = window
+    folder = tmp_path / 'KKP EWS'
+    folder.mkdir()
+    job_id = 'synthetic-upload-stop'
+    controller.active = True
+    controller.operation = 'kkp_ews_upload'
+    controller.job_id = job_id
+    app._ui_state = begin_export(job_id, '', '')
+    app.view.render(app._ui_state, active=True)
+    app.on_event({'job_id': job_id, 'type': 'progress', 'stage': 'kkp_ews_upload',
+                  'percent': 50, 'message': 'KKP EWS terunggah 1/2.',
+                  'processed': 1, 'total': 2, 'verified': 1})
+    root.update()
+
+    app.stop_button.invoke()
+    root.update()
+    assert controller.stops == 1
+    assert app._ui_state.view_state == 'stopping'
+    assert app.stop_button.instate(['disabled'])
+
+    # Worker exited 0 after its preserved COMPLETE terminal; the controller is idle.
+    controller.active = False
+    controller.returncode = 0
+    app.on_event({'job_id': job_id, 'type': 'terminal', 'stage': 'finished',
+                  'status': 'COMPLETE', 'percent': 100, 'output': str(folder),
+                  'message': 'Unggahan KKP EWS selesai.', 'verified': 2, 'total': 2})
+    root.update()
+
+    assert app._ui_state.terminal_status == 'COMPLETE'
+    assert app._ui_state.view_state == 'complete'
+    assert app._ui_state.output == str(folder)
+    assert app._result == folder
+    assert app.start_button.instate(['!disabled'])
+    assert app.open_button.instate(['!disabled'])
+
+
 def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
     from spt_desktop.ui_state import begin_export
 

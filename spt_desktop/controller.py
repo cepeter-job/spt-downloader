@@ -102,7 +102,10 @@ def _preserved_upload_terminal(controller, event):
     if (event is not None and event.get('status') in ('COMPLETE', 'PARTIAL')
             and isinstance(event.get('output'), str) and event.get('output')):
         return event, True, False
-    if event is None and controller._cancel.is_set():
+    # Hitungan unggahan hanya ada setelah fase unggah berjalan. Terminal yang
+    # hilang berarti hasil tulis belum pasti, baik karena Stop maupun crash;
+    # batal sebelum dispatch tanpa hitungan jatuh ke CANCELLED biasa.
+    if event is None:
         interrupted = _interrupted_upload_event(controller)
         if interrupted is not None:
             return interrupted, True, True
