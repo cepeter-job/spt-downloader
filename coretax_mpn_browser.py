@@ -686,7 +686,7 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
 
 
 
-def AccountingUI(page, run, folder, *, check_cancel=None, direct_api=False):
+def open_accounting_ui(page, run, folder, *, check_cancel=None, direct_api=False):
     # Lazy to keep source qualification/observer imports independent of UI code.
     from coretax_mpn_ui import AccountingUI as owned_ui, prepare_accounting_session
     prepare_accounting_session(page, run, check_cancel=check_cancel)
@@ -994,7 +994,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
             pass
     try:
         api_options = {'direct_api': True} if direct_api else {}
-        with AccountingUI(page, run, folder, check_cancel=check_cancel, **api_options) as ui:
+        with open_accounting_ui(page, run, folder, check_cancel=check_cancel, **api_options) as ui:
             capture_stage = 'open'
             if scoped_only:
                 ui.open(scoped_only=True)
