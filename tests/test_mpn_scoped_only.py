@@ -98,7 +98,7 @@ def complete_direct_run(monkeypatch, tmp_path):
         DEBIT_NONZERO_INVENTORY, DIRECT_LIST_FIRST_TRANSPORT,
     )
     from test_mpn_capture_protocol import SyntheticUI
-    monkeypatch.setattr('coretax_mpn_browser.AccountingUI', SyntheticUI)
+    monkeypatch.setattr('coretax_mpn_browser.open_accounting_ui', SyntheticUI)
     # A zero-row SyntheticUI capture is an ordinary all-years COMPLETE run.
     run = scope_run()
     collect_mpn(object(), run, tmp_path)
