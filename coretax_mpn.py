@@ -3,6 +3,7 @@
 Numeric source tokens stay distinct from JSON strings until projection. Nothing
 in this module accesses a browser, fetches a catalog or changes source values.
 """
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 from contextlib import contextmanager, ExitStack
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
@@ -290,7 +291,7 @@ def mpn_parent_matches_scope(header, inventory_scope):
 def mpn_reviewed_filter_shape(request):
     # Only the exact three independent predicates of the current Debit scope.
     # No arbitrary names, values, or unreviewed operators enter diagnostics.
-    if (not isinstance(request, dict) or 'TaxpayerAggregateIdentifier' not in request
+    if (not isinstance(request, dict) or TAXPAYER_AGGREGATE_FIELD not in request
             or not mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY)):
         return {}
     abbreviations = {'Amount': 'a', 'IsCancelled': 'c', 'TransactionType': 'd'}
@@ -612,7 +613,7 @@ def mpn_filename(run):
 
 def mpn_scoped_bootstrap_query(taxpayer):
     """The reviewed initial list request for fresh scoped-only acquisition."""
-    return {'TaxpayerAggregateIdentifier': taxpayer, 'First': 0, 'Rows': MPN_PROBE_PAGE_SIZE,
+    return {TAXPAYER_AGGREGATE_FIELD: taxpayer, 'First': 0, 'Rows': MPN_PROBE_PAGE_SIZE,
             'SortField': 'PostingDate', 'SortOrder': -1, 'LanguageId': 'id-ID',
             'Filters': [
                 {'PropertyName': 'IsCancelled', 'Value': '0', 'MatchMode': 'equals',
@@ -876,7 +877,7 @@ def _mpn_reconcile_complete_gates(value, complete, *, scoped_only, scoped_contex
 
 
 def _mpn_request_shape_valid(kind, request, total, role):
-    identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'
+    identity = TAXPAYER_AGGREGATE_FIELD if kind == 'list' else 'RecordId'
     return (set(request) == {identity, 'First', 'Rows', 'SortField', 'SortOrder', 'LanguageId', 'Filters'}
             and type(request['First']) is int and request['First'] >= 0
             and type(request['Rows']) is int and request['Rows'] in MPN_PAGE_SIZES
@@ -900,7 +901,7 @@ def _mpn_held_request_valid(kind, request, rows, total, role):
 
 def _mpn_validate_header_identity(header, value, run, inventory_scope):
     if (not isinstance(header, dict) or not _identity(header.get('RecordId'))
-            or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
+            or header.get(TAXPAYER_AGGREGATE_FIELD) != value['taxpayer_id']
             or header.get('TaxpayerTIN') != run['npwp'] or header.get('IsCancelled') is not False
             or not mpn_parent_matches_scope(header, inventory_scope)):
         raise MpnSafetyError('MPN held parent identity/scope changed')
@@ -1096,7 +1097,7 @@ def _reconcile_held(run, readers, scoped_context=None):
             raise MpnSafetyError('MPN held page/request is unsupported')
         total = source_integer(payload.get('TotalRecords'))
         rows = payload.get('Data')
-        identity = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'
+        identity = TAXPAYER_AGGREGATE_FIELD if kind == 'list' else 'RecordId'
         role = binding.get('terminal_role')
         if (role not in (None, 'rounded-tail-v1', 'empty-probe-v1')
                 or role is not None and (kind != 'list' or inventory_scope != DEBIT_NONZERO_INVENTORY

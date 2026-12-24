@@ -1,4 +1,5 @@
 """Native Masa response safety; never grants eligibility from requests alone."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 from urllib.parse import urlparse
 import hashlib
 import json
@@ -128,7 +129,7 @@ def _bind_masa_listing_identity(response, *, record, scope, tax):
     if len(candidates) != 1:
         raise JsonSafetyError('Selected ' + tax + ' identity is absent or repeated in verified list page')
     row = candidates[0]
-    expected = {'TaxpayerAggregateIdentifier': context['taxpayer_id'],
+    expected = {TAXPAYER_AGGREGATE_FIELD: context['taxpayer_id'],
                 'TaxTypeCode': tax_code, 'ReturnSheetTypeCode': sheet_code,
                 'ReturnSheetStatusCode': 'SUBMITTED',
                 'ReturnSheetModel': record.get('meta', {}).get('Model SPT')}
@@ -157,7 +158,7 @@ def _bind_masa_listing_identity(response, *, record, scope, tax):
     if model != 'Normal' and not re.fullmatch(r'Amendment [0-9]{3}', model):
         return unavailable
     identity = {'record_id': fields['RecordId'], 'aggregate_id': fields['AggregateIdentifier'],
-                'taxpayer_id': fields['TaxpayerAggregateIdentifier'], 'source_url': source,
+                'taxpayer_id': fields[TAXPAYER_AGGREGATE_FIELD], 'source_url': source,
                 'source_status': context['source_status'], 'page': context['page'],
                 'sequence': context['sequence'], 'body_sha256': hashlib.sha256(body).hexdigest()}
     for key, value in record.get('source_identity', {}).items():

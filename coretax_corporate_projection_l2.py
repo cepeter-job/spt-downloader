@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
 import coretax_corporate_projection as _core
 CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
 Decimal = _core.Decimal
@@ -88,7 +89,7 @@ def _apply_l2_owner(binding, section, observed_forms, *, root, payload, record, 
     proof = binding['projection']
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -171,7 +172,7 @@ def _apply_l2_owner(binding, section, observed_forms, *, root, payload, record, 
             or not re.fullmatch(r'[0-9]{4}', payload['PeriodYear'])):
         raise _UnsupportedMetadata('unsupported_corporate_l2_header_controls')
     section['fields'] = []
-    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', TAX_YEAR_OR_PART_LABEL),
                                 ('TIN', 'CollectorTin', 'Nomor Identitas WP')):
         section['fields'].append({'group': 'HEADER', 'field': field, 'label': caption, 'value': str(payload[key])})
         result['provenance'].append({**_evidence(payload[key], [key]), 'container': ['Payload'],
@@ -286,7 +287,7 @@ def _l2_owner_source_contract(form, payload, event, catalogs, sources):
     for kind, catalog in catalogs.items():
         values.extend({**entry, 'response_sequence': sources[kind]['sequence'], 'container': ['Payload'],
                        'destination': {'form': 'L2', 'reference': kind}} for entry in catalog['provenance'])
-    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+    for key, field, caption in (('PeriodYear', 'TaxPeriodYear', TAX_YEAR_OR_PART_LABEL),
                                 ('TIN', 'CollectorTin', 'Nomor Identitas WP')):
         fields.append({'group': 'HEADER', 'field': field, 'label': caption, 'value': str(payload[key])})
         add({**_evidence(payload[key], [key]), 'destination': {'form': 'L2', 'field': field},

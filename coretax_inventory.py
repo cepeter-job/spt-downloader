@@ -1,4 +1,5 @@
 """Source-backed inventory filtering, independent of return/detail extraction."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
@@ -111,7 +112,7 @@ def prove_period_equivalence(left, right, catalog, year):
 def rewrite_inventory_request(request, condition, *, taxpayer_id):
     """Only alter filters on an owned, unfiltered submitted-list request."""
     if (not isinstance(request, dict) or not isinstance(taxpayer_id, str) or not taxpayer_id
-            or request.get('TaxpayerAggregateIdentifier') != taxpayer_id
+            or request.get(TAXPAYER_AGGREGATE_FIELD) != taxpayer_id
             or request.get('isArchieved') is not False or request.get('Filters') != []):
         raise ValueError('Request does not match the owned unfiltered submitted scope')
     first, rows = request.get('First'), request.get('Rows')
@@ -317,7 +318,7 @@ class InventoryFilterRoute:
                     or request.frame.url.rstrip('/') != expected):
                 raise ValueError('Unexpected request owner or submitted route')
             original = request.post_data_json
-            if original == {'TaxpayerAggregateIdentifier': self.taxpayer_id}:
+            if original == {TAXPAYER_AGGREGATE_FIELD: self.taxpayer_id}:
                 # Request tambahan ini hanya membaca identitas, bukan halaman grid.
                 # Teruskan tanpa perubahan dan tanpa menjadikannya bukti filter.
                 route.fallback()

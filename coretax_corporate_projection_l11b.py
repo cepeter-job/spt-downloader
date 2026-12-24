@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
 import coretax_corporate_projection as _core
 Decimal = _core.Decimal
 Fraction = _core.Fraction
@@ -366,7 +367,7 @@ def _l11b_control_fields(form, payload):
             or _CIT_INVALID_XML.search(tin) or type(answer) is not bool):
         return []
     return [
-        {'group': 'HEADER', 'field': 'TaxPeriodYear', 'label': 'Tahun Pajak/Bagian Tahun Pajak',
+        {'group': 'HEADER', 'field': 'TaxPeriodYear', 'label': TAX_YEAR_OR_PART_LABEL,
          'value': str(year)},
         {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'NPWP', 'value': tin},
         {'group': '', 'field': 'IsDocumentListForm', 'label': L11B_CONTROL_QUESTION,
@@ -503,7 +504,7 @@ def _l11b_source_contract(form, payload, event, proof):
                 and type(tin) is str and tin.strip() and len(tin) <= 32767
                 and not _CIT_INVALID_XML.search(tin) and type(choice) is bool):
             fields.extend([
-                {'group': 'HEADER', 'field': 'TaxPeriodYear', 'label': 'Tahun Pajak/Bagian Tahun Pajak',
+                {'group': 'HEADER', 'field': 'TaxPeriodYear', 'label': TAX_YEAR_OR_PART_LABEL,
                  'value': str(year)},
                 {'group': 'HEADER', 'field': 'CollectorTin', 'label': 'NPWP', 'value': tin},
                 {'group': '', 'field': 'IsDocumentListForm', 'label': L11B_CONTROL_QUESTION,
@@ -573,7 +574,7 @@ def _apply_l11b(binding, section, observed_forms, *, root, payload, record, even
         raise _UnsupportedMetadata('unverified_corporate_l11b_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier')))
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'

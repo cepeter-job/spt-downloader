@@ -1,4 +1,5 @@
 """Owned Accounting navigation and opt-in read-only grid API transport."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import hashlib
 import os
 import re
@@ -527,7 +528,7 @@ class _AccountingReferenceMixin:
                 and mpn_experimental_anchor_matches(snapshot['request'],
                                                     getattr(self.observer, 'experimental_baseline', None)))
             if (not (experimental_anchor or self._unfiltered(snapshot, inventory_scope=self._inventory_scope()))
-                    or snapshot['request'].get('TaxpayerAggregateIdentifier') != self.taxpayer):
+                    or snapshot['request'].get(TAXPAYER_AGGREGATE_FIELD) != self.taxpayer):
                 raise MpnSafetyError('MPN reference acquisition list scope changed')
             if time.monotonic() >= deadline:
                 raise MpnUnsupported('MPN reference acquisition deadline exceeded')
@@ -1142,7 +1143,7 @@ class _AccountingOpenMixin:
         self.diagnostic_stage = 'ready'
 
 class _AccountingDispatchMixin:
-    _PAGINATOR_FIELDS = (('TaxpayerAggregateIdentifier', 'taxpayer'),
+    _PAGINATOR_FIELDS = ((TAXPAYER_AGGREGATE_FIELD, 'taxpayer'),
                          ('RecordId', 'record_id'), ('Rows', 'rows'),
                          ('SortField', 'sort_field'), ('SortOrder', 'sort_order'),
                          ('LanguageId', 'language'), ('Filters', 'filters'))
@@ -1425,7 +1426,7 @@ class _AccountingDetailMixin:
         if {row['RecordId'] for row in matching} != {header['RecordId']}:
             for peer in matching:
                 if (any(peer.get(field) != header.get(field)
-                        for field in ('TaxpayerAggregateIdentifier', 'TaxpayerTIN'))
+                        for field in (TAXPAYER_AGGREGATE_FIELD, 'TaxpayerTIN'))
                         or peer.get('IsCancelled') is not False):
                     raise MpnSafetyError('MPN participating parent source identity contradicts its owner')
             captions = [(row['RecordId'], self._reference_caption(row)) for row in matching]
@@ -1528,7 +1529,7 @@ class _AccountingDetailMixin:
             self._owned()
             parent_id = header['RecordId']
             if (snapshot is None or self.observer.latest.get('list') is not snapshot
-                    or header.get('TaxpayerAggregateIdentifier') != self.taxpayer
+                    or header.get(TAXPAYER_AGGREGATE_FIELD) != self.taxpayer
                     or header.get('TaxpayerTIN') != self.run['npwp'] or header.get('IsCancelled') is not False
                     or not mpn_parent_matches_scope(header, self._inventory_scope())
                     or period_code_year(header.get('PeriodCode')) not in (None, self.run['year'])
