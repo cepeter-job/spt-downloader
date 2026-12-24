@@ -17,6 +17,11 @@ COUNT_PARAMETERS = {
     'worker.progress.mpn': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.faktur': frozenset({'processed', 'total'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),
+    'worker.kkp_ews_upload.progress': frozenset({'verified', 'total'}),
+    'worker.kkp_ews_upload.partial': frozenset({'verified', 'total'}),
+    'worker.kkp_ews_upload.partial_cancelled': frozenset({'verified', 'total'}),
+    'worker.kkp_ews_upload.partial_uncertain': frozenset({'verified', 'total'}),
+    'worker.kkp_ews_upload.controller_uncertain': frozenset({'verified', 'total'}),
 }
 
 # Non-count UI templates: named fields have no Python format specifiers.

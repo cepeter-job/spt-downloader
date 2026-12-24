@@ -37,7 +37,10 @@ information/progress column. No NPWP/year field is shown on the main window;
 tax year before starting. Each tool opens its own dialog or window:
 **Unduh MPN** and **Unduh detail faktur** ask for their own NPWP and tax year,
 **Coretax KKP Generator** uses its own case and period fields, **Download KKP
-EWS** asks for its case link, and **Audit Program Generator** opens its editor.
+EWS** asks for its case link, **Upload KKP EWS** uses its case URL and folder
+dialog and requires private upload confirmation showing verified taxpayer/year
+scope and file list before any POST, and **Audit Program Generator** opens its
+editor.
 **Unduh MPN** uses the scoped-only acquisition described in the
 [MPN contract](mpn.md) for that year.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly

@@ -16,7 +16,7 @@ Start with [AGENTS.md](../../AGENTS.md) and [code map](../peta-kode.md). Open on
 | Attachment progress and Corporate L3-B pilot | [Attachment progress](attachment-progress.md) |
 | KKP catalog, inventory, creation or selected-draft deletion | [KKP](kkp.md); for telemetry only, [runtime diagnostics](diagnostics.md#kkp-runtime-pressure) |
 | Audit Program draft, captured Simpan envelope or direct-save boundary | [Audit Program](audit-program.md) |
-| Download KKP EWS case binding, read-only downloads, workbook naming or publication | [Download KKP EWS](kkp-ews.md) |
+| KKP EWS case binding, downloads, workbook naming, publication or confirmed upload | [KKP EWS](kkp-ews.md) |
 | Appportal login, Faktur CSV capture, workbook or publication | [Faktur](faktur.md) |
 | Private job retention, seals, storage dashboard or deletion | [Private maintenance](maintenance.md) |
 | CI, exact build evidence or CLI/manual acceptance | [Verification](verification.md), [CI and release](../ci-dan-rilis.md), [manual acceptance](../penerimaan-manual.md) |

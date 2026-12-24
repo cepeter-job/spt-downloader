@@ -220,10 +220,14 @@ def test_main_window_tools_are_direct_buttons(window):
         copy_text('tools.mpn'): app.view.mpn_button,
         copy_text('tools.kkp'): app.view.kkp_button,
         copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
+        copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
         copy_text('tools.audit_program'): app.view.audit_program_button,
     }
+    assert tuple(app.view._tool_buttons) == tuple(expected.values())
     assert all(button.cget('text') in expected for button in app.view._tool_buttons)
     assert all(button.winfo_ismapped() for button in app.view._tool_buttons)
+    assert app._tools_dialog is None
+    assert not hasattr(app.view, 'tools_button')
     app.view.mpn_button.invoke()
     settle(root)
     dialog = app._tool_scope_dialog
@@ -236,6 +240,15 @@ def test_main_window_tools_are_direct_buttons(window):
     dialog = app._tool_scope_dialog
     assert dialog.winfo_viewable() and dialog.title() == copy_text('tools.faktur')
     app._close_tool_scope_dialog()
+    root.update()
+    assert root.focus_get() is app.view.faktur_button
+    app.view.kkp_ews_upload_button.invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    assert dialog.winfo_viewable() and dialog.title() == copy_text('tools.kkp_ews_upload')
+    app._close_tool_scope_dialog()
+    root.update()
+    assert root.focus_get() is app.view.kkp_ews_upload_button
     assert not controller.starts and not controller.faktur_starts
 
 
@@ -1983,3 +1996,136 @@ def test_kkp_url_placeholder_reveals_caret_on_mouse_and_keyboard_focus(window):
     root.update()
     assert not dialog._url_placeholder.winfo_ismapped()
     assert dialog.url.get() == 'synthetic'
+
+
+def test_upload_kkp_ews_dialog_collects_case_and_folder(window, monkeypatch, tmp_path):
+    root, app, controller, _messages = window
+    case = ('https://ews.intranet.pajak.go.id/mycase/11111111-2222-4333-8444-555555555555'
+            '?caseId=0123456789abcdef01234567')
+    folder = tmp_path / 'KKP EWS'
+    folder.mkdir()
+    started = []
+
+    def start_upload(url, selected, browser, headless, *, account):
+        started.append((url, selected, browser, headless, account))
+        controller.operation, controller.job_id, controller.active = 'kkp_ews_upload', 'synthetic-upload', True
+        return controller.job_id
+
+    monkeypatch.setattr(controller, 'start_kkp_ews_upload', start_upload, raising=False)
+    app.view.kkp_ews_upload_button.invoke()
+    dialog = app._tool_scope_dialog
+    settle(root)
+    assert dialog.title() == copy_text('tools.kkp_ews_upload')
+    entries = [widget for widget in dialog.winfo_children()[0].winfo_children()
+               for widget in (widget, *widget.winfo_children()) if widget.winfo_class() == 'TEntry']
+    assert len(entries) == 2
+    url_entry, folder_entry = entries
+    assert url_entry.get() == folder_entry.get() == ''
+    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
+    root.update()
+    assert url_entry.instate(['invalid']) and not started
+    url_entry.insert(0, 'https://ews.intranet.pajak.go.id/')
+    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
+    assert url_entry.instate(['invalid']) and not started
+    url_entry.delete(0, 'end')
+    url_entry.insert(0, case)
+    folder_entry.insert(0, str(tmp_path / 'missing'))
+    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
+    assert folder_entry.instate(['invalid']) and not started
+    folder_entry.delete(0, 'end')
+    folder_entry.insert(0, str(folder))
+    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
+    root.update()
+    assert app._tool_scope_dialog is None
+    assert started == [(case, str(folder), app.preferences['browser'],
+                        app.preferences['headless'], app.preferences['identifier'])]
+    assert app.status.get() == copy_text('tools.kkp_ews_upload.preparing')
+    assert app.view.kkp_ews_upload_button.instate(['disabled'])
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                  'percent': 100, 'output': str(folder), 'message': 'Unggahan KKP EWS selesai.'})
+    assert app._result == folder
+
+
+def test_upload_stop_keeps_valid_complete_result_and_controls(window, tmp_path):
+    from spt_desktop.ui_state import begin_export
+
+    root, app, controller, _messages = window
+    folder = tmp_path / 'KKP EWS'
+    folder.mkdir()
+    job_id = 'synthetic-upload-stop'
+    controller.active = True
+    controller.operation = 'kkp_ews_upload'
+    controller.job_id = job_id
+    app._ui_state = begin_export(job_id, '', '')
+    app.view.render(app._ui_state, active=True)
+    app.on_event({'job_id': job_id, 'type': 'progress', 'stage': 'kkp_ews_upload',
+                  'percent': 50, 'message': 'KKP EWS terunggah 1/2.',
+                  'processed': 1, 'total': 2, 'verified': 1})
+    root.update()
+
+    app.stop_button.invoke()
+    root.update()
+    assert controller.stops == 1
+    assert app._ui_state.view_state == 'stopping'
+    assert app.stop_button.instate(['disabled'])
+
+    # Worker exited 0 after its preserved COMPLETE terminal; the controller is idle.
+    controller.active = False
+    controller.returncode = 0
+    app.on_event({'job_id': job_id, 'type': 'terminal', 'stage': 'finished',
+                  'status': 'COMPLETE', 'percent': 100, 'output': str(folder),
+                  'message': 'Unggahan KKP EWS selesai.', 'verified': 2, 'total': 2})
+    root.update()
+
+    assert app._ui_state.terminal_status == 'COMPLETE'
+    assert app._ui_state.view_state == 'complete'
+    assert app._ui_state.output == str(folder)
+    assert app._result == folder
+    assert app.start_button.instate(['!disabled'])
+    assert app.open_button.instate(['!disabled'])
+
+
+def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
+    from spt_desktop.ui_state import begin_export
+
+    root, app, controller, _messages = window
+    folder = tmp_path / 'KKP EWS'
+    folder.mkdir()
+    scope = tmp_path / '0000000000000001 - Synthetic WP' / '2025'
+    controller.job_id = 'a' * 32
+    controller.active = True
+    controller.operation = 'kkp_ews_upload'
+    app._ui_state = begin_export(controller.job_id, '', '')
+    replies = []
+    request_id = 'b' * 32
+    payload = {'folder': str(folder), 'scope': str(scope),
+               'files': ['SPT Badan/Januari - Desember 2025.xlsm'],
+               'field': 'firstFile'}
+    monkeypatch.setattr(controller, 'read_request', lambda event: payload, raising=False)
+    monkeypatch.setattr(controller, 'respond',
+                        lambda kind, req, reply: replies.append((kind, req, reply)) or True,
+                        raising=False)
+    app.on_event({'job_id': controller.job_id, 'type': 'upload_required',
+                  'request_id': request_id, 'stage': 'upload', 'percent': 0,
+                  'message': 'Konfirmasi unggahan KKP EWS.'})
+    root.update()
+    interaction = app._interaction
+    assert interaction is not None and interaction['key'] == (controller.job_id, 'upload', request_id)
+    dialog = interaction['dialog']
+    labels = []
+
+    def collect_labels(widget):
+        for child in widget.winfo_children():
+            if child.winfo_class() == 'TLabel':
+                labels.append(child.cget('text'))
+            collect_labels(child)
+
+    collect_labels(dialog)
+    assert copy_text('upload.scope_label') in labels and str(scope) in labels
+    buttons = tool_buttons(dialog)
+    assert copy_text('upload.confirm') in buttons and copy_text('upload.cancel') in buttons
+    buttons[copy_text('upload.confirm')].invoke()
+    root.update()
+    assert replies == [('upload', request_id, {'upload': True})]
+    assert app._interaction is None
