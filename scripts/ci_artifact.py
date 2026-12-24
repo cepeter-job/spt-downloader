@@ -7,14 +7,50 @@ from pathlib import Path
 
 from build_desktop import validate_report
 from spt_desktop.build_info import is_valid_build_info
-from spt_desktop.runtime import PYTHON_PROFILES
+from spt_desktop.runtime import PYTHON_MIRROR_DIR, PYTHON_PROFILES, WHEELS_DIR
 
 
 BASE_PAYLOAD = ('SPTDownloader.exe', 'LICENSE.txt', 'README.txt', 'build-selftest.json')
 UPDATE_JSON = 'update.json'
 LEGACY_PAYLOAD = BASE_PAYLOAD + ('build-info.json', 'distribution-sbom.json')
 PAYLOAD = LEGACY_PAYLOAD + (UPDATE_JSON,)
+BUNDLE_DIRS = (PYTHON_MIRROR_DIR, WHEELS_DIR)
 MANIFEST = 'SHA256SUMS.txt'
+
+
+def bundle_entries(folder):
+    """Relative payload paths of the optional offline bundle directories.
+
+    wheels/ holds flat .whl files; python-mirror/ holds <tag>/<archive>.tar.gz.
+    Historical artifacts without a bundle keep the flat payload only.
+    """
+    entries = []
+    for dirname in BUNDLE_DIRS:
+        root = Path(folder) / dirname
+        if not root.exists():
+            continue
+        if root.is_symlink() or not root.is_dir():
+            raise ValueError('Bundle entry is not a regular directory: ' + dirname)
+        found = list(root.rglob('*'))
+        files = []
+        for path in found:
+            if path.is_symlink() or not path.is_file():
+                continue
+            relative = path.relative_to(root).as_posix()
+            if dirname == WHEELS_DIR:
+                if '/' in relative or not relative.endswith('.whl'):
+                    raise ValueError('Wheelhouse holds flat .whl files only: ' + relative)
+            elif len(relative.split('/')) != 2 or not relative.endswith('.tar.gz'):
+                raise ValueError('Python mirror holds <tag>/<archive>.tar.gz only: ' + relative)
+            files.append(path.relative_to(folder).as_posix())
+        directories = {path.relative_to(folder).as_posix() for path in found
+                       if path.is_dir() and not path.is_symlink()}
+        expected = {Path(name).parent.as_posix() for name in files} - {dirname}
+        if not files or directories != expected:
+            raise ValueError('Bundle directories hold regular files in reviewed layout only: '
+                             + dirname)
+        entries.extend(files)
+    return tuple(entries)
 
 
 def trusted_main_push():
@@ -23,10 +59,12 @@ def trusted_main_push():
 
 
 def selected_payload(folder):
-    """Require eight files on trusted-main CI, seven on PR/dispatch CI.
+    """Require the flat payload plus the offline bundle on CI, flat-only locally.
 
-    Outside GitHub Actions, accept either exact format so historical artifacts
-    can still be inspected locally without forge event variables.
+    Eight files plus the bundle on trusted-main CI, seven plus the bundle on
+    PR/dispatch CI. Outside GitHub Actions, accept either exact format so
+    historical artifacts can still be inspected locally without forge event
+    variables; there the bundle stays optional for artifacts predating it.
     """
     folder = Path(folder)
     update = folder / UPDATE_JSON
@@ -36,7 +74,14 @@ def selected_payload(folder):
             raise ValueError('update.json is forbidden outside a trusted main push.')
     else:
         with_update = update.exists() or update.is_symlink()
-    return PAYLOAD if with_update else LEGACY_PAYLOAD
+    bundle = bundle_entries(folder)
+    if 'GITHUB_EVENT_NAME' in os.environ or 'GITHUB_REF' in os.environ:
+        present = {name.split('/')[0] for name in bundle}
+        missing = [name for name in BUNDLE_DIRS if name not in present]
+        if missing:
+            raise ValueError('Offline bundle directories are required in CI artifacts: '
+                             + ', '.join(missing))
+    return (PAYLOAD if with_update else LEGACY_PAYLOAD) + bundle
 
 
 def checked_report(folder, python_version):
@@ -151,7 +196,8 @@ def verify(folder, python_version):
     # Periksa isi arsip sebelum hash: manifest yang benar tidak mengesahkan
     # berkas tambahan seperti profil browser atau log pribadi.
     payload = selected_payload(folder)
-    if {path.name for path in folder.iterdir()} != set(payload) | {MANIFEST}:
+    top_level = {name.split('/')[0] for name in payload} | {MANIFEST}
+    if {path.name for path in folder.iterdir()} != top_level:
         raise ValueError('Downloaded artifact differs from the exact context-specific allowlist.')
     checked_report(folder, python_version)
     identity = checked_distribution(folder)

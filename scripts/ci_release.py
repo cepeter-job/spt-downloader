@@ -26,6 +26,29 @@ VERIFICATION = 'provenance-verification.json'
 RELEASE_MANIFEST = 'release-SHA256SUMS.txt'
 ASSETS = (ARCHIVE, RECEIPT, VERIFICATION, *(name + '.sigstore.jsonl' for name in SUBJECTS))
 MAX_ARCHIVE = 512 * 1024 * 1024
+BUNDLE_DIRS = frozenset({'python-mirror', 'wheels'})
+
+
+def _bundle_names(names):
+    """Validate the bundle-shaped subset of archive paths and return it.
+
+    wheels/ holds flat .whl files; python-mirror/ holds <tag>/<archive>.tar.gz
+    with an 8-digit release tag. Any other nested path is refused.
+    """
+    bundle = []
+    for name in sorted(names):
+        parts = name.split('/')
+        if parts[0] not in BUNDLE_DIRS:
+            continue
+        if '\\' in name or not name.endswith(('.whl', '.tar.gz')):
+            raise ValueError('Archive differs from the exact distribution allowlist: ' + name)
+        if parts[0] == 'wheels':
+            if len(parts) != 2 or not name.endswith('.whl'):
+                raise ValueError('Archive differs from the exact distribution allowlist: ' + name)
+        elif len(parts) != 3 or not re.fullmatch(r'[0-9]{8}', parts[1]) or not name.endswith('.tar.gz'):
+            raise ValueError('Archive differs from the exact distribution allowlist: ' + name)
+        bundle.append(name)
+    return bundle
 
 
 def _sha(value, length=40):
@@ -118,12 +141,17 @@ def extract_verified_archive(archive, target, *, digest, size):
     with zipfile.ZipFile(archive) as source:
         entries = source.infolist()
         names = [item.filename for item in entries]
+        flat = {name for name in names if name.split('/')[0] not in BUNDLE_DIRS}
+        bundle = _bundle_names(names)
         if (len(names) != len(set(names))
-                or set(names) not in (DISTRIBUTION_FILES, LEGACY_DISTRIBUTION_FILES)):
+                or flat not in (DISTRIBUTION_FILES, LEGACY_DISTRIBUTION_FILES)
+                or (flat == DISTRIBUTION_FILES and not bundle)
+                or (flat == LEGACY_DISTRIBUTION_FILES and bundle)):
             raise ValueError('Archive differs from the exact distribution allowlist or has duplicate paths.')
         for item in entries:
             kind = stat.S_IFMT(item.external_attr >> 16)
-            limit = MAX_ARCHIVE if item.filename == 'SPTDownloader.exe' else 8 * 1024 * 1024
+            limit = (MAX_ARCHIVE if item.filename == 'SPTDownloader.exe'
+                     or item.filename in set(bundle) else 8 * 1024 * 1024)
             if (item.is_dir() or kind not in (0, stat.S_IFREG) or item.flag_bits & 1
                     or not 0 < item.file_size <= limit):
                 raise ValueError('Archive contains a linked, encrypted or oversized path.')
@@ -132,7 +160,9 @@ def extract_verified_archive(archive, target, *, digest, size):
         target.mkdir(parents=True)
         try:
             for item in entries:
-                with source.open(item) as incoming, (target / item.filename).open('xb') as output:
+                destination = target / item.filename
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with source.open(item) as incoming, destination.open('xb') as output:
                     shutil.copyfileobj(incoming, output)
         except BaseException:
             shutil.rmtree(target)
@@ -208,19 +238,27 @@ def _manifest(folder):
 
 def verify_payload(folder, source):
     """Use the stable delivery schema so older releases do not depend on today's GUI controls."""
-    files = {path.name for path in folder.iterdir()}
-    if (files not in (DISTRIBUTION_FILES, LEGACY_DISTRIBUTION_FILES)
-            or any(path.is_symlink() or not path.is_file() for path in folder.iterdir())):
+    from scripts.ci_artifact import bundle_entries
+
+    names = {path.name for path in folder.iterdir()}
+    bundle = bundle_entries(folder)
+    flat = names - BUNDLE_DIRS
+    if (flat not in (DISTRIBUTION_FILES, LEGACY_DISTRIBUTION_FILES)
+            or (flat == DISTRIBUTION_FILES and not bundle)
+            or (flat == LEGACY_DISTRIBUTION_FILES and bundle)
+            or any(path.is_symlink() or not path.is_file()
+                   for path in folder.iterdir() if path.name not in BUNDLE_DIRS)):
         raise ValueError('Release payload differs from its exact distribution allowlist.')
-    payload = PAYLOAD if files == DISTRIBUTION_FILES else LEGACY_PAYLOAD
-    expected_manifest = ''.join(_hash(folder / name) + '  ' + name + '\n' for name in payload)
+    payload = PAYLOAD if flat == DISTRIBUTION_FILES else LEGACY_PAYLOAD
+    expected_manifest = ''.join(_hash(folder / name) + '  ' + name + '\n'
+                                for name in (*payload, *bundle))
     if (folder / 'SHA256SUMS.txt').read_text(encoding='ascii') != expected_manifest:
         raise ValueError('Release distribution checksum manifest does not match all payload bytes.')
     identity = _json(folder / 'build-info.json')
     if identity != {'schema': 1, 'commit': source['commit'], 'run_id': str(source['run_id']),
                     'run_attempt': source['run_attempt']}:
         raise ValueError('Release build identity does not match its selected source.')
-    if files == DISTRIBUTION_FILES:
+    if flat == DISTRIBUTION_FILES:
         # Reuse the application's canonical build identity schema; do not
         # invent a weaker verifier solely for the Cloudflare update manifest.
         from spt_desktop.build_info import is_valid_build_info

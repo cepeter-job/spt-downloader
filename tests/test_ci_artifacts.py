@@ -2,6 +2,7 @@
 import importlib.util
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,13 @@ def artifact(tmp_path, monkeypatch):
         versions={'python': '3.14.8', 'tcl': '8.6.15', 'tk': '8.6.15',
                   'uv': '0.13.9', 'pyinstaller': '6.22.3'})
     (tmp_path / 'distribution-sbom.json').write_text(json.dumps(sbom), encoding='utf-8')
+    mirror = tmp_path / 'python-mirror' / '20261013'
+    mirror.mkdir(parents=True)
+    (mirror / 'cpython-3.14.8+20261013-x86_64-pc-windows-msvc-install_only_stripped.tar.gz'
+     ).write_bytes(b'SYNTHETIC PYTHON ARCHIVE FIXTURE')
+    wheels = tmp_path / 'wheels'
+    wheels.mkdir()
+    (wheels / 'openpyxl-3.1.5-py2.py3-none-any.whl').write_bytes(b'SYNTHETIC WHEEL FIXTURE')
     return tmp_path
 
 
@@ -66,7 +74,7 @@ def test_readback_checks_each_allowed_file_and_actual_selftest_version(artifact)
     module = verifier()
     module.write_checksums(artifact, '3.14.8')
     module.verify(artifact, '3.14.8')
-    assert len((artifact / 'SHA256SUMS.txt').read_text().splitlines()) == 7
+    assert len((artifact / 'SHA256SUMS.txt').read_text().splitlines()) == 9
     with pytest.raises(ValueError, match='Python'):
         module.verify(artifact, '3.11.17')
 
@@ -242,14 +250,16 @@ def test_release_archive_digest_and_allowlist_are_checked_before_extraction(tmp_
     module = delivery_module('ci_release')
     archive = tmp_path / 'synthetic.zip'
     names = ('SPTDownloader.exe', 'LICENSE.txt', 'README.txt', 'build-selftest.json',
-             'build-info.json', 'distribution-sbom.json', 'update.json', 'SHA256SUMS.txt')
+             'build-info.json', 'distribution-sbom.json', 'update.json', 'SHA256SUMS.txt',
+             'python-mirror/20261013/cpython-3.14.8+20261013-x86_64-pc-windows-msvc-install_only_stripped.tar.gz',
+             'wheels/openpyxl-3.1.5-py2.py3-none-any.whl')
     with zipfile.ZipFile(archive, 'w') as output:
         for name in names:
             output.writestr(name, b'SYNTHETIC ARCHIVE FIXTURE')
     digest = 'sha256:' + hashlib.sha256(archive.read_bytes()).hexdigest()
     target = tmp_path / 'unpacked'
     module.extract_verified_archive(archive, target, digest=digest, size=archive.stat().st_size)
-    assert {path.name for path in target.iterdir()} == set(names)
+    assert {path.name for path in target.iterdir()} == {name.split('/')[0] for name in set(names)}
     with pytest.raises(ValueError, match='digest|checksum'):
         module.extract_verified_archive(archive, tmp_path / 'wrong',
                                         digest='sha256:' + '0' * 64, size=archive.stat().st_size)
@@ -346,7 +356,7 @@ def test_untrusted_builds_use_seven_files_and_cannot_generate_update_json(
         module.write_update_json(artifact, '3.14.8')
     module.write_checksums(artifact, '3.14.8')
     module.verify(artifact, '3.14.8')
-    assert len((artifact / 'SHA256SUMS.txt').read_text(encoding='ascii').splitlines()) == 6
+    assert len((artifact / 'SHA256SUMS.txt').read_text(encoding='ascii').splitlines()) == 8
     assert not (artifact / 'update.json').exists()
 
 
@@ -428,6 +438,8 @@ def test_release_verifies_new_update_manifest_and_retains_legacy_seven_file_supp
         release.verify_payload(artifact, source)
 
     update.unlink()
+    shutil.rmtree(artifact / 'python-mirror')
+    shutil.rmtree(artifact / 'wheels')
     (artifact / 'SHA256SUMS.txt').write_text(
         ''.join(hashlib.sha256((artifact / name).read_bytes()).hexdigest() + '  ' + name + '\n'
                 for name in release.LEGACY_PAYLOAD), encoding='ascii')
@@ -626,6 +638,8 @@ def prepared_release(artifact, tmp_path, monkeypatch):
     with zipfile.ZipFile(archive, 'w') as output:
         for name in module.DISTRIBUTION_FILES:
             output.write(artifact / name, name)
+        for relative in verifier().bundle_entries(artifact):
+            output.write(artifact / relative, relative)
     run, jobs, remote_artifact, identity = source_evidence()
     remote_artifact.update(size_in_bytes=archive.stat().st_size,
                            digest='sha256:' + hashlib.sha256(archive.read_bytes()).hexdigest())
