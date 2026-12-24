@@ -1370,6 +1370,17 @@ not prove a live timeout was fixed.
 <a id="benchmark-dom-versus-json-lokal-tanpa-payload"></a>
 ## DOM versus JSON benchmark (local, no payload)
 
+### Phase profile summary (local, read-only)
+
+`python -m scripts.profile_phases` reads the `diag-*.jsonl` files in the log
+folder and prints one line per timed phase (`phase.completed` events):
+count, total/median/max seconds, failures, plus a category rollup
+(startup & login, inventory browse, detail capture, export, verify, publish)
+with each category's share of the session wall time. Filters:
+`--session`, `--job`, `--role`, `--json`; `--logs` overrides the folder.
+The tool is read-only, runs locally, and its output is operational timing
+information, not verification evidence.
+
 `detail.source` records `source_requested` (`dom`/`json-first`),
 `source_used` (`dom`/`json`), and `source_reason` from fixed categories:
 `dom_requested`, `native_verified`, `capture_incomplete`,
