@@ -1473,7 +1473,8 @@ def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
                'field': 'firstFile'}
     monkeypatch.setattr(controller, 'read_request', lambda event: payload, raising=False)
     monkeypatch.setattr(controller, 'respond',
-                        lambda kind, req, reply: replies.append((kind, req, reply)) or True)
+                        lambda kind, req, reply: replies.append((kind, req, reply)) or True,
+                        raising=False)
     app.on_event({'job_id': controller.job_id, 'type': 'upload_required',
                   'request_id': request_id, 'stage': 'upload', 'percent': 0,
                   'message': 'Konfirmasi unggahan KKP EWS.'})

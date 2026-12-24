@@ -3,6 +3,7 @@ from collections import Counter
 import contextlib
 from dataclasses import dataclass, field
 import io
+import os
 from pathlib import Path
 import re
 import stat
@@ -344,6 +345,8 @@ def _upload_case_state(case, packet):
 
 
 def _upload_base_folder(folder):
+    if isinstance(folder, os.PathLike):
+        folder = os.fspath(folder)
     try:
         base = Path(folder)
     except (TypeError, ValueError):

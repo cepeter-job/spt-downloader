@@ -223,11 +223,18 @@ class _MainViewReflowMixin:
         padding = self.px(8 if tiny else (16 if policy.compact else 24))
         # Keep the compact summary and inputs visible with the larger contact
         # footer, retaining the existing horizontal wrapping measurements.
-        vertical_padding = self.px(8 if tiny else (12 if policy.compact else 24))
+        vertical_padding = self.px(4 if tiny else (8 if policy.compact else 24))
         self.configure(padding=(padding, vertical_padding))
+        chrome_gap = self.px(4 if tiny else (6 if policy.compact else 12))
+        self.header.grid_configure(pady=(0, chrome_gap))
+        self.stage_strip.grid_configure(pady=(0, chrome_gap))
+        self.tools_bar.grid_configure(pady=(self.px(4 if policy.compact else 8), 0))
+        self.action_bar.grid_configure(pady=(self.px(4 if tiny else (6 if policy.compact else 12)),
+                                            self.px(4 if policy.compact else 8)))
         available = self.canvas.winfo_width()
         self.canvas.itemconfigure(self._canvas_window, width=available)
-        gap, summary_width = self.px(10 if policy.compact else policy.gap_dip), self.px(policy.summary_width_dip)
+        gap = self.px(6 if tiny else (8 if policy.compact else policy.gap_dip))
+        summary_width = self.px(policy.summary_width_dip)
         main_width = available if policy.compact else max(1, available - summary_width - gap)
         content_width = max(self.px(160), main_width - self.px(24 if policy.compact else 32))
         policy = layout_policy(self.window.winfo_width() / self.scale, content_width / self.scale)
@@ -237,15 +244,18 @@ class _MainViewReflowMixin:
                      or geometry[1] < self._last_geometry[1] - self.px(12))):
             self._pending_reveal = self._priority_area(self._state)
         self._last_compact, self._last_geometry = policy.compact, geometry
-        self.form.configure(padding=self.px(12 if policy.compact else 16))
-        self.progress_panel.configure(padding=self.px(12 if policy.compact else 16))
+        panel_padding = ((self.px(12), self.px(5 if tiny else 8))
+                         if policy.compact else self.px(16))
+        self.form.configure(padding=panel_padding)
+        self.progress_panel.configure(padding=panel_padding)
         # Grid updates move mapped panels directly. Hiding them first remaps
         # every native child during otherwise unchanged status/layout updates.
         self.workspace.columnconfigure(0, weight=1)
         self.workspace.columnconfigure(1, weight=0, minsize=0 if policy.compact else summary_width)
         self.scope_panel.grid_propagate(policy.compact)
-        self.scope_panel.configure(padding=self.px(8 if policy.compact else 16))
-        self.scope_title.grid_configure(pady=(0, self.px(4 if policy.compact else 12)))
+        self.scope_panel.configure(padding=((self.px(8), self.px(4 if tiny else 6))
+                                            if policy.compact else self.px(16)))
+        self.scope_title.grid_configure(pady=(0, self.px(2 if tiny else (4 if policy.compact else 12))))
         for entry in (self.npwp_entry, self.year_entry):
             entry.grid_configure(pady=(0, self.px(4)) if policy.compact
                                  else (self.px(4), self.px(8)))
@@ -266,8 +276,10 @@ class _MainViewReflowMixin:
         for column in range(4):
             self.stage_strip.columnconfigure(column, weight=1 if column < policy.stage_columns else 0)
         stage_width = max(80, (self.winfo_width() - 2 * padding) // policy.stage_columns - self.px(8))
+        stage_padding = (0, self.px(2 if policy.compact else 4))
         for ordinal, label in enumerate(self.stage_labels):
             label.grid(row=ordinal // policy.stage_columns, column=ordinal % policy.stage_columns, sticky='ew', padx=(0, self.px(8)))
+            label.configure(padding=stage_padding)
             self._wrap(label, stage_width)
         self.fields.columnconfigure(0, weight=3)
         self.fields.columnconfigure(1, weight=0 if policy.form_stacked else 1)
@@ -464,7 +476,8 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
         style = ttk.Style(self)
         style.configure('Action.SPT.TButton', padding=self.px(8))
         style.configure('Action.SPT.Primary.TButton', padding=self.px(8))
-        style.configure('Compact.SPT.TButton', padding=self.px(6))
+        style.configure('Compact.SPT.TButton', font='SPTToolsBody',
+                        padding=(self.px(6), self.px(2)))
         self.tools_bar = ttk.Frame(self, style='SPT.Shell.TFrame')
         self.tools_bar.grid(row=3, column=0, sticky='ew', pady=(self.px(8), 0))
         self.faktur_button = ttk.Button(self.tools_bar, text=copy_text('tools.faktur.compact'),
