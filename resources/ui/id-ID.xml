@@ -564,6 +564,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="tools.kkp_ews_upload.progress">Mengunggah KKP EWS ke EWS</string>
   <string id="upload.title">Konfirmasi unggah KKP EWS</string>
   <string id="upload.summary">Periksa daftar file KKP EWS yang akan diunggah ke kasus ini.</string>
+  <string id="upload.scope_label">Lingkup kasus EWS terverifikasi (NPWP dan tahun pajak)</string>
   <string id="upload.folder_label">Folder KKP EWS</string>
   <string id="upload.field_label">Kolom unggahan EWS</string>
   <string id="upload.field.first">File pertama (FIRST_UPDATE)</string>
@@ -576,12 +577,17 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp_ews_upload.auth">Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.</string>
   <string id="worker.kkp_ews_upload.progress">KKP EWS terunggah {verified}/{total}.</string>
   <string id="worker.kkp_ews_upload.complete">Unggahan KKP EWS selesai.</string>
-  <string id="worker.kkp_ews_upload.partial">Sebagian KKP EWS sudah terunggah, tetapi sebagian gagal. Periksa status EWS.</string>
+  <string id="worker.kkp_ews_upload.partial">Sebagian KKP EWS sudah terunggah ({verified}/{total}), tetapi sebagian gagal. Periksa status EWS.</string>
+  <string id="worker.kkp_ews_upload.partial_cancelled">Unggahan KKP EWS dihentikan setelah {verified}/{total} file terunggah. Periksa status EWS sebelum mengunggah ulang.</string>
+  <string id="worker.kkp_ews_upload.partial_uncertain">Status unggahan KKP EWS tidak dapat dipastikan ({verified}/{total} terkonfirmasi). Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>
   <string id="worker.kkp_ews_upload.cancelled">Unggahan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews_upload.controller_cancelled">Unggahan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews_upload.blocked">Login atau akses kasus EWS belum terverifikasi.</string>
   <string id="worker.kkp_ews_upload.invalid">Kasus, daftar, atau file KKP EWS belum dapat diverifikasi.</string>
   <string id="worker.kkp_ews_upload.folder">Folder KKP EWS tidak ditemukan atau tidak valid.</string>
+  <string id="worker.kkp_ews_upload.scope">Folder KKP EWS tidak cocok dengan NPWP dan tahun pajak kasus EWS yang terverifikasi.</string>
+  <string id="worker.kkp_ews_upload.ambiguous">Nama file KKP EWS ambigu karena memerlukan akhiran tabrakan. Unggahan dibatalkan.</string>
+  <string id="worker.kkp_ews_upload.changed">File KKP EWS berubah setelah verifikasi. Unggahan dibatalkan.</string>
   <string id="worker.kkp_ews_upload.state">Status unggah KKP EWS pada kasus ini tidak dapat diverifikasi.</string>
   <string id="worker.kkp_ews_upload.role">Akun ini belum berwenang mengunggah KKP EWS pada kasus ini.</string>
   <string id="worker.kkp_ews_upload.missing">File KKP EWS yang diunggah belum lengkap di folder terpilih.</string>

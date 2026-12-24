@@ -1463,13 +1463,15 @@ def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
     root, app, controller, _messages = window
     folder = tmp_path / 'KKP EWS'
     folder.mkdir()
+    scope = tmp_path / '0000000000000001 - Synthetic WP' / '2025'
     controller.job_id = 'a' * 32
     controller.active = True
     controller.operation = 'kkp_ews_upload'
     app._ui_state = begin_export(controller.job_id, '', '')
     replies = []
     request_id = 'b' * 32
-    payload = {'folder': str(folder), 'files': ['SPT Badan/Januari - Desember 2025.xlsm'],
+    payload = {'folder': str(folder), 'scope': str(scope),
+               'files': ['SPT Badan/Januari - Desember 2025.xlsm'],
                'field': 'firstFile'}
     monkeypatch.setattr(controller, 'read_request', lambda event: payload, raising=False)
     monkeypatch.setattr(controller, 'respond',
@@ -1482,6 +1484,16 @@ def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
     interaction = app._interaction
     assert interaction is not None and interaction['key'] == (controller.job_id, 'upload', request_id)
     dialog = interaction['dialog']
+    labels = []
+
+    def collect_labels(widget):
+        for child in widget.winfo_children():
+            if child.winfo_class() == 'TLabel':
+                labels.append(child.cget('text'))
+            collect_labels(child)
+
+    collect_labels(dialog)
+    assert copy_text('upload.scope_label') in labels and str(scope) in labels
     buttons = tool_buttons(dialog)
     assert copy_text('upload.confirm') in buttons and copy_text('upload.cancel') in buttons
     buttons[copy_text('upload.confirm')].invoke()

@@ -96,9 +96,16 @@ class Progress:
     def publishing(self):
         self._send('publish',99,'Menyimpan workbook ke Downloads…')
 
-    def finished(self,complete,output,status=None,message=None,*,message_code=None):
+    def finished(self,complete,output,status=None,message=None,*,message_code=None,
+                 verified=None,total=None):
         if self.terminal: raise RuntimeError('Job already finished')
         if complete and not output: raise ValueError('COMPLETE requires verified output')
+        counts = {}
+        if verified is not None or total is not None:
+            if (type(verified) is not int or type(total) is not int
+                    or not 0 <= verified <= total):
+                raise ValueError('Invalid terminal upload counts')
+            counts = {'verified': verified, 'total': total}
         self.terminal = True
         status = status or ('COMPLETE' if complete else 'PARTIAL')
         diagnostics.record('operation.finished', job_id=self.job_id, status=status, stage='finished')
@@ -106,4 +113,5 @@ class Progress:
                    'percent':100 if complete else min(self.percent,99),
                    'status':status,'output':str(output) if output else None,
                    'message':message or ('Selesai; hasil terverifikasi.' if complete else 'PARTIAL: periksa Audit workbook.'),
-                   **({'message_code': message_code} if message_code is not None else {})})
+                   **({'message_code': message_code} if message_code is not None else {}),
+                   **counts})

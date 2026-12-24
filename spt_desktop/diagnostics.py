@@ -155,7 +155,7 @@ ENUMS = {
         'unblock', 'transient_response', 'scope_locked', 'scope_changed', 'existing_output', 'existing_unverified',
         'upload_state', 'upload_role', 'upload_inventory', 'upload_folder', 'upload_missing',
         'upload_workbook', 'upload_rejected', 'upload_empty', 'upload_pending', 'upload_file',
-        'upload_response'}),
+        'upload_response', 'upload_scope', 'upload_ambiguous', 'upload_changed', 'upload_uncertain'}),
     'kkp_ews_boundary': frozenset({'input', 'browser', 'case_open', 'inventory', 'metadata',
                                    'publication', 'upload_preflight', 'upload'}),
     'kkp_ews_outcome': frozenset({'verified', 'blocked', 'error'}),

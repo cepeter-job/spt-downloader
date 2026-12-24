@@ -328,9 +328,11 @@ class _JobConsentMixin:
             if self._kkp_inventory_only:
                 inventory_display_rows(packet)
         if kind == 'upload':
-            if (set(packet) != {'folder', 'files', 'field'}
+            if (set(packet) != {'folder', 'scope', 'files', 'field'}
                     or not isinstance(packet.get('folder'), str) or not packet['folder']
                     or len(packet['folder']) > 4096
+                    or not isinstance(packet.get('scope'), str) or not packet['scope']
+                    or len(packet['scope']) > 4096
                     or packet.get('field') not in ('firstFile', 'finalFile')
                     or not isinstance(packet.get('files'), list) or not packet['files']
                     or len(packet['files']) > 2000
@@ -499,7 +501,11 @@ class _JobLifecycleMixin:
         # Status harus cocok dengan kontrak operasi dan exit code;
         # exit 0 sendiri belum membuktikan keberhasilan.
         expected={'COMPLETE':0,'PARTIAL':2,'BLOCKED':3,'CANCELLED':4,'ERROR':1}
-        if self._cancel.is_set():
+        preserve_upload_partial = (
+            self.operation == 'kkp_ews_upload' and event is not None
+            and event.get('status') == 'PARTIAL'
+            and isinstance(event.get('output'), str) and bool(event.get('output')))
+        if self._cancel.is_set() and not preserve_upload_partial:
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
@@ -508,7 +514,8 @@ class _JobLifecycleMixin:
                                             'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
-        elif event is None or (self.process is not None and expected.get(event['status'])!=exit_code):
+        elif (event is None or (self.process is not None and expected.get(event['status'])!=exit_code)
+              and not (preserve_upload_partial and self.process is not None and exit_code == 2)):
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
                    'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'

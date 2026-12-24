@@ -98,7 +98,17 @@ MESSAGES = {
         'Unggahan KKP EWS selesai.', (), False),
     "kkp_ews_upload.partial": MessageSpec(
         "worker.kkp_ews_upload.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews_upload", 'present',
-        'Sebagian KKP EWS sudah terunggah, tetapi sebagian gagal. Periksa status EWS.', (), False),
+        'Sebagian KKP EWS sudah terunggah ({verified}/{total}), tetapi sebagian gagal. Periksa status EWS.',
+        ('verified', 'total'), False),
+    "kkp_ews_upload.partial_cancelled": MessageSpec(
+        "worker.kkp_ews_upload.partial_cancelled", 'terminal', 'finished', 'PARTIAL', "kkp_ews_upload", 'present',
+        'Unggahan KKP EWS dihentikan setelah {verified}/{total} file terunggah. Periksa status EWS sebelum mengunggah ulang.',
+        ('verified', 'total'), False),
+    "kkp_ews_upload.partial_uncertain": MessageSpec(
+        "worker.kkp_ews_upload.partial_uncertain", 'terminal', 'finished', 'PARTIAL', "kkp_ews_upload", 'present',
+        'Status unggahan KKP EWS tidak dapat dipastikan ({verified}/{total} terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.',
+        ('verified', 'total'), False),
     "kkp_ews_upload.cancelled": MessageSpec(
         "worker.kkp_ews_upload.cancelled", 'terminal', 'finished', 'CANCELLED', "kkp_ews_upload", 'none',
         'Unggahan KKP EWS dihentikan.', (), False),
@@ -114,6 +124,15 @@ MESSAGES = {
     "kkp_ews_upload.folder": MessageSpec(
         "worker.kkp_ews_upload.folder", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
         'Folder KKP EWS tidak ditemukan atau tidak valid.', (), False),
+    "kkp_ews_upload.scope": MessageSpec(
+        "worker.kkp_ews_upload.scope", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Folder KKP EWS tidak cocok dengan NPWP dan tahun pajak kasus EWS yang terverifikasi.', (), False),
+    "kkp_ews_upload.ambiguous": MessageSpec(
+        "worker.kkp_ews_upload.ambiguous", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Nama file KKP EWS ambigu karena memerlukan akhiran tabrakan. Unggahan dibatalkan.', (), False),
+    "kkp_ews_upload.changed": MessageSpec(
+        "worker.kkp_ews_upload.changed", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'File KKP EWS berubah setelah verifikasi. Unggahan dibatalkan.', (), False),
     "kkp_ews_upload.state": MessageSpec(
         "worker.kkp_ews_upload.state", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
         'Status unggah KKP EWS pada kasus ini tidak dapat diverifikasi.', (), False),

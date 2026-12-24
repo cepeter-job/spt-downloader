@@ -1143,9 +1143,11 @@ class _KkpEwsUploadConfirmMixin:
             return
         key, payload = request
         folder = payload.get('folder')
+        scope = payload.get('scope')
         files = payload.get('files')
         field_name = payload.get('field')
         if (not isinstance(folder, str) or not folder
+                or not isinstance(scope, str) or not scope
                 or not isinstance(files, list) or not files
                 or any(not isinstance(item, str) or not item for item in files)
                 or field_name not in ('firstFile', 'finalFile')):
@@ -1155,30 +1157,34 @@ class _KkpEwsUploadConfirmMixin:
             return
         interaction = self._new_interaction(key, copy_text('upload.title'))
         dialog = interaction['dialog']
-        configure_dialog(dialog, self.root, size_dip=(720, 520))
+        configure_dialog(dialog, self.root, size_dip=(720, 560))
         px = self.view.px
         frame = ttk.Frame(dialog, padding=px(12), style='SPT.Card.TFrame')
         frame.pack(fill='both', expand=True)
         frame.columnconfigure(0, weight=1)
         ttk.Label(frame, text=copy_text('upload.summary'), style='SPT.Caption.TLabel',
                   wraplength=px(660)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
-        ttk.Label(frame, text=copy_text('upload.folder_label'), style='SPT.Caption.TLabel').grid(
+        ttk.Label(frame, text=copy_text('upload.scope_label'), style='SPT.Caption.TLabel').grid(
             row=1, column=0, sticky='w')
-        ttk.Label(frame, text=folder, style='SPT.Label.TLabel', wraplength=px(660)).grid(
+        ttk.Label(frame, text=scope, style='SPT.Label.TLabel', wraplength=px(660)).grid(
             row=2, column=0, sticky='w')
-        ttk.Label(frame, text=copy_text('upload.field_label'), style='SPT.Caption.TLabel').grid(
+        ttk.Label(frame, text=copy_text('upload.folder_label'), style='SPT.Caption.TLabel').grid(
             row=3, column=0, sticky='w', pady=(px(8), 0))
+        ttk.Label(frame, text=folder, style='SPT.Label.TLabel', wraplength=px(660)).grid(
+            row=4, column=0, sticky='w')
+        ttk.Label(frame, text=copy_text('upload.field_label'), style='SPT.Caption.TLabel').grid(
+            row=5, column=0, sticky='w', pady=(px(8), 0))
         field_text = copy_text('upload.field.first' if field_name == 'firstFile' else 'upload.field.final')
-        ttk.Label(frame, text=field_text, style='SPT.Label.TLabel').grid(row=4, column=0, sticky='w')
+        ttk.Label(frame, text=field_text, style='SPT.Label.TLabel').grid(row=6, column=0, sticky='w')
         ttk.Label(frame, text=copy_text('upload.files_label'), style='SPT.Caption.TLabel').grid(
-            row=5, column=0, sticky='w', pady=(px(8), px(4)))
+            row=7, column=0, sticky='w', pady=(px(8), px(4)))
         listbox = tk.Listbox(frame, height=min(12, max(4, len(files))), exportselection=False)
         for item in files:
             listbox.insert('end', item)
-        listbox.grid(row=6, column=0, sticky='nsew')
-        frame.rowconfigure(6, weight=1)
+        listbox.grid(row=8, column=0, sticky='nsew')
+        frame.rowconfigure(8, weight=1)
         buttons = ttk.Frame(frame, style='SPT.Card.TFrame')
-        buttons.grid(row=7, column=0, sticky='e', pady=(px(12), 0))
+        buttons.grid(row=9, column=0, sticky='e', pady=(px(12), 0))
 
         def decide(upload):
             self._reply_interaction(interaction, {'upload': upload})

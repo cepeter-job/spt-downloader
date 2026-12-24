@@ -37,7 +37,7 @@ detail faktur** use NPWP and tax year entered in tool's own dialog. **Unduh
 MPN** uses only scoped acquisition per [MPN contract](mpn.md) for that year.
 **Coretax KKP Generator** uses own case and period fields. **Upload KKP
 EWS** uses its case URL and folder dialog and requires private upload
-confirmation before any POST.
+confirmation showing verified taxpayer/year scope and file list before any POST.
 SPT PPh 21 matches exactly PPh Pasal 21/26. SPT Unifikasi matches exactly
 PPh Unifikasi (case-insensitive full captions). Each combines independently
 with PPN and latest-model modifier. Rank whole inventory before
