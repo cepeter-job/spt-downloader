@@ -2180,9 +2180,12 @@ def test_plan_ews_uploads_refuses_bad_status_role_missing_scope_and_supervisory_
             plan_ews_uploads(case, packet, folder, downloads=tmp_path, scope=scope)
     wrong_taxpayer, _ = _upload_folder(tmp_path, npwp='0000000000000002')
     wrong_year, _ = _upload_folder(tmp_path, year='2024')
-    for wrong in (wrong_taxpayer, wrong_year, tmp_path / 'KKP EWS'):
+    for wrong in (wrong_taxpayer, wrong_year):
         with pytest.raises(EwsRefused, match='upload_scope'):
             plan_ews_uploads(case, _upload_packet(), wrong, downloads=tmp_path, scope=scope)
+    with pytest.raises(EwsRefused, match='upload_folder'):
+        plan_ews_uploads(case, _upload_packet(), tmp_path / 'KKP EWS',
+                         downloads=tmp_path, scope=scope)
     (folder / 'SPT PPh 21' / 'Januari 2025.xlsm').unlink()
     with pytest.raises(EwsRefused, match='upload_missing'):
         plan_ews_uploads(case, _upload_packet(), folder, downloads=tmp_path, scope=scope)
