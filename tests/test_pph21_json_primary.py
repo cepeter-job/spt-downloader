@@ -7,7 +7,7 @@ import pytest
 from coretax_json import JsonSafetyError
 from coretax_masa_json import adapt_masa_detail, check_masa_request_identities
 from masa_json_fixtures import RECORD, FOREIGN, SCOPE, selected
-from support_pph21_primary import TAX, ENDPOINT, case, source  # noqa: F401
+from support_pph21_primary import ENDPOINT, case, source
 
 @pytest.mark.parametrize('identity', [FOREIGN, ' ' + RECORD, None, True, 1])
 def test_primary_request_rejects_foreign_or_nonliteral_record_before_projection(identity):
