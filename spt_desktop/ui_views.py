@@ -311,6 +311,12 @@ class _MainViewReflowMixin:
             # during the next idle; reveal against its settled measurements.
             self._reveal_after = self.after(60, self._reveal_priority)
 
+    def _update_scrollregion(self, event=None):
+        if not self._disposed:
+            self.canvas.configure(scrollregion=self.canvas.bbox('all'))
+
+
+class _MainViewButtonLayoutMixin:
     def _layout_action_buttons(self, outer, action_gap):
         last_action = len(self._actions) - 1
         action_width = sum(button.winfo_reqwidth() for button in self._actions) + last_action * action_gap
@@ -335,10 +341,6 @@ class _MainViewReflowMixin:
                 button.grid(row=row_index, column=column, sticky='w',
                             padx=(0, action_gap if column < len(row_buttons) - 1 else 0),
                             pady=(self.px(4) if row_index else 0, 0))
-
-    def _update_scrollregion(self, event=None):
-        if not self._disposed:
-            self.canvas.configure(scrollregion=self.canvas.bbox('all'))
 
 
 class _MainViewLifecycleMixin:
@@ -385,7 +387,8 @@ class _MainViewLifecycleMixin:
         self._root_bindings.clear()
 
 
-class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMixin, ttk.Frame):
+class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewButtonLayoutMixin,
+               _MainViewLifecycleMixin, ttk.Frame):
     def __init__(self, master, *, year_default: str, on_start: Callable[[], object],
                  on_stop: Callable[[], object], on_settings: Callable[[], object],
                  on_open_result: Callable[[], object], on_tools: Callable[[], object] | None = None,
