@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from coretax import _select_cli_tax_scope
+import coretax
 from coretax_resume import load_resume_inventory
 
 
@@ -23,7 +23,7 @@ def test_corporate_scope_persists_only_matching_record_ids(tmp_path, mode):
         'scope_description': 'Synthetic inventory', 'complete': False,
     }
     (tmp_path / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
-    chosen = _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-badan-only', detail_source=mode)
+    chosen = coretax._select_cli_tax_scope(inventory, tmp_path, scope_key='spt-badan-only', detail_source=mode)
     assert [r['record_id'] for r in chosen['records']] == ['fake-2']
     assert chosen['selection']['inventory_count'] == 3
     assert chosen['cli_detail_scope'] == 'spt-badan-only'
@@ -39,7 +39,7 @@ def test_no_corporate_candidate_refuses_to_select(tmp_path):
     inventory = {
         'records': [{'record_id': 'fake-1', 'meta': {'Jenis Pajak': 'PPN'}}]}
     with pytest.raises(RuntimeError, match='No inventoried PPh Badan'):
-        _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-badan-only', detail_source='dom')
+        coretax._select_cli_tax_scope(inventory, tmp_path, scope_key='spt-badan-only', detail_source='dom')
     assert not (tmp_path / 'selection.json').exists()
 
 
@@ -60,7 +60,7 @@ def test_masa_scope_persists_only_matching_record_ids(tmp_path, scope_key, tax_n
         'scope_description': 'Synthetic inventory', 'complete': False,
     }
     (tmp_path / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
-    chosen = _select_cli_tax_scope(inventory, tmp_path, scope_key=scope_key, detail_source='dom')
+    chosen = coretax._select_cli_tax_scope(inventory, tmp_path, scope_key=scope_key, detail_source='dom')
     assert [r['record_id'] for r in chosen['records']] == [expected_id]
     assert chosen['selection']['inventory_count'] == 4
     assert chosen['cli_detail_scope'] == scope_key
@@ -74,7 +74,7 @@ def test_masa_scope_without_candidate_refuses(tmp_path):
     inventory = {
         'records': [{'record_id': 'fake-1', 'meta': {'Jenis Pajak': 'PPh Badan'}}]}
     with pytest.raises(RuntimeError, match='No inventoried PPN'):
-        _select_cli_tax_scope(inventory, tmp_path, scope_key='spt-ppn-only', detail_source='dom')
+        coretax._select_cli_tax_scope(inventory, tmp_path, scope_key='spt-ppn-only', detail_source='dom')
     assert not (tmp_path / 'selection.json').exists()
 
 
@@ -86,7 +86,6 @@ def test_masa_scope_without_candidate_refuses(tmp_path):
     ['--spt-only', 'ppn', '--inventory-only'],
 ])
 def test_spt_only_rejects_invalid_or_incompatible_modes(argv):
-    import coretax
     with pytest.raises(SystemExit, match='2'):
         coretax._main([*argv, '--non-interactive'])
 
@@ -94,7 +93,6 @@ def test_spt_only_rejects_invalid_or_incompatible_modes(argv):
 @pytest.mark.parametrize('mode', ['dom', 'json-only'])
 def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mode):
     from types import SimpleNamespace
-    import coretax
     from support_browser_protocol import SignalSource
 
     inv = {
@@ -171,7 +169,6 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
 
 @pytest.mark.parametrize('other_option', ['--inventory-only', '--from-json'])
 def test_corporate_only_disallows_non_detail_modes(tmp_path, other_option):
-    import coretax
     args = ['--spt-badan-only', other_option]
     if other_option == '--from-json':
         args.append(str(tmp_path / 'fake-run.json'))
@@ -180,7 +177,6 @@ def test_corporate_only_disallows_non_detail_modes(tmp_path, other_option):
 
 
 def test_corporate_only_resume_without_selection_fails_closed(tmp_path):
-    import coretax
     existing = {
         'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
         'records': [{'record_id': 'fake-corp',
@@ -209,7 +205,7 @@ def _interrupted_ppn_scope_folder(tmp_path):
     folder = tmp_path / 'result'
     folder.mkdir()
     (folder / 'inventory.json').write_text(json.dumps(inv), encoding='utf-8')
-    chosen = _select_cli_tax_scope(inv, folder, scope_key='spt-ppn-only', detail_source='dom')
+    chosen = coretax._select_cli_tax_scope(inv, folder, scope_key='spt-ppn-only', detail_source='dom')
     assert chosen['cli_detail_scope'] == 'spt-ppn-only'
     # Crash window: selection.json moved atomically into place with the scope,
     # but the scoped run.json overwrite has not happened. run.json is still the
@@ -222,7 +218,6 @@ def _interrupted_ppn_scope_folder(tmp_path):
 
 
 def test_interrupted_scoped_resume_refuses_before_browser(tmp_path, monkeypatch):
-    import coretax
     folder = _interrupted_ppn_scope_folder(tmp_path)
 
     def no_browser(*args, **kwargs):
@@ -245,7 +240,6 @@ def test_interrupted_scoped_resume_refuses_before_browser(tmp_path, monkeypatch)
 
 def test_interrupted_scoped_resume_matching_scope_skips_mpn(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    import coretax
     from support_browser_protocol import SignalSource
 
     folder = _interrupted_ppn_scope_folder(tmp_path)
@@ -294,7 +288,6 @@ def test_interrupted_scoped_resume_matching_scope_skips_mpn(tmp_path, monkeypatc
 
 
 def test_legacy_badan_unreadable_aggregate_refuses_flagless_resume(tmp_path, monkeypatch):
-    import coretax
     inv = {
         'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
         'taxpayer_name': 'Synthetic company',
@@ -308,7 +301,7 @@ def test_legacy_badan_unreadable_aggregate_refuses_flagless_resume(tmp_path, mon
     folder = tmp_path / 'legacy-badan'
     folder.mkdir()
     (folder / 'inventory.json').write_text(json.dumps(inv), encoding='utf-8')
-    _select_cli_tax_scope(inv, folder, scope_key='spt-badan-only', detail_source='dom')
+    coretax._select_cli_tax_scope(inv, folder, scope_key='spt-badan-only', detail_source='dom')
     # Old-format selection.json predates the durable scope key.
     manifest = json.loads((folder / 'selection.json').read_text(encoding='utf-8'))
     manifest.pop('cli_detail_scope', None)
@@ -332,7 +325,6 @@ def test_legacy_badan_unreadable_aggregate_refuses_flagless_resume(tmp_path, mon
 
 @pytest.mark.parametrize('bad_scope', [None, 'spt-bogus-only'])
 def test_invalid_persisted_scope_refused_before_browser(tmp_path, monkeypatch, bad_scope):
-    import coretax
     folder = _interrupted_ppn_scope_folder(tmp_path)
     manifest = json.loads((folder / 'selection.json').read_text(encoding='utf-8'))
     manifest['cli_detail_scope'] = bad_scope  # None serializes to JSON null

@@ -76,7 +76,7 @@ def test_work_area_failure_preserves_window_manager_geometry(monkeypatch):
 def test_dialog_sizes_leave_parent_unchanged():
     from spt_desktop import ui_theme
     import tkinter as tk
-    from tkinter import ttk
+    import tkinter.ttk as ttk
     root = tk.Tk()
     try:
         ui_theme.configure_theme(root)

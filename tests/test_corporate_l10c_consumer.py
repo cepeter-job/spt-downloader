@@ -9,7 +9,6 @@ import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
 import coretax_json as adapter
-from coretax_json import JsonSafetyError
 from test_corporate_l10c_candidate_export import envelope
 from test_corporate_l7_native import selected, packet, bindings as legacy_bindings
 from test_corporate_l10c_lifetime import proof as history
@@ -467,7 +466,7 @@ def test_observer_descriptor_consumer_contract_without_claiming_loaded_portal_cu
 def test_mixed_c_fact_is_fatal_before_consumer_fallback(consumer_contract):
     packets, record, observed = inputs()
     packets[2]['context']['corporate_l10c_lifetime']['attempt'] = 'b' * 32
-    with pytest.raises(JsonSafetyError):
+    with pytest.raises(adapter.JsonSafetyError):
         adapter.adapt_corporate_detail(packets, record, corpus.SCOPE, observed)
 
 

@@ -12,7 +12,6 @@ from openpyxl import load_workbook
 
 import coretax
 import coretax_browser as driver
-import coretax_json as adapter
 from coretax_corporate import observe_forms
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
@@ -200,7 +199,7 @@ def test_owned_live_l3_native_source_held_replay_and_saved_workbook_keep_indepen
 
     monkeypatch.setattr(driver, 'CIT_SOURCE_SHA256', fixture.pins[ASSET])
     monkeypatch.setattr(driver, 'observe_corporate_forms', observe)
-    monkeypatch.setattr(adapter, 'adapt_corporate_detail', project)
+    monkeypatch.setattr('coretax_json.adapt_corporate_detail', project)
     monkeypatch.setattr(driver.diagnostics, 'record', record)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:

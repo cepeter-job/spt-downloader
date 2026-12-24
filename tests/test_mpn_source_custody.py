@@ -6,15 +6,14 @@ import json
 import pytest
 
 from coretax_mpn import MpnSafetyError, MpnUnsupported, ORIGIN
-from coretax_mpn_ui import AccountingUI, REFERENCE_PATH
+import coretax_mpn_ui as module
 from test_mpn import scope_run
 from test_mpn_browser import Page
 
 
 def source_ui(tmp_path, monkeypatch):
-    import coretax_mpn_ui as module
     page = Page()
-    ui = AccountingUI(page, scope_run(), tmp_path)
+    ui = module.AccountingUI(page, scope_run(), tmp_path)
     ui.observer.begin_navigation(ui.url)
     ui.observer.on_navigation(page.main_frame)
     raw = b'/* synthetic script */'
@@ -52,7 +51,7 @@ def test_direct_request_refuses_list_refresh_during_ownership_probe(tmp_path, mo
 def test_parent_reference_caption_uses_pinned_defined_string_branch_without_raw_alias(
         reference_type,kind,detail,number,expected):
     from copy import deepcopy
-    ui=AccountingUI.__new__(AccountingUI)
+    ui=module.AccountingUI.__new__(module.AccountingUI)
     header={'ReferenceType':reference_type,'AccountingTypeCode':kind,'AccountingTypeDetailCode':detail,
             'ReferenceNumber':number,'Reference':'SYNTHETIC RAW LINK FIELD'}
     before=deepcopy(header)
@@ -153,7 +152,6 @@ def test_combined_fatal_source_and_grid_failure_pumped_by_identity_rpc_stays_fat
 
 @pytest.mark.parametrize('late', ['source_safety', 'document', 'grid_failure', 'pending', 'sequence', 'source_sequence'])
 def test_final_provider_rpc_cannot_hide_owned_failure_or_late_evidence(tmp_path, monkeypatch, late):
-    import coretax_mpn_ui as module
     ui, path, _ = source_ui(tmp_path, monkeypatch)
     clock = iter([10, 11])
     monkeypatch.setattr(module.time, 'monotonic', lambda: next(clock, 11))
@@ -248,7 +246,7 @@ def test_final_sampling_refuses_active_source_even_if_it_settles_during_state_rp
 @pytest.mark.parametrize('method,kind', [('POST', 'xhr'), ('HEAD', 'fetch'), ('GET', 'script')])
 def test_nonqualifying_reference_observations_are_ignored(tmp_path, monkeypatch, method, kind):
     ui, _, _ = source_ui(tmp_path, monkeypatch)
-    observed, reads = request(ui, REFERENCE_PATH, b'{}', method=method, kind=kind)
+    observed, reads = request(ui, module.REFERENCE_PATH, b'{}', method=method, kind=kind)
     ui._source_request(observed)
     assert not ui.source_pending, 'Nonqualifying reference observation was admitted'
     ui._source_finished(observed)
@@ -272,13 +270,13 @@ def test_exact_get_reference_still_binds_original_bytes_and_reviewed_catalogs(tm
         {'ReferenceDataType': name, 'Checksum': 'synthetic-version', 'Details': []}
         for name in ('ACCOUNTING_TYPE', 'ACCOUNTING_TYPE_DETAIL',
                      'REVENUE_CHART_OF_ACCOUNTS_6_DIGITS_SEGMENT', 'PERIOD')]}).encode()
-    observed, reads = request(ui, REFERENCE_PATH, raw, kind=kind)
+    observed, reads = request(ui, module.REFERENCE_PATH, raw, kind=kind)
     ui._source_request(observed)
     ui._source_finished(observed)
     ui._stop()
     assert reads == [True] and ui.reference_raw == raw
     assert len(ui.catalogs) == 4 and ui.catalog == {}
-    changed, _ = request(ui, REFERENCE_PATH, raw + b' ', kind=kind)
+    changed, _ = request(ui, module.REFERENCE_PATH, raw + b' ', kind=kind)
     ui._source_request(changed)
     ui._source_finished(changed)
     with pytest.raises(MpnSafetyError):
@@ -458,13 +456,12 @@ def test_nonownership_source_refusal_has_no_ownership_reason(tmp_path, monkeypat
 
 
 def test_alternate_reference_request_never_enters_source_custody(tmp_path, monkeypatch):
-    from coretax_mpn_ui import _other_reference_get
     ui, _, _=source_ui(tmp_path,monkeypatch)
     try:
         candidate=ORIGIN + '/referencedata/api/currentreferencedata/id-ID/ALTERNATE_SYNTHETIC'
-        assert _other_reference_get(candidate)
-        assert not _other_reference_get(ORIGIN + REFERENCE_PATH)
-        assert not _other_reference_get('https://synthetic.invalid/referencedata/api/currentreferencedata/id-ID/A')
+        assert module._other_reference_get(candidate)
+        assert not module._other_reference_get(ORIGIN + module.REFERENCE_PATH)
+        assert not module._other_reference_get('https://synthetic.invalid/referencedata/api/currentreferencedata/id-ID/A')
         request=SimpleNamespace(method='GET', resource_type='fetch',
                                 frame=ui.page.main_frame, url=candidate)
         ui._source_request(request)

@@ -7,6 +7,7 @@ import pytest
 import coretax_corporate_projection as projection
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from test_corporate_induk_projection import main_form
 from test_corporate_l7_native import FRAME, REQUEST, selected
 from test_corporate_l8_native import packet as lifetime_packet
@@ -38,13 +39,10 @@ def source(**overrides):
     identity.update(values)
     current = corpus.current_form()
     current['MainFormData'] = identity
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'Name': 'SYNTHETIC COMPANY',
-        'Email': 'SYNTHETIC@EXAMPLE.INVALID', 'PhoneNumber': '0000000000',
-        'PeriodYear': 2025, 'PeriodMonthStart': 1, 'PeriodMonthEnd': 12,
-        'IsDraft': True, 'IsMigrated': False,
-        'ReturnSheetStatusCode': 'SUBMITTED', 'ReturnSheetModel': 'NORMAL',
-        'PreviousFormData': None, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(current)}}
+    return shared.envelope(current, extra={
+        'Name': 'SYNTHETIC COMPANY', 'Email': 'SYNTHETIC@EXAMPLE.INVALID',
+        'PhoneNumber': '0000000000', 'PeriodMonthStart': 1, 'PeriodMonthEnd': 12,
+        'IsMigrated': False})
 
 
 def bindings():

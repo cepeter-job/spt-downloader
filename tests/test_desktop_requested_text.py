@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import gc
 import json
 import tkinter as tk
-from tkinter import ttk
+import tkinter.ttk as ttk
 
 import pytest
 
@@ -127,12 +127,12 @@ def test_requested_background_checkbox_retains_preference_and_start_binding(tmp_
 
 
 def test_self_test_reports_actual_requested_widget_text_without_accounts(tmp_path, monkeypatch):
-    from spt_gui import self_test
+    import spt_gui
     monkeypatch.setattr(app_module, 'JobController', lambda *args, **kwargs: Controller())
     monkeypatch.setattr(app_module, 'save_login', forbidden_credentials)
     monkeypatch.setattr(app_module, 'delete_login', forbidden_credentials)
     report = tmp_path / 'actual-source-selftest.json'
-    assert self_test(report) == 0
+    assert spt_gui.self_test(report) == 0
     data = json.loads(report.read_text(encoding='utf-8'))
     assert data.get('ui_text') == EXPECTED_TEXT
     assert data['live_scrape'] is False and data['credentials_accessed'] is False

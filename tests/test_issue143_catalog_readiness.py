@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from coretax_mpn import MpnUnsupported
-from coretax_mpn_ui import AccountingUI
+import coretax_mpn_ui as module
 from spt_desktop import diagnostics
 from test_diagnostics import records
 from test_mpn_parent_binding_diagnostics import inspected_binding, COLUMNS, SECRET
@@ -21,7 +21,7 @@ from test_mpn_parent_binding_diagnostics import inspected_binding, COLUMNS, SECR
 ])
 def test_freeze_reports_reference_provenance_without_requesting_new_catalog(
         tmp_path, request_seen, accepted, expected):
-    ui = AccountingUI.__new__(AccountingUI)
+    ui = module.AccountingUI.__new__(module.AccountingUI)
     ui.catalog_frozen = False
     ui.source_pending = {}
     ui.reference_request_seen = request_seen
@@ -39,7 +39,7 @@ def test_freeze_reports_reference_provenance_without_requesting_new_catalog(
 
 
 def test_freeze_waits_for_in_flight_source_processing(tmp_path):
-    ui = AccountingUI.__new__(AccountingUI)
+    ui = module.AccountingUI.__new__(module.AccountingUI)
     ui.catalog_frozen = False
     ui.source_pending = {}
     ui.source_active = 1
@@ -72,8 +72,7 @@ def test_freeze_waits_for_in_flight_source_processing(tmp_path):
 
 
 def test_freeze_deadline_refuses_never_settling_active_source(tmp_path, monkeypatch):
-    import coretax_mpn_ui as module
-    ui = AccountingUI.__new__(AccountingUI)
+    ui = module.AccountingUI.__new__(module.AccountingUI)
     ui.catalog_frozen = False
     ui.source_pending = {}
     ui.source_active = 1

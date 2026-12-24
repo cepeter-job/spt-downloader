@@ -1,13 +1,29 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_REFERENCE_REQUESTS, Decimal, DecimalException, L10C_BODY,
-    L10C_CONTROL_BUILDS, L10C_CONTROL_KIND, L10C_HEADERS, L10C_ROOT,
-    L10C_UNPROJECTED_REASON, ORIGIN, _CorporateNumber, _L10C_COLUMNS,
-    _L10C_QUESTION, _MAX_INTEGER, _UnsupportedMetadata, _closed_form_complete,
-    _closed_form_expectation, _current_induk_visibility, _decimal, _evidence,
-    _number, _project_corporate_catalog, deepcopy, re,
-)
+CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
+Decimal = _core.Decimal
+DecimalException = _core.DecimalException
+L10C_BODY = _core.L10C_BODY
+L10C_CONTROL_BUILDS = _core.L10C_CONTROL_BUILDS
+L10C_CONTROL_KIND = _core.L10C_CONTROL_KIND
+L10C_HEADERS = _core.L10C_HEADERS
+L10C_ROOT = _core.L10C_ROOT
+L10C_UNPROJECTED_REASON = _core.L10C_UNPROJECTED_REASON
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_L10C_COLUMNS = _core._L10C_COLUMNS
+_L10C_QUESTION = _core._L10C_QUESTION
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_closed_form_complete = _core._closed_form_complete
+_closed_form_expectation = _core._closed_form_expectation
+_current_induk_visibility = _core._current_induk_visibility
+_decimal = _core._decimal
+_evidence = _core._evidence
+_number = _core._number
+_project_corporate_catalog = _core._project_corporate_catalog
+deepcopy = _core.deepcopy
+re = _core.re
 
 
 def l10c_controls_reviewed(builds):

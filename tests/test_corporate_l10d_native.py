@@ -9,6 +9,7 @@ import coretax
 from coretax_build_pins import load_build_pins
 from coretax_json import JsonSafetyError, adapt_corporate_detail, has_audit_dump_tables
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from test_corporate_l7_native import FRAME, REQUEST, selected
 from test_corporate_l10d_custody import ROOT, CHECKS, DATES, source
 
@@ -22,10 +23,7 @@ def envelope():
     form = corpus.current_form()
     form.update(source())
     form['MainFormData']['IsObligationTransferPricing'] = 1
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025,
-        'IsDraft': True, 'IsObligationTransferPricing': 1,
-        'ReturnSheetStatusCode': 'SUBMITTED', 'ReturnSheetModel': 'NORMAL',
-        'PreviousFormData': None, 'LastSubmittedFormData': None, 'CurrentFormData': corpus.wire(form)}}
+    return shared.envelope(form, extra={'IsObligationTransferPricing': 1})
 
 
 def packet(value=None, sequence=1):
