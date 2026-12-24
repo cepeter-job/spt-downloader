@@ -8,7 +8,6 @@ import coretax
 import coretax_browser
 import coretax_resume
 import coretax_run_json
-from coretax_browser import _atomic_checkpoint
 from spt_desktop import diagnostics
 from spt_desktop import job_pruning as pruning
 from spt_desktop import publication_recovery
@@ -19,14 +18,14 @@ from support_selected_capture import synthetic_browser
 
 def test_run_json_writer_compacts_and_fails_closed_above_bound(tmp_path, monkeypatch):
     path = tmp_path / 'run.json'
-    _atomic_checkpoint(path, {'a': 1, 'text': 'synthetic'})
+    coretax_browser._atomic_checkpoint(path, {'a': 1, 'text': 'synthetic'})
     assert path.read_bytes() == b'{"a":1,"text":"synthetic"}'
     assert coretax_run_json.load_run_json(path) == {'a': 1, 'text': 'synthetic'}
     old = path.read_bytes()
 
     monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 16)
     with pytest.raises(coretax_run_json.RunJsonTooLarge, match='run.json exceeds'):
-        _atomic_checkpoint(path, {'text': 'x' * 100})
+        coretax_browser._atomic_checkpoint(path, {'text': 'x' * 100})
     assert path.read_bytes() == old
     assert not list(tmp_path.glob('run.json.*.tmp'))
 

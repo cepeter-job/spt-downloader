@@ -16,6 +16,7 @@ import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l1d_observer_fixture import Fixture as BaseFixture, ASSET
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from test_corporate_l10a_projection import (
     FRAME, GRID, ROOT, grid_packet, observed, owned, request, row, selected,
 )
@@ -32,17 +33,15 @@ CHAIN = ['rshshr-citr-l10a-form', OWNER, 'ui-grid', 'p-table', 'table']
 def envelope():
     form = corpus.current_form()
     form['MainFormData']['IsTransactionWithRelated'] = 1
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025,
-        'IsDraft': True, 'ReturnSheetStatusCode': 'SUBMITTED', 'ReturnSheetModel': 'NORMAL',
-        'PreviousFormData': None, 'LastSubmittedFormData': None, 'IsTransactionWithRelated': 1,
-        'CurrentFormData': corpus.wire(form)}}
+    return shared.envelope(form, extra={'IsTransactionWithRelated': 1})
 
 
 def catalog(kind):
     code = 'IDN' if kind == 'COUNTRY_CODE' else '01'
-    return [{'ReferenceDataType': kind, 'language': 'id-ID', 'Details': [
-        {'Code': code, 'CodeDescription': 'Z SYNTHETIC ' + kind, 'ValidTo': None, 'ValidFrom': None},
-        {'Code': code, 'CodeDescription': 'A SYNTHETIC ' + kind, 'ValidTo': None, 'ValidFrom': None}]}]
+    return shared.catalog(kind, [
+        (code, 'Z SYNTHETIC ' + kind),
+        (code, 'A SYNTHETIC ' + kind),
+    ])
 
 
 def marker(pins=None):

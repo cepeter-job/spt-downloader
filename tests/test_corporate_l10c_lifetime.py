@@ -7,7 +7,6 @@ import pytest
 
 import coretax_json as adapter
 from coretax_browser import CaptureCancelled
-from coretax_json import JsonSafetyError
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from support_json_network import exchange
 from test_corporate_component_lifetime import setup, selected, begin, navigate, LIST, DETAIL, SCOPE
@@ -69,7 +68,7 @@ def test_l10c_manifest_validator_requires_every_exact_original_fact(key, mutatio
         del value[key]
     else:
         value[key] = 1
-    with pytest.raises(JsonSafetyError):
+    with pytest.raises(adapter.JsonSafetyError):
         validate(value, **options)
 
 
@@ -121,9 +120,9 @@ def test_l10c_live_and_held_readers_reject_attestation_overrides(tmp_path, defec
         saved = {**changed, 'manifest': saved['manifest'], 'manifest_sha256': hashlib.sha256(raw).hexdigest()}
         capture._manifest_hash, capture._result = saved['manifest_sha256'], deepcopy(saved)
         record['detail_url'] = DETAIL
-        with pytest.raises(JsonSafetyError):
+        with pytest.raises(adapter.JsonSafetyError):
             list(capture.iter_bodies())
-        with pytest.raises(JsonSafetyError):
+        with pytest.raises(adapter.JsonSafetyError):
             checkpoint_bodies(tmp_path, saved, record, SCOPE)
 
 
@@ -138,7 +137,7 @@ def test_l10c_final_drain_cannot_reuse_an_earlier_child_candidate(tmp_path, stat
         assert boundaries(capture)
         guard.state[{'changed': 'changed', 'unavailable': 'available', 'incomplete': 'complete'}[state]] = state == 'changed'
         if state == 'changed':
-            with pytest.raises(JsonSafetyError):
+            with pytest.raises(adapter.JsonSafetyError):
                 capture.drain()
         else:
             assert 'corporate_l10c_lifetime' not in capture.drain()
@@ -255,7 +254,7 @@ def test_c_final_rpc_rechecks_sticky_parent_route_change_without_another_browser
             navigate(page, DETAIL)
 
         guard.on_sample = detour
-        with pytest.raises(JsonSafetyError):
+        with pytest.raises(adapter.JsonSafetyError):
             capture.drain()
 
 
@@ -285,7 +284,7 @@ def test_known_changed_c_state_is_fatal_even_when_final_wrapper_is_malformed(tmp
             'state': {'available': True, 'changed': True, 'complete': True},
             'clock': {'epoch_ms': 2000, 'timezone': 'Asia/Jakarta'}, 'unexpected': None}
             if 'corporate-l10c-final-clock' in source else evaluate(source, args))
-        with pytest.raises(JsonSafetyError, match='L10-C child history changed'):
+        with pytest.raises(adapter.JsonSafetyError, match='L10-C child history changed'):
             capture.drain()
 
 
@@ -319,7 +318,7 @@ def test_adapter_c_history_is_checked_before_any_semantic_fallback(defect):
         packets[0]['context']['corporate_l10c_lifetime']['attempt'] = 'b' * 32
     else:
         del packets[1]['context']['corporate_l10c_lifetime']
-    with pytest.raises(JsonSafetyError):
+    with pytest.raises(adapter.JsonSafetyError):
         adapter.adapt_corporate_detail(packets, record, scope, observed)
 
 
@@ -347,7 +346,7 @@ def test_l10c_unavailable_structure_never_becomes_a_fact(tmp_path, defect):
             capture._l10c_history = guard  # Return test-disowned handle to its cleanup owner.
 
 
-@pytest.mark.parametrize('error', [RuntimeError, JsonSafetyError])
+@pytest.mark.parametrize('error', [RuntimeError, adapter.JsonSafetyError])
 def test_l10c_probe_preserves_safety_but_not_driver_exception_text(tmp_path, error):
     context, page, guard = fixture()
     with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
@@ -361,8 +360,8 @@ def test_l10c_probe_preserves_safety_but_not_driver_exception_text(tmp_path, err
             raise error('SYNTHETIC PRIVATE DRIVER SENTINEL')
 
         guard.evaluate = fail
-        if error is JsonSafetyError:
-            with pytest.raises(JsonSafetyError):
+        if error is adapter.JsonSafetyError:
+            with pytest.raises(adapter.JsonSafetyError):
                 capture.observe_l10c_lifetime()
         else:
             assert capture.observe_l10c_lifetime() is None

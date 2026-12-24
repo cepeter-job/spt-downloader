@@ -52,9 +52,9 @@ def auxiliary(page, payload):
 
 
 def test_owned_route_preserves_exact_auxiliary_read_without_filtering_or_observing_it(browser):
-    from coretax_browser import ListObserver
+    import coretax_browser as driver
     with synthetic_browser(browser) as (page, metrics):
-        observer = ListObserver(page)
+        observer = driver.ListObserver(page)
         try:
             with feature().InventoryFilterRoute(page, 'synthetic-taxpayer', FILTER) as guard:
                 observer.request_filter = guard

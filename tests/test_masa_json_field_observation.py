@@ -5,6 +5,7 @@ import pytest
 
 from coretax_browser import GROUP_JS
 from support_masa_native import browser as browser, observer_module, observed
+from support_observer_fixture_data import PERIOD
 
 TRAPS = r"""() => {
  window.valueReads=0;
@@ -14,15 +15,6 @@ TRAPS = r"""() => {
  for(const element of document.querySelectorAll('.p-dropdown-label'))
    for(const property of ['textContent','innerText'])Object.defineProperty(element,property,{get:trap});
 }"""
-
-PERIOD = """<div class="p-accordion-header"><span class="p-accordion-header-text">A. IDENTITAS PEMOTONG</span></div>
-<div class="p-accordion-content"><div class="form-group row">
-<label ariaLabel="Tax Period" class="col-sm-2 col-form-label">Masa Pajak</label>
-<div class="col-sm-2"><ui-dropdown><p-dropdown><div class="p-dropdown">
-<div class="p-hidden-accessible"><input role="combobox" id="generated-period" value="DOM-PERIOD-TRAP"></div>
-<span class="p-dropdown-label">DOM-LABEL-TRAP</span><div class="p-dropdown-trigger">Open</div>
-</div></p-dropdown></ui-dropdown></div></div></div>"""
-
 
 def metadata(browser, body, tax='PPh Unifikasi', form_name='INDUK'):
     module = observer_module()

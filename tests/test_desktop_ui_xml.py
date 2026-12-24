@@ -30,8 +30,8 @@ def test_compiler_generates_identical_python_constants(tmp_path):
 
 
 def test_xml_is_not_exposed_as_an_external_packaging_resource(tmp_path):
-    from build_desktop import build_command
-    cmd = build_command(tmp_path, tmp_path / 'dist', tmp_path / 'uv.exe')
+    import build_desktop
+    cmd = build_desktop.build_command(tmp_path, tmp_path / 'dist', tmp_path / 'uv.exe')
     assert not any('id-ID.xml' in argument for argument in cmd)
     assert 'from ._ui_copy_generated import STRINGS' in (
         Path(__file__).resolve().parent.parent / 'spt_desktop' / 'ui_copy.py'

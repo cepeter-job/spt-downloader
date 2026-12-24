@@ -4,35 +4,10 @@ import json
 
 import pytest
 
-from coretax_json import JsonSafetyError, ORIGIN
+from coretax_json import JsonSafetyError
 from coretax_masa_json import adapt_masa_detail, check_masa_request_identities
-from masa_json_fixtures import RECORD, AGGREGATE, FOREIGN, NPWP, SCOPE, packet, selected
-
-TAX = 'PPh Pasal 21/26'
-ENDPOINT = ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126'
-
-
-def case():
-    record = selected(TAX)
-    # Public main offsets 2732403/2733134 declare ICT_WIT / ICT_WITR.
-    # Identifiers and all records here remain synthetic.
-    record['source_fields'].update(TaxTypeCode='ICT_WIT', ReturnSheetTypeCode='ICT_WITR',
-                                   ReturnSheetStatusCode='SUBMITTED', ReturnSheetModel='Normal')
-    form = {'RecordId': RECORD, 'ReturnSheetAggregateIdentifier': AGGREGATE,
-            'TIN': NPWP, 'TaxType': 'ICT_WIT',
-            'TaxPeriodMonth': 1, 'TaxPeriodYear': 2025, 'Status': 'NORMAL',
-            'Form1A': {}, 'Form1B': {}, 'Form2': {}, 'Form3': {}}
-    outer = {'TIN': NPWP, 'PeriodMonth': 1, 'PeriodYear': 2025,
-             'ReturnSheetModel': 'NORMAL', 'ReturnSheetStatusCode': 'SUBMITTED',
-             'IsMigrated': False, 'FormData': json.dumps(form), 'PreviousFormData': None}
-    return record, outer, form
-
-
-def source(outer):
-    item = packet(TAX, outer, request={'RecordId': RECORD, 'onManualClick': False})
-    item['context']['url'] = ENDPOINT
-    return item
-
+from masa_json_fixtures import RECORD, FOREIGN, SCOPE, selected
+from support_pph21_primary import ENDPOINT, case, source
 
 @pytest.mark.parametrize('identity', [FOREIGN, ' ' + RECORD, None, True, 1])
 def test_primary_request_rejects_foreign_or_nonliteral_record_before_projection(identity):
