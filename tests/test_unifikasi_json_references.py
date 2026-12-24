@@ -4,21 +4,11 @@ import importlib
 import importlib.util
 import pytest
 from coretax_json import JsonSafetyError, _UnsupportedMetadata
-
-TYPES = ('EBUPOT_TAX_CERTIFICATE', 'EBUPOT_PAYMENT_METHOD', 'EBUPOTSP_TAX_OBJECT',
-         'EBUPOTCY_TAX_OBJECT', 'PERIOD')
-
+from support_unifikasi_references import TYPES, catalogs
 
 def feature():
     assert importlib.util.find_spec('coretax_unifikasi_json'), 'Unifikasi source bindings are not implemented'
     return importlib.import_module('coretax_unifikasi_json')
-
-
-def catalogs():
-    return [{'ReferenceDataType': kind, 'language': 'id-ID', 'Details': [
-        {'Code': '01012025' if kind == 'PERIOD' else 'SYNTHETIC',
-         'CodeDescription': 'Januari 2025' if kind == 'PERIOD' else 'SYNTHETIC LABEL',
-         'ValidTo': None}]} for kind in TYPES]
 
 
 def test_complete_catalogs_are_immutable_with_original_paths():
