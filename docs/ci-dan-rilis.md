@@ -132,8 +132,8 @@ changes.
 | `portable` | Production CPython 3.14.8 on Linux; logic without browser/Tk/Windows native. | One pytest process on one runner. |
 | `windows` | Production CPython 3.14.8 suite; Edge fixtures, Tk GUI, native boundaries, and real worker bootstrap. | Four isolated runners, one pytest process per shard; manual dispatch also provides serial control and two shards. |
 | `dependency-audit` | Build environment on Windows production Python and an isolated audit tool. | One runner; the weekly schedule runs the audit without a build. |
-| `package` | One production 3.14.8 executable after tests/audit; source then frozen self-tests. | One build, artifacts read back and re-verified. |
-| Artifact checks | Allowlist files, self-test reports, checksums, and run/commit/artifact identities. | Only the distribution set is uploaded and read back. |
+| `package` | One production 3.14.8 executable after tests/audit; source then frozen self-tests. Assembles the offline bundle (`python-mirror/` + locked `wheels/`) before checksums. | One build, artifacts read back and re-verified. |
+| Artifact checks | Allowlist files, self-test reports, checksums, and run/commit/artifact identities. The offline bundle directories are required in CI artifacts and covered by `SHA256SUMS.txt`. | Only the distribution set is uploaded and read back. |
 | `attest` | Executable and manifest provenance on trusted `main` pushes after artifacts are verified. | OIDC/attestation permissions available only in this job. |
 | `validate` | **Windows tests and dependency audit** check for the results of all required jobs. | Still appears even when the safe documentation path is selected. |
 | `cleanup` | Branch cleanup after the combined `main` check succeeds. | Separate job with deletion permission and SHA checks. |
@@ -376,10 +376,12 @@ Production uses `python3.14.8` only. The 3.11.17 artifact from an earlier run ma
 
 1. Open the intended workflow run. Match the repository, event, branch, full commit, and the conclusion of all gates. For a production release, use an approved `main` commit.
 2. Record the **run ID, attempt, PR/branch head, tested checkout commit, artifact ID, artifact name, and Python profile**. On PRs, the checkout commit may be a merge commit as described in the [verification flow](#menjalankan-dan-membaca-verifikasi). Download artifacts by that ID/run; do not choose only by name or newest time.
-3. Ensure the file set is only `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, `build-info.json`, `distribution-sbom.json`, and `SHA256SUMS.txt`. Internal build folders, source captures, profiles, and private logs are not part of the distribution.
+3. Ensure the file set is only `SPTDownloader.exe`, `LICENSE.txt`, `README.txt`, `build-selftest.json`, `build-info.json`, `distribution-sbom.json`, and `SHA256SUMS.txt`, plus the offline bundle directories `python-mirror/` (one `<tag>/<archive>.tar.gz`) and `wheels/` (flat `.whl` files) — both covered by `SHA256SUMS.txt`. Internal build folders, source captures, profiles, and private logs are not part of the distribution.
 4. Compute SHA-256 for each file named in the manifest and match all values. Any difference means the artifact is not yet fit to use.
 5. Read `build-selftest.json`: `ok` and `frozen` must be true, bitness 64, profile/interpreter matching the build, resources complete, and `credentials_accessed` and `live_scrape` false. `build-info.json` must record schema 1, full commit, run ID and the same attempt; the SBOM must bind that identity and the executable hash. The source self-test report is separate from the distributed frozen report.
 6. GUI opening and acceptance on a target Windows machine follow the authorized operator's scope. For AGENTS-restricted work, EXE execution stays on the runner. Distinguish synthetic self-test results from [actual Coretax/Excel acceptance](penerimaan-manual.md); explicitly mark acceptance that has not been performed.
+
+The offline bundle (`python-mirror/` + `wheels/`) lets the first worker bootstrap run without network access: uv installs the pinned CPython from the local mirror (still hash-verified against its own catalog) and `uv pip sync` installs the locked wheels with `--no-index --find-links` (still `--require-hashes`). Keep the two directories beside `SPTDownloader.exe`; without them the application falls back to the normal network bootstrap, and all verification gates are identical in both modes.
 
 Example manual checks in PowerShell from the extraction directory:
 
