@@ -1109,3 +1109,61 @@ def test_isolated_worker_can_import_l9_pagination(tmp_path):
     result = subprocess.run([sys.executable, '-I', '-c', probe], cwd=app,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+def test_offline_bundle_mirror_and_wheels_drive_offline_bootstrap(setup, monkeypatch):
+    runtime, root, source, commands = setup
+    monkeypatch.setattr(runtime, 'bundle_root', lambda: source)
+    archive = 'cpython-3.14.8+20261013-x86_64-pc-windows-msvc-install_only_stripped.tar.gz'
+    (source / 'python-mirror' / '20261013').mkdir(parents=True)
+    (source / 'python-mirror' / '20261013' / archive).write_bytes(b'synthetic archive')
+    (source / 'wheels').mkdir()
+    (source / 'wheels' / 'openpyxl-3.1.5-py2.py3-none-any.whl').write_bytes(b'synthetic wheel')
+    observed = []
+
+    def capture(argv, env, cancelled, timeout=900):
+        observed.append((list(argv), dict(env)))
+        return commands.run(argv, env, cancelled, timeout)
+
+    monkeypatch.setattr(runtime, '_run', capture)
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+
+    installs = [argv for argv, _ in observed if argv[1:3] == ['python', 'install']]
+    assert installs and all(
+        env.get('UV_PYTHON_INSTALL_MIRROR') == 'file:///' + (source / 'python-mirror').resolve().as_posix()
+        for _, env in observed)
+    syncs = [argv for argv, _ in observed if argv[1:3] == ['pip', 'sync']]
+    assert len(syncs) == 1
+    assert '--no-index' in syncs[0] and '--find-links' in syncs[0]
+    assert str((source / 'wheels').resolve()) in syncs[0]
+    assert '--require-hashes' in syncs[0], 'Offline wheels are still hash-verified against the lock.'
+
+
+def test_absent_offline_bundle_keeps_network_bootstrap(setup, monkeypatch):
+    runtime, root, _, commands = setup
+    empty = root.parent / 'empty-bundle'
+    empty.mkdir()
+    monkeypatch.setattr(runtime, 'bundle_root', lambda: empty)
+    observed = []
+
+    def capture(argv, env, cancelled, timeout=900):
+        observed.append((list(argv), dict(env)))
+        return commands.run(argv, env, cancelled, timeout)
+
+    monkeypatch.setattr(runtime, '_run', capture)
+    runtime.ensure_runtime(root, lambda _: None, lambda: False)
+
+    assert observed
+    assert all('UV_PYTHON_INSTALL_MIRROR' not in env for _, env in observed)
+    assert all('--no-index' not in argv for argv, _ in observed)
+
+
+def test_frozen_bundle_root_is_next_to_the_executable(monkeypatch, tmp_path):
+    runtime = runtime_module()
+    exe = tmp_path / 'ship' / 'SPTDownloader.exe'
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    monkeypatch.setattr(runtime.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(runtime.sys, 'executable', str(exe))
+    assert runtime.bundle_root() == exe.parent
+    monkeypatch.setattr(runtime.sys, 'frozen', False, raising=False)
+    assert runtime.bundle_root() == runtime.resource_root()

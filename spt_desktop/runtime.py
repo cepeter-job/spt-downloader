@@ -81,6 +81,40 @@ def resource_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+PYTHON_MIRROR_DIR = 'python-mirror'
+WHEELS_DIR = 'wheels'
+
+
+def bundle_root() -> Path:
+    """Directory holding the optional offline bundle shipped next to the app.
+
+    Frozen builds extract their resources into a temporary directory, so the
+    bundle must live beside the executable instead of inside the archive."""
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def offline_bundle(environment):
+    """Detect python-mirror/ and wheels/ and return (mirror_url, wheels_dir).
+
+    The mirror URL must be a file:/// URL; uv rejects plain paths. The archive
+    name on disk uses the decoded '+' form that uv requests after URL decoding.
+    Wheels are returned for explicit --no-index --find-links sync flags.
+    """
+    root = bundle_root()
+    mirror = root / PYTHON_MIRROR_DIR
+    wheels = root / WHEELS_DIR
+    mirror_url = None
+    wheels_dir = None
+    if mirror.is_dir():
+        mirror_url = 'file:///' + mirror.resolve().as_posix()
+        environment['UV_PYTHON_INSTALL_MIRROR'] = mirror_url
+    if wheels.is_dir():
+        wheels_dir = wheels.resolve()
+    return mirror_url, wheels_dir
+
+
 def worker_source(root: Path) -> Path:
     source = Path(root) / 'app'
     if not all((source / name).is_file() for name in WORKER_FILES):
@@ -451,6 +485,10 @@ def ensure_runtime(root: Path, on_status, cancelled, *, python_profile='producti
     fingerprint, expected = _resources(source, root, cancelled)
     fingerprint = hashlib.sha256(f'{fingerprint}\0{version}\0{UV_VERSION}'.encode('ascii')).hexdigest()
     environment = bootstrap_environment(root)
+    mirror_url, wheels_dir = offline_bundle(environment)
+    if mirror_url or wheels_dir:
+        diagnostics.record('runtime.bundle', python_mirror=mirror_url is not None,
+                           wheels=wheels_dir is not None)
     python = root / 'runtime' / 'Scripts' / 'python.exe'
     ready = root / 'runtime-ready.txt'
     info = _probe_python(python, expected, environment, cancelled, packages=True)
@@ -489,9 +527,12 @@ def ensure_runtime(root: Path, on_status, cancelled, *, python_profile='producti
         _run([uv, 'venv', str(root / 'runtime'), '--python', str(base), '--clear'],
              environment, cancelled, timeout=60)
     on_status('Memasang dependensi menggunakan uv…')
-    _run([uv, 'pip', 'sync', '--python', str(python), '--require-hashes', '--only-binary', ':all:',
-          str(root / 'app' / RUNTIME_LOCK)],
-         environment, cancelled)
+    sync = [uv, 'pip', 'sync', '--python', str(python), '--require-hashes', '--only-binary', ':all:']
+    if wheels_dir is not None:
+        # Offline wheelhouse: hashes in the lock still verify every wheel.
+        sync += ['--no-index', '--find-links', str(wheels_dir)]
+    sync.append(str(root / 'app' / RUNTIME_LOCK))
+    _run(sync, environment, cancelled)
     _cancel(cancelled)
     info = _probe_python(python, expected, environment, cancelled, packages=True)
     if (not _compatible(info, python_profile) or not _managed(info, root)

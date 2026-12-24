@@ -29,7 +29,7 @@ EVENTS = frozenset({
     'session.started', 'session.closed', 'operation.started', 'operation.finished', 'detail.source',
     'operation.failed', 'operation.cancelled', 'portal.access_blocked', 'phase.started', 'phase.completed',
     'phase.failed', 'phase.cancelled', 'cli.post_signin_redirect', 'progress', 'runtime.reused', 'runtime.install',
-    'runtime.command', 'runtime.resource_access', 'runtime.cache_ownership', 'worker.spawned', 'worker.authorized', 'worker.protocol_rejected',
+    'runtime.command', 'runtime.resource_access', 'runtime.cache_ownership', 'runtime.bundle', 'worker.spawned', 'worker.authorized', 'worker.protocol_rejected',
     'worker.stderr_discarded', 'worker.finished', 'jobs.pruned',
     'jobs.prune_preview', 'jobs.manual_pruned', 'jobs.incomplete_cleanup',
     'jobs.incomplete_rejected', 'jobs.prune_attempt', 'jobs.seal_failed',
