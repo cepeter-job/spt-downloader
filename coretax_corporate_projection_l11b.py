@@ -1,15 +1,32 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    Decimal, Fraction, JsonSafetyError, L10C_CONTROL_BUILDS,
-    L11B_COST_HEADERS, L11B_COST_ROW, L11B_FIELDS, L11B_KEYS,
-    L11B_ROOT, ORIGIN, _CorporateNumber, _MAX_INTEGER,
-    _UnsupportedMetadata, _closed_form_complete, _closed_form_expectation, _corporate_json,
-    _corporate_rows, _corporate_table, _decimal, _evidence,
-    _number, _presence_evidence, deepcopy, l11b_tables,
-    math, re,
-)
+Decimal = _core.Decimal
+Fraction = _core.Fraction
+JsonSafetyError = _core.JsonSafetyError
+L10C_CONTROL_BUILDS = _core.L10C_CONTROL_BUILDS
+L11B_COST_HEADERS = _core.L11B_COST_HEADERS
+L11B_COST_ROW = _core.L11B_COST_ROW
+L11B_FIELDS = _core.L11B_FIELDS
+L11B_KEYS = _core.L11B_KEYS
+L11B_ROOT = _core.L11B_ROOT
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_closed_form_complete = _core._closed_form_complete
+_closed_form_expectation = _core._closed_form_expectation
+_corporate_json = _core._corporate_json
+_corporate_rows = _core._corporate_rows
+_corporate_table = _core._corporate_table
+_decimal = _core._decimal
+_evidence = _core._evidence
+_number = _core._number
+_presence_evidence = _core._presence_evidence
+deepcopy = _core.deepcopy
+l11b_tables = _core.l11b_tables
+math = _core.math
+re = _core.re
 
 
 def _l11b_amount(value):

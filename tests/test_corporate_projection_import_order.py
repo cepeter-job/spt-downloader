@@ -7,9 +7,22 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SLICES = {
+    'coretax_corporate_projection_induk': 'project_induk',
+    'coretax_corporate_projection_l10a': 'project_l10a',
+    'coretax_corporate_projection_l10b': 'l10b_nondisplay_covered',
     'coretax_corporate_projection_l10c': 'project_l10c',
+    'coretax_corporate_projection_l11a': 'project_l11a',
     'coretax_corporate_projection_l11b': 'project_l11b',
     'coretax_corporate_projection_l11c': 'project_l11c',
+    'coretax_corporate_projection_l1a': 'project_l1a',
+    'coretax_corporate_projection_l1d': 'project_l1d',
+    'coretax_corporate_projection_l2': 'project_l2',
+    'coretax_corporate_projection_l3': 'project_l3',
+    'coretax_corporate_projection_l4': 'project_l4',
+    'coretax_corporate_projection_l6': 'project_l6',
+    'coretax_corporate_projection_l7': 'l7_projection_complete',
+    'coretax_corporate_projection_l8': 'project_l8',
+    'coretax_corporate_projection_l9': 'project_l9',
 }
 
 
@@ -30,10 +43,9 @@ def test_compatibility_module_imports_slices_in_any_order():
     code = (
         'import coretax_corporate_projection as core\n'
         'assert core.project_l10c and core.project_l11b and core.project_l11c\n'
+        'assert core.project_induk and core.project_l3 and core.project_l11a\n'
         'assert core.L11B_CONTROL_KIND\n'
-        'import coretax_corporate_projection_l10c\n'
-        'import coretax_corporate_projection_l11b\n'
-        'import coretax_corporate_projection_l11c\n'
+        + ''.join(f'import {module}\n' for module in SLICES)
     )
     result = subprocess.run([sys.executable, '-c', code], cwd=ROOT,
                             capture_output=True, text=True, timeout=120)

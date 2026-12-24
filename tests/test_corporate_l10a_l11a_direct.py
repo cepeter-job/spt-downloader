@@ -213,9 +213,9 @@ def test_direct_grid_refuses_unknown_endpoint_before_network(browser,tmp_path,mo
         with DetailJsonCapture(fixture.context,fixture.page,fixture.record,corpus.SCOPE,tmp_path,
                                l3b_api_first=True) as capture:
             page=open_selected(fixture,capture)
-            import time
+            from time import monotonic
             assert not capture.acquire_reviewed_grid(page.locator('p-table'),fixture.record,
-                GRID+'/synthetic-unreviewed',1000,None,time.monotonic()+30)
+                GRID+'/synthetic-unreviewed',1000,None,monotonic()+30)
             assert fixture.direct==[]
     finally:
         fixture.close()

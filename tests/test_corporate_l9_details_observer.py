@@ -288,8 +288,7 @@ def test_l9_group_reset_50_150_with_exact_original_custody(
 ])
 def test_l9_group_initialization_refuses_unreviewed_payload(payload, reason):
     from coretax_l9_pagination import page_shape
-    from coretax_json import _UnsupportedMetadata
-    with pytest.raises(_UnsupportedMetadata, match=reason):
+    with pytest.raises(adapter._UnsupportedMetadata, match=reason):
         page_shape({'First': 0, 'Rows': 50, 'GroupType': 'Group 1'}, payload)
 
 

@@ -291,12 +291,12 @@ def test_equal_descriptor_lifetime_override_cannot_replace_manifest_attestation(
 
 
 def test_stop_after_final_lifetime_evaluation_prevents_manifest_and_disposes_handles(tmp_path):
-    from coretax_browser import CaptureCancelled
+    import coretax_browser as driver
     context, page = setup()
     stopped = [False]
     def cancel():
         if stopped[0]:
-            raise CaptureCancelled('SYNTHETIC STOP')
+            raise driver.CaptureCancelled('SYNTHETIC STOP')
     with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path, check_cancel=cancel) as capture:
         begin(capture)
         navigate(page, DETAIL)
@@ -304,7 +304,7 @@ def test_stop_after_final_lifetime_evaluation_prevents_manifest_and_disposes_han
         capture.bind_detail_page(page)
         observe(capture)
         page.documents[0].on_read = lambda: stopped.__setitem__(0, True)
-        with pytest.raises(CaptureCancelled):
+        with pytest.raises(driver.CaptureCancelled):
             capture.drain()
     assert not list(tmp_path.rglob('manifest.json'))
     assert all(document.disposed for document in page.documents)
@@ -421,7 +421,7 @@ def test_packet_matrix_parameters_are_fatal_even_with_matching_proof_and_frame(o
 
 
 def test_stop_during_initial_document_acquisition_disposes_the_returned_handle(tmp_path):
-    from coretax_browser import CaptureCancelled
+    import coretax_browser as driver
     context, page = setup()
     stopped = [False]
     acquire = page.evaluate_handle
@@ -431,9 +431,9 @@ def test_stop_during_initial_document_acquisition_disposes_the_returned_handle(t
         return document
     def cancel():
         if stopped[0]:
-            raise CaptureCancelled('SYNTHETIC STOP')
+            raise driver.CaptureCancelled('SYNTHETIC STOP')
     page.evaluate_handle = acquire_and_stop
-    with pytest.raises(CaptureCancelled):
+    with pytest.raises(driver.CaptureCancelled):
         with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path, check_cancel=cancel) as capture:
             begin(capture)
     assert page.documents and all(document.disposed for document in page.documents)
