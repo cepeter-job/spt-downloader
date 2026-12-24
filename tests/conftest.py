@@ -65,19 +65,13 @@ def _install_tk_gc_probe():
         _TK_GC["installed"] = True
         return
     orig_init = tk.Tk.__init__
-    orig_destroy = tk.Tk.destroy
 
     def tracked_init(self, *args, **kwargs):
         _TK_GC["seen_tk_entrypoint"] = True
         _TK_GC["live_roots"].add(self)
         return orig_init(self, *args, **kwargs)
 
-    def tracked_destroy(self, *args, **kwargs):
-        _TK_GC["live_roots"].discard(self)
-        return orig_destroy(self, *args, **kwargs)
-
     tk.Tk.__init__ = tracked_init
-    tk.Tk.destroy = tracked_destroy
     _TK_GC["installed"] = True
 
 
@@ -90,8 +84,12 @@ def _tk_state_live():
     ``_default_root`` is maintained by ``tkinter`` (not the C extension
     ``_tkinter``), and only covers default-root mode. Non-default roots
     (``tk.NoDefaultRoot()``) and roots that survive a fixture teardown are
-    tracked through the weak set populated by the probe. Any probe failure is
-    treated as live Tk state so the full-GC fallback stays conservative.
+    tracked through the weak set populated by the probe. A root stays tracked
+    until the root object itself dies: ``destroy()`` clears the default root
+    but does not release the Tcl interpreter or surviving Tk-owned objects
+    (StringVar, widgets), which keep the root alive. A failed ``destroy()``
+    also leaves the root tracked. Any probe failure is treated as live Tk
+    state so the full-GC fallback stays conservative.
     """
     try:
         import tkinter as tk

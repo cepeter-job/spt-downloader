@@ -91,11 +91,21 @@ def test_full_gc_collects_promoted_cycle_after_destroyed_tk_root(monkeypatch):
         root.destroy()
 
     assert state['seen_tk_entrypoint'] is True
+    # destroy() does not release the root object or its Tk-owned state.
+    assert root in state['live_roots']
     gen = conftest._collect_test_garbage.__wrapped__()
     next(gen)
     with pytest.raises(StopIteration):
         next(gen)
     assert ref() is None
+    assert state['seen_tk_entrypoint'] is True
+
+    # Once the root object itself dies, the next full collection clears the flag.
+    del root
+    gen = conftest._collect_test_garbage.__wrapped__()
+    next(gen)
+    with pytest.raises(StopIteration):
+        next(gen)
     assert state['seen_tk_entrypoint'] is False
 
 
@@ -145,7 +155,80 @@ def test_surviving_root_keeps_full_gc_for_next_test(monkeypatch):
     finally:
         root.destroy()
 
-    # Root lifetime ended: next teardown still collects fully once, then clears.
+    # Root object still alive after destroy(): next teardown collects fully once,
+    # then clears only after the root object is released.
+    gen = conftest._collect_test_garbage.__wrapped__()
+    next(gen)
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert state['seen_tk_entrypoint'] is True
+    del root
+    gen = conftest._collect_test_garbage.__wrapped__()
+    next(gen)
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert state['seen_tk_entrypoint'] is False
+
+
+def test_surviving_tk_variable_keeps_full_gc_after_root_destroyed(monkeypatch):
+    tk = pytest.importorskip('tkinter')
+    state = {'seen_tk_entrypoint': False, 'installed': True, 'live_roots': weakref.WeakSet()}
+    monkeypatch.setattr(conftest, '_TK_GC', state)
+
+    root = tk.Tk()
+    var = tk.StringVar(root, value='kept')
+    root_ref = weakref.ref(root)
+    root.destroy()
+    del root
+    try:
+        # The surviving Tk variable keeps the root (and Tcl state) alive.
+        assert root_ref() is not None
+        assert conftest._tk_state_live() is True
+
+        gen = conftest._collect_test_garbage.__wrapped__()
+        next(gen)
+        with pytest.raises(StopIteration):
+            next(gen)
+        assert state['seen_tk_entrypoint'] is True
+    finally:
+        del var
+
+    gen = conftest._collect_test_garbage.__wrapped__()
+    next(gen)
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert state['seen_tk_entrypoint'] is False
+
+
+def test_failed_destroy_keeps_root_tracked(monkeypatch):
+    tk = pytest.importorskip('tkinter')
+    state = {'seen_tk_entrypoint': False, 'installed': True, 'live_roots': weakref.WeakSet()}
+    monkeypatch.setattr(conftest, '_TK_GC', state)
+
+    root = tk.Tk()
+    orig_destroy = root.destroy
+
+    def boom():
+        raise RuntimeError('destroy failed')
+
+    root.destroy = boom
+    try:
+        with pytest.raises(RuntimeError):
+            root.destroy()
+        assert root in state['live_roots']
+        assert conftest._tk_state_live() is True
+
+        gen = conftest._collect_test_garbage.__wrapped__()
+        next(gen)
+        with pytest.raises(StopIteration):
+            next(gen)
+        assert state['seen_tk_entrypoint'] is True
+    finally:
+        root.destroy = orig_destroy
+        root.destroy()
+        del orig_destroy
+        del root
+
     gen = conftest._collect_test_garbage.__wrapped__()
     next(gen)
     with pytest.raises(StopIteration):
