@@ -1495,14 +1495,14 @@ class _JobControlMixin:
         if getattr(self.controller, 'operation', '') == 'audit_program':
             if self.controller.stop() is False:
                 self.stop_button.state(['disabled'])
-                return
+                return False
             message = copy_text('audit_program.stopping')
             self.status.set(message)
             self.view.set_busy(True, stopping=True)
             editor = self._audit_program_window
             if editor is not None:
                 editor.update_load({'type': 'stopping', 'message': message})
-            return
+            return True
         if self._interaction_stopped_job == job_id:
             return
         self._close_interaction()

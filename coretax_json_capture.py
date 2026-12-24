@@ -2540,6 +2540,7 @@ class _L3bPacketMixin:
         except (OSError, ValueError):
             pass
         self._notify_attachment_progress(pages, total, 'direct_api')
+        self._l3b_api_progress_reported = True
 
 class _L3bPaginatorMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
@@ -3498,6 +3499,7 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self._corporate = corporate
         self.l3b_api_first = l3b_api_first is True and corporate
         self._l3b_api_attempted = False
+        self._l3b_api_progress_reported = False
         self.on_attachment_progress = on_attachment_progress
         self.masa_api_first = tax in _masa_api_families(masa_api_first)
         self._masa_tax = tax if self.masa_api_first else None

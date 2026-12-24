@@ -36,6 +36,19 @@ _ERRORS = {
 class _AuditProgramCatalog:
     """Own caption choices and stable-code reconciliation for the catalog."""
 
+    def _stop_loading(self):
+        if not self._load_active: return
+        self.status.set(copy_text('audit_program.sync_stopping' if self._sync_active else 'audit_program.stopping'))
+        self.stop_button.state(['disabled'])
+        accepted = False
+        if self._stop_load is not None:
+            try:
+                accepted = self._stop_load() is True
+            except (OSError, RuntimeError, ValueError):
+                accepted = False
+        if accepted:
+            self.discard_staged()
+
     def _working_papers(self):
         return tuple(self._catalog['working_papers'].values())
 
@@ -419,7 +432,6 @@ class _AuditProgramPositions:
 
 class _AuditProgramLoad:
     """Stage, verify and commit one live-loaded draft."""
-
     def _save_template(self):
         if self._load_active or self._catalog_recovery or self._position_editor_open():
             return
@@ -445,12 +457,10 @@ class _AuditProgramLoad:
         self._paper_order = draft.working_papers
         self._baseline = draft
         self.status.set(copy_text('audit_program.template_saved'))
-
     def _invalidate_loaded(self):
         self._live_loaded = False
         self._loaded_case_url = None
         self.save_button.state(['disabled'])
-
     def _case_changed(self, *_args):
         if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
             self._invalidate_loaded()
@@ -542,20 +552,6 @@ class _AuditProgramLoad:
             return
         self._sync_active = True
         self._set_loading(True)
-
-    def _stop_loading(self):
-        if not self._load_active:
-            return
-        self.discard_staged()
-        self.status.set(copy_text('audit_program.sync_stopping' if self._sync_active
-                                  else 'audit_program.stopping'))
-        self.stop_button.state(['disabled'])
-        if self._stop_load is not None:
-            try:
-                self._stop_load()
-            except (OSError, RuntimeError, ValueError):
-                # Stop is best effort; the terminal event restores the editor.
-                pass
 
     def discard_staged(self):
         self._staged_draft = None

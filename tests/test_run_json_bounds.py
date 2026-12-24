@@ -53,9 +53,8 @@ def test_cli_from_json_reader_rejects_oversized_run_json(tmp_path, monkeypatch, 
     monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 64)
     source = tmp_path / 'source.json'
     source.write_bytes(json.dumps(fixture_run()).encode('utf-8') + b' ' * 200)
-    with pytest.raises(SystemExit) as exc:
-        coretax._main(['--from-json', str(source), '--output', str(tmp_path / 'out')])
-    assert exc.value.code == 2
+    code = coretax._main(['--from-json', str(source), '--output', str(tmp_path / 'out')])
+    assert code == 1
     assert 'run.json exceeds' in capsys.readouterr().err
 
 
