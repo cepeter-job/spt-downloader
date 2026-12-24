@@ -895,8 +895,12 @@ def test_audit_program_late_refused_stop_during_cleanup_commits_and_saves_draft(
     controller._readers = [PendingReader()]
     controller.poll()
     assert controller.active and editor._staged_draft == loaded
+    reply_input = stdin.getvalue()
+    assert json.loads(reply_input) == {
+        'job_id': controller.job_id, 'command': 'audit_program',
+        'request_id': request_id}
     editor.stop_button.invoke()
-    assert not controller._cancel.is_set() and stdin.getvalue() == ''
+    assert not controller._cancel.is_set() and stdin.getvalue() == reply_input
     assert editor.status.get() != copy_text('audit_program.stopping')
     assert editor._staged_draft == loaded and editor._staged_accepted
 
@@ -948,8 +952,12 @@ def test_audit_program_early_accepted_stop_discards_staged_and_keeps_previous_dr
 
     editor.stop_button.invoke()
     assert controller._cancel.is_set()
-    assert json.loads(stdin.getvalue()) == {
-        'command': 'stop', 'job_id': controller.job_id}
+    lines = [json.loads(line) for line in stdin.getvalue().splitlines()]
+    assert lines == [
+        {'job_id': controller.job_id, 'command': 'audit_program',
+         'request_id': 'b' * 32},
+        {'command': 'stop', 'job_id': controller.job_id},
+    ]
     assert editor.status.get() == copy_text('audit_program.stopping')
     assert editor._staged_draft is None and not editor._staged_accepted
     assert editor._snapshot() == previous
