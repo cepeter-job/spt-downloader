@@ -1,4 +1,5 @@
 """Credential tests mock native storage; they never read real saved accounts."""
+import ctypes
 import importlib
 import importlib.util
 import pytest
@@ -29,6 +30,31 @@ def vault(monkeypatch):
     monkeypatch.setattr(credentials, '_read_credential', read)
     monkeypatch.setattr(credentials, '_delete_credential', lambda target: values.pop(target, None))
     return credentials
+
+
+def test_read_credential_zeroes_native_blob_before_free(monkeypatch):
+    credentials = module()
+    blob = (ctypes.c_ubyte * 4)(*b'abcd')
+    credential = credentials._Credential()
+    credential.UserName = 'synthetic-user'
+    credential.CredentialBlobSize = 4
+    credential.CredentialBlob = blob
+    freed = []
+
+    class FakeApi:
+        def CredReadW(self, target, kind, flags, out):
+            out._obj.contents = credential
+            return 1
+
+        def CredFree(self, pointer):
+            freed.append(pointer)
+
+    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
+    username, data = credentials._read_credential('SPTDownloader:login:' + ORIGIN)
+    assert username == 'synthetic-user'
+    assert data == b'abcd'
+    assert bytes(blob) == b'\x00\x00\x00\x00'
+    assert len(freed) == 1
 
 
 def test_saved_login_round_trips_without_reading_unrelated_origins(vault):
