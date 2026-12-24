@@ -9,25 +9,13 @@ import coretax
 import coretax_browser as driver
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
-import support_corporate_native as shared
+from support_observer_fixture_data import l1d_envelope as envelope, current_classification_envelope
 from test_corporate_l7_native import FRAME, selected, packet as primary_packet, bindings as old_bindings
 from test_corporate_l11c_native import L11C_PINS
 from test_corporate_l1d_projection import source, HEADERS, SPANS
 
 ROOT = 'L1dFormData'
 DETAIL = FRAME + '?view=true'
-
-
-def envelope(model='Normal', migrated=False):
-    form = corpus.current_form()
-    form[ROOT] = source()
-    row = next(n['Data'] for n in form[ROOT]['L1dTreeData'] if n['Data']['AccountCode'] == '5322')
-    row['Amount'] = 77
-    if migrated:
-        # Migrated totals are copied, not recalculated from the zero4500/4700.
-        form[ROOT]['L1dTreeTotalRow'] = {key: 13 for key in form[ROOT]['L1dTreeTotalRow']}
-    return shared.envelope(form, model=model, extra={
-        'IsMigrated': migrated, 'BusinessClassification': 'BC04'})
 
 
 def packet(value=None):
@@ -184,16 +172,6 @@ def test_l1d_source_contradiction_is_fatal_before_semantic_fallback(observed, de
         raw['context']['component_lifetime']['detail_owner'] = False
     with pytest.raises(JsonSafetyError):
         adapt_corporate_detail([raw], selected(), corpus.SCOPE, bindings() if observed else [])
-
-
-def current_classification_envelope(model='Normal', migrated=False):
-    """Live-shaped source: classification belongs to current Induk, not outer."""
-    value = envelope(model, migrated)
-    del value['Payload']['BusinessClassification']
-    form = json.loads(value['Payload']['CurrentFormData'])
-    form['MainFormData']['BusinessClassification'] = 'BC04'
-    value['Payload']['CurrentFormData'] = corpus.wire(form)
-    return value
 
 
 @pytest.mark.parametrize('model', ['Normal', 'Amendment 002'])

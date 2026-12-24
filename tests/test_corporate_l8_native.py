@@ -10,9 +10,10 @@ import coretax_browser as driver
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
 import support_corporate_native as shared
+from support_observer_fixture_data import l8_envelope as envelope, L8_GROUP as GROUP
 from test_corporate_l7_native import FRAME, REQUEST, selected
 from test_corporate_l11c_native import L11C_PINS
-from test_corporate_l8_projection import ROOT, HEADERS, inputs
+from test_corporate_l8_projection import ROOT, HEADERS
 
 DETAIL = FRAME + '?view=true'
 FLAGS = ('IsCarriedForward', 'IsNetIncomeReduction', 'IsInvestmentOtherIncome',
@@ -21,21 +22,6 @@ ZEROS = ('TotalNetIncomeReduction', 'TotalGrossIncomeVocational',
          'TotalCarriedForward', 'TotalGrossIncomeResearch')
 DEPENDENTS = ('CalculationOfFiscalLossCompensation', 'L13AListOfTaxFacilityInInvestment',
               'L13BListOfAdditionalGrossIncomeDeduction')
-GROUP = ('PERHITUNGAN FASILITAS PENGURANGAN TARIF PPh BAGI WAJIB PAJAK BADAN DALAM NEGERI '
-         'BERDASARKAN PASAL 31E AYAT (1) UNDANG-UNDANG PPh')
-
-
-def envelope(model='Normal', *, net=12345, turnover=100000):
-    form = corpus.current_form()
-    amounts, parent = inputs(turnover=turnover, taxable=net-net % 1000)
-    form[ROOT] = amounts
-    form['MainFormData'].update(parent, TaxRate='TX03', NetIncomeBeforeTax=net,
-        FiscalNetIncomeAfterTax=net, AccountingPeriodStart=1, AccountingPeriodEnd=12,
-        **dict.fromkeys(FLAGS, 0), **dict.fromkeys(ZEROS, 0))
-    # Source contract: TaxRate and the visibility flags live on MainFormData
-    # only; the live outer payload carries no copy of either.
-    return shared.envelope(form, model=model, extra={
-        'PeriodMonthStart': 1, 'PeriodMonthEnd': 12})
 
 
 def lifetime(*, attempt=corpus.ATTEMPT):

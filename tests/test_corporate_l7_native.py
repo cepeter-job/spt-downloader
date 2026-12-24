@@ -12,37 +12,16 @@ from coretax_build_pins import load_build_pins
 import coretax_exporter as exporter
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
-import support_corporate_native as shared
+from support_observer_fixture_data import MAIN, MAIN_BUILD, selected, l7_envelope as envelope, l7_html
 from test_corporate_l7_projection import ROOT, HEADERS, SPANS, raw_source
 from test_json_hybrid_native import ASSET, BUILD, NativeFixture, browser as browser, PDF_URL
 
 
-MAIN = corpus.ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
-MAIN_BUILD = b'/* SYNTHETIC MAIN BUILD -- no portal code or taxpayer data */'
 PINS = {ASSET: '0e0dd01d6aac45c4f8fee407550faf445f8c249f864eb6651c87d42b1238349d',
         MAIN: '930c5275e4f33405deb9bcb759e7422cc792b6ffafd2d865ee2f8d2bba881c68'}
 FRAME = (corpus.ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' +
          '/'.join((corpus.TAXPAYER_ID, corpus.RECORD_ID, 'ICT_RCIT', corpus.AGGREGATE_ID)))
 REQUEST = {'RecordId': corpus.RECORD_ID, 'OnManualClick': False}
-
-
-def selected(model='Normal', record_id=None):
-    record = corpus.selected_record()
-    record['meta'].update({'Masa Pajak': 'Januari - Desember 2025', 'Model SPT': model})
-    record['source_fields'].update(ReturnSheetStatusCode='SUBMITTED',
-                                   ReturnSheetTypeCode='ICT_RCITR', ReturnSheetModel=model)
-    if record_id is not None:
-        record['record_id'] = record_id
-        record['source_fields']['RecordId'] = record_id
-        record['source_identity']['record_id'] = record_id
-    return record
-
-
-def envelope(model='Normal'):
-    form = corpus.current_form()
-    form['MainFormData']['NetIncomeBeforeTax'] = corpus.Number('1000')
-    form[ROOT] = raw_source()
-    return shared.envelope(form, model=model, error_code=0)
 
 
 def marker():
@@ -181,19 +160,6 @@ def test_known_corporate_route_and_status_contradictions_are_fatal_before_fallba
         raw = packet(value)
     with pytest.raises(JsonSafetyError):
         adapt_corporate_detail([raw], selected(), corpus.SCOPE, deepcopy(observed))
-
-
-def l7_html():
-    return ('<rshshr-citr-l7-form><rsh-citr-l7-grid1><p-table><table><thead>'
-        '<tr><th rowspan="3">NO.</th><th colspan="2">LABA (RUGI) NETTO FISKAL</th>'
-        '<th colspan="6">KOMPENSASI KERUGIAN FISKAL</th></tr>'
-        '<tr><th rowspan="2">TAHUN/BAGIAN TAHUN PAJAK</th><th rowspan="2">NILAI (Rp)</th>'
-        '<th>Y-4</th><th>Y-3</th><th>Y-2</th><th>Y-1</th><th>2025</th><th>Y+1</th></tr>'
-        '<tr><th>NILAI (Rp)</th><th>NILAI (Rp)</th><th>NILAI (Rp)</th><th>NILAI (Rp)</th>'
-        '<th>TAHUN PAJAK INI - NILAI (Rp)</th><th>TAHUN PAJAK BERJALAN - NILAI (Rp)</th></tr>'
-        '</thead><tbody><tr>' + '<td>999999</td>' * 9 + '</tr></tbody>'
-        '<tfoot><tr><td colspan="3">JUMLAH</td>' + '<td>999999</td>' * 6 +
-        '</tr></tfoot></table></p-table></rsh-citr-l7-grid1></rshshr-citr-l7-form>')
 
 
 class L7Fixture(NativeFixture):

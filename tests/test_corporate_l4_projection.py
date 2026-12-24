@@ -45,8 +45,8 @@ def project(form=None, *, rows=None, footer_value=None, **options):
 
 def request(**overrides):
     first = overrides.pop('First', 0)
-    period_year = overrides.pop('PeriodYear', corpus.SCOPE[1])
-    return {**shared.request(first, period_year=period_year), **overrides}
+    base = shared.request(first, period_year=corpus.SCOPE[1])
+    return {**base, **overrides}
 
 
 def table_proofs():

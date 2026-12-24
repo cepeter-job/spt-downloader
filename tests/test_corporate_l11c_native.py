@@ -11,6 +11,7 @@ import coretax_browser as driver
 from conftest import pin_override
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
+from support_observer_fixture_data import VENDOR, VENDOR_BUILD
 import support_corporate_native as shared
 from test_corporate_l7_native import (FRAME, MAIN, PINS, L7Fixture, selected,
                                      packet as l7_packet, bindings as l7_bindings)
@@ -19,8 +20,6 @@ from test_corporate_l11c_projection import ROOT, HEADERS, SPANS, raw_source
 
 
 COUNTRY = corpus.ORIGIN + '/referencedata/api/currentreferencedata/id-ID/COUNTRY_CODE'
-VENDOR = corpus.ORIGIN + '/returnsheets/id-ID/vendor.c32c4ee39d966e30.js'
-VENDOR_BUILD = b'/* SYNTHETIC VENDOR -- no portal code */'
 L11C_PINS = {**PINS, VENDOR: '3598ab357518fc6ecf12130803594ef2deb0e4a3adeac40b55bfd7bed487ef11'}
 
 
