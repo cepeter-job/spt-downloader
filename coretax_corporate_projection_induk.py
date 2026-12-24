@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 CORPORATE_INDUK_REFERENCE_URLS = _core.CORPORATE_INDUK_REFERENCE_URLS
 CORPORATE_L4_FOOTER_URL = _core.CORPORATE_L4_FOOTER_URL
@@ -742,7 +743,7 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
     urls = set(current_urls)
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     # Disabled controls also describe a read-only submitted record, so v3 evidence
     # alone never selects the inactive projection: the original fixed point decides.

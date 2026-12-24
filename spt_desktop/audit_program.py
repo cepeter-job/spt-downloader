@@ -7,6 +7,9 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 
+from .audit_program_catalog import (
+    SECTIONS, AuditCatalogError, load_bundled_catalog,
+)
 from .json_policy import strict_object_pairs
 
 
@@ -87,26 +90,186 @@ def _has_valid_text(record, *, exclude=()) -> bool:
                if field.name not in exclude)
 
 
-def validate_draft(draft: AuditDraft) -> None:
+def _catalog_values(catalog, section, error):
+    entries = load_bundled_catalog() if catalog is None else catalog
+    values = entries.get(section) if isinstance(entries, dict) else None
+    if not isinstance(values, dict) or not values:
+        raise AuditDraftError(error)
+    return values
+
+
+def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
+                   require_papers: bool = True, catalog=None) -> None:
     if not _has_valid_text(draft, exclude=('working_papers', 'positions')):
         raise AuditDraftError('text')
     validate_case_url(draft.case_url)
-    if draft.document_version not in DOCUMENT_VERSIONS:
+    versions = _catalog_values(catalog, 'document_versions', 'version')
+    if draft.document_version not in versions.values():
         raise AuditDraftError('version')
     if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
             or draft.period_start > draft.period_end):
         raise AuditDraftError('period')
-    if (not isinstance(draft.working_papers, tuple) or not draft.working_papers
-            or any(paper not in WORKING_PAPERS for paper in draft.working_papers)
+    papers = _catalog_values(catalog, 'working_papers', 'papers')
+    if (not isinstance(draft.working_papers, tuple)
+            or (require_papers and not draft.working_papers)
+            or any(paper not in papers.values() for paper in draft.working_papers)
             or len(set(draft.working_papers)) != len(draft.working_papers)):
         raise AuditDraftError('papers')
-    if not isinstance(draft.positions, tuple) or not draft.positions:
+    if not isinstance(draft.positions, tuple) or (require_positions and not draft.positions):
         raise AuditDraftError('position')
     for position in draft.positions:
         validate_position(position, draft.working_papers)
 
 
-def load_draft(path: Path) -> AuditDraft:
+def validate_template(draft: AuditDraft, *, catalog=None) -> None:
+    """Validate edited editor values for a reusable JSON template."""
+    if not _has_valid_text(draft, exclude=('working_papers', 'positions')):
+        raise AuditDraftError('text')
+    if draft.case_url:
+        validate_case_url(draft.case_url)
+    versions = _catalog_values(catalog, 'document_versions', 'version')
+    if draft.document_version not in versions.values():
+        raise AuditDraftError('version')
+    if draft.period_start or draft.period_end:
+        if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
+                or draft.period_start > draft.period_end):
+            raise AuditDraftError('period')
+    papers = _catalog_values(catalog, 'working_papers', 'papers')
+    if (not isinstance(draft.working_papers, tuple)
+            or any(paper not in papers.values() for paper in draft.working_papers)
+            or len(set(draft.working_papers)) != len(draft.working_papers)):
+        raise AuditDraftError('papers')
+    if not isinstance(draft.positions, tuple):
+        raise AuditDraftError('position')
+    for position in draft.positions:
+        validate_position(position, draft.working_papers)
+
+
+def _catalog_labels(catalog, section):
+    values = catalog.get(section) if isinstance(catalog, dict) else None
+    if not isinstance(values, dict) or not values:
+        raise AuditCatalogError('catalog')
+    return values
+
+
+def _catalog_sections(catalog):
+    if not isinstance(catalog, dict):
+        raise AuditCatalogError('catalog')
+    return {section: _catalog_labels(catalog, section) for section in SECTIONS}
+
+
+def _remap_catalog_caption(value, old_values, new_values):
+    if value == '':
+        return value
+    if value in old_values.values():
+        code = next(code for code, caption in old_values.items() if caption == value)
+    elif value in old_values:
+        code = value
+    else:
+        raise AuditCatalogError('catalog')
+    if code not in new_values:
+        raise AuditCatalogError('catalog')
+    return new_values[code]
+
+
+def _remap_technique_tokens(value, old_values, new_values):
+    if value == '':
+        return value
+    tokens = re.split(r'([;\n]+)', value)
+    for index in range(0, len(tokens), 2):
+        raw = tokens[index]
+        token = raw.strip()
+        if token:
+            mapped = _remap_catalog_caption(token, old_values, new_values)
+            prefix = raw[:len(raw) - len(raw.lstrip())]
+            suffix = raw[len(raw.rstrip()):]
+            tokens[index] = prefix + mapped + suffix
+    return ''.join(tokens)
+
+
+def _remap_catalog_positions(positions, old, new):
+    return tuple(AuditPosition(
+        working_paper=_remap_catalog_caption(
+            position.working_paper, old['working_papers'], new['working_papers']),
+        return_type=_remap_catalog_caption(
+            position.return_type, old['return_sheet_types'], new['return_sheet_types']),
+        position=position.position,
+        objective=position.objective,
+        method=_remap_catalog_caption(position.method, old['methods'], new['methods']),
+        technique=_remap_technique_tokens(
+            position.technique, old['techniques'], new['techniques']),
+        procedure=position.procedure,
+        assignee=position.assignee,
+    ) for position in positions)
+
+
+def reconcile_draft_catalog(draft, old_catalog, new_catalog):
+    """Reconcile caption based draft values by stable catalog code."""
+    old = _catalog_sections(old_catalog)
+    new = _catalog_sections(new_catalog)
+    return AuditDraft(
+        case_url=draft.case_url,
+        document_version=_remap_catalog_caption(
+            draft.document_version, old['document_versions'], new['document_versions']),
+        purpose=_remap_catalog_caption(
+            draft.purpose, old['audit_purposes'], new['audit_purposes']),
+        period_start=draft.period_start,
+        period_end=draft.period_end,
+        working_papers=tuple(
+            _remap_catalog_caption(paper, old['working_papers'], new['working_papers'])
+            for paper in draft.working_papers),
+        positions=_remap_catalog_positions(draft.positions, old, new),
+        business_process=draft.business_process,
+        documents_to_borrow=draft.documents_to_borrow,
+        attachments=draft.attachments,
+    )
+
+
+def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
+                    require_papers: bool = True, catalog=None) -> dict:
+    """Return a JSON-safe draft record for private worker/GUI delivery."""
+    validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
+                   catalog=catalog)
+    record = asdict(draft)
+    record['working_papers'] = list(draft.working_papers)
+    record['positions'] = [asdict(position) for position in draft.positions]
+    return record
+
+
+def draft_from_record(record, *, require_positions: bool = True,
+                      require_papers: bool = True, catalog=None) -> AuditDraft:
+    """Validate one draft record without accepting substitute types or unknown fields."""
+    if not isinstance(record, dict) or record.keys() != AuditDraft.__dataclass_fields__.keys():
+        raise AuditDraftError('file')
+    papers = record['working_papers']
+    positions = record['positions']
+    scalars = (value for key, value in record.items()
+               if key not in ('working_papers', 'positions'))
+    if (not isinstance(papers, list) or not isinstance(positions, list)
+            or not all(_valid_text(value) for value in (*papers, *scalars))
+            or not all(_valid_position_record(row) for row in positions)):
+        raise AuditDraftError('file')
+    draft = AuditDraft(
+        **{key: value for key, value in record.items()
+           if key not in ('working_papers', 'positions')},
+        working_papers=tuple(papers),
+        positions=tuple(AuditPosition(**row) for row in positions),
+    )
+    validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
+                   catalog=catalog)
+    return draft
+
+
+def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
+    """Validate the private live-load packet and return its draft."""
+    if (not isinstance(packet, dict) or set(packet) != {'step', 'draft'}
+            or packet.get('step') != 'loaded'):
+        raise AuditDraftError('file')
+    return draft_from_record(packet['draft'], require_positions=False, require_papers=False,
+                             catalog=catalog)
+
+
+def load_draft(path: Path, *, catalog=None) -> AuditDraft:
     """Read a versioned draft without accepting substitute types or unknown fields."""
     try:
         with path.open('rb') as stream:
@@ -118,18 +281,9 @@ def load_draft(path: Path) -> AuditDraft:
             object_pairs_hook=lambda pairs: strict_object_pairs(pairs, lambda: AuditDraftError('file')),
         )
         if (not isinstance(record, dict) or type(record.get('schema_version')) is not int
-                or record.pop('schema_version') != _SCHEMA_VERSION
-                or record.keys() != AuditDraft.__dataclass_fields__.keys()):
+                or record.pop('schema_version') != _SCHEMA_VERSION):
             raise AuditDraftError('file')
-        papers = record.pop('working_papers')
-        positions = record.pop('positions')
-        if (not isinstance(papers, list) or not isinstance(positions, list)
-                or not all(_valid_text(value) for value in (*papers, *record.values()))
-                or not all(_valid_position_record(row) for row in positions)):
-            raise AuditDraftError('file')
-        draft = AuditDraft(**record, working_papers=tuple(papers),
-                           positions=tuple(AuditPosition(**row) for row in positions))
-        validate_draft(draft)
+        draft = draft_from_record(record, catalog=catalog)
     except (ValueError, RecursionError) as exc:
         raise AuditDraftError('file') from exc
     return draft
@@ -144,10 +298,7 @@ def _valid_position_record(record) -> bool:
             and all(_valid_text(value) for value in record.values()))
 
 
-def save_draft(path: Path, draft: AuditDraft) -> None:
-    """Replace a user-selected draft after the complete new bytes have been written."""
-    validate_draft(draft)
-    record = {'schema_version': _SCHEMA_VERSION, **asdict(draft)}
+def _write_record(path: Path, record: dict) -> None:
     payload = (json.dumps(record, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     if len(payload) > _MAX_DRAFT_BYTES:
         raise AuditDraftError('size')
@@ -162,3 +313,15 @@ def save_draft(path: Path, draft: AuditDraft) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def save_draft(path: Path, draft: AuditDraft, *, catalog=None) -> None:
+    """Replace a user-selected draft after the complete new bytes have been written."""
+    validate_draft(draft, catalog=catalog)
+    _write_record(path, {'schema_version': _SCHEMA_VERSION, **asdict(draft)})
+
+
+def save_template(path: Path, draft: AuditDraft, *, catalog=None) -> None:
+    """Write the edited editor values as a reusable JSON template."""
+    validate_template(draft, catalog=catalog)
+    _write_record(path, {'schema_version': _SCHEMA_VERSION, **asdict(draft)})

@@ -1,4 +1,4 @@
-"""Windows executable entrypoint; runtime preparation starts only from Mulai."""
+"""Windows executable entrypoint; runtime preparation starts only from Download SPT."""
 import argparse
 import gc
 import json
@@ -146,18 +146,17 @@ def _self_test_footer(app, root):
 
 def _self_test_tools(app, root):
     require(app.start_button.cget('text') == copy_text('action.start'), "start button caption")
-    require(app.view.tools_button.cget('text') == copy_text('tools.title'), "tools button caption")
-    app.view.tools_button.invoke()
-    root.update_idletasks()
-    tools = app._tools_dialog
-    require(tools is not None and tools.winfo_ismapped() and str(tools.transient()) == str(root),
-            "desktop tools window")
-    tool_buttons = {w.cget('text'): w for w in _descendants(tools)
-                    if w.winfo_class() == 'TButton'}
-    require(set(tool_buttons) == {copy_text('tools.faktur'), copy_text('tools.mpn'),
-                                  copy_text('tools.kkp'), copy_text('tools.kkp_ews'),
-                                  copy_text('tools.audit_program'), copy_text('tools.close')},
-            "desktop tool choices")
+    tool_buttons = {
+        copy_text('tools.faktur'): app.view.faktur_button,
+        copy_text('tools.mpn'): app.view.mpn_button,
+        copy_text('tools.kkp'): app.view.kkp_button,
+        copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
+        copy_text('tools.audit_program'): app.view.audit_program_button,
+    }
+    require(tuple(app.view._tool_buttons) == tuple(tool_buttons.values()),
+            "desktop tool buttons on main window")
+    require(not any(w.winfo_class() == 'TEntry' for w in _descendants(app.view)),
+            "main window has no scope inputs")
     tool_buttons[copy_text('tools.kkp')].invoke()
     root.update_idletasks()
     kkp = app._kkp_dialog
@@ -169,11 +168,6 @@ def _self_test_tools(app, root):
             and kkp.choice_fields['unifikasi'].objects.size() >= 3,
             "bundled KKP catalog available offline for every tax")
     app._close_kkp()
-    app.view.tools_button.invoke()
-    root.update_idletasks()
-    tools = app._tools_dialog
-    tool_buttons = {w.cget('text'): w for w in _descendants(tools)
-                    if w.winfo_class() == 'TButton'}
     tool_buttons[copy_text('tools.audit_program')].invoke()
     root.update_idletasks()
     audit_program = app._audit_program_window
@@ -186,14 +180,6 @@ def _self_test_tools(app, root):
     require(audit_program.state() == 'zoomed', "Audit Program editor can maximize")
     audit_program.state('normal')
     app._close_audit_program()
-    app.view.tools_button.invoke()
-    root.update_idletasks()
-    tools = app._tools_dialog
-    tool_buttons = {w.cget('text'): w for w in _descendants(tools)
-                    if w.winfo_class() == 'TButton'}
-    tool_buttons[copy_text('tools.close')].invoke()
-    require(app._tools_dialog is None and not tools.winfo_exists() and root.grab_current() is None,
-            "desktop tools window closes")
 
 
 def _self_test_settings(app, root, folder):

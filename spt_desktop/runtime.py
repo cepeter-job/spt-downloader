@@ -21,7 +21,7 @@ RUNTIME_LOCK = 'locks/runtime.txt'
 # Daftar eksplisit ini adalah batas paket worker; jangan salin workspace
 # secara rekursif karena profil, checkpoint, dan hasil pajak bersifat privat.
 WORKER_FILES = (
-    'coretax.py', 'coretax_browser.py', 'coretax_capture_budget.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
+    'coretax.py', 'coretax_browser.py', 'coretax_capture_budget.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_contract_literals.py', 'coretax_inventory.py',
     'coretax_portal_request.py', 'coretax_observer_gate.py', 'coretax_l3b_native.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
@@ -66,6 +66,8 @@ WORKER_FILES = (
     'spt_desktop/event_messages.py',
     'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
     'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
+    'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
+    'resources/audit-program-catalog-default.json',
 )
 
 

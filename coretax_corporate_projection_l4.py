@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 CORPORATE_L4_FOOTER_URL = _core.CORPORATE_L4_FOOTER_URL
 CORPORATE_L4_GRID_URL = _core.CORPORATE_L4_GRID_URL
@@ -85,7 +86,7 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
         if bool(acquired) != reacquired:
             raise _UnsupportedMetadata('unverified_corporate_l4_acquisition')
         route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-            str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+            str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                     fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
         # Submitted Amendment NNN is source-proven for the current View with
         # observed original catalogs. Active catalog reacquisition remains

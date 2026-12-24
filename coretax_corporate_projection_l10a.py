@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 CORPORATE_L10_REFERENCE_URLS = _core.CORPORATE_L10_REFERENCE_URLS
 Decimal = _core.Decimal
@@ -49,7 +50,7 @@ def _apply_l10a(binding, section, observed_forms, *, root, payload, record, even
         raise _UnsupportedMetadata('unverified_corporate_l10a_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -119,7 +120,7 @@ def _apply_l10a_populated(binding, section, observed_forms, *, root, payload, re
         raise _UnsupportedMetadata('unverified_corporate_l10a_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     receipt = (event.get('corporate_reference_providers') or {}).get('l10a_acquisition')

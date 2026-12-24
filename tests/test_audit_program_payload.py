@@ -275,3 +275,95 @@ def test_builder_refuses_unsupported_loaded_profile(field, value):
     loaded['Data'][field] = value
     with pytest.raises(AuditProgramRefused, match='profile'):
         build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft())
+
+
+def test_loader_maps_loaded_form_record_back_to_editable_draft():
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data']['UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] = [{
+        'ReturnSheetType2A': 'ICT_RCITR',
+        'TaxReturnsAccounts2A': 'EWS_ICT_CI_GTS_TOT01_ACC01',
+        'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount2A': 'Synthetic objective',
+        'AuditMethods2A': 'AUDIT_METHODS_01',
+        'AuditTechnique2As': ['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_11'],
+        'AuditProcedures2A': 'Synthetic procedure',
+        'PersonInCharge2A': 'Synthetic assignee',
+    }]
+    loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] = []
+    loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = []
+    loaded['Data']['Lampirans'] = []
+    result = draft_from_view_payload(loaded, CASE_URL)
+    assert result.case_url == CASE_URL
+    assert result.document_version == 'Normal'
+    assert result.purpose == 'Menguji Kepatuhan'
+    assert (result.period_start, result.period_end) == ('2025-01', '2025-12')
+    assert result.working_papers == ('Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',)
+    assert len(result.positions) == 1
+    position = result.positions[0]
+    assert position.return_type == 'SPT PPh Badan Rupiah'
+    assert position.position == 'EWS_ICT_CI_GTS_TOT01_ACC01'
+    assert position.objective == 'Synthetic objective'
+    assert position.method == 'Langsung'
+    assert position.technique == 'Wawancara; Inspeksi'
+    assert position.procedure == 'Synthetic procedure'
+    assert position.assignee == 'Synthetic assignee'
+
+
+def test_loader_allows_empty_positions_and_refuses_bad_bindings():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data']['IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] = []
+    loaded['Data']['UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] = []
+    assert draft_from_view_payload(loaded, CASE_URL).positions == ()
+    with pytest.raises(AuditProgramRefused, match='case_binding'):
+        draft_from_view_payload(loaded, CASE_URL.replace(CASE_ID, '00000000-0000-4000-8000-000000000099'))
+    bad_period = view_payload()
+    bad_period['Data']['StartTaxablePeriod'] = '31122025'
+    with pytest.raises(AuditProgramRefused, match='period'):
+        draft_from_view_payload(bad_period, CASE_URL)
+    bad_paper = view_payload()
+    bad_paper['Data']['WorkingPaperTypeSelectionNormals'] = ['WP_UNKNOWN']
+    bad_paper['Data']['WorkingPaperTypeSelection001s'] = ['WP_UNKNOWN']
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        draft_from_view_payload(bad_paper, CASE_URL)
+
+
+def test_loader_refuses_contradictory_selection_lists():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data']['WorkingPaperTypeSelection001s'] = ['WP_VAT_VAT']
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        draft_from_view_payload(loaded, CASE_URL)
+
+
+@pytest.mark.parametrize('collection', [
+    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+    'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+])
+def test_loader_refuses_nonempty_unselected_reviewed_collection(collection):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data'][collection] = [{'synthetic': 'drift'}]
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        draft_from_view_payload(loaded, CASE_URL)
+
+
+@pytest.mark.parametrize('collection', [
+    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+    'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+])
+def test_loader_refuses_malformed_unselected_reviewed_collection(collection):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data'][collection] = {'synthetic': 'drift'}
+    with pytest.raises(AuditProgramRefused, match='collection'):
+        draft_from_view_payload(loaded, CASE_URL)

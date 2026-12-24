@@ -1,4 +1,5 @@
 """One inspected financial-document POST, captured before transport and replayed once."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import hashlib
 import json
 import re
@@ -225,11 +226,11 @@ class FinancialPost:
         if not isinstance(raw, str) or len(raw.encode('utf-8')) > _BODY_LIMIT:
             raise ValueError('Unsupported financial request body')
         body = json.loads(raw, object_pairs_hook=_unique_object)
-        if not isinstance(body, dict) or set(body) != {'DocumentId', 'TaxpayerAggregateIdentifier'}:
+        if not isinstance(body, dict) or set(body) != {'DocumentId', TAXPAYER_AGGREGATE_FIELD}:
             raise ValueError('Unsupported financial request fields')
         if not all(_text(value, 512) for value in body.values()):
             raise ValueError('Unsupported financial request values')
-        if body['TaxpayerAggregateIdentifier'] != list_taxpayer_id(self.record['list_url']):
+        if body[TAXPAYER_AGGREGATE_FIELD] != list_taxpayer_id(self.record['list_url']):
             raise ValueError('Financial request does not match the selected taxpayer')
         self.guard = 'authentication'
         content_type = headers.get('content-type', '')

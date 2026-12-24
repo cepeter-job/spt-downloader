@@ -22,11 +22,12 @@ class ConsentTimeout(TimeoutError):
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
-                      'kkp': ('kkp',)}
+                      'kkp': ('kkp',), 'audit_program': ('audit_program',)}
 _REQUEST_MESSAGES = {
     'selection': 'Pilih SPT yang akan disedot.',
     'overwrite': 'Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.',
     'kkp': 'Tinjau pilihan dan pratinjau Kertas Kerja.',
+    'audit_program': 'Data Program Pemeriksaan dari Coretax siap dimuat ke editor.',
 }
 
 
@@ -185,7 +186,7 @@ class Requests:
         finally:
             with self._lock:
                 self._pending = None
-            if kind == 'kkp':
+            if kind in ('kkp', 'audit_program'):
                 for is_reply in (False, True):
                     try:
                         _message_path(self.folder, self.job_id, request_id, is_reply).unlink(missing_ok=True)

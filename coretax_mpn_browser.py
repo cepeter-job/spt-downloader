@@ -1,4 +1,5 @@
 """Owned Accounting observers, separate from all native SPT admission rules."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 from copy import deepcopy
 import hashlib
 import json
@@ -216,7 +217,7 @@ class _AccountingObserverRequest:
         if type(raw) is not str:
             raise MpnUnsupported('MPN original grid request is unavailable')
         data = decode_mpn(raw.encode('utf-8'))
-        key = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'RecordId'
+        key = TAXPAYER_AGGREGATE_FIELD if kind == 'list' else 'RecordId'
         if set(data) != {key, 'First', 'Rows', 'SortField', 'SortOrder', 'LanguageId', 'Filters'}:
             raise MpnUnsupported('MPN grid request shape is unsupported')
         if data[key] != (self.taxpayer_id if kind == 'list' else self.parent_id):
@@ -291,7 +292,7 @@ class _AccountingObserverAction:
         # reference it from evidence, provenance, workbook proof or replay.
         if self.diagnostic_directory is None:
             return 'not_configured'
-        key = 'TaxpayerAggregateIdentifier' if kind == 'list' else 'HeaderRecordId'
+        key = TAXPAYER_AGGREGATE_FIELD if kind == 'list' else 'HeaderRecordId'
         owner = self.taxpayer_id if kind == 'list' else self.parent_id
         if (attempt is not self._navigation_attempt or self.safety_failed or self.failed
                 or self.closed or self._binding_document or self._document is None
@@ -343,7 +344,7 @@ class _AccountingObserverAction:
         for row in rows:
             if not isinstance(row, dict) or not _identity(row.get('RecordId')):
                 return False
-            if (row.get('TaxpayerAggregateIdentifier') != self.taxpayer_id
+            if (row.get(TAXPAYER_AGGREGATE_FIELD) != self.taxpayer_id
                     or row.get('TaxpayerTIN') != self.preparation_npwp):
                 raise MpnSafetyError('MPN preparation taxpayer identity changed')
             if (row['RecordId'] in ids or row.get('IsCancelled') is not False
@@ -457,7 +458,7 @@ def _mpn_validate_response_identities(observer, kind, rows):
         if not _identity(row.get('RecordId')):
             raise MpnUnsupported('MPN source row identity is unavailable')
         if kind == 'list':
-            if row.get('TaxpayerAggregateIdentifier') != observer.taxpayer_id:
+            if row.get(TAXPAYER_AGGREGATE_FIELD) != observer.taxpayer_id:
                 raise MpnSafetyError('MPN header taxpayer identity changed')
         elif row.get('HeaderRecordId') != observer.parent_id:
             raise MpnSafetyError('MPN detail header identity changed')
@@ -567,7 +568,7 @@ class _AccountingObserverResponse:
                 for row in rows:
                     if (not isinstance(row, dict) or not _identity(row.get('RecordId'))
                             or row['RecordId'] in ids
-                            or row.get('TaxpayerAggregateIdentifier') != self.taxpayer_id
+                            or row.get(TAXPAYER_AGGREGATE_FIELD) != self.taxpayer_id
                             or row.get('TaxpayerTIN') != self.preparation_npwp
                             or row.get('IsCancelled') is not False
                             or not mpn_parent_matches_scope(row, DEBIT_NONZERO_INVENTORY)):
@@ -905,7 +906,7 @@ def _mpn_qualify_details(detail_rows, detail_events, *, header, identifier, head
 
 def _mpn_register_owned_header(header, seen_headers, value, run):
     identifier = header.get('RecordId')
-    if (not _identity(identifier) or header.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
+    if (not _identity(identifier) or header.get(TAXPAYER_AGGREGATE_FIELD) != value['taxpayer_id']
             or header.get('TaxpayerTIN') != run['npwp']):
         raise MpnSafetyError('MPN parent taxpayer/scope identity changed')
     if header.get('IsCancelled') is not False:
@@ -1066,7 +1067,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
                     if (len(seen_headers) != first
                             or any(not _identity(i) or i in seen_headers for i in ids)
                             or len(set(ids)) != len(ids)
-                            or any(h.get('TaxpayerAggregateIdentifier') != value['taxpayer_id']
+                            or any(h.get(TAXPAYER_AGGREGATE_FIELD) != value['taxpayer_id']
                                    or h.get('TaxpayerTIN') != run['npwp']
                                    or h.get('IsCancelled') is not False for h in headers)):
                         raise MpnSafetyError('MPN rounded terminal parent identity/uniqueness changed')

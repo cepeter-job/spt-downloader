@@ -18,6 +18,7 @@ from coretax_resume import persist_selection
 from coretax_run_json import RunJsonTooLarge
 from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
+from .audit_program_load import run_audit_program_load
 from .auth import AuthBlocked,authenticate_owned
 from .events import Progress
 from .event_messages import annotate_message
@@ -590,6 +591,7 @@ def main(argv=None):
     tool.add_argument('--faktur', action='store_true')
     tool.add_argument('--kkp', action='store_true')
     tool.add_argument('--kkp-ews', action='store_true')
+    tool.add_argument('--audit-program', action='store_true')
     parser.add_argument('--mpn-scoped-only', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
@@ -597,18 +599,58 @@ def main(argv=None):
         parser.error('--mpn-scoped-only requires --mpn-only')
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
-    if not (args.kkp or args.kkp_ews):
+    if not (args.kkp or args.kkp_ews or args.audit_program):
         try:validate_scope(args.npwp,args.year)
         except ValueError:return 1
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
     return _authorized(args)
 
 
+def _operation_name(args):
+    if getattr(args, 'audit_program', False):
+        return 'audit_program'
+    if getattr(args, 'kkp_ews', False):
+        return 'kkp_ews'
+    if getattr(args, 'kkp', False):
+        return 'kkp'
+    if args.faktur:
+        return 'faktur'
+    return 'export'
+
+
+def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled):
+    if getattr(args, 'audit_program', False):
+        return run_audit_program_load(start_payload, args.root, args.job_id, args.browser,
+                                      not args.visible, emit, check_cancel, requests,
+                                      playwright_factory=playwright_factory)
+    if getattr(args, 'kkp_ews', False):
+        return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
+                           headless=not args.visible, playwright_factory=playwright_factory,
+                           requests=requests)
+    if getattr(args, 'kkp', False):
+        return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
+                       emit, check_cancel, requests)
+    if args.faktur:
+        return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
+                          headless=not args.visible, requests=requests)
+    source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
+    source_options['account']=args.account or ''
+    if args.mpn_only:
+        source_options['mpn_only'] = True
+    if args.mpn_scoped_only:
+        source_options['mpn_scoped_only'] = True
+    return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
+                   emit,cancelled.is_set,requests=requests,**source_options)
+
+
 def _authorized(args):
     started,cancelled=threading.Event(),threading.Event()
     kkp = getattr(args, 'kkp', False)
     kkp_ews = getattr(args, 'kkp_ews', False)
-    operation = 'kkp_ews' if kkp_ews else 'kkp' if kkp else 'faktur' if args.faktur else 'export'
+    audit_program = getattr(args, 'audit_program', False)
+    operation = _operation_name(args)
+    consent_commands = (('kkp',) if kkp else ('audit_program',) if audit_program
+                        else ('selection', 'overwrite'))
     start_payload = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
     # stderr agar tidak mencemari protokol yang dibaca controller.
@@ -633,7 +675,7 @@ def _authorized(args):
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
             if item.get('command')=='start':
-                if (kkp or kkp_ews) and not started.is_set():
+                if (kkp or kkp_ews or audit_program) and not started.is_set():
                     start_payload = item.get('payload')
                 started.set()
             elif item.get('command')=='stop':
@@ -646,7 +688,7 @@ def _authorized(args):
                 started.set()
             elif (requests is not None and not cancelled.is_set()
                   and set(item)=={'job_id','command','request_id'}
-                  and item['command'] in (('kkp',) if kkp else ('selection','overwrite'))):
+                  and item['command'] in consent_commands):
                 requests.respond(item['command'],item['request_id'])
     threading.Thread(target=listen,daemon=True).start()
     if not started.wait(30):
@@ -657,24 +699,7 @@ def _authorized(args):
     diagnostic_session = (contextlib.nullcontext() if cancelled.is_set() else
         diagnostics.session(diagnostics.default_root(args.root), 'worker', job_id=args.job_id))
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
-        if kkp_ews:
-            return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
-                               headless=not args.visible, playwright_factory=playwright_factory,
-                               requests=requests)
-        if kkp:
-            return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
-                           emit, check_cancel, requests)
-        if args.faktur:
-            return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
-                              headless=not args.visible, requests=requests)
-        source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
-        source_options['account']=args.account or ''
-        if args.mpn_only:
-            source_options['mpn_only'] = True
-        if args.mpn_scoped_only:
-            source_options['mpn_scoped_only'] = True
-        return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
-                       emit,cancelled.is_set,requests=requests,**source_options)
+        return _run_operation(args, start_payload, emit, check_cancel, requests, cancelled)
 
 
 if __name__=='__main__':

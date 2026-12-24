@@ -165,7 +165,8 @@ def test_audit_program_refusal_reason_enum_matches_raised_reasons():
         return set()
 
     reasons = set()
-    for name in ('audit_program_api.py', 'audit_program_browser.py', 'audit_program_payload.py'):
+    for name in ('audit_program_api.py', 'audit_program_browser.py',
+                 'audit_program_load.py', 'audit_program_payload.py'):
         tree = ast.parse((root / 'spt_desktop' / name).read_text(encoding='utf-8'))
         for node in ast.walk(tree):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
