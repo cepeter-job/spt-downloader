@@ -31,9 +31,6 @@ def _bundled_maps():
 
 
 _WORKING_PAPER_CODES, _RETURN_TYPE_CODES, _METHOD_CODES, _TECHNIQUE_CODES = _bundled_maps()
-_KNOWN_RETURN_SHEET_CODES = frozenset(_RETURN_TYPE_CODES.values())
-_KNOWN_METHOD_CODES = frozenset(_METHOD_CODES.values())
-_KNOWN_TECHNIQUE_CODES = frozenset(_TECHNIQUE_CODES.values())
 _WORKING_PAPER_SUFFIX = {
     'WP_ICT_CI_CB': '1', 'WP_ICT_CI_GTS': '2', 'WP_ICT_CI_MAN': '3',
     'WP_ICT_CI_PFI': '4', 'WP_ICT_CI_PI': '5', 'WP_ICT_CI_SB': '6',

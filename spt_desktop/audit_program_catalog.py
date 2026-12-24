@@ -230,6 +230,7 @@ def _discard_path(path):
     try:
         path.parent.rmdir()
     except OSError:
+        # Parent may still hold other staged files; nothing left to clean up.
         pass
 
 
