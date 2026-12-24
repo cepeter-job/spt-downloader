@@ -9,9 +9,7 @@ from coretax_json import _UnsupportedMetadata, _corporate_json
 from support_json_corpus import Number, wire
 
 
-ROOT = 'CalculationOfFiscalLossCompensation'
-BODY = 'FiscalNetProfitAndLossCompensation'
-SUFFIXES = ('YearMinus4', 'YearMinus3', 'YearMinus2', 'YearMinus1', 'YearCurrent', 'YearNext')
+from support_observer_fixture_data import L7_ROOT as ROOT, L7_BODY as BODY, L7_SUFFIXES as SUFFIXES
 HEADERS = [
     'NO.', 'LABA (RUGI) NETTO FISKAL / TAHUN/BAGIAN TAHUN PAJAK',
     'LABA (RUGI) NETTO FISKAL / NILAI (Rp)',
