@@ -240,7 +240,18 @@ def test_main_window_tools_are_direct_buttons(window):
     dialog = app._tool_scope_dialog
     assert dialog.winfo_viewable() and dialog.title() == copy_text('tools.faktur')
     app._close_tool_scope_dialog()
+    root.update()
+    assert root.focus_get() is app.view.faktur_button
+    app.view.kkp_ews_upload_button.invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    assert dialog.winfo_viewable() and dialog.title() == copy_text('tools.kkp_ews_upload')
+    app._close_tool_scope_dialog()
+    root.update()
+    assert root.focus_get() is app.view.kkp_ews_upload_button
     assert not controller.starts and not controller.faktur_starts
+
+
 def test_audit_program_tools_opens_one_maximizable_window(window):
     from spt_desktop.audit_program import WORKING_PAPERS
     from spt_desktop.audit_program_window import AuditProgramWindow

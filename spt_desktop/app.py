@@ -1150,6 +1150,7 @@ class _KkpEwsUploadMixin:
             self.root.deiconify()
         dialog = tk.Toplevel(self.root)
         self._tool_scope_dialog = dialog
+        self._tool_scope_trigger = self.view.kkp_ews_upload_button
         title = copy_text('tools.kkp_ews_upload')
         dialog.title(title)
         dialog.transient(self.root)
