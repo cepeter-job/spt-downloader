@@ -75,7 +75,7 @@ def test_full_observed_session_sequence_finishes_before_observer_construction(mo
         created.append(True)
         return 'SYNTHETIC-CAPTURE'
     monkeypatch.setattr(module, 'AccountingUI', capture)
-    assert browser.AccountingUI(page, scope_run(), tmp_path) == 'SYNTHETIC-CAPTURE'
+    assert browser.open_accounting_ui(page, scope_run(), tmp_path) == 'SYNTHETIC-CAPTURE'
     assert created == [True]
 
 
@@ -100,7 +100,7 @@ def test_forbidden_session_route_stays_fatal_after_return_to_selected_ledger(mon
         raise AssertionError('Capture observer was constructed after session refusal')
     monkeypatch.setattr(module, 'AccountingUI', forbidden)
     with pytest.raises(MpnSafetyError):
-        browser.AccountingUI(page, scope_run(), tmp_path)
+        browser.open_accounting_ui(page, scope_run(), tmp_path)
     assert_clean(page)
 
 

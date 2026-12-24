@@ -1,4 +1,5 @@
 """Native L3-B API-first helpers shared by reviewed Corporate and Masa direct grids."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import re
 from urllib.parse import urlsplit
 
@@ -122,7 +123,7 @@ def _reviewed_url(record):
     if (record.get('source_status') != 'SPT Dilaporkan' or fields.get('TaxTypeCode') != 'ICT_RCIT'
             or source.netloc != urlsplit(ORIGIN).netloc
             or not source.path.startswith('/returnsheets/id-ID/submitted-returnsheets/')
-            or source.query or source.fragment or fields.get('TaxpayerAggregateIdentifier') != taxpayer
+            or source.query or source.fragment or fields.get(TAXPAYER_AGGREGATE_FIELD) != taxpayer
             or any(not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9-]+', value)
                    for value in (taxpayer, return_id, aggregate))
             or not isinstance(period, str) or not re.fullmatch(r'0112[0-9]{4}', period)

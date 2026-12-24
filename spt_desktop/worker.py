@@ -69,6 +69,15 @@ def _attachment_progress(progress, label, done, total, verified_count=None, *, m
         pass
 
 
+def _report_detail_fallback(progress, record, ordinal, total, verified, detail_source, reported):
+    detail = record.get('detail_source')
+    if (detail_source != 'json-first' or ordinal in reported or not isinstance(detail, dict)
+            or detail.get('requested') != 'json-first' or detail.get('used') != 'dom'):
+        return
+    reported.add(ordinal)
+    progress.detail_fallback(ordinal, total, verified, detail.get('source_reason'))
+
+
 def _detail_source_options(detail_source, progress):
     if detail_source != 'json-first':
         return {}
@@ -163,12 +172,16 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                         persist_selection(run, folder, detail_source=detail_source)
                     run['started_at']=datetime.now().astimezone().isoformat()
                     verified=0
+                    reported_fallbacks=set()
                     def details_progress(data,ordinal):
                         nonlocal verified
                         # collect_details melapor sekali per urutan, termasuk checkpoint.
                         # Baca hanya detail terbaru agar total biaya progress tetap linear.
-                        verified+=bool(data['records'][ordinal-1].get('capture_complete'))
+                        record=data['records'][ordinal-1]
+                        verified+=bool(record.get('capture_complete'))
                         progress.details(ordinal,len(data['records']),verified)
+                        _report_detail_fallback(progress,record,ordinal,len(data['records']),
+                                                verified,detail_source,reported_fallbacks)
                     if run['records']:
                         progress.details(0,len(run['records']),0)
                     # Default DOM keeps its existing call contract; hybrid mode

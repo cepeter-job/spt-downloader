@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 JsonSafetyError = _core.JsonSafetyError
 L10B_KEYS = _core.L10B_KEYS
@@ -18,7 +19,7 @@ def _apply_l10b(binding, section, observed_forms, *, root, payload, record, even
     proof = binding['projection']
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -173,7 +174,7 @@ def l10b_nondisplay_covered(section, provenance):
                 return False
             record = {'record_id': event['record_id'], 'source_status': 'SPT Dilaporkan',
                 'meta': {'Model SPT': literal}, 'source_fields': {
-                    'TaxpayerAggregateIdentifier': report['route'].split('/')[-4],
+                    TAXPAYER_AGGREGATE_FIELD: report['route'].split('/')[-4],
                     'TaxTypeCode': 'ICT_RCIT', 'ReturnSheetTypeCode': 'ICT_RCITR',
                     'ReturnSheetModel': literal,
                     'TaxPeriodCode': root['TaxPeriodCode'],

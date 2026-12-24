@@ -4,6 +4,7 @@ import time
 
 from spt_desktop import diagnostics
 from coretax_json import ORIGIN, PPH21_REFERENCE_URLS, JsonSafetyError, _paginator_total
+from coretax_observer_gate import record_gate
 from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
@@ -220,8 +221,7 @@ _REFERENCE_GET = r'''async url => {
 
 def _gate(name):
     """Record which strict gate refused native coverage (fixed enum only)."""
-    diagnostics.record('pph21.observer_gate', pph21_observer_gate=name)
-    return None
+    return record_gate('pph21.observer_gate', 'pph21_observer_gate', name)
 
 
 _FIELD_FORMS = {'Induk': 'induk', 'L-IA': 'l1a', 'L-IB': 'l1b', 'L-II': 'l2',

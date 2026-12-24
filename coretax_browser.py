@@ -14,6 +14,7 @@ Exception-handling policy for this module:
 - Capture diagnostics use `error=exc` only through the existing closed type/frame
   sanitizer, which never reads exception text, args, locals or payloads.
 """
+from coretax_contract_literals import TABLE_CAPTURE_BUDGET_WARNING, TAXPAYER_AGGREGATE_FIELD
 
 from spt_desktop import diagnostics
 from spt_desktop import owned_process_cpu
@@ -692,7 +693,7 @@ def _empty_partial_table(ordinal):
     still render an empty sheet and the audit can report the failure.
     """
     return {'name': f'Tabel {ordinal}', 'complete': False,
-            'warning': 'Table capture elapsed budget exceeded',
+            'warning': TABLE_CAPTURE_BUDGET_WARNING,
             'headers': [], 'rows': [], 'footer': [], 'footer_spans': [],
             'pages': 0, 'body_row_count': 0}
 
@@ -1462,7 +1463,7 @@ def _capture_table_initial(table, container_handle, ordinal, max_page_size,
 def _table_expire(result, stage):
     """Mark the table PARTIAL at a pagination boundary."""
     result['complete'] = False
-    result['warning'] = 'Table capture elapsed budget exceeded'
+    result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
     diagnostics.record('table.elapsed_budget', level='WARNING',
                        table_elapsed_stage=stage, pages=result['pages'])
 
@@ -1512,7 +1513,7 @@ def _apply_cursor_outcome(advance, result, max_pages, max_page_size, page_starte
         # the host deadline has already expired.
         if time.monotonic() >= capture_deadline:
             result['complete'] = False
-            result['warning'] = 'Table capture elapsed budget exceeded'
+            result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
             diagnostics.record('table.elapsed_budget', level='WARNING',
                                table_elapsed_stage='before_next_click',
                                pages=result['pages'])
@@ -1535,7 +1536,7 @@ def _apply_cursor_outcome(advance, result, max_pages, max_page_size, page_starte
         return False, None
     if status == 'budget':
         result['complete'] = False
-        result['warning'] = 'Table capture elapsed budget exceeded'
+        result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
         diagnostics.record('table.elapsed_budget', level='WARNING',
                            table_elapsed_stage='before_next_click', pages=result['pages'],
                            duration_ms=(_diagnostic_clock()-page_started)*1000)
@@ -1557,7 +1558,7 @@ def _capture_table_legacy_step(container_handle, result, seen, state, next_selec
     # its total budget. Keep captured rows but never certify COMPLETE.
     if time.monotonic() >= capture_deadline:
         result['complete'] = False
-        result['warning'] = 'Table capture elapsed budget exceeded'
+        result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
         diagnostics.record('table.elapsed_budget', level='WARNING',
                            table_elapsed_stage='before_next_click',
                            pages=result['pages'])
@@ -1606,7 +1607,7 @@ def _poll_unchanged(cursor, container_handle, state, ordinal, max_page_size,
 def _poll_expired(result, page_started, click_ms, poll_started, capture_deadline):
     result['complete'] = False
     expired = time.monotonic() >= capture_deadline
-    result['warning'] = ('Table capture elapsed budget exceeded'
+    result['warning'] = (TABLE_CAPTURE_BUDGET_WARNING
                          if expired else 'Table pagination did not advance')
     if expired:
         diagnostics.record('table.elapsed_budget', level='WARNING',
@@ -1760,7 +1761,7 @@ def _snapshot_precheck(result, snapshot, cursor, seen, max_page_size, capture_de
                        page_started, click_ms, poll_ms, idle_ms, dom_ms, check_cancel):
     if snapshot and snapshot.get('budget'):
         result['complete'] = False
-        result['warning'] = 'Table capture elapsed budget exceeded'
+        result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
         diagnostics.record('table.elapsed_budget', level='WARNING',
                            table_elapsed_stage='before_dom_read', pages=result['pages'],
                            duration_ms=(_diagnostic_clock()-page_started)*1000,
@@ -1797,7 +1798,7 @@ def _snapshot_precheck(result, snapshot, cursor, seen, max_page_size, capture_de
         # A timely browser snapshot may arrive or finish decoding late.
         # Keep only prior verified rows; never grant COMPLETE from it.
         result['complete'] = False
-        result['warning'] = 'Table capture elapsed budget exceeded'
+        result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
         diagnostics.record('table.elapsed_budget', level='WARNING',
                            table_elapsed_stage='before_dom_read', pages=result['pages'],
                            duration_ms=(_diagnostic_clock()-page_started)*1000,
@@ -1879,7 +1880,7 @@ def _finalize_table_result(result, container_handle, capture_deadline, check_can
         except _DeadlineExpired:
             # Finalization overran: keep the verified rows, never certify.
             result['complete'] = False
-            result['warning'] = 'Table capture elapsed budget exceeded'
+            result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
             diagnostics.record('table.elapsed_budget', level='WARNING',
                                table_elapsed_stage='finalization',
                                pages=result['pages'])
@@ -1908,7 +1909,7 @@ def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_si
         cursor_started = time.monotonic()
         if cursor_started >= capture_deadline:
             result['complete'] = False
-            result['warning'] = 'Table capture elapsed budget exceeded'
+            result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
             diagnostics.record('table.elapsed_budget', level='WARNING',
                                table_elapsed_stage='before_next_click',
                                pages=result['pages'])
@@ -1961,7 +1962,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         # finished after it cannot certify even a single-page table COMPLETE,
         # so the deadline is applied before the result is accepted.
         result['complete'] = False
-        result['warning'] = 'Table capture elapsed budget exceeded'
+        result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
         diagnostics.record('table.elapsed_budget', level='WARNING',
                            table_elapsed_stage='before_next_click', pages=1,
                            duration_ms=first_read_ms)
@@ -3098,7 +3099,7 @@ class _ListObserverResponseMixin:
                 return
             if request.method != 'POST' or not isinstance(posted, dict):
                 return
-            taxpayer = posted.get('TaxpayerAggregateIdentifier')
+            taxpayer = posted.get(TAXPAYER_AGGREGATE_FIELD)
             first, size = posted.get('First'), posted.get('Rows')
             # Identity-only auxiliary reads share the list endpoint and envelope,
             # but cannot describe the visible grid or satisfy a fresh-page wait.
@@ -3127,7 +3128,7 @@ class _ListObserverResponseMixin:
         if posted is None:
             return
         if (not self._same_navigation(self.page.url)
-                or posted['TaxpayerAggregateIdentifier'] != list_taxpayer_id(self.navigation_source)
+                or posted[TAXPAYER_AGGREGATE_FIELD] != list_taxpayer_id(self.navigation_source)
                 or len(self.pending) >= 128):
             self._fail_navigation()
             return
@@ -3169,7 +3170,7 @@ class _ListObserverResponseMixin:
             rewrite = None
             if self.request_filter is not None:
                 posted, rewrite = self.request_filter.effective_binding(request)
-            keys = ('TaxpayerAggregateIdentifier', 'First', 'Rows', 'Filters',
+            keys = (TAXPAYER_AGGREGATE_FIELD, 'First', 'Rows', 'Filters',
                     'isArchieved', 'LanguageId', 'SortField', 'SortOrder')
             binding = {
                 'response_url': response.url, 'method': getattr(request, 'method', None),
@@ -4626,6 +4627,24 @@ def _report_attachment_fallback(capture, corporate):
         capture.report_attachment_fallback()
 
 
+def _masa_direct_detail_fields(manifest, detail_source, source_used, source_reason):
+    fields = {'source_requested': detail_source, 'source_used': source_used,
+              'source_reason': source_reason}
+    masa_direct = manifest.get('masa_direct') if isinstance(manifest, dict) else None
+    if isinstance(masa_direct, dict):
+        fields.update(
+            masa_direct_gate=masa_direct.get('last_gate'),
+            masa_direct_attempted_endpoints=masa_direct.get('attempted_endpoints'),
+            masa_direct_quarantine_reason=masa_direct.get('quarantine_reason'),
+            masa_direct_quarantined_endpoints=masa_direct.get('quarantined_endpoints'),
+            masa_direct_reacquire_attempted_endpoints=masa_direct.get('reacquire_attempted_endpoints'),
+            masa_direct_reacquired_endpoints=masa_direct.get('reacquired_endpoints'),
+            masa_direct_completed_endpoints=masa_direct.get('completed_endpoints'),
+            masa_direct_pages=masa_direct.get('pages'),
+            masa_direct_total=masa_direct.get('total'))
+    return fields
+
+
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
     if detail_source not in ('json-first', 'json-only'):
         raise ValueError('JSON detail capture requires json-first or json-only')
@@ -4724,10 +4743,11 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     if not eligible:
         _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
     source_used = 'json' if eligible else 'none' if strict else 'dom'
-    diagnostics.record('detail.source', source_requested=detail_source,
-                       source_used=source_used, source_reason=source_reason)
+    detail_source_fields = _masa_direct_detail_fields(
+        manifest, detail_source, source_used, source_reason)
+    diagnostics.record('detail.source', **detail_source_fields)
     audit = {'version': 1, 'requested': detail_source, 'used': source_used,
-             'capture': manifest}
+             'source_reason': source_reason, 'capture': manifest}
     if decoded is not None:
         audit.update(coverage=decoded['coverage'], json=decoded['provenance'])
     audit['projection'] = {'complete': projection_complete}

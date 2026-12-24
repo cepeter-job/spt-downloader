@@ -3,6 +3,7 @@
 Eligibility is a page-level rendering decision, never whole-inventory acceptance.
 Original response bytes remain the authority; rendered text is derived evidence.
 """
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import hashlib
 import json
 import re
@@ -517,7 +518,7 @@ def validate_inventory_binding(context):
     if type(sequence) is not int or type(after) is not int or not 0 <= after < sequence:
         raise JsonSafetyError('Stale list response sequence')
     request = context.get('request')
-    if not isinstance(request, dict) or request.get('TaxpayerAggregateIdentifier') != taxpayer:
+    if not isinstance(request, dict) or request.get(TAXPAYER_AGGREGATE_FIELD) != taxpayer:
         raise JsonSafetyError('Request taxpayer scope mismatch')
     if (type(request.get('First')) is not int or request['First'] < 0
             or type(request.get('Rows')) is not int or request['Rows'] <= 0):
@@ -549,7 +550,7 @@ def validate_inventory_rows(rows, taxpayer_id):
             raise JsonSafetyError('Repeated RecordId identity')
         # Older safe DOM records may not expose this field; a supplied foreign
         # value is always a contradiction, not a reason to fall back.
-        if 'TaxpayerAggregateIdentifier' in row and row['TaxpayerAggregateIdentifier'] != taxpayer_id:
+        if TAXPAYER_AGGREGATE_FIELD in row and row[TAXPAYER_AGGREGATE_FIELD] != taxpayer_id:
             raise JsonSafetyError('Record taxpayer identity differs from selected scope')
         identifiers.append(identifier)
     return identifiers
@@ -651,7 +652,7 @@ def read_inventory_page(body, request, taxpayer_id):
     identifiers = validate_inventory_rows(rows, taxpayer_id)
     unsupported_filter = False
     for row in rows:
-        if row.get('TaxpayerAggregateIdentifier') != taxpayer_id:
+        if row.get(TAXPAYER_AGGREGATE_FIELD) != taxpayer_id:
             raise JsonSafetyError('Missing or foreign taxpayer identity in submitted record')
         if 'ReturnSheetStatusCode' in row and row['ReturnSheetStatusCode'] != 'SUBMITTED':
             raise JsonSafetyError('Record status contradicts submitted source')
@@ -694,7 +695,7 @@ def adapt_inventory_page(body: bytes, context: dict) -> dict:
     try:
         for row, identifier in zip(rows, identifiers):
             meta = _render_row(row, context)
-            fields = REQUIRED_FIELDS | {'RecordId', 'AggregateIdentifier', 'TaxpayerAggregateIdentifier'}
+            fields = REQUIRED_FIELDS | {'RecordId', 'AggregateIdentifier', TAXPAYER_AGGREGATE_FIELD}
             rendered.append({
                 'record_id': identifier, 'meta': meta,
                 'source_fields': {field: row[field] for field in fields if field in row},
@@ -875,7 +876,7 @@ def _corporate_selected(record, scope):
         raise JsonSafetyError('Selected native identity metadata is invalid')
     bound = {}
     for canonical, native in [('record_id', 'RecordId'), ('aggregate_id', 'AggregateIdentifier'),
-                              ('taxpayer_id', 'TaxpayerAggregateIdentifier')]:
+                              ('taxpayer_id', TAXPAYER_AGGREGATE_FIELD)]:
         values = [v for v in (identity.get(canonical), fields.get(native)) if v is not None]
         if any(not _corporate_literal(v) for v in values) or len(set(values)) > 1:
             raise JsonSafetyError('Selected canonical and native identities contradict')

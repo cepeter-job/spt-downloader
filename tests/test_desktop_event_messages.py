@@ -72,6 +72,10 @@ def test_actual_progress_emitters_have_reviewed_codes():
     progress.authenticated()
     progress.inventory(1, 4, 5)
     progress.details(2, 4, 1)
+    progress.detail_fallback(2, 4, 1, 'capture_incomplete')
+    progress.detail_fallback(2, 4, 1, 'unmapped-fallback-reason')
+    progress.detail_fallback(2, 4, 1, [])
+    progress.detail_fallback(2, 4, 1, {})
     progress.mpn_scope()
     progress.mpn(3, 4, 8)
     progress.exported()
@@ -79,6 +83,8 @@ def test_actual_progress_emitters_have_reviewed_codes():
     progress.finished(True, 'synthetic-output')
     assert [annotate_message(event, 'export')['message_code'] for event in emitted] == [
         'progress.authenticated', 'progress.inventory', 'progress.details',
+        'progress.detail_fallback.capture_incomplete', 'progress.detail_fallback',
+        'progress.detail_fallback', 'progress.detail_fallback',
         'progress.mpn_scope', 'progress.mpn', 'progress.exported',
         'progress.publishing', 'terminal.complete',
     ]

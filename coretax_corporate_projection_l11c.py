@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 CORPORATE_COUNTRY_REFERENCE_URL = _core.CORPORATE_COUNTRY_REFERENCE_URL
 CORPORATE_INDUK_REFERENCE_URLS = _core.CORPORATE_INDUK_REFERENCE_URLS
@@ -351,7 +352,7 @@ def _apply_l11c(binding, section, observed_forms, *, root, payload, record, even
         raise _UnsupportedMetadata('unsupported_corporate_l11c_semantic_binding')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier')))
     literal = record.get('meta', {}).get('Model SPT')
     model = 'NORMAL' if literal == 'Normal' else 'AMENDMENT' if isinstance(literal, str) and re.fullmatch(r'Amendment [0-9]{3}', literal) else None
