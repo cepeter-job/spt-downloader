@@ -96,16 +96,23 @@ def _interrupted_upload_event(controller):
     }, controller.operation, local=True)
 
 
-def _preserved_upload_terminal(controller, event):
+def _preserved_upload_terminal(controller, event, exit_mismatch=False):
     if controller.operation != 'kkp_ews_upload':
         return event, False, False
     if (event is not None and event.get('status') in ('COMPLETE', 'PARTIAL')
             and isinstance(event.get('output'), str) and event.get('output')):
+        status = event.get('status')
         # Terminal PARTIAL pekerja sudah berisi hasil tulis konservatif. Jika
         # proses mati/gagal cleanup sebelum exit code yang cocok, jangan tukar
         # dengan ERROR generik yang menghapus hitungan dan peringatan eksplisit.
-        preserve_exit_mismatch = event.get('status') == 'PARTIAL'
-        return event, True, preserve_exit_mismatch
+        if status == 'PARTIAL' or not exit_mismatch:
+            return event, True, status == 'PARTIAL'
+        # COMPLETE dengan exit code buruk tidak boleh disahkan. Pertahankan
+        # tulisan yang sudah diakui sebagai PARTIAL uncertain, termasuk saat
+        # Stop balapan dengan cleanup/force-close worker.
+        interrupted = _interrupted_upload_event(controller)
+        if interrupted is not None:
+            return interrupted, True, True
     if event is not None and event.get('status') == 'ERROR':
         interrupted = _interrupted_upload_event(controller)
         if interrupted is not None:
@@ -564,7 +571,13 @@ class _JobLifecycleMixin:
         # Status harus cocok dengan kontrak operasi dan exit code;
         # exit 0 sendiri belum membuktikan keberhasilan.
         expected={'COMPLETE':0,'PARTIAL':2,'BLOCKED':3,'CANCELLED':4,'ERROR':1}
-        event, preserve_upload, forced_upload_uncertain = _preserved_upload_terminal(self, event)
+        exit_mismatch = (
+            event is not None
+            and self.process is not None
+            and expected.get(event.get('status')) != exit_code
+        )
+        event, preserve_upload, forced_upload_uncertain = _preserved_upload_terminal(
+            self, event, exit_mismatch)
         if self._cancel.is_set() and not preserve_upload:
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'

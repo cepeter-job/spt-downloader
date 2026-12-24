@@ -2819,3 +2819,36 @@ def test_controller_stop_keeps_final_upload_complete_acknowledgement(tmp_path, m
     assert terminal['status'] == 'COMPLETE' and terminal['percent'] == 100
     assert terminal['output'] == str(folder)
     assert terminal['verified'] == 2 and terminal['total'] == 2
+
+
+@pytest.mark.parametrize('request_stop', [False, True])
+def test_controller_complete_exit_mismatch_preserves_uncertain(
+        tmp_path, monkeypatch, request_stop):
+    folder, _ = _upload_folder(tmp_path)
+    jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
+        'status': 'COMPLETE', 'percent': 100, 'output': str(folder),
+        'message': 'Unggahan KKP EWS selesai.', 'verified': 2, 'total': 2,
+        'message_code': 'kkp_ews_upload.complete',
+    })
+    if request_stop:
+        controller.stop()
+        assert controller._cancel.is_set()
+        assert json.loads(process.stdin.getvalue().splitlines()[-1]) == {
+            'command': 'stop', 'job_id': controller.job_id}
+    else:
+        assert process.stdin.getvalue() == ''
+    process.returncode = 1
+    assert controller.poll() is False
+    assert job.closed and not controller.active
+    terminal = events[-1]
+    assert terminal['status'] == 'PARTIAL'
+    assert terminal['output'] == str(folder.resolve())
+    assert terminal['verified'] == 2 and terminal['total'] == 2
+    assert terminal['message'] == (
+        'Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan '
+        '(2/2 terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+    assert terminal['message_code'] == 'kkp_ews_upload.controller_uncertain'
