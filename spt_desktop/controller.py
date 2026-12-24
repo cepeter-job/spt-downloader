@@ -539,6 +539,51 @@ class _JobConsentMixin:
         return True
 
 
+class _TerminalOutcomeMixin:
+    def _validated_terminal_output(self, event):
+        if not event.get('output'):
+            return event
+        try:
+            path = Path(event['output'])
+            output = path if self.operation == 'kkp_ews' else path.resolve()
+            downloads = downloads_folder().resolve()
+            if self.operation == 'faktur':
+                valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
+                         and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
+            elif self.operation == 'kkp_ews':
+                valid = valid_kkp_ews_output(output, downloads, self.job_id)
+            elif self.operation == 'kkp_ews_upload':
+                valid = (getattr(self, '_kkp_ews_folder', None) is not None
+                         and output.is_dir() and output.resolve() == self._kkp_ews_folder)
+            else:
+                valid = (output.is_dir() and output.is_relative_to(downloads)
+                         and (output/'resume.xlsx').is_file())
+        except (OSError, ValueError):
+            valid = False
+        if not valid:
+            return annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
+                   'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
+        return event
+
+    def _publish_audit_catalog(self, event):
+        if self.operation != 'audit_program' or not self._audit_program_sync:
+            return event
+        if event.get('status') != 'COMPLETE' or self._cancel.is_set():
+            discard_staged_catalog(self.root, self.job_id)
+            return event
+        try:
+            commit_staged_catalog(self.root, self.job_id)
+        except (OSError, AuditCatalogError):
+            discard_staged_catalog(self.root, self.job_id)
+            return annotate_message({
+                'job_id': self.job_id, 'type': 'terminal', 'stage': 'audit_program',
+                'status': 'ERROR', 'percent': self._percent, 'output': None,
+                'message': ('Worker berhenti tanpa hasil pembaruan daftar referensi '
+                            'Program Pemeriksaan terverifikasi.'),
+            }, self.operation, local=True)
+        return event
+
+
 class _JobLifecycleMixin:
     def _enqueue(self, event):
         try:
@@ -587,49 +632,6 @@ class _JobLifecycleMixin:
                 self._percent=max(self._percent,min(99,event.get('percent',0)))
                 event={**event,'percent':self._percent}
                 self.on_event(event)
-
-    def _validated_terminal_output(self, event):
-        if not event.get('output'):
-            return event
-        try:
-            path = Path(event['output'])
-            output = path if self.operation == 'kkp_ews' else path.resolve()
-            downloads = downloads_folder().resolve()
-            if self.operation == 'faktur':
-                valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
-                         and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
-            elif self.operation == 'kkp_ews':
-                valid = valid_kkp_ews_output(output, downloads, self.job_id)
-            elif self.operation == 'kkp_ews_upload':
-                valid = (getattr(self, '_kkp_ews_folder', None) is not None
-                         and output.is_dir() and output.resolve() == self._kkp_ews_folder)
-            else:
-                valid = (output.is_dir() and output.is_relative_to(downloads)
-                         and (output/'resume.xlsx').is_file())
-        except (OSError, ValueError):
-            valid = False
-        if not valid:
-            return annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
-                   'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
-        return event
-
-    def _publish_audit_catalog(self, event):
-        if self.operation != 'audit_program' or not self._audit_program_sync:
-            return event
-        if event.get('status') != 'COMPLETE' or self._cancel.is_set():
-            discard_staged_catalog(self.root, self.job_id)
-            return event
-        try:
-            commit_staged_catalog(self.root, self.job_id)
-        except (OSError, AuditCatalogError):
-            discard_staged_catalog(self.root, self.job_id)
-            return annotate_message({
-                'job_id': self.job_id, 'type': 'terminal', 'stage': 'audit_program',
-                'status': 'ERROR', 'percent': self._percent, 'output': None,
-                'message': ('Worker berhenti tanpa hasil pembaruan daftar referensi '
-                            'Program Pemeriksaan terverifikasi.'),
-            }, self.operation, local=True)
-        return event
 
     def _finish(self,exit_code):
         if self._job:
@@ -758,7 +760,7 @@ class _JobLifecycleMixin:
             self._job=None
 
 
-class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
+class JobController(_JobLaunchMixin, _JobConsentMixin, _TerminalOutcomeMixin, _JobLifecycleMixin):
     def __init__(self,root,on_event):
         self.root=Path(root)
         self.on_event=on_event
