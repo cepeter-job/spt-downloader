@@ -2,14 +2,13 @@
 from copy import copy
 from datetime import datetime
 from pathlib import Path
-from decimal import Decimal
-import math
 import re
 
 from coretax_template_cells import (load_template_workbook, _key, _write, _mapping,
                                     _grow, _body_rows, _header_key, _table_projection,
-                                    _compact_rows, _whole_accounting, _parse_percent_rate,
-                                    _unmapped_identities)
+                                    _parse_percent_rate, _unmapped_identities,
+                                    _write_amount as _shared_write_amount,
+                                    _compact_layout as _shared_compact_layout)
 
 
 def canonical_form(tax, form):
@@ -113,16 +112,7 @@ def _identity_fields(sheet, sections, tax):
 
 def _write_ppn_amount(sheet, row, column, value):
     """Only verified money slots may change from source text to Excel numbers."""
-    numeric = value
-    if isinstance(value, str) and re.fullmatch(
-            r'-?(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+|0|[1-9][0-9]*)(?:,[0-9]{1,2})?', value):
-        source = Decimal(value.replace('.', '').replace(',', '.'))
-        # Check the source before float conversion: Excel retains 15 digits.
-        if Decimal(format(source, '.15g')) == source:
-            converted = float(source)
-            if math.isfinite(converted):
-                numeric = converted
-    _write(sheet, row, column, numeric)
+    _shared_write_amount(sheet, row, column, value)
 
 
 def _ppn_mapping(table, sheet, header):
@@ -564,8 +554,7 @@ def _ppn_appendix(sheet, blocks, sections, form):
     return fields, pending
 
 def _compact_layout(sheet, deleted):
-    _whole_accounting(sheet)
-    _compact_rows(sheet, deleted)
+    return _shared_compact_layout(sheet, deleted, whole_accounting=True, validate=True)
 
 
 # Exact signatures of reviewed controls outside the approved clean layouts.
