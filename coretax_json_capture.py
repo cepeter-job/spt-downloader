@@ -1744,9 +1744,7 @@ class _CaptureSealingMixin:
             result['corporate_l10b_lifetime'] = l10b_lifetime
         if l10c_lifetime is not None and lifetime is not None:
             result['corporate_l10c_lifetime'] = l10c_lifetime
-        masa_direct = self.masa_direct_summary()
-        if masa_direct is not None:
-            result['masa_direct'] = masa_direct
+        self._attach_masa_direct_summary(result)
         if self._clock_start is not None and clock_end is not None:
             try:
                 result['clock_interval'] = _capture_clock_interval({
@@ -3226,6 +3224,11 @@ class _MasaSeedMixin:
             'pages': sum(pages.values()),
             'total': sum(totals.values()),
         }
+
+    def _attach_masa_direct_summary(self, result):
+        masa_direct = self.masa_direct_summary()
+        if masa_direct is not None:
+            result['masa_direct'] = masa_direct
 
 
 class _MasaGridMixin:

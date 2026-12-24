@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 import time
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
@@ -1563,7 +1563,14 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         _masa_reacquired_sequences={endpoint: 2} if defect == 'failed-seed' else {},
         _masa_seed_reacquire_attempted={endpoint} if defect == 'failed-seed' else set(),
         _masa_dispatch_active=0,
+        _masa_direct_attempted=set(),
+        _masa_direct_attempt_pages={},
+        _masa_direct_attempt_totals={},
     )
+    fake._note_masa_direct_attempt = MethodType(
+        DetailJsonCapture._note_masa_direct_attempt, fake)
+    fake._record_masa_direct_result = MethodType(
+        DetailJsonCapture._record_masa_direct_result, fake)
     table = SimpleNamespace(
         page=page if defect != 'binding' else SimpleNamespace(),
         element_handle=lambda **kw: None if defect == 'no-owner' else SimpleNamespace(dispose=dispose),
