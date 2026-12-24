@@ -666,6 +666,8 @@ jobs:
         run: .venv/Scripts/python.exe build_desktop.py --python-profile "$env:PYTHON_PROFILE" --output dist
       - name: Inventory the actual packaged native bytes and managed worker dependencies
         run: .venv/Scripts/python.exe -m scripts.ci_sbom create dist --python-version "$env:PYTHON_VERSION"
+      - name: Assemble the offline bundle (python mirror and locked wheels)
+        run: .venv/Scripts/python.exe -m scripts.ci_bundle assemble --dist dist --python-version "$env:PYTHON_VERSION"
       - name: Create update.json only for a trusted main push
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: .venv/Scripts/python.exe -m scripts.ci_artifact update-json dist --python-version "$env:PYTHON_VERSION"
@@ -688,6 +690,8 @@ jobs:
             dist/distribution-sbom.json
             dist/update.json
             dist/SHA256SUMS.txt
+            dist/python-mirror/
+            dist/wheels/
       - name: Wait for the uploaded artifact to appear in this run's index
         env:
           GH_TOKEN: ${{ github.token }}
