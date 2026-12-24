@@ -77,3 +77,24 @@ All three independent restore-cache eight-shard workflows on `facd618` passed th
 Median 13m07s is 54s faster than the preceding 14m01s median and 44.1% faster than the original 23m27s baseline. The 6s full-workflow range is stable across these repeats. The proposed sub-13m median and sub-90s median spread targets were missed by 7s and 28s respectively; the maintainer approved moving to eight despite these misses. The adoption change intentionally retains the exact validated three-run seed rather than combining promotion with another redistribution. New or renamed nodes retain the explicit 750ms fallback until reviewed measurements exist.
 
 Synchronize with green #446 `39edcae` (catalog refresh, upfront Unifikasi choices and verifier recovery). Full automatic PR/main-push routing now selects eight isolated shards with restored caches, as does an unspecified manual dispatch. Manual serial, two, four and six remain available; explicitly choose four for fallback. Docs-only and main schedule audit-only routing are unchanged. No coverage, provenance, artifact readback, security, dependency or bootstrap checks are removed. The final gate rejects a forged four-shard or incomplete/duplicate eight-shard automatic matrix. Run the full default-input dispatch on the synchronized adoption commit and validate the actual eight producers; run automatic PR validation after #446 merges and #449 targets main. No claim of automatic main-push acceptance until the corresponding event is actually tested.
+
+
+## Seed refresh from post-KKP-EWS main runs
+
+The adopted seed was pinned to `1ce1126` (13,192 nodes). Since then the suite grew to 15,348 nodes; 2,268 of them ran on the explicit 750ms unknown-node fallback, and measured phase totals rose from 4,521.81s to ~6.3–7.0ks per run. The seed was refreshed from the `test-inventory.json` artifacts of three successful complete `main` workflows, each reconciling to one complete disjoint eight-shard collection with exactly one passing setup/call/teardown per selected node:
+
+| Run | Commit | Nodes | Total phase time |
+|---|---|---:|---:|
+| [51615865822](https://github.com/cepeter-job/spt-downloader/actions/runs/51615865822) | `8f3ac85` | 15,265 | 6,981.3s |
+| [51626634693](https://github.com/cepeter-job/spt-downloader/actions/runs/51626634693) | `8357124` | 15,273 | 6,715.6s |
+| [51635560433](https://github.com/cepeter-job/spt-downloader/actions/runs/51635560433) | `9994dd6` | 15,348 | 6,333.5s |
+
+The new seed is the per-node median total phase duration across the runs that contain the node, rounded to integer milliseconds (minimum 1ms), keyed by SHA-256 node digest; `source_commit` is the latest run's merge commit. Every node of the latest collection has a measured weight; no node relies on the fallback. Replay assigns with the deterministic integer LPT over each run's own collection and evaluates per-shard load from that run's measured phase durations:
+
+| Run | Old seed max / spread (s) | New seed max / spread (s) |
+|---|---:|---:|
+| 51615865822 | 949 / 135 | 897 / 41 |
+| 51626634693 | 898 / 167 | 848 / 22 |
+| 51635560433 | 911 / 228 | 811 / 39 |
+
+The held-out critical phase workload falls by 50–100s per run and spread collapses from 135–228s to 22–41s. This is a retrospective simulation, not a hosted job duration prediction; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
