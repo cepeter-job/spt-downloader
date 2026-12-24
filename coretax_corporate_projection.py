@@ -1,5 +1,5 @@
 """Source-bound corporate presentation with separately proved form branches."""
-from coretax_contract_literals import BALANCE_SHEET_SECTION, PPH_UNDER_OVERPAYMENT_SECTION, TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
+from coretax_contract_literals import PPH_UNDER_OVERPAYMENT_SECTION, TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
 from copy import deepcopy  # noqa: F401 - re-exported for moved form slices.
 from datetime import datetime, timedelta, timezone  # noqa: F401
 from decimal import Decimal, DecimalException, localcontext  # noqa: F401
