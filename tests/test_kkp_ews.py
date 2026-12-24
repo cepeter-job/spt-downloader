@@ -274,7 +274,7 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
         expected_rows.append([2, PPH21, 'PPh Pasal 21', 'Januari 2025'])
     with _monitor(location / 'monitor.xlsx') as monitor:
         sheet = monitor['Monitor']
-        assert [tuple(row) for row in sheet.iter_rows(values_only=True)] == expected_rows
+        assert [list(row) for row in sheet.iter_rows(values_only=True)] == expected_rows
     second_request = ('GET', '/api/v1/download-file', {'filename': [PPH21], 'typeField': ['ORIGINAL']}, token)
     assert requests == [
         ('GET', f'/api/v1/detail-assignment/{CASE_ID}', {}, token),
