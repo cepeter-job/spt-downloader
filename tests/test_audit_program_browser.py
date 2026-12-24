@@ -193,6 +193,123 @@ def test_read_and_write_run_in_the_bound_frame(context):
     assert writes == [CORETAX_ORIGIN + '/synthetic-write']
 
 
+def _chunked(body, *, size=None, split_after=None):
+    raw = body.encode('utf-8') if isinstance(body, str) else bytes(body)
+    if split_after is not None:
+        return [list(raw[:split_after]), list(raw[split_after:])]
+    step = size or len(raw)
+    return [list(raw[i:i + step]) for i in range(0, len(raw), step)]
+
+
+def _install_frame_fetch(portal, config):
+    # Override the bound child frame's fetch with a deterministic chunked/stall
+    # double. The transport still runs through the reviewed parent-frame binding
+    # wrapper, so origin/token checks, the child AbortController and child-realm
+    # TextDecoder/Response/ReadableStream are all the real browser primitives.
+    portal.frame.evaluate("""(config) => {
+        window.__sptMockAborts = 0;
+        window.fetch = (path, init) => new Promise((resolve, reject) => {
+            if (config.mode === 'network_error') {
+                reject(new TypeError('Synthetic network error'));
+                return;
+            }
+            const signal = init && init.signal;
+            let controllerRef = null;
+            const onAbort = () => {
+                window.__sptMockAborts += 1;
+                if (controllerRef) {
+                    try { controllerRef.error(signal.reason); } catch {}
+                }
+            };
+            const stream = new ReadableStream({
+                start(controller) {
+                    controllerRef = controller;
+                    if (signal) signal.addEventListener('abort', onAbort, {once: true});
+                    if (config.mode === 'stall') return;
+                    for (const chunk of (config.chunks || [])) {
+                        controller.enqueue(new Uint8Array(chunk));
+                    }
+                    try { controller.close(); } catch {}
+                }
+            });
+            if (signal && signal.aborted) {
+                reject(signal.reason);
+                return;
+            }
+            resolve(new Response(stream, {
+                status: config.status || 200,
+                headers: {'Content-Type': config.contentType || 'application/json'}
+            }));
+        });
+    }""", config)
+
+
+def _stream_portal(context, config):
+    _serve(context)
+    portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    _token(portal)
+    _install_frame_fetch(portal, config)
+    return portal
+
+
+def test_streaming_transport_reads_chunked_json_in_the_bound_frame(context):
+    body = '{"IsSuccessful":true,"ErrorCode":0,"Payload":[]}'
+    portal = _stream_portal(context, {'chunks': _chunked(body, size=10)})
+    result = portal.evaluate_read(CORETAX_BROWSER_REQUEST, _request('/synthetic-stream'))
+    assert result == {'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': []}}
+
+
+def test_streaming_transport_reassembles_multibyte_utf8_split_across_chunks(context):
+    body = '{"IsSuccessful":true,"Payload":["x€y"]}'
+    raw = body.encode('utf-8')
+    split_at = raw.index(b'\xe2\x82\xac') + 1  # after the first byte of the 3-byte euro sign
+    portal = _stream_portal(context, {'chunks': _chunked(raw, split_after=split_at)})
+    result = portal.evaluate_read(CORETAX_BROWSER_REQUEST, _request('/synthetic-stream'))
+    assert result == {'status': 200, 'json': {'IsSuccessful': True, 'Payload': ['x€y']}}
+
+
+@pytest.mark.parametrize('single_chunk', [False, True])
+def test_streaming_transport_aborts_oversized_body_before_json_parse(context, single_chunk):
+    body = '{"IsSuccessful":true,"Payload":["' + 'a' * 500 + '"]}'
+    chunks = _chunked(body) if single_chunk else _chunked(body, size=40)
+    portal = _stream_portal(context, {'chunks': chunks})
+    request = _request('/synthetic-stream')
+    request['maxChars'] = 100
+    result = portal.evaluate_read(CORETAX_BROWSER_REQUEST, request)
+    assert result == {'error': 'too_large', 'status': 200}
+    assert 'json' not in result and 'raw' not in result
+
+
+def test_streaming_transport_still_parses_non_2xx_error_envelope(context):
+    # The ordinary JSON path must not early-return on !response.ok: callers classify
+    # the parsed business envelope (400 + IsSuccessful:false -> rejected). The raw
+    # branch owns its own status/content-type gates; that contract stays with callers.
+    body = '{"IsSuccessful":false,"ErrorCode":1,"Payload":null}'
+    portal = _stream_portal(context, {'status': 400, 'chunks': _chunked(body)})
+    result = portal.evaluate_read(CORETAX_BROWSER_REQUEST, _request('/synthetic-stream'))
+    assert result == {'status': 400,
+                      'json': {'IsSuccessful': False, 'ErrorCode': 1, 'Payload': None}}
+
+
+def test_streaming_transport_decodes_invalid_utf8_leniently_like_response_text(context):
+    # Non-fatal decoding matches the old response.text() path: the bad byte becomes a
+    # replacement character inside the JSON string instead of a transport exception.
+    raw = b'{"IsSuccessful":true,"Payload":["a\xffb"]}'
+    portal = _stream_portal(context, {'chunks': _chunked(raw)})
+    result = portal.evaluate_read(CORETAX_BROWSER_REQUEST, _request('/synthetic-stream'))
+    assert result['status'] == 200
+    assert result['json']['IsSuccessful'] is True
+    assert '\ufffd' in result['json']['Payload'][0]
+
+
+def test_streaming_transport_timeout_aborts_a_stalled_body(context):
+    portal = _stream_portal(context, {'mode': 'stall', 'status': 200})
+    request = _request('/synthetic-stall')
+    request['timeoutMs'] = 100
+    result = portal.evaluate_read(CORETAX_BROWSER_REQUEST, request)
+    assert result == {'error': 'timeout', 'sent': True}
+
+
 def test_write_pre_dispatch_refusal_does_not_fetch(context):
     _serve(context)
     writes = []

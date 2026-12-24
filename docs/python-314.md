@@ -67,7 +67,7 @@ contributors. Use `--upgrade` only when a transitive version must be raised
 intentionally. Hashes confirm package integrity, not the absence of advisories;
 security checks remain mandatory.
 
-`playwright==1.64.1` requires `pyee>=13,<15`; the production profile pins `pyee==14.0.0` on the CPython 3.14.8 production profile. Lock regeneration uses the exact production version so that it does not include the unsupported Python 3.11 branch, while still using universal resolution, wheels only, and SHA-256 hashes.
+`playwright==1.66.1` requires `pyee>=13,<15`; the production profile pins `pyee==14.0.0` on the CPython 3.14.8 production profile. Lock regeneration uses the exact production version so that it does not include the unsupported Python 3.11 branch, while still using universal resolution, wheels only, and SHA-256 hashes.
 
 <a id="verifikasi-produksi"></a>
 ## Production verification

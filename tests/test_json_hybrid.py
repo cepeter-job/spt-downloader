@@ -233,6 +233,36 @@ def test_compatible_json_checkpoint_reuses_sections_without_new_browser_or_pdf(t
     assert checkpoint.read_bytes() == saved_bytes
 
 
+def test_reused_dom_checkpoint_malformed_source_reason_keeps_worker_progress_bounded(
+        tmp_path, monkeypatch):
+    collector()
+    reader = checkpoint_reader()
+    case = Scenario(tmp_path, monkeypatch, mode='json-first')
+    case.forms = []
+    result = case.collect()
+    assert result['complete'] is True
+    assert result['records'][0]['detail_source']['used'] == 'dom'
+    checkpoint = tmp_path / 'returns' / '0001.json'
+    saved = json.loads(checkpoint.read_text(encoding='utf-8'))
+    saved['detail_source']['source_reason'] = []
+    checkpoint.write_text(json.dumps(saved), encoding='utf-8')
+    second = Scenario(tmp_path, monkeypatch, mode='json-first')
+    second.forms = []
+    resumed = second.collect()
+    assert resumed['complete'] is True and second.page.navigated == []
+    restored = reader(checkpoint, resumed['records'][0], corpus.SCOPE, detail_source='json-first')
+    assert restored['detail_source']['source_reason'] == []
+    from spt_desktop import worker
+    from spt_desktop.event_messages import annotate_message
+    from spt_desktop.events import Progress
+    emitted = []
+    progress = Progress('synthetic-checkpoint-reuse', emitted.append)
+    worker._report_detail_fallback(progress, restored, 1, 1, 1, 'json-first', set())
+    assert len(emitted) == 1
+    coded = annotate_message(emitted[0], 'export')
+    assert coded['message_code'] == 'progress.detail_fallback'
+
+
 @pytest.mark.parametrize('defect', [
     'historical', 'version', 'manifest-binding', 'missing-observation',
     'changed-projection', 'missing-contract', 'changed-evidence', 'claimed-complete',

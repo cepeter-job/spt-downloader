@@ -16,7 +16,7 @@ def test_configured_ruff_hook_checks_selected_files_without_spurious_paths(tmp_p
     hook = next(h for h in repo['hooks'] if h['id'] == 'ruff')
     shutil.copyfile(root / 'ruff.toml', tmp_path / 'ruff.toml')
     (tmp_path / 'selected.py').write_text(content, encoding='utf-8')
-    # v0.17.2 .pre-commit-hooks.yaml declares: ruff check --force-exclude.
+    # v0.17.8 .pre-commit-hooks.yaml declares: ruff check --force-exclude.
     result = subprocess.run([sys.executable, '-m', 'ruff', 'check', '--force-exclude',
         *hook.get('args', []), 'selected.py'], cwd=tmp_path, capture_output=True,
         text=True, timeout=30, check=False)

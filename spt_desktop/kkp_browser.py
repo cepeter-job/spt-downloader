@@ -66,7 +66,8 @@ class _BoundEvaluationMixin:
             let attempted = false;
             const result = await (async () => {
                 const {location, sessionStorage, document, performance, AbortController,
-                    URL, JSON, Date, Object, Array, Int32Array, Uint8Array, DataView} = child;
+                    URL, JSON, Date, Object, Array, Int32Array, Uint8Array, DataView,
+                    TextDecoder} = child;
                 const originalFetch = child.fetch.bind(child);
                 // In the write pilot, check again at the actual fetch boundary.
                 // The fixed request script has exactly one fetch; a second
