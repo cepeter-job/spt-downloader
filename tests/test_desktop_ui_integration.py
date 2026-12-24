@@ -821,6 +821,205 @@ def test_audit_program_invalid_packet_preserves_previous_draft(window, tmp_path)
         controller.active = False
 
 
+def _real_audit_controller(tmp_path, app, url, job_id):
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.controller import JobController
+
+    stdin = io.StringIO()
+    process = SimpleNamespace(poll=lambda: None, returncode=None, stdin=stdin,
+                              stdout=None, stderr=None)
+    controller = JobController(tmp_path, lambda _event: None)
+    controller.on_event = app.on_event
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller.process = process
+    controller._audit_program_case = (url, url.rsplit('/', 1)[-1].lower())
+    return controller, process, stdin
+
+
+def test_audit_program_late_refused_stop_during_cleanup_commits_and_saves_draft(
+        window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record, load_draft,
+    )
+    from spt_desktop.controller import parse_event
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    previous = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2024-01', '2024-12',
+                          (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                   'EWS_SDT_SD_TOT01_ACC01'),))
+    loaded = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                        (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                 'EWS_SDT_SD_TOT01_ACC01'),))
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(previous)})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    controller, process, stdin = _real_audit_controller(
+        tmp_path, app, url, 'synthetic-audit-late')
+    app.controller = controller
+    editor.discard_staged()
+    editor._load_start_snapshot = editor._snapshot()
+    editor._set_loading(True)
+    request_id = 'a' * 32
+    event = _audit_request(tmp_path, controller, loaded, request_id)
+    app._on_audit_program_event(event)
+    assert editor._staged_draft == loaded and editor._staged_accepted
+    assert (tmp_path / 'jobs' / controller.job_id
+            / f'.interaction-{request_id}.reply.json').is_file()
+
+    terminal = {
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'COMPLETE', 'percent': 100, 'output': None,
+        'message_code': 'audit_program.complete',
+        'message': copy_text('worker.audit_program.complete'),
+    }
+    parsed = parse_event(json.dumps(terminal), controller.job_id, operation='audit_program')
+    assert parsed is not None
+    controller._enqueue(parsed)
+    process.poll = lambda: 0
+    process.returncode = 0
+
+    class PendingReader:
+        def is_alive(self):
+            return True
+
+    controller._readers = [PendingReader()]
+    controller.poll()
+    assert controller.active and editor._staged_draft == loaded
+    editor.stop_button.invoke()
+    assert not controller._cancel.is_set() and stdin.getvalue() == ''
+    assert editor.status.get() != copy_text('audit_program.stopping')
+    assert editor._staged_draft == loaded and editor._staged_accepted
+
+    controller._readers = []
+    controller.poll()
+    assert not controller.active and not editor._load_active
+    assert editor._snapshot() == loaded and editor._live_loaded
+    assert editor.status.get() == copy_text('audit_program.loaded_live')
+    assert app.status.get() == copy_text('audit_program.loaded_live')
+
+    destination = tmp_path / 'audit-program.json'
+    monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename',
+                        lambda **_kwargs: str(destination))
+    tool_buttons(editor)[copy_text('audit_program.save')].invoke()
+    assert load_draft(destination) == loaded
+
+
+def test_audit_program_early_accepted_stop_discards_staged_and_keeps_previous_draft(
+        window, tmp_path):
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    previous = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2024-01', '2024-12',
+                          (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                   'EWS_SDT_SD_TOT01_ACC01'),))
+    loaded = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                        (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                 'EWS_SDT_SD_TOT01_ACC01'),))
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(previous)})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    controller, process, stdin = _real_audit_controller(
+        tmp_path, app, url, 'synthetic-audit-early')
+    app.controller = controller
+    editor.discard_staged()
+    editor._load_start_snapshot = editor._snapshot()
+    editor._set_loading(True)
+    event = _audit_request(tmp_path, controller, loaded, 'b' * 32)
+    app._on_audit_program_event(event)
+    assert editor._staged_draft == loaded and editor._staged_accepted
+
+    editor.stop_button.invoke()
+    assert controller._cancel.is_set()
+    assert json.loads(stdin.getvalue()) == {
+        'command': 'stop', 'job_id': controller.job_id}
+    assert editor.status.get() == copy_text('audit_program.stopping')
+    assert editor._staged_draft is None and not editor._staged_accepted
+    assert editor._snapshot() == previous
+
+    process.poll = lambda: 4
+    process.returncode = 4
+    controller._finish(4)
+    assert not controller.active and not editor._load_active
+    assert editor._snapshot() == previous and editor._live_loaded
+    assert editor.status.get() == copy_text('worker.audit_program.cancelled')
+    assert editor.save_button.instate(['!disabled'])
+
+
+def test_audit_program_ineffective_stop_callback_preserves_staged_draft(window):
+    from spt_desktop.audit_program import draft_to_record
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    loaded = _audit_draft_from_catalog(url)
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    editor._load_start_snapshot = editor._snapshot()
+    editor._set_loading(True)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(loaded)})
+    editor.mark_staged_accepted()
+    assert editor._stop_loading() is False
+    assert editor._staged_draft == loaded and editor._staged_accepted
+    editor._stop_load = None
+    assert editor._stop_loading() is False
+    assert editor._staged_draft == loaded and editor._staged_accepted
+
+
+def test_audit_program_refused_local_commit_reports_failure_in_editor_and_main(
+        window, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import draft_to_record
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    loaded = _audit_draft_from_catalog(url)
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    editor._load_start_snapshot = editor._snapshot()
+    editor._set_loading(True)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(loaded)})
+    editor.mark_staged_accepted()
+    editor.fields['purpose'].set('Tujuan sintetis berubah')
+    assert editor._snapshot() != editor._load_start_snapshot
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda *_args, **_kwargs: False)
+    app._on_audit_program_event({
+        'job_id': 'synthetic-audit-refused',
+        'type': 'terminal', 'stage': 'audit_program', 'status': 'COMPLETE',
+        'percent': 100, 'output': None,
+        'message_code': 'audit_program.complete',
+        'message': copy_text('worker.audit_program.complete'),
+    })
+    failure = copy_text('audit_program.error.commit')
+    assert editor.status.get() == failure
+    assert app.status.get() == failure
+    assert editor._staged_draft is None
+    assert not editor._live_loaded
+    assert editor.save_button.instate(['disabled'])
+    assert editor.fields['purpose'].get() == 'Tujuan sintetis berubah'
+
+
 def test_audit_program_case_change_invalidates_loaded_draft(window, tmp_path, monkeypatch):
     from spt_desktop import audit_program_window
     from spt_desktop.audit_program import (

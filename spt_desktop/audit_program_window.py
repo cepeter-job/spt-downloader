@@ -36,19 +36,6 @@ _ERRORS = {
 class _AuditProgramCatalog:
     """Own caption choices and stable-code reconciliation for the catalog."""
 
-    def _stop_loading(self):
-        if not self._load_active: return
-        self.status.set(copy_text('audit_program.sync_stopping' if self._sync_active else 'audit_program.stopping'))
-        self.stop_button.state(['disabled'])
-        accepted = False
-        if self._stop_load is not None:
-            try:
-                accepted = self._stop_load() is True
-            except (OSError, RuntimeError, ValueError):
-                accepted = False
-        if accepted:
-            self.discard_staged()
-
     def _working_papers(self):
         return tuple(self._catalog['working_papers'].values())
 
@@ -430,8 +417,56 @@ class _AuditProgramPositions:
         paper.focus_set()
 
 
+class _AuditProgramLoadControl:
+    """Own accepted/refused Stop and terminal receipt reconciliation."""
+
+    def _stop_loading(self):
+        if not self._load_active:
+            return False
+        accepted = False
+        if self._stop_load is not None:
+            try:
+                accepted = self._stop_load() is True
+            except (OSError, RuntimeError, ValueError):
+                accepted = False
+        self.stop_button.state(['disabled'])
+        if not accepted:
+            return False
+        self.status.set(copy_text('audit_program.sync_stopping' if self._sync_active
+                                  else 'audit_program.stopping'))
+        self.discard_staged()
+        return True
+
+    def update_load(self, event):
+        message = event.get('message')
+        if event.get('type') != 'terminal':
+            if isinstance(message, str):
+                self.status.set(message)
+            return None
+        was_sync = self._sync_active
+        self._sync_active = False
+        self._set_loading(False)
+        if was_sync:
+            if event.get('status') == 'COMPLETE':
+                if self._reload_catalog():
+                    self.status.set(copy_text('audit_program.sync_complete'))
+            elif isinstance(message, str):
+                self.status.set(message)
+            return self.status.get()
+        if event.get('status') == 'COMPLETE':
+            if not self.commit_loaded():
+                self.discard_staged()
+                self.status.set(copy_text('audit_program.error.commit'))
+        else:
+            self.discard_staged()
+            if isinstance(message, str):
+                self.status.set(message)
+        return self.status.get()
+
+
 class _AuditProgramLoad:
     """Stage, verify and commit one live-loaded draft."""
+
     def _save_template(self):
         if self._load_active or self._catalog_recovery or self._position_editor_open():
             return
@@ -457,10 +492,12 @@ class _AuditProgramLoad:
         self._paper_order = draft.working_papers
         self._baseline = draft
         self.status.set(copy_text('audit_program.template_saved'))
+
     def _invalidate_loaded(self):
         self._live_loaded = False
         self._loaded_case_url = None
         self.save_button.state(['disabled'])
+
     def _case_changed(self, *_args):
         if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
             self._invalidate_loaded()
@@ -595,26 +632,9 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.loaded_live'))
         return True
 
-    def update_load(self, event):
-        message = event.get('message')
-        if isinstance(message, str):
-            self.status.set(message)
-        if event.get('type') != 'terminal':
-            return
-        was_sync = self._sync_active
-        self._sync_active = False
-        self._set_loading(False)
-        if was_sync:
-            if event.get('status') == 'COMPLETE' and self._reload_catalog():
-                self.status.set(copy_text('audit_program.sync_complete'))
-            return
-        if event.get('status') == 'COMPLETE' and self.commit_loaded():
-            return
-        self.discard_staged()
-
 
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramPositions,
-                         _AuditProgramLoad, tk.Toplevel):
+                         _AuditProgramLoadControl, _AuditProgramLoad, tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  catalog=None, catalog_loader=None, year=None):
         super().__init__(root)

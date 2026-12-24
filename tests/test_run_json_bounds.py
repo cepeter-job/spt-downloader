@@ -53,9 +53,54 @@ def test_cli_from_json_reader_rejects_oversized_run_json(tmp_path, monkeypatch, 
     monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 64)
     source = tmp_path / 'source.json'
     source.write_bytes(json.dumps(fixture_run()).encode('utf-8') + b' ' * 200)
-    code = coretax._main(['--from-json', str(source), '--output', str(tmp_path / 'out')])
+    log_root = tmp_path / 'diagnostic'
+    monkeypatch.setenv('SPT_LOG_ROOT', str(log_root))
+    monkeypatch.setenv('SPT_LOG_LEVEL', 'INFO')
+    code = coretax.main(['--from-json', str(source), '--output', str(tmp_path / 'out')])
     assert code == 1
-    assert 'run.json exceeds' in capsys.readouterr().err
+    assert coretax_run_json.RUN_JSON_TOO_LARGE in capsys.readouterr().err
+    assert not (tmp_path / 'out').exists()
+    rows = [json.loads(line) for path in sorted((log_root / 'logs').glob('diag-*.jsonl'))
+            for line in path.read_text(encoding='utf-8').splitlines()]
+    failed = next(row for row in rows
+                  if row['event'] == 'operation.failed' and row.get('reason') == 'run_json_too_large')
+    assert failed['status'] == 'ERROR' and failed['error']['type'] == 'RunJsonTooLarge'
+    finished = next(row for row in rows if row['event'] == 'operation.finished')
+    assert (finished['exit_code'], finished['status']) == (1, 'ERROR')
+
+
+def test_cli_from_json_augmented_writer_size_refusal_keeps_prior_durable_bytes(
+        tmp_path, monkeypatch, capsys):
+    run = fixture_run()
+    raw = json.dumps(run, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    source = tmp_path / 'source.json'
+    source.write_bytes(raw)
+    folder = tmp_path / 'output'
+    folder.mkdir()
+    prior = json.dumps({key: run[key] for key in ('npwp', 'year', 'year_basis')},
+                       separators=(',', ':')).encode('utf-8')
+    (folder / 'run.json').write_bytes(prior)
+    # The valid input fits, but staged publication adds output metadata above the cap.
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw) + 1)
+    log_root = tmp_path / 'diagnostic'
+    monkeypatch.setenv('SPT_LOG_ROOT', str(log_root))
+    monkeypatch.setenv('SPT_LOG_LEVEL', 'INFO')
+    code = coretax.main(['--from-json', str(source), '--output', str(folder)])
+    assert code == 1
+    stderr = capsys.readouterr().err
+    assert coretax_run_json.RUN_JSON_TOO_LARGE in stderr
+    assert 'BLOCKED' not in stderr
+    assert (folder / 'run.json').read_bytes() == prior
+    assert not (folder / 'resume.xlsx').exists()
+    assert not list(folder.glob('.spt-export-*'))
+    rows = [json.loads(line) for path in sorted((log_root / 'logs').glob('diag-*.jsonl'))
+            for line in path.read_text(encoding='utf-8').splitlines()]
+    failed = [row for row in rows
+              if row['event'] == 'operation.failed' and row.get('reason') == 'run_json_too_large']
+    assert failed and failed[-1]['status'] == 'ERROR'
+    assert failed[-1]['error']['type'] == 'RunJsonTooLarge'
+    finished = next(row for row in rows if row['event'] == 'operation.finished')
+    assert (finished['exit_code'], finished['status']) == (1, 'ERROR')
 
 
 def test_legacy_resume_run_json_reader_rejects_oversized_checkpoint(tmp_path, monkeypatch):

@@ -1074,6 +1074,12 @@ class _KkpWindowsMixin:
             # Root teardown may already have destroyed the dialog.
             pass
 
+    def _audit_program_load_status(self, editor, event, display_message):
+        if editor is None:
+            return display_message
+        outcome = editor.update_load({**event, 'message': display_message[:500]})
+        return outcome if isinstance(outcome, str) else display_message
+
     def _on_audit_program_event(self, event):
         editor = self._audit_program_window
         kind = event['type']
@@ -1102,9 +1108,8 @@ class _KkpWindowsMixin:
                     self.stop()
             return
         display_message = _event_display_message(event, 'audit_program')
+        display_message = self._audit_program_load_status(editor, event, display_message)
         self.status.set(display_message[:500])
-        if editor is not None:
-            editor.update_load({**event, 'message': display_message[:500]})
         if kind == 'terminal':
             self.view.render(self._ui_state, active=False)
             if self._settings_refresh is not None:
