@@ -22,7 +22,10 @@ def test_non_tk_path_uses_cheap_sweep(monkeypatch):
         calls.append(gen)
         return 1 if gen == 0 else 0
 
-    monkeypatch.setattr(conftest, '_TK_GC', {'seen_tk_entrypoint': False, 'installed': True})
+    monkeypatch.setattr(
+        conftest, '_TK_GC',
+        {'seen_tk_entrypoint': False, 'installed': True, 'live_roots': weakref.WeakSet()},
+    )
     monkeypatch.setattr(conftest.gc, 'collect', fake_collect)
     monkeypatch.setattr(conftest, '_tk_gc_needed', lambda: False)
 
@@ -35,7 +38,7 @@ def test_non_tk_path_uses_cheap_sweep(monkeypatch):
 
 def test_tk_entrypoint_observed_triggers_full_gc(monkeypatch):
     calls = []
-    state = {'seen_tk_entrypoint': True, 'installed': True}
+    state = {'seen_tk_entrypoint': True, 'installed': True, 'live_roots': weakref.WeakSet()}
 
     def fake_collect(gen=None):
         calls.append(gen)
@@ -54,12 +57,13 @@ def test_tk_entrypoint_observed_triggers_full_gc(monkeypatch):
 
 def test_real_tk_root_sets_entrypoint_flag(monkeypatch):
     tk = pytest.importorskip('tkinter')
-    state = {'seen_tk_entrypoint': False, 'installed': True}
+    state = {'seen_tk_entrypoint': False, 'installed': True, 'live_roots': weakref.WeakSet()}
     monkeypatch.setattr(conftest, '_TK_GC', state)
 
     root = tk.Tk()
     try:
         assert state['seen_tk_entrypoint'] is True
+        assert root in state['live_roots']
     finally:
         root.destroy()
 
@@ -69,7 +73,7 @@ def test_real_tk_root_sets_entrypoint_flag(monkeypatch):
 
 def test_full_gc_collects_promoted_cycle_after_destroyed_tk_root(monkeypatch):
     tk = pytest.importorskip('tkinter')
-    state = {'seen_tk_entrypoint': False, 'installed': True}
+    state = {'seen_tk_entrypoint': False, 'installed': True, 'live_roots': weakref.WeakSet()}
     monkeypatch.setattr(conftest, '_TK_GC', state)
 
     gc.collect()
@@ -93,6 +97,83 @@ def test_full_gc_collects_promoted_cycle_after_destroyed_tk_root(monkeypatch):
         next(gen)
     assert ref() is None
     assert state['seen_tk_entrypoint'] is False
+
+
+def test_live_default_root_in_tkinter_triggers_full_gc(monkeypatch):
+    tk = pytest.importorskip('tkinter')
+    state = {'seen_tk_entrypoint': False, 'installed': True, 'live_roots': weakref.WeakSet()}
+    monkeypatch.setattr(conftest, '_TK_GC', state)
+
+    root = tk.Tk()
+    try:
+        assert tk._default_root is root
+        # No constructor observed in this state, yet live default root is enough.
+        assert conftest._tk_gc_needed() is True
+    finally:
+        root.destroy()
+
+
+def test_surviving_root_keeps_full_gc_for_next_test(monkeypatch):
+    tk = pytest.importorskip('tkinter')
+    state = {'seen_tk_entrypoint': False, 'installed': True, 'live_roots': weakref.WeakSet()}
+    monkeypatch.setattr(conftest, '_TK_GC', state)
+
+    root = tk.Tk()
+    try:
+        # First teardown: root survives, so the seen flag must not be cleared.
+        gen = conftest._collect_test_garbage.__wrapped__()
+        next(gen)
+        with pytest.raises(StopIteration):
+            next(gen)
+        assert state['seen_tk_entrypoint'] is True
+
+        # Second test reuses the surviving root without constructing a new Tk.
+        obj = _Node()
+        ref = weakref.ref(obj)
+        gc.collect(0)
+        gc.collect(0)
+        del obj
+        assert gc.collect(0) == 0
+        assert ref() is not None
+
+        gen = conftest._collect_test_garbage.__wrapped__()
+        next(gen)
+        with pytest.raises(StopIteration):
+            next(gen)
+        assert ref() is None
+        assert state['seen_tk_entrypoint'] is True
+    finally:
+        root.destroy()
+
+    # Root lifetime ended: next teardown still collects fully once, then clears.
+    gen = conftest._collect_test_garbage.__wrapped__()
+    next(gen)
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert state['seen_tk_entrypoint'] is False
+
+
+def test_non_default_root_tracked_without_default_root(monkeypatch):
+    tk = pytest.importorskip('tkinter')
+    state = {'seen_tk_entrypoint': False, 'installed': True, 'live_roots': weakref.WeakSet()}
+    monkeypatch.setattr(conftest, '_TK_GC', state)
+    monkeypatch.setattr(tk, '_support_default_root', False)
+    monkeypatch.setattr(tk, '_default_root', None)
+
+    root = tk.Tk()
+    try:
+        assert tk._default_root is None
+        assert root in state['live_roots']
+        assert conftest._tk_state_live() is True
+    finally:
+        root.destroy()
+
+
+def test_probe_failure_is_conservative(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, 'tkinter', None)
+    assert conftest._tk_state_live() is True
 
 
 def test_indirect_tk_entrypoint_routes_to_full_gc(tmp_path):
@@ -129,6 +210,29 @@ def test_indirect_tk_entrypoint_routes_to_full_gc(tmp_path):
             '''
             def test_plain():
                 assert 1 + 1 == 2
+            '''
+        ),
+        encoding='utf-8',
+    )
+    (tmp_path / 'test_tk_shared.py').write_text(
+        textwrap.dedent(
+            '''
+            import pytest
+
+            @pytest.fixture(scope='module')
+            def shared_root():
+                import tkinter as tk
+                root = tk.Tk()
+                root.withdraw()
+                yield root
+                root.destroy()
+
+            def test_first(shared_root):
+                assert shared_root is not None
+
+            def test_second(shared_root):
+                # Reuses the surviving root; no new Tk constructor here.
+                assert shared_root is not None
             '''
         ),
         encoding='utf-8',
@@ -178,7 +282,7 @@ def test_indirect_tk_entrypoint_routes_to_full_gc(tmp_path):
     env['PYTHONPATH'] = __import__('os').pathsep.join(parts)
     proc = subprocess.run(
         [sys.executable, '-m', 'pytest', '-q', '-p', 'assert_plugin',
-         'test_tk_indirect.py', 'test_plain.py'],
+         'test_plain.py', 'test_tk_indirect.py', 'test_tk_shared.py'],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -191,6 +295,9 @@ def test_indirect_tk_entrypoint_routes_to_full_gc(tmp_path):
 
     # Indirect Tk root creation => full GC.
     assert any(g is None or g == 2 for g in results['test_indirect'])
+    # Root surviving a module fixture keeps full GC for the next test too.
+    assert any(g is None or g == 2 for g in results['test_first'])
+    assert any(g is None or g == 2 for g in results['test_second'])
     # Pure non-Tk test => cheap gen0 sweep (no full GC required).
     assert 0 in results['test_plain']
     assert not any(g is None or g == 2 for g in results['test_plain'])

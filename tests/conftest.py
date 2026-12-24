@@ -14,6 +14,7 @@ import gc
 import os
 import shutil
 import tempfile
+import weakref
 
 import pytest
 
@@ -41,15 +42,20 @@ def _no_page_pacing(monkeypatch):
     monkeypatch.setattr(coretax_browser, 'TABLE_PAGE_PACING_JITTER_SECONDS', 0.0)
 
 
-_TK_GC = {"seen_tk_entrypoint": False, "installed": False}
+_TK_GC = {
+    "seen_tk_entrypoint": False,
+    "installed": False,
+    "live_roots": weakref.WeakSet(),
+}
 
 
 def _install_tk_gc_probe():
     """Observe actual Tk root entry points; do not guess from source tokens.
 
-    The probe marks Tk ownership when tkinter.Tk is constructed. This is an
-    auditable runtime signal tied to the real Tk entry point, including
-    indirect helpers (e.g. self_test/support_gui) that create roots.
+    The probe marks Tk ownership when tkinter.Tk is constructed and tracks
+    each root until it is collected. This is an auditable runtime signal tied
+    to the real Tk entry point, including indirect helpers (e.g.
+    self_test/support_gui) that create roots.
     """
     if _TK_GC["installed"]:
         return
@@ -59,33 +65,57 @@ def _install_tk_gc_probe():
         _TK_GC["installed"] = True
         return
     orig_init = tk.Tk.__init__
+    orig_destroy = tk.Tk.destroy
 
     def tracked_init(self, *args, **kwargs):
         _TK_GC["seen_tk_entrypoint"] = True
+        _TK_GC["live_roots"].add(self)
         return orig_init(self, *args, **kwargs)
 
+    def tracked_destroy(self, *args, **kwargs):
+        _TK_GC["live_roots"].discard(self)
+        return orig_destroy(self, *args, **kwargs)
+
     tk.Tk.__init__ = tracked_init
+    tk.Tk.destroy = tracked_destroy
     _TK_GC["installed"] = True
 
 
 _install_tk_gc_probe()
 
 
+def _tk_state_live():
+    """True while any Tk root may still own objects in this process.
+
+    ``_default_root`` is maintained by ``tkinter`` (not the C extension
+    ``_tkinter``), and only covers default-root mode. Non-default roots
+    (``tk.NoDefaultRoot()``) and roots that survive a fixture teardown are
+    tracked through the weak set populated by the probe. Any probe failure is
+    treated as live Tk state so the full-GC fallback stays conservative.
+    """
+    try:
+        import tkinter as tk
+
+        if getattr(tk, "_default_root", None) is not None:
+            return True
+    except Exception:
+        return True
+    live_roots = _TK_GC.get("live_roots")
+    if live_roots is None:
+        return False
+    return any(True for _ in live_roots)
+
+
 def _tk_gc_needed():
-    """Full GC when Tk ownership was observed or a live default root exists.
+    """Full GC when Tk ownership was observed or Tk state is still live.
 
     The seen flag covers destroyed-root cycles: a test may destroy its root
     before teardown, leaving unreachable Tk-owned cycles that still need full
-    collection on the test thread (#540). Live default root is a conservative
-    fallback for any still-active Tk state.
+    collection on the test thread (#540). Live Tk state (default root, a
+    surviving root reused by a later test, or a failed probe) keeps full
+    collection on every teardown until that lifetime is proved ended.
     """
-    try:
-        import _tkinter
-
-        live_root = getattr(_tkinter, "_default_root", None) is not None
-    except Exception:
-        live_root = False
-    return _TK_GC["seen_tk_entrypoint"] or live_root
+    return _TK_GC["seen_tk_entrypoint"] or _tk_state_live()
 
 
 @pytest.fixture(autouse=True)
@@ -100,13 +130,16 @@ def _collect_test_garbage():
 
     Full-heap collection is the safe default for #540's Tk finalizer hazard.
     It runs when an actual Tk root entry point was observed in this process or
-    a live Tk default root exists. Pure non-Tk tests take a cheap gen0/gen1
-    sweep (gen1 only when gen0 found garbage).
+    any Tk root may still be live. The seen flag is cleared only once no live
+    Tk state remains, so a root reused across tests keeps full collection.
+    Pure non-Tk tests take a cheap gen0/gen1 sweep (gen1 only when gen0 found
+    garbage).
     """
     yield
     if _tk_gc_needed():
-        _TK_GC["seen_tk_entrypoint"] = False
         gc.collect()
+        if not _tk_state_live():
+            _TK_GC["seen_tk_entrypoint"] = False
         return
     if gc.collect(0):
         gc.collect(1)
