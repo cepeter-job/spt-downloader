@@ -5,7 +5,7 @@
 
 [Back to guide](README.md) · [B-TK-1 specification](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
 
-Settings provides **Simpan**, **Hapus login**, and **Tutup**. Simpan keeps the dialog open and only saves changes; automatic login happens on **Mulai unduh**. The Cek login/Batalkan cek buttons and the Alt+C shortcut were removed. `settings.origin.label` remains in the catalog, but the Satu origin is set by the application and is not a free field.
+Settings provides **Simpan**, **Hapus login**, and **Tutup**. Simpan keeps the dialog open and only saves changes; automatic login happens on **Download SPT**. The Cek login/Batalkan cek buttons and the Alt+C shortcut were removed. `settings.origin.label` remains in the catalog, but the Satu origin is set by the application and is not a free field.
 
 <a id="nada-yang-digunakan"></a>
 ## Tone used
@@ -84,7 +84,7 @@ This table copies existing ID values, not an inventory of widgets all of which a
 | `form.npwp.error` | Isi NPWP dengan 16 angka (0–9), tanpa pemisah. |
 | `form.year.help` | Gunakan tahun pajak, bukan tahun pelaporan. |
 | `form.year.error` | Gunakan 4 angka, dari 1900 sampai 2100. |
-| `action.start` | Mulai unduh |
+| `action.start` | Download SPT |
 | `action.stop` | Hentikan unduhan |
 | `action.open_result` | Buka folder hasil |
 | `action.open_partial` | Buka hasil sementara |

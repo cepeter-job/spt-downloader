@@ -4,43 +4,47 @@
 
 ## Authorized Simpan workflow
 
-On 21 Dec 2026, owner approved one narrow Coretax write exception for Audit
-Program Generator alongside [KKP workflow](kkp.md).
-Exception permits only captured Audit Program **Simpan** call:
+Since the owner-approved change of 21 Dec 2026, the Audit Program Generator has
+one narrow Coretax write exception in addition to the [KKP workflow](kkp.md).
+It permits only the captured Audit Program **Simpan** call:
 
 - `POST https://coretax.intranet.pajak.go.id/casemanagement/api/generichandler/save`
-- from bound `case-components/id-ID/form-render/{case}` iframe of exact
+- from the bound `case-components/id-ID/form-render/{case}` iframe of the exact
   operator-provided `case-management/id-ID/case-routing/{case}` page
-- with complete reviewed envelope and `RequestingAction: "Save"`.
+- with the reviewed complete envelope and `RequestingAction: "Save"`.
 
-Same owned, authenticated form iframe may call two reviewed read routes:
+The same owned, authenticated form iframe may call three reviewed read routes:
 
-- `POST /casemanagement/api/generichandler/view` with six captured request
+- `POST /casemanagement/api/generichandler/view` with the six captured request
   keys (`CaseAggregateIdentifier`, `CaseSubProcessIdentifier`,
   `MainSubProcessIdentifier`, `FormId`, `RequesterWorkflowStepIdentifier`,
-  `RequesterFormId`) to load current form record.
+  `RequesterFormId`) to load the current form record.
 - `POST /casemanagement/api/caserouting/view` with
-  `{AggregateIdentifier, LanguageId: "id-ID"}` to resolve matching
-  `WorkflowStepIdentifier` and `FC I.02.1_FORM002` component `RecordId`.
+  `{AggregateIdentifier, LanguageId: "id-ID"}` to resolve the matching
+  `WorkflowStepIdentifier` and the `FC I.02.1_FORM002` component `RecordId`.
+- `GET /referencedata/api/currentreferencedata/id-ID/<types>` with the six
+  reviewed reference type names (`WORKING_PAPER_TYPE`, `RETURN_SHEET_TYPE`,
+  `AUDIT_METHODS`, `AUDIT_TECHNIQUES`, `VERSIONING`, `AUDIT_PURPOSE`) to refresh
+  the Audit Program caption catalog.
 
-Exception authorizes no other Coretax write, document generation,
-signature, attachment upload, workflow advance or submitted-return change.
-Local draft save stays separate local-file action.
+The exception does not authorize any other Coretax write, document generation,
+signature, attachment upload, workflow advance or submitted-return change. The
+local draft save remains a separate local-file action.
 
 ## Captured evidence
 
-Operator supplied one sanitized Network capture from authorized test case.
-Capture proves save endpoint, method, envelope shape and reported success
-response. Live read-only inspection later captured form-load and routing
-responses, reference-data catalogs and period-code catalog. Live save with
-unchanged loaded payload returned HTTP 200 `IsSuccessful: true`,
-`ErrorCode: 0`. Immediate form-load read-back showed same collection counts.
-Live save added no duplicate rows. Actual mutation persistence through
-read-back remains unproven. Validation failures, partial-`Data` behavior
-and whether Simpan advances workflow remain unproven. Save response carries
-no record or revision identifier.
+The operator supplied one sanitized Network capture from an authorized test
+case. It proves the save endpoint, method, envelope shape and reported success
+response. Live read-only inspection later captured the form-load and routing
+responses, the reference-data catalogs and the period-code catalog. A live
+save with an identical loaded payload returned HTTP 200 `IsSuccessful: true`,
+`ErrorCode: 0`; immediate form-load read-back returned the same collection
+counts. That live save added no duplicate rows, so a real mutation persisting
+through read-back is still not separately proven. Validation failures,
+partial-`Data` behavior and whether Simpan advances the workflow remain
+unproven. The save response carries no record or revision identifier.
 
-Captured envelope has exactly these keys:
+The captured envelope has exactly these keys:
 
 `CaseAggregateIdentifier`, `CaseSubProcessIdentifier`, `FormId`, `Data`,
 `RequestingAction`, `workflowComponentIdentifier`, `WorkflowStepIdentifier`,
@@ -49,86 +53,167 @@ Captured envelope has exactly these keys:
 
 `Data` has 57 fields: six text fields (`DocumentVersioning`, `AuditPurpose`,
 `Taxpayer`, `Tin`, `StartTaxablePeriod`, `EndTaxablePeriod`) and 51 collections.
-Captured success response is HTTP 200 with `IsSuccessful: true`,
+The captured success response is HTTP 200 with `IsSuccessful: true`,
 `ErrorCode: 0`, `Message: null`, `Payload: null` and `DocumentId: null`.
 
-Live form-load response wraps `Payload` with `CaseAggregateIdentifier`,
+The live form-load response wraps `Payload` with `CaseAggregateIdentifier`,
 `CaseSubProcessIdentifier`, `FormId`, `Data` and `Portal: false`. Its `Data`
-has same 57 keys. Workflow component and step identifiers come only from
-routing response. Routing returns one row per sub-process. Exactly one row
-for requested `SubProcessIdentifier` must provide one `WorkflowStepIdentifier`
-and one matching component with `Code: "FC I.02.1_FORM002"` and UUID `RecordId`.
-Valid save payload requires all three identifiers.
+has the same 57 keys and does not carry workflow component or step identifiers;
+those come from the routing response. The routing response has a row per
+sub-process; exactly one row for the requested `SubProcessIdentifier` must
+provide one `WorkflowStepIdentifier` and one matching component with
+`Code: "FC I.02.1_FORM002"` and a UUID `RecordId`. All three identifiers are
+required before a save payload is valid.
 
 Captured reference catalogs include all 14 `WORKING_PAPER_TYPE` codes, 21
 `RETURN_SHEET_TYPE` codes, `AUDIT_METHODS_01/02`, 17 `AUDIT_TECHNIQUES_*`
-codes, `VERSIONING` and `AUDIT_PURPOSE`. Captured `PERIOD` codes repeat
-month twice before year: `2025-01` is `01012025` and `2025-12` is
-`12122025`. Catalog contains 12-by-12 month pairs per year. `31122025` is absent.
+codes, `VERSIONING` and `AUDIT_PURPOSE`. Captured `PERIOD` codes repeat the
+month twice before the year: `2025-01` is `01012025` and `2025-12` is
+`12122025`. The catalog contains the 12-by-12 month pairs for each year; for
+example `31122025` is absent.
 
 ## Payload boundary
 
-`spt_desktop/audit_program_api.py` accepts only complete reviewed payload.
-It validates exact envelope keys, UUID identifiers, `FormId`
-`FC I.02.1_FORM002`, `RequestingAction` `Save`, three form flags, exact
-57 `Data` keys, reviewed `Normal`/`COMPLIANCE` profile, non-empty unique
-working-paper selection, eight-digit repeated-month period codes with
-start no later than end, and typed row shapes. Form-load shares builder's
-loaded-profile check, requiring `Normal`/`COMPLIANCE` profile and empty
-revision collections. Only technique fields take lists. Other scalar
-fields accept `None` or text. API refuses unknown working-paper codes,
-non-empty revision collections, unknown row keys and unsupported scalar types.
+`spt_desktop/audit_program_api.py` accepts only a complete reviewed payload. It
+validates the exact envelope keys, UUID identifiers, `FormId`
+`FC I.02.1_FORM002`, `RequestingAction` `Save`, the three form flags, the exact
+57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the non-empty unique
+working-paper selection, the eight-digit repeated-month period codes with
+start no later than end, and the typed row shapes. The form-load path also
+requires the loaded record to have the supported `Normal`/`COMPLIANCE` profile
+and empty revision collections, sharing the same loaded-profile check as the
+builder. Technique fields are the only list-valued row fields; other scalar
+fields accept `None` or text. It refuses unknown working-paper codes, non-empty
+revision collections, unknown row keys and unsupported scalar types.
 
-`spt_desktop/audit_program_payload.py` builds complete payload only from one
-loaded form record. Same profile check as API rejects records unless
-`DocumentVersioning` is `Normal`, `AuditPurpose` is `COMPLIANCE` and
-revision collections are empty. Builder preserves loaded profile and identity.
-It keeps loaded `Data` object and overlays only reviewed draft fields:
-periods, working-paper selection and Normal plan/uraian rows. Loaded identity,
-attachments, other rows and revision collections stay as Coretax returned them.
-Normal-only validator still refuses non-empty revision collections. Local draft
-never replaces whole `Data` object. Builder refuses unknown working-paper,
-return-type, position, method or technique mappings. Never guesses codes.
-Draft's exact case-routing link must match loaded `CaseAggregateIdentifier`.
+`spt_desktop/audit_program_payload.py` builds a complete payload only from one
+loaded form record. It uses the same loaded-profile check as the API and
+refuses a loaded record whose `DocumentVersioning` is not `Normal`, whose
+`AuditPurpose` is not `COMPLIANCE`, whose two working-paper selector lists
+disagree, or whose revision collections are non-empty, then preserves that
+loaded profile and identity. It preserves the loaded `Data` object and overlays
+only the reviewed draft fields: periods, working-paper selection and the Normal
+plan/uraian rows. Loaded identity, attachments, other rows and revision
+collections stay as returned by Coretax; the validator still refuses a
+non-empty revision collection because this flow is Normal-only. The local draft
+never replaces the whole `Data` object, and the builder refuses unknown
+working-paper, return-type, position, method or technique mappings instead of
+guessing codes. The draft's exact case-routing link must also match the loaded
+`CaseAggregateIdentifier`. The live loader additionally refuses a non-empty
+Normal plan or uraian collection for an unselected working paper, or a malformed
+reviewed collection, instead of silently projecting a partial record as
+complete.
 
-`spt_desktop/audit_program_browser.py` binds exact operator-provided case
-page and its single reviewed `form-render` iframe for `FC I.02.1_FORM002`.
-It compares frame's `subProcessId` and `componentId` with reviewed routing
-binding, waits for visible enabled `Simpan` control, checks case route and
-iframe binding before and after each call, and uses read transport for
-`view`/`routing` and write transport for `save`.
+`spt_desktop/audit_program_browser.py` binds the exact operator-provided case
+page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It
+compares the frame's `subProcessId` and `componentId` with the reviewed routing
+binding, waits for the form's visible enabled `Simpan` control, checks the case
+route and the iframe binding before and after each call, and uses the read
+transport for `view`/`routing` and the write transport for `save`.
 
-Desktop editor still saves local JSON drafts. Direct save stays disabled
-until confirmation flow is reviewed and wired.
+The desktop editor saves a local JSON template from the current editor values and
+a local JSON draft after a successful live load. A direct-save action remains
+disabled until its confirmation flow is reviewed and wired.
+
+## Live form load
+
+The editor button **Muat Data dari Coretax** replaces the former **Buka Kasus
+di Coretax** action. It starts the owned `audit_program` worker with the
+operator's saved browser and the **jalankan proses sedot di background**
+preference: headless when enabled, visible when disabled. The worker uses the
+same owned authentication and `AuditProgramPage`/`AuditProgramApi` read path,
+maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
+through the private interaction channel. No Coretax write is sent. The active
+job retains the authorized case URL and UUID, and the controller refuses any
+packet whose draft case does not match before the editor stages it. The editor
+asks before discarding unsaved changes and disables individual case, position
+and note inputs while the load is active. Loaded positions may be empty; local
+draft save still requires at least one position. The editor prefills the period
+range and all 14 working papers and keeps both fields locked. **Simpan** stays
+disabled until one live load has succeeded, while **Simpan Template** replaces
+the former **Buka Draf Lokal** action and writes the current editor values to a
+local JSON template. Local notes are not loaded from Coretax and are not part
+of the payload overlay.
+
+The validated packet is staged privately and applied only after the controller
+accepts the matching receipt and the worker reports terminal `COMPLETE` without
+Stop. A rejected receipt, failed or cancelled terminal, or Stop preserves the
+previous editor draft and loaded provenance. The editor does not ask for a
+second discard confirmation when the operator already authorized replacement
+and the editor state has not changed since the load started. Changing the case
+link after a successful load invalidates loaded provenance and disables
+**Simpan**, so rows loaded for one case cannot be saved under another case link.
+
+## Reference catalog sync
+
+The editor button **Sync Data Coretax** refreshes the Audit Program reference
+catalog the same way the KKP catalog refresh works. It requires a valid case
+link, starts the owned `audit_program` worker with `mode: "sync_catalog"`, and
+uses the same browser and background preference as live load. The worker calls
+only the reviewed reference `GET` route, parses the six reference groups,
+validates the complete caption catalog, and stages it privately under a
+job-bound path. It sends no Coretax write and no draft packet. The controller
+publishes the staged catalog atomically to the workspace file
+`audit-program-catalog.json` only after the matching worker terminal is verified
+`COMPLETE` without an accepted Stop; a failed, cancelled, stopped or rejected
+terminal keeps the previous bytes and discards the staged file. The editor
+reloads the workspace catalog only after that verified completion. It
+reconciles the active draft, position rows and baseline by stable catalog code,
+so reordered entries or renamed captions preserve the selected working papers
+and profile; the working-paper listbox is rebuilt from the active catalog before
+selection so renamed or reordered entries keep their stable-code selection. A
+successful refresh whose catalog removes a code used by the active draft is
+refused explicitly and adopts the new workspace catalog as the active catalog,
+without dropping the previous draft. It invalidates loaded provenance and
+**Simpan** and enters an explicit recovery state: the previous draft remains
+visible and unchanged, retains its separate draft-catalog binding, and cannot be
+remapped by further syncs or edited through template and position actions.
+Closing requires confirmation, and **Muat Data dari Coretax** requires an
+explicit confirmation before starting another live load. The previous draft
+stays intact until a matched successful live-load terminal commits the
+replacement; a failed, rejected or stopped load keeps the previous draft and
+recovery state. Caption reconciliation refuses any value not identified by the
+bound old catalog, even when that text appears in the new catalog under another
+code. The normal document-version default is selected by the `Normal` code and
+the purpose default by the `COMPLIANCE` code, not by server order.
+
+The bundled `resources/audit-program-catalog-default.json` supplies the
+reviewed default captions. Catalog-aware validation and payload mapping use the
+active catalog captions while retaining the structural code maps. The exact
+live method and technique type names remain unverified until authorized manual
+acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
+`AUDIT_TECHNIQUES_*` are recorded.
 
 ## Transport and response
 
-Call reuses `CORETAX_BROWSER_REQUEST` and Coretax's `X-DGT-CODE` checksum
-inside bound iframe. Session token stays in page, never reaches Python,
-logs, files or process arguments. API binds case to page case when exposed.
-Save requires prior routing and form-load evidence. Payload case, subprocess,
-workflow step and component must match unique routing binding and loaded
-record. Loaded `Taxpayer` and `Tin` must stay unchanged. API refuses
-mismatches before transport. API checks Stop and case/frame binding before
-dispatch, sends at most one request and never retries. Each `view()` or
-`routing_binding()` refresh clears corresponding cached evidence before
-transport and publishes replacement only after full validation. Refused or
-contradictory refresh leaves `save()` blocked. Successful form-load refresh
-after dispatch keeps read-back access without resetting attempt marker.
-Each API instance may dispatch one save. After success or uncertain outcome,
-another save raises `already_dispatched`. Proven pre-dispatch binding, token,
-expired-token or origin refusal rolls back attempt marker and permits retry.
+The call reuses `CORETAX_BROWSER_REQUEST` and Coretax's `X-DGT-CODE` checksum
+inside the bound iframe. The session token stays in the page and never reaches
+Python, logs, files or process arguments. The API binds its case to the bound
+page case when exposed, and a save requires prior routing and form-load
+evidence: the payload case, subprocess, workflow step and component must match
+the unique routing binding and the loaded record, and the loaded `Taxpayer` and
+`Tin` must remain unchanged. Mismatches refuse before transport. The API checks
+Stop and the case/frame binding before dispatch, sends at most one request and
+never retries. Each new `view()` or `routing_binding()` refresh clears its
+corresponding cached evidence before transport and publishes replacement
+evidence only after full validation, so a refused or contradictory refresh
+leaves `save()` refused. A later successful form-load refresh keeps read-back
+access after a dispatch without resetting the attempt marker. One API instance
+may dispatch one save: after a success or an uncertain outcome, another save
+raises `already_dispatched`. A proven pre-dispatch binding refusal, token,
+expired-token or origin refusal rolls back the attempt marker and may be
+retried.
 
-Only HTTP 200 with `IsSuccessful: true` and `ErrorCode: 0` is `ok`. Explicit
+Only HTTP 200 with `IsSuccessful: true` and `ErrorCode: 0` is `ok`. An explicit
 `IsSuccessful: false` is `rejected`. Other responses, transport failures and
 post-dispatch binding changes remain `malformed`, `http_error` or `uncertain`.
-Reported success alone cannot prove persistence. Read back same record
-through reviewed form-load path.
+A reported success is not proof of persistence until the same record is read
+back through the reviewed form-load path.
 
 ## UI and tests
 
-Desktop editor still saves local JSON drafts. Synthetic tests cover
+The desktop editor continues to save local JSON drafts. Synthetic tests cover
 form-load and routing validation, payload construction and mapping refusals,
-browser binding and transport, payload validation, pre-dispatch refusals
-and response classification. Tests cannot certify live acceptance or
-persistence. Run them on GitHub runners and bind results to exact head.
+browser binding and transport, payload validation, pre-dispatch refusal paths
+and response classification. They do not certify live acceptance or
+persistence. Run them on GitHub runners and bind results to the exact head.

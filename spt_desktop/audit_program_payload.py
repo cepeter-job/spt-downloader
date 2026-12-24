@@ -10,28 +10,27 @@ as returned by Coretax.
 import copy
 import re
 
-from .audit_program import DOCUMENT_VERSIONS, AuditDraftError, validate_case_url
+from .audit_program import (
+    AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
+)
 from .audit_program_api import (
     AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS, validate_loaded_profile,
     validate_save_payload,
 )
+from .audit_program_catalog import load_bundled_catalog
 
-_WORKING_PAPER_CODES = {
-    'Kertas Kerja Bea Meterai': 'WP_SDT_SD',
-    'Kertas Kerja PPh Badan Sektor Bank Konvensional': 'WP_ICT_CI_CB',
-    'Kertas Kerja PPh Badan Sektor Bank Syariah': 'WP_ICT_CI_SB',
-    'Kertas Kerja PPh Badan Sektor Dana Pensiun dan Asuransi': 'WP_ICT_CI_PFI',
-    'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa': 'WP_ICT_CI_GTS',
-    'Kertas Kerja PPh Orang Pribadi': 'WP_ICT_PI',
-    'Kertas Kerja Pajak Bumi dan Bangunan': 'WP_LBT_LB',
-    'Kertas Kerja Pajak Penghasilan Badan Bidang Manufaktur': 'WP_ICT_CI_MAN',
-    'Kertas Kerja Pajak Penghasilan Badan Bidang Surat Berharga dan Pembiayaan': 'WP_ICT_CI_SF',
-    'Kertas Kerja Pajak Penghasilan Badan Properti dan Infrastruktur': 'WP_ICT_CI_PI',
-    'Kertas Kerja Pajak Penghasilan Migas': 'WP_OGT_OG',
-    'Kertas Kerja Pajak Penjualan atas Barang Mewah': 'WP_VAT_STLG',
-    'Kertas Kerja Pajak Pertambahan Nilai': 'WP_VAT_VAT',
-    'Kertas Kerja Pemotongan Pajak': 'WP_ICT_WH',
-}
+
+def _bundled_maps():
+    entries = load_bundled_catalog()
+    return (
+        {caption: code for code, caption in entries['working_papers'].items()},
+        {caption: code for code, caption in entries['return_sheet_types'].items()},
+        {caption: code for code, caption in entries['methods'].items()},
+        {caption: code for code, caption in entries['techniques'].items()},
+    )
+
+
+_WORKING_PAPER_CODES, _RETURN_TYPE_CODES, _METHOD_CODES, _TECHNIQUE_CODES = _bundled_maps()
 _WORKING_PAPER_SUFFIX = {
     'WP_ICT_CI_CB': '1', 'WP_ICT_CI_GTS': '2', 'WP_ICT_CI_MAN': '3',
     'WP_ICT_CI_PFI': '4', 'WP_ICT_CI_PI': '5', 'WP_ICT_CI_SB': '6',
@@ -47,43 +46,6 @@ _WORKING_PAPER_ACCOUNT_PREFIX = {
     'WP_LBT_LB': 'LBT_LB', 'WP_OGT_OG': 'OGT_OG', 'WP_SDT_SD': 'SDT_SD',
     'WP_VAT_STLG': 'VAT_STLG', 'WP_VAT_VAT': 'VAT_VAT',
 }
-_RETURN_TYPE_CODES = {
-    'SPT PPh Badan Rupiah': 'ICT_RCITR',
-    'SPT Masa PPh Pasal 21/26': 'ICT_WITR',
-    'SPT Masa PPh Unifikasi': 'ICT_WTR',
-    'SPT Masa PPN': 'VAT_VATR',
-}
-_KNOWN_RETURN_SHEET_CODES = frozenset({
-    'ICT_PITR', 'ICT_DCITR', 'ICT_ROGCITR', 'ICT_NADFIT', 'LBT_LBTR',
-    'ICT_DOGCITR', 'ICT_RCITR', 'ICT_ITA25DPP', 'ICT_ITA25ICDA',
-    'ICT_ITA25ICDM', 'ICT_ITA25ICDQ', 'ICT_OGTR', 'ICT_WITR', 'ICT_WTR',
-    'VAT_VATTRNTEVATC', 'VAT_PECVATTR', 'VAT_DPECVATTR', 'SDT_SDTR',
-    'VAT_VATR', 'VAT_DVATR', 'ICT_GMTR',
-})
-_METHOD_CODES = {
-    'Langsung': 'AUDIT_METHODS_01', 'Tidak langsung': 'AUDIT_METHODS_02',
-}
-_TECHNIQUE_CODES = {
-    'Pemanfaatan Data dan Informasi Internal/Eksternal': 'AUDIT_TECHNIQUES_01',
-    'Pengujian Kebenaran Penghitungan Matematis': 'AUDIT_TECHNIQUES_13',
-    'Wawancara': 'AUDIT_TECHNIQUES_14',
-    'Permintaan Keterangan atau Bukti': 'AUDIT_TECHNIQUES_09',
-    'Penelusuran Angka-angka': 'AUDIT_TECHNIQUES_05',
-    'Ekualisasi atau Rekonsiliasi': 'AUDIT_TECHNIQUES_08',
-    'Pengujian Keterkaitan': 'AUDIT_TECHNIQUES_07',
-    'Uji Petik (Sampling)': 'AUDIT_TECHNIQUES_15',
-    'Pengujian Keabsahan Dokumen': 'AUDIT_TECHNIQUES_02',
-    'Teknik-teknik Pemeriksaan lainnya': 'AUDIT_TECHNIQUES_17',
-    'Konfirmasi': 'AUDIT_TECHNIQUES_10',
-    'Penelusuran Bukti': 'AUDIT_TECHNIQUES_06',
-    'Teknik Audit Berbantuan Komputer (TABK)': 'AUDIT_TECHNIQUES_16',
-    'Pengujian Kebenaran Fisik': 'AUDIT_TECHNIQUES_12',
-    'Analisis Angka-angka': 'AUDIT_TECHNIQUES_04',
-    'Inspeksi': 'AUDIT_TECHNIQUES_11',
-    'Evaluasi': 'AUDIT_TECHNIQUES_03',
-}
-_KNOWN_METHOD_CODES = frozenset(_METHOD_CODES.values())
-_KNOWN_TECHNIQUE_CODES = frozenset(_TECHNIQUE_CODES.values())
 _PLAN_COLLECTIONS = {
     'WP_ICT_CI_CB': 'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas',
     'WP_ICT_CI_GTS': 'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas',
@@ -117,26 +79,44 @@ _URAIAN_COLLECTIONS = {
     'WP_VAT_VAT': 'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas',
 }
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
+_PERIOD_CODE = re.compile(r'(0[1-9]|1[0-2])\1([0-9]{4})')
 _GUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
-
-
 def _text(value):
     return isinstance(value, str) and '\x00' not in value and not re.search(r'[\ud800-\udfff]', value)
 
 
-def _working_paper_code(value):
-    if value in _WORKING_PAPER_CODES:
-        return _WORKING_PAPER_CODES[value]
-    if value in _WORKING_PAPER_SUFFIX:
-        return value
+def _section(entries, name):
+    values = entries.get(name) if isinstance(entries, dict) else None
+    if not isinstance(values, dict) or not values:
+        raise AuditProgramRefused('mapping')
+    return values
+
+
+def _maps(catalog):
+    if catalog is None:
+        return (_WORKING_PAPER_CODES, _RETURN_TYPE_CODES, _METHOD_CODES, _TECHNIQUE_CODES)
+    return (
+        {caption: code for code, caption in _section(catalog, 'working_papers').items()},
+        {caption: code for code, caption in _section(catalog, 'return_sheet_types').items()},
+        {caption: code for code, caption in _section(catalog, 'methods').items()},
+        {caption: code for code, caption in _section(catalog, 'techniques').items()},
+    )
+
+
+def _working_paper_code(value, catalog=None):
+    codes, _, _, _ = _maps(catalog)
+    code = codes.get(value, value)
+    if code in _WORKING_PAPER_SUFFIX:
+        return code
     raise AuditProgramRefused('mapping')
 
 
-def _return_code(value):
-    if value in _KNOWN_RETURN_SHEET_CODES:
+def _return_code(value, catalog=None):
+    _, return_types, _, _ = _maps(catalog)
+    if value in return_types:
+        return return_types[value]
+    if value in return_types.values():
         return value
-    if value in _RETURN_TYPE_CODES:
-        return _RETURN_TYPE_CODES[value]
     raise AuditProgramRefused('mapping')
 
 
@@ -164,26 +144,28 @@ def _optional_text(value):
     return value
 
 
-def _method_code(value):
+def _method_code(value, catalog=None):
     if value == '':
         return None
-    if value in _KNOWN_METHOD_CODES:
+    _, _, methods, _ = _maps(catalog)
+    if value in methods:
+        return methods[value]
+    if value in methods.values():
         return value
-    if value in _METHOD_CODES:
-        return _METHOD_CODES[value]
     raise AuditProgramRefused('mapping')
 
 
-def _technique_codes(value):
+def _technique_codes(value, catalog=None):
     if value == '':
         return []
+    _, _, _, techniques = _maps(catalog)
     tokens = [token.strip() for token in re.split(r'[;\n]+', value) if token.strip()]
     codes = []
     for token in tokens:
-        if token in _KNOWN_TECHNIQUE_CODES:
+        if token in techniques:
+            code = techniques[token]
+        elif token in techniques.values():
             code = token
-        elif token in _TECHNIQUE_CODES:
-            code = _TECHNIQUE_CODES[token]
         else:
             raise AuditProgramRefused('mapping')
         if code not in codes:
@@ -205,21 +187,24 @@ def _validate_view_payload(view_payload):
         raise AuditProgramRefused('view_shape')
 
 
-def _validate_draft_binding(view_payload, draft):
+def _validate_draft_binding(view_payload, draft, catalog=None):
     try:
         validate_case_url(draft.case_url)
     except AuditDraftError as error:
         raise AuditProgramRefused('case') from error
     if draft.case_url.rsplit('/', 1)[-1].lower() != view_payload['CaseAggregateIdentifier'].lower():
         raise AuditProgramRefused('case_binding')
-    if draft.document_version != DOCUMENT_VERSIONS[0]:
+    entries = load_bundled_catalog() if catalog is None else catalog
+    versions = _section(entries, 'document_versions')
+    purposes = _section(entries, 'audit_purposes')
+    if draft.document_version != versions.get('Normal'):
         raise AuditProgramRefused('profile')
-    if draft.purpose != 'Menguji Kepatuhan':
+    if draft.purpose != purposes.get('COMPLIANCE'):
         raise AuditProgramRefused('profile')
 
 
-def _draft_papers(draft):
-    papers = [_working_paper_code(paper) for paper in draft.working_papers]
+def _draft_papers(draft, catalog=None):
+    papers = [_working_paper_code(paper, catalog) for paper in draft.working_papers]
     if not papers or len(set(papers)) != len(papers):
         raise AuditProgramRefused('papers')
     return papers
@@ -232,12 +217,12 @@ def _validate_draft_period(draft):
         raise AuditProgramRefused('position' if not draft.positions else 'period')
 
 
-def _apply_position(data, position, papers):
-    working_paper = _working_paper_code(position.working_paper)
+def _apply_position(data, position, papers, catalog=None):
+    working_paper = _working_paper_code(position.working_paper, catalog)
     if working_paper not in papers:
         raise AuditProgramRefused('position')
     suffix = _WORKING_PAPER_SUFFIX[working_paper]
-    return_code = _return_code(position.return_type)
+    return_code = _return_code(position.return_type, catalog)
     position_code = _position_code(position.position, working_paper)
     data[_PLAN_COLLECTIONS[working_paper]].append({
         f'ReturnSheetType{suffix}Normal': return_code,
@@ -248,19 +233,19 @@ def _apply_position(data, position, papers):
         f'TaxReturnsAccounts{suffix}A': position_code,
         f'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount{suffix}A':
             _optional_text(position.objective),
-        f'AuditMethods{suffix}A': _method_code(position.method),
-        f'AuditTechnique{suffix}As': _technique_codes(position.technique),
+        f'AuditMethods{suffix}A': _method_code(position.method, catalog),
+        f'AuditTechnique{suffix}As': _technique_codes(position.technique, catalog),
         f'AuditProcedures{suffix}A': _optional_text(position.procedure),
         f'PersonInCharge{suffix}A': _optional_text(position.assignee),
     })
 
 
-def build_save_payload(view_payload, workflow_step_id, component_id, draft):
+def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None):
     """Overlay only reviewed draft fields onto one complete loaded record."""
     _validate_view_payload(view_payload)
     validate_loaded_profile(view_payload['Data'])
-    _validate_draft_binding(view_payload, draft)
-    papers = _draft_papers(draft)
+    _validate_draft_binding(view_payload, draft, catalog)
+    papers = _draft_papers(draft, catalog)
     _validate_draft_period(draft)
     data = copy.deepcopy(view_payload['Data'])
     data['StartTaxablePeriod'] = _period_code(draft.period_start)
@@ -272,7 +257,7 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft):
     for key in _URAIAN_COLLECTIONS.values():
         data[key] = []
     for position in draft.positions:
-        _apply_position(data, position, papers)
+        _apply_position(data, position, papers, catalog)
     envelope = {
         'CaseAggregateIdentifier': view_payload['CaseAggregateIdentifier'],
         'CaseSubProcessIdentifier': view_payload['CaseSubProcessIdentifier'],
@@ -287,3 +272,177 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft):
     }
     validate_save_payload(envelope)
     return envelope
+
+
+def _decode_period(value):
+    if not isinstance(value, str):
+        raise AuditProgramRefused('period')
+    match = _PERIOD_CODE.fullmatch(value)
+    if match is None:
+        raise AuditProgramRefused('period')
+    return f'{match[2]}-{match[1]}'
+
+
+def _decode_return_type(value, catalog=None):
+    if not _text(value):
+        raise AuditProgramRefused('mapping')
+    _, return_types, _, _ = _maps(catalog)
+    labels = {code: label for label, code in return_types.items()}
+    if value in labels:
+        return labels[value]
+    if value in return_types.values():
+        return value
+    raise AuditProgramRefused('mapping')
+
+
+def _decode_method(value, catalog=None):
+    if value is None or value == '':
+        return ''
+    if not _text(value):
+        raise AuditProgramRefused('mapping')
+    _, _, methods, _ = _maps(catalog)
+    labels = {code: label for label, code in methods.items()}
+    if value in labels:
+        return labels[value]
+    if value in methods.values():
+        return value
+    raise AuditProgramRefused('mapping')
+
+
+def _decode_techniques(value, catalog=None):
+    if value is None:
+        return ''
+    if type(value) is not list or not all(_text(item) for item in value):
+        raise AuditProgramRefused('row')
+    _, _, _, techniques = _maps(catalog)
+    labels = {code: label for label, code in techniques.items()}
+    result = []
+    for code in value:
+        if code in labels:
+            label = labels[code]
+        elif code in techniques.values():
+            label = code
+        else:
+            raise AuditProgramRefused('mapping')
+        if label not in result:
+            result.append(label)
+    return '; '.join(result)
+
+
+def _loaded_optional_text(value):
+    if value is None:
+        return ''
+    if not _text(value):
+        raise AuditProgramRefused('text')
+    return value
+
+
+def _require_row(row, keys):
+    if type(row) is not dict or frozenset(row) != keys:
+        raise AuditProgramRefused('row')
+    return row
+
+
+def _position_from_uraian(label, return_type, position, row, suffix, catalog=None):
+    return AuditPosition(
+        working_paper=label,
+        return_type=return_type,
+        position=position,
+        objective=_loaded_optional_text(
+            row[f'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount{suffix}A']),
+        method=_decode_method(row[f'AuditMethods{suffix}A'], catalog),
+        technique=_decode_techniques(row[f'AuditTechnique{suffix}As'], catalog),
+        procedure=_loaded_optional_text(row[f'AuditProcedures{suffix}A']),
+        assignee=_loaded_optional_text(row[f'PersonInCharge{suffix}A']),
+    )
+
+
+def _loaded_positions(data, code, label, catalog=None):
+    suffix = _WORKING_PAPER_SUFFIX[code]
+    plan_keys = frozenset({
+        f'ReturnSheetType{suffix}Normal', f'TaxReturnsAccounts{suffix}Normal',
+    })
+    uraian_keys = frozenset({
+        f'ReturnSheetType{suffix}A', f'TaxReturnsAccounts{suffix}A',
+        f'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount{suffix}A', f'AuditMethods{suffix}A',
+        f'AuditTechnique{suffix}As', f'AuditProcedures{suffix}A', f'PersonInCharge{suffix}A',
+    })
+    plan_rows = data[_PLAN_COLLECTIONS[code]]
+    uraian_rows = data[_URAIAN_COLLECTIONS[code]]
+    if type(plan_rows) is not list or type(uraian_rows) is not list:
+        raise AuditProgramRefused('collection')
+    pending = []
+    for row in uraian_rows:
+        row = _require_row(row, uraian_keys)
+        return_type = _decode_return_type(row[f'ReturnSheetType{suffix}A'], catalog)
+        position = _position_code(row[f'TaxReturnsAccounts{suffix}A'], code)
+        pending.append((return_type, position, row))
+    positions = []
+    for row in plan_rows:
+        row = _require_row(row, plan_keys)
+        return_type = _decode_return_type(row[f'ReturnSheetType{suffix}Normal'], catalog)
+        position = _position_code(row[f'TaxReturnsAccounts{suffix}Normal'], code)
+        match_index = next((index for index, item in enumerate(pending)
+                            if item[0] == return_type and item[1] == position), None)
+        if match_index is None:
+            positions.append(AuditPosition(label, return_type, position))
+            continue
+        _, _, uraian = pending.pop(match_index)
+        positions.append(_position_from_uraian(label, return_type, position, uraian, suffix, catalog))
+    for return_type, position, uraian in pending:
+        positions.append(_position_from_uraian(label, return_type, position, uraian, suffix, catalog))
+    return positions
+
+
+def _validate_reviewed_collections(data, codes, catalog=None):
+    selected = set(codes)
+    for code in _PLAN_COLLECTIONS:
+        plan = data[_PLAN_COLLECTIONS[code]]
+        uraian = data[_URAIAN_COLLECTIONS[code]]
+        if type(plan) is not list or type(uraian) is not list:
+            raise AuditProgramRefused('collection')
+        if code not in selected and (plan or uraian):
+            raise AuditProgramRefused('profile')
+
+
+def draft_from_view_payload(view_payload, case_url, catalog=None):
+    """Map one loaded Normal/COMPLIANCE form record back to an editable draft."""
+    _validate_view_payload(view_payload)
+    validate_loaded_profile(view_payload['Data'])
+    try:
+        validate_case_url(case_url)
+    except AuditDraftError as error:
+        raise AuditProgramRefused('case') from error
+    if case_url.rsplit('/', 1)[-1].lower() != view_payload['CaseAggregateIdentifier'].lower():
+        raise AuditProgramRefused('case_binding')
+    data = view_payload['Data']
+    if data['DocumentVersioning'] != 'Normal' or data['AuditPurpose'] != 'COMPLIANCE':
+        raise AuditProgramRefused('profile')
+    period_start = _decode_period(data['StartTaxablePeriod'])
+    period_end = _decode_period(data['EndTaxablePeriod'])
+    if period_start > period_end:
+        raise AuditProgramRefused('period')
+    codes = data['WorkingPaperTypeSelectionNormals']
+    _validate_reviewed_collections(data, codes, catalog)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    versions = _section(entries, 'document_versions')
+    purposes = _section(entries, 'audit_purposes')
+    if 'Normal' not in versions or 'COMPLIANCE' not in purposes:
+        raise AuditProgramRefused('profile')
+    working_papers = _maps(catalog)[0]
+    labels_by_code = {code: label for label, code in working_papers.items()}
+    labels = tuple(labels_by_code[code] for code in codes)
+    positions = []
+    for code, label in zip(codes, labels, strict=True):
+        positions.extend(_loaded_positions(data, code, label, catalog))
+    draft = AuditDraft(
+        case_url=case_url,
+        document_version=versions['Normal'],
+        purpose=purposes['COMPLIANCE'],
+        period_start=period_start,
+        period_end=period_end,
+        working_papers=labels,
+        positions=tuple(positions),
+    )
+    validate_draft(draft, require_positions=False, require_papers=False, catalog=catalog)
+    return draft

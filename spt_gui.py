@@ -1,4 +1,4 @@
-"""Windows executable entrypoint; runtime preparation starts only from Mulai."""
+"""Windows executable entrypoint; runtime preparation starts only from Download SPT."""
 import argparse
 import gc
 import json
@@ -146,18 +146,20 @@ def _self_test_footer(app, root):
 
 def _self_test_tools(app, root):
     require(app.start_button.cget('text') == copy_text('action.start'), "start button caption")
-    compact = {
-        app.view.faktur_button: 'tools.faktur.compact',
-        app.view.mpn_button: 'tools.mpn.compact',
-        app.view.kkp_button: 'tools.kkp.compact',
-        app.view.kkp_ews_button: 'tools.kkp_ews.compact',
-        app.view.kkp_ews_upload_button: 'tools.kkp_ews_upload.compact',
-        app.view.audit_program_button: 'tools.audit_program.compact',
+    tool_buttons = {
+        copy_text('tools.faktur'): app.view.faktur_button,
+        copy_text('tools.mpn'): app.view.mpn_button,
+        copy_text('tools.kkp'): app.view.kkp_button,
+        copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
+        copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
+        copy_text('tools.audit_program'): app.view.audit_program_button,
     }
-    require(all(button.cget('text') == copy_text(key) and button.winfo_ismapped()
-                for button, key in compact.items()), "compact main-window tool buttons")
+    require(tuple(app.view._tool_buttons) == tuple(tool_buttons.values()),
+            "desktop tool buttons on main window")
     require(app._tools_dialog is None, "no separate tools launcher")
-    app.view.kkp_button.invoke()
+    require(not any(w.winfo_class() == 'TEntry' for w in _descendants(app.view)),
+            "main window has no scope inputs")
+    tool_buttons[copy_text('tools.kkp')].invoke()
     root.update_idletasks()
     kkp = app._kkp_dialog
     require(kkp is not None and kkp.winfo_ismapped()
@@ -168,7 +170,7 @@ def _self_test_tools(app, root):
             and kkp.choice_fields['unifikasi'].objects.size() >= 3,
             "bundled KKP catalog available offline for every tax")
     app._close_kkp()
-    app.view.audit_program_button.invoke()
+    tool_buttons[copy_text('tools.audit_program')].invoke()
     root.update_idletasks()
     audit_program = app._audit_program_window
     require(audit_program is not None and audit_program.winfo_ismapped()

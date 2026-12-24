@@ -16,6 +16,7 @@ class Controller:
         self.job_id = None
         self.starts = []
         self.faktur_starts = []
+        self.audit_starts = []
         self.stops = 0
         self.closes = 0
 
@@ -35,6 +36,14 @@ class Controller:
         self.job_id = f'synthetic-faktur-{len(self.faktur_starts)}'
         self.active = True
         self.operation = 'faktur'
+        return self.job_id
+
+    def start_audit_program(self, url, browser, headless, *, account='', sync_catalog=False):
+        assert not self.active
+        self.audit_starts.append((url, browser, headless, account, sync_catalog))
+        self.job_id = f'synthetic-audit-{len(self.audit_starts)}'
+        self.active = True
+        self.operation = 'audit_program'
         return self.job_id
 
     def poll(self):
@@ -107,38 +116,65 @@ def progress(controller, **values):
     (NPWP, '2025 ', 'year'), (NPWP, '2101', 'year'), ('', '', 'npwp'),
 ])
 def test_invalid_fields_do_not_start_and_focus_first_error(window, npwp, year, first):
+    from spt_desktop.ui_state import scope_errors
+
     root, app, controller, messages = window
-    app.npwp.set(npwp)
-    app.year.set(year)
-    app.start()
+    app.start_button.invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    npwp_entry, year_entry = tool_scope_entries(dialog)
+    assert (npwp_entry.get(), year_entry.get()) == ('', '')
+    if npwp:
+        npwp_entry.insert(0, npwp)
+    if year:
+        year_entry.insert(0, year)
+    tool_buttons(dialog)[copy_text('action.start')].invoke()
     root.update()
+    errors = scope_errors(npwp, year)
     assert not controller.starts and not messages
-    assert (app.npwp.get(), app.year.get()) == (npwp, year)
-    assert getattr(app.view, first + '_error').get()
-    assert root.focus_get() is getattr(app, first + '_entry')
+    assert (npwp_entry.get(), year_entry.get()) == (npwp, year)
+    assert npwp_entry.instate(['invalid']) == ('npwp' in errors)
+    assert year_entry.instate(['invalid']) == ('year' in errors)
+    assert root.focus_get() is (npwp_entry if first == 'npwp' else year_entry)
+    assert app._tool_scope_dialog is dialog
 
 
-@pytest.mark.parametrize('first', ['click', 'enter', 'alt'])
+@pytest.mark.parametrize('first', ['click', 'alt', 'enter'])
 def test_click_enter_and_alt_m_share_one_start_guard(window, first):
     root, app, controller, _ = window
-    app.npwp.set(NPWP)
-    app.year.set('2025')
-    app.npwp_entry.focus_set()
+    if first == 'click':
+        app.start_button.invoke()
+    elif first == 'alt':
+        root.event_generate('<Alt-m>')
+    else:
+        app.download_spt()
     root.update()
-    actions = {'click': app.start_button.invoke,
-               'enter': lambda: app.npwp_entry.event_generate('<Return>'),
-               'alt': lambda: root.event_generate('<Alt-m>')}
-    actions[first]()
+    dialog = app._tool_scope_dialog
+    assert dialog is not None and dialog.title() == copy_text('action.start')
+    app.start_button.invoke()
     root.update()
-    assert len(controller.starts) == 1
-    for action in actions.values():
-        action()
+    assert app._tool_scope_dialog is dialog
+    npwp, year = tool_scope_entries(dialog)
+    npwp.insert(0, NPWP)
+    year.insert(0, '2025')
+    capture = []
+    original = controller.start
+
+    def start(*args, **kwargs):
+        capture.append(args)
+        return original(*args, **kwargs)
+
+    controller.start = start
+    tool_buttons(dialog)[copy_text('action.start')].invoke()
+    root.update()
+    assert len(capture) == 1 and len(controller.starts) == 1
+    assert (app.npwp.get(), app.year.get()) == (NPWP, '2025')
+    assert app._ui_state.job_id == controller.job_id
+    assert app.start_button.instate(['disabled']) and app.settings_button.instate(['disabled'])
+    assert app.view.mpn_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
     app.start()
     root.update()
     assert len(controller.starts) == 1
-    assert app._ui_state.job_id == controller.job_id
-    assert all(w.instate(['disabled']) for w in (app.start_button, app.settings_button, app.npwp_entry, app.year_entry))
-    assert app.stop_button.instate(['!disabled'])
 
 
 def test_settings_refocuses_existing_dialog_without_creating_another(window, monkeypatch):
@@ -175,39 +211,38 @@ def tool_buttons(dialog):
     return {widget.cget('text'): widget for widget in descendants(dialog) if widget.winfo_class() == 'TButton'}
 
 
-def test_compact_tool_buttons_live_in_main_window(window):
+def test_main_window_tools_are_direct_buttons(window):
     root, app, controller, _ = window
-    root.geometry('900x620')
+    root.geometry('1120x800+110+100')
     settle(root)
-    expected = (
-        (app.view.faktur_button, 'tools.faktur.compact', app.download_faktur),
-        (app.view.mpn_button, 'tools.mpn.compact', app.start_mpn),
-        (app.view.kkp_button, 'tools.kkp.compact', app.show_kkp),
-        (app.view.kkp_ews_button, 'tools.kkp_ews.compact', app.download_kkp_ews),
-        (app.view.kkp_ews_upload_button, 'tools.kkp_ews_upload.compact', app.upload_kkp_ews),
-        (app.view.audit_program_button, 'tools.audit_program.compact', app.show_audit_program),
-    )
-    for button, key, command in expected:
-        assert button.cget('text') == copy_text(key)
-        assert button.cget('style') == 'Compact.SPT.TButton'
-        assert button.winfo_ismapped()
+    expected = {
+        copy_text('tools.faktur'): app.view.faktur_button,
+        copy_text('tools.mpn'): app.view.mpn_button,
+        copy_text('tools.kkp'): app.view.kkp_button,
+        copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
+        copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
+        copy_text('tools.audit_program'): app.view.audit_program_button,
+    }
+    assert tuple(app.view._tool_buttons) == tuple(expected.values())
+    assert all(button.cget('text') in expected for button in app.view._tool_buttons)
+    assert all(button.winfo_ismapped() for button in app.view._tool_buttons)
     assert app._tools_dialog is None
     assert not hasattr(app.view, 'tools_button')
-
-
-def test_compact_tool_buttons_fit_without_hiding_actions(window):
-    root, app, _, _ = window
-    root.geometry('540x390')
+    app.view.mpn_button.invoke()
     settle(root)
-    buttons = app.view._tool_buttons
-    assert all(button.winfo_ismapped() for button in buttons)
-    assert all(button.winfo_x() + button.winfo_width() <= app.view.tools_bar.winfo_width() for button in buttons)
-    actions = (app.view.start_button, app.view.stop_button, app.view.open_button)
-    assert len({action.winfo_y() for action in actions}) == 1
-    assert all(action.winfo_ismapped() for action in actions)
-
-
+    dialog = app._tool_scope_dialog
+    assert dialog.winfo_viewable() and dialog.title() == copy_text('tools.mpn')
+    app._close_tool_scope_dialog()
+    root.update()
+    assert root.focus_get() is app.view.mpn_button
+    app.view.faktur_button.invoke()
+    settle(root)
+    dialog = app._tool_scope_dialog
+    assert dialog.winfo_viewable() and dialog.title() == copy_text('tools.faktur')
+    app._close_tool_scope_dialog()
+    assert not controller.starts and not controller.faktur_starts
 def test_audit_program_tools_opens_one_maximizable_window(window):
+    from spt_desktop.audit_program import WORKING_PAPERS
     from spt_desktop.audit_program_window import AuditProgramWindow
 
     root, app, controller, _ = window
@@ -216,6 +251,14 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     editor = app._audit_program_window
     assert isinstance(editor, AuditProgramWindow) and editor.winfo_viewable()
     assert not editor.transient() and editor.resizable() == (1, 1)
+    assert editor.fields['document_version'].get() == 'Normal'
+    assert editor.fields['purpose'].get() == copy_text('audit_program.purpose.compliance')
+    assert editor.fields['period_start'].get().endswith('-01')
+    assert editor.fields['period_end'].get().endswith('-12')
+    assert editor._snapshot().working_papers == WORKING_PAPERS
+    assert str(editor.paper_list.cget('state')) == 'disabled'
+    assert editor.period_start_entry.instate(['readonly'])
+    assert editor.period_end_entry.instate(['readonly'])
     assert not root.grab_current() and not controller.active
     app.view.audit_program_button.invoke()
     assert app._audit_program_window is editor
@@ -223,9 +266,12 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert not editor.winfo_exists() and app._audit_program_window is None
 
 
-def test_audit_program_saves_and_reopens_only_the_local_draft(window, tmp_path, monkeypatch):
+def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
+        window, tmp_path, monkeypatch):
     from spt_desktop import audit_program_window
-    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS, load_draft
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record, load_draft,
+    )
 
     root, app, controller, _ = window
     url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
@@ -234,34 +280,564 @@ def test_audit_program_saves_and_reopens_only_the_local_draft(window, tmp_path, 
     draft = AuditDraft(url, 'Normal', 'Tujuan sintetis', '2025-01', '2025-12',
                        (paper,), (AuditPosition(paper, 'SPT sintetis', 'Pos sintetis'),))
     destination = tmp_path / 'audit-program.json'
+    template = tmp_path / 'audit-program-template.json'
     app.show_audit_program()
     root.update_idletasks()
     editor = app._audit_program_window
+    buttons = tool_buttons(editor)
+    assert buttons[copy_text('audit_program.save')].instate(['disabled'])
     editor._populate(draft)
-    opens = []
-    monkeypatch.setattr(audit_program_window.webbrowser, 'open', lambda url: opens.append(url) or True)
+    monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', lambda **_: str(template))
+    buttons[copy_text('audit_program.save_template')].invoke()
+    assert json.loads(template.read_text(encoding='utf-8')) == {
+        'schema_version': 1, **draft_to_record(draft)}
+    assert editor.status.get() == copy_text('audit_program.template_saved')
+    assert buttons[copy_text('audit_program.save')].instate(['disabled'])
+
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    assert buttons[copy_text('audit_program.save')].instate(['!disabled'])
     monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', lambda **_: str(destination))
-    tool_buttons(editor)[copy_text('audit_program.save')].invoke()
-    assert load_draft(destination) == draft and not opens and not controller.active
+    buttons[copy_text('audit_program.save')].invoke()
+    assert load_draft(destination) == draft and not controller.active
+    tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
+    assert controller.audit_starts == [(url, 'msedge', True, '', False)]
+    assert editor._load_active
 
-    editor._populate(AuditDraft())
-    broken = tmp_path / 'broken.json'
-    broken.write_text('{}', encoding='utf-8')
-    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(broken))
-    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
-    assert editor._snapshot() == AuditDraft()
-    assert editor.status.get() == copy_text('audit_program.error.file')
 
-    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(destination))
-    editor.fields['purpose'].set('Perubahan lokal')
-    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: False)
-    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
-    assert editor.fields['purpose'].get() == 'Perubahan lokal'
+def test_audit_program_load_live_follows_background_setting(window, monkeypatch):
+    from spt_desktop import audit_program_window
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.preferences['headless'] = False
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
     monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
-    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
-    assert editor._snapshot() == draft and not opens
-    tool_buttons(editor)[copy_text('audit_program.open_case')].invoke()
-    assert opens == [url] and not controller.active
+    tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
+    assert controller.audit_starts == [(url, 'msedge', False, '', False)]
+    assert editor._load_active
+    assert all(widget.instate(['disabled']) for widget in editor._case_inputs)
+
+
+def test_audit_program_sync_catalog_reloads_reference_choices(window, tmp_path):
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    tool_buttons(editor)[copy_text('audit_program.sync_catalog')].invoke()
+    assert controller.audit_starts == [(url, 'msedge', True, '', True)]
+    assert editor._load_active and editor._sync_active
+    assert tool_buttons(editor)[copy_text('audit_program.sync_catalog')].instate(['disabled'])
+
+    changed = copy.deepcopy(load_bundled_catalog())
+    changed['methods']['AUDIT_METHODS_01'] = 'Langsung diperbarui'
+    save_catalog(app.workspace, changed)
+    app._on_audit_program_event({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'COMPLETE', 'percent': 100,
+        'message_code': 'audit_program.sync_complete',
+        'message': copy_text('worker.audit_program.sync_complete'),
+    })
+    assert not editor._load_active and not editor._sync_active
+    assert editor._catalog['methods']['AUDIT_METHODS_01'] == 'Langsung diperbarui'
+    assert editor.status.get() == copy_text('audit_program.sync_complete')
+    assert tool_buttons(editor)[copy_text('audit_program.sync_catalog')].instate(['!disabled'])
+
+
+def _audit_catalog_with_changes():
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    entries = copy.deepcopy(load_bundled_catalog())
+    entries['working_papers']['WP_ICT_CI_GTS'] = 'Kertas Kerja Umum Sintetis'
+    entries['return_sheet_types']['ICT_RCITR'] = 'SPT Badan Sintetis'
+    entries['methods']['AUDIT_METHODS_01'] = 'Metode Sintetis'
+    entries['techniques']['AUDIT_TECHNIQUES_14'] = 'Teknik Sintetis'
+    return entries
+
+
+def _audit_draft_from_catalog(url):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    catalog = load_bundled_catalog()
+    paper = catalog['working_papers']['WP_ICT_CI_GTS']
+    return AuditDraft(
+        case_url=url,
+        document_version=catalog['document_versions']['Normal'],
+        purpose=catalog['audit_purposes']['COMPLIANCE'],
+        period_start='2025-01', period_end='2025-12',
+        working_papers=(paper,),
+        positions=(AuditPosition(
+            paper, catalog['return_sheet_types']['ICT_RCITR'],
+            'EWS_ICT_CI_GTS_TOT01_ACC01',
+            method=catalog['methods']['AUDIT_METHODS_01'],
+            technique=catalog['techniques']['AUDIT_TECHNIQUES_14'],
+        ),),
+    )
+
+
+def _commit_loaded_audit_draft(app, url):
+    from spt_desktop.audit_program import draft_to_record
+
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    draft = _audit_draft_from_catalog(url)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    return editor, draft
+
+
+def test_audit_program_defaults_choose_normal_code_when_reordered(window):
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+
+    root, app, _, _ = window
+    reordered = copy.deepcopy(load_bundled_catalog())
+    versions = reordered['document_versions']
+    reordered['document_versions'] = {
+        'Perubahan': versions['Perubahan'],
+        'Perubahan Selanjutnya': versions['Perubahan Selanjutnya'],
+        'Normal': versions['Normal'],
+    }
+    save_catalog(app.workspace, reordered)
+    app.show_audit_program()
+    editor = app._audit_program_window
+    assert editor.fields['document_version'].get() == 'Normal'
+    assert editor.fields['purpose'].get() == reordered['audit_purposes']['COMPLIANCE']
+
+
+def _paper_list_items(editor):
+    return tuple(editor.paper_list.get(index) for index in range(editor.paper_list.size()))
+
+
+def test_audit_program_catalog_set_catalog_reconciles_renamed_captions_by_code(window):
+    from spt_desktop.audit_program import validate_draft
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    changed = _audit_catalog_with_changes()
+    assert editor.set_catalog(changed)
+    snapshot = editor._snapshot()
+    assert _paper_list_items(editor) == tuple(changed['working_papers'].values())
+    assert snapshot.working_papers == ('Kertas Kerja Umum Sintetis',)
+    assert snapshot.positions[0].working_paper == 'Kertas Kerja Umum Sintetis'
+    assert snapshot.positions[0].return_type == 'SPT Badan Sintetis'
+    assert snapshot.positions[0].method == 'Metode Sintetis'
+    assert snapshot.positions[0].technique == 'Teknik Sintetis'
+    assert snapshot.document_version == changed['document_versions']['Normal']
+    assert snapshot.purpose == changed['audit_purposes']['COMPLIANCE']
+    assert snapshot == editor._baseline
+    assert editor._live_loaded and editor.save_button.instate(['!disabled'])
+    validate_draft(snapshot, catalog=changed)
+
+
+def test_audit_program_catalog_set_catalog_reconciles_reordered_and_swapped_codes(window):
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    old = load_bundled_catalog()
+    changed = copy.deepcopy(old)
+    papers = list(changed['working_papers'].items())
+    changed['working_papers'] = dict(reversed(papers))
+    versions = changed['document_versions']
+    changed['document_versions'] = {
+        'Perubahan': versions['Perubahan'],
+        'Normal': versions['Normal'],
+    }
+    old_caption = old['working_papers']['WP_ICT_CI_GTS']
+    other_caption = old['working_papers']['WP_VAT_VAT']
+    changed['working_papers']['WP_ICT_CI_GTS'] = other_caption
+    changed['working_papers']['WP_VAT_VAT'] = old_caption
+    assert editor.set_catalog(changed)
+    snapshot = editor._snapshot()
+    assert _paper_list_items(editor) == tuple(changed['working_papers'].values())
+    assert tuple(editor.paper_list.get(index)
+                 for index in editor.paper_list.curselection()) == (other_caption,)
+    assert snapshot.working_papers == (other_caption,)
+    assert snapshot.document_version == 'Normal'
+    assert snapshot.positions[0].working_paper == other_caption
+
+
+def test_audit_program_catalog_set_catalog_refuses_removed_selected_code(window):
+    import copy
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    before = editor._snapshot()
+    previous_catalog = editor._draft_catalog
+    removed = copy.deepcopy(load_bundled_catalog())
+    del removed['working_papers']['WP_ICT_CI_GTS']
+    assert editor.set_catalog(removed) is False
+    assert editor._catalog is removed
+    assert editor._draft_catalog is previous_catalog
+    assert editor._catalog_recovery
+    assert editor._snapshot() == before
+    assert not editor._live_loaded and editor.save_button.instate(['disabled'])
+    assert editor.status.get() == copy_text('audit_program.catalog_recovery')
+
+
+def _audit_draft_with_catalog(url, catalog):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition
+
+    paper = next(iter(catalog['working_papers'].values()))
+    return AuditDraft(
+        case_url=url,
+        document_version=catalog['document_versions']['Normal'],
+        purpose=catalog['audit_purposes']['COMPLIANCE'],
+        period_start='2025-01', period_end='2025-12',
+        working_papers=(paper,),
+        positions=(AuditPosition(
+            paper, next(iter(catalog['return_sheet_types'].values())),
+            'EWS_SYNTHETIC_001',
+            method=next(iter(catalog['methods'].values())),
+            technique=next(iter(catalog['techniques'].values())),
+        ),),
+    )
+
+
+def test_audit_program_catalog_recovery_confirms_before_live_load(window, monkeypatch):
+    import copy
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    previous = editor._snapshot()
+    previous_catalog = editor._draft_catalog
+    removed = copy.deepcopy(load_bundled_catalog())
+    old_caption = removed['working_papers']['WP_ICT_CI_GTS']
+    del removed['working_papers']['WP_ICT_CI_GTS']
+    removed['working_papers']['WP_VAT_VAT'] = old_caption
+    assert editor.set_catalog(removed) is False
+    assert editor._catalog is removed
+    assert editor._draft_catalog is previous_catalog
+    assert editor.set_catalog(removed) is False
+    assert editor._catalog is removed
+    assert editor._draft_catalog is previous_catalog
+    assert editor._catalog_recovery
+    assert editor._snapshot() == previous
+    assert editor.status.get() == copy_text('audit_program.catalog_recovery')
+    assert editor.template_button.instate(['disabled'])
+    assert editor.sync_button.instate(['disabled'])
+    assert editor.add_button.instate(['disabled'])
+    assert editor.edit_button.instate(['disabled'])
+    assert editor.remove_button.instate(['disabled'])
+    editor.position_table.selection_set('0')
+    editor.position_table.event_generate('<<TreeviewSelect>>')
+    root.update()
+    assert editor.edit_button.instate(['disabled'])
+    assert editor.remove_button.instate(['disabled'])
+    editor._sync_catalog()
+    assert not controller.audit_starts
+    prompts = []
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda *args, **kwargs: prompts.append(args[1]) or False)
+    editor._load_live()
+    assert prompts == [copy_text('audit_program.catalog_confirm')]
+    assert not controller.audit_starts
+    assert editor._snapshot() == previous
+    assert editor._catalog_recovery
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda *args, **kwargs: True)
+    editor._load_live()
+    assert controller.audit_starts == [(url, 'msedge', True, '', False)]
+    assert editor._load_active
+    assert editor._snapshot() == previous
+    editor.update_load({'type': 'terminal', 'status': 'BLOCKED', 'message': 'Synthetic'})
+    assert editor._catalog_recovery
+    assert editor._snapshot() == previous
+    assert not editor._load_active
+    assert editor.save_button.instate(['disabled'])
+    controller.active = False
+    editor._load_live()
+    assert len(controller.audit_starts) == 2
+    assert editor._load_active
+    assert editor._snapshot() == previous
+    replacement = _audit_draft_with_catalog(url, removed)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(replacement)})
+    editor.mark_staged_accepted()
+    editor.update_load({'type': 'terminal', 'status': 'COMPLETE', 'message': 'Synthetic'})
+    assert not editor._load_active
+    assert not editor._catalog_recovery
+    assert editor._snapshot() == replacement
+    assert _paper_list_items(editor) == tuple(removed['working_papers'].values())
+    assert editor._live_loaded
+    assert editor.save_button.instate(['!disabled'])
+    controller.active = False
+
+
+def test_audit_program_presents_loaded_live_packet(window, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, controller, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    draft = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                       (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                'EWS_SDT_SD_TOT01_ACC01'),))
+    app.show_audit_program()
+    editor = app._audit_program_window
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    assert editor._snapshot() == draft
+    assert editor.status.get() == copy_text('audit_program.loaded_live')
+    assert tool_buttons(editor)[copy_text('audit_program.save')].instate(['!disabled'])
+
+
+def _audit_controller(tmp_path, url):
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, lambda _event: None)
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = 'synthetic-audit'
+    controller.process = SimpleNamespace(poll=lambda: None, stdin=io.StringIO())
+    controller._audit_program_case = (url, url.rsplit('/', 1)[-1].lower())
+    return controller
+
+
+def _audit_request(tmp_path, controller, draft, request_id):
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.interaction import _write_message
+
+    packet = {'step': 'loaded',
+              'draft': draft_to_record(draft, require_positions=False, require_papers=False)}
+    _write_message(tmp_path / 'jobs' / controller.job_id, controller.job_id, request_id, packet)
+    controller._pending_request = (controller.job_id, 'audit_program', request_id)
+    return {'job_id': controller.job_id, 'type': 'audit_program_required',
+            'request_id': request_id}
+
+
+def test_audit_program_live_load_stages_then_commits_on_complete(window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    loaded = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                        (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                 'EWS_SDT_SD_TOT01_ACC01'),))
+    controller = _audit_controller(tmp_path, url)
+    try:
+        app.show_audit_program()
+        editor = app._audit_program_window
+        app.controller = controller
+        editor.fields['case_url'].set(url)
+        editor.discard_staged()
+        editor._load_start_snapshot = editor._snapshot()
+        editor._set_loading(True)
+        monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                            lambda *_args, **_kwargs: pytest.fail('duplicate discard prompt'))
+        event = _audit_request(tmp_path, controller, loaded, 'c' * 32)
+        app._on_audit_program_event(event)
+        assert editor._staged_draft == loaded
+        assert editor._staged_accepted
+        assert editor._snapshot() != loaded
+        assert not editor._live_loaded
+        assert all(widget.instate(['disabled']) for widget in editor._case_inputs)
+        app._on_audit_program_event({'job_id': controller.job_id, 'type': 'terminal',
+                                     'status': 'COMPLETE', 'message': 'Synthetic complete'})
+        assert editor._snapshot() == loaded
+        assert editor._live_loaded
+        assert editor._loaded_case_url == url
+        assert editor.save_button.instate(['!disabled'])
+        assert all(widget.instate(['!disabled']) for widget in editor._case_inputs)
+    finally:
+        controller.active = False
+
+
+def test_audit_program_live_load_failure_preserves_previous_draft(window, tmp_path):
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    previous = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2024-01', '2024-12',
+                          (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                   'EWS_SDT_SD_TOT01_ACC01'),))
+    replacement = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                             (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                      'EWS_SDT_SD_TOT01_ACC01'),))
+    controller = _audit_controller(tmp_path, url)
+    try:
+        app.show_audit_program()
+        editor = app._audit_program_window
+        app.controller = controller
+        editor.fields['case_url'].set(url)
+        assert editor.stage_loaded({'step': 'loaded',
+                                    'draft': draft_to_record(previous, require_positions=False,
+                                                             require_papers=False)})
+        editor.mark_staged_accepted()
+        assert editor.commit_loaded()
+        editor.discard_staged()
+        editor._load_start_snapshot = editor._snapshot()
+        editor._set_loading(True)
+        event = _audit_request(tmp_path, controller, replacement, 'd' * 32)
+        app._on_audit_program_event(event)
+        assert editor._staged_draft == replacement
+        app._on_audit_program_event({'job_id': controller.job_id, 'type': 'terminal',
+                                     'status': 'BLOCKED', 'message': 'Synthetic blocked'})
+        assert editor._snapshot() == previous
+        assert editor._live_loaded
+        assert editor.save_button.instate(['!disabled'])
+    finally:
+        controller.active = False
+
+
+def test_audit_program_receipt_failure_preserves_previous_draft(window, tmp_path, monkeypatch):
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    previous = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2024-01', '2024-12',
+                          (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                   'EWS_SDT_SD_TOT01_ACC01'),))
+    replacement = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                             (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                      'EWS_SDT_SD_TOT01_ACC01'),))
+    controller = _audit_controller(tmp_path, url)
+    try:
+        app.show_audit_program()
+        editor = app._audit_program_window
+        app.controller = controller
+        editor.fields['case_url'].set(url)
+        assert editor.stage_loaded({'step': 'loaded',
+                                    'draft': draft_to_record(previous, require_positions=False,
+                                                             require_papers=False)})
+        editor.mark_staged_accepted()
+        assert editor.commit_loaded()
+        editor.discard_staged()
+        editor._load_start_snapshot = editor._snapshot()
+        editor._set_loading(True)
+        event = _audit_request(tmp_path, controller, replacement, 'e' * 32)
+        monkeypatch.setattr(controller, 'respond', lambda *_args: False)
+        app._on_audit_program_event(event)
+        assert editor._staged_draft is None
+        assert editor._snapshot() == previous
+        assert editor._live_loaded
+        app._on_audit_program_event({'job_id': controller.job_id, 'type': 'terminal',
+                                     'status': 'CANCELLED', 'message': 'Synthetic cancelled'})
+        assert not editor._load_active
+    finally:
+        controller.active = False
+
+
+def test_audit_program_invalid_packet_preserves_previous_draft(window, tmp_path):
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    other_url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+                 '00000000-0000-4000-8000-000000000002')
+    paper = WORKING_PAPERS[0]
+    previous = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2024-01', '2024-12',
+                          (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                   'EWS_SDT_SD_TOT01_ACC01'),))
+    wrong_case = AuditDraft(other_url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                            (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                     'EWS_SDT_SD_TOT01_ACC01'),))
+    controller = _audit_controller(tmp_path, url)
+    try:
+        app.show_audit_program()
+        editor = app._audit_program_window
+        app.controller = controller
+        editor.fields['case_url'].set(url)
+        assert editor.stage_loaded({'step': 'loaded',
+                                    'draft': draft_to_record(previous, require_positions=False,
+                                                             require_papers=False)})
+        editor.mark_staged_accepted()
+        assert editor.commit_loaded()
+        editor.discard_staged()
+        editor._load_start_snapshot = editor._snapshot()
+        editor._set_loading(True)
+        event = _audit_request(tmp_path, controller, wrong_case, 'f' * 32)
+        app._on_audit_program_event(event)
+        assert editor._staged_draft is None
+        assert editor._snapshot() == previous
+        assert editor._live_loaded
+        assert controller._cancel.is_set()
+        app._on_audit_program_event({'job_id': controller.job_id, 'type': 'terminal',
+                                     'status': 'CANCELLED', 'message': 'Synthetic cancelled'})
+        assert not editor._load_active
+    finally:
+        controller.active = False
+
+
+def test_audit_program_case_change_invalidates_loaded_draft(window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    loaded = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                        (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                 'EWS_SDT_SD_TOT01_ACC01'),))
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(url)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(loaded)})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    assert editor.save_button.instate(['!disabled'])
+    editor.fields['case_url'].set(url[:-1] + '2')
+    assert not editor._live_loaded
+    assert editor.save_button.instate(['disabled'])
+    called = []
+    monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename',
+                        lambda **_kwargs: called.append(True))
+    editor._save()
+    assert not called
 
 
 def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkeypatch):
@@ -270,7 +846,6 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    editor.paper_list.selection_set(0)
     notebook = next(w for w in editor.winfo_children()[0].winfo_children()
                     if w.winfo_class() == 'TNotebook')
     notebook.select(1)
@@ -279,6 +854,9 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     tool_buttons(editor)[copy_text('audit_program.add_position')].invoke()
     dialog = next(w for w in editor.winfo_children() if w.winfo_class() == 'Toplevel')
     body = dialog.winfo_children()[0]
+    paper_choice = next(w for w in body.winfo_children()
+                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 1)
+    paper_choice.set(WORKING_PAPERS[0])
     return_type = next(w for w in body.winfo_children()
                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
     position = next(w for w in body.winfo_children()
@@ -300,10 +878,9 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
         pytest.fail('The position editor must be resolved before opening a file dialog')
 
     monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', unexpected_dialog)
-    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', unexpected_dialog)
     tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
     tool_buttons(editor)[copy_text('audit_program.save')].invoke()
-    tool_buttons(editor)[copy_text('audit_program.open_draft')].invoke()
+    tool_buttons(editor)[copy_text('audit_program.save_template')].invoke()
     assert not editor.allow_discard()
     assert len(editor._snapshot().positions) == 1
     assert editor._position_dialog is dialog
@@ -335,7 +912,8 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     app.year.set(main_scope[1])
     app.preferences.update(browser='chrome', headless=True, detail_source='json-first',
                            identifier='SYNTHETIC_SATU_ACCOUNT')
-    (app.view.mpn_button if tool == 'tools.mpn' else app.view.faktur_button).invoke()
+    button_widget = app.view.mpn_button if tool == 'tools.mpn' else app.view.faktur_button
+    button_widget.invoke()
     settle(root)
     dialog = app._tool_scope_dialog
     assert root.grab_current() is dialog and dialog.title() == copy_text(tool)
@@ -344,6 +922,7 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     assert root.focus_get() is npwp
     app.download_faktur()
     app.start_mpn()
+    app.download_spt()
     app.start()
     app.show_kkp()
     assert app._tool_scope_dialog is dialog and app._kkp_dialog is None
@@ -390,6 +969,7 @@ def test_tools_require_own_scope_without_changing_main_form(window, monkeypatch,
     assert app.view.mpn_button.instate(['disabled']) and app.stop_button.instate(['!disabled'])
     app.download_faktur()
     app.start_mpn()
+    app.download_spt()
     assert app._tool_scope_dialog is None
     assert len(controller.starts) + len(controller.faktur_starts) == 1
     app.stop_button.invoke()
@@ -584,14 +1164,13 @@ def test_compact_terminal_focus_targets_visible_outcome_after_reveal(
     expected = getattr(app, focus_name)
     assert focus is expected, 'Focus must remain on an actionable visible control after result scroll'
     assert expected.winfo_ismapped() and expected.instate(['!disabled'])
-    assert app.start_button.winfo_y() == app.open_button.winfo_y()
+    assert not hasattr(app.view, 'npwp_entry')
     assert app.view.result_title_label.winfo_ismapped()
     top = app.view.canvas.winfo_rooty()
     bottom = top + app.view.canvas.winfo_height()
     title = app.view.result_title_label
     assert top <= title.winfo_rooty()
     assert title.winfo_rooty() + title.winfo_height() <= bottom
-    assert root.focus_get() is not app.npwp_entry
 
 
 def test_kkp_warns_on_an_empty_tax_selection_without_starting_a_worker(window, monkeypatch):
@@ -657,7 +1236,7 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
     app.view.kkp_button.invoke()
     root.update()
     dialog = app._kkp_dialog
-    assert dialog.winfo_viewable() and app._tools_dialog is None
+    assert dialog.winfo_viewable()
     url_entry = dialog.settings[0]
     url_label = next(widget for widget in url_entry.master.winfo_children()
                      if widget.winfo_class() == 'TLabel' and widget.cget('text') == copy_text('kkp.url'))

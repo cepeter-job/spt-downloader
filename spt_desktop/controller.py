@@ -20,6 +20,11 @@ from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
+from .audit_program import AuditDraftError, load_packet_draft, validate_case_url
+from .audit_program_catalog import (
+    AuditCatalogError, commit_staged_catalog, discard_staged_catalog,
+    load_catalog as load_audit_program_catalog,
+)
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
 from .job_maintenance import record_terminal_status
@@ -34,6 +39,15 @@ def validate_job_scope(npwp,year):
     if not re.fullmatch(r'[0-9]{4}',text) or not 1900<=int(text)<=2100:
         raise ValueError('Tahun pajak harus 4 digit, antara 1900 dan 2100.')
     return npwp,int(text)
+
+
+def _audit_program_case(operation, start_payload):
+    if operation != 'audit_program' or not isinstance(start_payload, dict):
+        return None
+    url = start_payload.get('url')
+    if not isinstance(url, str):
+        return None
+    return (url, url.rsplit('/', 1)[-1].lower())
 
 
 def _valid_attachment_event(event, operation, kind):
@@ -150,7 +164,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload') or not _valid_attachment_event(event, operation, kind):return None
+    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program') or not _valid_attachment_event(event, operation, kind):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']
         if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')
@@ -167,7 +181,7 @@ def parse_event(line,job_id,operation='export'):
         if (status=='COMPLETE')!=(percent==100):return None
         output=event.get('output')
         if output is not None and (not isinstance(output,str) or len(output)>4096):return None
-        if operation=='kkp':
+        if operation in ('kkp', 'audit_program'):
             if output is not None:return None
         elif status=='COMPLETE' and not output:return None
     elif percent==100:return None
@@ -264,11 +278,34 @@ class _JobLaunchMixin:
         return self._start_worker(['--kkp-ews-upload'], browser, headless, 'kkp_ews_upload',
                                   start_payload={'url': url, 'account': account, 'folder': folder})
 
+    def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
+                            sync_catalog=False):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        try:
+            validate_case_url(url)
+        except AuditDraftError as error:
+            raise ValueError('Tautan Alur Kasus Coretax tidak valid.') from error
+        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+            raise ValueError('Akun login tidak valid.')
+        if type(headless) is not bool:
+            raise ValueError('Mode browser tidak valid.')
+        if type(sync_catalog) is not bool:
+            raise ValueError('Mode sinkronisasi tidak valid.')
+        payload = {'url': url, 'account': account}
+        if sync_catalog:
+            payload['mode'] = 'sync_catalog'
+        return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
+                                  start_payload=payload)
+
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
         self.operation=operation
         self._kkp_inventory_only = (operation == 'kkp' and start_payload is not None
                                     and start_payload['input'].get('list_existing') is True)
+        self._audit_program_case = _audit_program_case(operation, start_payload)
+        self._audit_program_sync = (operation == 'audit_program' and isinstance(start_payload, dict)
+                                    and start_payload.get('mode') == 'sync_catalog')
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -359,6 +396,40 @@ class _JobLaunchMixin:
         return job_id
 
 
+def _kkp_reply_count(request, payload, inventory_only):
+    step = request.get('step')
+    if step == 'inventory':
+        if (not inventory_only or payload != {'received': True, 'digest': preview_digest(request)}
+                or payload.get('received') is not True):
+            raise ValueError('Invalid inventory receipt')
+        inventory_display_rows(request)
+        return 0
+    if step == 'confirm':
+        if (set(payload) != {'confirm', 'digest'} or type(payload['confirm']) is not bool
+                or payload['digest'] != preview_digest(request)):
+            raise ValueError('Invalid KKP confirmation')
+        # Count confirmed plan rows, including already-present rows.
+        return len(request['rows']) if payload['confirm'] else 0
+    if step == 'tax_objects':
+        select_tax_objects(request, payload)
+        return 0
+    if step == 'delete':
+        return len(select_kkp_deletion(request, payload))
+    if (step not in ('worksheet', 'tax_object') or set(payload) != {'option'}
+            or not isinstance(payload['option'], str) or payload['option'] not in request['options']):
+        raise ValueError('Invalid KKP option')
+    return 0
+
+
+def _validate_audit_program_reply(payload, request):
+    if payload == {'received': False}:
+        return
+    if (set(payload) == {'received', 'digest'} and payload.get('received') is True
+            and payload.get('digest') == preview_digest(request)):
+        return
+    raise ValueError('Invalid audit program receipt')
+
+
 class _JobConsentMixin:
     def stop(self):
         if not self.active:return
@@ -384,6 +455,14 @@ class _JobConsentMixin:
                 and self._pending_request==(job_id,kind,request_id)
                 and self.process is not None and self.process.poll() is None)
 
+    def _audit_program_packet(self, packet):
+        draft = load_packet_draft(packet, catalog=load_audit_program_catalog(self.root))
+        expected = self._audit_program_case
+        if (expected is None or draft.case_url != expected[0]
+                or draft.case_url.rsplit('/', 1)[-1].lower() != expected[1]):
+            raise ValueError('Audit program packet case does not match the active job')
+        return packet
+
     def read_request(self,event):
         event_type = event.get('type', '')
         kind = (event_type.removesuffix('_required')
@@ -407,6 +486,8 @@ class _JobConsentMixin:
                     or len(packet['files']) > 2000
                     or any(not isinstance(item, str) or not item or len(item) > 512 for item in packet['files'])):
                 raise ValueError('Upload request is invalid')
+        elif kind == 'audit_program':
+            self._audit_program_packet(packet)
         return packet
 
     def _selection_reply_count(self, request, payload):
@@ -429,27 +510,12 @@ class _JobConsentMixin:
         if kind=='selection':
             count = self._selection_reply_count(request, payload)
         elif kind=='kkp':
-            step = request.get('step')
-            if step == 'inventory':
-                if (not self._kkp_inventory_only or payload != {'received': True, 'digest': preview_digest(request)}
-                        or payload.get('received') is not True):
-                    raise ValueError('Invalid inventory receipt')
-                inventory_display_rows(request)
-            elif step == 'confirm':
-                if (set(payload) != {'confirm', 'digest'} or type(payload['confirm']) is not bool
-                        or payload['digest'] != preview_digest(request)):
-                    raise ValueError('Invalid KKP confirmation')
-                # Count confirmed plan rows, including already-present rows.
-                count = len(request['rows']) if payload['confirm'] else 0
-            elif step == 'tax_objects':
-                select_tax_objects(request, payload)
-            elif step == 'delete':
-                count = len(select_kkp_deletion(request, payload))
-            elif (step not in ('worksheet', 'tax_object') or set(payload) != {'option'}
-                  or not isinstance(payload['option'], str) or payload['option'] not in request['options']):
-                raise ValueError('Invalid KKP option')
+            count = _kkp_reply_count(request, payload, self._kkp_inventory_only)
         elif kind=='upload':
             count = self._upload_reply_count(request, payload)
+        elif kind == 'audit_program':
+            _validate_audit_program_reply(payload, request)
+            count = 0
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False
@@ -466,7 +532,9 @@ class _JobConsentMixin:
             return False
         if not (kind == 'kkp' and self._kkp_inventory_only):
             diagnostics.record('consent.replied', job_id=job_id, kind=kind,
-                               accepted=payload.get('confirm', payload.get('overwrite', payload.get('upload', True))),
+                               accepted=payload.get('confirm', payload.get('overwrite',
+                                                                         payload.get('upload',
+                                                                                    payload.get('received', True)))),
                                count=count)
         return True
 
@@ -545,6 +613,24 @@ class _JobLifecycleMixin:
                    'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
         return event
 
+    def _publish_audit_catalog(self, event):
+        if self.operation != 'audit_program' or not self._audit_program_sync:
+            return event
+        if event.get('status') != 'COMPLETE' or self._cancel.is_set():
+            discard_staged_catalog(self.root, self.job_id)
+            return event
+        try:
+            commit_staged_catalog(self.root, self.job_id)
+        except (OSError, AuditCatalogError):
+            discard_staged_catalog(self.root, self.job_id)
+            return annotate_message({
+                'job_id': self.job_id, 'type': 'terminal', 'stage': 'audit_program',
+                'status': 'ERROR', 'percent': self._percent, 'output': None,
+                'message': ('Worker berhenti tanpa hasil pembaruan daftar referensi '
+                            'Program Pemeriksaan terverifikasi.'),
+            }, self.operation, local=True)
+        return event
+
     def _finish(self,exit_code):
         if self._job:
             self._job.close()
@@ -584,6 +670,10 @@ class _JobLifecycleMixin:
                                             if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
                                             if self.operation == 'kkp_ews' else 'Unggahan KKP EWS dihentikan.'
                                             if self.operation == 'kkp_ews_upload' else
+                                            'Pembaruan daftar referensi Program Pemeriksaan dihentikan.'
+                                            if self.operation == 'audit_program' and self._audit_program_sync else
+                                            'Pemuatan data Program Pemeriksaan dihentikan.'
+                                            if self.operation == 'audit_program' else
                                             'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
@@ -594,11 +684,16 @@ class _JobLifecycleMixin:
                                             if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
                                             if self.operation == 'kkp_ews' else 'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.'
                                             if self.operation == 'kkp_ews_upload' else
+                                            'Worker berhenti tanpa hasil pembaruan daftar referensi Program Pemeriksaan terverifikasi.'
+                                            if self.operation == 'audit_program' and self._audit_program_sync else
+                                            'Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.'
+                                            if self.operation == 'audit_program' else
                                             'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.')},
                                    self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
         event = self._validated_terminal_output(event)
+        event = self._publish_audit_catalog(event)
         self.process=None
         self._terminal=None
         self._kkp_create_row=0
@@ -607,12 +702,14 @@ class _JobLifecycleMixin:
         self._kkp_inventory_only=False
         self._kkp_ews_folder=None
         self._kkp_ews_upload_counts=None
+        self._audit_program_case=None
+        self._audit_program_sync=False
         self._readers=[]
         self._faktur_scope=None
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.
-        if self.operation not in ('kkp', 'kkp_ews', 'kkp_ews_upload'):
+        if self.operation not in ('kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program'):
             record_terminal_status(self.root, self.job_id, event.get('status'))
         diagnostics.record('worker.finished', job_id=self.job_id, operation=self.operation,
                            status=event.get('status'), exit_code=exit_code)
@@ -687,3 +784,5 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._pending_request=None
         self._seen_requests=set()
         self._kkp_inventory_only=False
+        self._audit_program_case=None
+        self._audit_program_sync=False
