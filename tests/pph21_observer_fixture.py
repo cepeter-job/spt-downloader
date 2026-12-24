@@ -48,7 +48,7 @@ class Fixture:
         if native:
             from pph21_projection_fixture import case
             if branch_summary:
-                from test_pph21_branch_summary import branch_case
+                from support_observer_fixture_data import branch_case
                 self.record, packets, _ = branch_case(1)
             else:
                 self.record, packets, _ = case()
