@@ -6,10 +6,11 @@ import json
 import pytest
 
 from coretax_json import _corporate_json, _UnsupportedMetadata
-from support_observer_fixture_data import (L1D_TREE_FIELDS as TREE_FIELDS, L1D_ORDER as ORDER,
-    L1D_ASSETS as ASSETS, L1D_ASSET_CALC as ASSET_CALC,
-    L1D_DEBTS as DEBTS, L1D_DEBT_CALC as DEBT_CALC, L1D_EQUITY as EQUITY,
-    L1D_HEADERS as HEADERS, L1D_SPANS as SPANS, l1d_source as source)
+from support_observer_fixture_data import (L1D_TREE_FIELDS as TREE_FIELDS, L1D_ORDER as ORDER,  # noqa: F401
+    L1D_CODES as CODES,  # noqa: F401
+    L1D_ASSETS as ASSETS, L1D_ASSET_CALC as ASSET_CALC,  # noqa: F401
+    L1D_DEBTS as DEBTS, L1D_DEBT_CALC as DEBT_CALC, L1D_EQUITY as EQUITY,  # noqa: F401
+    L1D_HEADERS as HEADERS, L1D_SPANS as SPANS, l1d_source as source)  # noqa: F401
 
 
 
