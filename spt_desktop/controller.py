@@ -59,6 +59,56 @@ def _valid_attachment_event(event, operation, kind):
     return True
 
 
+def _upload_counts(event):
+    if event.get('type') == 'progress' and event.get('stage') != 'kkp_ews_upload':
+        return None
+    if event.get('type') not in ('progress', 'terminal'):
+        return None
+    verified, total = event.get('verified'), event.get('total')
+    if (type(verified) is int and type(total) is int
+            and 0 <= verified <= total and total > 0):
+        return verified, total
+    return None
+
+
+def _record_upload_event(controller, event):
+    if controller.operation != 'kkp_ews_upload':
+        return
+    counts = _upload_counts(event)
+    if counts is not None:
+        controller._kkp_ews_upload_counts = counts
+
+
+def _interrupted_upload_event(controller):
+    counts = controller._kkp_ews_upload_counts
+    if counts is None or controller._kkp_ews_folder is None:
+        return None
+    verified, total = counts
+    message = (
+        f'Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan '
+        f'({verified}/{total} terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+    return annotate_message({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
+        'status': 'PARTIAL', 'percent': min(controller._percent, 99),
+        'output': str(controller._kkp_ews_folder), 'message': message,
+        'verified': verified, 'total': total,
+    }, controller.operation, local=True)
+
+
+def _preserved_upload_terminal(controller, event):
+    if controller.operation != 'kkp_ews_upload':
+        return event, False, False
+    if (event is not None and event.get('status') in ('COMPLETE', 'PARTIAL')
+            and isinstance(event.get('output'), str) and event.get('output')):
+        return event, True, False
+    if event is None and controller._cancel.is_set():
+        interrupted = _interrupted_upload_event(controller)
+        if interrupted is not None:
+            return interrupted, True, True
+    return event, False, False
+
+
 def parse_event(line,job_id,operation='export'):
     # Stdout worker adalah kanal protokol; hanya event terbatas milik job
     # dan operasi aktif yang boleh diteruskan ke state GUI.
@@ -208,6 +258,7 @@ class _JobLaunchMixin:
         self._kkp_create_row=0
         self._stop_at=None
         self._percent=0
+        self._kkp_ews_upload_counts=None
         self._readers=[]
         self._cancel.clear()
         self._profile_cleanup_thread=None
@@ -425,6 +476,7 @@ class _JobLifecycleMixin:
             if event.get('job_id')!=self.job_id:continue
             if self.operation=='kkp' and 'kkp_create_row' in event:
                 self._kkp_create_row=max(self._kkp_create_row,event['kkp_create_row'])
+            _record_upload_event(self, event)
             if event['type']=='terminal':
                 # Tahan hasil terminal sampai exit dan pembersihan proses
                 # dikonfirmasi oleh _finish, meskipun pesan sudah diterima.
@@ -501,11 +553,8 @@ class _JobLifecycleMixin:
         # Status harus cocok dengan kontrak operasi dan exit code;
         # exit 0 sendiri belum membuktikan keberhasilan.
         expected={'COMPLETE':0,'PARTIAL':2,'BLOCKED':3,'CANCELLED':4,'ERROR':1}
-        preserve_upload_partial = (
-            self.operation == 'kkp_ews_upload' and event is not None
-            and event.get('status') == 'PARTIAL'
-            and isinstance(event.get('output'), str) and bool(event.get('output')))
-        if self._cancel.is_set() and not preserve_upload_partial:
+        event, preserve_upload, forced_upload_uncertain = _preserved_upload_terminal(self, event)
+        if self._cancel.is_set() and not preserve_upload:
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
@@ -514,8 +563,8 @@ class _JobLifecycleMixin:
                                             'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
-        elif (event is None or (self.process is not None and expected.get(event['status'])!=exit_code)
-              and not (preserve_upload_partial and self.process is not None and exit_code == 2)):
+        elif ((event is None or (self.process is not None and expected.get(event['status'])!=exit_code))
+              and not forced_upload_uncertain):
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
                    'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
@@ -533,6 +582,7 @@ class _JobLifecycleMixin:
         self._seen_requests.clear()
         self._kkp_inventory_only=False
         self._kkp_ews_folder=None
+        self._kkp_ews_upload_counts=None
         self._readers=[]
         self._faktur_scope=None
         self.active=False
@@ -595,6 +645,7 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self.operation='export'
         self._faktur_scope=None
         self._kkp_ews_folder=None
+        self._kkp_ews_upload_counts=None
         self.job_id=None
         self.process=None
         self._job=None

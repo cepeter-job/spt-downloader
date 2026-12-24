@@ -647,7 +647,8 @@ _EWS_UPLOAD = r"""async ({caseUrl, fileBase64, filename, id, field, statusUpdate
             return {uncertain: true};
         }
         if (body?.success === true) return {success: true};
-        return {rejected: true};
+        if (body?.success === false) return {rejected: true};
+        return {uncertain: true};
     } catch {
         return {uncertain: true};
     } finally {
@@ -1023,18 +1024,23 @@ class EwsReader:
 
     def upload(self, row, field_name, status_update, data):
         from base64 import b64encode
+        from playwright.sync_api import Error as PlaywrightError
 
         self.check_cancel()
-        reply = self.page.evaluate(_EWS_UPLOAD, {
-            'caseUrl': self.case.url,
-            'fileBase64': b64encode(data).decode('ascii'),
-            'filename': row.saved_name,
-            'id': row.row_id,
-            'field': field_name,
-            'statusUpdate': status_update,
-            'timeout': _REQUEST_TIMEOUT_MS,
-            'readTimeout': _WORKBOOK_READ_TIMEOUT_MS,
-        })
+        try:
+            reply = self.page.evaluate(_EWS_UPLOAD, {
+                'caseUrl': self.case.url,
+                'fileBase64': b64encode(data).decode('ascii'),
+                'filename': row.saved_name,
+                'id': row.row_id,
+                'field': field_name,
+                'statusUpdate': status_update,
+                'timeout': _REQUEST_TIMEOUT_MS,
+                'readTimeout': _WORKBOOK_READ_TIMEOUT_MS,
+            })
+        except PlaywrightError:
+            # The tab or driver can fail after the request was dispatched.
+            raise EwsRefused('upload_uncertain') from None
         # Process the acknowledgement before any later Stop so an in-flight
         # confirmed write is never discarded as a pre-dispatch cancellation.
         if not isinstance(reply, dict):

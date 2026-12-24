@@ -115,6 +115,11 @@ MESSAGES = {
     "kkp_ews_upload.controller_cancelled": MessageSpec(
         "worker.kkp_ews_upload.controller_cancelled", 'terminal', '*', 'CANCELLED', "kkp_ews_upload", 'none',
         'Unggahan KKP EWS dihentikan.', (), True),
+    "kkp_ews_upload.controller_uncertain": MessageSpec(
+        "worker.kkp_ews_upload.controller_uncertain", 'terminal', '*', 'PARTIAL', "kkp_ews_upload", 'present',
+        'Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan ({verified}/{total} terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.',
+        ('verified', 'total'), True),
     "kkp_ews_upload.blocked": MessageSpec(
         "worker.kkp_ews_upload.blocked", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
         'Login atau akses kasus EWS belum terverifikasi.', (), False),

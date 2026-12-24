@@ -2561,3 +2561,155 @@ def test_reader_upload_posts_only_bound_fields_and_maps_outcomes():
     unreadable = EwsReader(SimpleNamespace(evaluate=lambda *_: {'error': 'file'}), case, lambda: None)
     with pytest.raises(EwsRefused, match='upload_file'):
         unreadable.upload(row, 'firstFile', 'FIRST_UPDATE', b'abc')
+
+
+def test_reader_upload_maps_real_browser_envelopes_and_closed_page(context):
+    case = EwsCase.parse(URL)
+    row = SimpleNamespace(row_id='000000000000000000000001', saved_name='Januari 2025.xlsm')
+    closed = context.new_page()
+    closed.close()
+    with pytest.raises(EwsRefused, match='upload_uncertain'):
+        EwsReader(closed, case, lambda: None).upload(row, 'firstFile', 'FIRST_UPDATE', b'abc')
+    context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': 'synthetic', 'url': URL}])
+    page = context.new_page()
+    response = {'body': {}}
+
+    def serve(route):
+        if '/api/v1/upload-assignment' not in route.request.url:
+            route.fulfill(body='<main>case</main>', content_type='text/html')
+        else:
+            route.fulfill(body=json.dumps(response['body']), content_type='application/json')
+
+    page.route('**/*', serve)
+    page.goto(URL)
+    reader = EwsReader(page, case, lambda: None)
+    for envelope in ({}, {'success': 'true'}, None):
+        response['body'] = envelope
+        with pytest.raises(EwsRefused, match='upload_uncertain'):
+            reader.upload(row, 'firstFile', 'FIRST_UPDATE', b'abc')
+    response['body'] = {'success': False}
+    with pytest.raises(EwsRefused, match='upload_rejected'):
+        reader.upload(row, 'firstFile', 'FIRST_UPDATE', b'abc')
+    response['body'] = {'success': True}
+    reader.upload(row, 'firstFile', 'FIRST_UPDATE', b'abc')
+
+
+def test_run_kkp_ews_upload_closed_page_after_success_reports_uncertain(
+        tmp_path, monkeypatch, context):
+    from spt_desktop.event_messages import annotate_message
+
+    folder, _ = _upload_folder(tmp_path)
+    closed = context.new_page()
+    closed.close()
+    original_upload = EwsReader.upload
+    calls = []
+
+    def upload(reader, row, field_name, status_update, data):
+        calls.append(row.row_id)
+        if len(calls) == 2:
+            fake_reader = SimpleNamespace(
+                page=SimpleNamespace(evaluate=closed.evaluate),
+                case=EwsCase.parse(URL), check_cancel=lambda: None)
+            original_upload(fake_reader, row, field_name, status_update, data)
+
+    code, events = _run_upload(
+        tmp_path, monkeypatch, folder, _upload_packet(), upload,
+        requests=_UploadRequests(), job_id='e2' * 16)
+    assert code == 2 and len(calls) == 2
+    terminal = events[-1]
+    assert terminal['status'] == 'PARTIAL' and terminal['output'] == str(folder)
+    assert terminal['verified'] == 1 and terminal['total'] == 2
+    assert terminal['message'] == (
+        'Status unggahan KKP EWS tidak dapat dipastikan (1/2 terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+    assert annotate_message(terminal, 'kkp_ews_upload')['message_code'] == \
+        'kkp_ews_upload.partial_uncertain'
+
+
+def _controller_upload_harness(tmp_path, folder, returncode=None):
+    from spt_desktop import controller as jobs
+
+    events = []
+    controller = jobs.JobController(tmp_path / 'workspace', events.append)
+    controller.active = True
+    controller.operation = 'kkp_ews_upload'
+    controller.job_id = '7' * 32
+    controller._kkp_ews_folder = folder.resolve()
+
+    class Process:
+        def __init__(self):
+            self.returncode = returncode
+            self.stdin = io.StringIO()
+            self.stdout = self.stderr = None
+
+        def poll(self):
+            return self.returncode
+
+    process = Process()
+
+    class Job:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+            if process.returncode is None:
+                process.returncode = 1
+
+    job = Job()
+    controller.process = process
+    controller._job = job
+    return jobs, controller, process, job, events
+
+
+@pytest.mark.parametrize('verified, percent', [(0, 5), (1, 50)])
+def test_controller_force_stop_without_terminal_preserves_upload_caution(
+        tmp_path, monkeypatch, verified, percent):
+    folder, _ = _upload_folder(tmp_path)
+    jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)
+    clock = [100.0]
+    monkeypatch.setattr(jobs.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'progress', 'stage': 'kkp_ews_upload',
+        'percent': percent, 'message': f'KKP EWS terunggah {verified}/2.',
+        'processed': 1 if verified else 0, 'total': 2, 'verified': verified,
+    })
+    assert controller.poll() is True
+    assert not controller._cancel.is_set()
+    controller.stop()
+    assert json.loads(process.stdin.getvalue().splitlines()[-1]) == {
+        'command': 'stop', 'job_id': controller.job_id}
+    clock[0] = 116.0
+    assert controller.poll() is False
+    assert job.closed and not controller.active
+    terminal = events[-1]
+    assert terminal['status'] == 'PARTIAL'
+    assert terminal['output'] == str(folder.resolve())
+    assert terminal['verified'] == verified and terminal['total'] == 2
+    assert terminal['message'] == (
+        f'Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan '
+        f'({verified}/2 terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+    assert terminal['message_code'] == 'kkp_ews_upload.controller_uncertain'
+
+
+def test_controller_stop_keeps_final_upload_complete_acknowledgement(tmp_path, monkeypatch):
+    folder, _ = _upload_folder(tmp_path)
+    jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
+        'status': 'COMPLETE', 'percent': 100, 'output': str(folder),
+        'message': 'Unggahan KKP EWS selesai.', 'verified': 2, 'total': 2,
+    })
+    controller.stop()
+    assert controller._cancel.is_set()
+    assert json.loads(process.stdin.getvalue().splitlines()[-1])['command'] == 'stop'
+    process.returncode = 0
+    assert controller.poll() is False
+    assert job.closed and not controller.active
+    terminal = events[-1]
+    assert terminal['status'] == 'COMPLETE' and terminal['percent'] == 100
+    assert terminal['output'] == str(folder)
+    assert terminal['verified'] == 2 and terminal['total'] == 2

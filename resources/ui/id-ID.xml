@@ -582,6 +582,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp_ews_upload.partial_uncertain">Status unggahan KKP EWS tidak dapat dipastikan ({verified}/{total} terkonfirmasi). Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>
   <string id="worker.kkp_ews_upload.cancelled">Unggahan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews_upload.controller_cancelled">Unggahan KKP EWS dihentikan.</string>
+  <string id="worker.kkp_ews_upload.controller_uncertain">Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan ({verified}/{total} terkonfirmasi). Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>
   <string id="worker.kkp_ews_upload.blocked">Login atau akses kasus EWS belum terverifikasi.</string>
   <string id="worker.kkp_ews_upload.invalid">Kasus, daftar, atau file KKP EWS belum dapat diverifikasi.</string>
   <string id="worker.kkp_ews_upload.folder">Folder KKP EWS tidak ditemukan atau tidak valid.</string>

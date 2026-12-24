@@ -174,7 +174,7 @@ files that were successfully verified. By default the Windows alternate stream
 `:Zone.Identifier` is retained; only when the operator checks the per-job
 opt-in option on the EWS link dialog (`unblock=True`) does the worker remove
 the `:Zone.Identifier` stream after `.xlsm` package verification completes,
-without changing the main file contents. KKP changes remain done by the operator in the portal. Compact **Upload KKP EWS** button binds selected KKP folder to case-verified taxpayer/year scope, rejects ambiguous collision-suffixed mappings, verifies top-level `statusUpdate` (`FIRST_UPDATE` to `firstFile`, `FINAL_UPDATE` to `finalFile`) and exact file fingerprints, requests private scope/file-list confirmation, then sends one `upload-assignment` POST per verified file without automatic retry while preserving confirmed partial results and cautioning uncertain post-dispatch outcomes.
+without changing the main file contents. KKP changes remain done by the operator in the portal. Compact **Upload KKP EWS** button binds selected KKP folder to case-verified taxpayer/year scope, rejects ambiguous collision-suffixed mappings, verifies top-level `statusUpdate` (`FIRST_UPDATE` to `firstFile`, `FINAL_UPDATE` to `finalFile`) and exact file fingerprints, requests private scope/file-list confirmation, then sends one `upload-assignment` POST per verified file without automatic retry while preserving confirmed partial results, treating browser/evaluate or malformed acknowledgement as uncertain, and cautioning uncertain post-dispatch outcomes even across forced Stop.
 
 <a id="detail-faktur-appportal"></a>
 ## Appportal invoice detail
