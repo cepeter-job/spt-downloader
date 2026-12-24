@@ -19,7 +19,7 @@ from spt_desktop import diagnostics
 from spt_desktop import owned_process_cpu
 import time
 import random
-from time import perf_counter as _diagnostic_clock
+_diagnostic_clock = time.perf_counter
 import re
 import json
 import os
@@ -411,9 +411,12 @@ TABLE_CURSOR_OWNER_JS = r'''cursor => {
 }'''
 
 import coretax_capture_budget as _capture_budget
-from coretax_capture_budget import (
-    TABLE_OVERLAY_LEGACY_TIMEOUT_MS, TABLE_OVERLAY_TIMEOUT_MS, _DeadlineExpired,
-    _check_cancel, _renderer_ceiling_ms)
+
+TABLE_OVERLAY_LEGACY_TIMEOUT_MS = _capture_budget.TABLE_OVERLAY_LEGACY_TIMEOUT_MS
+TABLE_OVERLAY_TIMEOUT_MS = _capture_budget.TABLE_OVERLAY_TIMEOUT_MS
+_DeadlineExpired = _capture_budget._DeadlineExpired
+_check_cancel = _capture_budget._check_cancel
+_renderer_ceiling_ms = _capture_budget._renderer_ceiling_ms
 
 
 def _require_deadline(deadline, check_cancel):

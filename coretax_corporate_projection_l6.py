@@ -1,9 +1,17 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    Decimal, DecimalException, L6_EDIT_FLAGS, L6_FIELDS, L6_ROOT, _CorporateNumber, _MAX_INTEGER,
-    _UnsupportedMetadata, _decimal, _number, _presence_evidence, re
-)
+Decimal = _core.Decimal
+DecimalException = _core.DecimalException
+L6_EDIT_FLAGS = _core.L6_EDIT_FLAGS
+L6_FIELDS = _core.L6_FIELDS
+L6_ROOT = _core.L6_ROOT
+_CorporateNumber = _core._CorporateNumber
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_decimal = _core._decimal
+_number = _core._number
+_presence_evidence = _core._presence_evidence
+re = _core.re
 
 
 def _apply_l6(binding, section, observed_forms, *, root, payload, record, event):

@@ -1,17 +1,50 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_INDUK_REFERENCE_URLS, CORPORATE_L4_FOOTER_URL, DecimalException,
-    INDUK_AMENDMENT_CONTROLS, INDUK_AMENDMENT_FIELDS, INDUK_AMENDMENT_KIND, INDUK_FISCAL_FIELDS,
-    INDUK_IDENTITY_FIELDS, INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_LIVE_KIND,
-    INDUK_RATE_CATALOG_MAX_BYTES, INDUK_ROOT, INDUK_SUBMITTED_FIELDS, INDUK_UNPROJECTED_REASON,
-    L4_REACQUIRED_KIND, L4_ROOT, L7_ROOT, ORIGIN, _CorporateNumber, _INDUK_BASE_IDENTITY,
-    _INDUK_CONTRACT_KINDS, _INDUK_DEPENDENT_KINDS, _INDUK_FISCAL_KINDS, _INDUK_INDEPENDENT_KINDS,
-    _INDUK_L13C_ROOT, _INDUK_RATE_CODES, _INDUK_RATE_FIELD, _INDUK_RATE_KINDS,
-    _INDUK_REVIEWED_KINDS, _INDUK_ROTATED_BUILDS, _MAX_INTEGER, _UnsupportedMetadata,
-    _corporate_contract_digest, _corporate_rows, _corporate_table, _decimal, _evidence, _integer,
-    _l3_stream_digest, _l8_integer, _number, _presence_evidence, deepcopy, re
-)
+CORPORATE_INDUK_REFERENCE_URLS = _core.CORPORATE_INDUK_REFERENCE_URLS
+CORPORATE_L4_FOOTER_URL = _core.CORPORATE_L4_FOOTER_URL
+DecimalException = _core.DecimalException
+INDUK_AMENDMENT_CONTROLS = _core.INDUK_AMENDMENT_CONTROLS
+INDUK_AMENDMENT_FIELDS = _core.INDUK_AMENDMENT_FIELDS
+INDUK_AMENDMENT_KIND = _core.INDUK_AMENDMENT_KIND
+INDUK_FISCAL_FIELDS = _core.INDUK_FISCAL_FIELDS
+INDUK_IDENTITY_FIELDS = _core.INDUK_IDENTITY_FIELDS
+INDUK_INACTIVE_FIELDS = _core.INDUK_INACTIVE_FIELDS
+INDUK_INACTIVE_SELECTORS = _core.INDUK_INACTIVE_SELECTORS
+INDUK_LIVE_KIND = _core.INDUK_LIVE_KIND
+INDUK_RATE_CATALOG_MAX_BYTES = _core.INDUK_RATE_CATALOG_MAX_BYTES
+INDUK_ROOT = _core.INDUK_ROOT
+INDUK_SUBMITTED_FIELDS = _core.INDUK_SUBMITTED_FIELDS
+INDUK_UNPROJECTED_REASON = _core.INDUK_UNPROJECTED_REASON
+L4_REACQUIRED_KIND = _core.L4_REACQUIRED_KIND
+L4_ROOT = _core.L4_ROOT
+L7_ROOT = _core.L7_ROOT
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_INDUK_BASE_IDENTITY = _core._INDUK_BASE_IDENTITY
+_INDUK_CONTRACT_KINDS = _core._INDUK_CONTRACT_KINDS
+_INDUK_DEPENDENT_KINDS = _core._INDUK_DEPENDENT_KINDS
+_INDUK_FISCAL_KINDS = _core._INDUK_FISCAL_KINDS
+_INDUK_INDEPENDENT_KINDS = _core._INDUK_INDEPENDENT_KINDS
+_INDUK_L13C_ROOT = _core._INDUK_L13C_ROOT
+_INDUK_RATE_CODES = _core._INDUK_RATE_CODES
+_INDUK_RATE_FIELD = _core._INDUK_RATE_FIELD
+_INDUK_RATE_KINDS = _core._INDUK_RATE_KINDS
+_INDUK_REVIEWED_KINDS = _core._INDUK_REVIEWED_KINDS
+_INDUK_ROTATED_BUILDS = _core._INDUK_ROTATED_BUILDS
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_corporate_contract_digest = _core._corporate_contract_digest
+_corporate_rows = _core._corporate_rows
+_corporate_table = _core._corporate_table
+_decimal = _core._decimal
+_evidence = _core._evidence
+_integer = _core._integer
+_l3_stream_digest = _core._l3_stream_digest
+_l8_integer = _core._l8_integer
+_number = _core._number
+_presence_evidence = _core._presence_evidence
+deepcopy = _core.deepcopy
+re = _core.re
 
 
 def _apply_induk(binding, section, observed_forms, *, root, payload, record, event,
