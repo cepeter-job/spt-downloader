@@ -3,10 +3,11 @@ import hashlib
 import html
 import json
 
-from test_corporate_l1d_native import envelope, current_classification_envelope
-from test_corporate_l1d_projection import HEADERS
-from test_corporate_l7_native import ASSET, BUILD, MAIN, MAIN_BUILD, selected
-from test_corporate_l11c_native import VENDOR, VENDOR_BUILD
+from support_observer_fixture_data import (
+    l1d_envelope as envelope, current_classification_envelope,
+    L1D_HEADERS as HEADERS, ASSET, BUILD, MAIN, MAIN_BUILD, selected,
+    VENDOR, VENDOR_BUILD,
+)
 import support_json_corpus as corpus
 from conftest import pin_override
 
@@ -45,7 +46,7 @@ class Fixture:
             value['Payload']['BusinessClassification'] = 'BC01'
         if defect == 'missing-5322':
             form = corpus.current_form()
-            from test_corporate_l1d_projection import source
+            from support_observer_fixture_data import l1d_source as source
             form['L1dFormData'] = source()
             form['L1dFormData']['L1dTreeData'] = [n for n in form['L1dFormData']['L1dTreeData']
                                                  if n['Data']['AccountCode'] != '5322']

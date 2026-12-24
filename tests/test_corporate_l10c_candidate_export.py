@@ -10,6 +10,7 @@ import coretax_browser as driver
 import coretax_exporter as exporter
 from coretax_json import adapt_corporate_detail, has_audit_dump_tables
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from support_templates import section, source_run
 from test_corporate_compact_export import export
 from test_corporate_l10c_projection import ROOT, HEADERS, project, raw_source
@@ -136,10 +137,7 @@ def test_candidate_unresolved_identities_are_counted_once_with_existing_fields(t
 def envelope():
     form = corpus.current_form()
     form[ROOT] = raw_source()
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025,
-        'IsDraft': True, 'ReturnSheetStatusCode': 'SUBMITTED', 'ReturnSheetModel': 'NORMAL',
-        'PreviousFormData': None, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(form)}}
+    return shared.envelope(form)
 
 
 def test_candidate_labels_and_well_formed_digest_cannot_manufacture_native_admission():
