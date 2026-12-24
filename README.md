@@ -224,6 +224,8 @@ Add `--inventory-only --pilot-direct-pagination` to a new CLI retrieval with a d
 
 To speed up the next retrieval with the same scope, use `--direct-pagination-baseline "C:\lokasi-privat\inventory.json"` with a reconciled `inventory.json` whose pilot status is `matched`. The first page is still verified in the browser. Later pages are used directly only if the response and order exactly match that evidence. Data changes or validation failures return the partition to browser pagination. This option can be used with detail retrieval or `--inventory-only`. See `audit[].direct_pagination` for the result; `reason` contains fixed categories explaining the fallback without sensitive data.
 
+Add `--direct-concurrency 2..4` to fetch the verified later pages concurrently inside the page (default 1 = sequential). Validation order and refusal behavior are unchanged; a failed batch may issue up to N-1 extra read requests before the partition returns to browser pagination.
+
 <a id="api-mpn"></a>
 ### MPN API
 

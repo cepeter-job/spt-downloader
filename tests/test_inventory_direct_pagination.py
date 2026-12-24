@@ -185,6 +185,100 @@ def test_invalid_optional_baseline_is_refused(invalid):
     assert _direct_baseline(invalid, '0000000000000001', 2025, 'submission') is None
 
 
+def test_direct_concurrency_skips_tail_through_batch_transport(browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
+                                     tmp_path / 'baseline', direct_pagination_pilot=True)
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, metrics):
+        fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                                  direct_pagination_baseline=baseline, direct_concurrency=2)
+    assert fresh['inventory_complete'] is True
+    assert [(row['record_id'], row['meta']) for row in fresh['records']] == [
+        (row['record_id'], row['meta']) for row in baseline['records']]
+    assert fresh['audit'][0]['direct_pagination'] == {
+        'result': 'direct_api', 'pages': 1, 'reason': 'exact_match'}
+    assert [request['First'] for request in metrics['pilot_requests']] == [2]
+    assert [request['First'] for request in metrics['submitted_requests']] == [0]
+
+
+def test_direct_concurrency_reports_sequential_refusal_reason(browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
+                                     tmp_path / 'baseline', direct_pagination_pilot=True)
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   pilot_defect='ids') as (page, metrics):
+        fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                                  direct_pagination_baseline=baseline, direct_concurrency=2)
+    assert fresh['inventory_complete'] is True
+    assert fresh['audit'][0]['direct_pagination'] == {
+        'result': 'dom_fallback', 'pages': 0, 'reason': 'body_digest_mismatch'}
+    assert [request['First'] for request in metrics['pilot_requests']] == [2]
+    assert [request['First'] for request in metrics['submitted_requests']] == [0, 2]
+
+
+def test_direct_tail_replies_batches_in_request_order():
+    from coretax_browser import _direct_tail_replies
+
+    batches = []
+    def fetch_many(requests):
+        batches.append([request['First'] for request in requests])
+        return [{'status': 200, 'raw': str(request['First'])} for request in requests]
+    replies = list(_direct_tail_replies([2, 4, 6], lambda first: {'First': first},
+                                        None, fetch_many, 2, lambda: None))
+    assert batches == [[2, 4], [6]]
+    assert replies == [(2, {'status': 200, 'raw': '2'}), (4, {'status': 200, 'raw': '4'}),
+                       (6, {'status': 200, 'raw': '6'})]
+
+
+def test_direct_tail_replies_malformed_batch_degrades_to_item_failures():
+    from coretax_browser import _direct_tail_replies
+
+    def fetch_many(_requests):
+        return {'unexpected': True}
+    replies = list(_direct_tail_replies([2, 4], lambda first: {'First': first},
+                                        None, fetch_many, 2, lambda: None))
+    assert replies == [(2, None), (4, None)]
+
+
+def test_direct_tail_replies_sequential_path_ignores_concurrency():
+    from coretax_browser import _direct_tail_replies
+
+    def fetch(request):
+        return {'status': 200, 'raw': str(request['First'])}
+    replies = list(_direct_tail_replies([2, 4], lambda first: {'First': first},
+                                        fetch, None, 4, lambda: None))
+    assert replies == [(2, {'status': 200, 'raw': '2'}), (4, {'status': 200, 'raw': '4'})]
+
+
+def test_direct_tail_replies_stop_between_batches():
+    from coretax_browser import CaptureCancelled, _direct_tail_replies
+
+    checks = []
+    def check_cancel():
+        checks.append(1)
+        if len(checks) > 1:
+            raise CaptureCancelled
+    def fetch_many(requests):
+        return [{'status': 200, 'raw': ''} for _ in requests]
+    with pytest.raises(CaptureCancelled):
+        list(_direct_tail_replies([2, 4, 6], lambda first: {'First': first},
+                                  None, fetch_many, 2, check_cancel))
+    assert len(checks) == 2
+
+
+@pytest.mark.parametrize('bad', ['0', '5'])
+def test_direct_concurrency_bounds_refused_before_browser(bad):
+    import coretax
+
+    with pytest.raises(SystemExit) as exc:
+        coretax._main(['--direct-concurrency', bad])
+    assert exc.value.code == 2
+
+
 def test_non_jakarta_timezone_retains_browser_pagination(browser, monkeypatch, tmp_path):
     from coretax_browser import collect_inventory
 
