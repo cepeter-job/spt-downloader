@@ -232,7 +232,7 @@ def test_acquired_original_bytes_and_origin_are_retained_before_later_failure(
     from coretax_mpn import mpn_custody
     from test_mpn_capture_protocol import prepare
     module, instances = prepare(monkeypatch)
-    make = module.AccountingUI
+    make = module.open_accounting_ui
     def factory(*args, **kwargs):
         ui = make(*args, **kwargs)
         detail_pages = ui.detail_pages
@@ -245,7 +245,7 @@ def test_acquired_original_bytes_and_origin_are_retained_before_later_failure(
             yield from detail_pages(header, max_pages)
         ui.detail_pages = pages
         return ui
-    monkeypatch.setattr(module, 'AccountingUI', factory)
+    monkeypatch.setattr(module, 'open_accounting_ui', factory)
     run = scope_run()
     if failure is MpnSafetyError:
         with pytest.raises(MpnSafetyError):
@@ -398,7 +398,7 @@ def test_retention_budget_cannot_mask_original_failure_or_skip_partial_checkpoin
         tmp_path, monkeypatch, failure):
     from test_mpn_capture_protocol import prepare
     module, _ = prepare(monkeypatch)
-    make = module.AccountingUI
+    make = module.open_accounting_ui
     def factory(*args, **kwargs):
         ui = make(*args, **kwargs)
         def pages(header, max_pages):
@@ -409,7 +409,7 @@ def test_retention_budget_cannot_mask_original_failure_or_skip_partial_checkpoin
             yield  # This fake implements the collector's iterator contract.
         ui.detail_pages = pages
         return ui
-    monkeypatch.setattr(module, 'AccountingUI', factory)
+    monkeypatch.setattr(module, 'open_accounting_ui', factory)
     run = scope_run()
     if failure is MpnSafetyError:
         with pytest.raises(MpnSafetyError, match='ORIGINAL FAILURE'):

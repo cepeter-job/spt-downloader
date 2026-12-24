@@ -276,7 +276,7 @@ def test_mpn_unsupported_stage_does_not_grant_completion(monkeypatch, tmp_path, 
             raise MpnUnsupported(secret)
         return Refusal(*args, **kwargs)
 
-    monkeypatch.setattr(browser, 'AccountingUI', owned)
+    monkeypatch.setattr(browser, 'open_accounting_ui', owned)
     run = scope_run()
     with diagnostics.session(tmp_path, 'worker') as log:
         result = browser.collect_mpn(object(), run, tmp_path)
@@ -297,7 +297,7 @@ def test_mpn_proven_empty_inventory_remains_complete_without_failure_event(monke
     import coretax_mpn_browser as browser
     from spt_desktop import diagnostics
 
-    monkeypatch.setattr(browser, 'AccountingUI', SyntheticUI)
+    monkeypatch.setattr(browser, 'open_accounting_ui', SyntheticUI)
     run = scope_run()
     with diagnostics.session(tmp_path, 'worker') as log:
         browser.collect_mpn(object(), run, tmp_path)
