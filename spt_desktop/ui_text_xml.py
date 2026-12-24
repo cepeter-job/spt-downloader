@@ -9,7 +9,7 @@ from .ui_text_schema import COUNT_PARAMETERS, DISPLAY_PARAMETERS
 
 
 CATALOG_FILE = Path(__file__).resolve().parent.parent / 'resources' / 'ui' / 'id-ID.xml'
-_MAX_BYTES = 65536
+_MAX_BYTES = 71680
 _MAX_ENTRIES = 640
 _KEY_PATTERN = re.compile(r'[a-z][a-z0-9_.]*\Z')
 _FIELD_PATTERN = re.compile(r'[a-z][a-z0-9_]*\Z')
