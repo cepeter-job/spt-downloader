@@ -1,12 +1,30 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    L1A_COUNTS, L1A_KIND, L1A_ROOT, L1A_WIDTHS, ORIGIN, _CorporateNumber, _L1A_BALANCES,
-    _L1A_BALANCE_CAPTIONS, _L1A_ORDER, _L1A_SIGN_REVERSED_ASSETS, _L1A_SUBTOTALS, _L1A_TREE_FIELDS,
-    _L1D_BALANCE_ROWS, _L1D_FIELDS, _L1D_HEADERS, _L1D_MASKS, _MAX_INTEGER, _UnsupportedMetadata,
-    _closed_form_complete, _closed_form_expectation, _decimal, _evidence, _number,
-    _presence_evidence, re
-)
+L1A_COUNTS = _core.L1A_COUNTS
+L1A_KIND = _core.L1A_KIND
+L1A_ROOT = _core.L1A_ROOT
+L1A_WIDTHS = _core.L1A_WIDTHS
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_L1A_BALANCES = _core._L1A_BALANCES
+_L1A_BALANCE_CAPTIONS = _core._L1A_BALANCE_CAPTIONS
+_L1A_ORDER = _core._L1A_ORDER
+_L1A_SIGN_REVERSED_ASSETS = _core._L1A_SIGN_REVERSED_ASSETS
+_L1A_SUBTOTALS = _core._L1A_SUBTOTALS
+_L1A_TREE_FIELDS = _core._L1A_TREE_FIELDS
+_L1D_BALANCE_ROWS = _core._L1D_BALANCE_ROWS
+_L1D_FIELDS = _core._L1D_FIELDS
+_L1D_HEADERS = _core._L1D_HEADERS
+_L1D_MASKS = _core._L1D_MASKS
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_closed_form_complete = _core._closed_form_complete
+_closed_form_expectation = _core._closed_form_expectation
+_decimal = _core._decimal
+_evidence = _core._evidence
+_number = _core._number
+_presence_evidence = _core._presence_evidence
+re = _core.re
 
 
 def _apply_l1a(binding, section, observed_forms, *, root, payload, record, event, contracts):

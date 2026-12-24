@@ -1,13 +1,33 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_L10_REFERENCE_URLS, Decimal, DecimalException, JsonSafetyError,
-    L10A_CATALOG_MAX_BYTES, L10A_COLUMNS, L10A_GRID_ENDPOINT, L10A_GRID_NAME, L10A_HEADERS,
-    L10A_LABELS, L10A_REACQUIRED_KIND, L10A_RELATIONSHIP_LABELS, L10A_ROOT, ORIGIN,
-    _CorporateNumber, _MAX_INTEGER, _UnsupportedMetadata, _corporate_contract_digest,
-    _corporate_integer, _corporate_json, _corporate_request_key, _current_induk_visibility,
-    _decimal, _evidence, _number, _reviewed_unfiltered_grid_query, deepcopy, re
-)
+CORPORATE_L10_REFERENCE_URLS = _core.CORPORATE_L10_REFERENCE_URLS
+Decimal = _core.Decimal
+DecimalException = _core.DecimalException
+JsonSafetyError = _core.JsonSafetyError
+L10A_CATALOG_MAX_BYTES = _core.L10A_CATALOG_MAX_BYTES
+L10A_COLUMNS = _core.L10A_COLUMNS
+L10A_GRID_ENDPOINT = _core.L10A_GRID_ENDPOINT
+L10A_GRID_NAME = _core.L10A_GRID_NAME
+L10A_HEADERS = _core.L10A_HEADERS
+L10A_LABELS = _core.L10A_LABELS
+L10A_REACQUIRED_KIND = _core.L10A_REACQUIRED_KIND
+L10A_RELATIONSHIP_LABELS = _core.L10A_RELATIONSHIP_LABELS
+L10A_ROOT = _core.L10A_ROOT
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_corporate_contract_digest = _core._corporate_contract_digest
+_corporate_integer = _core._corporate_integer
+_corporate_json = _core._corporate_json
+_corporate_request_key = _core._corporate_request_key
+_current_induk_visibility = _core._current_induk_visibility
+_decimal = _core._decimal
+_evidence = _core._evidence
+_number = _core._number
+_reviewed_unfiltered_grid_query = _core._reviewed_unfiltered_grid_query
+deepcopy = _core.deepcopy
+re = _core.re
 
 
 def _apply_l10a(binding, section, observed_forms, *, root, payload, record, event, grid_packets,

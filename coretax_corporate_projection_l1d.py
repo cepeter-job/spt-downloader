@@ -1,12 +1,29 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    L1D_OMISSION_LAYOUT, ORIGIN, _CorporateNumber, _L1D_ASSET_CALC, _L1D_BALANCE_ROWS,
-    _L1D_DEBT_CALC, _L1D_EQUITY_CALC, _L1D_FIELDS, _L1D_HEADERS, _L1D_MASKS, _L1D_ORDER,
-    _L1D_SUBTOTALS, _L1D_UNCHANGED, _MAX_INTEGER, _UnsupportedMetadata, _closed_form_complete,
-    _closed_form_expectation, _corporate_json, _decimal, _evidence, _number, _presence_evidence,
-    deepcopy, re
-)
+L1D_OMISSION_LAYOUT = _core.L1D_OMISSION_LAYOUT
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_L1D_ASSET_CALC = _core._L1D_ASSET_CALC
+_L1D_BALANCE_ROWS = _core._L1D_BALANCE_ROWS
+_L1D_DEBT_CALC = _core._L1D_DEBT_CALC
+_L1D_EQUITY_CALC = _core._L1D_EQUITY_CALC
+_L1D_FIELDS = _core._L1D_FIELDS
+_L1D_HEADERS = _core._L1D_HEADERS
+_L1D_MASKS = _core._L1D_MASKS
+_L1D_ORDER = _core._L1D_ORDER
+_L1D_SUBTOTALS = _core._L1D_SUBTOTALS
+_L1D_UNCHANGED = _core._L1D_UNCHANGED
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_closed_form_complete = _core._closed_form_complete
+_closed_form_expectation = _core._closed_form_expectation
+_corporate_json = _core._corporate_json
+_decimal = _core._decimal
+_evidence = _core._evidence
+_number = _core._number
+_presence_evidence = _core._presence_evidence
+deepcopy = _core.deepcopy
+re = _core.re
 
 
 def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event, contracts=None):

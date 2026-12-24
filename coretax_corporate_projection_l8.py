@@ -1,10 +1,21 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    L8_HEADERS, L8_ROOT, ORIGIN, _CorporateNumber, _L8_CAPTIONS, _L8_GROUP, _L8_KEYS, _L8_SPANS,
-    _UnsupportedMetadata, _closed_form_complete, _closed_form_expectation, _evidence, _l8_integer,
-    _number, deepcopy, re
-)
+L8_HEADERS = _core.L8_HEADERS
+L8_ROOT = _core.L8_ROOT
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_L8_CAPTIONS = _core._L8_CAPTIONS
+_L8_GROUP = _core._L8_GROUP
+_L8_KEYS = _core._L8_KEYS
+_L8_SPANS = _core._L8_SPANS
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_closed_form_complete = _core._closed_form_complete
+_closed_form_expectation = _core._closed_form_expectation
+_evidence = _core._evidence
+_l8_integer = _core._l8_integer
+_number = _core._number
+deepcopy = _core.deepcopy
+re = _core.re
 
 
 def _apply_l8(binding, section, observed_forms, *, root, payload, record, event, contracts=None):

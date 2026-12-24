@@ -1,9 +1,16 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    JsonSafetyError, L10B_KEYS, L10B_KIND, L10B_ROOT, ORIGIN, _CorporateNumber,
-    _UnsupportedMetadata, _corporate_request_key, _current_induk_visibility, _evidence, re
-)
+JsonSafetyError = _core.JsonSafetyError
+L10B_KEYS = _core.L10B_KEYS
+L10B_KIND = _core.L10B_KIND
+L10B_ROOT = _core.L10B_ROOT
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_corporate_request_key = _core._corporate_request_key
+_current_induk_visibility = _core._current_induk_visibility
+_evidence = _core._evidence
+re = _core.re
 
 
 def _apply_l10b(binding, section, observed_forms, *, root, payload, record, event):

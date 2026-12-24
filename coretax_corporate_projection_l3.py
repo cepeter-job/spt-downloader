@@ -1,16 +1,51 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_L3_FOOTER_URL, CORPORATE_L3_GRID_URL, CORPORATE_L3_REFERENCE_URLS, Decimal,
-    JsonSafetyError, ORIGIN, _CorporateNumber, _L3_A_FIELDS, _L3_B_EXTENDED_FIELDS, _L3_B_FIELDS,
-    _L3_B_GRID_SOURCES, _L3_B_METADATA, _L3_B_ROW_FIELDS, _L3_B_TABLE_SOURCES,
-    _L3_B_TAX_TYPE_BARE_LABELS, _L3_CAPTIONS, _L3_FOOTER_SPANS, _L3_GROUPS, _L3_HEADERS,
-    _L3_LABELS, _L3_OWNERS, _L3_ROOT, _L3_SCALARS, _MAX_INTEGER, _UnsupportedMetadata,
-    _active_grid_payload, _corporate_contract_digest, _corporate_integer, _corporate_json,
-    _corporate_request_key, _current_induk_visibility, _decimal, _evidence, _l3_digest_add,
-    _l3_stream_digest, _number, _presence_evidence, _project_corporate_catalog, _unused_grid_index,
-    datetime, deepcopy, islice, re, sha256, timedelta, timezone
-)
+CORPORATE_L3_FOOTER_URL = _core.CORPORATE_L3_FOOTER_URL
+CORPORATE_L3_GRID_URL = _core.CORPORATE_L3_GRID_URL
+CORPORATE_L3_REFERENCE_URLS = _core.CORPORATE_L3_REFERENCE_URLS
+Decimal = _core.Decimal
+JsonSafetyError = _core.JsonSafetyError
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_L3_A_FIELDS = _core._L3_A_FIELDS
+_L3_B_EXTENDED_FIELDS = _core._L3_B_EXTENDED_FIELDS
+_L3_B_FIELDS = _core._L3_B_FIELDS
+_L3_B_GRID_SOURCES = _core._L3_B_GRID_SOURCES
+_L3_B_METADATA = _core._L3_B_METADATA
+_L3_B_ROW_FIELDS = _core._L3_B_ROW_FIELDS
+_L3_B_TABLE_SOURCES = _core._L3_B_TABLE_SOURCES
+_L3_B_TAX_TYPE_BARE_LABELS = _core._L3_B_TAX_TYPE_BARE_LABELS
+_L3_CAPTIONS = _core._L3_CAPTIONS
+_L3_FOOTER_SPANS = _core._L3_FOOTER_SPANS
+_L3_GROUPS = _core._L3_GROUPS
+_L3_HEADERS = _core._L3_HEADERS
+_L3_LABELS = _core._L3_LABELS
+_L3_OWNERS = _core._L3_OWNERS
+_L3_ROOT = _core._L3_ROOT
+_L3_SCALARS = _core._L3_SCALARS
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_active_grid_payload = _core._active_grid_payload
+_corporate_contract_digest = _core._corporate_contract_digest
+_corporate_integer = _core._corporate_integer
+_corporate_json = _core._corporate_json
+_corporate_request_key = _core._corporate_request_key
+_current_induk_visibility = _core._current_induk_visibility
+_decimal = _core._decimal
+_evidence = _core._evidence
+_l3_digest_add = _core._l3_digest_add
+_l3_stream_digest = _core._l3_stream_digest
+_number = _core._number
+_presence_evidence = _core._presence_evidence
+_project_corporate_catalog = _core._project_corporate_catalog
+_unused_grid_index = _core._unused_grid_index
+datetime = _core.datetime
+deepcopy = _core.deepcopy
+islice = _core.islice
+re = _core.re
+sha256 = _core.sha256
+timedelta = _core.timedelta
+timezone = _core.timezone
 
 
 def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,

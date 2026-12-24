@@ -1,15 +1,46 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_L4_FOOTER_URL, CORPORATE_L4_GRID_URL, CORPORATE_L4_REFERENCE_URLS, Decimal,
-    DecimalException, JsonSafetyError, L4_A_HEADERS, L4_A_SPANS, L4_B_HEADERS, L4_B_SPANS,
-    L4_CATALOG_KINDS, L4_CATALOG_MAX_BYTES, L4_EXCLUDED_TABLE, L4_FINAL_TABLE, L4_FOOTER_FIELDS,
-    L4_GRID_NAME, L4_REACQUIRED_KIND, L4_ROOT, L4_ROOT_FIELDS, ORIGIN, _CorporateNumber,
-    _L4_A_COLUMNS, _L4_A_EXTRA_METADATA, _L4_A_METADATA, _L4_B_COLUMNS, _L4_REVIEWED_GRID_SIZES,
-    _L4_USD_DECIMALS, _MAX_INTEGER, _UnsupportedMetadata, _corporate_contract_digest,
-    _corporate_integer, _corporate_request_key, _decimal, _evidence, _l3_digest_add,
-    _l3_stream_digest, _number, deepcopy, islice, re, sha256
-)
+CORPORATE_L4_FOOTER_URL = _core.CORPORATE_L4_FOOTER_URL
+CORPORATE_L4_GRID_URL = _core.CORPORATE_L4_GRID_URL
+CORPORATE_L4_REFERENCE_URLS = _core.CORPORATE_L4_REFERENCE_URLS
+Decimal = _core.Decimal
+DecimalException = _core.DecimalException
+JsonSafetyError = _core.JsonSafetyError
+L4_A_HEADERS = _core.L4_A_HEADERS
+L4_A_SPANS = _core.L4_A_SPANS
+L4_B_HEADERS = _core.L4_B_HEADERS
+L4_B_SPANS = _core.L4_B_SPANS
+L4_CATALOG_KINDS = _core.L4_CATALOG_KINDS
+L4_CATALOG_MAX_BYTES = _core.L4_CATALOG_MAX_BYTES
+L4_EXCLUDED_TABLE = _core.L4_EXCLUDED_TABLE
+L4_FINAL_TABLE = _core.L4_FINAL_TABLE
+L4_FOOTER_FIELDS = _core.L4_FOOTER_FIELDS
+L4_GRID_NAME = _core.L4_GRID_NAME
+L4_REACQUIRED_KIND = _core.L4_REACQUIRED_KIND
+L4_ROOT = _core.L4_ROOT
+L4_ROOT_FIELDS = _core.L4_ROOT_FIELDS
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_L4_A_COLUMNS = _core._L4_A_COLUMNS
+_L4_A_EXTRA_METADATA = _core._L4_A_EXTRA_METADATA
+_L4_A_METADATA = _core._L4_A_METADATA
+_L4_B_COLUMNS = _core._L4_B_COLUMNS
+_L4_REVIEWED_GRID_SIZES = _core._L4_REVIEWED_GRID_SIZES
+_L4_USD_DECIMALS = _core._L4_USD_DECIMALS
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_corporate_contract_digest = _core._corporate_contract_digest
+_corporate_integer = _core._corporate_integer
+_corporate_request_key = _core._corporate_request_key
+_decimal = _core._decimal
+_evidence = _core._evidence
+_l3_digest_add = _core._l3_digest_add
+_l3_stream_digest = _core._l3_stream_digest
+_number = _core._number
+deepcopy = _core.deepcopy
+islice = _core.islice
+re = _core.re
+sha256 = _core.sha256
 
 
 def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,

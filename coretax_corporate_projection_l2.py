@@ -1,13 +1,32 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_REFERENCE_REQUESTS, Decimal, Fraction, JsonSafetyError, L2_AFFILIATES,
-    L2_AFFILIATE_HEADERS, L2_AFFILIATE_SPANS, L2_COMPONENTS, L2_GROUPS, L2_ROOT, L2_SHAREHOLDERS,
-    L2_SHAREHOLDER_HEADERS, L2_SHAREHOLDER_SPANS, L2_TOTALS, L2_UNPROJECTED_REASON, ORIGIN,
-    _CorporateNumber, _MAX_INTEGER, _UnsupportedMetadata, _closed_form_complete,
-    _closed_form_expectation, _corporate_json, _evidence, _number, _project_corporate_catalog,
-    deepcopy, re
-)
+CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
+Decimal = _core.Decimal
+Fraction = _core.Fraction
+JsonSafetyError = _core.JsonSafetyError
+L2_AFFILIATES = _core.L2_AFFILIATES
+L2_AFFILIATE_HEADERS = _core.L2_AFFILIATE_HEADERS
+L2_AFFILIATE_SPANS = _core.L2_AFFILIATE_SPANS
+L2_COMPONENTS = _core.L2_COMPONENTS
+L2_GROUPS = _core.L2_GROUPS
+L2_ROOT = _core.L2_ROOT
+L2_SHAREHOLDERS = _core.L2_SHAREHOLDERS
+L2_SHAREHOLDER_HEADERS = _core.L2_SHAREHOLDER_HEADERS
+L2_SHAREHOLDER_SPANS = _core.L2_SHAREHOLDER_SPANS
+L2_TOTALS = _core.L2_TOTALS
+L2_UNPROJECTED_REASON = _core.L2_UNPROJECTED_REASON
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_closed_form_complete = _core._closed_form_complete
+_closed_form_expectation = _core._closed_form_expectation
+_corporate_json = _core._corporate_json
+_evidence = _core._evidence
+_number = _core._number
+_project_corporate_catalog = _core._project_corporate_catalog
+deepcopy = _core.deepcopy
+re = _core.re
 
 
 def _apply_l2(binding, section, observed_forms, *, root, payload, record, event, reference_packets=None, contracts=None):

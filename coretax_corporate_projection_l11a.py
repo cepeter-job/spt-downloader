@@ -1,15 +1,45 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_L11A_GRID_URLS, CORPORATE_L11A_REFERENCE_URLS, CORPORATE_REFERENCE_REQUESTS,
-    JsonSafetyError, ORIGIN, _CorporateNumber, _L11A_CAPTIONS, _L11A_COSTS, _L11A_ENDPOINTS,
-    _L11A_ENTERTAINMENT_ONLY, _L11A_FIELDS, _L11A_GROUP, _L11A_GROUPS, _L11A_HEADERS, _L11A_LABELS,
-    _L11A_MONEY, _L11A_OWNERS, _L11A_RECAP, _L11A_ROOT, _MAX_INTEGER, _UnsupportedMetadata,
-    _active_grid_payload, _corporate_contract_digest, _corporate_integer, _corporate_json,
-    _corporate_request_key, _current_induk_visibility, _decimal, _evidence, _l3_digest_add,
-    _l3_stream_digest, _number, _presence_evidence, _project_corporate_catalog,
-    _reviewed_unfiltered_grid_query, _unused_grid_index, deepcopy, islice, re, sha256
-)
+CORPORATE_L11A_GRID_URLS = _core.CORPORATE_L11A_GRID_URLS
+CORPORATE_L11A_REFERENCE_URLS = _core.CORPORATE_L11A_REFERENCE_URLS
+CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
+JsonSafetyError = _core.JsonSafetyError
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_L11A_CAPTIONS = _core._L11A_CAPTIONS
+_L11A_COSTS = _core._L11A_COSTS
+_L11A_ENDPOINTS = _core._L11A_ENDPOINTS
+_L11A_ENTERTAINMENT_ONLY = _core._L11A_ENTERTAINMENT_ONLY
+_L11A_FIELDS = _core._L11A_FIELDS
+_L11A_GROUP = _core._L11A_GROUP
+_L11A_GROUPS = _core._L11A_GROUPS
+_L11A_HEADERS = _core._L11A_HEADERS
+_L11A_LABELS = _core._L11A_LABELS
+_L11A_MONEY = _core._L11A_MONEY
+_L11A_OWNERS = _core._L11A_OWNERS
+_L11A_RECAP = _core._L11A_RECAP
+_L11A_ROOT = _core._L11A_ROOT
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_active_grid_payload = _core._active_grid_payload
+_corporate_contract_digest = _core._corporate_contract_digest
+_corporate_integer = _core._corporate_integer
+_corporate_json = _core._corporate_json
+_corporate_request_key = _core._corporate_request_key
+_current_induk_visibility = _core._current_induk_visibility
+_decimal = _core._decimal
+_evidence = _core._evidence
+_l3_digest_add = _core._l3_digest_add
+_l3_stream_digest = _core._l3_stream_digest
+_number = _core._number
+_presence_evidence = _core._presence_evidence
+_project_corporate_catalog = _core._project_corporate_catalog
+_reviewed_unfiltered_grid_query = _core._reviewed_unfiltered_grid_query
+_unused_grid_index = _core._unused_grid_index
+deepcopy = _core.deepcopy
+islice = _core.islice
+re = _core.re
+sha256 = _core.sha256
 from coretax_corporate_projection_l3 import _l3_date
 
 
