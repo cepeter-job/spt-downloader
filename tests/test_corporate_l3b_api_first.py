@@ -529,7 +529,7 @@ def test_l3b_api_stop_after_verified_page_keeps_partial_packets(
 
 def test_l3b_api_deadline_between_pages_falls_back_whole_return(
         browser, monkeypatch, tmp_path):
-    from time import monotonic
+    import time
     from types import SimpleNamespace
     from spt_desktop import diagnostics
     from test_diagnostics import records
@@ -539,7 +539,7 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
     offset = [0.0]
     monkeypatch.setattr(
         'coretax_json_capture.time',
-        SimpleNamespace(monotonic=lambda: monotonic() + offset[0]))
+        SimpleNamespace(monotonic=lambda: time.monotonic() + offset[0]))
     verified = []
     real_rows = pilot.native_l3b_rows
 
@@ -651,7 +651,7 @@ def test_l3b_api_stop_survives_owner_cleanup_failure(browser, monkeypatch, tmp_p
 
 def test_l3b_api_budget_exhausted_after_guard_skips_transport_and_recheck(
         browser, monkeypatch, tmp_path):
-    from time import monotonic
+    import time
     from types import SimpleNamespace
     from spt_desktop import diagnostics
     from test_diagnostics import records
@@ -660,7 +660,7 @@ def test_l3b_api_budget_exhausted_after_guard_skips_transport_and_recheck(
     offset = [0.0]
     monkeypatch.setattr(
         'coretax_json_capture.time',
-        SimpleNamespace(monotonic=lambda: monotonic() + offset[0]))
+        SimpleNamespace(monotonic=lambda: time.monotonic() + offset[0]))
     verified, late = [], []
     exhausted = []
     real_rows = pilot.native_l3b_rows

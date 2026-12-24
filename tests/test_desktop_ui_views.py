@@ -52,7 +52,7 @@ def shell():
 
 def test_shell_has_one_real_heading_and_action_buttons(shell):
     root, view, calls = shell
-    from tkinter import ttk
+    import tkinter.ttk as ttk
     headings = [w for w in widgets(root) if isinstance(w, ttk.Label)
                 and str(w.cget('style')) == 'Title.TLabel']
     assert len(headings) == 1 and headings[0] is view.heading

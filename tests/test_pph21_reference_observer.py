@@ -70,15 +70,15 @@ def test_reference_transport_failures_do_not_bind_or_follow_other_urls(browser, 
 
 
 def test_cancellation_between_catalogs_prevents_second_request(browser, tmp_path):
-    from coretax_browser import CaptureCancelled
+    import coretax_browser as browser_api
     from coretax_pph21_observer import _reference_bindings
     calls = []
     def cancel():
         calls.append(True)
         if len(calls) == 3:
-            raise CaptureCancelled('SYNTHETIC STOP')
+            raise browser_api.CaptureCancelled('SYNTHETIC STOP')
     with observed(browser, tmp_path) as (fixture, capture):
-        with pytest.raises(CaptureCancelled):
+        with pytest.raises(browser_api.CaptureCancelled):
             _reference_bindings(fixture.page, fixture.record, SCOPE, capture, cancel)
         assert_no_values_or_actions(fixture)
         gets = [e for e in capture.request_observations() if e['method'] == 'GET']

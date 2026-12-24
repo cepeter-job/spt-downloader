@@ -6,7 +6,6 @@ import json
 import pytest
 
 import coretax_json as adapter
-from coretax_json import JsonSafetyError
 from coretax_browser import CaptureCancelled
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from support_json_network import exchange
@@ -29,7 +28,7 @@ def test_l7_fact_schema_is_closed_and_bound(key, mutation):
     assert validate(value, **options) == value
     if mutation == 'missing': del value[key]
     else: value[key] = 1
-    with pytest.raises(JsonSafetyError): validate(value, **options)
+    with pytest.raises(adapter.JsonSafetyError): validate(value, **options)
 
 
 class History:
@@ -134,7 +133,7 @@ def test_final_l7_sample_cannot_reuse_earlier_candidate(tmp_path, state):
         assert boundaries(capture)
         guard.state[{'unavailable': 'available', 'changed': 'changed', 'incomplete': 'complete'}[state]] = state == 'changed'
         if state == 'changed':
-            with pytest.raises(JsonSafetyError): capture.drain()
+            with pytest.raises(adapter.JsonSafetyError): capture.drain()
         else:
             saved = capture.drain()
             assert saved['complete'] and 'corporate_l7_lifetime' not in saved
@@ -164,8 +163,8 @@ def test_both_l7_readers_reject_manifest_or_descriptor_overrides(tmp_path, defec
         capture._manifest_hash = saved['manifest_sha256']
         capture._result = deepcopy(saved)
         record['detail_url'] = DETAIL
-        with pytest.raises(JsonSafetyError): list(capture.iter_bodies())
-        with pytest.raises(JsonSafetyError): checkpoint_bodies(tmp_path, saved, record, SCOPE)
+        with pytest.raises(adapter.JsonSafetyError): list(capture.iter_bodies())
+        with pytest.raises(adapter.JsonSafetyError): checkpoint_bodies(tmp_path, saved, record, SCOPE)
 
 
 @pytest.mark.parametrize('operation', ['bind', 'sample'])
@@ -177,9 +176,9 @@ def test_l7_rpc_cannot_demote_explicit_safety_refusal(tmp_path, operation):
         exchange(context, page)
         capture.bind_detail_page(page)
         if operation == 'sample': assert boundaries(capture)
-        def fail(*args): raise JsonSafetyError('SYNTHETIC safety refusal')
+        def fail(*args): raise adapter.JsonSafetyError('SYNTHETIC safety refusal')
         guard.evaluate = fail
-        with pytest.raises(JsonSafetyError):
+        with pytest.raises(adapter.JsonSafetyError):
             if operation == 'bind': capture.bind_l7_structure(*[Element() for _ in range(5)], phase='start')
             else: capture.observe_l7_lifetime()
 
@@ -197,7 +196,7 @@ def test_l7_rpc_stop_outranks_simultaneous_explicit_safety_failure(tmp_path):
         def fail(*args):
             nonlocal stopped
             stopped = True
-            raise JsonSafetyError('SYNTHETIC concurrent safety failure')
+            raise adapter.JsonSafetyError('SYNTHETIC concurrent safety failure')
         guard.evaluate = fail
         with pytest.raises(CaptureCancelled): capture.observe_l7_lifetime(check_cancel=cancel)
 
@@ -273,4 +272,4 @@ def test_known_child_contradiction_outranks_optional_unavailability(tmp_path):
         capture.bind_detail_page(page)
         assert boundaries(capture)
         guard.state.update(available=False, changed=True)
-        with pytest.raises(JsonSafetyError): capture.drain()
+        with pytest.raises(adapter.JsonSafetyError): capture.drain()

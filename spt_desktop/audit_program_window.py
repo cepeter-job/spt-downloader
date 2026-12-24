@@ -5,7 +5,9 @@ from datetime import date
 from pathlib import Path
 import re
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+import tkinter.filedialog as filedialog
+import tkinter.messagebox as messagebox
+import tkinter.ttk as ttk
 
 from .audit_program import (
     AuditDraft, AuditDraftError, AuditPosition,

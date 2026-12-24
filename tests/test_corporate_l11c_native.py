@@ -11,6 +11,8 @@ import coretax_browser as driver
 from conftest import pin_override
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 import support_json_corpus as corpus
+from support_observer_fixture_data import VENDOR, VENDOR_BUILD
+import support_corporate_native as shared
 from test_corporate_l7_native import (FRAME, MAIN, PINS, L7Fixture, selected,
                                      packet as l7_packet, bindings as l7_bindings)
 from test_json_hybrid_native import browser as browser
@@ -18,29 +20,22 @@ from test_corporate_l11c_projection import ROOT, HEADERS, SPANS, raw_source
 
 
 COUNTRY = corpus.ORIGIN + '/referencedata/api/currentreferencedata/id-ID/COUNTRY_CODE'
-VENDOR = corpus.ORIGIN + '/returnsheets/id-ID/vendor.c32c4ee39d966e30.js'
-VENDOR_BUILD = b'/* SYNTHETIC VENDOR -- no portal code */'
 L11C_PINS = {**PINS, VENDOR: '3598ab357518fc6ecf12130803594ef2deb0e4a3adeac40b55bfd7bed487ef11'}
 
 
 def catalog():
-    return [{'ReferenceDataType': 'COUNTRY_CODE', 'language': 'id-ID', 'Details': [
-        {'Code': 'SYN_COUNTRY_A', 'CodeDescription': 'SYNTHETIC COUNTRY LABEL',
-         'ValidFrom': None, 'ValidTo': None}]}]
+    return shared.catalog('COUNTRY_CODE', [
+        ('SYN_COUNTRY_A', 'SYNTHETIC COUNTRY LABEL')])
 
 
 def related_person_catalog():
-    return [{'ReferenceDataType': 'RELATED_PERSON_TYPE', 'language': 'id-ID', 'Details': []}]
+    return shared.catalog('RELATED_PERSON_TYPE', [])
 
 
 def envelope(model='Normal'):
     form = corpus.current_form()
     form[ROOT] = raw_source()
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025,
-        'IsDraft': True, 'ReturnSheetStatusCode': 'SUBMITTED',
-        'ReturnSheetModel': 'NORMAL' if model == 'Normal' else 'AMENDMENT',
-        'PreviousFormData': None, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(form)}}
+    return shared.envelope(form, model=model)
 
 
 def bindings():

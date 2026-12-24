@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from coretax_mpn import MpnSafetyError, MpnUnsupported
-from coretax_mpn_ui import AccountingUI
+import coretax_mpn_ui as module
 from spt_desktop import diagnostics
 from test_diagnostics import records
 
@@ -29,14 +29,13 @@ class Control:
 
 
 def ready_ui(monkeypatch, *, count=1, visible=True, pending=False, stage='detail_grid'):
-    import coretax_mpn_ui as module
     clock = [100.0]
     control = Control(count, visible)
     waits = []
     def wait(milliseconds):
         waits.append(milliseconds)
         clock[0] += milliseconds / 1000
-    ui = AccountingUI.__new__(AccountingUI)
+    ui = module.AccountingUI.__new__(module.AccountingUI)
     ui.diagnostic_stage = stage
     ui.preparation_deadline = None
     ui.observer = SimpleNamespace(_binding_document=pending)

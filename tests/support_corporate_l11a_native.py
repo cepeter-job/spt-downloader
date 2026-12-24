@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from support_corporate_l3_native import packet
 from test_corporate_l11a_projection import (ROOT, HEADERS, TYPES, LABELS, ENDPOINTS,
                                           CAPTIONS,  # noqa: F401 - re-exported for the observer fixture.
@@ -27,25 +28,20 @@ GROUPS = [
 
 
 def request(first):
-    return {'ReturnSheetRecordId': corpus.RECORD_ID, 'First': first, 'Rows': 10,
-            'SortField': '', 'SortOrder': 1, 'Filters': [], 'LanguageId': 'id-ID'}
+    return shared.request(first)
 
 
 def envelope(model='Normal', form=None, *, previous=None):
     root = corpus.current_form()
     root['MainFormData']['IsDeclareEntertainmentExpense'] = 1
     root[ROOT] = inputs()[0] if form is None else form
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025,
-        'IsDraft': True, 'ReturnSheetStatusCode': 'SUBMITTED', 'IsDeclareEntertainmentExpense': 1,
-        'ReturnSheetModel': 'NORMAL' if model == 'Normal' else 'AMENDMENT',
-        'PreviousFormData': previous, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(root)}}
+    return shared.envelope(root, model=model,
+                           extra={'IsDeclareEntertainmentExpense': 1,
+                                  'PreviousFormData': previous})
 
 
 def catalog(kind):
-    return {'ReferenceDataType': kind, 'language': 'id-ID', 'Details': [
-        {'Code': code, 'CodeDescription': text, 'ValidFrom': None, 'ValidTo': None}
-        for code, text in LABELS[kind].items()]}
+    return shared.catalog(kind, LABELS[kind].items(), as_list=False)
 
 
 def transports(transport='singletons'):

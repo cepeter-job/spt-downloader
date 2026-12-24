@@ -4,7 +4,7 @@ import gc
 import _tkinter
 import time
 import tkinter as tk
-from tkinter import ttk
+import tkinter.ttk as ttk
 
 import pytest
 

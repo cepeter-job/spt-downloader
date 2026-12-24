@@ -7,39 +7,13 @@ import pytest
 
 from coretax_json import JsonSafetyError
 from coretax_pph21_json_bindings import (
-    BRANCH_SUMMARY_COLUMNS, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS,
     BRANCH_SUMMARY_NAME,
 )
-from masa_json_fixtures import RECORD, SCOPE, packet
-from pph21_projection_fixture import case
+from masa_json_fixtures import RECORD, SCOPE
 from support_templates import run_for
+from support_observer_fixture_data import branch_case
 from test_pph21_template import export
 from coretax_masa_json import adapt_masa_detail
-
-
-def branch_case(count=2):
-    record, bodies, forms = case()
-    data = []
-    for index in range(count):
-        row = {'No': str(index + 1), 'NITKU': f'{index + 1:022d}'}
-        for key, _ in BRANCH_SUMMARY_COLUMNS[2:]:
-            row[key] = '2' if key.startswith('Count') else 123456
-        data.append(row)
-    request = {'ReturnSheetRecordId': RECORD}
-    sequence = len(bodies) + 1
-    item = packet('PPh Pasal 21/26', {'Data': data, 'TotalRecords': count, 'Index': None},
-                  request=request, sequence=sequence)
-    item['context']['url'] = BRANCH_SUMMARY_ENDPOINT
-    bodies.append(item)
-    fields = [{'field': field, 'label': field, 'group': 'HEADER', 'tag': 'INPUT', 'column_label': ''}
-              for field in ('Tin', 'TaxPeriod')]
-    forms.append({'name': BRANCH_SUMMARY_NAME, 'fields': fields,
-                  'builds': dict(forms[0]['builds']), 'locale': 'id-ID', 'timezone': 'Asia/Jakarta',
-                  'tables': [{'name': 'branchid-summary', 'group': 'HEADER',
-                              'headers': list(BRANCH_SUMMARY_HEADERS), 'footer_spans': [],
-                              'endpoint': BRANCH_SUMMARY_ENDPOINT, 'source_total': count,
-                              'requests': [{'request_json': request, 'sequences': [sequence]}]}]})
-    return record, bodies, forms
 
 
 def adapt(record, bodies, forms):
