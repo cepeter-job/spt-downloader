@@ -4,88 +4,115 @@
 
 ## Public update notification boundary
 
-Public update announcements are **informational-only**. Fetch only from
+Public update announcements are **informational-only** and fetched from the
 user-approved exact `https://divine-hill-13fc.punzer4.workers.dev/` Worker
-root. Never use Cloudflare Pages or `/latest.json`. Operator manually
-deploys four-field release JSON only after CI/review, verified source-main
-release publication and distribution acceptance. Never advertise PR builds,
-unreviewed source commits, OneDrive credentials, private metadata or
-download links from public Worker metadata. Sole exception is owner-approved
-fixed in-app destination, an organization-shared folder in owner's personal
-OneDrive within organizational tenant, **not** a SharePoint team-site library.
-Microsoft 365 controls folder access. URL visible in source/distributed
-binaries. Loss of owner account, sharing or folder location requires
-separately reviewed migration. GUI says only `update tersedia`,
-offers **Update** (opens fixed organization-permissioned SharePoint
-folder in user's browser) and **Close** (dismisses). Never auto-download,
-run installer, call GitHub/Graph clients or mutate Coretax/worker network.
-Check updates off Tk's thread using bounded no-redirect HTTPS JSON GET,
-strict source-build identity validation, no source tax data and idle-only
-notifications. Failed checks never block jobs. Keep synthetic offline
-tests and frozen GUI self-test gates. See
+root; no Cloudflare Pages or `/latest.json` route is used. The operator
+manually deploys four-field release JSON only after CI/review, verified
+source-main release publication and distribution acceptance. No PR build,
+unreviewed source commit, OneDrive credentials, private metadata, or
+download links supplied by public Worker metadata may be advertised. The
+exception is the fixed in-app navigation destination explicitly approved by
+the owner: an organization-shared folder in the owner's personal OneDrive
+within the organizational tenant, **not** a SharePoint team-site library.
+The folder is access-controlled by Microsoft 365 and its URL is visible in
+source/distributed binaries; loss of owner account, sharing, or folder location
+requires a separately reviewed migration. The GUI says only `update tersedia`,
+provides **Update** (opens the fixed organization-permissioned SharePoint
+folder in the user's browser) and **Close** (dismisses). No auto-download,
+installer, GitHub/Graph client call or Coretax/worker network mutation is
+permitted. Updates are checked off Tk's thread with a bounded no-redirect
+HTTPS JSON GET, strict source-build identity validation, no source tax data,
+and idle-only notifications. Failed checks never block jobs; keep synthetic
+offline tests and frozen GUI self-test gates. See
 [update notification contract](../update-notifications.md).
 
 ## Selection and consent
 
-Selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
-Checkboxes prepare visible selections only. Require explicit confirmation.
-Selection reply contains only confirmed SPT IDs. Tools beside result
-button launches **Unduh MPN** or **Unduh detail faktur** using NPWP and
-tax year entered in tool's own dialog. **Unduh MPN** uses only scoped
-acquisition per [MPN contract](mpn.md) for that year.
-**Coretax KKP Generator** uses own case and period fields.
-SPT PPh 21 matches exactly PPh Pasal 21/26. SPT Unifikasi matches exactly
-PPh Unifikasi (case-insensitive full captions). Each combines independently
-with PPN and latest-model modifier. Rank whole inventory before
-intersecting search results. Use bounded recognized original period/year
-syntax, never Tahunan/month display label. Reviewed source codes and full
-captions for same period share decision key without metadata changes.
-Badan must cover January–December annually. Masa must cover one month.
-Month-only numbers require explicit valid source year or matching job-snapshot
-year. Keep unsupported periods and contradictory source years manual.
-Conflicting year candidates block automatic ranking for both known groups.
-Keep tied IDs. Unknown models invalidate automatic ranking for their group
-and require manual selection. Filter changes clear presets and selection.
-Manual edits clear preset indicators. Sorting preserves them. Preserve
-original-order consent IDs, Stop/stale-job guards and empty initial selection.
+The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
+They prepare visible selections only and still require explicit confirmation.
+The selection reply contains only the confirmed SPT IDs. The main window has an
+action column with **Download SPT** and direct buttons for every tool, beside an
+information/progress column. No NPWP/year field is shown on the main window;
+**Download SPT** opens a modal scope dialog that asks for and validates NPWP and
+tax year before starting. Each tool opens its own dialog or window:
+**Unduh MPN** and **Unduh detail faktur** ask for their own NPWP and tax year,
+**Coretax KKP Generator** uses its own case and period fields, **Download KKP
+EWS** asks for its case link, and **Audit Program Generator** opens its editor.
+**Unduh MPN** uses the scoped-only acquisition described in the
+[MPN contract](mpn.md) for that year.
+SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
+PPh Unifikasi (case-insensitive full captions). Both independently combine
+with PPN and the latest-model modifier. Rank the whole
+inventory before intersecting search results, using bounded recognized original
+period/year syntax, never the Tahunan/month display label. Reviewed source codes
+and full captions for the same period share a decision key without rewriting
+metadata. Badan must be annual January-to-December; Masa must be one month.
+Month-only numbers require an explicit valid source year or matching job-snapshot
+year. Unsupported periods and contradictory source years stay manual; conflicting
+year candidates block automatic ranking for both known groups. Keep tied IDs;
+unknown models invalidate automatic ranking for their group and require manual
+selection. Filter changes clear presets and selection; manual edits clear preset
+indicators, while sorting preserves them. Preserve original-order consent IDs,
+Stop/stale-job guards and empty initial selection.
 
-Audit Program Generator opens nontransient Tk window for local drafts. Editor validates Case Flow link and saves/opens version-1 JSON files. Open only validated links on operator action. [Audit Program](audit-program.md) contract permits one narrow Coretax **Simpan** call after full payload profile review. Until form-read path, reload and code mapping are available, window saves local drafts only. Never call worker or write to Coretax during this phase. See [guide](../audit-program-generator.md).
+Audit Program Generator opens a nontransient Tk window for local drafts. The
+editor validates the Case Flow link and saves/opens version-1 JSON files. The
+start/end periods and working-paper selection are prefilled and cannot be
+changed. **Simpan** becomes active only after **Muat Data dari Coretax** has
+loaded data once for the same case link. Only links that pass validation may be
+opened through an operator action. **Muat Data dari Coretax** starts the
+`audit_program` worker with the same browser and background settings as other
+jobs, reads the form through the reviewed read path, and stages the validated
+draft privately until the receipt matches and terminal `COMPLETE` arrives
+without Stop; failure or Stop preserves the previous draft. Editor controls,
+including case inputs, are disabled while a load is active, and changing the
+link after a successful load invalidates the live-data status. **Sync Data
+Coretax** starts the `audit_program` worker in `sync_catalog` mode to refresh
+the reference catalog through the reviewed read path, stages the validated
+catalog per job, commits workspace bytes only after verified terminal `COMPLETE`
+without Stop, reconciles editor selections by stable code, and preserves an
+incompatible previous draft in an explicit confirmed recovery state. No
+Coretax write is made. The
+[Audit Program](audit-program.md) contract permits one narrow Coretax **Simpan**
+call after the payload profile has been fully reviewed. The desktop window
+still saves a local draft and does not call the Coretax write. See the
+[guide](../audit-program-generator.md).
 
 ## Capture-mode dependency boundary
 
-Stdlib-only `coretax_detail_source` owns literal capture-mode validation.
-GUI controller must import without loading tax JSON adapter or
-worker/browser/Excel dependencies. Keep exact `str`/`dom`/`json-first`
-policy, original return value and ValueError text.
-`coretax_json.validate_detail_source` remains explicit same-object export.
-Keep controller/App local names and backend call-site namespaces patchable.
-Re-exporting won't propagate later patches to already bound aliases.
-Register common owner in `WORKER_FILES` and verify frozen/managed-worker
-resources. Structural boundary provides no measured startup/size improvement
-or recovery decoupling. Filesystem, source and completion gates stay unchanged.
+Literal capture-mode validation belongs to the stdlib-only
+`coretax_detail_source` owner. The GUI controller must import without loading
+the tax JSON adapter or worker/browser/Excel dependencies. Keep the exact
+`str`/`dom`/`json-first` policy, original return value and ValueError text;
+`coretax_json.validate_detail_source` remains an explicit same-object export.
+Keep controller/App local names and backend call-site namespaces patchable;
+re-exporting does not make a later patch propagate to already bound aliases.
+Register the common owner in `WORKER_FILES` and verify frozen/managed-worker
+resources. This structural boundary is not a measured startup/size improvement
+or recovery decoupling; filesystem, source and completion gates are unchanged.
 
 ## GUI and worker isolation
 
-- Bottom-right bug-report contact uses own 12-point font. Keep wrapping and bottom-right placement. Compact windows reserve enough vertical space for summary and initial inputs. Retain existing horizontal wrapping measurements. Source/frozen self-tests verify effective font size and actual geometry. Do not enlarge shared caption/status styles.
-- SPT selection list uses display-only period captions. Exact case-insensitive PPh Badan displays `Tahunan`. Recognized monthly numbers, same-month period codes and Indonesian month/year captions display month name. Ambiguous periods stay literal. Preserve original metadata, checkpoint/export periods, identifiers, search by source values, original chronology keys and inventory-order consent IDs.
-- GUI is thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into GUI process. Prepare isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. When adding worker modules, update explicit allowlist and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES`. Keep equality regression test passing. Never recursively package workspace/profile/output directories.
-- Desktop `json-first` jobs forward `masa_api_first='all'` to `collect_details`. Desktop DOM jobs keep existing call contract. [native-masa.md](native-masa.md) owns direct-grid evidence, fallback and refusal contracts.
-- Windows GUI sets default process-token owner to token user before creating diagnostics or workspace files. Under instance lock, normalize only allowlisted generated cache paths with existing WRITE_OWNER/WRITE_DAC access and fully inherited DACLs. Re-submit and verify exact inherited DACL during file-only ownership changes. Never grant privileges, edit ACEs, mutate directory ACLs, follow aliases/hardlinks or recursively change private workspace/dependency trees. Verify resources and ready markers before worker execution.
-- GUI owns **minimal subprocess environment policy** in `spt_desktop.runtime.worker_environment` and `bootstrap_environment`. Do not forward `os.environ.copy()` to worker, Python probes or uv. Retain only approved Windows OS/profile/temp paths, HTTP(S)/SOCKS proxy and certificate trust variables. Force fixed safe Python startup settings. Exclude inherited Node/Playwright/Python debug/preload controls and external uv index/config flags. Synthetic tests must verify unsafe injection denial and supported corporate proxy/CA compatibility. Never log proxy/CA environment values. See [worker environment policy](../worker-environment.md).
-- Windows Job Objects must contain suspended children **before** resuming them. uv-created virtualenv Python launchers can spawn interpreter before Python code runs. Preserve start authorization, cooperative cancellation, 15-second forced owned-tree cleanup and main-thread-only UI callbacks. Success requires terminal COMPLETE, matching exit code, verified output and completed owned cleanup. Zero exit alone insufficient.
-- Store saved credentials only in Windows Credential Manager for exact approved origins. Never print fill exceptions, inherit Playwright credential-debug flags, guess login actions or click generic form-submit controls. Require inspected sign-in intent and no unknown challenge/fields. Otherwise require manual visible login. Never bypass MFA/CAPTCHA.
-- Application-owned CLI and desktop download contexts explicitly use browser locale `id-ID` and timezone `Asia/Jakarta`, matching reviewed Indonesian display/date consumers. Keep service workers blocked and native observer environment checks strict. External reused browsers retain own environment. Unsupported environments use explicit whole-record DOM fallback. Never infer browser locale from workstation or portal URL.
-- Run source and frozen GUI self-tests without real accounts. Read back Windows CI artifact by exact run/commit/artifact ID before reporting build success. Exclude private diagnostic logs and local test tax output from artifacts. Preserve source-level COMPLETE/PARTIAL checks and relative Excel links when staging/publishing to Known Folder Downloads.
+- The bottom-right bug-report contact uses its own 12-point font and retains wrapping and bottom-right placement. Compact windows stack the action column above the information/progress column and keep the primary action reachable; retain existing horizontal wrapping measurements. Source/frozen self-tests verify its effective font size and real geometry; do not enlarge shared caption/status styles to achieve this.
+- The SPT selection list uses presentation-only period captions: exact case-insensitive PPh Badan displays `Tahunan`; recognized monthly numbers, same-month period codes and Indonesian month/year captions display the month name. Ambiguous periods remain literal. Preserve original metadata, checkpoint/export periods, identifiers, search by source values, original chronology keys and inventory-order consent IDs.
+- The GUI is a thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into its process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update both that explicit allowlist and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` when adding worker modules; keep the equality regression test green and never recursively package workspace/profile/output directories.
+- Desktop `json-first` jobs forward `masa_api_first='all'` to `collect_details`; Desktop DOM jobs keep the existing call contract. Direct-grid evidence, fallback and refusal contracts remain owned by [native-masa.md](native-masa.md).
+- The Windows GUI sets the default process-token owner to the token user before creating diagnostics or workspace files. Under the instance lock, normalize only allowlisted generated cache paths with existing WRITE_OWNER/WRITE_DAC access and fully inherited DACLs. Re-submit and verify the exact inherited DACL during file-only ownership changes; never grant privileges, edit ACEs, mutate directory ACLs, follow aliases/hardlinks, or recursively change private workspace/dependency trees. Resource and ready-marker verification remains mandatory before worker execution.
+- The GUI owns a **minimal subprocess environment policy** in `spt_desktop.runtime.worker_environment` and `bootstrap_environment`. Do not forward `os.environ.copy()` to the worker, Python probes or uv. Retain only approved Windows OS/profile/temp paths, HTTP(S)/SOCKS proxy, and certificate trust variables; force fixed safe Python startup settings; exclude inherited Node/Playwright/Python debug/preload controls and external uv index/config flags. Synthetic tests must verify unsafe injection denial and supported corporate proxy/CA compatibility. Never log proxy/CA environment values. See [worker environment policy](../worker-environment.md).
+- Windows Job Objects must contain suspended children **before** resuming them; uv-created virtualenv Python launchers can spawn an interpreter before Python code runs. Preserve start authorization, cooperative cancellation, 15-second forced owned-tree cleanup and main-thread-only UI callbacks. Success requires terminal COMPLETE, matching exit code, verified output and completed owned cleanup—not a zero exit alone.
+- Saved credentials belong only to Windows Credential Manager and exact approved origins. Never print fill exceptions, inherit Playwright credential-debug flags, guess login actions or click generic form-submit controls. Require inspected sign-in intent and no unknown challenge/fields; otherwise manual visible login. No MFA/CAPTCHA bypass.
+- Application-owned CLI and desktop download contexts explicitly use browser locale `id-ID` and timezone `Asia/Jakarta`, matching the reviewed Indonesian display/date consumers. Keep service workers blocked and native observer environment checks strict. External reused browsers retain their own environment and unsupported environments use explicit whole-record DOM fallback; never infer the browser locale from the workstation or portal URL.
+- Exercise both source and frozen GUI self-tests without real accounts. The Windows CI artifact must be read back by exact run/commit/artifact ID before reporting build success. Do not include private diagnostic logs or local test tax output in artifacts. Preserve source-level COMPLETE/PARTIAL checks and relative Excel links when staging/publishing to Known Folder Downloads.
 
 ## Overwrite consent timeouts
 
-Issue #143 overwrite follow-up. Classify time-bounded operator selection
-or overwrite requests without on-time response as ConsentTimeout
-(BLOCKED exit 3), never tax DOM or network ERROR. Never infer affirmative
-overwrite permission, publish without valid reply, extend consent
-window or emit private file names/paths. Finite diagnostics distinguish
+Issue #143 overwrite follow-up: classify a time-bounded operator selection
+or overwrite request that receives no on-time response as ConsentTimeout
+(BLOCKED exit 3), not a tax DOM or network ERROR. Never infer affirmative
+overwrite permission, publish without a valid reply, extend the consent
+window, or emit private file names/paths. Finite diagnostics distinguish
 controller consent.requested, mapped and actually viewable overwrite modal
-consent.dialog_presented, confirmed consent.replied and worker
-consent.timeout. Map event doesn't prove operator saw window.
-Preserve existing safe decline focus, cancellation, Stop, checkpoint
+consent.dialog_presented, confirmed consent.replied, and worker
+consent.timeout. A Map event is not proof the operator saw the window;
+preserve the existing safe decline focus, cancellation, Stop, checkpoint
 and publication guards.

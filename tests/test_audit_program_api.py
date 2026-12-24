@@ -777,3 +777,52 @@ def test_save_token_refusal_rolls_back_attempt_marker(outcome):
     portal.result = {'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0}}
     assert api.save(payload()) == 'ok'
     assert len(portal.calls) == 2
+
+
+def reference_groups():
+    from spt_desktop.audit_program_catalog import REFERENCE_TYPES, load_bundled_catalog
+
+    entries = load_bundled_catalog()
+    return [
+        {'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None, 'ParameterData': None}
+            for code, caption in entries[section].items()
+        ]}
+        for section, kind in REFERENCE_TYPES.items()
+    ]
+
+
+def test_read_reference_uses_reviewed_get_route():
+    from spt_desktop.audit_program_api import AuditProgramApi, REFERENCE_PATH
+
+    portal = Portal(read_result={
+        'status': 200,
+        'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': reference_groups()},
+    })
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    groups = api.read_reference()
+    assert set(groups) == {group['ReferenceDataType'] for group in reference_groups()}
+    script, request = portal.reads[0]
+    assert script
+    assert request['method'] == 'GET'
+    assert request['path'] == REFERENCE_PATH
+    assert request['body'] is None
+    assert request['origin'] == 'https://coretax.intranet.pajak.go.id'
+    assert request['tokenPrefix'] == 'cats-angular-clientuser:'
+    assert portal.calls == []
+
+
+@pytest.mark.parametrize('result', [
+    {'status': 500, 'json': {}},
+    {'status': 200, 'json': {'IsSuccessful': False, 'ErrorCode': 1}},
+    {'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': []}},
+    {'error': 'timeout'},
+])
+def test_read_reference_refuses_unavailable_or_malformed_catalog(result):
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
+
+    portal = Portal(read_result=result)
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramRefused, match='reference'):
+        api.read_reference()
+    assert portal.calls == []

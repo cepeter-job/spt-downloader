@@ -10,7 +10,7 @@
 
 Settings only asks for account/password, browser, and download options. Navigation still starts from Coretax, then the app waits for a recognized Satu form; the login origin is not chosen by the user. The Windows Credential Manager key for automatic login is always the exact allowed Satu origin. Old Coretax origin preferences are ignored without reading, moving, or deleting their old credentials. If the Satu entry is not yet available, refill account/password through Settings and then Simpan.
 
-**Mulai unduh** passes the selected identifier to the worker, waits for a recognized form, and matches the credential identifier before filling the form. For saved accounts, the worker uses a new temporary profile so it does not download with an old account session whose identity is unknown. The profile is cleaned up after the browser closes. SSO without credential submission does not prove the selected account; use manual mode if the session identity cannot be associated.
+**Download SPT** passes the selected identifier to the worker, waits for a recognized form, and matches the credential identifier before filling the form. For saved accounts, the worker uses a new temporary profile so it does not download with an old account session whose identity is unknown. The profile is cleaned up after the browser closes. SSO without credential submission does not prove the selected account; use manual mode if the session identity cannot be associated.
 
 An empty account selects manual mode without reading saved credentials. Clearing the account and then Simpan does not delete the password; deletion still goes through a dedicated button with confirmation. Manual mode can use an existing manual profile. A new, non-empty account still requires a new password. Passwords are not passed via argv or stored in preferences/logs.
 
@@ -19,11 +19,11 @@ Insecure forms/challenges stay manual, CAPTCHA/MFA are not bypassed, and there a
 <a id="form-unduhan"></a>
 ## Download form
 
-Labels stay visible; placeholders do not replace labels. Settings is not a required step for manual login. NPWP/year are shown again during the process. Existing validation runs on submit/start and places errors near the field; do not claim blur validation exists. Additional validation must not scold the user when they have only typed one digit.
+Labels stay visible; placeholders do not replace labels. Settings is not a required step for manual login. NPWP/year are entered in the scope dialog opened by **Download SPT** and are shown again during the process. Existing validation runs on submit/start and places errors near the field; do not claim blur validation exists. Additional validation must not scold the user when they have only typed one digit.
 
 Errors are on the field; focus moves to the first error and the text is retained. Do not remove dots/spaces, fix two-digit years, or strip leading zeros automatically. Click/Enter/shortcut go through the same start guard; one active job.
 
-The main text **Mulai unduh** uses Alt+M; Stop stays Alt+S. Settings Alt+P. Do not underline the wrong letter; show shortcuts in help. Global Enter must not confirm the replacement dialog without proper focus/action.
+The main button **Download SPT** uses Alt+M; Stop stays Alt+S. Settings Alt+P. Do not underline the wrong letter; show shortcuts in help. Global Enter must not confirm the replacement dialog without proper focus/action.
 
 <a id="tahap-proses"></a>
 ## Process stages
@@ -104,7 +104,7 @@ Existing widget order: **Akun / username**, **Password baru**, **Browser**, **Su
 
 An empty password keeps the entry per contract; account changes that need a new password are explained near the field. Delete login only removes the application entry at the fixed Satu origin (`LOGIN_ORIGIN`), not the user's site choices, portal account, legacy Coretax entries, or the whole Credential Manager. Do not promise atomic transactions between Credential Manager and the preferences file.
 
-Simpan keeps the dialog open and does not start the worker or prove login succeeded. Close Settings then choose Mulai unduh to use a saved account. There is no Cek login/Batalkan cek button or Alt+C shortcut. Dirty is computed from values compared to saved preferences plus the new password; restoring the original values leaves no false dirty state. Simpan, changing account/password, and Hapus login keep the last export result.
+Simpan keeps the dialog open and does not start the worker or prove login succeeded. Close Settings then choose Download SPT to use a saved account. There is no Cek login/Batalkan cek button or Alt+C shortcut. Dirty is computed from values compared to saved preferences plus the new password; restoring the original values leaves no false dirty state. Simpan, changing account/password, and Hapus login keep the last export result.
 
 <a id="dialog-dan-fokus"></a>
 ## Dialogs and focus

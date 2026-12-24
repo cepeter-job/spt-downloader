@@ -21,7 +21,7 @@ Integration, acceptance and backlog status as of 10 December 2026: [project snap
 | Finding the function to change | [Code map](peta-kode.md) | CLI/desktop flows, data owners, key functions and related tests. |
 | Versions and dependencies | [Python policy](python-314.md) | Production pins, lock, worker migration and rollback limits; not a setup copy. |
 | Backend contracts | [Architecture](arsitektur.md) | Scope, read access, processes, value sources, Excel/PDF and publication. |
-| Preparing an Audit Program | [Audit Program Generator](audit-program-generator.md) | Workpaper, item and description options, and saving local drafts. |
+| Preparing an Audit Program | [Audit Program Generator](audit-program-generator.md) | Workpaper, item and description options, live Coretax load, reference catalog sync, and local draft saving. |
 | Interface design | [B UI/UX design](ui-ux/README.md) | Navigation to baselines, language, interactions and checklists; not a second backend contract. |
 | Pipeline and distribution | [CI and release](ci-dan-rilis.md) | Routing, cache, gates, artifacts, provenance and branch cleanup. |
 | Current errors | [Troubleshooting](pemecahan-masalah.md) | Symptoms, safe actions, and direction to detailed guides. |

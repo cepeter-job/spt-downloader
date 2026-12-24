@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "entries": {
+    "working_papers": {
+      "WP_SDT_SD": "Kertas Kerja Bea Meterai",
+      "WP_ICT_CI_CB": "Kertas Kerja PPh Badan Sektor Bank Konvensional",
+      "WP_ICT_CI_SB": "Kertas Kerja PPh Badan Sektor Bank Syariah",
+      "WP_ICT_CI_PFI": "Kertas Kerja PPh Badan Sektor Dana Pensiun dan Asuransi",
+      "WP_ICT_CI_GTS": "Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa",
+      "WP_ICT_PI": "Kertas Kerja PPh Orang Pribadi",
+      "WP_LBT_LB": "Kertas Kerja Pajak Bumi dan Bangunan",
+      "WP_ICT_CI_MAN": "Kertas Kerja Pajak Penghasilan Badan Bidang Manufaktur",
+      "WP_ICT_CI_SF": "Kertas Kerja Pajak Penghasilan Badan Bidang Surat Berharga dan Pembiayaan",
+      "WP_ICT_CI_PI": "Kertas Kerja Pajak Penghasilan Badan Properti dan Infrastruktur",
+      "WP_OGT_OG": "Kertas Kerja Pajak Penghasilan Migas",
+      "WP_VAT_STLG": "Kertas Kerja Pajak Penjualan atas Barang Mewah",
+      "WP_VAT_VAT": "Kertas Kerja Pajak Pertambahan Nilai",
+      "WP_ICT_WH": "Kertas Kerja Pemotongan Pajak"
+    },
+    "return_sheet_types": {
+      "ICT_RCITR": "SPT PPh Badan Rupiah",
+      "ICT_WITR": "SPT Masa PPh Pasal 21/26",
+      "ICT_WTR": "SPT Masa PPh Unifikasi",
+      "VAT_VATR": "SPT Masa PPN"
+    },
+    "methods": {
+      "AUDIT_METHODS_01": "Langsung",
+      "AUDIT_METHODS_02": "Tidak langsung"
+    },
+    "techniques": {
+      "AUDIT_TECHNIQUES_01": "Pemanfaatan Data dan Informasi Internal/Eksternal",
+      "AUDIT_TECHNIQUES_13": "Pengujian Kebenaran Penghitungan Matematis",
+      "AUDIT_TECHNIQUES_14": "Wawancara",
+      "AUDIT_TECHNIQUES_09": "Permintaan Keterangan atau Bukti",
+      "AUDIT_TECHNIQUES_05": "Penelusuran Angka-angka",
+      "AUDIT_TECHNIQUES_08": "Ekualisasi atau Rekonsiliasi",
+      "AUDIT_TECHNIQUES_07": "Pengujian Keterkaitan",
+      "AUDIT_TECHNIQUES_15": "Uji Petik (Sampling)",
+      "AUDIT_TECHNIQUES_02": "Pengujian Keabsahan Dokumen",
+      "AUDIT_TECHNIQUES_17": "Teknik-teknik Pemeriksaan lainnya",
+      "AUDIT_TECHNIQUES_10": "Konfirmasi",
+      "AUDIT_TECHNIQUES_06": "Penelusuran Bukti",
+      "AUDIT_TECHNIQUES_16": "Teknik Audit Berbantuan Komputer (TABK)",
+      "AUDIT_TECHNIQUES_12": "Pengujian Kebenaran Fisik",
+      "AUDIT_TECHNIQUES_04": "Analisis Angka-angka",
+      "AUDIT_TECHNIQUES_11": "Inspeksi",
+      "AUDIT_TECHNIQUES_03": "Evaluasi"
+    },
+    "document_versions": {
+      "Normal": "Normal",
+      "Perubahan": "Perubahan",
+      "Perubahan Selanjutnya": "Perubahan Selanjutnya"
+    },
+    "audit_purposes": {
+      "COMPLIANCE": "Menguji Kepatuhan"
+    }
+  }
+}

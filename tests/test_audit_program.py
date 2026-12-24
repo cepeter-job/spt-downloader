@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from spt_desktop.audit_program import AuditPosition
+
 
 CASE_URL = (
     'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
@@ -130,3 +132,35 @@ def test_saved_text_must_be_readable_again(tmp_path, invalid):
     with pytest.raises(AuditDraftError, match='text'):
         save_draft(path, replace(original, purpose=invalid))
     assert load_draft(path) == original
+
+
+def test_template_saves_partial_editor_values(tmp_path):
+    from spt_desktop.audit_program import AuditDraft, save_template
+
+    path = tmp_path / 'template.json'
+    partial = AuditDraft(purpose='Template sintetis', period_start='2025-01', period_end='2025-12')
+    save_template(path, partial)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    assert record['schema_version'] == 1
+    assert record['purpose'] == 'Template sintetis'
+    assert record['case_url'] == ''
+    assert record['working_papers'] == []
+    assert record['positions'] == []
+
+
+@pytest.mark.parametrize('changes, code', [
+    ({'case_url': 'https://example.test/case'}, 'case'),
+    ({'document_version': 'Salah'}, 'version'),
+    ({'period_start': '2025-12', 'period_end': '2025-01'}, 'period'),
+    ({'working_papers': ('Kertas Kerja Tidak Dikenal',)}, 'papers'),
+    ({'positions': (AuditPosition('Kertas Kerja Bea Meterai', '', 'Pos'),)}, 'position'),
+])
+def test_template_rejects_invalid_values(tmp_path, changes, code):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDraftError, save_template
+
+    path = tmp_path / 'template.json'
+    with pytest.raises(AuditDraftError, match=code):
+        save_template(path, replace(draft(), **changes))
+    assert not path.exists()

@@ -71,7 +71,7 @@ def main():
         target.lift()
         target.focus_force()
         if args.scenario == 'main':
-            app.npwp_entry.focus_set()
+            app.start_button.focus_set()
 
         def write_snapshot(sequence):
             target.update_idletasks()

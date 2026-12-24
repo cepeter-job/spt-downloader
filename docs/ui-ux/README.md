@@ -26,11 +26,11 @@ This guide complements [AGENTS.md](../../AGENTS.md), [architecture](../arsitektu
 <a id="1-bentuk-aplikasi-yang-dipilih"></a>
 ## 1. Selected application form
 
-B is a single work screen, not a wizard that adds pages. The user fills in NPWP and tax year, then selects **Mulai unduh**. The process section replaces the form while the download runs. After the inventory is found, a dialog explicitly asks for SPT selections before details are fetched. A replacement dialog appears if needed before publication. The stage, NPWP/year summary and results stay easy to find on the main window.
+B is a single work screen, not a wizard that adds pages. The main window has an action column with **Download SPT** and a direct button for every tool, beside an information/progress column. No NPWP or tax year field is shown on the main window. **Download SPT** opens a scope dialog that asks for and validates NPWP and tax year before the download starts. After the inventory is found, a dialog explicitly asks for SPT selections before details are fetched. A replacement dialog appears if needed before publication. The stage, NPWP/year summary, progress and results stay easy to find in the information/progress column.
 
 Settings remains a separate dialog in the Tkinter implementation. Selection and replacement use the existing native dialogs. Login, CAPTCHA and additional verification still happen in the application-owned browser. Do not imitate the portal login form inside the application.
 
-On wide windows, the summary sits to the side. When space narrows, move the summary to the top. Do not hide the active NPWP/year, shrink text so everything fits, or add navigation just to imitate a web dashboard. Use vertical scrolling if needed.
+On wide windows, the action column sits on the left and information/progress on the right. When space narrows, stack the action column above the information/progress column. Do not hide the active NPWP/year, shrink text so everything fits, or add navigation just to imitate a web dashboard. Use vertical scrolling if needed.
 
 **Not included yet:** multi-NPWP queue, parallel downloads, history, GUI resume, new location picker, dark mode and toolkit migration. Those features need separate requirements and decisions. SPT selection and PDFs already supported are not new features in this redesign. **Already available:** `DOM` / `JSON` detail source choice. A new desktop profile or a missing/invalid source preference uses `json-first`; a valid stored value, including DOM, is kept. The CLI/library default without the option stays DOM. This mode is not a promise that every format always uses JSON or is faster.
 

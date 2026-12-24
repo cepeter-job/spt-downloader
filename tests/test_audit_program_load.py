@@ -1,0 +1,422 @@
+"""Synthetic coverage of Audit Program live-load packets and controller start."""
+
+import pytest
+
+
+CASE_URL = (
+    'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+    '00000000-0000-4000-8000-000000000001'
+)
+
+
+def draft():
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS
+
+    paper = WORKING_PAPERS[0]
+    return AuditDraft(
+        case_url=CASE_URL,
+        document_version='Normal',
+        purpose='Menguji Kepatuhan',
+        period_start='2025-01',
+        period_end='2025-12',
+        working_papers=(paper,),
+        positions=(AuditPosition(paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01'),),
+    )
+
+
+class _FakeRequests:
+    def __init__(self, folder, requests_seen, reply):
+        self.folder = folder
+        self._requests_seen = requests_seen
+        self._reply = reply
+
+    def request(self, kind, packet, percent):
+        self._requests_seen.append((kind, packet, percent))
+        return self._reply(packet)
+
+
+class _FakeContext:
+    def __init__(self, closed, error=None):
+        self._closed = closed
+        self._error = error
+
+    def close(self):
+        self._closed.append(True)
+        if self._error is not None:
+            raise self._error
+
+
+class _FakePage:
+    def __init__(self, page, url, check_cancel):
+        self.case_id = '00000000-0000-4000-8000-000000000001'
+
+    def frame_ids(self):
+        return ('00000000-0000-4000-8000-000000000002',
+                '00000000-0000-4000-8000-000000000003')
+
+
+class _FakeApi:
+    def __init__(self, portal, check_cancel, case_id):
+        pass
+
+    def routing_binding(self, sub_process_id):
+        return ('00000000-0000-4000-8000-000000000004',
+                '00000000-0000-4000-8000-000000000003')
+
+    def view(self, sub_process_id, workflow_step_id):
+        return {'synthetic': True}
+
+
+def test_load_packet_round_trips_one_draft():
+    from spt_desktop.audit_program import draft_to_record, load_packet_draft
+
+    original = draft()
+    packet = {'step': 'loaded', 'draft': draft_to_record(original)}
+    assert load_packet_draft(packet) == original
+    with pytest.raises(ValueError):
+        load_packet_draft({'step': 'other', 'draft': packet['draft']})
+    with pytest.raises(ValueError):
+        load_packet_draft({'step': 'loaded', 'draft': {**packet['draft'], 'extra': True}})
+
+
+def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    calls = []
+    controller = JobController(tmp_path, lambda _event: None)
+
+    def start_worker(arguments, browser, headless, operation, *, start_payload=None):
+        calls.append((arguments, browser, headless, operation, start_payload))
+        return 'synthetic-audit'
+
+    monkeypatch.setattr(controller, '_start_worker', start_worker)
+    assert controller.start_audit_program(
+        CASE_URL, 'chrome', False, account='SYNTHETIC_ACCOUNT') == 'synthetic-audit'
+    assert calls == [
+        (['--audit-program'], 'chrome', False, 'audit_program',
+         {'url': CASE_URL, 'account': 'SYNTHETIC_ACCOUNT'}),
+    ]
+    with pytest.raises(ValueError):
+        controller.start_audit_program('https://example.com/case', 'msedge', True)
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', 'yes')
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', True, account='   ')
+
+
+def _run_worker_load(monkeypatch, tmp_path, reply):
+    from contextlib import contextmanager
+    from spt_desktop import audit_program_load as load
+    from spt_desktop.audit_program import draft_to_record
+
+    original = draft()
+    events = []
+    requests_seen = []
+    closed = []
+    folder = tmp_path / 'requests'
+    folder.mkdir()
+
+    @contextmanager
+    def fake_profile(root, kind):
+        yield tmp_path / 'profile'
+
+    @contextmanager
+    def fake_ca(playwright):
+        yield object()
+
+    def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
+        return _FakeContext(closed), object()
+
+    def fake_draft(payload, url, catalog=None):
+        return original
+
+    def fake_record(*args, **kwargs):
+        return None
+
+    def no_cancel():
+        pass
+
+    def fake_playwright():
+        return object()
+
+    monkeypatch.setattr(load, 'temporary_profile', fake_profile)
+    monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
+    monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
+    monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
+    monkeypatch.setattr(load, 'AuditProgramApi', _FakeApi)
+    monkeypatch.setattr(load, 'draft_from_view_payload', fake_draft)
+    monkeypatch.setattr(load.diagnostics, 'record', fake_record)
+    code = load.run_audit_program_load(
+        {'url': CASE_URL, 'account': ''}, tmp_path, 'synthetic-job', 'msedge', True,
+        events.append, no_cancel, _FakeRequests(folder, requests_seen, reply),
+        playwright_factory=fake_playwright)
+    return code, events, requests_seen, closed, draft_to_record(
+        original, require_positions=False, require_papers=False)
+
+
+def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkeypatch):
+    from spt_desktop.kkp_plan import preview_digest
+
+    code, events, requests_seen, closed, record = _run_worker_load(
+        monkeypatch, tmp_path,
+        lambda packet: {'received': True, 'digest': preview_digest(packet)})
+    assert code == 0
+    assert requests_seen == [
+        ('audit_program', {'step': 'loaded', 'draft': record}, 5),
+    ]
+    assert closed == [True]
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'COMPLETE'
+    assert events[-1]['percent'] == 100
+    assert events[-1]['stage'] == 'audit_program'
+    assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatch):
+    code, events, requests_seen, closed, _ = _run_worker_load(
+        monkeypatch, tmp_path, lambda packet: {'received': False})
+    assert code == 4
+    assert len(requests_seen) == 1
+    assert closed == [True]
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'CANCELLED'
+    assert events[-1]['percent'] == 5
+
+
+def test_controller_refuses_packet_for_another_case(tmp_path):
+    from dataclasses import replace
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.controller import JobController
+    from spt_desktop.interaction import _write_message
+
+    controller = JobController(tmp_path, lambda _event: None)
+    job_id = 'synthetic-audit'
+    request_id = 'a' * 32
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller.process = SimpleNamespace(poll=lambda: None, stdin=io.StringIO())
+    controller._pending_request = (job_id, 'audit_program', request_id)
+    controller._audit_program_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    wrong = replace(draft(), case_url=CASE_URL[:-1] + '2')
+    packet = {'step': 'loaded',
+              'draft': draft_to_record(wrong, require_positions=False, require_papers=False)}
+    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
+    event = {'job_id': job_id, 'type': 'audit_program_required', 'request_id': request_id}
+    with pytest.raises(ValueError, match='case'):
+        controller.read_request(event)
+
+
+def _reference_groups():
+    from spt_desktop.audit_program_catalog import REFERENCE_TYPES, load_bundled_catalog
+
+    entries = load_bundled_catalog()
+    return [
+        {'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None, 'ParameterData': None}
+            for code, caption in entries[section].items()
+        ]}
+        for section, kind in REFERENCE_TYPES.items()
+    ]
+
+
+def test_controller_starts_audit_program_catalog_sync(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    calls = []
+    controller = JobController(tmp_path, lambda _event: None)
+
+    def start_worker(arguments, browser, headless, operation, *, start_payload=None):
+        calls.append((arguments, browser, headless, operation, start_payload))
+        return 'synthetic-sync'
+
+    monkeypatch.setattr(controller, '_start_worker', start_worker)
+    assert controller.start_audit_program(
+        CASE_URL, 'msedge', True, account='SYNTHETIC_ACCOUNT', sync_catalog=True) == 'synthetic-sync'
+    assert calls == [
+        (['--audit-program'], 'msedge', True, 'audit_program',
+         {'url': CASE_URL, 'account': 'SYNTHETIC_ACCOUNT', 'mode': 'sync_catalog'}),
+    ]
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', True, sync_catalog='yes')
+
+
+def _run_worker_sync(tmp_path, monkeypatch, *, check_cancel=None, close_error=None):
+    from contextlib import contextmanager
+    from spt_desktop import audit_program_load as load
+
+    events = []
+    closed = []
+    folder = tmp_path / 'requests'
+    folder.mkdir()
+
+    class SyncApi:
+        def __init__(self, portal, check_cancel, case_id):
+            pass
+
+        def read_reference(self):
+            from spt_desktop.audit_program_catalog import REFERENCE_TYPE_NAMES, parse_reference
+
+            return parse_reference(_reference_groups(), REFERENCE_TYPE_NAMES)
+
+    @contextmanager
+    def fake_profile(root, kind):
+        yield tmp_path / 'profile'
+
+    @contextmanager
+    def fake_ca(playwright):
+        yield object()
+
+    def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
+        return _FakeContext(closed, close_error), object()
+
+    def no_cancel():
+        pass
+
+    def fake_playwright():
+        return object()
+
+    monkeypatch.setattr(load, 'temporary_profile', fake_profile)
+    monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
+    monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
+    monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
+    monkeypatch.setattr(load, 'AuditProgramApi', SyncApi)
+    monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
+    code = load.run_audit_program_load(
+        {'url': CASE_URL, 'account': '', 'mode': 'sync_catalog'}, tmp_path, 'synthetic-sync',
+        'msedge', True, events.append, check_cancel or no_cancel,
+        _FakeRequests(folder, [], lambda packet: {}), playwright_factory=fake_playwright)
+    return code, events, closed
+
+
+def _sync_staged_file(tmp_path):
+    return tmp_path / 'jobs' / 'synthetic-sync' / 'audit-program-catalog.staged.json'
+
+
+def test_worker_sync_stages_catalog_without_write_until_commit(tmp_path, monkeypatch):
+    from spt_desktop.audit_program_catalog import commit_staged_catalog, load_catalog
+
+    code, events, closed = _run_worker_sync(tmp_path, monkeypatch)
+    assert code == 0
+    assert closed == [True]
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'COMPLETE'
+    assert events[-1]['percent'] == 100
+    assert events[-1]['stage'] == 'audit_program'
+    assert _sync_staged_file(tmp_path).is_file()
+    assert not (tmp_path / 'audit-program-catalog.json').exists()
+    assert not (tmp_path / 'requests').exists()
+
+    commit_staged_catalog(tmp_path, 'synthetic-sync')
+    assert not _sync_staged_file(tmp_path).exists()
+    assert load_catalog(tmp_path)['working_papers']
+
+
+def test_worker_sync_stop_before_publication_preserves_catalog(tmp_path, monkeypatch):
+    from coretax_browser import CaptureCancelled
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+
+    save_catalog(tmp_path, load_bundled_catalog())
+    published = tmp_path / 'audit-program-catalog.json'
+    before = published.read_bytes()
+    calls = []
+
+    def stop_after_stage():
+        calls.append(True)
+        if len(calls) > 1:
+            raise CaptureCancelled('Stop requested')
+
+    code, events, closed = _run_worker_sync(
+        tmp_path, monkeypatch, check_cancel=stop_after_stage)
+    assert code == 4
+    assert closed == [True]
+    assert events[-1]['status'] == 'CANCELLED'
+    assert published.read_bytes() == before
+    assert not _sync_staged_file(tmp_path).exists()
+
+
+def test_worker_sync_close_failure_preserves_catalog(tmp_path, monkeypatch):
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+
+    save_catalog(tmp_path, load_bundled_catalog())
+    published = tmp_path / 'audit-program-catalog.json'
+    before = published.read_bytes()
+    code, events, closed = _run_worker_sync(
+        tmp_path, monkeypatch, close_error=OSError('synthetic close failure'))
+    assert code == 3
+    assert closed == [True]
+    assert events[-1]['status'] == 'BLOCKED'
+    assert published.read_bytes() == before
+    assert not _sync_staged_file(tmp_path).exists()
+
+
+def _finish_sync_controller(tmp_path, events, *, job_id='synthetic-sync', exit_code=0,
+                            cancel=False):
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, events.append)
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller._audit_program_sync = True
+    controller._audit_program_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    controller._percent = 90
+    controller.process = SimpleNamespace(
+        returncode=exit_code, poll=lambda: exit_code, stdin=io.StringIO(),
+        stdout=None, stderr=None)
+    controller._terminal = {
+        'job_id': job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'COMPLETE', 'percent': 100, 'output': None,
+        'message': 'Daftar referensi selesai.',
+    }
+    if cancel:
+        controller._cancel.set()
+    controller._finish(exit_code)
+    return controller
+
+
+def test_controller_publishes_staged_catalog_only_after_verified_complete(tmp_path):
+    from spt_desktop.audit_program_catalog import (
+        load_bundled_catalog, load_catalog, save_catalog, stage_catalog,
+    )
+
+    seed = load_bundled_catalog()
+    save_catalog(tmp_path, seed)
+    changed = load_bundled_catalog()
+    changed['methods']['AUDIT_METHODS_01'] = 'Langsung setelah sinkron'
+    stage_catalog(tmp_path, 'synthetic-sync', changed)
+    events = []
+    _finish_sync_controller(tmp_path, events)
+    assert events[-1]['status'] == 'COMPLETE'
+    assert load_catalog(tmp_path)['methods']['AUDIT_METHODS_01'] == 'Langsung setelah sinkron'
+    assert not _sync_staged_file(tmp_path).exists()
+
+
+def test_controller_stopped_or_rejected_sync_preserves_catalog(tmp_path):
+    from spt_desktop.audit_program_catalog import (
+        load_bundled_catalog, save_catalog, stage_catalog,
+    )
+
+    seed = load_bundled_catalog()
+    save_catalog(tmp_path, seed)
+    published = tmp_path / 'audit-program-catalog.json'
+    before = published.read_bytes()
+    changed = load_bundled_catalog()
+    changed['methods']['AUDIT_METHODS_01'] = 'Langsung setelah sinkron'
+
+    for label, options in (
+            ('stopped', {'cancel': True}),
+            ('exit mismatch', {'exit_code': 1})):
+        job = f'synthetic-{label.replace(" ", "-")}'
+        stage_catalog(tmp_path, job, changed)
+        events = []
+        _finish_sync_controller(
+            tmp_path, events, job_id=job, exit_code=options.get('exit_code', 0),
+            cancel=options.get('cancel', False))
+        assert events[-1]['status'] in ('CANCELLED', 'ERROR')
+        assert published.read_bytes() == before
+        assert not (tmp_path / 'jobs' / job / 'audit-program-catalog.staged.json').exists()
