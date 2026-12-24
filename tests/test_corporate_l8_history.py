@@ -6,7 +6,6 @@ import json
 import pytest
 
 import coretax_json as adapter
-from coretax_json import JsonSafetyError
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from support_json_network import exchange
 from test_corporate_component_lifetime import setup, selected, begin, navigate, LIST, DETAIL, SCOPE
@@ -36,7 +35,7 @@ def test_l8_history_missing_or_wrongly_typed_fact_is_fatal(key, mutation):
     value = proof()
     if mutation == 'missing': del value[key]
     else: value[key] = 1
-    with pytest.raises(JsonSafetyError):
+    with pytest.raises(adapter.JsonSafetyError):
         validate(value)
 
 
@@ -45,7 +44,7 @@ def test_l8_history_missing_or_wrongly_typed_fact_is_fatal(key, mutation):
 def test_l8_history_qualifying_facts_must_be_exact_true(key, value):
     item = proof()
     item[key] = value
-    with pytest.raises(JsonSafetyError):
+    with pytest.raises(adapter.JsonSafetyError):
         validate(item)
 
 
@@ -56,7 +55,7 @@ def test_l8_history_qualifying_facts_must_be_exact_true(key, value):
 def test_l8_history_known_binding_changes_or_extra_fields_are_fatal(key, value):
     item = proof()
     item[key] = value
-    with pytest.raises(JsonSafetyError):
+    with pytest.raises(adapter.JsonSafetyError):
         validate(item)
 
 
@@ -172,7 +171,7 @@ def test_known_l8_root_history_change_is_fatal_even_if_final_owner_is_same(tmp_p
         capture.bind_detail_page(page)
         assert observe(capture) is not None
         guard.state['root_changed'] = True
-        with pytest.raises(JsonSafetyError):
+        with pytest.raises(adapter.JsonSafetyError):
             capture.drain()
     assert guard.disconnected and guard.disposed
 
@@ -217,5 +216,5 @@ def test_l8_history_manifest_or_descriptor_mutation_is_fatal(tmp_path, defect):
         manifest_path.write_bytes(raw)
         # Even a rehashed caller declaration cannot authorize malformed history.
         saved = {**changed, 'manifest': saved['manifest'], 'manifest_sha256': hashlib.sha256(raw).hexdigest()}
-        with pytest.raises(JsonSafetyError):
+        with pytest.raises(adapter.JsonSafetyError):
             checkpoint_bodies(tmp_path, saved, record, SCOPE)

@@ -1,10 +1,19 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    L7_BODY, L7_OWNER_CHAIN, L7_ROOT, L7_SUFFIXES, _CorporateNumber, _MAX_INTEGER,
-    _UnsupportedMetadata, _closed_form_complete, _closed_form_expectation, _evidence, _integer,
-    _number, _year, re
-)
+L7_BODY = _core.L7_BODY
+L7_OWNER_CHAIN = _core.L7_OWNER_CHAIN
+L7_ROOT = _core.L7_ROOT
+L7_SUFFIXES = _core.L7_SUFFIXES
+_CorporateNumber = _core._CorporateNumber
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_closed_form_complete = _core._closed_form_complete
+_closed_form_expectation = _core._closed_form_expectation
+_evidence = _core._evidence
+_integer = _core._integer
+_number = _core._number
+_year = _core._year
+re = _core.re
 
 
 def _l7_negative_profile(binding, *, root, payload, record, event, route, table):

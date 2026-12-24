@@ -1,7 +1,7 @@
 """Personal-use labels are real UI controls; no accounts or workers are used."""
 import gc
 import tkinter as tk
-from tkinter import ttk
+import tkinter.ttk as ttk
 
 import pytest
 

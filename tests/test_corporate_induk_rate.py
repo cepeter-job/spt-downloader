@@ -324,9 +324,7 @@ def test_v9_missing_start_changed_snapshot_is_still_fatal(monkeypatch):
 
 
 def test_rotated_providers_are_reviewed_for_induk_only():
-    from coretax_json import ORIGIN
-
-    prefix = ORIGIN + '/returnsheets/id-ID/'
+    prefix = adapter.ORIGIN + '/returnsheets/id-ID/'
     providers = {
         prefix + '525.98aaab04bf61e25a.js':
             'cf75194244f31615e63b0b4ebe6497a85da088005b8574feb5d743a7ec874239',

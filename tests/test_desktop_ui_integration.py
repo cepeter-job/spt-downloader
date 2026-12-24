@@ -221,7 +221,7 @@ def test_tools_opens_one_centered_dialog_and_restores_focus(window, dismissal):
 
 
 def test_tools_dialog_uses_compact_styles_without_changing_shell(window):
-    from tkinter import ttk
+    import tkinter.ttk as ttk
     root, app, _, _ = window
     style = ttk.Style(root)
     original = {name: (style.lookup(name, 'font'), style.lookup(name, 'padding'))

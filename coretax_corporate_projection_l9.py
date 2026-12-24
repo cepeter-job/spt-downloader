@@ -1,14 +1,41 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_REFERENCE_REQUESTS, Decimal, DecimalException, JsonSafetyError, L9_CENTS, L9_FIELDS,
-    L9_GRIDS, L9_GRID_COLUMNS, L9_GRID_HEADERS, L9_GRID_SPANS, L9_KEYS, L9_REFERENCE_KINDS,
-    L9_ROOT, L9_ROW_METADATA, L9_SIGNED, L9_SUB_UNIT, L9_TABLE_TOTALS, L9_UNPROJECTED_REASON,
-    ORIGIN, _CorporateNumber, _MAX_INTEGER, _UnsupportedMetadata, _corporate_contract_digest,
-    _corporate_integer, _corporate_request_key, _decimal, _evidence, _l3_digest_add,
-    _l3_stream_digest, _number, _project_corporate_catalog, datetime, deepcopy, localcontext, re,
-    sha256
-)
+CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
+Decimal = _core.Decimal
+DecimalException = _core.DecimalException
+JsonSafetyError = _core.JsonSafetyError
+L9_CENTS = _core.L9_CENTS
+L9_FIELDS = _core.L9_FIELDS
+L9_GRIDS = _core.L9_GRIDS
+L9_GRID_COLUMNS = _core.L9_GRID_COLUMNS
+L9_GRID_HEADERS = _core.L9_GRID_HEADERS
+L9_GRID_SPANS = _core.L9_GRID_SPANS
+L9_KEYS = _core.L9_KEYS
+L9_REFERENCE_KINDS = _core.L9_REFERENCE_KINDS
+L9_ROOT = _core.L9_ROOT
+L9_ROW_METADATA = _core.L9_ROW_METADATA
+L9_SIGNED = _core.L9_SIGNED
+L9_SUB_UNIT = _core.L9_SUB_UNIT
+L9_TABLE_TOTALS = _core.L9_TABLE_TOTALS
+L9_UNPROJECTED_REASON = _core.L9_UNPROJECTED_REASON
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_corporate_contract_digest = _core._corporate_contract_digest
+_corporate_integer = _core._corporate_integer
+_corporate_request_key = _core._corporate_request_key
+_decimal = _core._decimal
+_evidence = _core._evidence
+_l3_digest_add = _core._l3_digest_add
+_l3_stream_digest = _core._l3_stream_digest
+_number = _core._number
+_project_corporate_catalog = _core._project_corporate_catalog
+datetime = _core.datetime
+deepcopy = _core.deepcopy
+localcontext = _core.localcontext
+re = _core.re
+sha256 = _core.sha256
 
 
 def _apply_l9(binding, section, observed_forms, *, root, payload, record, event,

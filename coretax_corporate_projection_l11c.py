@@ -1,16 +1,40 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 import coretax_corporate_projection as _core
-from coretax_corporate_projection import (
-    CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_INDUK_REFERENCE_URLS, CORPORATE_L10_REFERENCE_URLS, CORPORATE_L11A_REFERENCE_URLS,
-    CORPORATE_L2_REFERENCE_URLS, CORPORATE_L3_REFERENCE_URLS, CORPORATE_L4_REFERENCE_URLS, CORPORATE_L9_REFERENCE_URLS,
-    CORPORATE_REFERENCE_REQUESTS, JsonSafetyError, L11C_AMOUNTS, L11C_BODY, L11C_COLUMNS,
-    L11C_HEADERS, L11C_ROOT, L11C_SPANS, L11C_TOTALS, ORIGIN,
-    _CorporateNumber, _MAX_INTEGER, _UnsupportedMetadata, _closed_form_complete,
-    _closed_form_expectation, _corporate_json, _decimal, _evidence,
-    _number, _reference_consumer_order, _reference_locale, _select_reference_version,
-    datetime, deepcopy, re, timedelta,
-    timezone,
-)
+CORPORATE_COUNTRY_REFERENCE_URL = _core.CORPORATE_COUNTRY_REFERENCE_URL
+CORPORATE_INDUK_REFERENCE_URLS = _core.CORPORATE_INDUK_REFERENCE_URLS
+CORPORATE_L10_REFERENCE_URLS = _core.CORPORATE_L10_REFERENCE_URLS
+CORPORATE_L11A_REFERENCE_URLS = _core.CORPORATE_L11A_REFERENCE_URLS
+CORPORATE_L2_REFERENCE_URLS = _core.CORPORATE_L2_REFERENCE_URLS
+CORPORATE_L3_REFERENCE_URLS = _core.CORPORATE_L3_REFERENCE_URLS
+CORPORATE_L4_REFERENCE_URLS = _core.CORPORATE_L4_REFERENCE_URLS
+CORPORATE_L9_REFERENCE_URLS = _core.CORPORATE_L9_REFERENCE_URLS
+CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
+JsonSafetyError = _core.JsonSafetyError
+L11C_AMOUNTS = _core.L11C_AMOUNTS
+L11C_BODY = _core.L11C_BODY
+L11C_COLUMNS = _core.L11C_COLUMNS
+L11C_HEADERS = _core.L11C_HEADERS
+L11C_ROOT = _core.L11C_ROOT
+L11C_SPANS = _core.L11C_SPANS
+L11C_TOTALS = _core.L11C_TOTALS
+ORIGIN = _core.ORIGIN
+_CorporateNumber = _core._CorporateNumber
+_MAX_INTEGER = _core._MAX_INTEGER
+_UnsupportedMetadata = _core._UnsupportedMetadata
+_closed_form_complete = _core._closed_form_complete
+_closed_form_expectation = _core._closed_form_expectation
+_corporate_json = _core._corporate_json
+_decimal = _core._decimal
+_evidence = _core._evidence
+_number = _core._number
+_reference_consumer_order = _core._reference_consumer_order
+_reference_locale = _core._reference_locale
+_select_reference_version = _core._select_reference_version
+datetime = _core.datetime
+deepcopy = _core.deepcopy
+re = _core.re
+timedelta = _core.timedelta
+timezone = _core.timezone
 
 
 def _l11c_integer(value):

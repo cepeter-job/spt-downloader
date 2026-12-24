@@ -2,7 +2,8 @@
 from copy import deepcopy
 from datetime import date
 import tkinter as tk
-from tkinter import messagebox, ttk
+import tkinter.messagebox as messagebox
+import tkinter.ttk as ttk
 
 from .kkp_plan import (
     MULTI_OBJECT_TAXES, TAXES, KkpRefused, inventory_display_rows, parse_input, preview_digest,

@@ -60,8 +60,8 @@ def test_invalid_collector_mode_precedes_directories_browser_and_run_mutation(tm
 def test_real_capture_and_decoder_supply_json_sections_without_dom_value_capture(tmp_path, monkeypatch):
     collector()
     case = Scenario(tmp_path, monkeypatch)
-    from coretax_json_capture import DetailJsonCapture
-    real_adapter, real_stream = native.adapt_corporate_detail, DetailJsonCapture.iter_bodies
+    import coretax_json_capture as capture_module
+    real_adapter, real_stream = native.adapt_corporate_detail, capture_module.DetailJsonCapture.iter_bodies
     adapted, streams, packets = [], [], []
     def stream(capture, *args, **kwargs):
         streams.append(capture)
@@ -72,7 +72,7 @@ def test_real_capture_and_decoder_supply_json_sections_without_dom_value_capture
         adapted.append((record, scope, deepcopy(observed_forms)))
         return real_adapter(bodies, record=record, scope=scope, observed_forms=observed_forms,
                             accept_financial_statement=accept_financial_statement)
-    monkeypatch.setattr(DetailJsonCapture, 'iter_bodies', stream)
+    monkeypatch.setattr(capture_module.DetailJsonCapture, 'iter_bodies', stream)
     monkeypatch.setattr(native, 'adapt_corporate_detail', adapt)
     monkeypatch.setattr(driver, 'adapt_corporate_detail', adapt, raising=False)
     result = case.collect()
