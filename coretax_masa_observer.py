@@ -5,6 +5,7 @@ import time
 
 from spt_desktop import diagnostics
 from coretax_json import ORIGIN, JsonSafetyError, _paginator_total
+from coretax_observer_gate import record_gate
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_masa_json import check_masa_request_identities
 
@@ -272,8 +273,7 @@ def _pages(events, endpoint, record_id, total):
 
 def _gate(name):
     """Record which strict gate refused native coverage (fixed enum only)."""
-    diagnostics.record('masa.observer_gate', masa_observer_gate=name)
-    return None
+    return record_gate('masa.observer_gate', 'masa_observer_gate', name)
 
 
 def _reacquire_failed_seed(page, view, tab, name, record, capture, endpoint,

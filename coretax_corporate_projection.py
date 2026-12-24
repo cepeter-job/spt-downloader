@@ -1,4 +1,5 @@
 """Source-bound corporate presentation with separately proved form branches."""
+from coretax_contract_literals import PPH_UNDER_OVERPAYMENT_SECTION, TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
 from copy import deepcopy  # noqa: F401 - re-exported for moved form slices.
 from datetime import datetime, timedelta, timezone  # noqa: F401
 from decimal import Decimal, DecimalException, localcontext  # noqa: F401
@@ -86,7 +87,7 @@ INDUK_ROOT = 'MainFormData'
 # coretax_badan_template._INDUK_IDENTITY declares them. A caption is never a
 # binding: every slot below also names the payload control it is read from.
 INDUK_IDENTITY_FIELDS = (
-    ('HEADER', 'TaxYear', 'Tahun Pajak/Bagian Tahun Pajak'),
+    ('HEADER', 'TaxYear', TAX_YEAR_OR_PART_LABEL),
     ('HEADER', 'Status', 'Status'),
     ('HEADER', 'AccountingPeriodStart', 'Periode Pembukuan'),
     ('HEADER', 'AccountingPeriodEnd', 'Periode Pembukuan'),
@@ -182,9 +183,9 @@ INDUK_SUBMITTED_FIELDS = (
     ('E. PENGURANG PPh TERUTANG', 'TotalIncomeTaxOverseas', '13. Apakah terdapat kredit pajak yang dibayarkan di luar negeri dan/atau dipotong/pungut oleh pihak lain? / Tidak / Ya'),
     ('E. PENGURANG PPh TERUTANG', 'InstallmentOfIncome', '14. Angsuran PPh Pasal 25'),
     ('E. PENGURANG PPh TERUTANG', 'NoticeOfCollection', '15. Surat Tagihan Pajak PPh Pasal 25 (hanya pokok pajak)'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'UnderpaymentIncomeTax', '17.a. PPh yang Kurang/Lebih Bayar'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'TotalApprovalInstallment', '17.b. Apakah terdapat Surat Keputusan Persetujuan Pengangsuran atau Penundaan Pembayaran Pajak? / Tidak / Ya'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'IncomeTaxMustPaid', '17.c. PPh yang masih harus dibayar atau lebih dibayar'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'UnderpaymentIncomeTax', '17.a. PPh yang Kurang/Lebih Bayar'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'TotalApprovalInstallment', '17.b. Apakah terdapat Surat Keputusan Persetujuan Pengangsuran atau Penundaan Pembayaran Pajak? / Tidak / Ya'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'IncomeTaxMustPaid', '17.c. PPh yang masih harus dibayar atau lebih dibayar'),
 )
 # Original fixed-point no-activity submitted profile. These three inputs
 # are predicates, never aliases for the blank-name amount caption controls.
@@ -198,7 +199,7 @@ INDUK_INACTIVE_FIELDS = (
      '3. Apakah Wajib Pajak menerima atau memperoleh penghasilan yang tidak termasuk objek pajak? * / Tidak / Ya'),
     ('E. PENGURANG PPh TERUTANG', 'TotalIncomeTaxDeduction',
      '16. Apakah Wajib Pajak memperoleh Fasilitas Pengurangan PPh Badan? * / Tidak / Ya'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'UnderpaymentIncomeDueAmended',
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'UnderpaymentIncomeDueAmended',
      '18.b. PPh yang kurang atau lebih bayar karena pembetulan'),
 )
 
@@ -538,8 +539,8 @@ _INDUK_INDEPENDENT_KINDS = (INDUK_INDEPENDENT_KIND, INDUK_LIVE_KIND)
 _INDUK_FISCAL_KINDS = (INDUK_FISCAL_KIND, INDUK_AMENDMENT_KIND)
 _INDUK_DEPENDENT_KINDS = (INDUK_DEPENDENT_KIND, *_INDUK_FISCAL_KINDS)
 INDUK_AMENDMENT_FIELDS = (
-    ('F. PPh KURANG/LEBIH BAYAR', 'ReplacementPrevious', 'Ganti SPT sebelumnya'),
-    ('F. PPh KURANG/LEBIH BAYAR', 'UnderpaymentIncomeInAmended',
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'ReplacementPrevious', 'Ganti SPT sebelumnya'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'UnderpaymentIncomeInAmended',
      '18.a. PPh yang kurang atau lebih bayar pada SPT yang dibetulkan / Ganti SPT sebelumnya'),
     INDUK_INACTIVE_FIELDS[-1],
 )
@@ -821,7 +822,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
             raise _UnsupportedMetadata('unsupported_corporate_semantic_binding')
         fields = record.get('source_fields', {})
         route = (ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-            str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+            str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                     fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))))
         literal_model = record.get('meta', {}).get('Model SPT')
         model = ('NORMAL' if literal_model == 'Normal' else 'AMENDMENT'

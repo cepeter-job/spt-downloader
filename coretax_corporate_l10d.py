@@ -3,6 +3,7 @@
 The raw response and generic evidence table remain authoritative. This owner
 cannot enable a native capture or a worksheet by itself.
 """
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 from datetime import date
 import re
 
@@ -307,7 +308,7 @@ def collect_original_custody(binding, observed_forms, *, root, payload, record, 
         raise _UnsupportedMetadata('unverified_corporate_l10d_loaded_pins')
     fields = record.get('source_fields', {})
     route = (ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true')
     if (offer['route'] != route or offer['route'] != event['frame_url']
             or record.get('source_status') != 'SPT Dilaporkan'

@@ -4,10 +4,10 @@ from pathlib import Path
 import re
 
 from coretax_template_cells import (load_template_workbook, _key, _write, _mapping,
-                                    _grow, _table_projection, _compact_rows,
-                                    _whole_accounting, _parse_percent_rate,
+                                    _grow, _table_projection, _parse_percent_rate,
                                     _unmapped_identities,
-                                    _write_amount as _shared_write_amount)
+                                    _write_amount as _shared_write_amount,
+                                    _compact_layout as _shared_compact_layout)
 
 
 RESOURCE = Path(__file__).resolve().parent / 'resources' / 'pph21_format.xlsx'
@@ -299,10 +299,9 @@ def _appendix(sheet, form, sections):
 
 
 def _compact_layout(sheet, form, deleted):
-    _whole_accounting(sheet)
     if form in ('l-ia', 'l-ib'):
         deleted = set(deleted) | {3}
-    _compact_rows(sheet, deleted)
+    return _shared_compact_layout(sheet, deleted, whole_accounting=True, validate=True)
 
 
 def render_template_form(sheet, form, sections):

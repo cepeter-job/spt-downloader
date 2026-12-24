@@ -1,4 +1,5 @@
 """MPN native period/coverage investigations and scoped-only native proofs."""
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 from contextlib import ExitStack
 from copy import deepcopy
 import hashlib
@@ -137,7 +138,7 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
                 or not ui.catalog_frozen or ui.reference_raw is None
                 or hashlib.sha256(ui.reference_raw).hexdigest() != catalog_sha256
                 or period_plan(ui.reference_raw, ui.run['year']) != plan
-                or ui.list_snapshot.get('request', {}).get('TaxpayerAggregateIdentifier') != ui.taxpayer):
+                or ui.list_snapshot.get('request', {}).get(TAXPAYER_AGGREGATE_FIELD) != ui.taxpayer):
             raise MpnSafetyError('MPN scoped coverage bootstrap ownership changed')
     elif not prepared:
         if baseline_query is not None:
@@ -204,7 +205,7 @@ def scan(ui, expected, plan, directory, *, scoped, max_pages, baseline_query=Non
             # with an explicit diagnostic state and never a capture binding.
             if (not isinstance(rows, list) or any(
                     not isinstance(row, dict)
-                    or row.get('TaxpayerAggregateIdentifier') != ui.taxpayer
+                    or row.get(TAXPAYER_AGGREGATE_FIELD) != ui.taxpayer
                     or row.get('TaxpayerTIN') != ui.run['npwp'] for row in rows)):
                 raise MpnSafetyError('MPN experimental response owner is unproved')
             total_bytes += len(raw)
@@ -577,7 +578,7 @@ def replay_coverage_pages(run, directory, receipt, initial, expected, check_canc
             for row in rows:
                 if (not isinstance(row, dict) or not _identity(row.get('RecordId'))
                         or row['RecordId'] in actual
-                        or row.get('TaxpayerAggregateIdentifier') != run['mpn']['taxpayer_id']
+                        or row.get(TAXPAYER_AGGREGATE_FIELD) != run['mpn']['taxpayer_id']
                         or row.get('TaxpayerTIN') != run['npwp'] or row.get('IsCancelled') is not False
                         or not mpn_parent_matches_scope(row, DEBIT_NONZERO_INVENTORY)):
                     raise MpnSafetyError('MPN coverage original row identity changed')
@@ -713,10 +714,10 @@ def scoped_bootstrap_context(run, request, raw, catalog_raw, *, proof_format=SCO
     if (not isinstance(request, dict) or request.get('First') != 0
             or type(request.get('First')) is not int or request.get('Rows') != MPN_PROBE_PAGE_SIZE
             or type(request.get('Rows')) is not int
-            or request.get('TaxpayerAggregateIdentifier') != run['mpn']['taxpayer_id']
+            or request.get(TAXPAYER_AGGREGATE_FIELD) != run['mpn']['taxpayer_id']
             or not mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY)):
         raise MpnSafetyError('MPN scoped-only bootstrap query is unproved')
-    if (set(request) != {'TaxpayerAggregateIdentifier','First','Rows','SortField',
+    if (set(request) != {TAXPAYER_AGGREGATE_FIELD,'First','Rows','SortField',
                          'SortOrder','LanguageId','Filters'}
             or request['SortField'] != 'PostingDate' or type(request['SortOrder']) is not int
             or request['SortOrder'] != -1 or request['LanguageId'] not in ('en-US','id-ID')):
@@ -741,7 +742,7 @@ def scoped_bootstrap_context(run, request, raw, catalog_raw, *, proof_format=SCO
     for row in payload['Data']:
         if (not isinstance(row,dict) or not _identity(row.get('RecordId'))
                 or row['RecordId'] in parents
-                or row.get('TaxpayerAggregateIdentifier') != run['mpn']['taxpayer_id']
+                or row.get(TAXPAYER_AGGREGATE_FIELD) != run['mpn']['taxpayer_id']
                 or row.get('TaxpayerTIN') != run['npwp'] or row.get('IsCancelled') is not False
                 or not mpn_parent_matches_scope(row,DEBIT_NONZERO_INVENTORY)):
             raise MpnSafetyError('MPN scoped-only bootstrap parent identity changed')
@@ -911,7 +912,7 @@ def scoped_inventory_pages(ui,context,max_pages):
         for row in rows:
             identifier=row.get('RecordId')
             if (not _identity(identifier) or identifier in actual
-                    or row.get('TaxpayerAggregateIdentifier')!=ui.taxpayer
+                    or row.get(TAXPAYER_AGGREGATE_FIELD)!=ui.taxpayer
                     or row.get('TaxpayerTIN')!=ui.run['npwp'] or row.get('IsCancelled') is not False
                     or not mpn_parent_matches_scope(row,DEBIT_NONZERO_INVENTORY)
                     or type(row.get('PeriodCode')) is not str or row['PeriodCode'] not in selected):
@@ -966,8 +967,8 @@ def validate_scoped_only_proof(proof):
         raise MpnSafetyError('MPN scoped-only bootstrap declaration invalid')
     if proof['format'] == SCOPED_ONLY_DIRECT_FORMAT and (
             item['origin'] != SCOPED_BOOTSTRAP_ORIGIN
-            or not _identity(item['request'].get('TaxpayerAggregateIdentifier'))
-            or not mpn_scoped_bootstrap_matches(item['request'], item['request']['TaxpayerAggregateIdentifier'],
+            or not _identity(item['request'].get(TAXPAYER_AGGREGATE_FIELD))
+            or not mpn_scoped_bootstrap_matches(item['request'], item['request'][TAXPAYER_AGGREGATE_FIELD],
                                                 proof['source_pins'])):
         raise MpnSafetyError('MPN scoped-only direct bootstrap declaration invalid')
     total=0

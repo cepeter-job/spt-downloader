@@ -3,6 +3,10 @@
 from openpyxl import Workbook
 
 from coretax_badan_template import ACCOUNTING, _write_amount as badan_write_amount
+from coretax_masa_templates import (
+    _write_ppn_amount as masa_ppn_write_amount,
+    _write_unifikasi_amount as masa_unifikasi_write_amount,
+)
 from coretax_pph21 import _write_amount as pph21_write_amount
 from coretax_template_cells import _write_amount as shared_write_amount
 
@@ -85,3 +89,52 @@ def test_badan_wrapper_sets_accounting_and_normalizes_blank_marker():
     assert sheet['A1'].value == ''
     assert sheet['A1'].number_format == ACCOUNTING
     book.close()
+
+
+def test_masa_ppn_wrapper_matches_shared_default_contract():
+    cases = [
+        '1.234,56',
+        '-1.234,56',
+        '0',
+        '',
+        None,
+        'Rp. 1.234,56',
+        '1.234,567',
+        '1.234,125',
+        'abc',
+        5,
+        5.5,
+    ]
+    for value in cases:
+        got = _cell(masa_ppn_write_amount, value)
+        expected = _cell(shared_write_amount, value)
+        assert got[0] is None
+        assert got[1:] == expected[1:], (value, got, expected)
+
+
+def test_masa_unifikasi_wrapper_keeps_amount_validity_contract():
+    cases = [
+        ('1.234,56', True),
+        ('-1.234,56', True),
+        ('0', True),
+        ('', True),
+        (None, True),
+        ('Rp. 1.234,56', False),
+        ('1.234,567', False),
+        ('abc', False),
+        (5, True),
+        (5.5, True),
+    ]
+    for value, valid in cases:
+        book = Workbook()
+        sheet = book.active
+        try:
+            assert masa_unifikasi_write_amount(sheet, 1, 1, value) is valid
+            expected = _cell(shared_write_amount, value)
+            assert (
+                sheet['A1'].value,
+                sheet['A1'].data_type,
+                sheet['A1'].number_format,
+            ) == expected[1:]
+        finally:
+            book.close()

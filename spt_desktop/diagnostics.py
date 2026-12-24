@@ -108,8 +108,8 @@ _CORPORATE_FORM_NAMES = frozenset({
     'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C'})
 # Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
 _RUNTIME_RESOURCE_NAMES = frozenset((
-    'coretax.py', 'coretax_browser.py', 'coretax_capture_budget.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_inventory.py',
-    'coretax_portal_request.py', 'coretax_l3b_native.py', 'coretax_l9_pagination.py',
+    'coretax.py', 'coretax_browser.py', 'coretax_capture_budget.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_contract_literals.py', 'coretax_inventory.py',
+    'coretax_portal_request.py', 'coretax_observer_gate.py', 'coretax_l3b_native.py', 'coretax_l9_pagination.py',
     'coretax_resume.py',
     'coretax_resume_layout.py', 'resources/resume_format.xlsx',
     'coretax_run_json.py',
@@ -426,8 +426,10 @@ ENUMS = {
         'binding', 'document', 'route_policy', 'owner', 'guard', 'locale', 'timezone',
         'initial_request', 'initial_query', 'initial_packet', 'initial_payload', 'marker_total',
         'page_plan', 'page_guard', 'page_transport', 'page_auth', 'page_packet', 'page_payload',
-        'final_guard', 'request_inventory', 'budget', 'stale_document', 'driver_error', 'verified'}),
+        'final_guard', 'request_inventory', 'recovery_ownership',
+        'budget', 'stale_document', 'driver_error', 'verified'}),
     'masa_direct_role': frozenset({'ppn', 'unifikasi', 'pph21', 'unresolved'}),
+    'masa_direct_quarantine_reason': frozenset({'seed_failed'}),
     'masa_seed_reacquire': frozenset({'reacquired', 'no_fresh_seed', 'already_attempted', 'invalid'}),
     'failed_endpoint_role': frozenset({'unifikasi_primary', 'unifikasi_list_i_bpu',
         'unifikasi_list_i_bpnr', 'unifikasi_list_ii_sp', 'unifikasi_list_ii_cy',
@@ -562,6 +564,9 @@ COUNTERS = frozenset({
     'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',
     'ownership_repaired_count',
     'l3b_native_offset', 'l9_pagination_offset',
+    'masa_direct_attempted_endpoints', 'masa_direct_completed_endpoints', 'masa_direct_pages',
+    'masa_direct_quarantined_endpoints', 'masa_direct_reacquire_attempted_endpoints',
+    'masa_direct_reacquired_endpoints', 'masa_direct_total',
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
     'kkp_grid_pages', 'kkp_grid_read_timeouts', 'kkp_api_status',
     'audit_program_api_status',

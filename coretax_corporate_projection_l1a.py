@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import BALANCE_SHEET_SECTION, TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 L1A_COUNTS = _core.L1A_COUNTS
 L1A_KIND = _core.L1A_KIND
@@ -41,7 +42,7 @@ def _apply_l1a(binding, section, observed_forms, *, root, payload, record, event
         raise _UnsupportedMetadata('unverified_corporate_l1a_binding')
     fields, main = record.get('source_fields', {}), root.get('MainFormData')
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -103,7 +104,7 @@ def l1a_projection_complete(section, report, contract, coverage, events, binding
 
 def l1a_source_structure(index):
     return {'form': 'L1-A', 'component': f'rsh-citr-l1a-grid{index + 1}',
-            'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}
+            'groups': ['A. LAPORAN LABA RUGI' if index == 0 else BALANCE_SHEET_SECTION]}
 
 
 def project_l1a(form):

@@ -437,6 +437,13 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.progress.home">Beranda Coretax terdeteksi; membuka Pencarian WP untuk verifikasi sesi…</string>
   <string id="worker.progress.inventory">Membaca daftar SPT…</string>
   <string id="worker.progress.details">SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.detail_fallback">Sumber JSON beralih ke DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.detail_fallback.unsupported_tax">Sumber JSON tidak didukung untuk SPT ini; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.detail_fallback.forms_unavailable">Form JSON tidak tersedia; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.detail_fallback.capture_incomplete">Tangkapan JSON belum lengkap; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.detail_fallback.adapter_ineligible">Data JSON belum memenuhi syarat; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.detail_fallback.projection_incomplete">Proyeksi JSON belum lengkap; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
+  <string id="worker.progress.detail_fallback.coverage_incomplete">Cakupan JSON belum lengkap; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
   <string id="worker.progress.attachment">Lampiran L3-B: {attachment_done}/{attachment_total}.</string>
   <string id="worker.progress.attachment_unknown_total">Lampiran L3-B: {attachment_done} halaman; total belum diketahui.</string>
   <string id="worker.progress.mpn_scope">Memeriksa NPWP sebelum membaca MPN…</string>

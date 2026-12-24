@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+from coretax_contract_literals import BALANCE_SHEET_SECTION, TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 L1D_OMISSION_LAYOUT = _core.L1D_OMISSION_LAYOUT
 ORIGIN = _core.ORIGIN
@@ -44,7 +45,7 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
         raise _UnsupportedMetadata('missing_corporate_l1d_component_lifetime')
     fields = record.get('source_fields', {})
     route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get('TaxpayerAggregateIdentifier'), record['record_id'],
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
                                 fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
     literal = record.get('meta', {}).get('Model SPT')
     model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
@@ -82,7 +83,7 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
         raise _UnsupportedMetadata('unverified_corporate_l1d_table_catalog')
     for index, table in enumerate(tables):
         structure = {'form': 'L1-D', 'component': f'rsh-citr-l1d-grid{index + 1}',
-                     'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}
+                     'groups': ['A. LAPORAN LABA RUGI' if index == 0 else BALANCE_SHEET_SECTION]}
         if (not isinstance(table, dict)
                 or set(table) != {'component', 'headers', 'footer_spans', 'source_structure'}
                 or table['component'] != structure['component'] or table['source_structure'] != structure):
@@ -191,7 +192,7 @@ def _l1d_source_contract(root, payload, event, proof):
                 'footer_spans': [[1] * (10 if i == 0 else 3)], 'body_row_count': len(rows),
                 'source_total': len(rows), 'complete': True, 'source_structure': {'form': 'L1-D',
                     'component': f'rsh-citr-l1d-grid{i+1}',
-                    'groups': ['A. LAPORAN LABA RUGI' if i == 0 else 'B. LAPORAN POSISI KEUANGAN']}}
+                    'groups': ['A. LAPORAN LABA RUGI' if i == 0 else BALANCE_SHEET_SECTION]}}
 
     tables = [table(0, body, footer)]
     for i, key in enumerate(('L1dAssets', 'L1dLiabilitiesAndEquity'), 1):
@@ -369,7 +370,7 @@ def project_l1d(form, *, migrated, headers, footer_spans, tax_type, locale, time
             'footer_spans': deepcopy(footer_spans[index]), 'body_row_count': len(rows),
             'source_total': len(rows), 'complete': True, 'source_structure': {'form': 'L1-D',
                 'component': f'rsh-citr-l1d-grid{index + 1}',
-                'groups': ['A. LAPORAN LABA RUGI' if index == 0 else 'B. LAPORAN POSISI KEUANGAN']}}
+                'groups': ['A. LAPORAN LABA RUGI' if index == 0 else BALANCE_SHEET_SECTION]}}
 
     tables = [table(0, body, footer)]
     for index, root in enumerate(('L1dAssets', 'L1dLiabilitiesAndEquity'), 1):

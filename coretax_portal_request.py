@@ -87,7 +87,34 @@ CORETAX_BROWSER_REQUEST = r"""async (request) => {
         }
         if (profiling) profile.headersMs = performance.now() - fetchStarted;
         const bodyStarted = profiling ? performance.now() : 0;
-        text = await response.text();
+        if (!response.body) {
+            text = await response.text();
+        } else {
+            // Read incrementally and enforce the character budget while streaming so an
+            // oversized or stalled body is aborted early instead of fully buffering before
+            // the size check below. Lenient UTF-8 decoding matches response.text(): invalid
+            // bytes become replacement characters and fail JSON.parse, as on the old path.
+            // The rawResponse branch keeps its own byte-budget reader and response gates.
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            const parts = [];
+            let chars = 0;
+            let aborted = false;
+            while (true) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                const chunk = decoder.decode(value, {stream: true});
+                chars += chunk.length;
+                parts.push(chunk);
+                if (chars > request.maxChars) {
+                    aborted = true;
+                    controller.abort();
+                    break;
+                }
+            }
+            if (!aborted) parts.push(decoder.decode());
+            text = parts.join('');
+        }
         if (profiling) {
             const bodyFinished = performance.now();
             profile.bodyMs = bodyFinished - bodyStarted;

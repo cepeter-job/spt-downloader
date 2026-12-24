@@ -91,6 +91,50 @@ def test_worker_forwards_masa_direct_grid_default_for_json_first(
     }
 
 
+def test_worker_emits_one_reviewed_progress_line_for_json_dom_fallback(tmp_path, monkeypatch):
+    from spt_desktop.event_messages import annotate_message
+    module = worker()
+    state = {}
+    synthetic_browser(module, monkeypatch, state)
+    run = fixture_run()
+    run['inventory_complete'] = True
+
+    def inventory(page, npwp, year, basis, folder, **kwargs):
+        (folder / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
+        return run
+
+    monkeypatch.setattr(module, 'collect_inventory', inventory)
+
+    def details(page, data, folder, **kwargs):
+        data['records'][4]['detail_source'] = {
+            'version': 1, 'requested': 'json-first', 'used': 'dom',
+            'source_reason': 'capture_incomplete'}
+        data['complete'] = True
+        for ordinal in range(1, len(data['records']) + 1):
+            kwargs['on_progress'](data, ordinal)
+        return data
+
+    monkeypatch.setattr(module, 'collect_details', details)
+    monkeypatch.setattr(module, 'downloads_folder', lambda: tmp_path / 'Downloads')
+
+    def choose(kind, payload, percent):
+        assert kind == 'selection'
+        return {'selected_ids': [record['record_id'] for record in payload['records']]}
+
+    messages = []
+    result = module.run_job('0000000000000001', '2025', tmp_path / 'workspace',
+                            'synthetic-masa-fallback', 'msedge', True, messages.append,
+                            lambda: False, requests=SimpleNamespace(request=choose),
+                            detail_source='json-first')
+    assert result == 0
+    coded = [annotate_message(event, 'export') for event in messages if 'message' in event]
+    fallbacks = [event for event in coded
+                 if event.get('message_code', '').startswith('progress.detail_fallback')]
+    assert len(fallbacks) == 1
+    assert fallbacks[0]['message_code'] == 'progress.detail_fallback.capture_incomplete'
+    assert (fallbacks[0]['processed'], fallbacks[0]['total'], fallbacks[0]['verified']) == (5, 5, 5)
+
+
 @pytest.mark.parametrize('scoped_only', [False, True])
 def test_mpn_tool_publishes_without_collecting_or_selecting_spt(tmp_path, monkeypatch, scoped_only):
     module = worker()

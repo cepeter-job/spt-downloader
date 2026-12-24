@@ -524,6 +524,26 @@ MESSAGES = {
         "Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.", (), True),
 }
 
+DETAIL_FALLBACK_CODES = {
+    reason: 'progress.detail_fallback.' + reason
+    for reason in ('unsupported_tax', 'forms_unavailable', 'capture_incomplete',
+                   'adapter_ineligible', 'projection_incomplete', 'coverage_incomplete')
+}
+DEFAULT_DETAIL_FALLBACK_CODE = 'progress.detail_fallback'
+DETAIL_FALLBACK_TEXT = {
+    DEFAULT_DETAIL_FALLBACK_CODE: 'Sumber JSON beralih ke DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.',
+    DETAIL_FALLBACK_CODES['unsupported_tax']: 'Sumber JSON tidak didukung untuk SPT ini; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.',
+    DETAIL_FALLBACK_CODES['forms_unavailable']: 'Form JSON tidak tersedia; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.',
+    DETAIL_FALLBACK_CODES['capture_incomplete']: 'Tangkapan JSON belum lengkap; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.',
+    DETAIL_FALLBACK_CODES['adapter_ineligible']: 'Data JSON belum memenuhi syarat; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.',
+    DETAIL_FALLBACK_CODES['projection_incomplete']: 'Proyeksi JSON belum lengkap; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.',
+    DETAIL_FALLBACK_CODES['coverage_incomplete']: 'Cakupan JSON belum lengkap; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.',
+}
+for _code, _text in DETAIL_FALLBACK_TEXT.items():
+    MESSAGES[_code] = MessageSpec(
+        'worker.' + _code, 'progress', 'details', None, 'export', 'none',
+        _text, ('processed', 'total', 'verified'), False)
+
 UNKNOWN_CODE = 'message_unavailable'
 UNKNOWN_KEY = 'worker.message.unavailable'
 MESSAGE_KEYS = frozenset(spec.key for spec in MESSAGES.values()) | {UNKNOWN_KEY}
