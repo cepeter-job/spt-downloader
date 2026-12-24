@@ -2738,6 +2738,68 @@ def test_controller_pre_dispatch_cancel_without_progress_is_cancelled(tmp_path, 
     assert terminal['message_code'] == 'kkp_ews_upload.controller_cancelled'
 
 
+def test_controller_partial_terminal_exit_mismatch_preserves_upload_caution(
+        tmp_path, monkeypatch):
+    folder, _ = _upload_folder(tmp_path)
+    jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
+    terminal_message = (
+        'Status unggahan KKP EWS tidak dapat dipastikan (1/2 terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'progress', 'stage': 'kkp_ews_upload',
+        'percent': 50, 'message': 'KKP EWS terunggah 1/2.',
+        'processed': 1, 'total': 2, 'verified': 1,
+    })
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
+        'status': 'PARTIAL', 'percent': 99, 'output': str(folder),
+        'message': terminal_message, 'verified': 1, 'total': 2,
+        'message_code': 'kkp_ews_upload.partial_uncertain',
+    })
+    assert controller.poll() is True
+    process.returncode = 1
+    assert controller.poll() is False
+    assert job.closed and not controller.active
+    terminal = events[-1]
+    assert terminal['status'] == 'PARTIAL'
+    assert terminal['output'] == str(folder.resolve())
+    assert terminal['verified'] == 1 and terminal['total'] == 2
+    assert terminal['message'] == terminal_message
+    assert terminal['message_code'] == 'kkp_ews_upload.partial_uncertain'
+
+
+def test_controller_error_terminal_after_upload_progress_preserves_uncertain(
+        tmp_path, monkeypatch):
+    folder, _ = _upload_folder(tmp_path)
+    jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)
+    monkeypatch.setattr(jobs, 'downloads_folder', lambda: tmp_path)
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'progress', 'stage': 'kkp_ews_upload',
+        'percent': 50, 'message': 'KKP EWS terunggah 1/2.',
+        'processed': 1, 'total': 2, 'verified': 1,
+    })
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
+        'status': 'ERROR', 'percent': 99, 'output': None,
+        'message': 'Worker berhenti setelah kegagalan cleanup.',
+        'message_code': 'kkp_ews_upload.error',
+    })
+    assert controller.poll() is True
+    process.returncode = 1
+    assert controller.poll() is False
+    assert job.closed and not controller.active
+    terminal = events[-1]
+    assert terminal['status'] == 'PARTIAL'
+    assert terminal['output'] == str(folder.resolve())
+    assert terminal['verified'] == 1 and terminal['total'] == 2
+    assert terminal['message'] == (
+        'Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan '
+        '(1/2 terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+    assert terminal['message_code'] == 'kkp_ews_upload.controller_uncertain'
+
+
 def test_controller_stop_keeps_final_upload_complete_acknowledgement(tmp_path, monkeypatch):
     folder, _ = _upload_folder(tmp_path)
     jobs, controller, process, job, events = _controller_upload_harness(tmp_path, folder)

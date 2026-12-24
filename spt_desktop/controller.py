@@ -101,7 +101,15 @@ def _preserved_upload_terminal(controller, event):
         return event, False, False
     if (event is not None and event.get('status') in ('COMPLETE', 'PARTIAL')
             and isinstance(event.get('output'), str) and event.get('output')):
-        return event, True, False
+        # Terminal PARTIAL pekerja sudah berisi hasil tulis konservatif. Jika
+        # proses mati/gagal cleanup sebelum exit code yang cocok, jangan tukar
+        # dengan ERROR generik yang menghapus hitungan dan peringatan eksplisit.
+        preserve_exit_mismatch = event.get('status') == 'PARTIAL'
+        return event, True, preserve_exit_mismatch
+    if event is not None and event.get('status') == 'ERROR':
+        interrupted = _interrupted_upload_event(controller)
+        if interrupted is not None:
+            return interrupted, True, True
     # Hitungan unggahan hanya ada setelah fase unggah berjalan. Terminal yang
     # hilang berarti hasil tulis belum pasti, baik karena Stop maupun crash;
     # batal sebelum dispatch tanpa hitungan jatuh ke CANCELLED biasa.
