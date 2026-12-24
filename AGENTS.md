@@ -19,7 +19,7 @@ Start with the [code map](docs/peta-kode.md) and read **only the relevant sectio
 
 ## Merge readiness
 
-When a PR is ready to merge, give a conclusion report about the PR before merging: exact head and base, diff scope, review state, required checks and exact-head hosted evidence, unresolved blockers (including unresolved review threads), residual risks, and a clear merge recommendation.
+When a PR is ready to merge, give a conclusion report about the PR before merging: what the PR does, what has been done in the PR (changes, tests, review fixes), and the expected result (behavior and CI impact, residual risks), with exact head and base, review state, required checks and exact-head hosted evidence, unresolved blockers (including unresolved review threads), and a clear merge recommendation.
 
 ## Output contract
 
