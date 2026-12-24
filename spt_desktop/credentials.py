@@ -86,6 +86,15 @@ def _read_credential(target: str, *, read_blob: bool = True) -> tuple[str, bytes
         blob = ctypes.string_at(credential.CredentialBlob, credential.CredentialBlobSize)
         return credential.UserName or '', blob
     finally:
+        # CredRead allocates the plaintext blob for the caller; overwrite that
+        # OS-held copy before release, mirroring the write-side buffer wipe.
+        # The copied Python bytes/str are immutable and cannot be zeroed.
+        try:
+            read = allocated.contents
+            if read.CredentialBlob and 0 < read.CredentialBlobSize <= _MAX_BLOB:
+                ctypes.memset(read.CredentialBlob, 0, read.CredentialBlobSize)
+        except Exception:  # nosec B110 - zeroing is best-effort; CredFree must still run
+            pass
         api.CredFree(allocated)
 
 
