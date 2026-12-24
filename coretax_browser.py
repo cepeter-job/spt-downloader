@@ -4626,6 +4626,24 @@ def _report_attachment_fallback(capture, corporate):
         capture.report_attachment_fallback()
 
 
+def _masa_direct_detail_fields(manifest, detail_source, source_used, source_reason):
+    fields = {'source_requested': detail_source, 'source_used': source_used,
+              'source_reason': source_reason}
+    masa_direct = manifest.get('masa_direct') if isinstance(manifest, dict) else None
+    if isinstance(masa_direct, dict):
+        fields.update(
+            masa_direct_gate=masa_direct.get('last_gate'),
+            masa_direct_attempted_endpoints=masa_direct.get('attempted_endpoints'),
+            masa_direct_quarantine_reason=masa_direct.get('quarantine_reason'),
+            masa_direct_quarantined_endpoints=masa_direct.get('quarantined_endpoints'),
+            masa_direct_reacquire_attempted_endpoints=masa_direct.get('reacquire_attempted_endpoints'),
+            masa_direct_reacquired_endpoints=masa_direct.get('reacquired_endpoints'),
+            masa_direct_completed_endpoints=masa_direct.get('completed_endpoints'),
+            masa_direct_pages=masa_direct.get('pages'),
+            masa_direct_total=masa_direct.get('total'))
+    return fields
+
+
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
     if detail_source not in ('json-first', 'json-only'):
         raise ValueError('JSON detail capture requires json-first or json-only')
@@ -4724,10 +4742,11 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     if not eligible:
         _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
     source_used = 'json' if eligible else 'none' if strict else 'dom'
-    diagnostics.record('detail.source', source_requested=detail_source,
-                       source_used=source_used, source_reason=source_reason)
+    detail_source_fields = _masa_direct_detail_fields(
+        manifest, detail_source, source_used, source_reason)
+    diagnostics.record('detail.source', **detail_source_fields)
     audit = {'version': 1, 'requested': detail_source, 'used': source_used,
-             'capture': manifest}
+             'source_reason': source_reason, 'capture': manifest}
     if decoded is not None:
         audit.update(coverage=decoded['coverage'], json=decoded['provenance'])
     audit['projection'] = {'complete': projection_complete}

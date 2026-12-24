@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 import time
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
@@ -467,8 +467,26 @@ def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
         assert replayed['eligible'] and replayed['coverage']['complete']
         assert replayed['sections'] == result['sections']
         events = [row for row in diagnostic_records(diag_root) if row['event'] == 'masa.ppn_direct_acquisition']
+        assert manifest['masa_direct'] == {
+            'enabled': True,
+            'last_gate': 'verified',
+            'attempted_endpoints': 6,
+            'quarantined_endpoints': 0,
+            'quarantine_reason': None,
+            'reacquire_attempted_endpoints': 0,
+            'reacquired_endpoints': 0,
+            'completed_endpoints': 6,
+            'pages': sum(event['pages'] for event in events),
+            'total': sum(event['total'] for event in events),
+        }
         assert len(events) == 6
         assert all(e['status'] == 'COMPLETE' and e['masa_direct_gate'] == 'verified' for e in events)
+        assert result['detail_source']['source_reason'] == 'native_verified'
+        detail_event = next(row for row in diagnostic_records(diag_root)
+                            if row['event'] == 'detail.source')
+        assert detail_event['masa_direct_attempted_endpoints'] == 6
+        assert detail_event['masa_direct_pages'] == sum(event['pages'] for event in events)
+        assert detail_event['masa_direct_total'] == sum(event['total'] for event in events)
         a2_event = next(e for e in events if e['table_ordinal'] == 2)
         assert a2_event['pages'] == 1 + len(expected) and a2_event['total'] == total
 
@@ -710,6 +728,43 @@ def test_unifikasi_failed_seed_reacquired_by_tab_reentry(browser, tmp_path, monk
         failed = [row for row in diagnostic_records(diag_root)
                   if row['event'] == 'json.request_failed']
         assert [e['failed_endpoint_role'] for e in failed] == ['unifikasi_attachment_i']
+    finally:
+        fixture.context.close()
+
+
+def test_unifikasi_recovery_ownership_refusal_reaches_detail_source(browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: {
+        'sections': [{'name': 'DOM', 'fields': [], 'tables': [], 'text': ''}],
+        'capture_complete': True, 'attachments': [], 'errors': []})
+    diag_root = tmp_path / 'diag'
+    fixture = DirectUnifikasiFixture(browser, defect='failed-seed')
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='unifikasi') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            monkeypatch.setattr(capture, 'wait_masa_seed',
+                                lambda endpoint, **kwargs: True)
+            with diagnostics.session(diag_root, 'worker') as log:
+                result = driver._hybrid_detail(
+                    fixture.page, fixture.record, SCOPE, tmp_path, capture, 50, None)
+                manifest = capture.drain()
+                assert log.flush()
+        assert result['detail_source']['used'] == 'dom'
+        assert manifest['masa_direct']['last_gate'] == 'recovery_ownership'
+        assert manifest['masa_direct']['attempted_endpoints'] >= 1
+        rows = diagnostic_records(diag_root)
+        direct = [row for row in rows
+                  if row['event'] == 'masa.unifikasi_direct_acquisition']
+        assert any(row.get('masa_direct_gate') == 'recovery_ownership' for row in direct)
+        source = [row for row in rows if row['event'] == 'detail.source']
+        assert source[-1]['masa_direct_gate'] == 'recovery_ownership'
+        assert (source[-1]['masa_direct_attempted_endpoints']
+                == manifest['masa_direct']['attempted_endpoints'])
     finally:
         fixture.context.close()
 
@@ -1508,7 +1563,14 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         _masa_reacquired_sequences={endpoint: 2} if defect == 'failed-seed' else {},
         _masa_seed_reacquire_attempted={endpoint} if defect == 'failed-seed' else set(),
         _masa_dispatch_active=0,
+        _masa_direct_attempted=set(),
+        _masa_direct_attempt_pages={},
+        _masa_direct_attempt_totals={},
     )
+    fake._note_masa_direct_attempt = MethodType(
+        DetailJsonCapture._note_masa_direct_attempt, fake)
+    fake._record_masa_direct_result = MethodType(
+        DetailJsonCapture._record_masa_direct_result, fake)
     table = SimpleNamespace(
         page=page if defect != 'binding' else SimpleNamespace(),
         element_handle=lambda **kw: None if defect == 'no-owner' else SimpleNamespace(dispose=dispose),
