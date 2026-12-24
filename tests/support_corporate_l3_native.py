@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 import support_json_corpus as corpus
+import support_corporate_native as shared
 from test_corporate_l1d_native import DETAIL, packet as fresh_packet
 from test_corporate_l11c_native import L11C_PINS
 from test_corporate_l3_projection import ROOT, HEADERS, SPANS, LABELS, inputs
@@ -17,9 +18,8 @@ GROUPS = ['A. PENGHASILAN DARI LUAR NEGERI', 'B. PPh YANG DIPOTONG/DIPUNGUT PIHA
 
 
 def request(first, record_id=None):
-    return {'ReturnSheetRecordId': record_id or corpus.RECORD_ID, 'PeriodYear': '2025', 'First': first,
-            'Rows': 10, 'SortField': 'WithholdingSlipsDate', 'SortOrder': 1,
-            'Filters': [], 'LanguageId': 'id-ID'}
+    return shared.request(first, record_id=record_id, period_year='2025',
+                          sort_field='WithholdingSlipsDate')
 
 
 def envelope(model='Normal', form=None, record_id=None):
@@ -28,17 +28,11 @@ def envelope(model='Normal', form=None, record_id=None):
         root['ReturnSheetRecordIdentifier'] = record_id
     root['MainFormData']['IsIncomeTaxOverseas'] = 1
     root[ROOT] = inputs()[0] if form is None else form
-    return {'IsSuccessful': True, 'Payload': {'TIN': corpus.NPWP, 'PeriodYear': 2025,
-        'IsDraft': True, 'ReturnSheetStatusCode': 'SUBMITTED', 'IsIncomeTaxOverseas': 1,
-        'ReturnSheetModel': 'NORMAL' if model == 'Normal' else 'AMENDMENT',
-        'PreviousFormData': None, 'LastSubmittedFormData': None,
-        'CurrentFormData': corpus.wire(root)}}
+    return shared.envelope(root, model=model, extra={'IsIncomeTaxOverseas': 1})
 
 
 def catalog(kind):
-    return [{'ReferenceDataType': kind, 'language': 'id-ID', 'Details': [
-        {'Code': code, 'CodeDescription': text, 'ValidFrom': None, 'ValidTo': None}
-        for code, text in LABELS[kind].items()]}]
+    return shared.catalog(kind, LABELS[kind].items())
 
 
 def packet(value, sequence, endpoint, body, *, method='POST', status=200):

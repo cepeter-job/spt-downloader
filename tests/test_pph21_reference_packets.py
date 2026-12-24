@@ -7,7 +7,7 @@ import pytest
 from coretax_json import JsonSafetyError, ORIGIN
 from coretax_masa_json import adapt_masa_detail
 from masa_json_fixtures import SCOPE, packet
-from test_pph21_json_primary import TAX, case, source
+from support_pph21_primary import TAX, case, source
 
 URL = ORIGIN + '/referencedata/api/currentreferencedata/id-ID/EBUPOT_TAX_CERTIFICATE,COUNTRY_CODE,EBUPOT_STATUS'
 CATALOGS = [{'ReferenceDataType': kind, 'language': 'id-ID', 'Details': [

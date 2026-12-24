@@ -1,11 +1,11 @@
 """Optional original-only observer offers never assert final Induk selection."""
 import pytest
 
+import coretax_browser as driver
 import coretax_corporate as observer
 import coretax_corporate_l10d as l10d
-from coretax_browser import CaptureCancelled
+import coretax_json as adapter
 from coretax_build_pins import load_build_pins
-from coretax_json import JsonSafetyError
 from test_corporate_l10d_native import DETAIL, PROVIDERS
 
 
@@ -55,11 +55,7 @@ def test_optional_observer_offer_carries_only_loaded_pins_and_current_owner(monk
 
 
 def test_real_observer_dispatch_and_capture_held_replay_retain_originals_but_use_whole_dom(tmp_path, monkeypatch):
-    import coretax_browser as driver
-    import coretax_json as adapter
     import json
-    from coretax_corporate import FORMS
-    from coretax_json import adapt_corporate_detail
     from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
     from support_json_network import Context, exchange
     import support_json_corpus as corpus
@@ -73,7 +69,7 @@ def test_real_observer_dispatch_and_capture_held_replay_retain_originals_but_use
         def evaluate(self, expression, arg=None, *, timeout=None): return self.name not in ('Induk', 'L10-D')
         def inner_text(self): return self.name
     class Tabs:
-        def __init__(self): self.items = [Tab(name) for name in FORMS]
+        def __init__(self): self.items = [Tab(name) for name in observer.FORMS]
         def count(self): return len(self.items)
         def nth(self, index): return self.items[index]
     class Form:
@@ -141,7 +137,7 @@ def test_real_observer_dispatch_and_capture_held_replay_retain_originals_but_use
         page.evaluate_handle = lambda *args: pytest.fail('Held replay must not use a browser')
         held = checkpoint_bodies(tmp_path, manifest, record, corpus.SCOPE)
         assert held == bodies
-        replay = adapt_corporate_detail(held, record, corpus.SCOPE, observed[0])
+        replay = adapter.adapt_corporate_detail(held, record, corpus.SCOPE, observed[0])
         assert replay['eligible'] and replay['provenance']['non_display_originals'] == [candidate]
         assert 'L10-D' not in [section['name'] for section in replay['sections']]
         assert (tmp_path / manifest['responses'][0]['relative_path']).read_bytes() == raw
@@ -193,17 +189,17 @@ def test_observer_stop_and_explicit_safety_failure_remain_fatal(monkeypatch):
     stopped = False
     def stop():
         if stopped:
-            raise CaptureCancelled()
+            raise driver.CaptureCancelled()
     def on_read():
         nonlocal stopped
         stopped = True
     page.on_read = on_read
-    with pytest.raises(CaptureCancelled):
+    with pytest.raises(driver.CaptureCancelled):
         observe(page, Capture(), check_cancel=stop)
     class UnsafeCapture(Capture):
         def observe_component_lifetime(self, **kwargs):
-            raise JsonSafetyError('SYNTHETIC custody failure')
-    with pytest.raises(JsonSafetyError):
+            raise adapter.JsonSafetyError('SYNTHETIC custody failure')
+    with pytest.raises(adapter.JsonSafetyError):
         observe(Page(), UnsafeCapture())
 
 

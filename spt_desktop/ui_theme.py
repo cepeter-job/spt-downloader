@@ -2,7 +2,7 @@
 import ctypes.wintypes
 from dataclasses import dataclass
 import tkinter as tk
-from tkinter import ttk
+import tkinter.ttk as ttk
 
 
 @dataclass(frozen=True)

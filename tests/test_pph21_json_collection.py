@@ -23,9 +23,8 @@ def test_collect_attaches_original_listing_identity_and_replays_native_checkpoin
     record, packets, forms = native_case()
     from coretax_build_pins import record_local_pins, clear_local_pins
     if rotate_pins:
-        from coretax_pph21_observer import MAIN_SOURCE, ARTICLE_SOURCE
-        rotated = {MAIN_SOURCE.rsplit('/', 1)[0] + '/main.' + 'a' * 16 + '.js': '1' * 64,
-                   ARTICLE_SOURCE.rsplit('/', 1)[0] + '/803.' + 'b' * 16 + '.js': '2' * 64}
+        rotated = {observer.MAIN_SOURCE.rsplit('/', 1)[0] + '/main.' + 'a' * 16 + '.js': '1' * 64,
+                   observer.ARTICLE_SOURCE.rsplit('/', 1)[0] + '/803.' + 'b' * 16 + '.js': '2' * 64}
         assert record_local_pins(rotated)
         for form in forms:
             form['builds'] = dict(rotated)

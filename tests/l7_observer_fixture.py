@@ -6,9 +6,10 @@ import coretax_corporate as observer
 import coretax_corporate_projection as projection
 import support_json_corpus as corpus
 from l1d_observer_fixture import Fixture as BaseFixture
-from test_corporate_l7_native import l7_html, envelope
-from test_corporate_l7_projection import ROOT, BODY, SUFFIXES
-from test_corporate_l7_negative_native import negative_envelope
+from support_observer_fixture_data import (
+    l7_html, l7_envelope as envelope, L7_ROOT as ROOT, L7_BODY as BODY,
+    L7_SUFFIXES as SUFFIXES, negative_envelope,
+)
 
 
 class Fixture(BaseFixture):

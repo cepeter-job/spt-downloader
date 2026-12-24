@@ -538,13 +538,12 @@ def test_direct_api_continues_before_any_in_year_parent_is_visible(browser, tmp_
     from types import SimpleNamespace
     from coretax_mpn import DIRECT_API_TRANSPORT, MpnSafetyError, mpn_custody
     from coretax_mpn_browser import collect_mpn
-    from coretax_mpn_ui import REFERENCE_PATH
+    import coretax_mpn_ui as module
     from test_mpn_reference_acquisition import catalog_bytes
 
     with portal(browser, monkeypatch, direct_case='later_year_parent') as (page, metrics):
         if provider == 'old':
-            from coretax_mpn_ui import CURRENT_SOURCE_PINS
-            monkeypatch.setattr('coretax_mpn_ui.SOURCE_PINS', CURRENT_SOURCE_PINS)
+            monkeypatch.setattr('coretax_mpn_ui.SOURCE_PINS', module.CURRENT_SOURCE_PINS)
             monkeypatch.setattr('coretax_mpn_ui.CURRENT_SOURCE_PINS', {'synthetic-other': '0'*64})
         catalog = json.loads(catalog_bytes())
         period = next(group for group in catalog['Payload'] if group['ReferenceDataType'] == 'PERIOD')
@@ -561,7 +560,7 @@ def test_direct_api_continues_before_any_in_year_parent_is_visible(browser, tmp_
         capture = run['mpn']
         assert not page.evaluate('Boolean(window.syntheticNext)')
         assert [q['First'] for q in metrics['list'] if q['First']] == [10]
-        assert calls == ([] if provider=='old' else [ORIGIN + REFERENCE_PATH])
+        assert calls == ([] if provider=='old' else [ORIGIN + module.REFERENCE_PATH])
         if provider != 'current':
             assert not run['complete'] and capture['status']=='PARTIAL'
             assert metrics['detail']==[]
@@ -601,10 +600,10 @@ def test_acquired_catalog_binds_actual_synthetic_browser_before_detail(
     from types import SimpleNamespace
     from coretax_mpn import mpn_custody
     from coretax_mpn_browser import collect_mpn
-    from coretax_mpn_ui import AccountingUI, REFERENCE_PATH
+    import coretax_mpn_ui as module
     from test_mpn_reference_acquisition import catalog_bytes
     if additional_html:
-        acquire = AccountingUI._acquire_reference
+        acquire = module.AccountingUI._acquire_reference
 
         def acquire_with_ambiguous_html(ui, snapshot):
             # A second HTML element makes a strict selector unusable while the
@@ -613,7 +612,7 @@ def test_acquired_catalog_binds_actual_synthetic_browser_before_detail(
             assert ui.page.locator('html').count() == 2
             return acquire(ui, snapshot)
 
-        monkeypatch.setattr(AccountingUI, '_acquire_reference', acquire_with_ambiguous_html)
+        monkeypatch.setattr(module.AccountingUI, '_acquire_reference', acquire_with_ambiguous_html)
     with portal(browser, monkeypatch, reference_labels=True) as (page, metrics):
         calls, disposed = [], []
         def get(url, **kwargs):
@@ -624,7 +623,7 @@ def test_acquired_catalog_binds_actual_synthetic_browser_before_detail(
         run = scope_run()
         collect_mpn(page, run, tmp_path)
         assert run['complete'] and run['mpn']['status'] == 'COMPLETE'
-        assert len(calls) == 1 and calls[0][0] == ORIGIN + REFERENCE_PATH
+        assert len(calls) == 1 and calls[0][0] == ORIGIN + module.REFERENCE_PATH
         assert len(metrics['detail']) == 1 and metrics['unknown'] == 0
         assert disposed == [True]
         binding = next(b for b in run['mpn']['bindings'] if b['kind'] == 'catalog')
