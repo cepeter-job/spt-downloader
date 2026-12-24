@@ -1,4 +1,5 @@
 """Credential tests mock native storage; they never read real saved accounts."""
+import ctypes
 import importlib
 import importlib.util
 import pytest
@@ -29,6 +30,222 @@ def vault(monkeypatch):
     monkeypatch.setattr(credentials, '_read_credential', read)
     monkeypatch.setattr(credentials, '_delete_credential', lambda target: values.pop(target, None))
     return credentials
+
+
+def test_read_credential_zeroes_native_blob_before_free(monkeypatch):
+    credentials = module()
+    blob = (ctypes.c_ubyte * 4)(*b'abcd')
+    credential = credentials._Credential()
+    credential.UserName = 'synthetic-user'
+    credential.CredentialBlobSize = 4
+    credential.CredentialBlob = blob
+    freed_blobs = []
+
+    class FakeApi:
+        def CredReadW(self, target, kind, flags, out):
+            out._obj.contents = credential
+            return 1
+
+        def CredFree(self, pointer):
+            freed_blobs.append(bytes(blob))
+
+    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
+    username, data = credentials._read_credential('SPTDownloader:login:' + ORIGIN)
+    assert username == 'synthetic-user'
+    assert data == b'abcd'
+    assert freed_blobs == [b'\x00\x00\x00\x00']
+    assert bytes(blob) == b'\x00\x00\x00\x00'
+
+
+def test_read_credential_releases_blob_when_zeroing_fails(monkeypatch):
+    credentials = module()
+    blob = (ctypes.c_ubyte * 4)(*b'abcd')
+    credential = credentials._Credential()
+    credential.UserName = 'synthetic-user'
+    credential.CredentialBlobSize = 4
+    credential.CredentialBlob = blob
+    freed = []
+    zero_calls = []
+
+    class FakeApi:
+        def CredReadW(self, target, kind, flags, out):
+            out._obj.contents = credential
+            return 1
+
+        def CredFree(self, pointer):
+            freed.append(pointer)
+
+    def fail_memset(destination, value, count):
+        zero_calls.append((destination, value, count))
+        raise RuntimeError('synthetic wipe failure')
+
+    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
+    monkeypatch.setattr(credentials.ctypes, 'memset', fail_memset)
+    username, data = credentials._read_credential('SPTDownloader:login:' + ORIGIN)
+    assert username == 'synthetic-user'
+    assert data == b'abcd'
+    assert len(zero_calls) == 1
+    assert zero_calls[0][1:] == (0, 4)
+    assert len(freed) == 1
+
+
+def test_read_credential_username_only_wipes_legacy_blob_before_free(monkeypatch):
+    credentials = module()
+    target = 'SPTDownloader:login:' + ORIGIN
+    blob = (ctypes.c_ubyte * 4)(*b'abcd')
+    credential = credentials._Credential()
+    credential.UserName = 'legacy-user'
+    credential.CredentialBlobSize = 4
+    credential.CredentialBlob = blob
+    freed_blobs = []
+
+    class FakeApi:
+        def CredReadW(self, read_target, kind, flags, out):
+            out._obj.contents = credential
+            return 1
+
+        def CredFree(self, pointer):
+            freed_blobs.append(bytes(blob))
+
+    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
+    username, data = credentials._read_credential(target, read_blob=False)
+    assert username == 'legacy-user'
+    assert data == b''
+    assert freed_blobs == [b'\x00\x00\x00\x00']
+    assert bytes(blob) == b'\x00\x00\x00\x00'
+
+
+def test_read_credential_rejects_odd_size_but_wipes_and_frees(monkeypatch):
+    credentials = module()
+    target = 'SPTDownloader:login:' + ORIGIN
+    blob = (ctypes.c_ubyte * 3)(*b'abc')
+    credential = credentials._Credential()
+    credential.UserName = 'synthetic-user'
+    credential.CredentialBlobSize = 3
+    credential.CredentialBlob = blob
+    freed = []
+    memset_calls = []
+    original_memset = credentials.ctypes.memset
+
+    class FakeApi:
+        def CredReadW(self, read_target, kind, flags, out):
+            out._obj.contents = credential
+            return 1
+
+        def CredFree(self, pointer):
+            freed.append(pointer)
+
+    def tracked_memset(destination, value, count):
+        memset_calls.append((destination, value, count))
+        return original_memset(destination, value, count)
+
+    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
+    monkeypatch.setattr(credentials.ctypes, 'memset', tracked_memset)
+    with pytest.raises(OSError, match='invalid'):
+        credentials._read_credential(target)
+    assert len(memset_calls) == 1
+    assert memset_calls[0][1:] == (0, 3)
+    assert bytes(blob) == b'\x00\x00\x00'
+    assert len(freed) == 1
+
+
+def test_read_credential_oversize_blob_is_released_without_memset(monkeypatch):
+    credentials = module()
+    target = 'SPTDownloader:login:' + ORIGIN
+    size = credentials._MAX_BLOB + 1
+    blob = (ctypes.c_ubyte * 1)(0)
+    credential = credentials._Credential()
+    credential.UserName = 'synthetic-user'
+    credential.CredentialBlobSize = size
+    credential.CredentialBlob = blob
+    freed = []
+    memset_calls = []
+    original_memset = credentials.ctypes.memset
+
+    class FakeApi:
+        def CredReadW(self, read_target, kind, flags, out):
+            out._obj.contents = credential
+            return 1
+
+        def CredFree(self, pointer):
+            freed.append(pointer)
+
+    def tracked_memset(destination, value, count):
+        memset_calls.append((destination, value, count))
+        return original_memset(destination, value, count)
+
+    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
+    monkeypatch.setattr(credentials.ctypes, 'memset', tracked_memset)
+    with pytest.raises(OSError, match='invalid'):
+        credentials._read_credential(target)
+    assert memset_calls == []
+    assert len(freed) == 1
+    assert bytes(blob) == b'\x00'
+
+
+def test_read_credential_zero_size_blob_skips_memset_and_releases(monkeypatch):
+    credentials = module()
+    target = 'SPTDownloader:login:' + ORIGIN
+    blob = (ctypes.c_ubyte * 1)(0)
+    credential = credentials._Credential()
+    credential.UserName = 'synthetic-user'
+    credential.CredentialBlobSize = 0
+    credential.CredentialBlob = blob
+    freed = []
+    memset_calls = []
+    original_memset = credentials.ctypes.memset
+
+    class FakeApi:
+        def CredReadW(self, read_target, kind, flags, out):
+            out._obj.contents = credential
+            return 1
+
+        def CredFree(self, pointer):
+            freed.append(pointer)
+
+    def tracked_memset(destination, value, count):
+        memset_calls.append((destination, value, count))
+        return original_memset(destination, value, count)
+
+    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
+    monkeypatch.setattr(credentials.ctypes, 'memset', tracked_memset)
+    username, data = credentials._read_credential(target, read_blob=False)
+    assert username == 'synthetic-user'
+    assert data == b''
+    assert memset_calls == []
+    assert len(freed) == 1
+
+
+def test_read_credential_null_blob_skips_memset_and_releases(monkeypatch):
+    credentials = module()
+    target = 'SPTDownloader:login:' + ORIGIN
+    credential = credentials._Credential()
+    credential.UserName = 'synthetic-user'
+    credential.CredentialBlobSize = 0
+    credential.CredentialBlob = None
+    freed = []
+    memset_calls = []
+    original_memset = credentials.ctypes.memset
+
+    class FakeApi:
+        def CredReadW(self, read_target, kind, flags, out):
+            out._obj.contents = credential
+            return 1
+
+        def CredFree(self, pointer):
+            freed.append(pointer)
+
+    def tracked_memset(destination, value, count):
+        memset_calls.append((destination, value, count))
+        return original_memset(destination, value, count)
+
+    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
+    monkeypatch.setattr(credentials.ctypes, 'memset', tracked_memset)
+    username, data = credentials._read_credential(target, read_blob=False)
+    assert username == 'synthetic-user'
+    assert data == b''
+    assert memset_calls == []
+    assert len(freed) == 1
 
 
 def test_saved_login_round_trips_without_reading_unrelated_origins(vault):
