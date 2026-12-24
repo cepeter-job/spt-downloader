@@ -2,10 +2,10 @@
   "schema": 2,
   "metric": "Ruff C901 McCabe complexity violations (threshold 10) over the whole tree, measured with ruff 0.17.8 --isolated --select C901 --ignore-noqa and explicit lint.mccabe.max-complexity=10. Baseline keys are file::qualified-name with occurrence count and maximum observed complexity.",
   "policy": "Qualified file::qualified-name keys (lexical AST scope) with baseline multiplicity count (number of over-threshold definitions sharing that qualified name) and maximum observed complexity. A candidate fails tests/test_complexity_ratchet.py when a key has more over-threshold definitions than count or a higher maximum complexity than max_complexity; same-named definitions in different classes or enclosing functions have separate ceilings. Source length growth inside an existing definition is allowed only while its complexity stays at or below max_complexity. Fewer current definitions than count are stale (shrunk under threshold, renamed/removed, or fewer duplicates remain); stale keys are not failures. Regenerate this baseline only from committed bytes with reviewed approval using the pinned Ruff version; never hand-edit it to admit a new violation. This baseline reconciles the qualified-key split and the reviewed main growth in coretax.py::_main (65), coretax_browser.py::collect_details (34) and spt_desktop/worker.py::run_job (33) from merged run.json bound changes.",
-  "baseline_revision": "75a1189d83dcac36c6282ca9036eaa7cdae818ae",
+  "baseline_revision": "e49d86f65932e87295bcb796929e5d81f25c3fa9",
   "threshold_complexity": 10,
   "ruff_version": "0.17.8",
-  "violation_count": 417,
+  "violation_count": 416,
   "functions": {
     "coretax.py::_check_output_scope": {
       "count": 1,
@@ -53,7 +53,7 @@
     },
     "coretax_badan_template.py::render_template_form": {
       "count": 1,
-      "max_complexity": 59
+      "max_complexity": 11
     },
     "coretax_browser.py::_bind_submitted_taxpayer": {
       "count": 1,
@@ -113,7 +113,7 @@
     },
     "coretax_browser.py::collect_details": {
       "count": 1,
-      "max_complexity": 34
+      "max_complexity": 26
     },
     "coretax_browser.py::open_return_readonly": {
       "count": 1,
@@ -133,7 +133,7 @@
     },
     "coretax_corporate.py::_observe_induk_submitted": {
       "count": 1,
-      "max_complexity": 22
+      "max_complexity": 13
     },
     "coretax_corporate.py::_observe_l10a_populated": {
       "count": 1,
@@ -175,185 +175,61 @@
       "count": 1,
       "max_complexity": 34
     },
-    "coretax_corporate_projection.py::_apply_induk": {
-      "count": 1,
-      "max_complexity": 25
-    },
-    "coretax_corporate_projection.py::_apply_l10a_populated": {
-      "count": 1,
-      "max_complexity": 34
-    },
-    "coretax_corporate_projection.py::_apply_l11a": {
-      "count": 1,
-      "max_complexity": 36
-    },
-    "coretax_corporate_projection.py::_apply_l1d": {
-      "count": 1,
-      "max_complexity": 14
-    },
-    "coretax_corporate_projection.py::_apply_l2_owner": {
-      "count": 1,
-      "max_complexity": 26
-    },
-    "coretax_corporate_projection.py::_apply_l3": {
-      "count": 1,
-      "max_complexity": 30
-    },
-    "coretax_corporate_projection.py::_apply_l4": {
-      "count": 1,
-      "max_complexity": 24
-    },
-    "coretax_corporate_projection.py::_apply_l8": {
-      "count": 1,
-      "max_complexity": 15
-    },
-    "coretax_corporate_projection.py::_apply_l9_details": {
-      "count": 1,
-      "max_complexity": 38
-    },
     "coretax_corporate_projection.py::_closed_form_complete": {
       "count": 1,
       "max_complexity": 14
-    },
-    "coretax_corporate_projection.py::_induk_dependent_operands": {
-      "count": 1,
-      "max_complexity": 14
-    },
-    "coretax_corporate_projection.py::_induk_fiscal_operands": {
-      "count": 1,
-      "max_complexity": 16
-    },
-    "coretax_corporate_projection.py::_induk_rate_catalog": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "coretax_corporate_projection.py::_induk_source_contract": {
-      "count": 1,
-      "max_complexity": 30
-    },
-    "coretax_corporate_projection.py::_induk_submitted": {
-      "count": 1,
-      "max_complexity": 16
-    },
-    "coretax_corporate_projection.py::_l10a_source_page": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "coretax_corporate_projection.py::_l11a_source_contract": {
-      "count": 1,
-      "max_complexity": 27
-    },
-    "coretax_corporate_projection.py::_l1d_source_contract": {
-      "count": 1,
-      "max_complexity": 22
-    },
-    "coretax_corporate_projection.py::_l2_owner_source_contract": {
-      "count": 1,
-      "max_complexity": 17
-    },
-    "coretax_corporate_projection.py::_l3_source_contract": {
-      "count": 1,
-      "max_complexity": 24
-    },
-    "coretax_corporate_projection.py::_l4_source_contract": {
-      "count": 1,
-      "max_complexity": 26
-    },
-    "coretax_corporate_projection.py::_l9_source_contract": {
-      "count": 1,
-      "max_complexity": 20
-    },
-    "coretax_corporate_projection.py::_project_l4_populated": {
-      "count": 1,
-      "max_complexity": 28
     },
     "coretax_corporate_projection.py::apply_projections": {
       "count": 1,
       "max_complexity": 34
     },
-    "coretax_corporate_projection.py::induk_projection_complete": {
+    "coretax_corporate_projection_induk.py::_apply_induk": {
+      "count": 1,
+      "max_complexity": 25
+    },
+    "coretax_corporate_projection_induk.py::_induk_dependent_operands": {
+      "count": 1,
+      "max_complexity": 14
+    },
+    "coretax_corporate_projection_induk.py::_induk_fiscal_operands": {
+      "count": 1,
+      "max_complexity": 16
+    },
+    "coretax_corporate_projection_induk.py::_induk_rate_catalog": {
+      "count": 1,
+      "max_complexity": 12
+    },
+    "coretax_corporate_projection_induk.py::_induk_source_contract": {
+      "count": 1,
+      "max_complexity": 30
+    },
+    "coretax_corporate_projection_induk.py::_induk_submitted": {
+      "count": 1,
+      "max_complexity": 16
+    },
+    "coretax_corporate_projection_induk.py::induk_projection_complete": {
       "count": 1,
       "max_complexity": 45
     },
-    "coretax_corporate_projection.py::l10a_projection_complete": {
+    "coretax_corporate_projection_l10a.py::_apply_l10a_populated": {
+      "count": 1,
+      "max_complexity": 34
+    },
+    "coretax_corporate_projection_l10a.py::_l10a_source_page": {
+      "count": 1,
+      "max_complexity": 12
+    },
+    "coretax_corporate_projection_l10a.py::l10a_projection_complete": {
       "count": 1,
       "max_complexity": 24
     },
-    "coretax_corporate_projection.py::l10b_nondisplay_covered": {
+    "coretax_corporate_projection_l10a.py::project_l10a_populated": {
+      "count": 1,
+      "max_complexity": 13
+    },
+    "coretax_corporate_projection_l10b.py::l10b_nondisplay_covered": {
       "count": 1,
       "max_complexity": 19
-    },
-    "coretax_corporate_projection.py::l11a_projection_complete": {
-      "count": 1,
-      "max_complexity": 35
-    },
-    "coretax_corporate_projection.py::l3_projection_complete": {
-      "count": 1,
-      "max_complexity": 38
-    },
-    "coretax_corporate_projection.py::l4_projection_complete": {
-      "count": 1,
-      "max_complexity": 35
-    },
-    "coretax_corporate_projection.py::l6_projection_complete": {
-      "count": 1,
-      "max_complexity": 11
-    },
-    "coretax_corporate_projection.py::l9_projection_complete": {
-      "count": 1,
-      "max_complexity": 37
-    },
-    "coretax_corporate_projection.py::project_l10a_populated": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "coretax_corporate_projection.py::project_l11a": {
-      "count": 1,
-      "max_complexity": 48
-    },
-    "coretax_corporate_projection.py::project_l1a": {
-      "count": 1,
-      "max_complexity": 36
-    },
-    "coretax_corporate_projection.py::project_l1d": {
-      "count": 1,
-      "max_complexity": 36
-    },
-    "coretax_corporate_projection.py::project_l1d.walk": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "coretax_corporate_projection.py::project_l2_owner": {
-      "count": 1,
-      "max_complexity": 22
-    },
-    "coretax_corporate_projection.py::project_l3": {
-      "count": 1,
-      "max_complexity": 35
-    },
-    "coretax_corporate_projection.py::project_l3_domestic_row": {
-      "count": 1,
-      "max_complexity": 14
-    },
-    "coretax_corporate_projection.py::project_l6": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "coretax_corporate_projection.py::project_l7": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "coretax_corporate_projection.py::project_l8": {
-      "count": 1,
-      "max_complexity": 14
-    },
-    "coretax_corporate_projection.py::project_l9": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "coretax_corporate_projection.py::project_l9_grid": {
-      "count": 1,
-      "max_complexity": 26
     },
     "coretax_corporate_projection_l10c.py::_apply_l10c": {
       "count": 1,
@@ -366,6 +242,22 @@
     "coretax_corporate_projection_l10c.py::project_l10c": {
       "count": 1,
       "max_complexity": 11
+    },
+    "coretax_corporate_projection_l11a.py::_apply_l11a": {
+      "count": 1,
+      "max_complexity": 36
+    },
+    "coretax_corporate_projection_l11a.py::_l11a_source_contract": {
+      "count": 1,
+      "max_complexity": 27
+    },
+    "coretax_corporate_projection_l11a.py::l11a_projection_complete": {
+      "count": 1,
+      "max_complexity": 35
+    },
+    "coretax_corporate_projection_l11a.py::project_l11a": {
+      "count": 1,
+      "max_complexity": 48
     },
     "coretax_corporate_projection_l11b.py::_apply_l11b": {
       "count": 1,
@@ -403,13 +295,121 @@
       "count": 1,
       "max_complexity": 20
     },
+    "coretax_corporate_projection_l1a.py::project_l1a": {
+      "count": 1,
+      "max_complexity": 36
+    },
+    "coretax_corporate_projection_l1d.py::_apply_l1d": {
+      "count": 1,
+      "max_complexity": 14
+    },
+    "coretax_corporate_projection_l1d.py::_l1d_source_contract": {
+      "count": 1,
+      "max_complexity": 22
+    },
+    "coretax_corporate_projection_l1d.py::project_l1d": {
+      "count": 1,
+      "max_complexity": 36
+    },
+    "coretax_corporate_projection_l1d.py::project_l1d.walk": {
+      "count": 1,
+      "max_complexity": 12
+    },
+    "coretax_corporate_projection_l2.py::_apply_l2_owner": {
+      "count": 1,
+      "max_complexity": 26
+    },
+    "coretax_corporate_projection_l2.py::_l2_owner_source_contract": {
+      "count": 1,
+      "max_complexity": 17
+    },
+    "coretax_corporate_projection_l2.py::project_l2_owner": {
+      "count": 1,
+      "max_complexity": 22
+    },
+    "coretax_corporate_projection_l3.py::_apply_l3": {
+      "count": 1,
+      "max_complexity": 30
+    },
+    "coretax_corporate_projection_l3.py::_l3_source_contract": {
+      "count": 1,
+      "max_complexity": 24
+    },
+    "coretax_corporate_projection_l3.py::l3_projection_complete": {
+      "count": 1,
+      "max_complexity": 38
+    },
+    "coretax_corporate_projection_l3.py::project_l3": {
+      "count": 1,
+      "max_complexity": 35
+    },
+    "coretax_corporate_projection_l3.py::project_l3_domestic_row": {
+      "count": 1,
+      "max_complexity": 14
+    },
+    "coretax_corporate_projection_l4.py::_apply_l4": {
+      "count": 1,
+      "max_complexity": 24
+    },
+    "coretax_corporate_projection_l4.py::_l4_source_contract": {
+      "count": 1,
+      "max_complexity": 26
+    },
+    "coretax_corporate_projection_l4.py::_project_l4_populated": {
+      "count": 1,
+      "max_complexity": 28
+    },
+    "coretax_corporate_projection_l4.py::l4_projection_complete": {
+      "count": 1,
+      "max_complexity": 35
+    },
+    "coretax_corporate_projection_l6.py::l6_projection_complete": {
+      "count": 1,
+      "max_complexity": 11
+    },
+    "coretax_corporate_projection_l6.py::project_l6": {
+      "count": 1,
+      "max_complexity": 13
+    },
+    "coretax_corporate_projection_l7.py::project_l7": {
+      "count": 1,
+      "max_complexity": 13
+    },
+    "coretax_corporate_projection_l8.py::_apply_l8": {
+      "count": 1,
+      "max_complexity": 15
+    },
+    "coretax_corporate_projection_l8.py::project_l8": {
+      "count": 1,
+      "max_complexity": 14
+    },
+    "coretax_corporate_projection_l9.py::_apply_l9_details": {
+      "count": 1,
+      "max_complexity": 38
+    },
+    "coretax_corporate_projection_l9.py::_l9_source_contract": {
+      "count": 1,
+      "max_complexity": 20
+    },
+    "coretax_corporate_projection_l9.py::l9_projection_complete": {
+      "count": 1,
+      "max_complexity": 37
+    },
+    "coretax_corporate_projection_l9.py::project_l9": {
+      "count": 1,
+      "max_complexity": 12
+    },
+    "coretax_corporate_projection_l9.py::project_l9_grid": {
+      "count": 1,
+      "max_complexity": 26
+    },
     "coretax_exporter.py::_export_form_workbook": {
       "count": 1,
       "max_complexity": 16
     },
     "coretax_exporter.py::export_workbook": {
       "count": 1,
-      "max_complexity": 46
+      "max_complexity": 11
     },
     "coretax_exporter.py::render_form": {
       "count": 1,
@@ -469,7 +469,7 @@
     },
     "coretax_json.py::adapt_corporate_detail": {
       "count": 1,
-      "max_complexity": 54
+      "max_complexity": 45
     },
     "coretax_json.py::read_inventory_page": {
       "count": 1,
@@ -513,7 +513,7 @@
     },
     "coretax_json_capture.py::_L3bPagesMixin.acquire_l3b_pages": {
       "count": 1,
-      "max_complexity": 39
+      "max_complexity": 36
     },
     "coretax_json_capture.py::_L3bPaginatorMixin._initialize_l3b_paginator": {
       "count": 1,
@@ -529,7 +529,7 @@
     },
     "coretax_json_capture.py::_MasaGridMixin.acquire_masa_grid": {
       "count": 1,
-      "max_complexity": 37
+      "max_complexity": 36
     },
     "coretax_json_capture.py::_ReferenceProvidersMixin.observe_corporate_reference_providers": {
       "count": 1,
@@ -637,7 +637,7 @@
     },
     "coretax_mpn.py::_reconcile_held": {
       "count": 1,
-      "max_complexity": 56
+      "max_complexity": 36
     },
     "coretax_mpn.py::captured_catalogs": {
       "count": 1,
@@ -665,11 +665,11 @@
     },
     "coretax_mpn_browser.py::_AccountingObserverResponse.on_response": {
       "count": 1,
-      "max_complexity": 40
+      "max_complexity": 30
     },
     "coretax_mpn_browser.py::_collect_mpn_owned": {
       "count": 1,
-      "max_complexity": 47
+      "max_complexity": 40
     },
     "coretax_mpn_export.py::export_mpn_workbook": {
       "count": 1,
@@ -795,10 +795,6 @@
       "count": 1,
       "max_complexity": 22
     },
-    "coretax_template_cells.py::_compact_rows": {
-      "count": 1,
-      "max_complexity": 12
-    },
     "coretax_template_cells.py::_raw_evidence": {
       "count": 1,
       "max_complexity": 13
@@ -917,7 +913,7 @@
     },
     "spt_desktop/app.py::_SettingsDialogMixin.settings": {
       "count": 1,
-      "max_complexity": 45
+      "max_complexity": 43
     },
     "spt_desktop/app.py::_SettingsDialogMixin.settings.close": {
       "count": 1,
@@ -1157,7 +1153,7 @@
     },
     "spt_desktop/ui_state.py::reduce_export": {
       "count": 1,
-      "max_complexity": 17
+      "max_complexity": 16
     },
     "spt_desktop/ui_text_xml.py::load_strings": {
       "count": 1,
@@ -1573,7 +1569,7 @@
     },
     "tests/test_masa_direct_grid.py::test_acquire_masa_grid_protocol_refusals_and_original_byte_gate": {
       "count": 1,
-      "max_complexity": 45
+      "max_complexity": 44
     },
     "tests/test_masa_direct_grid.py::test_acquire_masa_grid_protocol_refusals_and_original_byte_gate.evaluate": {
       "count": 1,
