@@ -40,22 +40,22 @@ def test_legacy_and_consumer_validator_names_keep_one_object():
 
 @pytest.mark.parametrize('value', ['dom', 'json-first', 'json-only'])
 def test_literal_mode_returns_the_original_string(value):
-    from coretax_json import validate_detail_source
+    import coretax_json
 
-    assert validate_detail_source(value) is value
+    assert coretax_json.validate_detail_source(value) is value
 
 
 @pytest.mark.parametrize('value', ['', 'DOM', 'JSON-FIRST', ' dom ', None, True, 1, {}, ['dom']])
 def test_invalid_mode_retains_the_exact_error(value):
-    from coretax_json import validate_detail_source
+    import coretax_json
 
     with pytest.raises(ValueError) as error:
-        validate_detail_source(value)
+        coretax_json.validate_detail_source(value)
     assert str(error.value) == 'Detail source must be dom, json-first or json-only.'
 
 
 def test_validator_refuses_subclasses_and_coercion_without_using_them():
-    from coretax_json import validate_detail_source
+    import coretax_json
 
     class UntrustedString(str):
         def __eq__(self, other):
@@ -69,7 +69,7 @@ def test_validator_refuses_subclasses_and_coercion_without_using_them():
 
     for value in (UntrustedString('dom'), Untrusted()):
         with pytest.raises(ValueError, match='^Detail source must be dom, json-first or json-only\\.$'):
-            validate_detail_source(value)
+            coretax_json.validate_detail_source(value)
 
 
 def test_controller_still_uses_its_local_validator_patch_before_worker_launch(tmp_path, monkeypatch):

@@ -8,7 +8,6 @@ from playwright.sync_api import sync_playwright
 
 import coretax_json_capture as capture_module
 from coretax_json import JsonSafetyError
-from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from support_json_network import exchange
 from test_corporate_component_lifetime import setup, selected, begin, navigate, DETAIL, SCOPE
 from test_corporate_l7_history import History, Element
@@ -37,7 +36,7 @@ def boundaries(capture):
 def test_own_lifetime_manifest_and_both_readers_preserve_same_attempt_bytes(tmp_path):
     context, page, history = history_setup()
     record = selected()
-    with DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
         begin(capture)
         navigate(page, DETAIL)
         response = exchange(context, page)
@@ -51,14 +50,14 @@ def test_own_lifetime_manifest_and_both_readers_preserve_same_attempt_bytes(tmp_
         assert packets[0]['context']['corporate_l10b_lifetime'] == candidate
         assert packets[0]['body'] == response.raw and response.reads == 1
         record['detail_url'] = DETAIL
-        assert checkpoint_bodies(tmp_path, saved, record, SCOPE) == packets
+        assert capture_module.checkpoint_bodies(tmp_path, saved, record, SCOPE) == packets
     assert history.disposed and history.disconnected
 
 
 @pytest.mark.parametrize('defect', ['unavailable', 'incomplete', 'malformed', 'changed', 'late'])
 def test_final_drain_rechecks_child_and_never_reuses_candidate(tmp_path, defect):
     context, page, history = history_setup()
-    with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
         begin(capture)
         navigate(page, DETAIL)
         exchange(context, page)
@@ -88,7 +87,7 @@ def test_final_drain_rechecks_child_and_never_reuses_candidate(tmp_path, defect)
 def test_both_readers_refuse_lifetime_override_or_unbound_manifest(tmp_path, reader, defect):
     context, page, history = history_setup()
     record = selected()
-    with DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
+    with capture_module.DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
         begin(capture)
         navigate(page, DETAIL)
         exchange(context, page)
@@ -110,7 +109,7 @@ def test_both_readers_refuse_lifetime_override_or_unbound_manifest(tmp_path, rea
         record['detail_url'] = DETAIL
         with pytest.raises(JsonSafetyError):
             if reader == 'live': list(capture.iter_bodies())
-            else: checkpoint_bodies(tmp_path, saved, record, SCOPE)
+            else: capture_module.checkpoint_bodies(tmp_path, saved, record, SCOPE)
 
 
 HTML = '''<style>rshshr-corporate-income-tax-return,rshshr-citr-l10b-form{display:block}</style>
