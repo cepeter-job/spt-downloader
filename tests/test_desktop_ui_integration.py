@@ -359,6 +359,7 @@ def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkey
                        (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
                                                 'EWS_SDT_SD_TOT01_ACC01'),))
     controller = _audit_controller(tmp_path, url)
+    controller.active = False
     controller._audit_program_save = True
     starts = []
 

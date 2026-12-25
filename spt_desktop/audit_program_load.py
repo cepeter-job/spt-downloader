@@ -172,6 +172,49 @@ def _reviewed_fields_match(actual, expected):
             == sorted(_position_key(item) for item in expected.positions))
 
 
+def _request_save_confirmation(requests, url, view_payload):
+    data = view_payload['Data']
+    packet = {'step': 'confirm_save', 'case_url': url,
+              'taxpayer': data['Taxpayer'], 'tin': data['Tin']}
+    reply = requests.request('audit_program_save', packet, 60)
+    if reply == {'confirm': False}:
+        return None
+    if (not isinstance(reply, dict) or set(reply) != {'confirm', 'draft'}
+            or reply.get('confirm') is not True):
+        raise AuditProgramRefused('consent')
+    return reply['draft']
+
+
+def _save_outcome(api, envelope):
+    try:
+        outcome = api.save(envelope)
+    except AuditProgramRefused:
+        raise
+    except Exception:
+        if getattr(api, 'dispatch_attempted', False):
+            return 'PARTIAL'
+        raise
+    return outcome
+
+
+def _verify_save_readback(api, sub_process_id, workflow_step_id, url, draft, catalog):
+    try:
+        readback = api.view(sub_process_id, workflow_step_id)
+        actual = draft_from_view_payload(readback, url, catalog=catalog)
+    except Exception:
+        return 'PARTIAL'
+    return 'COMPLETE' if _reviewed_fields_match(actual, draft) else 'PARTIAL'
+
+
+def _classify_save_outcome(outcome, api, sub_process_id, workflow_step_id, url, draft, catalog):
+    if outcome == 'ok':
+        return _verify_save_readback(
+            api, sub_process_id, workflow_step_id, url, draft, catalog)
+    if outcome in ('rejected', 'token', 'token_expired', 'origin'):
+        return 'BLOCKED'
+    return 'PARTIAL'
+
+
 def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                      requests, playwright_factory, send, messages):
     try:
@@ -190,50 +233,40 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             sub_process_id, _ = portal.frame_ids()
             workflow_step_id, component_id = api.routing_binding(sub_process_id)
             view_payload = api.view(sub_process_id, workflow_step_id)
-            data = view_payload['Data']
-            packet = {'step': 'confirm_save', 'case_url': url,
-                      'taxpayer': data['Taxpayer'], 'tin': data['Tin']}
-            reply = requests.request('audit_program_save', packet, 60)
-            if reply == {'confirm': False}:
+            reply = _request_save_confirmation(requests, url, view_payload)
+            if reply is None:
                 return 'CANCELLED'
-            if (not isinstance(reply, dict) or set(reply) != {'confirm', 'draft'}
-                    or reply.get('confirm') is not True):
-                raise AuditProgramRefused('consent')
             try:
                 catalog = load_catalog(root)
             except AuditCatalogError as error:
                 raise AuditProgramRefused('catalog') from error
             try:
-                draft = draft_from_record(reply['draft'], catalog=catalog)
+                draft = draft_from_record(reply, catalog=catalog)
             except AuditDraftError as error:
                 raise AuditProgramRefused('consent') from error
             envelope = build_save_payload(
                 view_payload, workflow_step_id, component_id, draft, catalog=catalog)
             check_cancel()
-            try:
-                outcome = api.save(envelope)
-            except CaptureCancelled:
-                if getattr(api, 'dispatch_attempted', False):
-                    return 'PARTIAL'
-                raise
-            except AuditProgramRefused:
-                raise
-            except Exception:
-                if getattr(api, 'dispatch_attempted', False):
-                    return 'PARTIAL'
-                raise
-            if outcome == 'ok':
-                try:
-                    readback = api.view(sub_process_id, workflow_step_id)
-                    actual = draft_from_view_payload(readback, url, catalog=catalog)
-                except Exception:
-                    return 'PARTIAL'
-                return 'COMPLETE' if _reviewed_fields_match(actual, draft) else 'PARTIAL'
-            if outcome in ('rejected', 'token', 'token_expired', 'origin'):
-                return 'BLOCKED'
-            return 'PARTIAL'
+            outcome = _save_outcome(api, envelope)
+            return _classify_save_outcome(
+                outcome, api, sub_process_id, workflow_step_id, url, draft, catalog)
         finally:
             context.close()
+
+
+def _validate_audit_payload(payload):
+    if not _valid_payload(payload):
+        raise AuditProgramRefused('input')
+
+
+def _save_terminal(outcome, messages):
+    if outcome == 'COMPLETE':
+        return 'COMPLETE', messages['complete'], 0, 100
+    if outcome == 'PARTIAL':
+        return 'PARTIAL', messages['partial'], 2, 99
+    if outcome == 'CANCELLED':
+        return 'CANCELLED', messages['cancelled'], 4, 10
+    return 'BLOCKED', messages['blocked'], 3, 10
 
 
 def run_audit_program_load(payload, root, job_id, browser, headless, emit, check_cancel,
@@ -259,8 +292,7 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
 
     try:
         check_cancel()
-        if not _valid_payload(payload):
-            raise AuditProgramRefused('input')
+        _validate_audit_payload(payload)
         diagnostics.record('operation.started', job_id=job_id, operation='audit_program',
                            headless=headless)
         percent = 5
@@ -268,37 +300,26 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
             _read_live_catalog(payload, root, job_id, browser, headless, auth_event,
                                check_cancel, playwright_factory, send)
             percent = 100
-            code = finish('COMPLETE', messages['complete'], 0)
             completed = True
-            return code
+            return finish('COMPLETE', messages['complete'], 0)
         if save:
             percent = 10
             outcome = _save_live_draft(
                 payload, root, browser, headless, auth_event, check_cancel, requests,
                 playwright_factory, send, messages)
-            if outcome == 'COMPLETE':
-                percent = 100
-                code = finish('COMPLETE', messages['complete'], 0)
-                completed = True
-                return code
-            if outcome == 'PARTIAL':
-                percent = 99
-                return finish('PARTIAL', messages['partial'], 2)
-            if outcome == 'CANCELLED':
-                return finish('CANCELLED', messages['cancelled'], 4)
-            return finish('BLOCKED', messages['blocked'], 3)
+            status, message, code, percent = _save_terminal(outcome, messages)
+            completed = status == 'COMPLETE'
+            return finish(status, message, code)
         draft = _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                                  requests, playwright_factory, send)
         if draft is None:
             return finish('CANCELLED', messages['cancelled'], 4)
         percent = 100
-        code = finish('COMPLETE', messages['complete'], 0)
         completed = True
-        return code
-    except CaptureCancelled:
-        return finish('CANCELLED', messages['cancelled'], 4)
-    except (AuthBlocked, ConsentTimeout):
-        return finish('BLOCKED', messages['blocked'], 3)
+        return finish('COMPLETE', messages['complete'], 0)
+    except (CaptureCancelled, AuthBlocked, ConsentTimeout) as error:
+        status, message, code = _interrupted_terminal(error, messages)
+        return finish(status, message, code)
     except AuditProgramRefused as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
                            error=error, level='ERROR', audit_program_refusal_reason=error.reason)
@@ -306,10 +327,21 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
                            error=error, level='ERROR')
-        if save:
-            return finish('ERROR', messages['error'], 1)
-        return finish('BLOCKED', messages['blocked'], 3)
+        status, message, code = _failure_terminal(save, messages)
+        return finish(status, message, code)
     finally:
         if sync and not completed:
             discard_staged_catalog(root, job_id)
         _remove_requests_folder(requests)
+
+
+def _failure_terminal(save, messages):
+    if save:
+        return 'ERROR', messages['error'], 1
+    return 'BLOCKED', messages['blocked'], 3
+
+
+def _interrupted_terminal(error, messages):
+    if isinstance(error, CaptureCancelled):
+        return 'CANCELLED', messages['cancelled'], 4
+    return 'BLOCKED', messages['blocked'], 3

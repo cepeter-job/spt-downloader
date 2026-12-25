@@ -487,30 +487,37 @@ class _AuditProgramLoadControl:
             if isinstance(message, str):
                 self.status.set(message)
             return None
-        was_sync = self._sync_active
-        was_post = self._post_active
-        self._sync_active = False
-        self._post_active = False
+        was_sync, was_post = self._sync_active, self._post_active
+        self._sync_active = self._post_active = False
         self._set_loading(False)
         if was_post:
-            status = event.get('status')
-            if status == 'COMPLETE':
-                if self._post_draft is not None:
-                    self._paper_order = self._post_draft.working_papers
-                    self._baseline = self._post_draft
-            elif status in ('PARTIAL', 'ERROR'):
-                self._invalidate_loaded()
-            self._post_draft = None
-            if isinstance(message, str):
-                self.status.set(message)
-            return self.status.get()
-        if was_sync:
-            if event.get('status') == 'COMPLETE':
-                if self._reload_catalog():
-                    self.status.set(copy_text('audit_program.sync_complete'))
-            elif isinstance(message, str):
-                self.status.set(message)
-            return self.status.get()
+            self._finish_post(event, message)
+        elif was_sync:
+            self._finish_sync(event, message)
+        else:
+            self._finish_load(event, message)
+        return self.status.get()
+
+    def _finish_post(self, event, message):
+        status = event.get('status')
+        if status == 'COMPLETE':
+            if self._post_draft is not None:
+                self._paper_order = self._post_draft.working_papers
+                self._baseline = self._post_draft
+        elif status in ('PARTIAL', 'ERROR'):
+            self._invalidate_loaded()
+        self._post_draft = None
+        if isinstance(message, str):
+            self.status.set(message)
+
+    def _finish_sync(self, event, message):
+        if event.get('status') == 'COMPLETE':
+            if self._reload_catalog():
+                self.status.set(copy_text('audit_program.sync_complete'))
+        elif isinstance(message, str):
+            self.status.set(message)
+
+    def _finish_load(self, event, message):
         if event.get('status') == 'COMPLETE':
             if not self.commit_loaded():
                 self.discard_staged()
@@ -519,7 +526,6 @@ class _AuditProgramLoadControl:
             self.discard_staged()
             if isinstance(message, str):
                 self.status.set(message)
-        return self.status.get()
 
 
 class _AuditProgramLoad:
@@ -625,60 +631,6 @@ class _AuditProgramLoad:
         self._baseline = draft
         self.status.set(copy_text('audit_program.saved'))
 
-    def _post_coretax(self):
-        if (self._load_active or self._catalog_recovery or self._position_editor_open()
-                or not self._live_loaded):
-            return
-        draft = self._snapshot()
-        if draft.case_url != self._loaded_case_url:
-            self._invalidate_loaded()
-            return
-        try:
-            validate_draft(draft, catalog=self._catalog)
-        except AuditDraftError as error:
-            self._set_error(str(error))
-            return
-        if self._start_save is None:
-            self.status.set(copy_text('audit_program.error.post_start'))
-            return
-        self.status.set(copy_text('audit_program.post_loading'))
-        try:
-            started = self._start_save(draft.case_url)
-        except (OSError, RuntimeError, ValueError):
-            started = False
-        if not started:
-            self.status.set(copy_text('audit_program.error.post_start'))
-            return
-        self._post_draft = draft
-        self._post_active = True
-        self.discard_staged()
-        self._set_loading(True)
-
-    def _confirm_save(self, packet):
-        if not self._post_active or self._post_draft is None:
-            return {'confirm': False}
-        draft = self._post_draft
-        body = format_text('audit_program.post_confirm_body',
-                           case_url=draft.case_url, tin=packet['tin'],
-                           taxpayer=packet['taxpayer'],
-                           period_start=draft.period_start,
-                           period_end=draft.period_end,
-                           papers='; '.join(draft.working_papers),
-                           positions=len(draft.positions))
-        if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
-                                   parent=self, default='no'):
-            return {'confirm': False}
-        try:
-            record = draft_to_record(draft, catalog=self._catalog)
-        except AuditDraftError as error:
-            code = str(error)
-            if code in _ERRORS:
-                self._set_error(code)
-            else:
-                self.status.set(copy_text('audit_program.error.save'))
-            return {'confirm': False}
-        return {'confirm': True, 'draft': record}
-
     def _load_live(self):
         if self._load_active or self._position_editor_open():
             return
@@ -772,8 +724,67 @@ class _AuditProgramLoad:
         return True
 
 
+class _AuditProgramPosting:
+    """Validate, start, and confirm one operator-reviewed Coretax posting."""
+
+    def _post_coretax(self):
+        if (self._load_active or self._catalog_recovery or self._position_editor_open()
+                or not self._live_loaded):
+            return
+        draft = self._snapshot()
+        if draft.case_url != self._loaded_case_url:
+            self._invalidate_loaded()
+            return
+        try:
+            validate_draft(draft, catalog=self._catalog)
+        except AuditDraftError as error:
+            self._set_error(str(error))
+            return
+        if self._start_save is None:
+            self.status.set(copy_text('audit_program.error.post_start'))
+            return
+        self.status.set(copy_text('audit_program.post_loading'))
+        try:
+            started = self._start_save(draft.case_url)
+        except (OSError, RuntimeError, ValueError):
+            started = False
+        if not started:
+            self.status.set(copy_text('audit_program.error.post_start'))
+            return
+        self._post_draft = draft
+        self._post_active = True
+        self.discard_staged()
+        self._set_loading(True)
+
+    def _confirm_save(self, packet):
+        if not self._post_active or self._post_draft is None:
+            return {'confirm': False}
+        draft = self._post_draft
+        body = format_text('audit_program.post_confirm_body',
+                           case_url=draft.case_url, tin=packet['tin'],
+                           taxpayer=packet['taxpayer'],
+                           period_start=draft.period_start,
+                           period_end=draft.period_end,
+                           papers='; '.join(draft.working_papers),
+                           positions=len(draft.positions))
+        if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
+                                   parent=self, default='no'):
+            return {'confirm': False}
+        try:
+            record = draft_to_record(draft, catalog=self._catalog)
+        except AuditDraftError as error:
+            code = str(error)
+            if code in _ERRORS:
+                self._set_error(code)
+            else:
+                self.status.set(copy_text('audit_program.error.save'))
+            return {'confirm': False}
+        return {'confirm': True, 'draft': record}
+
+
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramPositions,
-                         _AuditProgramLoadControl, _AuditProgramLoad, tk.Toplevel):
+                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramLoad,
+                         tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  start_save=None, catalog=None, catalog_loader=None, year=None):
         super().__init__(root)

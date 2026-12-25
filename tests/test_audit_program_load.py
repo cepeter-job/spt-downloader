@@ -431,9 +431,38 @@ def test_controller_stopped_or_rejected_sync_preserves_catalog(tmp_path):
         assert not (tmp_path / 'jobs' / job / 'audit-program-catalog.staged.json').exists()
 
 
+class _SaveApi:
+    saved = []
+    views = []
+    view_payload = None
+    readback_mismatch = False
+    save_outcome = 'ok'
+
+    def __init__(self, portal, check_cancel, case_id):
+        self.dispatch_attempted = False
+
+    def routing_binding(self, sub_process_id):
+        return ('00000000-0000-4000-8000-000000000004',
+                '00000000-0000-4000-8000-000000000003')
+
+    def view(self, sub_process_id, workflow_step_id):
+        self.views.append((sub_process_id, workflow_step_id))
+        if not self.saved:
+            return self.view_payload()
+        readback = {**self.view_payload(), 'Data': self.saved[-1]['Data']}
+        if self.readback_mismatch:
+            readback['Data']['StartTaxablePeriod'] = '01012024'
+            readback['Data']['EndTaxablePeriod'] = '12122024'
+        return readback
+
+    def save(self, payload):
+        self.saved.append(payload)
+        self.dispatch_attempted = True
+        return self.save_outcome
+
+
 def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_mismatch=False):
-    # tmp_path may be a caller-created subdirectory for the mismatch case.
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
@@ -443,9 +472,8 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     from spt_desktop.audit_program import draft_to_record
 
     assert PAYLOAD_CASE_URL == CASE_URL
-    original = payload_draft()
-    record = draft_to_record(original)
-    events, requests_seen, saved, views, closed = [], [], [], [], []
+    record = draft_to_record(payload_draft())
+    events, requests_seen, self_closed = [], [], []
     folder = tmp_path / 'requests'
     folder.mkdir(parents=True)
 
@@ -458,33 +486,20 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         yield object()
 
     def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
-        return _FakeContext(closed), object()
+        return _FakeContext(self_closed), object()
 
-    class SaveApi:
-        def __init__(self, portal, check_cancel, case_id):
-            self.dispatch_attempted = False
+    class ConfiguredApi(_SaveApi):
+        saved = []
+        views = []
+        view_payload = staticmethod(view_payload)
+        readback_mismatch = False
+        save_outcome = 'ok'
 
-        def routing_binding(self, sub_process_id):
-            return ('00000000-0000-4000-8000-000000000004',
-                    '00000000-0000-4000-8000-000000000003')
-
-        def view(self, sub_process_id, workflow_step_id):
-            views.append((sub_process_id, workflow_step_id))
-            if not saved:
-                return view_payload()
-            readback = {**view_payload(), 'Data': saved[-1]['Data']}
-            if readback_mismatch:
-                readback['Data']['StartTaxablePeriod'] = '01012024'
-                readback['Data']['EndTaxablePeriod'] = '12122024'
-            return readback
-
-        def save(self, payload):
-            saved.append(payload)
-            self.dispatch_attempted = True
-            return save_outcome
-
-    def reply(packet):
-        return ({'confirm': True, 'draft': record} if confirm else {'confirm': False})
+    ConfiguredApi.saved = []
+    ConfiguredApi.views = []
+    ConfiguredApi.readback_mismatch = readback_mismatch
+    ConfiguredApi.save_outcome = save_outcome
+    reply_payload = {'confirm': True, 'draft': record} if confirm else {'confirm': False}
 
     def no_cancel():
         pass
@@ -496,13 +511,14 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
     monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
-    monkeypatch.setattr(load, 'AuditProgramApi', SaveApi)
+    monkeypatch.setattr(load, 'AuditProgramApi', ConfiguredApi)
     monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
     code = load.run_audit_program_load(
         {'url': CASE_URL, 'account': '', 'mode': 'save'}, tmp_path, 'synthetic-save',
         'msedge', True, events.append, no_cancel,
-        _FakeRequests(folder, requests_seen, reply), playwright_factory=fake_playwright)
-    return code, events, requests_seen, saved, views, closed
+        _FakeRequests(folder, requests_seen, lambda _packet: reply_payload),
+        playwright_factory=fake_playwright)
+    return code, events, requests_seen, ConfiguredApi.saved, ConfiguredApi.views, self_closed
 
 
 def test_worker_post_saves_confirms_and_reads_back(tmp_path, monkeypatch):

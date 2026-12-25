@@ -922,6 +922,77 @@ class _ToolWindowsMixin:
             pass
 
 
+def _audit_program_load_status(editor, event, display_message):
+    if editor is None:
+        return display_message
+    outcome = editor.update_load({**event, 'message': display_message[:500]})
+    return outcome if isinstance(outcome, str) else display_message
+
+
+def _audit_program_load_request(app, editor, event):
+    if editor is None:
+        app.controller.stop()
+        return
+    try:
+        packet = app.controller.read_request(event)
+        staged = editor.stage_loaded(packet)
+    except (KeyError, OSError, RuntimeError, ValueError):
+        editor.discard_staged()
+        app.stop()
+        return
+    reply = ({'received': True, 'digest': preview_digest(packet)} if staged
+             else {'received': False})
+    try:
+        accepted = app.controller.respond('audit_program', event['request_id'], reply)
+    except (KeyError, OSError, RuntimeError, ValueError):
+        accepted = False
+    if accepted and staged:
+        editor.mark_staged_accepted()
+    else:
+        editor.discard_staged()
+        if not accepted:
+            app.stop()
+
+
+def _audit_program_save_request(app, editor, event):
+    if editor is None or not editor._post_active:
+        app.controller.stop()
+        return
+    try:
+        packet = app.controller.read_request(event)
+    except (KeyError, OSError, RuntimeError, ValueError):
+        app.stop()
+        return
+    try:
+        reply = editor._confirm_save(packet)
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+        reply = {'confirm': False}
+    try:
+        accepted = app.controller.respond('audit_program_save', event['request_id'], reply)
+    except (KeyError, OSError, RuntimeError, ValueError):
+        accepted = False
+    if not accepted:
+        app.stop()
+
+
+def _handle_audit_program_event(app, event):
+    editor = app._audit_program_window
+    kind = event['type']
+    if kind == 'audit_program_required':
+        _audit_program_load_request(app, editor, event)
+        return
+    if kind == 'audit_program_save_required':
+        _audit_program_save_request(app, editor, event)
+        return
+    display_message = _event_display_message(event, 'audit_program')
+    display_message = _audit_program_load_status(editor, event, display_message)
+    app.status.set(display_message[:500])
+    if kind == 'terminal':
+        app.view.render(app._ui_state, active=False)
+        if app._settings_refresh is not None:
+            app._settings_refresh(preserve_status=True)
+
+
 class _KkpWindowsMixin:
     def show_audit_program(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
@@ -1061,66 +1132,8 @@ class _KkpWindowsMixin:
             # Root teardown may already have destroyed the dialog.
             pass
 
-    def _audit_program_load_status(self, editor, event, display_message):
-        if editor is None:
-            return display_message
-        outcome = editor.update_load({**event, 'message': display_message[:500]})
-        return outcome if isinstance(outcome, str) else display_message
-
     def _on_audit_program_event(self, event):
-        editor = self._audit_program_window
-        kind = event['type']
-        if kind == 'audit_program_required':
-            if editor is None:
-                self.controller.stop()
-                return
-            try:
-                packet = self.controller.read_request(event)
-                staged = editor.stage_loaded(packet)
-            except (KeyError, OSError, RuntimeError, ValueError):
-                editor.discard_staged()
-                self.stop()
-                return
-            reply = ({'received': True, 'digest': preview_digest(packet)} if staged
-                     else {'received': False})
-            try:
-                accepted = self.controller.respond('audit_program', event['request_id'], reply)
-            except (KeyError, OSError, RuntimeError, ValueError):
-                accepted = False
-            if accepted and staged:
-                editor.mark_staged_accepted()
-            else:
-                editor.discard_staged()
-                if not accepted:
-                    self.stop()
-            return
-        if kind == 'audit_program_save_required':
-            if editor is None or not editor._post_active:
-                self.controller.stop()
-                return
-            try:
-                packet = self.controller.read_request(event)
-            except (KeyError, OSError, RuntimeError, ValueError):
-                self.stop()
-                return
-            try:
-                reply = editor._confirm_save(packet)
-            except (KeyError, OSError, RuntimeError, TypeError, ValueError):
-                reply = {'confirm': False}
-            try:
-                accepted = self.controller.respond('audit_program_save', event['request_id'], reply)
-            except (KeyError, OSError, RuntimeError, ValueError):
-                accepted = False
-            if not accepted:
-                self.stop()
-            return
-        display_message = _event_display_message(event, 'audit_program')
-        display_message = self._audit_program_load_status(editor, event, display_message)
-        self.status.set(display_message[:500])
-        if kind == 'terminal':
-            self.view.render(self._ui_state, active=False)
-            if self._settings_refresh is not None:
-                self._settings_refresh(preserve_status=True)
+        _handle_audit_program_event(self, event)
 
     def _on_kkp_event(self, event):
         dialog = self._kkp_catalog_dialog or self._kkp_dialog
