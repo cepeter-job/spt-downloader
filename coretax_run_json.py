@@ -20,9 +20,14 @@ class RunJsonTooLarge(ValueError):
 
 
 def _run_json_chunks(value):
-    """Yield compact JSON text chunks matching json.dumps without joining them."""
+    """Yield compact JSON text chunks matching json.dumps without joining them.
+
+    The standard one-shot C encoder buffers the full JSON result. The iterative
+    encoder keeps only its generator state and one emitted chunk, which is the
+    issue #567 bounded-memory path while preserving identical compact output.
+    """
     encoder = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'))
-    yield from encoder.iterencode(value, _one_shot=True)
+    yield from encoder.iterencode(value, _one_shot=False)
 
 
 def iter_run_json_bytes(value):
