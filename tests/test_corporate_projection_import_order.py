@@ -50,3 +50,21 @@ def test_compatibility_module_imports_slices_in_any_order():
     result = subprocess.run([sys.executable, '-c', code], cwd=ROOT,
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
+
+
+def test_leaf_base_import_is_cycle_free_in_fresh_process():
+    # The coercion leaf loads without the large compatibility core: base imports
+    # coretax_json and coretax_masa_bindings, and json's only core references are
+    # function-level lazy while masa has none. A fresh interpreter proves no
+    # top-level back edge and that the shared helpers are the leaf objects.
+    code = (
+        'import coretax_corporate_projection_base as base\n'
+        'import sys\n'
+        "assert 'coretax_corporate_projection' not in sys.modules\n"
+        'assert callable(base.coerce_integer)\n'
+        'assert callable(base.coerce_ordered_sum)\n'
+        'assert callable(base.coerce_text)\n'
+    )
+    result = subprocess.run([sys.executable, '-c', code], cwd=ROOT,
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
