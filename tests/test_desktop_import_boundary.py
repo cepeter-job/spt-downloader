@@ -325,15 +325,29 @@ def test_nested_clean_package_has_no_forbidden_reach(tmp_path):
 
 
 def test_relative_import_from_nested_subpackage_resolves():
+    # Graph mode: colors/publish are symbols, not submodules, so they emit
+    # no child edges. Without known_modules the resolver keeps every
+    # candidate (documented unrestricted mode for direct source tests).
     source = "from .theme import colors\nfrom ..output import publish\n"
-    edges = _edges_from_source(source, "spt_desktop.ui.views")
+    known = frozenset({"spt_desktop.ui.theme", "spt_desktop.output"})
+    edges = _edges_from_source(source, "spt_desktop.ui.views", known_modules=known)
     assert edges == {"spt_desktop.ui.theme", "spt_desktop.output"}
 
 
 def test_nested_package_initializer_relative_import_resolves():
     source = "from . import views\nfrom .. import output\n"
-    edges = _edges_from_source(source, "spt_desktop.ui", is_package=True)
+    known = frozenset({"spt_desktop.ui.views", "spt_desktop.output"})
+    edges = _edges_from_source(
+        source, "spt_desktop.ui", is_package=True, known_modules=known,
+    )
     assert edges == {"spt_desktop.ui.views", "spt_desktop.output"}
+
+
+def test_from_import_child_edge_requires_known_submodule():
+    source = "from .ui import views, helper\nfrom spt_desktop.ui import views\n"
+    known = frozenset({"spt_desktop.ui", "spt_desktop.ui.views"})
+    edges = _edges_from_source(source, "spt_desktop.app", known_modules=known)
+    assert edges == {"spt_desktop.ui", "spt_desktop.ui.views"}
 
 
 @pytest.mark.parametrize("app_source", (
