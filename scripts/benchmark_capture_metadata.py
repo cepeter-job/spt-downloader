@@ -1,9 +1,10 @@
 """Hosted synthetic profile for capture observation metadata access (#567).
 
-Compares the legacy JSON encode/decode copy in DetailJsonCapture.request_observations
-with the detached direct-copy/scoped read implementation on identical synthetic
-observations. Each sample runs in its own process so timings stay isolated.
-No live browser, portal data, or private capture is involved.
+Compares legacy JSON encode/decode copies with detached direct copying for the
+public request_observations path, and legacy full-copy polling with the private
+six-field snapshot view for matched internal filtered reads. Each sample runs
+in its own process so timings stay isolated. No live browser, portal data, or
+private capture is involved.
 """
 import argparse
 import json
@@ -18,11 +19,13 @@ import time
 CALLS = 100
 REPETITIONS = 5
 CHILD_TIMEOUT = 60
-MODES = ('legacy-json', 'optimized')
+MODES = ('legacy-json', 'optimized',
+         'legacy-internal-json', 'optimized-internal-view')
 CASES = {'small-64': 64, 'medium-256': 256, 'large-1024': 1024}
 ORIGIN = 'https://coretax.intranet.pajak.go.id'
 TAXPAYER = '0000000000000001'
 RECORD = 'synthetic-record'
+ENDPOINT = ORIGIN + '/returnsheet/api/loadndvat/lc-grid'
 BOUND_URL = ORIGIN + '/returnsheets/id-ID/fixture-return/' + TAXPAYER + '/' + RECORD
 
 
@@ -49,7 +52,7 @@ class _Page:
 
 
 def _capture(count):
-    from coretax_json_capture import DetailJsonCapture
+    from coretax_json_capture import DetailJsonCapture, _freeze_observation_value
 
     context = object()
     page = _Page(context)
@@ -67,11 +70,11 @@ def _capture(count):
     for index in range(count):
         capture._observations.append({
             'target': other if index % 11 == 10 else page,
-            'url': ORIGIN + '/returnsheet/api/loadndvat/lc-grid',
+            'url': ENDPOINT,
             'method': 'POST',
             'frame_url': BOUND_URL if index % 2 else ORIGIN + '/returnsheets/id-ID/fixture-return',
             'sequence': index + 1,
-            'request_json': {
+            'request_json': _freeze_observation_value({
                 'ReturnSheetRecordId': '0' * 32,
                 'First': (index % 16) * 10,
                 'Rows': 10,
@@ -80,7 +83,7 @@ def _capture(count):
                 'SortOrder': 1,
                 'LanguageId': 'id-ID',
                 'Nested': {'Codes': [f'c{index % 7}', None, True, index + 0.5]},
-            },
+            }),
             'status': 200 if index % 3 else None,
         })
     return capture
@@ -95,28 +98,61 @@ def _legacy_request_observations(capture):
                                   if item['target'] is capture._bound]))
 
 
+def _internal_filter(observations):
+    return [item for item in observations
+            if item['url'] == ENDPOINT and item['method'] == 'POST'
+            and item['sequence'] > 0 and item['status'] in (None, 200)]
+
+
 def _child(args):
     capture = _capture(CASES[args.case])
-    legacy = _legacy_request_observations(capture)
-    optimized = capture.request_observations()
-    _require(legacy == optimized and legacy, 'metadata-parity')
-    metadata_bytes = len(json.dumps(legacy).encode('utf-8'))
-    optimized[0]['url'] = 'mutated'
-    optimized[0]['status'] = 401
-    optimized[0]['request_json']['Filters'].append('mutated')
-    optimized[0]['request_json']['Nested']['Codes'].append('mutated')
-    _require(capture.request_observations() == legacy, 'detached-copy')
+    legacy_public = _legacy_request_observations(capture)
+    optimized_public = capture.request_observations()
+    _require(legacy_public == optimized_public and legacy_public, 'metadata-parity')
+    legacy_internal = _internal_filter(legacy_public)
+    optimized_internal = _internal_filter(capture._bound_observations())
+    _require(legacy_internal == optimized_internal and legacy_internal,
+             'internal-metadata-parity')
+    _require(all(tuple(item) == ('url', 'method', 'frame_url', 'sequence',
+                                 'request_json', 'status')
+                 for item in capture._bound_observations()), 'snapshot-shape')
+    metadata_bytes = len(json.dumps(legacy_public).encode('utf-8'))
+    optimized_public[0]['url'] = 'mutated'
+    optimized_public[0]['status'] = 401
+    optimized_public[0]['request_json']['Filters'].append('mutated')
+    optimized_public[0]['request_json']['Nested']['Codes'].append('mutated')
+    _require(capture.request_observations() == legacy_public, 'detached-copy')
+    snapshot = capture._bound_observations()
+    snapshot[0]['url'] = 'mutated'
+    snapshot[0]['status'] = 401
+    try:
+        snapshot[0]['request_json']['Filters'].append('mutated')
+    except TypeError:
+        pass
+    else:
+        raise RuntimeError('snapshot-read-only')
+    _require(capture.request_observations() == legacy_public, 'snapshot-detached')
     started = time.perf_counter()
     if args.mode == 'legacy-json':
         for _ in range(CALLS):
             result = _legacy_request_observations(capture)
-    else:
+        expected = legacy_public
+    elif args.mode == 'optimized':
         for _ in range(CALLS):
             result = capture.request_observations()
+        expected = legacy_public
+    elif args.mode == 'legacy-internal-json':
+        for _ in range(CALLS):
+            result = _internal_filter(_legacy_request_observations(capture))
+        expected = legacy_internal
+    else:
+        for _ in range(CALLS):
+            result = _internal_filter(capture._bound_observations())
+        expected = legacy_internal
     elapsed = time.perf_counter() - started
-    _require(result == legacy, 'result-parity')
+    _require(result == expected, 'result-parity')
     return {'status': 'ok', 'case': args.case, 'mode': args.mode,
-            'observations': len(capture._observations), 'returned': len(legacy),
+            'observations': len(capture._observations), 'returned': len(result),
             'metadata_bytes': metadata_bytes, 'calls': CALLS,
             'seconds': elapsed, 'ms_per_call': elapsed * 1000 / CALLS}
 
@@ -171,7 +207,7 @@ def _parent(args):
     output = args.output
     _require(output is not None and output.resolve().is_relative_to(
         Path(os.environ['RUNNER_TEMP']).resolve()), 'output')
-    report = {'schema': 1, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
+    report = {'schema': 2, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
               'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'os': sys.platform,
               'python': platform.python_version(),
               'fixture': 'synthetic DetailJsonCapture observations with nested request metadata',
@@ -200,7 +236,8 @@ def _parent(args):
             display(row, 'ms_per_call_median'), display(row, 'ms_per_call_max'),
             display(row, 'seconds_median'), display(row, 'returned_median'),
             display(row, 'metadata_bytes_median')]) + ' |')
-    lines += ['', 'Both modes validate equal detached output on identical synthetic observations.',
+    lines += ['', 'Paired public and internal filtered reads validate equal output on identical synthetic observations.',
+              'Internal snapshots expose six fields with immutable request metadata and copied scalar status.',
               'Synthetic metadata excludes browser capture, portal values and private paths.']
     with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
         stream.write('\n'.join(lines) + '\n')

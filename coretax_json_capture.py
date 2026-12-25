@@ -547,17 +547,73 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=_object_pairs, parse_constant=_reject_constant)
 
 
+_OBSERVATION_KEYS = ('url', 'method', 'frame_url', 'sequence', 'request_json', 'status')
+
+
+class _FrozenDict(dict):
+    """Read-only JSON object shared by internal observation snapshots."""
+    __slots__ = ()
+
+    def _immutable(self, *args, **kwargs):
+        raise TypeError('Capture observation metadata is read-only')
+
+    __setitem__ = __delitem__ = clear = pop = popitem = setdefault = update = __ior__ = _immutable
+
+    def copy(self):
+        return _copy_observation_value(self)
+
+    __copy__ = copy
+
+    def __deepcopy__(self, memo):
+        return _copy_observation_value(self)
+
+
+class _FrozenList(list):
+    """Read-only JSON array shared by internal observation snapshots."""
+    __slots__ = ()
+
+    def _immutable(self, *args, **kwargs):
+        raise TypeError('Capture observation metadata is read-only')
+
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = _immutable
+    append = clear = extend = insert = pop = remove = reverse = sort = _immutable
+
+    def copy(self):
+        return _copy_observation_value(self)
+
+    __copy__ = copy
+
+    def __deepcopy__(self, memo):
+        return _copy_observation_value(self)
+
+
+def _freeze_observation_value(value):
+    if isinstance(value, (_FrozenDict, _FrozenList)):
+        return value
+    if isinstance(value, dict):
+        frozen = _FrozenDict()
+        for key, item in value.items():
+            dict.__setitem__(frozen, key, _freeze_observation_value(item))
+        return frozen
+    if isinstance(value, list):
+        frozen = _FrozenList()
+        for item in value:
+            list.append(frozen, _freeze_observation_value(item))
+        return frozen
+    return value
+
+
 def _copy_observation_value(value):
     """Copy JSON-shaped metadata without a JSON encode/decode round trip."""
-    if type(value) is dict:
+    if isinstance(value, dict):
         return {key: _copy_observation_value(item) for key, item in value.items()}
-    if type(value) is list:
+    if isinstance(value, list):
         return [_copy_observation_value(item) for item in value]
     return value
 
 
 def _scoped_observations(capture):
-    """Use the internal read-only record view when available."""
+    """Use the internal read-only snapshot view when available."""
     reader = getattr(capture, '_bound_observations', None)
     return reader() if callable(reader) else capture.request_observations()
 
@@ -884,16 +940,34 @@ class _CaptureBindingMixin:
             self._induk_rate_successful_envelopes.add((entry['url'], entry['sequence']))
         return raw
     def _bound_observations(self):
-        """Internal read-only observation records for the currently bound page."""
+        """Internal six-field snapshots for the currently bound page.
+
+        Scalar fields are copied per call while request_json shares an immutable
+        view, so polling sees status updates but cannot mutate captured data.
+        """
         self._cancel()
         self._verify_binding()
         bound = self._bound
-        return [item for item in self._observations if item['target'] is bound]
+        snapshots = []
+        for item in self._observations:
+            if item['target'] is not bound:
+                continue
+            request_json = item.get('request_json')
+            if not isinstance(request_json, (_FrozenDict, _FrozenList)):
+                request_json = _freeze_observation_value(request_json)
+            snapshots.append({
+                'url': item.get('url'),
+                'method': item.get('method'),
+                'frame_url': item.get('frame_url'),
+                'sequence': item.get('sequence'),
+                'request_json': request_json,
+                'status': item.get('status'),
+            })
+        return snapshots
 
     def request_observations(self):
         """Expose detached bounded metadata for this attempt, including excluded replies."""
-        keys = ('url', 'method', 'frame_url', 'sequence', 'request_json', 'status')
-        return [{key: _copy_observation_value(item.get(key)) for key in keys}
+        return [{key: _copy_observation_value(item.get(key)) for key in _OBSERVATION_KEYS}
                 for item in self._bound_observations()]
 
 class _ComponentLifetimeMixin:
@@ -1841,6 +1915,7 @@ class _RequestEventsMixin:
                 if _has_secret(request_json):
                     self._reason('secret-request')
                     return
+                request_json = _freeze_observation_value(request_json)
             # Catatan observasi menyimpan metadata request terbatas, termasuk
             # request_json, tanpa menahan objek request/response driver atau
             # byte body respons pada catatan ini.
