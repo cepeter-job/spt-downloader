@@ -949,11 +949,22 @@ def _validate_cli_mode_flags(cli, args):
 def _run_from_json(cli, args):
     try:
         run = coretax_run_json.load_run_json(args.from_json)
+    except coretax_run_json.RunJsonTooLarge as error:
+        diagnostics.record('operation.failed', error=error, level='ERROR', phase='cli',
+                           status='ERROR', reason='run_json_too_large')
+        print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
+        return 1
     except (OSError, ValueError) as error:
         cli.error(str(error))
     validate_scope(run['npwp'], run['year'])
     folder = args.output or args.from_json.parent
-    path = save_output(run, folder, json_source=args.from_json.parent)
+    try:
+        path = save_output(run, folder, json_source=args.from_json.parent)
+    except coretax_run_json.RunJsonTooLarge as error:
+        diagnostics.record('operation.failed', error=error, level='ERROR', phase='cli',
+                           status='ERROR', reason='run_json_too_large')
+        print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
+        return 1
     print(f'Resume rebuilt and verified: {path.resolve()}')
     print('SPT files: ' + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
     return 0 if run.get('complete') else 2

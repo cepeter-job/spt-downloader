@@ -4619,8 +4619,15 @@ def _identity_checked_packets(packets, record, scope):
 
 
 def _report_attachment_fallback(capture, corporate):
-    if corporate and getattr(capture, 'l3b_api_first', False):
-        capture.report_attachment_fallback()
+    if not corporate or not getattr(capture, 'l3b_api_first', False):
+        return
+    # Emit the fallback reset only after an actual L3-B attempt or progress
+    # event. Earlier-tab refusals and complete DOM fallbacks must not leave a
+    # stale reset or stale direct progress behind.
+    if not (getattr(capture, '_l3b_api_attempted', False)
+            or getattr(capture, '_l3b_api_progress_reported', False)):
+        return
+    capture.report_attachment_fallback()
 
 
 def _masa_direct_detail_fields(manifest, detail_source, source_used, source_reason):

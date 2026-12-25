@@ -432,10 +432,12 @@ def _validate_audit_program_reply(payload, request):
 
 class _JobConsentMixin:
     def stop(self):
-        if not self.active:return
+        if not self.active:
+            return False
         process = self.process
         if process is not None and process.poll() is not None:
             # An exited worker can still be awaiting local process/profile cleanup.
+            # Late Stop is refused; cancellation did not win.
             return False
         self._cancel.set()
         self._pending_request=None
@@ -448,7 +450,7 @@ class _JobConsentMixin:
                 process.stdin.write(json.dumps({'command':'stop','job_id':self.job_id})+'\n')
                 process.stdin.flush()
             except (OSError,ValueError):pass
-
+        return True
     def _request_active(self,job_id,kind,request_id):
         return (self.active and self.operation in REQUEST_OPERATIONS.get(kind, ()) and job_id==self.job_id
                 and not self._cancel.is_set() and self._terminal is None

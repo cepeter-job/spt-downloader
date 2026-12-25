@@ -26,6 +26,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           _select_reference_version, _reference_consumer_order, _reference_locale)  # noqa: F401
 from coretax_masa_bindings import _decimal, _number, _evidence  # noqa: F401
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url  # noqa: F401
+from coretax_corporate_projection_base import _MAX_INTEGER  # noqa: F401 - re-exported for moved form slices.
 
 # Resolved through the role so a rotation that renames a chunk is followed
 # without a release; the reviewed default applies until the overlay records
@@ -286,7 +287,6 @@ L2_AFFILIATE_HEADERS = ['NO.', 'NAMA', 'NEGARA', 'NPWP/NIK',
     'UTANG / NILAI (Rp)', 'UTANG / TAHUN', 'UTANG / BUNGA UTANG/TAHUN',
     'PIUTANG / NILAI (Rp)', 'PIUTANG / TAHUN', 'PIUTANG / BUNGA UTANG/TAHUN']
 L2_AFFILIATE_SPANS = [[1, 5, 1, 2, 1, 2]]
-_MAX_INTEGER = 999999999999999
 # L9 recap amounts are stored verbatim by the owner while the twelve reduction
 # operands are whole-rupiah `Math.round` results, so a recap total may carry at
 # most cents and may differ from its operand sum by a strictly sub-rupiah

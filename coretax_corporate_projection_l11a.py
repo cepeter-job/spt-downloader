@@ -1,6 +1,7 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
+from coretax_corporate_projection_base import coerce_integer
 CORPORATE_L11A_GRID_URLS = _core.CORPORATE_L11A_GRID_URLS
 CORPORATE_L11A_REFERENCE_URLS = _core.CORPORATE_L11A_REFERENCE_URLS
 CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
@@ -199,14 +200,10 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
 
 
 def _l11a_integer(value, *, nullish=False):
-    if value is None and nullish:
-        return 0
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l11a_number_type')
-    number = _decimal(value)
-    if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
-        raise _UnsupportedMetadata('unsupported_corporate_l11a_number_precision')
-    return int(number)
+    return coerce_integer(
+        value, nullish=nullish,
+        type_code='unsupported_corporate_l11a_number_type',
+        precision_code='unsupported_corporate_l11a_number_precision')
 
 
 def _l11a_source_contract(form, *, pages, page_sources, index_present, event, catalogs,
