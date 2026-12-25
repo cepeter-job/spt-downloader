@@ -1547,6 +1547,11 @@ class _JobControlMixin:
             # Keep keyboard focus on a visible action rather than the hidden input.
             target = self.open_button if self.open_button.instate(['!disabled']) else self.start_button
             target.focus_set()
+            if (getattr(self.controller, 'operation', None) == 'kkp_ews'
+                    and self._ui_state.terminal_status == 'COMPLETE'):
+                messagebox.showinfo(copy_text('tools.kkp_ews'),
+                                    copy_text('tools.kkp_ews.folder_structure_note'),
+                                    parent=self.root)
 
 
 class _LifecycleMixin:

@@ -27,6 +27,7 @@
   <string id="tools.kkp_ews.start_failed">Unduhan KKP EWS belum dapat dimulai.</string>
   <string id="tools.kkp_ews.preparing">Menyiapkan unduhan KKP EWS…</string>
   <string id="tools.kkp_ews.progress">Mengunduh KKP asli dari EWS</string>
+  <string id="tools.kkp_ews.folder_structure_note">kalau ingin menggunakan upload KKP EWS, jangan dirubah struktur foldernya</string>
   <string id="worker.kkp_ews.auth">Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.</string>
   <string id="worker.kkp_ews.progress">KKP EWS terverifikasi {verified}/{total}.</string>
   <string id="worker.kkp_ews.complete">Unduhan KKP EWS selesai.</string>

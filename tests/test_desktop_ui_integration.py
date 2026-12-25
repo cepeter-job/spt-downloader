@@ -2006,6 +2006,11 @@ def test_kkp_empty_url_inline_validation_precedes_other_choices(window, monkeypa
 
 def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monkeypatch, tmp_path):
     root, app, controller, _messages = window
+    from spt_desktop import app as gui
+    notices = []
+    monkeypatch.setattr(gui.messagebox, 'showinfo',
+                        lambda title, message, **kwargs: notices.append(
+                            (title, message, kwargs.get('parent'))))
     case = ('https://ews.intranet.pajak.go.id/mycase/11111111-2222-4333-8444-555555555555'
             '?caseId=0123456789abcdef01234567')
     started = []
@@ -2068,6 +2073,8 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
                   'percent': 100, 'output': str(tmp_path), 'message': 'Unduhan selesai.'})
     assert app._result == tmp_path
     assert app.open_button.instate(['!disabled'])
+    assert notices == [(copy_text('tools.kkp_ews'),
+                        copy_text('tools.kkp_ews.folder_structure_note'), app.root)]
 
     # Opt-in unblock applies only when explicitly checked and resets on reopen.
     app.view.kkp_ews_button.invoke()
@@ -2087,6 +2094,8 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     controller.active = False
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
                   'percent': 100, 'output': str(tmp_path), 'message': 'Unduhan selesai.'})
+    assert len(notices) == 2 and notices[-1] == (
+        copy_text('tools.kkp_ews'), copy_text('tools.kkp_ews.folder_structure_note'), app.root)
     app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
