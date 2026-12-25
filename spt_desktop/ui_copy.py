@@ -15,9 +15,6 @@ else:
     _STRINGS = load_strings()
 
 COPY: Mapping[str, str] = MappingProxyType(_STRINGS)
-STAGE_LABELS = tuple(COPY[key] for key in (
-    'stage.authentication', 'stage.inventory', 'stage.details', 'stage.results',
-))
 _COUNT_PARAMETERS = COUNT_PARAMETERS
 
 

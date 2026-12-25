@@ -26,10 +26,8 @@ fields before saving.
 
 ### Window header and status
 
-- **Scope text** explains that **Simpan Template** writes editor values to
-  local JSON, **Muat Data dari Coretax** reads the Audit Program form, and
-  **Simpan** becomes active after live data is loaded. Saving to the case still
-  happens through the official Coretax form.
+- The window has no scope/help paragraph above the editor tabs; actions are
+  identified by their button labels and the status line.
 - **Status line** shows validation messages, draft save/open results, live load
   progress, login requests, and fixed refusal reasons.
 
@@ -79,6 +77,12 @@ fields before saving.
   the editor values and writes the currently displayed values to a JSON
   template file. The case link, working papers, and positions may be empty;
   filled values must still be valid. The template does not change Coretax data.
+- **Load Template**: sits beside **Simpan Template** and opens a local JSON
+  template. It validates the file with the same template rules (partial fields
+  allowed), asks before discarding unsaved editor changes, and loads the values
+  into the editor. Invalid files leave the editor unchanged. It does not change
+  Coretax data or enable **Simpan**; **Simpan** stays disabled until a
+  successful live load.
 - **Muat Data dari Coretax**: validates the case link, asks for confirmation
   when there are unsaved changes, then starts the application-owned worker. The
   worker uses the **jalankan proses sedot di background** setting: headless

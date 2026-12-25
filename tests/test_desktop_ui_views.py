@@ -60,8 +60,9 @@ def test_shell_has_one_real_heading_and_action_buttons(shell):
     assert view.heading.cget('text') == copy_text('app.title')
     assert [w.cget('text') for w in widgets(root) if isinstance(w, ttk.Label)].count(
         copy_text('results.location_hint')) == 1
-    assert len(view.stage_labels) == 4
-    assert all(str(w.cget('takefocus')) == '0' for w in view.stage_labels)
+    assert not hasattr(view, 'stage_strip') and not hasattr(view, 'stage_labels')
+    labels = [str(w.cget('text')) for w in widgets(root) if isinstance(w, ttk.Label)]
+    assert not any(text.startswith(f'{number} · ') for text in labels for number in range(1, 5))
     assert not [w for w in widgets(view) if isinstance(w, ttk.Entry)]
     assert view.start_button.cget('text') == copy_text('action.start')
     assert tuple(button.cget('text') for button in view._tool_buttons) == tuple(
@@ -143,11 +144,9 @@ def test_compact_stacks_actions_above_information_without_hiding_it(shell):
     assert view.actions_panel.winfo_y() < view.info_panel.winfo_y()
     assert view.scope_panel.winfo_ismapped() and view.progress_panel.winfo_ismapped()
     assert view.scope_npwp.get() == '0000000000000001' and view.scope_year.get() == '2025'
-    assert len({label.grid_info()['row'] for label in view.stage_labels}) == 2
     root.geometry('1120x800')
     settle(root)
     assert view.info_panel.winfo_x() > view.actions_panel.winfo_x()
-    assert len({label.grid_info()['row'] for label in view.stage_labels}) == 1
 
 
 def test_render_reuses_widgets_and_does_not_steal_focus(shell):

@@ -134,11 +134,12 @@ def test_saved_text_must_be_readable_again(tmp_path, invalid):
     assert load_draft(path) == original
 
 
-def test_template_saves_partial_editor_values(tmp_path):
-    from spt_desktop.audit_program import AuditDraft, save_template
+def test_template_saves_and_loads_partial_editor_values(tmp_path):
+    from spt_desktop.audit_program import AuditDraft, load_template, save_template
 
     path = tmp_path / 'template.json'
-    partial = AuditDraft(purpose='Template sintetis', period_start='2025-01', period_end='2025-12')
+    partial = AuditDraft(purpose='Template sintetis', period_start='2025-01', period_end='2025-12',
+                         business_process='Catatan template')
     save_template(path, partial)
     record = json.loads(path.read_text(encoding='utf-8'))
     assert record['schema_version'] == 1
@@ -146,6 +147,37 @@ def test_template_saves_partial_editor_values(tmp_path):
     assert record['case_url'] == ''
     assert record['working_papers'] == []
     assert record['positions'] == []
+    assert load_template(path) == partial
+
+
+@pytest.mark.parametrize('malformed', ('bad json', '{"schema_version":true}', '[]', '{"schema_version":1}'))
+def test_malformed_template_is_refused(tmp_path, malformed):
+    from spt_desktop.audit_program import AuditDraftError, load_template
+
+    path = tmp_path / 'template.json'
+    path.write_text(malformed, encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='file'):
+        load_template(path)
+
+
+@pytest.mark.parametrize('changes, code', [
+    ({'case_url': 'https://example.test/case'}, 'case'),
+    ({'document_version': 'Salah'}, 'version'),
+    ({'period_start': '2025-12', 'period_end': '2025-01'}, 'period'),
+    ({'working_papers': ['Kertas Kerja Tidak Dikenal']}, 'papers'),
+    ({'positions': [{'working_paper': 'Kertas Kerja Bea Meterai', 'return_type': '',
+                     'position': 'Pos', 'objective': '', 'method': '', 'technique': '',
+                     'procedure': '', 'assignee': ''}]}, 'position'),
+])
+def test_template_load_rejects_invalid_values(tmp_path, changes, code):
+    from spt_desktop.audit_program import AuditDraftError, draft_to_record, load_template
+
+    record = draft_to_record(draft())
+    record.update(changes)
+    path = tmp_path / 'template.json'
+    path.write_text(json.dumps({'schema_version': 1, **record}), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match=code):
+        load_template(path)
 
 
 @pytest.mark.parametrize('changes, code', [

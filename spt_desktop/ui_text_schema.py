@@ -48,5 +48,4 @@ DISPLAY_PARAMETERS = {
     'view.metric.caption.processed.total': frozenset({'caption', 'processed', 'total'}),
     'view.metric.lengkap.verified': frozenset({'verified'}),
     'view.metric.lampiran.progress': frozenset({'label', 'done', 'total', 'mode'}),
-    'view.widget.value1.label': frozenset({'label', 'value1'}),
 }

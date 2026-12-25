@@ -262,6 +262,8 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     editor = app._audit_program_window
     assert isinstance(editor, AuditProgramWindow) and editor.winfo_viewable()
     assert not editor.transient() and editor.resizable() == (1, 1)
+    shell = editor.winfo_children()[0]
+    assert not [w for w in shell.winfo_children() if w.winfo_class() == 'TLabel']
     assert editor.fields['document_version'].get() == 'Normal'
     assert editor.fields['purpose'].get() == copy_text('audit_program.purpose.compliance')
     assert editor.fields['period_start'].get().endswith('-01')
@@ -304,6 +306,22 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
         'schema_version': 1, **draft_to_record(draft)}
     assert editor.status.get() == copy_text('audit_program.template_saved')
     assert buttons[copy_text('audit_program.save')].instate(['disabled'])
+
+    replacement = AuditDraft(document_version='Normal', purpose='Tujuan template',
+                             period_start='2025-01', period_end='2025-12')
+    editor._populate(replacement)
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(template))
+    buttons[copy_text('audit_program.load_template')].invoke()
+    assert editor._snapshot() == draft
+    assert editor.status.get() == copy_text('audit_program.template_loaded')
+    assert buttons[copy_text('audit_program.save')].instate(['disabled'])
+
+    invalid = tmp_path / 'invalid-template.json'
+    invalid.write_text('{"schema_version": 1}', encoding='utf-8')
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(invalid))
+    buttons[copy_text('audit_program.load_template')].invoke()
+    assert editor._snapshot() == draft
+    assert editor.status.get() == copy_text('audit_program.error.template_load')
 
     assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
     editor.mark_staged_accepted()
@@ -348,6 +366,7 @@ def test_audit_program_sync_catalog_reloads_reference_choices(window, tmp_path):
     assert controller.audit_starts == [(url, 'msedge', True, '', True)]
     assert editor._load_active and editor._sync_active
     assert tool_buttons(editor)[copy_text('audit_program.sync_catalog')].instate(['disabled'])
+    assert editor.load_template_button.instate(['disabled'])
 
     changed = copy.deepcopy(load_bundled_catalog())
     changed['methods']['AUDIT_METHODS_01'] = 'Langsung diperbarui'
@@ -556,6 +575,7 @@ def test_audit_program_catalog_recovery_confirms_before_live_load(window, monkey
     assert editor._snapshot() == previous
     assert editor.status.get() == copy_text('audit_program.catalog_recovery')
     assert editor.template_button.instate(['disabled'])
+    assert editor.load_template_button.instate(['disabled'])
     assert editor.sync_button.instate(['disabled'])
     assert editor.add_button.instate(['disabled'])
     assert editor.edit_button.instate(['disabled'])

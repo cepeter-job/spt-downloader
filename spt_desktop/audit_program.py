@@ -236,9 +236,8 @@ def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
     return record
 
 
-def draft_from_record(record, *, require_positions: bool = True,
-                      require_papers: bool = True, catalog=None) -> AuditDraft:
-    """Validate one draft record without accepting substitute types or unknown fields."""
+def _record_to_draft(record):
+    """Check record shape and value types without semantic draft validation."""
     if not isinstance(record, dict) or record.keys() != AuditDraft.__dataclass_fields__.keys():
         raise AuditDraftError('file')
     papers = record['working_papers']
@@ -249,12 +248,18 @@ def draft_from_record(record, *, require_positions: bool = True,
             or not all(_valid_text(value) for value in (*papers, *scalars))
             or not all(_valid_position_record(row) for row in positions)):
         raise AuditDraftError('file')
-    draft = AuditDraft(
+    return AuditDraft(
         **{key: value for key, value in record.items()
            if key not in ('working_papers', 'positions')},
         working_papers=tuple(papers),
         positions=tuple(AuditPosition(**row) for row in positions),
     )
+
+
+def draft_from_record(record, *, require_positions: bool = True,
+                      require_papers: bool = True, catalog=None) -> AuditDraft:
+    """Validate one draft record without accepting substitute types or unknown fields."""
+    draft = _record_to_draft(record)
     validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
                    catalog=catalog)
     return draft
@@ -269,8 +274,7 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
                              catalog=catalog)
 
 
-def load_draft(path: Path, *, catalog=None) -> AuditDraft:
-    """Read a versioned draft without accepting substitute types or unknown fields."""
+def _read_record(path: Path) -> dict:
     try:
         with path.open('rb') as stream:
             payload = stream.read(_MAX_DRAFT_BYTES + 1)
@@ -283,9 +287,20 @@ def load_draft(path: Path, *, catalog=None) -> AuditDraft:
         if (not isinstance(record, dict) or type(record.get('schema_version')) is not int
                 or record.pop('schema_version') != _SCHEMA_VERSION):
             raise AuditDraftError('file')
-        draft = draft_from_record(record, catalog=catalog)
     except (ValueError, RecursionError) as exc:
         raise AuditDraftError('file') from exc
+    return record
+
+
+def load_draft(path: Path, *, catalog=None) -> AuditDraft:
+    """Read a versioned draft without accepting substitute types or unknown fields."""
+    return draft_from_record(_read_record(path), catalog=catalog)
+
+
+def load_template(path: Path, *, catalog=None) -> AuditDraft:
+    """Read a versioned JSON template, allowing partial editor values."""
+    draft = _record_to_draft(_read_record(path))
+    validate_template(draft, catalog=catalog)
     return draft
 
 

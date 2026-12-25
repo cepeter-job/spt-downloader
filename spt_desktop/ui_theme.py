@@ -9,14 +9,13 @@ import tkinter.ttk as ttk
 class LayoutPolicy:
     compact: bool
     form_stacked: bool
-    stage_columns: int
     summary_width_dip: int = 244
     gap_dip: int = 24
 
 
 def layout_policy(client_width_dip: float, content_width_dip: float) -> LayoutPolicy:
     compact = client_width_dip < 960
-    return LayoutPolicy(compact, content_width_dip < 560, 2 if compact else 4)
+    return LayoutPolicy(compact, content_width_dip < 560)
 
 
 def dip_to_px(value: float, scale: float) -> int:
@@ -129,7 +128,6 @@ def configure_theme(root: tk.Tk) -> None:
     style.configure('Title.TLabel', font='SPTTitle', background='SystemButtonFace', foreground='SystemWindowText')
     style.configure('SPT.Stage.TLabel', font='SPTCaption', background='SystemButtonFace', foreground='SystemWindowText')
     style.configure('SPT.Contact.TLabel', font='SPTContact', background='SystemButtonFace', foreground='SystemWindowText')
-    style.configure('SPT.ActiveStage.TLabel', font='SPTLabel', background='SystemButtonFace', foreground='SystemHighlight')
     style.configure('SPT.TButton', font='SPTBody', padding=(dip_to_px(12, scale), dip_to_px(8, scale)))
     style.configure('SPT.Primary.TButton', font='SPTLabel', padding=(dip_to_px(12, scale), dip_to_px(8, scale)))
     tools_padding = (dip_to_px(8, scale), dip_to_px(4, scale))

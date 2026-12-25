@@ -52,7 +52,6 @@
   <string id="tools.close">Tutup</string>
   <string id="tools.audit_program">Audit Program Generator</string>
   <string id="tools.audit_program.help">Siapkan pilihan Program Pemeriksaan, muat data dari Coretax, dan simpan draf lokal.</string>
-  <string id="audit_program.scope">Simpan Template menyimpan isian editor ke JSON lokal. Muat Data dari Coretax membaca formulir Program Pemeriksaan; Simpan aktif setelah data live dimuat. Gunakan formulir Coretax untuk menyimpan ke kasus.</string>
   <string id="audit_program.tab.case">Kasus dan Kertas Kerja</string>
   <string id="audit_program.tab.positions">Pos dan Uraian</string>
   <string id="audit_program.tab.notes">Catatan Pendukung</string>
@@ -80,11 +79,13 @@
   <string id="audit_program.load_live">Muat Data dari Coretax</string>
   <string id="audit_program.sync_catalog">Sync Data Coretax</string>
   <string id="audit_program.save_template">Simpan Template</string>
+  <string id="audit_program.load_template">Load Template</string>
   <string id="audit_program.save">Simpan</string>
   <string id="audit_program.save_local">Simpan Draf Lokal</string>
   <string id="audit_program.filetype">Draf Audit Program JSON</string>
   <string id="audit_program.saved">Draf Program Pemeriksaan tersimpan di berkas lokal.</string>
   <string id="audit_program.template_saved">Template Program Pemeriksaan tersimpan di berkas lokal.</string>
+  <string id="audit_program.template_loaded">Template Program Pemeriksaan dimuat ke editor.</string>
   <string id="audit_program.loading">Memuat data Program Pemeriksaan dari Coretax…</string>
   <string id="audit_program.stopping">Menghentikan pemuatan data Program Pemeriksaan…</string>
   <string id="audit_program.loaded_live">Data Program Pemeriksaan dimuat dari Coretax.</string>
@@ -100,6 +101,7 @@
   <string id="audit_program.error.size">Isi draf melebihi batas 2 MB.</string>
   <string id="audit_program.error.text">Isi draf memuat karakter teks yang tidak didukung.</string>
   <string id="audit_program.error.save">Berkas draf tidak dapat disimpan. Periksa folder dan akses berkas.</string>
+  <string id="audit_program.error.template_load">Template Program Pemeriksaan tidak dapat dibaca.</string>
   <string id="audit_program.error.start">Pemuatan data Program Pemeriksaan belum dapat dimulai.</string>
   <string id="audit_program.error.sync_start">Pembaruan daftar referensi Program Pemeriksaan belum dapat dimulai.</string>
   <string id="audit_program.error.catalog">Daftar referensi Program Pemeriksaan tidak dapat dibaca.</string>
@@ -243,10 +245,6 @@ Pilih SPT yang ingin disedot.</string>
   <string id="settings.background.help">Jika memungkinkan. Browser tetap muncul saat perlu login.</string>
   <string id="settings.delete">Hapus login</string>
   <string id="settings.dirty.title">Perubahan belum disimpan</string>
-  <string id="stage.authentication">Masuk ke Coretax</string>
-  <string id="stage.inventory">Daftar SPT</string>
-  <string id="stage.details">Mengambil rincian</string>
-  <string id="stage.results">Hasil sedotan</string>
   <string id="settings.title">Pengaturan</string>
   <string id="scope.title">Ringkasan sedotan</string>
   <string id="scope.year.label">Tahun pajak</string>
@@ -450,7 +448,6 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="view.state.title.selesaikan.login.di.browser">Selesaikan login di browser</string>
   <string id="view.state.title.tidak.ada.spt.yang.ditemukan">Tidak ada SPT yang ditemukan</string>
   <string id="view.state.title.unduhan.belum.bisa.dilanjutkan">Sedotan belum bisa dilanjutkan</string>
-  <string id="view.widget.value1.label">{value1} · {label}</string>
   <!-- display placeholders and estimated-size captions -->
   <string id="settings.storage.approximate">≈ </string>
   <string id="settings.storage.checking">Memeriksa…</string>

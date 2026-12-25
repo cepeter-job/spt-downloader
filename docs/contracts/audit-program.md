@@ -111,9 +111,13 @@ binding, waits for the form's visible enabled `Simpan` control, checks the case
 route and the iframe binding before and after each call, and uses the read
 transport for `view`/`routing` and the write transport for `save`.
 
-The desktop editor saves a local JSON template from the current editor values and
-a local JSON draft after a successful live load. A direct-save action remains
-disabled until its confirmation flow is reviewed and wired.
+The desktop editor saves a local JSON template from the current editor values,
+loads a local JSON template through **Load Template** beside **Simpan Template**
+(validating partial template values and preserving the editor on invalid files),
+and saves a local JSON draft after a successful live load. Loading a template
+invalidates live-loaded provenance and keeps **Simpan** disabled until the next
+successful live load. A direct-save action remains disabled until its
+confirmation flow is reviewed and wired.
 
 ## Live form load
 
@@ -132,8 +136,9 @@ draft save still requires at least one position. The editor prefills the period
 range and all 14 working papers and keeps both fields locked. **Simpan** stays
 disabled until one live load has succeeded, while **Simpan Template** replaces
 the former **Buka Draf Lokal** action and writes the current editor values to a
-local JSON template. Local notes are not loaded from Coretax and are not part
-of the payload overlay.
+local JSON template, and **Load Template** beside it reads a local JSON template
+back into the editor after validation and discard confirmation. Local notes are
+not loaded from Coretax and are not part of the payload overlay.
 
 The validated packet is staged privately and applied only after the controller
 accepts the matching receipt and the worker reports terminal `COMPLETE` without

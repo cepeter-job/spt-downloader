@@ -28,7 +28,7 @@ The main button **Download SPT** uses Alt+M; Stop stays Alt+S. Settings Alt+P. D
 <a id="tahap-proses"></a>
 ## Process stages
 
-The four B-TK-1 markers: **Masuk ke Coretax · Daftar SPT · Mengambil rincian · Hasil unduhan**. Preparation enters the first stage; selection is in the second stage; replacement approval in the fourth stage. Markers are not navigation buttons. Idle has no running stage yet.
+The main window does not show the four numbered B-TK-1 stage markers. The current stage remains visible through the progress title, help text, counters, percent, and result panel below. Stage markers were presentation only, not navigation buttons; idle has no running stage yet.
 
 | Evidence/condition | Main title | Important content/action |
 | --- | --- | --- |

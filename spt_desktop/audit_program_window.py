@@ -11,7 +11,7 @@ import tkinter.ttk as ttk
 
 from .audit_program import (
     AuditDraft, AuditDraftError, AuditPosition,
-    load_packet_draft, reconcile_draft_catalog, save_draft, save_template,
+    load_packet_draft, load_template, reconcile_draft_catalog, save_draft, save_template,
     validate_case_url, validate_draft, validate_position, validate_template,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
@@ -64,12 +64,13 @@ class _AuditProgramCatalog:
         self.purpose_entry.configure(values=(self._purpose_caption(),))
 
     def _lock_catalog_recovery_controls(self):
-        for widget in (self.template_button, self.sync_button, self.add_button,
-                       self.edit_button, self.remove_button):
+        for widget in (self.template_button, self.load_template_button, self.sync_button,
+                       self.add_button, self.edit_button, self.remove_button):
             widget.state(['disabled'])
 
     def _release_catalog_recovery_controls(self):
-        for widget in (self.template_button, self.sync_button, self.add_button):
+        for widget in (self.template_button, self.load_template_button, self.sync_button,
+                       self.add_button):
             widget.state(['!disabled'])
         self._update_position_selection()
 
@@ -289,7 +290,8 @@ class _AuditProgramLayout:
     def _set_loading(self, active):
         self._load_active = active
         state = ['disabled'] if active else ['!disabled']
-        for widget in (self.template_button, self.load_button, self.sync_button):
+        for widget in (self.template_button, self.load_template_button,
+                       self.load_button, self.sync_button):
             widget.state(state)
         for widget in self._case_inputs:
             widget.state(state)
@@ -493,6 +495,32 @@ class _AuditProgramLoad:
         self._baseline = draft
         self.status.set(copy_text('audit_program.template_saved'))
 
+    def _load_template(self):
+        if self._load_active or self._catalog_recovery or self._position_editor_open():
+            return
+        path = filedialog.askopenfilename(parent=self, title=copy_text('audit_program.load_template'),
+                                          filetypes=self._filetypes())
+        if not path:
+            return
+        try:
+            draft = load_template(Path(path), catalog=self._catalog)
+        except AuditDraftError as error:
+            code = str(error)
+            if code in _ERRORS:
+                self._set_error(code)
+            else:
+                self.status.set(copy_text('audit_program.error.template_load'))
+            return
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.error.template_load'))
+            return
+        if not self.allow_discard():
+            return
+        self._invalidate_loaded()
+        self._populate(draft)
+        self.discard_staged()
+        self.status.set(copy_text('audit_program.template_loaded'))
+
     def _invalidate_loaded(self):
         self._live_loaded = False
         self._loaded_case_url = None
@@ -664,8 +692,6 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
         shell.pack(fill='both', expand=True)
-        ttk.Label(shell, text=copy_text('audit_program.scope'),
-                  style='SPT.Caption.TLabel', wraplength=self._px(490)).pack(anchor='w')
         footer = ttk.Frame(shell, style='SPT.Card.TFrame')
         footer.pack(side='bottom', fill='x', pady=(self._px(10), 0))
         ttk.Label(footer, textvariable=self.status, style='SPT.TLabel',
@@ -674,6 +700,8 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         buttons.pack(fill='x', pady=(self._px(6), 0))
         self.template_button = self._button(buttons, 'audit_program.save_template', self._save_template)
         self.template_button.pack(side='left', padx=(0, self._px(8)))
+        self.load_template_button = self._button(buttons, 'audit_program.load_template', self._load_template)
+        self.load_template_button.pack(side='left', padx=(0, self._px(8)))
         self.load_button = self._button(buttons, 'audit_program.load_live', self._load_live)
         self.load_button.pack(side='left')
         self.sync_button = self._button(buttons, 'audit_program.sync_catalog', self._sync_catalog)

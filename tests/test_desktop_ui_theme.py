@@ -9,8 +9,6 @@ def test_layout_thresholds_do_not_shrink_typography():
     assert layout_policy(960, 600).compact is False
     assert layout_policy(960, 559).form_stacked is True
     assert layout_policy(960, 560).form_stacked is False
-    assert layout_policy(640, 540).stage_columns == 2
-    assert layout_policy(1120, 700).stage_columns == 4
     assert layout_policy(1120, 700).summary_width_dip == 244
     assert layout_policy(1120, 700).gap_dip == 24
 
