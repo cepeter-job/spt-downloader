@@ -196,7 +196,8 @@ def test_invalid_optional_baseline_is_refused(invalid):
 
 def test_direct_concurrency_skips_tail_through_batch_transport(browser, monkeypatch, tmp_path):
     import coretax_browser as driver
-    from coretax_browser import collect_inventory
+
+    collect_inventory = driver.collect_inventory
 
     rows, displays = _wide_listing()
     with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, _):
@@ -254,7 +255,8 @@ def test_direct_concurrency_discards_the_whole_staged_tail_on_one_mismatch(brows
 
 def test_direct_concurrency_honors_stop_before_the_next_batch(browser, monkeypatch, tmp_path):
     import coretax_browser as driver
-    from coretax_browser import collect_inventory
+
+    collect_inventory = driver.collect_inventory
 
     rows, displays = _wide_listing()
     with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, _):

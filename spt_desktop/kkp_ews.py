@@ -1285,32 +1285,64 @@ def _monitor_package_bounds(payload):
         raise EwsRefused('existing_output') from error
 
 
-def _monitor_recorded_rows(book, check_cancel):
-    """Stream bounded, literal monitor rows; refuse anything the writer never emits."""
-    sheet = book['Monitor']
-    grid = []
-    for row in sheet.iter_rows(values_only=True):
-        check_cancel()
-        grid.append(row)
-        if len(grid) > _MAX_CASE_ROWS + 1:
-            raise EwsRefused('existing_output')
-    if (not grid or len(grid[0]) != len(_MONITOR_HEADERS)
-            or tuple(grid[0]) != _MONITOR_HEADERS):
+def _monitor_dimension(sheet):
+    """Refuse declared worksheet dimensions the writer never emits."""
+    from openpyxl.utils.cell import range_boundaries
+
+    try:
+        min_col, min_row, max_col, max_row = range_boundaries(sheet.calculate_dimension())
+    except (ValueError, TypeError) as error:
+        raise EwsRefused('existing_output') from error
+    if (min_col, min_row) != (1, 1) or max_col != len(_MONITOR_HEADERS) \
+            or not 1 <= max_row <= _MAX_CASE_ROWS + 1:
         raise EwsRefused('existing_output')
+
+
+def _monitor_literal_row(row, index):
+    """Return the literal (filename, tax, period) of one streamed data row or refuse.
+
+    Cell types are checked directly: formula and error cells are refused
+    while literal strings (including '='-prefixed source text the writer
+    stores with data_type 's') are kept.
+    """
+    if len(row) != len(_MONITOR_HEADERS):
+        raise EwsRefused('existing_output')
+    if any(cell.data_type in ('f', 'e') for cell in row):
+        raise EwsRefused('existing_output')
+    number, filename, tax, period = (cell.value for cell in row)
+    # Blank cells read back as None; normalize them to ''.
+    filename, tax, period = (value if value is not None else ''
+                             for value in (filename, tax, period))
+    if isinstance(number, bool) or not isinstance(number, (int, float)) or number != index:
+        raise EwsRefused('existing_output')
+    if not all(isinstance(value, str) for value in (filename, tax, period)):
+        raise EwsRefused('existing_output')
+    return filename, tax, period
+
+
+def _monitor_recorded_rows(book, check_cancel):
+    """Stream bounded, literal monitor rows; refuse anything the writer never emits.
+
+    The declared dimension is preflighted and every row is validated as it
+    streams, so a hostile padded grid allocates at most one row before
+    refusal instead of materializing the full padded grid.
+    """
+    sheet = book['Monitor']
+    _monitor_dimension(sheet)
     recorded = []
-    for index, row in enumerate(grid[1:], 1):
-        if len(row) != len(_MONITOR_HEADERS):
+    header_seen = False
+    for index, row in enumerate(sheet.iter_rows(), 1):
+        check_cancel()
+        if index == 1:
+            if tuple(cell.value for cell in row) != _MONITOR_HEADERS:
+                raise EwsRefused('existing_output')
+            header_seen = True
+            continue
+        if index > _MAX_CASE_ROWS + 1:
             raise EwsRefused('existing_output')
-        number, filename, tax, period = row
-        # Blank cells read back as None; normalize them to ''.
-        filename, tax, period = (value if value is not None else ''
-                                 for value in (filename, tax, period))
-        if (not isinstance(number, (int, float)) or isinstance(number, bool)
-                or number != index
-                or not all(isinstance(value, str) and not value.startswith('=')
-                           for value in (filename, tax, period))):
-            raise EwsRefused('existing_output')
-        recorded.append((filename, tax, period))
+        recorded.append(_monitor_literal_row(row, index - 1))
+    if not header_seen:
+        raise EwsRefused('existing_output')
     return recorded
 
 

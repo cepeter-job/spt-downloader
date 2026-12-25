@@ -406,6 +406,41 @@ def test_monitor_reader_refuses_formula_cells(tmp_path):
         _read_monitor(monitor)
 
 
+def test_monitor_reader_keeps_literal_equal_prefixed_text(tmp_path):
+    monitor = tmp_path / 'monitor.xlsx'
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = 'Monitor'
+    sheet.append(kkp_ews._MONITOR_HEADERS)
+    for column, value in enumerate((1, '=SUM(A1)', 'PPh Badan', '=literal period'), 1):
+        cell = sheet.cell(2, column)
+        cell.value = value
+        if isinstance(value, str):
+            cell.data_type = 's'
+    book.save(monitor)
+    _, recorded = _read_monitor(monitor)
+    assert recorded == [('=SUM(A1)', 'PPh Badan', '=literal period')]
+
+
+def test_monitor_reader_refuses_oversized_declared_dimension(tmp_path):
+    monitor = tmp_path / 'monitor.xlsx'
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = 'Monitor'
+    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append((1, 'a.xlsm', 'PPh Badan', 'Januari 2025'))
+    payload = io.BytesIO()
+    book.save(payload)
+    with ZipFile(payload) as original, ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:
+        for info in original.infolist():
+            data = original.read(info.filename)
+            if info.filename == 'xl/worksheets/sheet1.xml':
+                data = data.replace(b'<dimension ref="A1:D2" />', b'<dimension ref="A1:XFD2001" />')
+            hostile.writestr(info, data)
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
 def test_monitor_reader_refuses_oversized_expanded_members(tmp_path):
     monitor = tmp_path / 'monitor.xlsx'
     with ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:
