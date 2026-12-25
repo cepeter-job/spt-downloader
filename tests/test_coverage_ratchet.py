@@ -281,7 +281,7 @@ def test_both_real_raw_shards_contribute_to_the_published_gate(tmp_path, monkeyp
     assert combined['files']['coretax_fixture.py']['executed_lines'] == [1, 2]
 
 
-@pytest.mark.parametrize('mode,count', [('six-shards', 6), ('eight-shards', 8)])
+@pytest.mark.parametrize('mode,count', [('six-shards', 6), ('eight-shards', 8), ('twelve-shards', 12)])
 def test_experimental_coverage_requires_each_exact_raw_slot(tmp_path, mode, count):
     for i in range(count):
         slot = f'shard-{i}'

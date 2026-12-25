@@ -177,6 +177,21 @@ def _inventory_command(step):
         "$env:RUNNER_TEMP/inventory-windows-shard-6/test-inventory.json",
         "$env:RUNNER_TEMP/inventory-windows-shard-7/test-inventory.json"
       )
+    } elseif ($env:WINDOWS_MODE -eq 'twelve-shards') {
+      $inventoryArgs += @(
+        "$env:RUNNER_TEMP/inventory-windows-shard-0/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-1/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-2/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-3/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-4/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-5/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-6/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-7/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-8/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-9/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-10/test-inventory.json",
+        "$env:RUNNER_TEMP/inventory-windows-shard-11/test-inventory.json"
+      )
     } else {
         throw 'Unknown Windows execution mode.'
     }
@@ -282,7 +297,7 @@ def validate_production(document):
     inputs = triggers['workflow_dispatch']['inputs']
     assert set(inputs) == {'windows_mode', 'cache_mode'}
     for name, default, options in (
-            ('windows_mode', 'eight-shards', ['serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards']),
+            ('windows_mode', 'twelve-shards', ['serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards', 'twelve-shards']),
             ('cache_mode', 'restore', ['restore', 'cold'])):
         assert inputs[name]['type'] == 'choice' and inputs[name]['default'] == default
         assert inputs[name]['options'] == options
@@ -350,14 +365,18 @@ def validate_production(document):
     expected_downloads = {
         'portable': None,
         'windows-serial': "needs.route.outputs.windows_mode == 'serial'",
-        'windows-shard-0': "needs.route.outputs.windows_mode == 'two-shards' || needs.route.outputs.windows_mode == 'four-shards' || needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards'",
-        'windows-shard-1': "needs.route.outputs.windows_mode == 'two-shards' || needs.route.outputs.windows_mode == 'four-shards' || needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards'",
-        'windows-shard-2': "needs.route.outputs.windows_mode == 'four-shards' || needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards'",
-        'windows-shard-3': "needs.route.outputs.windows_mode == 'four-shards' || needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards'",
-        'windows-shard-4': "needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards'",
-        'windows-shard-5': "needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards'",
-        'windows-shard-6': "needs.route.outputs.windows_mode == 'eight-shards'",
-        'windows-shard-7': "needs.route.outputs.windows_mode == 'eight-shards'",
+        'windows-shard-0': "needs.route.outputs.windows_mode == 'two-shards' || needs.route.outputs.windows_mode == 'four-shards' || needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards' || needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-1': "needs.route.outputs.windows_mode == 'two-shards' || needs.route.outputs.windows_mode == 'four-shards' || needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards' || needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-2': "needs.route.outputs.windows_mode == 'four-shards' || needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards' || needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-3': "needs.route.outputs.windows_mode == 'four-shards' || needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards' || needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-4': "needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards' || needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-5': "needs.route.outputs.windows_mode == 'six-shards' || needs.route.outputs.windows_mode == 'eight-shards' || needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-6': "needs.route.outputs.windows_mode == 'eight-shards' || needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-7': "needs.route.outputs.windows_mode == 'eight-shards' || needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-8': "needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-9': "needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-10': "needs.route.outputs.windows_mode == 'twelve-shards'",
+        'windows-shard-11': "needs.route.outputs.windows_mode == 'twelve-shards'",
     }
     assert len(downloads) == len(expected_downloads)
     assert resolver_i < min(i for i, _ in downloads)
@@ -436,7 +455,7 @@ def validate_production(document):
     windows = jobs['windows']
     assert windows['runs-on'] == 'windows-2022' and _needs(windows) == {'route'}
     assert windows['timeout-minutes'] == 30 and package['timeout-minutes'] == 20
-    assert windows['strategy']['fail-fast'] is False and windows['strategy']['max-parallel'] == 8
+    assert windows['strategy']['fail-fast'] is False and windows['strategy']['max-parallel'] == 12
     assert _expression(windows['strategy']['matrix']) == 'fromJSON(needs.route.outputs.windows_matrix)'
     test_i, test = _one(windows['steps'], lambda s: s.get('id') == 'tests')
     _success_only(test)
@@ -567,7 +586,7 @@ def validate_windows_coverage(document):
     inventory_i, _ = _one(package, lambda s: s.get('id') == 'inventory')
     build_i, _ = _one(package, lambda s: _runs(s, 'build_desktop.py'))
     assert inventory_i < gate_i < build_i
-    for slot in ('serial', *(f'shard-{i}' for i in range(8))):
+    for slot in ('serial', *(f'shard-{i}' for i in range(12))):
         download_i, download = _one(package, lambda s: s.get('id') == 'coverage-' + slot)
         if slot == 'serial':
             condition = "needs.route.outputs.windows_mode == 'serial'"
@@ -576,7 +595,8 @@ def validate_windows_coverage(document):
             condition = ' || '.join(
                 f"needs.route.outputs.windows_mode == '{mode}'"
                 for mode, count in (('two-shards', 2), ('four-shards', 4),
-                                    ('six-shards', 6), ('eight-shards', 8))
+                                    ('six-shards', 6), ('eight-shards', 8),
+                                    ('twelve-shards', 12))
                 if index < count
             )
         _success_only(download, condition)

@@ -37,11 +37,11 @@ def test_ci_matrix_and_audit_use_the_promoted_production_version(monkeypatch, tm
     assert json.loads(data['python_matrix']) == {
         'include': [{'profile': 'production', 'python': '3.14.8'}]
     }
-    assert data['windows_mode'] == 'eight-shards'
+    assert data['windows_mode'] == 'twelve-shards'
     assert data['cache_mode'] == 'restore'
     assert json.loads(data['windows_matrix']) == {'include': [
-        {'profile': 'production', 'python': '3.14.8', 'mode': f'shard-{i}', 'shard': f'{i}/8'}
-        for i in range(8)
+        {'profile': 'production', 'python': '3.14.8', 'mode': f'shard-{i}', 'shard': f'{i}/12'}
+        for i in range(12)
     ]}
 
 
@@ -51,6 +51,7 @@ def test_ci_matrix_and_audit_use_the_promoted_production_version(monkeypatch, tm
     ('four-shards', [('shard-0', '0/4'), ('shard-1', '1/4'), ('shard-2', '2/4'), ('shard-3', '3/4')]),
     ('six-shards', [(f'shard-{i}', f'{i}/6') for i in range(6)]),
     ('eight-shards', [(f'shard-{i}', f'{i}/8') for i in range(8)]),
+    ('twelve-shards', [(f'shard-{i}', f'{i}/12') for i in range(12)]),
 ])
 @pytest.mark.parametrize('cache_mode', ['restore', 'cold'])
 def test_dispatch_explicitly_selects_one_complete_windows_plan(windows_mode, expected, cache_mode):
@@ -66,14 +67,14 @@ def test_dispatch_explicitly_selects_one_complete_windows_plan(windows_mode, exp
 
 
 @pytest.mark.parametrize('event', ['pull_request', 'push', 'schedule'])
-def test_automatic_events_use_eight_shards_and_restore_caches(event):
+def test_automatic_events_use_twelve_shards_and_restore_caches(event):
     route = ci_module('ci_route')
     plan = route.execution_plan(event, {'production': '3.14.8'})
-    assert plan['windows_mode'] == 'eight-shards' and plan['cache_mode'] == 'restore'
-    assert [entry['shard'] for entry in plan['windows_matrix']['include']] == [f'{i}/8' for i in range(8)]
+    assert plan['windows_mode'] == 'twelve-shards' and plan['cache_mode'] == 'restore'
+    assert [entry['shard'] for entry in plan['windows_matrix']['include']] == [f'{i}/12' for i in range(12)]
     for windows_mode, cache_mode in [('serial', 'restore'), ('two-shards', 'cold'), ('serial', 'cold'),
                                      ('four-shards', 'restore'), ('six-shards', 'restore'),
-                                     ('eight-shards', 'cold')]:
+                                     ('eight-shards', 'cold'), ('twelve-shards', 'cold')]:
         with pytest.raises(ValueError, match='dispatch'):
             route.execution_plan(event, {'production': '3.14.8'}, windows_mode, cache_mode)
 
@@ -138,7 +139,7 @@ def test_only_known_documentation_changes_may_skip_execution(paths, expected):
 def test_manual_dispatch_forces_full_validation_and_schedule_only_audits_main():
     route = ci_module('ci_route')
     plan = route.execution_plan('workflow_dispatch', {'production': '3.14.8'})
-    assert plan['windows_mode'] == 'eight-shards' and plan['cache_mode'] == 'restore'
+    assert plan['windows_mode'] == 'twelve-shards' and plan['cache_mode'] == 'restore'
     assert route.choose_mode('workflow_dispatch', ['README.md'], 'refs/heads/main') == 'full'
     assert route.choose_mode('schedule', None, 'refs/heads/main') == 'audit'
     with pytest.raises(ValueError, match='main'):
@@ -172,7 +173,7 @@ def test_renaming_runtime_code_to_documentation_cannot_hide_deleted_code(tmp_pat
     assert route.changed_paths(tmp_path, 'f' * 40, head) is None
 
 
-def needs_for(mode, event='pull_request', windows_mode='eight-shards', cache_mode='restore'):
+def needs_for(mode, event='pull_request', windows_mode='twelve-shards', cache_mode='restore'):
     needs = {name: {'result': 'skipped'} for name in
              ('route', 'portable', 'windows', 'package', 'dependency-audit', 'attest')}
     if windows_mode == 'serial':
@@ -180,7 +181,7 @@ def needs_for(mode, event='pull_request', windows_mode='eight-shards', cache_mod
     elif windows_mode == 'two-shards':
         entries = [('shard-0', '0/2'), ('shard-1', '1/2')]
     else:
-        count = {'four-shards': 4, 'six-shards': 6, 'eight-shards': 8}[windows_mode]
+        count = {'four-shards': 4, 'six-shards': 6, 'eight-shards': 8, 'twelve-shards': 12}[windows_mode]
         entries = [(f'shard-{i}', f'{i}/{count}') for i in range(count)]
     needs['route'] = {'result': 'success', 'outputs': {
         'mode': mode, 'windows_mode': windows_mode, 'cache_mode': cache_mode,
@@ -239,7 +240,7 @@ def test_aggregate_rejects_forged_routing_and_unattested_main_artifacts():
                              ('schedule', 'audit', 'refs/heads/main')]:
         for windows_mode, cache_mode in [('serial', 'restore'), ('two-shards', 'cold'),
                                          ('four-shards', 'restore'), ('six-shards', 'restore'),
-                                         ('eight-shards', 'cold')]:
+                                         ('eight-shards', 'cold'), ('twelve-shards', 'cold')]:
             forged = needs_for(mode, event, windows_mode, cache_mode)
             with pytest.raises(ValueError, match='dispatch'):
                 route.validate_needs(forged, event, ref)
@@ -249,7 +250,7 @@ def test_dispatch_aggregate_requires_the_complete_declared_shard_plan():
     route = ci_module('ci_route')
     route.validate_needs(needs_for('full', 'workflow_dispatch', 'serial'),
                          'workflow_dispatch', 'refs/heads/synthetic-pilot')
-    for mode in ('four-shards', 'six-shards', 'eight-shards'):
+    for mode in ('four-shards', 'six-shards', 'eight-shards', 'twelve-shards'):
         route.validate_needs(needs_for('full', 'workflow_dispatch', mode),
                              'workflow_dispatch', 'refs/heads/synthetic-pilot')
     needs = needs_for('full', 'workflow_dispatch', 'two-shards', 'cold')
@@ -289,7 +290,7 @@ def test_automatic_gate_rejects_missing_duplicate_or_four_shard_matrix(event, re
     needs = needs_for('full', event)
     matrix = json.loads(needs['route']['outputs']['windows_matrix'])
     entries = matrix['include']
-    assert len(entries) == 8
+    assert len(entries) == 12
     for replacement in (entries[:-1], entries[:-1] + [entries[0]], [
         {'profile': 'production', 'python': '3.14.8', 'mode': f'shard-{i}', 'shard': f'{i}/4'}
         for i in range(4)
