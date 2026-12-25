@@ -118,8 +118,9 @@ still refused by payload mapping. The desktop editor saves a local JSON
 template from the current editor values, loads a local JSON template through
 **Load Template** beside **Simpan Template** (validating partial template
 values and preserving the editor on invalid files), and saves a local JSON
-draft after a successful live load. Loading a template invalidates live-loaded
-provenance and keeps **Simpan** disabled until the next successful live load.
+draft after a successful live load through **Simpan Draft Lokal**. Loading a
+template invalidates live-loaded provenance and keeps **Simpan Draft Lokal**
+disabled until the next successful live load.
 A direct-save action remains disabled until its confirmation flow is reviewed
 and wired.
 
@@ -137,8 +138,8 @@ packet whose draft case does not match before the editor stages it. The editor
 asks before discarding unsaved changes and disables individual case, position
 and note inputs while the load is active. Loaded positions may be empty; local
 draft save still requires at least one position. The editor prefills the period
-range and all 14 working papers and keeps both fields locked. **Simpan** stays
-disabled until one live load has succeeded, while **Simpan Template** replaces
+range and all 14 working papers and keeps both fields locked. **Simpan Draft
+Lokal** stays disabled until one live load has succeeded, while **Simpan Template** replaces
 the former **Buka Draf Lokal** action and writes the current editor values to a
 local JSON template, and **Load Template** beside it reads a local JSON template
 back into the editor after validation and discard confirmation. Local notes are
@@ -158,7 +159,7 @@ success message and the previous editor values remain. The editor does not ask
 for a second discard confirmation when the operator already authorized
 replacement and the editor state has not changed since the load started.
 Changing the case link after a successful load invalidates loaded provenance and
-disables **Simpan**, so rows loaded for one case cannot be saved under another
+disables **Simpan Draft Lokal**, so rows loaded for one case cannot be saved under another
 case link.
 
 ## Reference catalog sync
@@ -182,7 +183,7 @@ selection so renamed or reordered entries keep their stable-code selection. A
 successful refresh whose catalog removes a code used by the active draft is
 refused explicitly and adopts the new workspace catalog as the active catalog,
 without dropping the previous draft. It invalidates loaded provenance and
-**Simpan** and enters an explicit recovery state: the previous draft remains
+**Simpan Draft Lokal** and enters an explicit recovery state: the previous draft remains
 visible and unchanged, retains its separate draft-catalog binding, and cannot be
 remapped by further syncs or edited through template and position actions.
 Closing requires confirmation, and **Muat Data Live Coretax** requires an

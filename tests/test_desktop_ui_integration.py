@@ -265,6 +265,7 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     shell = editor.winfo_children()[0]
     assert not [w for w in shell.winfo_children() if w.winfo_class() == 'TLabel']
     assert editor.load_button.cget('text') == copy_text('audit_program.load_live')
+    assert editor.save_button.cget('text') == copy_text('audit_program.save') == 'Simpan Draft Lokal'
     xs = [button.winfo_x() for button in (
         editor.load_button, editor.template_button, editor.load_template_button, editor.sync_button)]
     assert len(set(xs)) == 4 and xs == sorted(xs)

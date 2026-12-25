@@ -81,8 +81,8 @@
   <string id="audit_program.sync_catalog">Sync Data Coretax</string>
   <string id="audit_program.save_template">Simpan Template</string>
   <string id="audit_program.load_template">Load Template</string>
-  <string id="audit_program.save">Simpan</string>
-  <string id="audit_program.save_local">Simpan Draf Lokal</string>
+  <string id="audit_program.save">Simpan Draft Lokal</string>
+  <string id="audit_program.save_local">Simpan Draft Lokal</string>
   <string id="audit_program.filetype">Draf Audit Program JSON</string>
   <string id="audit_program.saved">Draf Program Pemeriksaan tersimpan di berkas lokal.</string>
   <string id="audit_program.template_saved">Template Program Pemeriksaan tersimpan di berkas lokal.</string>

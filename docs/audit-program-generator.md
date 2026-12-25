@@ -36,7 +36,7 @@ fields before saving.
 - **Coretax Case Flow link**: accepts only a validated HTTPS
   `case-management/id-ID/case-routing/{uuid}` link. The link binds the case for
   live load and draft validation. Changing the link after a successful live
-  load invalidates the live-data status and disables **Simpan** until the next
+  load invalidates the live-data status and disables **Simpan Draft Lokal** until the next
   load succeeds.
 - **Document Version**: choices `Normal`, `Perubahan`, and `Perubahan
   Selanjutnya`. Default `Normal`. The version is draft metadata; live load
@@ -82,8 +82,8 @@ fields before saving.
   template. It validates the file with the same template rules (partial fields
   allowed), asks before discarding unsaved editor changes, and loads the values
   into the editor. Invalid files leave the editor unchanged. It does not change
-  Coretax data or enable **Simpan**; **Simpan** stays disabled until a
-  successful live load.
+  Coretax data or enable **Simpan Draft Lokal**; the save action stays disabled
+  until a successful live load.
 - **Muat Data Live Coretax**: validates the case link, asks for confirmation
   when there are unsaved changes, then starts the application-owned worker. The
   worker uses the **jalankan proses sedot di background** setting: headless
@@ -110,7 +110,7 @@ fields before saving.
   baseline by stable catalog code and rebuilds the working-paper listbox from
   the active catalog before selecting entries. A catalog that removes a code
   used by the active draft is refused, adopts the new workspace catalog as the
-  active catalog, invalidates loaded provenance and **Simpan**, and preserves
+  active catalog, invalidates loaded provenance and **Simpan Draft Lokal**, and preserves
   the previous draft unchanged in an explicit recovery state bound to its
   original draft catalog. Sync, template and position actions stay locked
   while recovery is active, so another refresh cannot remap retained captions;
@@ -120,9 +120,10 @@ fields before saving.
   because the new catalog reuses that text. Defaults select the `Normal` and
   `COMPLIANCE` codes explicitly. Bundled defaults live in
   `resources/audit-program-catalog-default.json`.
-- **Simpan**: active only after **Muat Data Live Coretax** has loaded data once
-  for the same case link. The button validates the draft, asks for a JSON file
-  location, then writes the draft atomically. It does not write to Coretax.
+- **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
+  loaded data once for the same case link. The button validates the draft, asks
+  for a JSON file location, then writes the draft atomically. It does not write
+  to Coretax.
 
 ## Live data limits
 

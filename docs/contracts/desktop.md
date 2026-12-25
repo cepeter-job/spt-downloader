@@ -62,7 +62,7 @@ Stop/stale-job guards and empty initial selection.
 Audit Program Generator opens a nontransient Tk window for local drafts. The
 editor validates the Case Flow link and saves/opens version-1 JSON files. The
 start/end periods and working-paper selection are prefilled and cannot be
-changed. **Simpan** becomes active only after **Muat Data Live Coretax** has
+changed. **Simpan Draft Lokal** becomes active only after **Muat Data Live Coretax** has
 loaded data once for the same case link. Only links that pass validation may be
 opened through an operator action. **Muat Data Live Coretax** starts the
 `audit_program` worker with the same browser and background settings as other
