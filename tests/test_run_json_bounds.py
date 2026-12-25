@@ -51,6 +51,15 @@ def test_streamed_checkpoint_matches_compact_utf8_bytes_and_exact_bound(tmp_path
     stream = io.BytesIO()
     assert coretax_run_json.write_run_json(stream, value) == len(raw)
     assert stream.getvalue() == raw
+    writes = []
+    class ChunkStream:
+        def write(self, raw):
+            writes.append(raw)
+            return len(raw)
+    chunked = {'items': list(range(100))}
+    expected = json.dumps(chunked, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    assert coretax_run_json.write_run_json(ChunkStream(), chunked) == len(expected)
+    assert len(writes) > 1 and b''.join(writes) == expected
     assert coretax_run_json.run_json_sha256(value) == hashlib.sha256(raw).digest()
     coretax_browser._atomic_checkpoint(path, value)
     assert path.read_bytes() == raw
