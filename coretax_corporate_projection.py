@@ -26,7 +26,8 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           _select_reference_version, _reference_consumer_order, _reference_locale)  # noqa: F401
 from coretax_masa_bindings import _decimal, _number, _evidence  # noqa: F401
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url  # noqa: F401
-from coretax_corporate_projection_base import _MAX_INTEGER, _corporate_pins, _current_urls  # noqa: F401 - re-exported for moved form slices.
+from coretax_corporate_projection_base import _MAX_INTEGER, _corporate_pins, _current_induk_visibility, _current_urls  # noqa: F401 - re-exported for moved form slices.
+from coretax_corporate_projection_l10b import L10B_KEYS, L10B_KIND, L10B_ROOT  # noqa: F401 - re-exported compatibility names.
 
 # Resolved through the role so a rotation that renames a chunk is followed
 # without a release; the reviewed default applies until the overlay records
@@ -60,10 +61,6 @@ L11A_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 L8_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 L11B_HYDRATED_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 L10B_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
-L10B_KIND = 'corporate-l10b-nondisplay-v1'
-L10B_ROOT = 'L10bFormData'
-L10B_KEYS = tuple('Question' + suffix for suffix in
-    ('1a', '1b', '1c', '1d', '2a', '2b', '2c', '3a', '3b', '3c', '3d', '3e', '4a', '4b', '4c'))
 INDUK_ROOT = 'MainFormData'
 # The reviewed identity slots, spelled exactly as
 # coretax_badan_template._INDUK_IDENTITY declares them. A caption is never a
@@ -1069,17 +1066,6 @@ _L3_LAYOUT_CAPTIONS = (
 
 
 
-
-
-def _current_induk_visibility(payload, main, flag, proof):
-    """Pinned callback plus an owned enabled form may bind an absent outer flag."""
-    current = main.get(flag) if isinstance(main, dict) else None
-    if type(current) is not _CorporateNumber or _decimal(current) != 1:
-        return False
-    if flag not in payload:
-        return proof.get('visibility_binding') == 'current-induk-enabled-v1'
-    outer = payload[flag]
-    return type(outer) is _CorporateNumber and _decimal(outer) == 1
 
 
 def _active_grid_payload(source):

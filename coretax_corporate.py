@@ -2222,7 +2222,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
 def _observe_l10b(page, form, tab, panel, capture, check_cancel):
     """No display controls: prove the original enabled source owner instead."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L10B_KIND, _l10b_pins
+    from coretax_corporate_projection_l10b import L10B_KIND, _l10b_pins
     from coretax_masa_observer import _REFERENCE_ORDER_BUILD_HASH
     if any(not callable(getattr(capture, name, None)) for name in
            ('observe_component_lifetime', 'bind_l10b_structure', 'observe_l10b_lifetime')):
