@@ -168,7 +168,7 @@ file that was successfully verified (no empty SPT folders are created). Saved
 files are named according to the `Masa Pajak` label from `taxPeriodCode` (with
 a tax-type/sequence discriminator if one folder contains the same period, or
 retaining the validated `originFile` if `taxPeriodCode` is empty/unreadable),
-while the BIFF8 monitor `monitor.xls` (`no`, `file name`, `Jenis Pajak`,
+while the OOXML monitor `monitor.xlsx` (`no`, `file name`, `Jenis Pajak`,
 `Masa Pajak`) still records the original `originFile` name for original `.xlsm`
 files that were successfully verified. By default the Windows alternate stream
 `:Zone.Identifier` is retained; only when the operator checks the per-job

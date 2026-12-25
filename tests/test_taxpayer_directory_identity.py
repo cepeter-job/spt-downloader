@@ -183,7 +183,7 @@ def test_first_spt_publication_preserves_existing_tool_outputs(tmp_path):
     previous.write_bytes(b'synthetic separate tool result')
     ews = provisional / 'KKP EWS'
     ews.mkdir()
-    monitor = ews / 'monitor.xls'
+    monitor = ews / 'monitor.xlsx'
     monitor.write_bytes(b'synthetic original monitor')
     source = tmp_path / 'local-job'
     coretax.save_output(run, source)

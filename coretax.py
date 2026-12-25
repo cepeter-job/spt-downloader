@@ -722,6 +722,9 @@ def parser():
                      help='Compare direct submitted-list pages with a fresh, owned --inventory-only browser traversal')
     cli.add_argument('--direct-pagination-baseline', type=Path, metavar='INVENTORY_JSON',
                      help='Skip verified submitted-list pages using a private matching pilot inventory')
+    cli.add_argument('--direct-concurrency', type=int, default=1, metavar='1..4',
+                     help='Fetch up to N verified submitted-list tail pages concurrently in the page '
+                          '(default 1 = sequential; applies with --direct-pagination-baseline)')
     spt_scope = cli.add_mutually_exclusive_group()
     spt_scope.add_argument('--spt-only', choices=tuple(SPT_ONLY_CHOICES),
                            help='Capture details for one SPT tax type only '
@@ -939,6 +942,8 @@ def _validate_cli_mode_flags(cli, args):
     if args.direct_pagination_baseline and (
             args.pilot_direct_pagination or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--direct-pagination-baseline requires a fresh run with an owned browser')
+    if not 1 <= args.direct_concurrency <= 4:
+        cli.error('--direct-concurrency must be between 1 and 4')
     if args.l3b_api_first and (
             args.detail_source != 'json-first' or not args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
@@ -1145,6 +1150,8 @@ def _collect_fresh_run(args, work_page, npwp, year, folder):
     pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
     if args.direct_pagination_baseline:
         pilot_options['direct_pagination_baseline'] = args.direct_pagination_baseline
+    if args.direct_concurrency != 1:
+        pilot_options['direct_concurrency'] = args.direct_concurrency
     return collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages,
                              **pilot_options)
 

@@ -37,8 +37,9 @@ from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
                           validate_inventory_rows)
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
-from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_ORIGIN as ORIGIN,
-                                    CORETAX_SESSION_PREFIX, dispose_owned_document,
+from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_BROWSER_REQUEST_BATCH,
+                                    CORETAX_ORIGIN as ORIGIN, CORETAX_SESSION_PREFIX,
+                                    dispose_owned_document,
                                     trusted_origin as _portal_trusted_origin)
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
@@ -3293,18 +3294,50 @@ class _ListObserverDirectMixin:
         _check_cancel(self.check_cancel)
         return reply if self._same_document() else None
 
+    def _fetch_direct_pages(self, requests):
+        """Read several pages concurrently inside the original submitted document."""
+        source = urlparse(self.navigation_source)
+        javascript = (
+            'async (owned, request) => {'
+            ' const current = () => owned === document && location.origin === request.origin'
+            ' && location.pathname === request.pathname && location.search === request.search;'
+            ' if (!current()) return null;'
+            ' const replies = await (' + CORETAX_BROWSER_REQUEST_BATCH + ')(request);'
+            ' return current() ? replies : null;'
+            '}'
+        )
+
+        _check_cancel(self.check_cancel)
+        if not self._same_document():
+            return None
+        document = self._document
+        try:
+            replies = document.evaluate(javascript, {
+                'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
+                'pathname': source.path, 'search': '?' + source.query if source.query else '',
+                'tokenPrefix': CORETAX_SESSION_PREFIX, 'rawResponse': True,
+                'timeoutMs': 8000, 'maxChars': 16 * 1024 * 1024,
+                'requests': [{'path': SUBMITTED_ENDPOINT, 'method': 'POST', 'body': body}
+                             for body in requests],
+            })
+        except PlaywrightError:
+            # An optional direct batch can fail without poisoning the browser path.
+            replies = None
+        _check_cancel(self.check_cancel)
+        return replies if self._same_document() else None
+
     @contextmanager
     def direct_requests(self):
         # Neither the paginator observer nor the filter rewrite owns these POSTs.
         self._comparing_direct_pages = True
         try:
-            yield self._fetch_direct_page
+            yield self._fetch_direct_page, self._fetch_direct_pages
         finally:
             self._comparing_direct_pages = False
 
     def compare_direct_pages(self, pages, taxpayer_id):
         """Replay the exact effective requests after the visible grid is reconciled."""
-        with self.direct_requests() as fetch:
+        with self.direct_requests() as (fetch, _):
             return compare_direct_pagination(pages, taxpayer_id, fetch)
 
 class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
@@ -3607,7 +3640,78 @@ def _saved_direct_partition(baseline, source, index):
     return size, records
 
 
-def _verified_direct_tail(observer, response, adapted, scope, source, saved, max_pages, fetch):
+def _verified_head_matches(head, records, size):
+    """Page-one rows must equal the baseline head exactly, evidence included."""
+    return any(
+        row['record_id'] != baseline.get('record_id') or row['meta'] != baseline['meta']
+        or row['source_fields'] != baseline.get('source_fields')
+        or row['source_identity']['body_sha256'] != baseline['source_identity'].get('body_sha256')
+        for row, baseline in zip(head, records[:size], strict=True))
+
+
+def _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency, check_cancel):
+    """Yield (first, reply) pairs in `firsts` order; bounded in-page fan-out when allowed.
+
+    A malformed batch reply list degrades to per-item failures so the caller's
+    validation reports the same fixed reason the sequential path would."""
+    if concurrency > 1 and fetch_many is not None:
+        for index in range(0, len(firsts), concurrency):
+            _check_cancel(check_cancel)
+            batch = firsts[index:index + concurrency]
+            replies = fetch_many([query_of(first) for first in batch])
+            if not isinstance(replies, list) or len(replies) != len(batch):
+                replies = [None] * len(batch)
+            yield from zip(batch, replies)
+    else:
+        for first in firsts:
+            _check_cancel(check_cancel)
+            yield first, fetch(query_of(first))
+
+
+def _stage_verified_direct_page(observer, expected, first, reply, *, size, total, taxpayer_id,
+                                first_context, timezone, binding, query, staged, staged_bytes):
+    """Validate one fetched tail page exactly as the sequential loop did.
+
+    Returns (added_bytes, reason); a None reason means the page is staged."""
+    if (not isinstance(reply, dict) or type(reply.get('status')) is not int
+            or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
+        return 0, 'request_failed'
+    body = reply['raw'].encode('utf-8')
+    staged_bytes += len(body)
+    if staged_bytes > DIRECT_BASELINE_MAX_BYTES:
+        return 0, 'byte_budget'
+    digest = sha256(body).hexdigest()
+    if any(row['source_identity'].get('body_sha256') != digest for row in expected):
+        return 0, 'body_digest_mismatch'
+    actual, rows, identifiers, unsupported = read_inventory_page(body, query, taxpayer_id)
+    if unsupported or actual != total or identifiers != [row.get('record_id') for row in expected]:
+        return 0, 'page_identity_mismatch'
+    _validate_inventory_families(rows, observer.check_cancel)
+    page_number = first // size + 1
+    sequence = observer.sequence + len(staged) + 1
+    context = {**first_context, 'request': query, 'http_status': reply['status'],
+               'sequence': sequence, 'after_sequence': sequence - 1,
+               'page': page_number, 'timezone': timezone}
+    captions = [row['meta'] for row in expected]
+    if any(not all(isinstance(caption.get(key), str)
+                   for key in (*LOOKUP_HEADERS.values(), 'Model SPT')) for caption in captions):
+        return 0, 'caption_unverified'
+    labels, unsupported = _inventory_reference_rows(rows, captions, observer.check_cancel)
+    if unsupported:
+        return 0, 'reference_unverified'
+    projected = _render_inventory_metadata(body, context, labels, captions, '',
+                                           'bound-verified-browser-snapshot')
+    if (not projected['eligible'] or any(
+            current['source_fields'] != earlier.get('source_fields') or current['meta'] != earlier['meta']
+            for current, earlier in zip(projected['rows'], expected, strict=True))):
+        return 0, 'projection_mismatch'
+    staged.append(({'body': body, 'total': total, 'first': first, 'page_size': size,
+                    'sequence': sequence, 'binding': {**binding, 'request': query}}, projected))
+    return len(body), None
+
+
+def _verified_direct_tail(observer, response, adapted, scope, source, saved, max_pages, fetch,
+                          fetch_many=None, concurrency=1):
     """Return staged pages and a fixed, non-sensitive decision reason."""
     request = response.get('direct_request')
     if not saved:
@@ -3622,11 +3726,7 @@ def _verified_direct_tail(observer, response, adapted, scope, source, saved, max
     if total != len(records) or request['Rows'] != size or total <= size or total > max_pages * size:
         return None, 'page_shape_mismatch'
     head = adapted['rows']
-    if (len(head) != size or any(
-            row['record_id'] != baseline.get('record_id') or row['meta'] != baseline['meta']
-            or row['source_fields'] != baseline.get('source_fields')
-            or row['source_identity']['body_sha256'] != baseline['source_identity'].get('body_sha256')
-            for row, baseline in zip(head, records[:size], strict=True))):
+    if len(head) != size or _verified_head_matches(head, records, size):
         return None, 'page_one_mismatch'
     npwp, year, basis, taxpayer_id = scope
     first_context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, 1)
@@ -3636,45 +3736,22 @@ def _verified_direct_tail(observer, response, adapted, scope, source, saved, max
 
     staged = []
     staged_bytes = 0
-    for first in range(size, total, size):
-        _check_cancel(observer.check_cancel)
-        query = {**request, 'First': first}
-        reply = fetch(query)
-        if (not isinstance(reply, dict) or type(reply.get('status')) is not int
-                or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
-            return None, 'request_failed'
-        body = reply['raw'].encode('utf-8')
-        staged_bytes += len(body)
-        if staged_bytes > DIRECT_BASELINE_MAX_BYTES:
-            return None, 'byte_budget'
-        digest = sha256(body).hexdigest()
-        expected = records[first:first + size]
-        if any(row['source_identity'].get('body_sha256') != digest for row in expected):
-            return None, 'body_digest_mismatch'
-        actual, rows, identifiers, unsupported = read_inventory_page(body, query, taxpayer_id)
-        if unsupported or actual != total or identifiers != [row.get('record_id') for row in expected]:
-            return None, 'page_identity_mismatch'
-        _validate_inventory_families(rows, observer.check_cancel)
-        page_number = first // size + 1
-        sequence = observer.sequence + len(staged) + 1
-        context = {**first_context, 'request': query, 'http_status': reply['status'],
-                   'sequence': sequence, 'after_sequence': sequence - 1,
-                   'page': page_number, 'timezone': timezone}
-        captions = [row['meta'] for row in expected]
-        if any(not all(isinstance(caption.get(key), str)
-                       for key in (*LOOKUP_HEADERS.values(), 'Model SPT')) for caption in captions):
-            return None, 'caption_unverified'
-        labels, unsupported = _inventory_reference_rows(rows, captions, observer.check_cancel)
-        if unsupported:
-            return None, 'reference_unverified'
-        projected = _render_inventory_metadata(body, context, labels, captions, '',
-                                               'bound-verified-browser-snapshot')
-        if (not projected['eligible'] or any(
-                current['source_fields'] != earlier.get('source_fields') or current['meta'] != earlier['meta']
-                for current, earlier in zip(projected['rows'], expected, strict=True))):
-            return None, 'projection_mismatch'
-        staged.append(({'body': body, 'total': total, 'first': first, 'page_size': size,
-                        'sequence': sequence, 'binding': {**response['binding'], 'request': query}}, projected))
+    binding = response['binding']
+
+    def query_of(first):
+        return {**request, 'First': first}
+
+    firsts = list(range(size, total, size))
+    replies = _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency,
+                                   observer.check_cancel)
+    for first, reply in replies:
+        added, reason = _stage_verified_direct_page(
+            observer, records[first:first + size], first, reply, size=size, total=total,
+            taxpayer_id=taxpayer_id, first_context=first_context, timezone=timezone,
+            binding=binding, query=query_of(first), staged=staged, staged_bytes=staged_bytes)
+        if reason is not None:
+            return None, reason
+        staged_bytes += added
     return staged, 'exact_match'
 
 
@@ -3978,13 +4055,15 @@ def bind_mpn_taxpayer(page, npwp, year, check_cancel=None):
 
 @diagnostics.traced('inventory')
 def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None,
-                      *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
+                      *, direct_pagination_pilot=False, direct_pagination_baseline=None,
+                      direct_pagination_auto=False, direct_concurrency=1):
     """Collect inventory; classify explicit portal warnings before recovery."""
     try:
         return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
                                   direct_pagination_pilot=direct_pagination_pilot,
                                   direct_pagination_baseline=direct_pagination_baseline,
-                                  direct_pagination_auto=direct_pagination_auto)
+                                  direct_pagination_auto=direct_pagination_auto,
+                                  direct_concurrency=direct_concurrency)
     except (PlaywrightError, RuntimeError) as exc:
         # Invalid input and source-safety refusals are not a reason to query
         # the page or relabel the original outcome.
@@ -4145,10 +4224,11 @@ def _stage_inventory_direct_tail(observer, response, adapted, npwp, year, basis,
     observer.request_filter = None
     source_routes.close()
     try:
-        with observer.direct_requests() as fetch:
+        with observer.direct_requests() as (fetch, fetch_many):
             staged, reason = _verified_direct_tail(
                 observer, response, adapted, (npwp, year, basis, taxpayer_id),
-                source, saved_partition, max_pages, fetch)
+                source, saved_partition, max_pages, fetch, fetch_many,
+                getattr(observer, 'direct_concurrency', 1))
     except (JsonSafetyError, UnicodeError):
         # Unverified direct data never reaches the browser inventory.
         staged, reason = None, 'invalid_response'
@@ -4439,7 +4519,8 @@ def _reconcile_inventory(page, folder, batch_path, audit, sources, errors, npwp,
 
 
 def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
-                       *, direct_pagination_pilot=False, direct_pagination_baseline=None, direct_pagination_auto=False):
+                       *, direct_pagination_pilot=False, direct_pagination_baseline=None,
+                       direct_pagination_auto=False, direct_concurrency=1):
     """Collect the inspected same-taxpayer submitted list into a private run.
 
     Keep literal metadata, owned pagination and original response evidence in
@@ -4458,6 +4539,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
     row, taxpayer_name = _open_taxpayer_search(page, npwp, check_cancel)
     observer = ListObserver(page, check_cancel=check_cancel)
     observer.direct_pagination_pilot = direct_pagination_pilot or direct_pagination_auto or baseline is not None
+    observer.direct_concurrency = max(1, min(4, int(direct_concurrency)))
     errors, audit = [], []
     try:
         taxpayer_id, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
