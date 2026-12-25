@@ -1,6 +1,10 @@
 [run]
 branch = True
 relative_files = True
+# Pinned so a future conflicting setting (dynamic contexts, gevent-style
+# concurrency, older Python) warns loudly in the shard log instead of
+# silently falling back to the slower ctrace core.
+core = sysmon
 source = .
 omit =
     tests/*
