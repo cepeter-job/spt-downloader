@@ -255,16 +255,7 @@ def _remove_deleted_runs(sheet, ordered):
         _remove_rows(sheet, first, count)
 
 
-def _bulk_remove_deleted_rows(sheet, ordered):
-    """Relocate survivors once for fragmented runs instead of per-run delete_rows.
-
-    Validate all merge geometry before mutating. Surviving cells, row dimensions
-    and fully surviving merges move by the number of deleted rows above them;
-    merges wholly inside deleted rows are removed. Moved survivor merges are
-    unmerged and remerged as in _remove_rows. Cells retain their literal formula
-    text, matching openpyxl delete_rows.
-    """
-    deleted = set(ordered)
+def _classify_deleted_merges(sheet, ordered):
     moved_merges = []
     removed_merges = []
     for region in list(sheet.merged_cells.ranges):
@@ -273,16 +264,15 @@ def _bulk_remove_deleted_rows(sheet, ordered):
         if count == 0:
             if ordered[0] < region.min_row:
                 moved_merges.append(copy(region))
-            continue
-        if count == region.max_row - region.min_row + 1:
+        elif count == region.max_row - region.min_row + 1:
             removed_merges.append(region)
-            continue
-        raise ValueError('Pemadatan body memotong merge template.')
-    for region in moved_merges:
-        sheet.unmerge_cells(str(region))
-    for region in removed_merges:
-        sheet.unmerge_cells(str(region))
+        else:
+            raise ValueError('Pemadatan body memotong merge template.')
+    return moved_merges, removed_merges
 
+
+def _remap_surviving_rows(sheet, ordered):
+    deleted = set(ordered)
     shifts = {}
 
     def shift(row):
@@ -310,11 +300,27 @@ def _bulk_remove_deleted_rows(sheet, ordered):
         new_row = row - shift(row)
         dimension.index = new_row
         sheet.row_dimensions[new_row] = dimension
+    return shift
 
+
+def _bulk_remove_deleted_rows(sheet, ordered):
+    """Relocate survivors once for fragmented runs instead of per-run delete_rows.
+
+    Validate all merge geometry before mutating. Surviving cells, row dimensions
+    and fully surviving merges move by the number of deleted rows above them;
+    merges wholly inside deleted rows are removed. Moved survivor merges are
+    unmerged and remerged as in _remove_rows. Cells retain their literal formula
+    text, matching openpyxl delete_rows.
+    """
+    moved_merges, removed_merges = _classify_deleted_merges(sheet, ordered)
+    for region in moved_merges:
+        sheet.unmerge_cells(str(region))
+    for region in removed_merges:
+        sheet.unmerge_cells(str(region))
+    shift = _remap_surviving_rows(sheet, ordered)
     for region in moved_merges:
         region.shift(row_shift=-shift(region.min_row))
         sheet.merge_cells(str(region))
-
     sheet._current_row = sheet.max_row
     if not sheet._cells:
         sheet._current_row = 0
