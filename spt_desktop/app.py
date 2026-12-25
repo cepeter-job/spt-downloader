@@ -11,6 +11,7 @@ from pathlib import Path
 import tkinter as tk
 import tkinter.ttk as ttk
 import tkinter.messagebox as messagebox
+import tkinter.filedialog as filedialog
 import tkinter.font as tkfont
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
@@ -823,6 +824,11 @@ class _IncompleteCleanupMixin:
 
 
 class _ToolWindowsMixin:
+    def _close_tools(self):
+        # Tool entries live as compact buttons in the main window; older
+        # callers may still invoke this cleanup hook before opening a dialog.
+        self._tools_dialog = None
+
     def start_mpn(self):
         self._show_tool_scope(mode='mpn', trigger=self.view.mpn_button)
 
@@ -1131,6 +1137,172 @@ class _KkpWindowsMixin:
                 self._kkp_dialog.set_catalog(load_kkp_catalog(self.workspace))
 
 
+class _KkpEwsUploadMixin:
+    def upload_kkp_ews(self):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None or self._kkp_dialog is not None
+                or self._kkp_catalog_dialog is not None):
+            return
+        self._close_tools()
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        dialog = tk.Toplevel(self.root)
+        self._tool_scope_dialog = dialog
+        self._tool_scope_trigger = self.view.kkp_ews_upload_button
+        title = copy_text('tools.kkp_ews_upload')
+        dialog.title(title)
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(640, 340))
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        ttk.Label(body, text=copy_text('tools.kkp_ews_upload.case'), style='SPT.Caption.TLabel',
+                  wraplength=px(560)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
+        url_entry = ttk.Entry(body)
+        url_entry.grid(row=1, column=0, sticky='ew')
+        ttk.Label(body, text=copy_text('tools.kkp_ews_upload.case_hint'),
+                  style='SPT.Caption.TLabel', wraplength=px(560)).grid(
+            row=2, column=0, sticky='w', pady=(px(2), 0))
+        ttk.Label(body, text=copy_text('tools.kkp_ews_upload.folder'), style='SPT.Caption.TLabel',
+                  wraplength=px(560)).grid(row=3, column=0, sticky='w', pady=(px(12), px(4)))
+        folder_row = ttk.Frame(body, style='SPT.Card.TFrame')
+        folder_row.grid(row=4, column=0, sticky='ew')
+        folder_row.columnconfigure(0, weight=1)
+        folder_entry = ttk.Entry(folder_row)
+        folder_entry.grid(row=0, column=0, sticky='ew')
+        ttk.Button(folder_row, text=copy_text('tools.kkp_ews_upload.browse'),
+                   style='SPT.Tools.TButton',
+                   command=lambda: self._choose_upload_folder(dialog, folder_entry)).grid(
+            row=0, column=1, padx=(px(8), 0))
+        error = tk.StringVar(dialog)
+        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                  wraplength=px(560)).grid(row=5, column=0, sticky='w', pady=(px(6), 0))
+        buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+        buttons.grid(row=6, column=0, sticky='e', pady=(px(12), 0))
+        submit = lambda: self._submit_upload_kkp_ews(dialog, url_entry, folder_entry, error)
+        ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
+                   command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
+        ttk.Button(buttons, text=title, style='SPT.Tools.Primary.TButton',
+                   command=submit).pack(side='left')
+        dialog.protocol('WM_DELETE_WINDOW', self._close_tool_scope_dialog)
+        dialog.bind('<Escape>', lambda _event: (self._close_tool_scope_dialog(), 'break')[1])
+        dialog.bind('<Return>', lambda _event: (submit(), 'break')[1])
+        dialog.grab_set()
+        dialog.lift()
+        url_entry.focus_set()
+
+    def _choose_upload_folder(self, dialog, folder_entry):
+        selected = filedialog.askdirectory(parent=dialog, mustexist=True)
+        if selected:
+            folder_entry.delete(0, 'end')
+            folder_entry.insert(0, selected)
+
+    def _submit_upload_kkp_ews(self, dialog, url_entry, folder_entry, error):
+        if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
+                or self._disposed or self._manual_prune_busy):
+            return
+        url = url_entry.get().strip()
+        folder = folder_entry.get().strip()
+        try:
+            kkp_ews_case_parts(url)
+        except ValueError:
+            error.set(copy_text('tools.kkp_ews_upload.invalid_case'))
+            url_entry.state(['invalid'])
+            url_entry.focus_set()
+            return
+        if not folder or not os.path.isabs(folder) or not Path(folder).is_dir():
+            error.set(copy_text('tools.kkp_ews_upload.invalid_folder'))
+            folder_entry.state(['invalid'])
+            folder_entry.focus_set()
+            return
+        self._close_tool_scope_dialog()
+        self._start_kkp_ews_upload(url, folder)
+
+    def _start_kkp_ews_upload(self, url, folder):
+        title = copy_text('tools.kkp_ews_upload')
+        try:
+            job_id = self.controller.start_kkp_ews_upload(
+                url, folder, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'])
+        except (RuntimeError, ValueError, OSError):
+            messagebox.showerror(title, copy_text('tools.kkp_ews_upload.start_failed'), parent=self.root)
+            return
+        self._interaction_seen.clear()
+        self._interaction_stopped_job = None
+        self._poll_failed = False
+        self._result = None
+        self._ui_state = begin_export(job_id, '', '')
+        self.status.set(copy_text('tools.kkp_ews_upload.preparing'))
+        self.view.render(self._ui_state, active=True)
+        self.stop_button.focus_set()
+
+
+class _KkpEwsUploadConfirmMixin:
+    def upload_dialog(self, event):
+        request = self._read_interaction(event, 'upload')
+        if request is None:
+            return
+        key, payload = request
+        folder = payload.get('folder')
+        scope = payload.get('scope')
+        files = payload.get('files')
+        field_name = payload.get('field')
+        if (not isinstance(folder, str) or not folder
+                or not isinstance(scope, str) or not scope
+                or not isinstance(files, list) or not files
+                or any(not isinstance(item, str) or not item for item in files)
+                or field_name not in ('firstFile', 'finalFile')):
+            self._interaction_error(key[0], copy_text('upload.invalid'))
+            return
+        if not self._consent_job_active(key[0], 'upload'):
+            return
+        interaction = self._new_interaction(key, copy_text('upload.title'))
+        dialog = interaction['dialog']
+        configure_dialog(dialog, self.root, size_dip=(720, 560))
+        px = self.view.px
+        frame = ttk.Frame(dialog, padding=px(12), style='SPT.Card.TFrame')
+        frame.pack(fill='both', expand=True)
+        frame.columnconfigure(0, weight=1)
+        ttk.Label(frame, text=copy_text('upload.summary'), style='SPT.Caption.TLabel',
+                  wraplength=px(660)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
+        ttk.Label(frame, text=copy_text('upload.scope_label'), style='SPT.Caption.TLabel').grid(
+            row=1, column=0, sticky='w')
+        ttk.Label(frame, text=scope, style='SPT.Label.TLabel', wraplength=px(660)).grid(
+            row=2, column=0, sticky='w')
+        ttk.Label(frame, text=copy_text('upload.folder_label'), style='SPT.Caption.TLabel').grid(
+            row=3, column=0, sticky='w', pady=(px(8), 0))
+        ttk.Label(frame, text=folder, style='SPT.Label.TLabel', wraplength=px(660)).grid(
+            row=4, column=0, sticky='w')
+        ttk.Label(frame, text=copy_text('upload.field_label'), style='SPT.Caption.TLabel').grid(
+            row=5, column=0, sticky='w', pady=(px(8), 0))
+        field_text = copy_text('upload.field.first' if field_name == 'firstFile' else 'upload.field.final')
+        ttk.Label(frame, text=field_text, style='SPT.Label.TLabel').grid(row=6, column=0, sticky='w')
+        ttk.Label(frame, text=copy_text('upload.files_label'), style='SPT.Caption.TLabel').grid(
+            row=7, column=0, sticky='w', pady=(px(8), px(4)))
+        listbox = tk.Listbox(frame, height=min(12, max(4, len(files))), exportselection=False)
+        for item in files:
+            listbox.insert('end', item)
+        listbox.grid(row=8, column=0, sticky='nsew')
+        frame.rowconfigure(8, weight=1)
+        buttons = ttk.Frame(frame, style='SPT.Card.TFrame')
+        buttons.grid(row=9, column=0, sticky='e', pady=(px(12), 0))
+
+        def decide(upload):
+            self._reply_interaction(interaction, {'upload': upload})
+
+        ttk.Button(buttons, text=copy_text('upload.cancel'), style='SPT.Tools.TButton',
+                   command=lambda: decide(False)).pack(side='left', padx=(0, px(8)))
+        ttk.Button(buttons, text=copy_text('upload.confirm'), style='SPT.Tools.Primary.TButton',
+                   command=lambda: decide(True)).pack(side='left')
+        dialog.protocol('WM_DELETE_WINDOW', lambda: decide(False))
+        dialog.bind('<Escape>', lambda _event: (decide(False), 'break')[1])
+        dialog.lift()
+        dialog.focus_set()
+
+
 class _KkpEwsMixin:
     def download_kkp_ews(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
@@ -1358,11 +1530,15 @@ class _JobControlMixin:
         if handler is not None:
             handler(event)
             return
-        if kind in ('selection_required', 'overwrite_required'):
+        if kind in ('selection_required', 'overwrite_required', 'upload_required'):
             if (not self._consent_job_active(job_id, kind.removesuffix('_required'))
                     or (job_id, event.get('request_id')) in self._interaction_seen):
                 return
-        state = reduce_export(self._ui_state, event, controller_active=self.controller.active)
+        state = reduce_export(
+            self._ui_state, event,
+            controller_active=self.controller.active,
+            operation=getattr(self.controller, 'operation', None),
+        )
         if state is self._ui_state:
             return
         self._ui_state = state
@@ -1374,10 +1550,15 @@ class _JobControlMixin:
             self.status.set(format_text('main.status.value1.value2', value1=state.terminal_status, value2=display_message[:450]))
             self._result = Path(state.output) if state.output else None
         self.view.render(state, active=self.controller.active)
+        self._dispatch_event_followup(kind, event)
+
+    def _dispatch_event_followup(self, kind, event):
         if kind == 'selection_required':
             self.selection_dialog(event)
         elif kind == 'overwrite_required':
             self.overwrite_dialog(event)
+        elif kind == 'upload_required':
+            self.upload_dialog(event)
         elif kind == 'terminal':
             # The result pane may have scrolled the form out of view.
             # Keep keyboard focus on a visible action rather than the hidden input.
@@ -1506,7 +1687,12 @@ class _LifecycleMixin:
 class _InteractionMixin:
     def _consent_job_active(self, job_id, kind):
         operation = getattr(self.controller, 'operation', 'export')
-        allowed = ('export',) if kind == 'selection' else ('export', 'faktur', 'kkp_ews')
+        if kind == 'selection':
+            allowed = ('export',)
+        elif kind == 'upload':
+            allowed = ('kkp_ews_upload',)
+        else:
+            allowed = ('export', 'faktur', 'kkp_ews', 'kkp_ews_upload')
         return (isinstance(job_id, str) and bool(job_id) and not self._closing
                 and self.controller.active and operation in allowed
                 and job_id == getattr(self.controller, 'job_id', None)
@@ -1607,7 +1793,7 @@ class _InteractionMixin:
         return 'break'
 
     def _interaction_error(self,job_id,message):
-        if self._consent_job_active(job_id, 'overwrite'):
+        if self._consent_job_active(job_id, 'overwrite') or self._consent_job_active(job_id, 'upload'):
             self.stop()
             self.status.set(format_text('main.status.value1.menghentikan.unduhan', value1=message))
 
@@ -1625,7 +1811,7 @@ class _InteractionMixin:
                 self._ui_state = record_reply(self._ui_state, job_id=job_id, kind=kind,
                     request_id=request_id,
                     selected_count=len(payload['selected_ids']) if kind == 'selection' else None,
-                    overwrite=payload.get('overwrite'))
+                    overwrite=payload.get('overwrite'), upload=payload.get('upload'))
                 if kind == 'selection':
                     total = self._ui_state.selected_count
                     self.status.set(format_text('main.status.spt.diproses.0.total.terverifikasi', total=total))
@@ -2451,6 +2637,8 @@ class App(
         _ToolWindowsMixin,
         _KkpWindowsMixin,
         _KkpEwsMixin,
+        _KkpEwsUploadMixin,
+        _KkpEwsUploadConfirmMixin,
         _JobControlMixin,
         _LifecycleMixin,
         _InteractionMixin,
@@ -2474,6 +2662,7 @@ class App(
             self.controller.keep_jobs=self.preferences['keep_jobs']
         self._closing=False
         self._result=None
+        self._tools_dialog = None
         self._tool_scope_dialog = None
         self._tool_scope_trigger = None
         self._kkp_dialog = None
@@ -2513,6 +2702,7 @@ class App(
                             on_settings=self.settings, on_open_result=self.open_result,
                             on_faktur=self.download_faktur, on_mpn=self.start_mpn,
                             on_kkp=self.show_kkp, on_kkp_ews=self.download_kkp_ews,
+                            on_kkp_ews_upload=self.upload_kkp_ews,
                             on_audit_program=self.show_audit_program)
         self.view.pack(fill='both', expand=True)
         for name in ('status', 'percent', 'start_button', 'stop_button', 'settings_button',

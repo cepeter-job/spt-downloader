@@ -73,6 +73,74 @@ def _valid_attachment_event(event, operation, kind):
     return True
 
 
+def _upload_counts(event):
+    if event.get('type') == 'progress' and event.get('stage') != 'kkp_ews_upload':
+        return None
+    if event.get('type') not in ('progress', 'terminal'):
+        return None
+    verified, total = event.get('verified'), event.get('total')
+    if (type(verified) is int and type(total) is int
+            and 0 <= verified <= total and total > 0):
+        return verified, total
+    return None
+
+
+def _record_upload_event(controller, event):
+    if controller.operation != 'kkp_ews_upload':
+        return
+    counts = _upload_counts(event)
+    if counts is not None:
+        controller._kkp_ews_upload_counts = counts
+
+
+def _interrupted_upload_event(controller):
+    counts = controller._kkp_ews_upload_counts
+    if counts is None or controller._kkp_ews_folder is None:
+        return None
+    verified, total = counts
+    message = (
+        f'Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan '
+        f'({verified}/{total} terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+    return annotate_message({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
+        'status': 'PARTIAL', 'percent': min(controller._percent, 99),
+        'output': str(controller._kkp_ews_folder), 'message': message,
+        'verified': verified, 'total': total,
+    }, controller.operation, local=True)
+
+
+def _preserved_upload_terminal(controller, event, exit_mismatch=False):
+    if controller.operation != 'kkp_ews_upload':
+        return event, False, False
+    if (event is not None and event.get('status') in ('COMPLETE', 'PARTIAL')
+            and isinstance(event.get('output'), str) and event.get('output')):
+        status = event.get('status')
+        # Terminal PARTIAL pekerja sudah berisi hasil tulis konservatif. Jika
+        # proses mati/gagal cleanup sebelum exit code yang cocok, jangan tukar
+        # dengan ERROR generik yang menghapus hitungan dan peringatan eksplisit.
+        if status == 'PARTIAL' or not exit_mismatch:
+            return event, True, status == 'PARTIAL'
+        # COMPLETE dengan exit code buruk tidak boleh disahkan. Pertahankan
+        # tulisan yang sudah diakui sebagai PARTIAL uncertain, termasuk saat
+        # Stop balapan dengan cleanup/force-close worker.
+        interrupted = _interrupted_upload_event(controller)
+        if interrupted is not None:
+            return interrupted, True, True
+    if event is not None and event.get('status') == 'ERROR':
+        interrupted = _interrupted_upload_event(controller)
+        if interrupted is not None:
+            return interrupted, True, True
+    # Hitungan unggahan hanya ada setelah fase unggah berjalan. Terminal yang
+    # hilang berarti hasil tulis belum pasti, baik karena Stop maupun crash;
+    # batal sebelum dispatch tanpa hitungan jatuh ke CANCELLED biasa.
+    if event is None:
+        interrupted = _interrupted_upload_event(controller)
+        if interrupted is not None:
+            return interrupted, True, True
+    return event, False, False
+
+
 def parse_event(line,job_id,operation='export'):
     # Stdout worker adalah kanal protokol; hanya event terbatas milik job
     # dan operasi aktif yang boleh diteruskan ke state GUI.
@@ -96,7 +164,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'audit_program') or not _valid_attachment_event(event, operation, kind):return None
+    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program') or not _valid_attachment_event(event, operation, kind):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']
         if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')
@@ -193,6 +261,23 @@ class _JobLaunchMixin:
         return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
                                   start_payload={'url': url, 'account': account, 'unblock': unblock})
 
+    def start_kkp_ews_upload(self, url, folder, browser='msedge', headless=True, *, account=''):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        kkp_ews_case_parts(url)
+        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+            raise ValueError('Akun login tidak valid.')
+        if (not isinstance(folder, str) or not folder.strip() or len(folder) > 4096
+                or '\0' in folder or not os.path.isabs(folder)):
+            raise ValueError('Folder KKP EWS tidak valid.')
+        if not Path(folder).is_dir():
+            raise ValueError('Folder KKP EWS tidak ditemukan.')
+        if type(headless) is not bool:
+            raise ValueError('Mode browser tidak valid.')
+        self._kkp_ews_folder = Path(folder).resolve()
+        return self._start_worker(['--kkp-ews-upload'], browser, headless, 'kkp_ews_upload',
+                                  start_payload={'url': url, 'account': account, 'folder': folder})
+
     def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
                             sync_catalog=False):
         if self.active:
@@ -228,6 +313,7 @@ class _JobLaunchMixin:
         self._kkp_create_row=0
         self._stop_at=None
         self._percent=0
+        self._kkp_ews_upload_counts=None
         self._readers=[]
         self._cancel.clear()
         self._profile_cleanup_thread=None
@@ -389,9 +475,31 @@ class _JobConsentMixin:
                 raise ValueError('KKP request does not match the active operation')
             if self._kkp_inventory_only:
                 inventory_display_rows(packet)
+        if kind == 'upload':
+            if (set(packet) != {'folder', 'scope', 'files', 'field'}
+                    or not isinstance(packet.get('folder'), str) or not packet['folder']
+                    or len(packet['folder']) > 4096
+                    or not isinstance(packet.get('scope'), str) or not packet['scope']
+                    or len(packet['scope']) > 4096
+                    or packet.get('field') not in ('firstFile', 'finalFile')
+                    or not isinstance(packet.get('files'), list) or not packet['files']
+                    or len(packet['files']) > 2000
+                    or any(not isinstance(item, str) or not item or len(item) > 512 for item in packet['files'])):
+                raise ValueError('Upload request is invalid')
         elif kind == 'audit_program':
             self._audit_program_packet(packet)
         return packet
+
+    def _selection_reply_count(self, request, payload):
+        if set(payload) != {'selected_ids'}:
+            raise ValueError('Invalid selection response')
+        select_records(request,payload['selected_ids'])
+        return len(payload['selected_ids'])
+
+    def _upload_reply_count(self, request, payload):
+        if set(payload) != {'upload'} or type(payload['upload']) is not bool:
+            raise ValueError('Invalid upload response')
+        return len(request['files']) if payload['upload'] else 0
 
     def respond(self,kind,request_id,payload):
         job_id=self.job_id
@@ -400,12 +508,11 @@ class _JobConsentMixin:
         if not isinstance(payload,dict):raise ValueError('Invalid consent response')
         count = 0
         if kind=='selection':
-            if set(payload) != {'selected_ids'}:
-                raise ValueError('Invalid selection response')
-            select_records(request,payload['selected_ids'])
-            count = len(payload['selected_ids'])
+            count = self._selection_reply_count(request, payload)
         elif kind=='kkp':
             count = _kkp_reply_count(request, payload, self._kkp_inventory_only)
+        elif kind=='upload':
+            count = self._upload_reply_count(request, payload)
         elif kind == 'audit_program':
             _validate_audit_program_reply(payload, request)
             count = 0
@@ -426,9 +533,55 @@ class _JobConsentMixin:
         if not (kind == 'kkp' and self._kkp_inventory_only):
             diagnostics.record('consent.replied', job_id=job_id, kind=kind,
                                accepted=payload.get('confirm', payload.get('overwrite',
-                                                                         payload.get('received', True))),
+                                                                         payload.get('upload',
+                                                                                    payload.get('received', True)))),
                                count=count)
         return True
+
+
+class _TerminalOutcomeMixin:
+    def _validated_terminal_output(self, event):
+        if not event.get('output'):
+            return event
+        try:
+            path = Path(event['output'])
+            output = path if self.operation == 'kkp_ews' else path.resolve()
+            downloads = downloads_folder().resolve()
+            if self.operation == 'faktur':
+                valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
+                         and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
+            elif self.operation == 'kkp_ews':
+                valid = valid_kkp_ews_output(output, downloads, self.job_id)
+            elif self.operation == 'kkp_ews_upload':
+                valid = (getattr(self, '_kkp_ews_folder', None) is not None
+                         and output.is_dir() and output.resolve() == self._kkp_ews_folder)
+            else:
+                valid = (output.is_dir() and output.is_relative_to(downloads)
+                         and (output/'resume.xlsx').is_file())
+        except (OSError, ValueError):
+            valid = False
+        if not valid:
+            return annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
+                   'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
+        return event
+
+    def _publish_audit_catalog(self, event):
+        if self.operation != 'audit_program' or not self._audit_program_sync:
+            return event
+        if event.get('status') != 'COMPLETE' or self._cancel.is_set():
+            discard_staged_catalog(self.root, self.job_id)
+            return event
+        try:
+            commit_staged_catalog(self.root, self.job_id)
+        except (OSError, AuditCatalogError):
+            discard_staged_catalog(self.root, self.job_id)
+            return annotate_message({
+                'job_id': self.job_id, 'type': 'terminal', 'stage': 'audit_program',
+                'status': 'ERROR', 'percent': self._percent, 'output': None,
+                'message': ('Worker berhenti tanpa hasil pembaruan daftar referensi '
+                            'Program Pemeriksaan terverifikasi.'),
+            }, self.operation, local=True)
+        return event
 
 
 class _JobLifecycleMixin:
@@ -454,6 +607,7 @@ class _JobLifecycleMixin:
             if event.get('job_id')!=self.job_id:continue
             if self.operation=='kkp' and 'kkp_create_row' in event:
                 self._kkp_create_row=max(self._kkp_create_row,event['kkp_create_row'])
+            _record_upload_event(self, event)
             if event['type']=='terminal':
                 # Tahan hasil terminal sampai exit dan pembersihan proses
                 # dikonfirmasi oleh _finish, meskipun pesan sudah diterima.
@@ -478,24 +632,6 @@ class _JobLifecycleMixin:
                 self._percent=max(self._percent,min(99,event.get('percent',0)))
                 event={**event,'percent':self._percent}
                 self.on_event(event)
-
-    def _publish_audit_catalog(self, event):
-        if self.operation != 'audit_program' or not self._audit_program_sync:
-            return event
-        if event.get('status') != 'COMPLETE' or self._cancel.is_set():
-            discard_staged_catalog(self.root, self.job_id)
-            return event
-        try:
-            commit_staged_catalog(self.root, self.job_id)
-        except (OSError, AuditCatalogError):
-            discard_staged_catalog(self.root, self.job_id)
-            return annotate_message({
-                'job_id': self.job_id, 'type': 'terminal', 'stage': 'audit_program',
-                'status': 'ERROR', 'percent': self._percent, 'output': None,
-                'message': ('Worker berhenti tanpa hasil pembaruan daftar referensi '
-                            'Program Pemeriksaan terverifikasi.'),
-            }, self.operation, local=True)
-        return event
 
     def _finish(self,exit_code):
         if self._job:
@@ -523,11 +659,19 @@ class _JobLifecycleMixin:
         # Status harus cocok dengan kontrak operasi dan exit code;
         # exit 0 sendiri belum membuktikan keberhasilan.
         expected={'COMPLETE':0,'PARTIAL':2,'BLOCKED':3,'CANCELLED':4,'ERROR':1}
-        if self._cancel.is_set():
+        exit_mismatch = (
+            event is not None
+            and self.process is not None
+            and expected.get(event.get('status')) != exit_code
+        )
+        event, preserve_upload, forced_upload_uncertain = _preserved_upload_terminal(
+            self, event, exit_mismatch)
+        if self._cancel.is_set() and not preserve_upload:
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
-                                            if self.operation == 'kkp_ews' else
+                                            if self.operation == 'kkp_ews' else 'Unggahan KKP EWS dihentikan.'
+                                            if self.operation == 'kkp_ews_upload' else
                                             'Pembaruan daftar referensi Program Pemeriksaan dihentikan.'
                                             if self.operation == 'audit_program' and self._audit_program_sync else
                                             'Pemuatan data Program Pemeriksaan dihentikan.'
@@ -535,11 +679,13 @@ class _JobLifecycleMixin:
                                             'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
-        elif event is None or (self.process is not None and expected.get(event['status'])!=exit_code):
+        elif ((event is None or (self.process is not None and expected.get(event['status'])!=exit_code))
+              and not forced_upload_uncertain):
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
                    'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
-                                            if self.operation == 'kkp_ews' else
+                                            if self.operation == 'kkp_ews' else 'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.'
+                                            if self.operation == 'kkp_ews_upload' else
                                             'Worker berhenti tanpa hasil pembaruan daftar referensi Program Pemeriksaan terverifikasi.'
                                             if self.operation == 'audit_program' and self._audit_program_sync else
                                             'Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.'
@@ -548,23 +694,7 @@ class _JobLifecycleMixin:
                                    self.operation, local=True)
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
-        if event.get('output'):
-            try:
-                path = Path(event['output'])
-                output = path if self.operation == 'kkp_ews' else path.resolve()
-                downloads = downloads_folder().resolve()
-                if self.operation == 'faktur':
-                    valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
-                             and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
-                elif self.operation == 'kkp_ews':
-                    valid = valid_kkp_ews_output(output, downloads, self.job_id)
-                else:
-                    valid = (output.is_dir() and output.is_relative_to(downloads)
-                             and (output/'resume.xlsx').is_file())
-            except (OSError, ValueError):valid=False
-            if not valid:
-                event=annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
-                       'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
+        event = self._validated_terminal_output(event)
         event = self._publish_audit_catalog(event)
         self.process=None
         self._terminal=None
@@ -572,6 +702,8 @@ class _JobLifecycleMixin:
         self._pending_request=None
         self._seen_requests.clear()
         self._kkp_inventory_only=False
+        self._kkp_ews_folder=None
+        self._kkp_ews_upload_counts=None
         self._audit_program_case=None
         self._audit_program_sync=False
         self._readers=[]
@@ -579,7 +711,7 @@ class _JobLifecycleMixin:
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.
-        if self.operation not in ('kkp', 'kkp_ews', 'audit_program'):
+        if self.operation not in ('kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program'):
             record_terminal_status(self.root, self.job_id, event.get('status'))
         diagnostics.record('worker.finished', job_id=self.job_id, operation=self.operation,
                            status=event.get('status'), exit_code=exit_code)
@@ -628,13 +760,15 @@ class _JobLifecycleMixin:
             self._job=None
 
 
-class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
+class JobController(_JobLaunchMixin, _JobConsentMixin, _TerminalOutcomeMixin, _JobLifecycleMixin):
     def __init__(self,root,on_event):
         self.root=Path(root)
         self.on_event=on_event
         self.active=False
         self.operation='export'
         self._faktur_scope=None
+        self._kkp_ews_folder=None
+        self._kkp_ews_upload_counts=None
         self.job_id=None
         self.process=None
         self._job=None

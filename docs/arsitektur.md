@@ -40,7 +40,7 @@ The GUI uses stdlib/Tkinter and does not import Playwright or openpyxl into its 
 
 ## Coretax KKP Generator
 
-Tools opens a separate batch form and uses the browser choice, browser mode,
+Compact main-window tool buttons open a separate batch form and use the browser choice, browser mode,
 and Satu Kemenkeu account from Settings. The case URL is sent through the
 worker's stdin. The worker verifies the session before opening the Embedded
 Component URL, then binds the `closing-conference` list iframe belonging to
@@ -53,7 +53,7 @@ tokens never leave the page. The old path that filled the form and clicked
 
 The built-in catalog contains labels from the Coretax reference update for
 all five SPT types (Badan Rupiah, Badan Dolar, PPh 21/26, Unifikasi, and PPN)
-and is directly available in Tools on a new profile. If multiple working-paper
+and is directly available on a new profile. If multiple working-paper
 types or objects exist, the operator chooses explicitly; there is no automatic
 Unifikasi multi-selection. Valid local data still replaces the built-in list
 per SPT type; selections that remain valid are retained on reload. The **Update Jenis KKP SPT Coretax** button in the KKP
@@ -131,7 +131,7 @@ available.
 
 ## Download KKP EWS
 
-Tools requests the **My Cases** case link and passes it through the private
+Compact **Download KKP EWS** button requests the **My Cases** case link and passes it through the private
 start permission. The worker follows the headless setting with an
 application-owned profile and Satu Kemenkeu login; a visible browser is only
 required for manual login. In the same case tab, detail-assignment binds the
@@ -174,8 +174,7 @@ files that were successfully verified. By default the Windows alternate stream
 `:Zone.Identifier` is retained; only when the operator checks the per-job
 opt-in option on the EWS link dialog (`unblock=True`) does the worker remove
 the `:Zone.Identifier` stream after `.xlsm` package verification completes,
-without changing the main file contents. KKP changes and uploads remain done
-by the operator in the portal.
+without changing the main file contents. KKP changes remain done by the operator in the portal. Compact **Upload KKP EWS** button binds selected KKP folder to case-verified taxpayer/year scope, rejects ambiguous collision-suffixed mappings, verifies top-level `statusUpdate` (`FIRST_UPDATE` to `firstFile`, `FINAL_UPDATE` to `finalFile`) and exact file fingerprints, requests private scope/file-list confirmation, then sends one `upload-assignment` POST per verified file without automatic retry while preserving confirmed partial results, treating browser/evaluate or malformed acknowledgement as uncertain, and cautioning uncertain post-dispatch outcomes even across forced Stop.
 
 <a id="detail-faktur-appportal"></a>
 ## Appportal invoice detail

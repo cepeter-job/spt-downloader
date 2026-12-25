@@ -87,6 +87,96 @@ MESSAGES = {
     "kkp_ews.controller_error": MessageSpec(
         "worker.kkp_ews.controller_error", 'terminal', '*', 'ERROR', "kkp_ews", 'none',
         'Worker berakhir tanpa hasil KKP EWS terverifikasi.', (), True),
+    "kkp_ews_upload.auth": MessageSpec(
+        "worker.kkp_ews_upload.auth", 'login_required', 'authentication', None, "kkp_ews_upload", 'none',
+        'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.', (), False),
+    "kkp_ews_upload.progress": MessageSpec(
+        "worker.kkp_ews_upload.progress", 'progress', 'kkp_ews_upload', None, "kkp_ews_upload", 'none',
+        'KKP EWS terunggah {verified}/{total}.', ('verified', 'total'), False),
+    "kkp_ews_upload.complete": MessageSpec(
+        "worker.kkp_ews_upload.complete", 'terminal', 'finished', 'COMPLETE', "kkp_ews_upload", 'present',
+        'Unggahan KKP EWS selesai.', (), False),
+    "kkp_ews_upload.partial": MessageSpec(
+        "worker.kkp_ews_upload.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews_upload", 'present',
+        'Sebagian KKP EWS sudah terunggah ({verified}/{total}), tetapi sebagian gagal. Periksa status EWS.',
+        ('verified', 'total'), False),
+    "kkp_ews_upload.partial_cancelled": MessageSpec(
+        "worker.kkp_ews_upload.partial_cancelled", 'terminal', 'finished', 'PARTIAL', "kkp_ews_upload", 'present',
+        'Unggahan KKP EWS dihentikan setelah {verified}/{total} file terunggah. Periksa status EWS sebelum mengunggah ulang.',
+        ('verified', 'total'), False),
+    "kkp_ews_upload.partial_uncertain": MessageSpec(
+        "worker.kkp_ews_upload.partial_uncertain", 'terminal', 'finished', 'PARTIAL', "kkp_ews_upload", 'present',
+        'Status unggahan KKP EWS tidak dapat dipastikan ({verified}/{total} terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.',
+        ('verified', 'total'), False),
+    "kkp_ews_upload.cancelled": MessageSpec(
+        "worker.kkp_ews_upload.cancelled", 'terminal', 'finished', 'CANCELLED', "kkp_ews_upload", 'none',
+        'Unggahan KKP EWS dihentikan.', (), False),
+    "kkp_ews_upload.controller_cancelled": MessageSpec(
+        "worker.kkp_ews_upload.controller_cancelled", 'terminal', '*', 'CANCELLED', "kkp_ews_upload", 'none',
+        'Unggahan KKP EWS dihentikan.', (), True),
+    "kkp_ews_upload.controller_uncertain": MessageSpec(
+        "worker.kkp_ews_upload.controller_uncertain", 'terminal', '*', 'PARTIAL', "kkp_ews_upload", 'present',
+        'Unggahan KKP EWS dihentikan; status unggahan belum dapat dipastikan ({verified}/{total} terkonfirmasi). '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.',
+        ('verified', 'total'), True),
+    "kkp_ews_upload.blocked": MessageSpec(
+        "worker.kkp_ews_upload.blocked", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Login atau akses kasus EWS belum terverifikasi.', (), False),
+    "kkp_ews_upload.invalid": MessageSpec(
+        "worker.kkp_ews_upload.invalid", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Kasus, daftar, atau file KKP EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews_upload.folder": MessageSpec(
+        "worker.kkp_ews_upload.folder", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Folder KKP EWS tidak ditemukan atau tidak valid.', (), False),
+    "kkp_ews_upload.scope": MessageSpec(
+        "worker.kkp_ews_upload.scope", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Folder KKP EWS tidak cocok dengan NPWP dan tahun pajak kasus EWS yang terverifikasi.', (), False),
+    "kkp_ews_upload.ambiguous": MessageSpec(
+        "worker.kkp_ews_upload.ambiguous", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Nama file KKP EWS ambigu karena memerlukan akhiran tabrakan. Unggahan dibatalkan.', (), False),
+    "kkp_ews_upload.changed": MessageSpec(
+        "worker.kkp_ews_upload.changed", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'File KKP EWS berubah setelah verifikasi. Unggahan dibatalkan.', (), False),
+    "kkp_ews_upload.state": MessageSpec(
+        "worker.kkp_ews_upload.state", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Status unggah KKP EWS pada kasus ini tidak dapat diverifikasi.', (), False),
+    "kkp_ews_upload.role": MessageSpec(
+        "worker.kkp_ews_upload.role", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Akun ini belum berwenang mengunggah KKP EWS pada kasus ini.', (), False),
+    "kkp_ews_upload.missing": MessageSpec(
+        "worker.kkp_ews_upload.missing", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'File KKP EWS yang diunggah belum lengkap di folder terpilih.', (), False),
+    "kkp_ews_upload.workbook": MessageSpec(
+        "worker.kkp_ews_upload.workbook", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'File KKP EWS tidak valid atau bukan workbook macro yang didukung.', (), False),
+    "kkp_ews_upload.inventory": MessageSpec(
+        "worker.kkp_ews_upload.inventory", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Daftar atau ID baris KKP EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews_upload.pending": MessageSpec(
+        "worker.kkp_ews_upload.pending", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Sebagian baris KKP EWS belum memiliki file asli di kasus ini.', (), False),
+    "kkp_ews_upload.empty": MessageSpec(
+        "worker.kkp_ews_upload.empty", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Kasus ini tidak memiliki KKP yang didukung untuk diunggah.', (), False),
+    "kkp_ews_upload.response": MessageSpec(
+        "worker.kkp_ews_upload.response", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Konfirmasi unggahan KKP EWS tidak valid.', (), False),
+    "kkp_ews_upload.rejected": MessageSpec(
+        "worker.kkp_ews_upload.rejected", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'EWS menolak unggahan KKP EWS.', (), False),
+    "kkp_ews_upload.file": MessageSpec(
+        "worker.kkp_ews_upload.file", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'File KKP EWS tidak dapat dibaca ulang.', (), False),
+    "kkp_ews_upload.error": MessageSpec(
+        "worker.kkp_ews_upload.error", 'terminal', 'finished', 'ERROR', "kkp_ews_upload", 'none',
+        'Unggahan KKP EWS gagal. Periksa akses EWS dan folder KKP.', (), False),
+    "kkp_ews_upload.controller_error": MessageSpec(
+        "worker.kkp_ews_upload.controller_error", 'terminal', '*', 'ERROR', "kkp_ews_upload", 'none',
+        'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.', (), True),
+    "consent.upload": MessageSpec(
+        "worker.consent.upload", "upload_required", "upload", None, "kkp_ews_upload", "none",
+        "Konfirmasi unggahan KKP EWS.", (), False),
     "progress.authenticated": MessageSpec(
         "worker.progress.authenticated", "progress", "authentication", None, "export", "none",
         "Sesi Coretax siap.", (), False),
@@ -561,7 +651,7 @@ def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool
 
 
 def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, local: bool) -> bool:
-    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'audit_program')
+    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program')
             or spec.local != local or spec.operation not in ('*', operation)):
         return False
     if (event.get('type') != spec.kind or event.get('status') != spec.status
@@ -585,8 +675,8 @@ def valid_message_code(event: Mapping[str, object], operation: str, *, local: bo
         return False
     if code == UNKNOWN_CODE:
         return event.get('type') in ('progress', 'login_required', 'terminal',
-                                    'selection_required', 'overwrite_required', 'kkp_required',
-                                    'audit_program_required', 'setup') and (
+                                    'selection_required', 'overwrite_required', 'upload_required',
+                                    'kkp_required', 'audit_program_required', 'setup') and (
             local or event.get('type') != 'setup')
     spec = MESSAGES.get(code)
     return spec is not None and _matches(event, spec, operation, local)

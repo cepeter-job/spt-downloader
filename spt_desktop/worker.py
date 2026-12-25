@@ -32,7 +32,7 @@ from .interaction import ConsentTimeout, Requests, replacement_consent, select_r
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
-from .kkp_ews import run_kkp_ews
+from .kkp_ews import run_kkp_ews, run_kkp_ews_upload
 from .kkp_runtime_probe import monitor as kkp_runtime_monitor
 from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
@@ -591,6 +591,7 @@ def main(argv=None):
     tool.add_argument('--faktur', action='store_true')
     tool.add_argument('--kkp', action='store_true')
     tool.add_argument('--kkp-ews', action='store_true')
+    tool.add_argument('--kkp-ews-upload', action='store_true')
     tool.add_argument('--audit-program', action='store_true')
     parser.add_argument('--mpn-scoped-only', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
@@ -599,7 +600,7 @@ def main(argv=None):
         parser.error('--mpn-scoped-only requires --mpn-only')
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
-    if not (args.kkp or args.kkp_ews or args.audit_program):
+    if not (args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program):
         try:validate_scope(args.npwp,args.year)
         except ValueError:return 1
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
@@ -609,6 +610,8 @@ def main(argv=None):
 def _operation_name(args):
     if getattr(args, 'audit_program', False):
         return 'audit_program'
+    if getattr(args, 'kkp_ews_upload', False):
+        return 'kkp_ews_upload'
     if getattr(args, 'kkp_ews', False):
         return 'kkp_ews'
     if getattr(args, 'kkp', False):
@@ -623,6 +626,10 @@ def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled)
         return run_audit_program_load(start_payload, args.root, args.job_id, args.browser,
                                       not args.visible, emit, check_cancel, requests,
                                       playwright_factory=playwright_factory)
+    if getattr(args, 'kkp_ews_upload', False):
+        return run_kkp_ews_upload(start_payload, args.root, args.job_id, args.browser, emit,
+                                  check_cancel, headless=not args.visible,
+                                  playwright_factory=playwright_factory, requests=requests)
     if getattr(args, 'kkp_ews', False):
         return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
                            headless=not args.visible, playwright_factory=playwright_factory,
@@ -647,9 +654,11 @@ def _authorized(args):
     started,cancelled=threading.Event(),threading.Event()
     kkp = getattr(args, 'kkp', False)
     kkp_ews = getattr(args, 'kkp_ews', False)
+    kkp_ews_upload = getattr(args, 'kkp_ews_upload', False)
     audit_program = getattr(args, 'audit_program', False)
     operation = _operation_name(args)
-    consent_commands = (('kkp',) if kkp else ('audit_program',) if audit_program
+    consent_commands = (('kkp',) if kkp else ('upload',) if kkp_ews_upload
+                        else ('audit_program',) if audit_program
                         else ('selection', 'overwrite'))
     start_payload = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
@@ -675,7 +684,7 @@ def _authorized(args):
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
             if item.get('command')=='start':
-                if (kkp or kkp_ews or audit_program) and not started.is_set():
+                if (kkp or kkp_ews or kkp_ews_upload or audit_program) and not started.is_set():
                     start_payload = item.get('payload')
                 started.set()
             elif item.get('command')=='stop':

@@ -571,13 +571,12 @@ def test_experimental_lpt_partition_is_stable_complete_and_gate_enforced(count):
 
 def test_experimental_weights_manifest_has_complete_reviewed_timing_evidence():
     document = json.loads((ROOT / 'scripts/ci_experimental_weights.json').read_text(encoding='utf-8'))
-    assert document['source_commit'] == '1ce1126140fecbfbba82451c095166a7f5ebd247'
-    assert document['source_runs'] == ['48734930453', '48738232857', '48740512072']
+    assert document['source_commit'] == '9994dd6df717ec64f9df35d165d28989d432bfcf'
+    assert document['source_runs'] == ['51615865822', '51626634693', '51635560433']
     weights = ci_tests.parse_experimental_weights(document)
-    assert len(weights) == 13192
-    node = ('tests/test_kkp_browser.py::'
-            'test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]')
-    assert 10_000 < weights[hashlib.sha256(node.encode()).hexdigest()] < 16_000
+    assert len(weights) == 15348
+    node = 'tests/test_job_pruning.py::test_candidate_large_run_metadata_budget'
+    assert 15_000 < weights[hashlib.sha256(node.encode()).hexdigest()] < 30_000
 
 
 @pytest.mark.parametrize('bad', [0, -1, 1.5, True, 3_600_001])

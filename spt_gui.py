@@ -151,10 +151,12 @@ def _self_test_tools(app, root):
         copy_text('tools.mpn'): app.view.mpn_button,
         copy_text('tools.kkp'): app.view.kkp_button,
         copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
+        copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
         copy_text('tools.audit_program'): app.view.audit_program_button,
     }
     require(tuple(app.view._tool_buttons) == tuple(tool_buttons.values()),
             "desktop tool buttons on main window")
+    require(app._tools_dialog is None, "no separate tools launcher")
     require(not any(w.winfo_class() == 'TEntry' for w in _descendants(app.view)),
             "main window has no scope inputs")
     tool_buttons[copy_text('tools.kkp')].invoke()

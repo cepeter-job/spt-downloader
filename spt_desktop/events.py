@@ -70,6 +70,13 @@ class Progress:
                    f'KKP EWS terverifikasi {verified}/{total}.',
                    processed=done, total=total, verified=verified)
 
+    def kkp_ews_upload(self, done, total, verified):
+        if type(verified) is not int or not 0 <= verified <= done:
+            raise ValueError('Invalid uploaded count')
+        self._send('kkp_ews_upload', 5 + 90 * self._fraction(done, total),
+                   f'KKP EWS terunggah {verified}/{total}.',
+                   processed=done, total=total, verified=verified)
+
     def attachment(self, label, done, total, verified=None, *, mode=None):
         if (not isinstance(label, str) or label not in ATTACHMENT_LABELS
                 or type(done) is not int or done < 0
@@ -99,9 +106,16 @@ class Progress:
     def publishing(self):
         self._send('publish',99,'Menyimpan workbook ke Downloads…')
 
-    def finished(self,complete,output,status=None,message=None,*,message_code=None):
+    def finished(self,complete,output,status=None,message=None,*,message_code=None,
+                 verified=None,total=None):
         if self.terminal: raise RuntimeError('Job already finished')
         if complete and not output: raise ValueError('COMPLETE requires verified output')
+        counts = {}
+        if verified is not None or total is not None:
+            if (type(verified) is not int or type(total) is not int
+                    or not 0 <= verified <= total):
+                raise ValueError('Invalid terminal upload counts')
+            counts = {'verified': verified, 'total': total}
         self.terminal = True
         status = status or ('COMPLETE' if complete else 'PARTIAL')
         diagnostics.record('operation.finished', job_id=self.job_id, status=status, stage='finished')
@@ -109,4 +123,5 @@ class Progress:
                    'percent':100 if complete else min(self.percent,99),
                    'status':status,'output':str(output) if output else None,
                    'message':message or ('Selesai; hasil terverifikasi.' if complete else 'PARTIAL: periksa Audit workbook.'),
-                   **({'message_code': message_code} if message_code is not None else {})})
+                   **({'message_code': message_code} if message_code is not None else {}),
+                   **counts})

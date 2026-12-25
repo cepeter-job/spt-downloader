@@ -8,7 +8,8 @@ from .ui_theme import configure_theme, effective_scale, dip_to_px, layout_policy
 
 
 _STAGE_INDEX = {'authentication': 0, 'inventory': 1, 'selection': 1,
-                'details': 2, 'mpn': 2, 'faktur': 2, 'kkp_ews': 2, 'export': 3, 'publish': 3, 'overwrite': 3}
+                'details': 2, 'mpn': 2, 'faktur': 2, 'kkp_ews': 2, 'kkp_ews_upload': 2,
+                'export': 3, 'publish': 3, 'overwrite': 3, 'upload': 3}
 _TITLES = {
     'preparing': copy_text('view.state.title.menyiapkan.aplikasi'), 'authenticating': copy_text('view.state.title.memeriksa.akses.ke.coretax'),
     'login_required': copy_text('view.state.title.selesaikan.login.di.browser'), 'inventory': copy_text('view.state.title.membaca.daftar.spt'),
@@ -17,6 +18,7 @@ _TITLES = {
     'capturing_mpn': copy_text('tools.mpn.progress'),
     'capturing_faktur': copy_text('tools.faktur.progress'),
     'capturing_kkp_ews': copy_text('tools.kkp_ews.progress'),
+    'capturing_kkp_ews_upload': copy_text('tools.kkp_ews_upload.progress'),
     'publishing': copy_text('download.publish.title'), 'awaiting_overwrite': copy_text('view.state.title.periksa.file.yang.akan.diganti'),
     'cancellation_pending': copy_text('view.state.title.menunggu.proses.berhenti'), 'stopping': copy_text('download.stopping.title'),
     'complete': copy_text('download.complete.title'), 'empty_complete': copy_text('view.state.title.tidak.ada.spt.yang.ditemukan'),
@@ -311,7 +313,8 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
                  on_stop: Callable[[], object], on_settings: Callable[[], object],
                  on_open_result: Callable[[], object], on_faktur: Callable[[], object],
                  on_mpn: Callable[[], object], on_kkp: Callable[[], object],
-                 on_kkp_ews: Callable[[], object], on_audit_program: Callable[[], object]):
+                 on_kkp_ews: Callable[[], object], on_kkp_ews_upload: Callable[[], object],
+                 on_audit_program: Callable[[], object]):
         super().__init__(master, style='SPT.Shell.TFrame')
         self.window = master.winfo_toplevel()
         configure_theme(self.window)
@@ -381,10 +384,12 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
                                      width=0, style='Action.SPT.TButton')
         self.kkp_ews_button = ttk.Button(self.actions_panel, text=copy_text('tools.kkp_ews'), command=on_kkp_ews,
                                          width=0, style='Action.SPT.TButton')
+        self.kkp_ews_upload_button = ttk.Button(self.actions_panel, text=copy_text('tools.kkp_ews_upload'),
+                                                command=on_kkp_ews_upload, width=0, style='Action.SPT.TButton')
         self.audit_program_button = ttk.Button(self.actions_panel, text=copy_text('tools.audit_program'),
                                                command=on_audit_program, width=0, style='Action.SPT.TButton')
         self._tool_buttons = (self.faktur_button, self.mpn_button, self.kkp_button,
-                              self.kkp_ews_button, self.audit_program_button)
+                              self.kkp_ews_button, self.kkp_ews_upload_button, self.audit_program_button)
         for row, button in enumerate(self._tool_buttons, start=3):
             button.grid(row=row, column=0, sticky='ew', pady=(0 if row == 3 else self.px(6), 0))
         self.info_panel = ttk.Frame(self.workspace, style='SPT.Shell.TFrame')
