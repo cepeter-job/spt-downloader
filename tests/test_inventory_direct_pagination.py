@@ -2,7 +2,16 @@
 import pytest
 
 from support_isolated_browser import browser as browser
-from test_json_inventory import synthetic_listing_browser
+from test_json_inventory import EXPECTED_META, api_row, synthetic_listing_browser
+
+
+def _wide_listing(rows_count=7):
+    """Default listing extended with same-period rows: three tail pages at page size 2."""
+    rows = [api_row(), api_row('fixture-amend-001', 'Amendment 001')]
+    rows += [api_row(f'fixture-extra-{ordinal:03d}') for ordinal in range(rows_count - 2)]
+    displays = [dict(EXPECTED_META), {**EXPECTED_META, 'Model SPT': 'Amendment 001'}]
+    displays += [dict(EXPECTED_META) for _ in range(rows_count - 2)]
+    return rows, displays
 
 
 @pytest.mark.parametrize('defect,reason,calls', [
@@ -186,21 +195,126 @@ def test_invalid_optional_baseline_is_refused(invalid):
 
 
 def test_direct_concurrency_skips_tail_through_batch_transport(browser, monkeypatch, tmp_path):
+    import coretax_browser as driver
     from coretax_browser import collect_inventory
 
-    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, _):
+    rows, displays = _wide_listing()
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, _):
         baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
                                      tmp_path / 'baseline', direct_pagination_pilot=True)
-    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, metrics):
+    batches, singles = [], []
+    original_batch = driver.ListObserver._fetch_direct_pages
+    original_single = driver.ListObserver._fetch_direct_page
+
+    def batch_spy(self, requests):
+        batches.append([body['First'] for body in requests])
+        return original_batch(self, requests)
+
+    def single_spy(self, request):
+        singles.append(request['First'])
+        return original_single(self, request)
+
+    monkeypatch.setattr(driver.ListObserver, '_fetch_direct_pages', batch_spy)
+    monkeypatch.setattr(driver.ListObserver, '_fetch_direct_page', single_spy)
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, metrics):
         fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
                                   direct_pagination_baseline=baseline, direct_concurrency=2)
     assert fresh['inventory_complete'] is True
     assert [(row['record_id'], row['meta']) for row in fresh['records']] == [
         (row['record_id'], row['meta']) for row in baseline['records']]
     assert fresh['audit'][0]['direct_pagination'] == {
-        'result': 'direct_api', 'pages': 1, 'reason': 'exact_match'}
-    assert [request['First'] for request in metrics['pilot_requests']] == [2]
+        'result': 'direct_api', 'pages': 3, 'reason': 'exact_match'}
+    # Three tail pages fan out as two in-page batches; the sequential fetch is never used.
+    assert batches == [[2, 4], [6]]
+    assert singles == []
+    assert [request['First'] for request in metrics['pilot_requests']] == [2, 4, 6]
     assert [request['First'] for request in metrics['submitted_requests']] == [0]
+
+
+def test_direct_concurrency_discards_the_whole_staged_tail_on_one_mismatch(browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+
+    rows, displays = _wide_listing()
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
+                                     tmp_path / 'baseline', direct_pagination_pilot=True)
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays,
+                                   pilot_defect='ids', pilot_defect_offsets={4}) as (page, metrics):
+        fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                                  direct_pagination_baseline=baseline, direct_concurrency=2)
+    assert fresh['inventory_complete'] is True
+    assert [(row['record_id'], row['meta']) for row in fresh['records']] == [
+        (row['record_id'], row['meta']) for row in baseline['records']]
+    # The mismatching second batch item discards the staged tail; the DOM path re-reads every page.
+    assert fresh['audit'][0]['direct_pagination'] == {
+        'result': 'dom_fallback', 'pages': 0, 'reason': 'body_digest_mismatch'}
+    assert [request['First'] for request in metrics['pilot_requests']] == [2, 4]
+    assert [request['First'] for request in metrics['submitted_requests']] == [0, 2, 4, 6]
+
+
+def test_direct_concurrency_honors_stop_before_the_next_batch(browser, monkeypatch, tmp_path):
+    import coretax_browser as driver
+    from coretax_browser import collect_inventory
+
+    rows, displays = _wide_listing()
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
+                                     tmp_path / 'baseline', direct_pagination_pilot=True)
+
+    class FixtureStop(RuntimeError):
+        pass
+
+    batches = []
+    staged = []
+    original_batch = driver.ListObserver._fetch_direct_pages
+    original_stage = driver._stage_verified_direct_page
+
+    def batch_spy(self, requests):
+        batches.append([body['First'] for body in requests])
+        return original_batch(self, requests)
+
+    def stage_spy(*args, **kwargs):
+        result = original_stage(*args, **kwargs)
+        if result[1] is None:
+            staged.append(True)
+        return result
+
+    monkeypatch.setattr(driver.ListObserver, '_fetch_direct_pages', batch_spy)
+    monkeypatch.setattr(driver, '_stage_verified_direct_page', stage_spy)
+
+    def stop():
+        if len(staged) >= 2:
+            raise FixtureStop('Synthetic cancellation requested')
+
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, metrics):
+        try:
+            collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                              direct_pagination_baseline=baseline, direct_concurrency=2,
+                              check_cancel=stop)
+            stopped = False
+        except FixtureStop:
+            stopped = True
+    assert stopped is True
+    # The first batch was dispatched and staged; Stop fired before the second batch.
+    assert batches == [[2, 4]]
+    assert [request['First'] for request in metrics['pilot_requests']] == [2, 4]
+
+
+def test_direct_tail_stage_refuses_pages_beyond_the_staged_byte_budget():
+    from types import SimpleNamespace
+
+    import coretax_browser as driver
+    from coretax_inventory import DIRECT_BASELINE_MAX_BYTES
+
+    observer = SimpleNamespace(check_cancel=lambda: None)
+    reply = {'status': 200, 'raw': 'x' * (DIRECT_BASELINE_MAX_BYTES + 1)}
+    added, reason = driver._stage_verified_direct_page(
+        observer, [], 2, reply, size=2, total=4, taxpayer_id='0000000000000001',
+        first_context={}, timezone='Asia/Jakarta', binding={}, query={'First': 2},
+        staged=[], staged_bytes=0)
+    # Per in-flight reply the page read is capped at 16 MiB (maxChars); the
+    # staged tail across all replies is capped separately at 32 MiB.
+    assert (added, reason) == (0, 'byte_budget')
 
 
 def test_direct_concurrency_reports_sequential_refusal_reason(browser, monkeypatch, tmp_path):
