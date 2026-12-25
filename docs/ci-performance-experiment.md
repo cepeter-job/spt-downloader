@@ -133,4 +133,4 @@ The new seed is the per-node median total phase duration across the runs that co
 | 51728683180 | 648 / 119 | 586 / 28 |
 | 51737651853 | 684 / 208 | 593 / 20 |
 
-The held-out critical phase workload falls by 53–91s per run and spread collapses from 119–208s to 20–28s. This is a retrospective simulation, not a hosted job duration prediction; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
+The in-sample critical phase workload falls by 53–91s per run and spread collapses from 119–208s to 20–28s. Because the seed is the median across these same three runs, this replay evaluates the runs that trained the seed and is not a held-out result; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
