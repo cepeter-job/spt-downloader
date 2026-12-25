@@ -268,7 +268,7 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor.save_button.cget('text') == copy_text('audit_program.save') == 'Simpan Draft Lokal'
     assert editor.post_button.cget('text') == copy_text('audit_program.post_coretax') == 'Posting KKP ke Coretax'
     assert editor.post_button.instate(['disabled'])
-    assert editor.notebook.tab(0, 'text') == copy_text('audit_program.tab.case') == 'Uraian'
+    assert editor.notebook.tab(0, 'text') == copy_text('audit_program.tab.case') == 'Detail Kasus Pemeriksaan'
     xs = [button.winfo_x() for button in (
         editor.load_button, editor.template_button, editor.load_template_button, editor.sync_button)]
     assert len(set(xs)) == 4 and xs == sorted(xs)

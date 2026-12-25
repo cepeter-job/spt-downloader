@@ -53,7 +53,7 @@
   <string id="tools.close">Tutup</string>
   <string id="tools.audit_program">Audit Program Generator</string>
   <string id="tools.audit_program.help">Siapkan pilihan Program Pemeriksaan, muat data dari Coretax, dan simpan draf lokal.</string>
-  <string id="audit_program.tab.case">Uraian</string>
+  <string id="audit_program.tab.case">Detail Kasus Pemeriksaan</string>
   <string id="audit_program.tab.positions">Pos dan Uraian</string>
   <string id="audit_program.tab.notes">Catatan Pendukung</string>
   <string id="audit_program.field.case_url">Tautan Alur Kasus Coretax</string>
@@ -116,7 +116,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="audit_program.error.case">Tempel tautan HTTPS Alur Kasus Coretax yang lengkap.</string>
   <string id="audit_program.error.version">Pilih Versi Dokumen.</string>
   <string id="audit_program.error.period">Isi kedua periode dengan format TTTT-BB. Periode akhir harus sama atau setelah periode awal.</string>
-  <string id="audit_program.error.papers">Pilih minimal satu kertas kerja pada tab Uraian.</string>
+  <string id="audit_program.error.papers">Pilih minimal satu kertas kerja pada tab Detail Kasus Pemeriksaan.</string>
   <string id="audit_program.error.position">Tambahkan pos. Setiap pos memerlukan kertas kerja yang dipilih, Jenis SPT, dan Pos SPT.</string>
   <string id="audit_program.error.document">Setiap baris Rencana Buku memerlukan nama dokumen.</string>
   <string id="audit_program.error.size">Isi draf melebihi batas 2 MB.</string>

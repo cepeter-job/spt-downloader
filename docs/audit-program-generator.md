@@ -32,10 +32,10 @@ fields before saving.
 - **Status line** shows validation messages, draft save/open results, live load
   progress, login requests, and fixed refusal reasons.
 
-### Uraian tab
+### Detail Kasus Pemeriksaan tab
 
-The first tab, **Uraian**, holds the case link, metadata, and working-paper
-selection.
+The first tab, **Detail Kasus Pemeriksaan**, holds the case link, metadata, and
+working-paper selection.
 
 - **Coretax Case Flow link**: accepts only a validated HTTPS
   `case-management/id-ID/case-routing/{uuid}` link. The link binds the case for
