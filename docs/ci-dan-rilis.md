@@ -216,7 +216,10 @@ coretax/desktop production sources. See
 
 The portable pytest invocation is wrapped in `coverage run` with
 `.coveragerc`; test selection, inventory, JUnit, and pytest failure
-propagation stay the same. Coverage measures application code lines and
+propagation stay the same. `.coveragerc` pins `core = sysmon`, the fast
+`sys.monitoring` core, so a future conflicting setting warns in the job log
+instead of silently falling back to the slower `ctrace` core. Coverage
+measures application code lines and
 branches in the Linux test process along with measured threads. It does not
 automatically cover separate worker processes, browsers, or all Windows native
 behavior. Low numbers in this report are not a measure of full Windows suite
