@@ -5,6 +5,10 @@ never become an Excel formula or an external link, while trusted template
 formulas, numeric values and the original source text stay unchanged.
 """
 from copy import deepcopy
+import csv
+import hashlib
+import io
+import json
 from pathlib import Path
 import sys
 
@@ -16,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coretax_exporter as exporter
 import spt_desktop.diagnostics as diagnostics
 from coretax_template_cells import _write as template_write
-from support_templates import export_ppn, run_for, section
+from support_templates import TYPES, export, export_ppn, run_for, section, source_run
 from test_export_safety import fixture_run
 
 # Leading characters Excel or a CSV consumer may interpret as a formula.
@@ -363,3 +367,248 @@ def test_diagnostics_drops_nested_and_container_values_without_stringifying(tmp_
     data = '\n'.join(path.read_text(encoding='utf-8')
                      for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
     assert secret not in data
+
+
+def normalized_text(value):
+    return value.replace('\r\n', '\n').replace('\r', '\n') if isinstance(value, str) else value
+
+
+def matching_literal_cells(workbook, payload):
+    expected = normalized_text(payload)
+    return [cell for sheet in workbook for row in sheet.iter_rows() for cell in row
+            if normalized_text(cell.value) == expected]
+
+
+PUBLICATION_PAYLOADS = [PAYLOADS[0], PAYLOADS[1], PAYLOADS[-1]]
+
+
+@pytest.mark.parametrize('payload', PUBLICATION_PAYLOADS)
+def test_desktop_new_and_replaced_publication_keep_payload_literal(tmp_path, payload):
+    import coretax
+    from spt_desktop import output
+    from support_runs import fixture_run as desktop_fixture_run
+
+    def prepared(root, name, value):
+        run = desktop_fixture_run()
+        run['scope_description'] = value
+        run['records'][0]['sections'][0]['fields'][0]['value'] = value
+        source = root / f'{name}-source'
+        coretax.save_output(run, source)
+        return run, source
+
+    baseline_run, baseline_source = prepared(tmp_path / 'baseline', 'base', 'SYNTHETIC BASELINE')
+    baseline_final = output.publish_workbooks(
+        baseline_run, baseline_source, tmp_path / 'baseline' / 'Downloads', 'baseline-job')
+    baseline_name = next(name for name in baseline_run['output_files']
+                         if name.startswith('SPT_Badan_') and name.endswith('_Normal.xlsx'))
+
+    first_run, first_source = prepared(tmp_path / 'payload', 'base', 'SYNTHETIC BASELINE')
+    payload_downloads = tmp_path / 'payload' / 'Downloads'
+    output.publish_workbooks(first_run, first_source, payload_downloads, 'replace-first')
+    payload_run, payload_source = prepared(tmp_path / 'payload', 'value', payload)
+    final = output.publish_workbooks(
+        payload_run, payload_source, payload_downloads, 'replace-second', overwrite=True)
+    workbook_name = next(name for name in payload_run['output_files']
+                         if name.startswith('SPT_Badan_') and name.endswith('_Normal.xlsx'))
+
+    resume = load_workbook(final / 'resume.xlsx', keep_links=False)
+    try:
+        assert_literal(resume['Ringkasan']['B11'], payload)
+    finally:
+        resume.close()
+    workbook = load_workbook(final / workbook_name, keep_links=False)
+    try:
+        seen = matching_literal_cells(workbook, payload)
+        assert seen
+        assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
+        assert all(normalized_text(cell.value) == normalized_text(payload) for cell in seen)
+    finally:
+        workbook.close()
+    assert_link_inventory(final / workbook_name, baseline_final / baseline_name)
+
+
+@pytest.mark.parametrize('complete', [False, True])
+@pytest.mark.parametrize('payload', [p for p in PAYLOADS if '\r' not in p])
+def test_faktur_publication_keeps_payload_literal_and_raw_audit_csv_bytes(tmp_path, payload, complete):
+    from spt_desktop.output import publish_faktur
+    from spt_desktop.paths import FAKTUR_WORKBOOK_NAME
+
+    npwp = '0000000000000001'
+    scope = {'npwp': npwp, 'year': 2025, 'year_basis': 'period', 'taxpayer_name': 'SYNTHETIC'}
+    source = tmp_path / 'source'
+    source.mkdir()
+    audit = b'\xef\xbb\xbfNPWP,Tahun,Masa,Peran,Status,Faktur,Detil Objek Faktur,Keterangan\r\n'
+    raw_csv = io.StringIO(newline='')
+    writer = csv.writer(raw_csv, lineterminator='\r\n')
+    writer.writerow(('TAX_INVOICE_NUMBER', 'SELLER_TAXPAYER_NAME'))
+    writer.writerow(('001', payload))
+    raw_bytes = raw_csv.getvalue().encode('utf-8')
+    files = {'Audit_Faktur.csv': audit, '2025-01-Penjual-Faktur.csv': raw_bytes}
+    for name, body in files.items():
+        (source / name).write_bytes(body)
+    digests = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
+
+    destination, audit_only = publish_faktur(
+        source, tmp_path / 'Downloads', 'a' * 32, digests, lambda: None, scope=scope, complete=complete)
+
+    assert not audit_only
+    assert {name: (source / name).read_bytes() for name in files} == files
+    assert (destination / 'Audit_Faktur.csv').read_bytes() == audit
+    if complete:
+        assert not (destination / '2025-01-Penjual-Faktur.csv').exists()
+    else:
+        assert (destination / '2025-01-Penjual-Faktur.csv').read_bytes() == raw_bytes
+    workbook_path = destination / FAKTUR_WORKBOOK_NAME
+    workbook = load_workbook(workbook_path, keep_links=False)
+    try:
+        seen = matching_literal_cells(workbook, payload)
+        assert seen
+        assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
+    finally:
+        workbook.close()
+    links, external = external_links(workbook_path)
+    assert links == set() and external == set()
+
+
+def test_faktur_audit_csv_uses_fixed_safe_values_and_bom(tmp_path, monkeypatch):
+    import spt_desktop.faktur as faktur
+
+    monkeypatch.setattr(faktur, '_search', lambda *args: ('SYNTHETIC', None))
+    source = tmp_path / 'source'
+    source.mkdir()
+    progress = []
+    complete, digests, taxpayer = faktur.capture_faktur(
+        object(), source, '0000000000000001', 2025, progress.append, lambda: None)
+
+    assert complete is True and taxpayer == 'SYNTHETIC' and len(progress) == 24
+    audit = source / 'Audit_Faktur.csv'
+    raw = audit.read_bytes()
+    assert raw.startswith(b'\xef\xbb\xbf')
+    lines = raw.decode('utf-8-sig').splitlines()
+    assert lines[0] == 'NPWP,Tahun,Masa,Peran,Status,Faktur,Detil Objek Faktur,Keterangan'
+    assert len(lines) == 25
+    assert all(line.startswith('0000000000000001,2025,') and ',KOSONG,,,' in line for line in lines[1:])
+    assert digests['Audit_Faktur.csv'] == hashlib.sha256(raw).hexdigest()
+
+
+@pytest.mark.parametrize('form', ['Daftar I', 'Daftar II', 'Lampiran I'])
+@pytest.mark.parametrize('payload', PAYLOADS)
+def test_unifikasi_full_template_appendices_keep_payload_literal(tmp_path, payload, form):
+    reference_path = Path(__file__).parent / 'fixtures' / TYPES['PPh Unifikasi']['reference']
+    reference = load_workbook(reference_path, read_only=True)
+    try:
+        headers = [cell.value for cell in reference[form][4] if cell.value is not None]
+        caption = reference[form]['B3'].value if form != 'Lampiran I' else form
+    finally:
+        reference.close()
+    row = []
+    for header in headers:
+        label = str(header).casefold()
+        if label.rstrip('.') == 'no':
+            value = '1'
+        elif any(token in label for token in ('npwp', 'nik', 'nitku', 'identitas', 'tempat kegiatan')):
+            value = '0000000000000002000001' if 'nitku' in label or 'tempat kegiatan' in label else '0000000000000002'
+        elif 'tanggal' in label:
+            value = '02-01-2025'
+        elif '%' in label or 'tingkat' in label:
+            value = '2,00'
+        elif any(token in label for token in ('(rp)', 'dpp', 'harga jual', 'pajak penghasilan',
+                                              'dasar pengenaan')):
+            value = '1.234,50'
+        else:
+            value = payload
+        row.append(value)
+    table = {'name': str(caption), 'headers': list(headers), 'rows': [row], 'complete': True}
+    run = source_run('PPh Unifikasi', [section(form, tables=[table])])
+    original = deepcopy(run)
+    folder = tmp_path / 'export'
+    workbook = export('PPh Unifikasi', run, folder)
+    assert run == original
+    try:
+        seen = matching_literal_cells(workbook, payload)
+        assert seen
+        assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
+    finally:
+        workbook.close()
+    path = folder / TYPES['PPh Unifikasi']['path']
+    links, external = external_links(path)
+    assert external == set()
+    assert not any(target and payload in target for _, _, target, _ in links)
+
+
+@pytest.mark.parametrize(('role', 'event'), [
+    ('cli', 'operation.failed'),
+    ('worker', 'publish.rollback'),
+    ('worker', 'jobs.seal_failed'),
+    ('worker', 'runtime.resource_access'),
+    ('gui', 'gui.callback_failed'),
+    ('gui', 'settings.failed'),
+])
+def test_diagnostics_exception_nested_values_stay_private_across_roles_and_events(tmp_path, role, event):
+    secret = 'SYNTHETIC_SECRET_NESTED_EXCEPTION_001234567890'
+    error = ValueError({'token': secret, 'nested': [{'cookie': secret}]})
+    error.details = {'payload': {'npwp': secret, 'password': secret}}
+    error.add_note('SYNTHETIC_NOTE_' + secret)
+    try:
+        raise error from RuntimeError({'authorization': secret})
+    except ValueError as caught:
+        root = tmp_path / f'{role}-{event}'
+        with diagnostics.session(root, role, level='DEBUG') as log:
+            assert diagnostics.record(event, level='ERROR', error=caught, status='ERROR', exit_code=1,
+                                      token=secret, payload={'npwp': secret},
+                                      nested={'cookie': secret}) is True
+            assert log.flush()
+
+    raw = '\n'.join(path.read_text(encoding='utf-8')
+                    for path in (root / 'logs').glob('diag-*.jsonl'))
+    assert secret not in raw and 'authorization' not in raw and 'SYNTHETIC_NOTE_' not in raw
+    rows = [json.loads(line) for line in raw.splitlines()]
+    row = next(row for row in rows if row['event'] == event)
+    assert row['role'] == role and row['status'] == 'ERROR' and row['exit_code'] == 1
+    assert set(row['error']) <= {'type', 'frames', 'errno', 'winerror'}
+    assert row['error']['type'] == 'ValueError'
+    assert not {'token', 'payload', 'nested', 'details', 'args', 'message'} & row.keys()
+
+
+def test_probe_and_boundary_diagnostics_drop_nested_sensitive_fields(tmp_path, monkeypatch):
+    secret = 'SYNTHETIC_PRIVATE_PROBE_PAYLOAD_001234567890'
+    monkeypatch.setenv('SPT_DIAG_DOM_RPC_PROBE', '1')
+    monkeypatch.setenv('SPT_DIAG_HOST_CPU', '1')
+    error = ValueError({'token': secret})
+    error.details = {'nested': {'cookie': secret, 'authorization': secret}}
+    try:
+        raise error
+    except ValueError as caught:
+        with diagnostics.session(tmp_path, 'worker', level='DEBUG') as log:
+            assert diagnostics.record(
+                'table.browser_rpc_probe', level='DEBUG', table_rpc_stage='before_previous_lookup',
+                table_rpc_state='absent', form_ordinal=1, table_ordinal=1,
+                duration_ms=10.0, table_rpc_renderer_ms=0.5, table_rpc_residual_ms=9.5,
+                url=secret, selector=secret, nested={'token': secret}, error=caught) is True
+            assert diagnostics.record(
+                'table.existing_rpc_timing', level='DEBUG', table_existing_rpc_stage='pilot_label_lookup',
+                table_existing_rpc_outcome='returned', table_host_cpu_state='unavailable',
+                form_ordinal=1, table_ordinal=1, duration_ms=12.0,
+                table_rpc_thread_cpu_ms=0.0, table_rpc_renderer_ms=0.5, table_rpc_residual_ms=11.5,
+                payload={'cookie': secret}, error=caught) is True
+            assert diagnostics.record('operation.finished', status='ERROR', exit_code=1,
+                                      nested={'password': secret}, error=caught) is True
+            assert log.flush()
+
+    raw = '\n'.join(path.read_text(encoding='utf-8')
+                    for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    assert secret not in raw and 'authorization' not in raw and 'nested' not in raw
+    rows = [json.loads(line) for line in raw.splitlines()]
+    probe = next(row for row in rows if row['event'] == 'table.browser_rpc_probe')
+    assert (probe['table_rpc_stage'], probe['table_rpc_state']) == ('before_previous_lookup', 'absent')
+    assert not {'url', 'selector', 'nested', 'payload'} & probe.keys()
+    assert set(probe['error']) <= {'type', 'frames', 'errno', 'winerror'}
+    timing = next(row for row in rows if row['event'] == 'table.existing_rpc_timing')
+    assert (timing['table_existing_rpc_stage'], timing['table_existing_rpc_outcome']) == (
+        'pilot_label_lookup', 'returned')
+    assert timing['table_host_cpu_state'] == 'unavailable'
+    assert not {'url', 'selector', 'nested', 'payload'} & timing.keys()
+    assert set(timing['error']) <= {'type', 'frames', 'errno', 'winerror'}
+    for event in ('session.started', 'operation.finished', 'session.closed'):
+        row = next(row for row in rows if row['event'] == event)
+        assert row['table_rpc_probe_enabled'] is True and row['table_host_cpu_enabled'] is True
