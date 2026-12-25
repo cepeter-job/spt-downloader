@@ -84,7 +84,7 @@ fields before saving.
   into the editor. Invalid files leave the editor unchanged. It does not change
   Coretax data or enable **Simpan**; **Simpan** stays disabled until a
   successful live load.
-- **Muat Data dari Coretax**: validates the case link, asks for confirmation
+- **Muat Data Live Coretax**: validates the case link, asks for confirmation
   when there are unsaved changes, then starts the application-owned worker. The
   worker uses the **jalankan proses sedot di background** setting: headless
   when enabled, visible when disabled. The worker logs in through the
@@ -120,7 +120,7 @@ fields before saving.
   because the new catalog reuses that text. Defaults select the `Normal` and
   `COMPLIANCE` codes explicitly. Bundled defaults live in
   `resources/audit-program-catalog-default.json`.
-- **Simpan**: active only after **Muat Data dari Coretax** has loaded data once
+- **Simpan**: active only after **Muat Data Live Coretax** has loaded data once
   for the same case link. The button validates the draft, asks for a JSON file
   location, then writes the draft atomically. It does not write to Coretax.
 

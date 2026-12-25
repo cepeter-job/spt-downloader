@@ -76,7 +76,7 @@
   <string id="audit_program.edit_position">Ubah Pos</string>
   <string id="audit_program.remove_position">Hapus Pos</string>
   <string id="audit_program.apply_position">Terapkan</string>
-  <string id="audit_program.load_live">Muat Data dari Coretax</string>
+  <string id="audit_program.load_live">Muat Data Live Coretax</string>
   <string id="audit_program.sync_catalog">Sync Data Coretax</string>
   <string id="audit_program.save_template">Simpan Template</string>
   <string id="audit_program.load_template">Load Template</string>
@@ -106,7 +106,7 @@
   <string id="audit_program.error.sync_start">Pembaruan daftar referensi Program Pemeriksaan belum dapat dimulai.</string>
   <string id="audit_program.error.catalog">Daftar referensi Program Pemeriksaan tidak dapat dibaca.</string>
   <string id="audit_program.catalog_recovery">Daftar referensi Coretax berubah dan pilihan draf sebelumnya tidak tersedia. Draf sebelumnya dipertahankan; konfirmasi sebelum memuat data baru.</string>
-  <string id="audit_program.catalog_confirm">Daftar referensi Coretax berubah dan menghapus pilihan pada draf sebelumnya. Draf sebelumnya dipertahankan sampai data baru berhasil dimuat. Lanjutkan Muat Data dari Coretax?</string>
+  <string id="audit_program.catalog_confirm">Daftar referensi Coretax berubah dan menghapus pilihan pada draf sebelumnya. Draf sebelumnya dipertahankan sampai data baru berhasil dimuat. Lanjutkan Muat Data Live Coretax?</string>
   <string id="audit_program.error.load">Data Program Pemeriksaan dari Coretax tidak dapat dibaca.</string>
   <string id="audit_program.error.commit">Data Program Pemeriksaan tidak dapat diterapkan ke editor; draf sebelumnya dipertahankan.</string>
   <string id="worker.audit_program.auth">Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.</string>

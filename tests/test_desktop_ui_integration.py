@@ -264,6 +264,10 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert not editor.transient() and editor.resizable() == (1, 1)
     shell = editor.winfo_children()[0]
     assert not [w for w in shell.winfo_children() if w.winfo_class() == 'TLabel']
+    assert editor.load_button.cget('text') == copy_text('audit_program.load_live')
+    xs = [button.winfo_x() for button in (
+        editor.load_button, editor.template_button, editor.load_template_button, editor.sync_button)]
+    assert len(set(xs)) == 4 and xs == sorted(xs)
     assert editor.fields['document_version'].get() == 'Normal'
     assert editor.fields['purpose'].get() == copy_text('audit_program.purpose.compliance')
     assert editor.fields['period_start'].get().endswith('-01')

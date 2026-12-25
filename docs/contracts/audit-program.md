@@ -125,7 +125,7 @@ and wired.
 
 ## Live form load
 
-The editor button **Muat Data dari Coretax** replaces the former **Buka Kasus
+The editor button **Muat Data Live Coretax** replaces the former **Buka Kasus
 di Coretax** action. It starts the owned `audit_program` worker with the
 operator's saved browser and the **jalankan proses sedot di background**
 preference: headless when enabled, visible when disabled. The worker uses the
@@ -185,7 +185,7 @@ without dropping the previous draft. It invalidates loaded provenance and
 **Simpan** and enters an explicit recovery state: the previous draft remains
 visible and unchanged, retains its separate draft-catalog binding, and cannot be
 remapped by further syncs or edited through template and position actions.
-Closing requires confirmation, and **Muat Data dari Coretax** requires an
+Closing requires confirmation, and **Muat Data Live Coretax** requires an
 explicit confirmation before starting another live load. The previous draft
 stays intact until a matched successful live-load terminal commits the
 replacement; a failed, rejected or stopped load keeps the previous draft and
