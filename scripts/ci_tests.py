@@ -110,7 +110,7 @@ def shard_for(nodeid, count):
 
 # Checked-in, synthetic per-node setup/call/teardown medians from complete
 # successful six/eight-shard runs. Digests avoid retaining raw parameter labels.
-# The automatic eight-shard mode and manual six/eight-shard modes read this
+# The automatic twelve-shard mode and manual six/eight-shard modes read this
 # file. Manual four/two-shard routing is unchanged. Missing or malformed
 # timing evidence must fail closed.
 _EXPERIMENTAL_WEIGHTS_PATH = Path(__file__).with_name('ci_experimental_weights.json')
@@ -148,7 +148,7 @@ def experimental_weights():
 
 def shard_assignments(nodes, count):
     """Deterministic integer-weight LPT over the complete collection."""
-    if count not in (6, 8):
+    if count not in (6, 8, 12):
         return {node: shard_for(node, count) for node in nodes}
     measured = experimental_weights()
     digests = {node: hashlib.sha256(node.encode('utf-8')).hexdigest() for node in nodes}
@@ -169,7 +169,7 @@ def pytest_addoption(parser):
     group.addoption('--ci-manifest', help='Write synthetic node IDs and runner metadata.')
     group.addoption('--ci-benchmark', action='store_true',
                     help='Measure a separate full-suite benchmark without changing production.')
-    group.addoption('--ci-shard', choices=tuple(f'{index}/{count}' for count in (2, 4, 6, 8) for index in range(count)),
+    group.addoption('--ci-shard', choices=tuple(f'{index}/{count}' for count in (2, 4, 6, 8, 12) for index in range(count)),
                     help='Run one Windows shard with an evidence manifest.')
 
 
@@ -314,8 +314,8 @@ def _checked_inventory(report, workload, target, python_version, commit, run_id,
 def check_windows_inventories(windows, python_version, commit, *, run_id, run_attempt, attempt_map=None):
     """Validate original serial or shard evidence and return its full collection."""
     reports = [windows] if isinstance(windows, dict) else windows
-    if not isinstance(reports, list) or len(reports) not in (1, 2, 4, 6, 8):
-        raise ValueError('Expected one serial Windows report or exactly two, four, six or eight shard reports.')
+    if not isinstance(reports, list) or len(reports) not in (1, 2, 4, 6, 8, 12):
+        raise ValueError('Expected one serial Windows report or exactly two, four, six, eight or twelve shard reports.')
     all_nodes = None
     for index, report in enumerate(reports):
         slot = 'serial' if len(reports) == 1 else f'shard-{index}'
@@ -369,7 +369,7 @@ def main(argv=None):
     parser.add_argument('--commit', required=True)
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--run-attempt', required=True)
-    parser.add_argument('--windows-mode', choices=('serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards'))
+    parser.add_argument('--windows-mode', choices=('serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards', 'twelve-shards'))
     parser.add_argument('--producer-manifest', type=Path)
     args = parser.parse_args(argv)
     attempt_map = None
