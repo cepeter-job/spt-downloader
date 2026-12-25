@@ -1321,7 +1321,7 @@ def _monitor_actual_coordinates(payload, sheet, declared_rows):
     its own row without duplicates or conflicts.
     """
     from io import BytesIO
-    from xml.etree import ElementTree
+    from xml.etree import ElementTree  # nosec B405 - bounded monitor index written by this build
     from zipfile import BadZipFile, ZipFile
 
     tag = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}row'
@@ -1330,7 +1330,8 @@ def _monitor_actual_coordinates(payload, sheet, declared_rows):
     try:
         with ZipFile(BytesIO(payload)) as package:
             with package.open(sheet._worksheet_path) as member:
-                for _, element in ElementTree.iterparse(member, events=('end',)):
+                for _, element in ElementTree.iterparse(  # nosec B314 - bounded monitor index written by this build
+                        member, events=('end',)):
                     if element.tag != tag:
                         continue
                     expected += 1
