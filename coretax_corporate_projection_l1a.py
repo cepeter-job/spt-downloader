@@ -1,6 +1,7 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import BALANCE_SHEET_SECTION, TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
+from coretax_corporate_projection_base import coerce_ordered_sum
 L1A_COUNTS = _core.L1A_COUNTS
 L1A_KIND = _core.L1A_KIND
 L1A_ROOT = _core.L1A_ROOT
@@ -122,12 +123,7 @@ def project_l1a(form):
         evidence.append({**item, 'destination': destination, 'rule': rule})
 
     def ordered_sum(values):
-        result = 0
-        for value in values:
-            result += value
-            if abs(result) > _MAX_INTEGER:
-                raise _UnsupportedMetadata('unsafe_corporate_l1a_ordered_sum')
-        return result
+        return coerce_ordered_sum(values, code='unsafe_corporate_l1a_ordered_sum')
 
     def verify_node(data, *, footer=False):
         # Submitted BC01 returns can carry canonical account identifiers as

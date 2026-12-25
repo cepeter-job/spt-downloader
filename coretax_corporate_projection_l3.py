@@ -1,7 +1,7 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-from coretax_corporate_projection_base import coerce_integer
+from coretax_corporate_projection_base import coerce_integer, coerce_ordered_sum, coerce_text
 CORPORATE_L3_FOOTER_URL = _core.CORPORATE_L3_FOOTER_URL
 CORPORATE_L3_GRID_URL = _core.CORPORATE_L3_GRID_URL
 CORPORATE_L3_REFERENCE_URLS = _core.CORPORATE_L3_REFERENCE_URLS
@@ -425,12 +425,7 @@ def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sour
 
 
 def _l3_sum(values):
-    result = 0
-    for value in values:
-        result += value
-        if abs(result) > _MAX_INTEGER:
-            raise _UnsupportedMetadata('unsafe_corporate_l3_ordered_sum')
-    return result
+    return coerce_ordered_sum(values, code='unsafe_corporate_l3_ordered_sum')
 
 
 def _l3_usd(value, *, nullish=False):
@@ -651,11 +646,7 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
         provenance.append(item)
 
     def text(value):
-        if value is None:
-            return ''
-        if type(value) is not str:
-            raise _UnsupportedMetadata('unsupported_corporate_l3_text')
-        return value
+        return coerce_text(value, code='unsupported_corporate_l3_text')
 
     def label(value, kind, *, offline=False):
         if offline and (value is None or type(value) is str and value == ''):
@@ -780,11 +771,7 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
 def project_l3_domestic_row(row, ordinal, labels):
     """Render the reviewed L3-B row without granting capture or transport authority."""
     def text(value):
-        if value is None:
-            return ''
-        if type(value) is not str:
-            raise _UnsupportedMetadata('unsupported_corporate_l3_text')
-        return value
+        return coerce_text(value, code='unsupported_corporate_l3_text')
 
     def number(value):
         _l3_integer(value)

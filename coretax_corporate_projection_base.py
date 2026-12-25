@@ -1,8 +1,8 @@
 """Leaf shared coercion helpers for the corporate projection form slices.
 
 The form slices originally aliased every shared name from the large
-``coretax_corporate_projection`` compatibility module. The cycle-free numeric
-coercion lives here so slices can import it directly while each form keeps its
+``coretax_corporate_projection`` compatibility module. The cycle-free coercion
+helpers live here so slices can import them directly while each form keeps its
 own reviewed diagnostic codes. This is the first step of the F1/F5 series: the
 slice alias blocks, export registries and lazy re-export wrappers still exist
 and are retired separately.
@@ -31,3 +31,36 @@ def coerce_integer(value, *, type_code, precision_code, nullish=False):
     if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
         raise _UnsupportedMetadata(precision_code)
     return int(number)
+
+
+def coerce_ordered_sum(values, *, code):
+    """Accumulate an ordered form total, refusing once it exceeds the bound.
+
+    Shared by the L3, L1-D and L1-A ordered-sum callbacks, which were
+    line-identical except for their diagnostic literals. The bound is checked
+    after every addition, matching the reviewed per-form loops. Inputs are
+    already validated integers (or balance-form Decimals); the accumulator
+    type and returned value are otherwise untouched.
+    """
+    result = 0
+    for value in values:
+        result += value
+        if abs(result) > _MAX_INTEGER:
+            raise _UnsupportedMetadata(code)
+    return result
+
+
+def coerce_text(value, *, code):
+    """Normalize a nullable text cell and reject non-string native tokens.
+
+    Shared by the L4 module helper and the matching L3/L11-A local closures,
+    which were identical except for their diagnostic literals. ``None`` is the
+    blank-cell sentinel and becomes ``''``. The simpler
+    ``'' if value is None else value`` closures only pass blanks through and
+    deliberately do not use this validating helper.
+    """
+    if value is None:
+        return ''
+    if type(value) is not str:
+        raise _UnsupportedMetadata(code)
+    return value
