@@ -44,7 +44,24 @@ def _is_type_checking_if(stmt):
             or (isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"))
 
 
-def _resolve_import(current_module, node, is_package=False):
+def _child_targets(base, node, known_modules):
+    """Known submodule children named by a from-import on `base`.
+
+    `from pkg import child` loads pkg, then child when child is a submodule.
+    An imported name that is only a symbol (function/class re-export in the
+    initializer) is not a known submodule and must not become an edge, or it
+    would fabricate forbidden reach. known_modules=None means the caller has
+    no graph yet (direct source tests) and every candidate is kept.
+    """
+    targets = []
+    for alias in node.names:
+        candidate = f"{base}.{alias.name}" if base else alias.name
+        if known_modules is None or candidate in known_modules:
+            targets.append(candidate)
+    return targets
+
+
+def _resolve_import(current_module, node, is_package=False, known_modules=None):
     """Absolute dotted module targets for one top-level-ish import node."""
     targets = []
     if isinstance(node, ast.Import):
@@ -53,10 +70,9 @@ def _resolve_import(current_module, node, is_package=False):
         return targets
     if node.level == 0:
         base = node.module or ""
-        if base == "spt_desktop":
-            targets.extend(f"spt_desktop.{alias.name}" for alias in node.names)
-        elif base:
+        if base:
             targets.append(base)
+            targets.extend(_child_targets(base, node, known_modules))
         return targets
     # Relative import inside the spt_desktop package. level=1 is the current
     # package; `from . import x` has node.module is None. A package
@@ -71,15 +87,17 @@ def _resolve_import(current_module, node, is_package=False):
         package_parts = [current_module]
     up = node.level - 1
     base_parts = package_parts[: len(package_parts) - up] if up > 0 else package_parts
+    base_name = ".".join(base_parts)
     if node.module:
-        base_parts = base_parts + node.module.split(".")
-        targets.append(".".join(base_parts))
+        full_base = f"{base_name}.{node.module}" if base_name else node.module
+        targets.append(full_base)
+        targets.extend(_child_targets(full_base, node, known_modules))
     else:
-        targets.extend(".".join(base_parts + [alias.name]) for alias in node.names)
+        targets.extend(_child_targets(base_name, node, known_modules))
     return targets
 
 
-def _edges_from_source(source, module_name, is_package=False):
+def _edges_from_source(source, module_name, is_package=False, known_modules=None):
     """Import targets executed at module import time from Python source."""
     tree = ast.parse(source)
     edges = set()
@@ -94,7 +112,7 @@ def _edges_from_source(source, module_name, is_package=False):
                 walk(stmt.orelse)
                 continue
             if isinstance(stmt, (ast.Import, ast.ImportFrom)):
-                edges.update(_resolve_import(module_name, stmt, is_package))
+                edges.update(_resolve_import(module_name, stmt, is_package, known_modules))
                 continue
             # Class bodies, runtime if/else, try/except, with and loops execute
             # at import time; descend their statement lists.
@@ -110,11 +128,12 @@ def _edges_from_source(source, module_name, is_package=False):
     return edges
 
 
-def _module_level_edges(path, module_name):
+def _module_level_edges(path, module_name, known_modules):
     """Import targets executed at module import time for one file."""
     return _edges_from_source(
         path.read_text(encoding="utf-8"), module_name,
         is_package=path.stem == "__init__",
+        known_modules=known_modules,
     )
 
 
@@ -138,7 +157,9 @@ def _build_graph(root=ROOT):
         modules[_module_name_for(desktop, path)] = path
     for path in sorted(root.glob("*.py")):
         modules[path.stem] = path
-    return {name: _module_level_edges(path, name) for name, path in modules.items()}
+    known = frozenset(modules)
+    return {name: _module_level_edges(path, name, known)
+            for name, path in modules.items()}
 
 
 def _is_forbidden(target):
@@ -224,14 +245,18 @@ def test_gui_roots_have_no_forbidden_module_level_import(graph, root):
     )
 
 
-def test_only_worker_imports_output_at_module_level(graph):
-    importers = sorted(
+def _output_importers(graph):
+    return sorted(
         name
         for name, edges in graph.items()
         if (name == "spt_desktop" or name.startswith("spt_desktop."))
         and any(target == "spt_desktop.output" or target.startswith("spt_desktop.output.")
                 for target in edges)
     )
+
+
+def test_only_worker_imports_output_at_module_level(graph):
+    importers = _output_importers(graph)
     assert importers == ["spt_desktop.worker"], (
         "Only spt_desktop/worker.py may import spt_desktop.output at module level; "
         f"found module-level output importers: {importers}"
@@ -309,3 +334,45 @@ def test_nested_package_initializer_relative_import_resolves():
     source = "from . import views\nfrom .. import output\n"
     edges = _edges_from_source(source, "spt_desktop.ui", is_package=True)
     assert edges == {"spt_desktop.ui.views", "spt_desktop.output"}
+
+
+@pytest.mark.parametrize("app_source", (
+    "from .ui import views\n",
+    "from spt_desktop.ui import views\n",
+))
+def test_nested_child_forbidden_import_reaches_gui_root(tmp_path, app_source):
+    # The initializer is empty: the forbidden import lives in the child
+    # module that the from-import loads. Emitting only the base package
+    # (spt_desktop.ui) would miss it.
+    _write(tmp_path / "spt_desktop/__init__.py", "")
+    _write(tmp_path / "spt_desktop/ui/__init__.py", "")
+    _write(tmp_path / "spt_desktop/ui/views.py", "import playwright\n")
+    _write(tmp_path / "spt_desktop/app.py", app_source)
+    graph = _build_graph(tmp_path)
+    assert graph["spt_desktop.app"] >= {"spt_desktop.ui", "spt_desktop.ui.views"}
+    hit, chain = _forbidden_reach(graph, "spt_desktop.app")
+    assert hit == "playwright"
+    assert "spt_desktop.ui.views" in chain
+
+
+def test_imported_symbol_from_clean_initializer_is_not_a_child_edge(tmp_path):
+    _write(tmp_path / "spt_desktop/__init__.py", "")
+    _write(tmp_path / "spt_desktop/ui/__init__.py", "def helper():\n    return None\n")
+    _write(tmp_path / "spt_desktop/ui/views.py", "import playwright\n")
+    _write(tmp_path / "spt_desktop/app.py", "from .ui import helper\n")
+    graph = _build_graph(tmp_path)
+    assert "spt_desktop.ui.helper" not in graph["spt_desktop.app"]
+    hit, chain = _forbidden_reach(graph, "spt_desktop.app")
+    assert hit is None
+    assert chain == []
+
+
+def test_nested_relative_output_import_is_detected(tmp_path):
+    _write(tmp_path / "spt_desktop/__init__.py", "")
+    _write(tmp_path / "spt_desktop/output.py", "")
+    _write(tmp_path / "spt_desktop/ui/__init__.py", "")
+    _write(tmp_path / "spt_desktop/ui/views.py", "from ..output import publish\n")
+    _write(tmp_path / "spt_desktop/app.py", "from .ui import views\n")
+    _write(tmp_path / "spt_desktop/worker.py", "from .output import publish\n")
+    graph = _build_graph(tmp_path)
+    assert _output_importers(graph) == ["spt_desktop.ui.views", "spt_desktop.worker"]
