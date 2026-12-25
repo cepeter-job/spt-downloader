@@ -154,6 +154,8 @@ def _validate_legacy(capture, expected_public, expected_internal):
 
 
 def _timed(capture, mode):
+    from coretax_json_capture import _scoped_observations
+
     started = time.perf_counter()
     if mode == 'legacy-json':
         for _ in range(CALLS):
@@ -166,7 +168,7 @@ def _timed(capture, mode):
             result = _internal_filter(_legacy_request_observations(capture))
     else:
         for _ in range(CALLS):
-            result = _internal_filter(capture._bound_observations())
+            result = _internal_filter(_scoped_observations(capture))
     elapsed = time.perf_counter() - started
     return elapsed, result
 
