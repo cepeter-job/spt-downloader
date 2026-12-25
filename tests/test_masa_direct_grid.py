@@ -80,6 +80,37 @@ def workbook_values(book):
     }
 
 
+def assert_saved_workbook_parity(direct_book, passive_book):
+    """Compare reopened workbooks; assert explicit per-sheet dimensions first."""
+    direct_values = workbook_values(direct_book)
+    passive_values = workbook_values(passive_book)
+    assert list(direct_values) == list(passive_values)
+    direct_counts = {
+        sheet: (len(rows), max((len(row) for row in rows), default=0))
+        for sheet, rows in direct_values.items()
+    }
+    passive_counts = {
+        sheet: (len(rows), max((len(row) for row in rows), default=0))
+        for sheet, rows in passive_values.items()
+    }
+    # Explicit row/column counts before any cell/zip comparison so a missing or
+    # extra exported row is reported with the sheet and both counts.
+    assert direct_counts == passive_counts, (direct_counts, passive_counts)
+    diffs = []
+    for sheet in direct_values:
+        direct_rows = direct_values[sheet]
+        passive_rows = passive_values[sheet]
+        assert len(direct_rows) == len(passive_rows), sheet
+        for row_index, (direct_row, passive_row) in enumerate(zip(direct_rows, passive_rows)):
+            assert len(direct_row) == len(passive_row), (
+                sheet, row_index, len(direct_row), len(passive_row))
+            for column, (direct_cell, passive_cell) in enumerate(zip(direct_row, passive_row)):
+                if direct_cell != passive_cell:
+                    diffs.append((sheet, row_index, column, direct_cell, passive_cell))
+    assert diffs == []
+    return direct_counts
+
+
 def _table_html(shape):
     headers = ''.join('<th>' + html.escape(label) + '</th>' for label in shape['headers'])
     footer = ''.join(
@@ -546,18 +577,7 @@ def test_ppn_direct_cross_page_size_global_ordinal_workbook_parity(
         direct_book = exported(tmp_path / 'xlsx-direct', 'PPN', result['sections'])
         passive_book = exported(tmp_path / 'xlsx-passive', 'PPN', passive_result['sections'])
         try:
-            direct_values = workbook_values(direct_book)
-            passive_values = workbook_values(passive_book)
-            assert set(direct_values) == set(passive_values)
-            diffs = []
-            for sheet in direct_values:
-                for row_index, (direct_row, passive_row) in enumerate(
-                        zip(direct_values[sheet], passive_values[sheet])):
-                    assert len(direct_row) == len(passive_row)
-                    for column, (direct_cell, passive_cell) in enumerate(zip(direct_row, passive_row)):
-                        if direct_cell != passive_cell:
-                            diffs.append((sheet, row_index, column, direct_cell, passive_cell))
-            assert diffs == []
+            assert_saved_workbook_parity(direct_book, passive_book)
         finally:
             direct_book.close()
             passive_book.close()
@@ -1136,6 +1156,80 @@ def test_pph21_direct_binds_each_group_and_matches_passive_workbook(
         passive.context.close()
 
 
+def test_pph21_old_projected_page_local_checkpoint_reused_without_reprojection(
+        browser, tmp_path, monkeypatch):
+    # Scope A historical reuse: an old completed job checkpoint keeps its stored
+    # page-local ordinals. read_detail_checkpoint verifies raw evidence custody
+    # but returns the saved non-Corporate sections as-is; it must not reproject
+    # or renormalize stored history to the new global request-offset ordinal.
+    pin_pph21(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    direct_dir = tmp_path / 'direct'
+    direct_dir.mkdir()
+    fixture = DirectPph21Fixture(browser)
+    try:
+        result, manifest, _ = _run_masa_capture(
+            fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert manifest['complete']
+        # l1a total 25 over reviewed 10-row pages: active direct acquisition
+        # fetches the second and third pages at First=10 and First=20.
+        assert ('l1a', 10) in fixture.direct and ('l1a', 20) in fixture.direct
+        l1a = next(t for s in result['sections']
+                   for t in s.get('tables', []) if t.get('name') == 'l1a')
+        assert l1a['body_row_count'] == 25
+        assert [row[0] for row in l1a['rows'][:25]] == [str(i) for i in range(1, 26)]
+
+        # Build the old stored projection in the private tmp job file. The raw
+        # returns/json evidence and manifest are the real captured tree and stay
+        # untouched; only the synthetic saved sections carry historical
+        # page-local numbering (each 10-row source page restarts at 1).
+        old_sections = deepcopy(result['sections'])
+        old_l1a = next(t for s in old_sections
+                       for t in s.get('tables', []) if t.get('name') == 'l1a')
+        old_body = old_l1a['rows'][:old_l1a['body_row_count']]
+        page_local = ([str(i) for i in range(1, 11)]
+                      + [str(i) for i in range(1, 11)]
+                      + [str(i) for i in range(1, 6)])
+        assert len(old_body) == len(page_local) == 25
+        for row, ordinal in zip(old_body, page_local):
+            row[0] = ordinal
+
+        old_record = deepcopy(fixture.record)
+        old_record.update(deepcopy(result))
+        # Custody identity is bound to the inventory record and captured frame.
+        old_record['record_id'] = fixture.record['record_id']
+        old_record['list_url'] = fixture.record['list_url']
+        old_record['sections'] = old_sections
+        old_record['detail_url'] = PPH21_FRAME
+        old_record['capture_complete'] = True
+        old_record['scope'] = list(SCOPE)
+
+        checkpoint = direct_dir / 'returns' / '0001.json'
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(old_record, ensure_ascii=False, indent=2).encode('utf-8')
+        checkpoint.write_bytes(payload)
+
+        restored = driver.read_detail_checkpoint(
+            checkpoint, old_record, SCOPE, detail_source='json-first')
+
+        # Reuse is read-only: reopening never rewrites or renormalizes the file.
+        assert checkpoint.read_bytes() == payload
+        assert restored['capture_complete'] is True
+        assert restored['detail_source']['used'] == 'json'
+        assert restored['sections'] == old_sections
+        restored_l1a = next(t for s in restored['sections']
+                            for t in s.get('tables', []) if t.get('name') == 'l1a')
+        restored_body = restored_l1a['rows'][:restored_l1a['body_row_count']]
+        # Second source page keeps its historical page-local restart at 1. The
+        # fresh global projection numbers this row 11, but stored history is not
+        # rewritten or reprojected on checkpoint reuse.
+        assert restored_body[10][0] == '1'
+        assert [row[0] for row in restored_body] == page_local
+    finally:
+        fixture.context.close()
+
+
 def test_pph21_direct_cross_page_size_global_ordinal_saved_reopened_parity(
         browser, tmp_path, monkeypatch):
     pin_pph21(monkeypatch)
@@ -1177,18 +1271,7 @@ def test_pph21_direct_cross_page_size_global_ordinal_saved_reopened_parity(
         passive_book = export_pph21(
             run_for(passive_result['sections'], key=passive.record['record_id']), tmp_path / 'xlsx-passive')
         try:
-            direct_values = workbook_values(direct_book)
-            passive_values = workbook_values(passive_book)
-            assert set(direct_values) == set(passive_values)
-            diffs = []
-            for sheet in direct_values:
-                for row_index, (direct_row, passive_row) in enumerate(
-                        zip(direct_values[sheet], passive_values[sheet])):
-                    assert len(direct_row) == len(passive_row)
-                    for column, (direct_cell, passive_cell) in enumerate(zip(direct_row, passive_row)):
-                        if direct_cell != passive_cell:
-                            diffs.append((sheet, row_index, column, direct_cell, passive_cell))
-            assert diffs == []
+            assert_saved_workbook_parity(direct_book, passive_book)
         finally:
             direct_book.close()
             passive_book.close()
