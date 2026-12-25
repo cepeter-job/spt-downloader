@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from spt_desktop.audit_program import AuditPosition
+from spt_desktop.audit_program import AuditDocument, AuditPosition
 
 
 CASE_URL = (
@@ -26,6 +26,10 @@ def draft():
         working_papers=(paper,),
         positions=(AuditPosition(paper, 'SPT sintetis', 'Pos sintetis', procedure='Baris 1\nBaris 2'),),
         business_process='Catatan sintetis',
+        documents_to_borrow=(
+            AuditDocument('Buku besar sintetis', 'Salinan sintetis'),
+            AuditDocument('Catatan rapat sintetis'),
+        ),
     )
 
 
@@ -38,7 +42,12 @@ def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
     original = draft()
     save_draft(path, original)
     assert load_draft(path) == original
-    assert json.loads(path.read_text(encoding='utf-8'))['schema_version'] == 1
+    record = json.loads(path.read_text(encoding='utf-8'))
+    assert record['schema_version'] == 1
+    assert record['documents_to_borrow'] == [
+        {'document': 'Buku besar sintetis', 'remark': 'Salinan sintetis'},
+        {'document': 'Catatan rapat sintetis', 'remark': ''},
+    ]
 
     updated = replace(original, document_version='Perubahan Selanjutnya', purpose='Tujuan pengganti')
     save_draft(path, updated)
@@ -70,6 +79,8 @@ def test_case_url_rejects_other_origin_or_route():
     ({'document_version': 'Tidak dikenal'}, 'version'),
     ({'working_papers': ()}, 'papers'),
     ({'positions': ()}, 'position'),
+    ({'documents_to_borrow': (AuditDocument(document='  '),)}, 'document'),
+    ({'documents_to_borrow': ('bukan dokumen',)}, 'text'),
 ))
 def test_invalid_draft_does_not_replace_saved_file(tmp_path, changes, code):
     from dataclasses import replace
@@ -147,6 +158,7 @@ def test_template_saves_and_loads_partial_editor_values(tmp_path):
     assert record['case_url'] == ''
     assert record['working_papers'] == []
     assert record['positions'] == []
+    assert record['documents_to_borrow'] == []
     assert load_template(path) == partial
 
 
@@ -168,6 +180,9 @@ def test_malformed_template_is_refused(tmp_path, malformed):
     ({'positions': [{'working_paper': 'Kertas Kerja Bea Meterai', 'return_type': '',
                      'position': 'Pos', 'objective': '', 'method': '', 'technique': '',
                      'procedure': '', 'assignee': ''}]}, 'position'),
+    ({'documents_to_borrow': [{'document': '', 'remark': ''}]}, 'document'),
+    ({'documents_to_borrow': [{'document': 'Dokumen', 'extra': ''}]}, 'file'),
+    ({'documents_to_borrow': ['bukan baris']}, 'file'),
 ])
 def test_template_load_rejects_invalid_values(tmp_path, changes, code):
     from spt_desktop.audit_program import AuditDraftError, draft_to_record, load_template
@@ -186,6 +201,7 @@ def test_template_load_rejects_invalid_values(tmp_path, changes, code):
     ({'period_start': '2025-12', 'period_end': '2025-01'}, 'period'),
     ({'working_papers': ('Kertas Kerja Tidak Dikenal',)}, 'papers'),
     ({'positions': (AuditPosition('Kertas Kerja Bea Meterai', '', 'Pos'),)}, 'position'),
+    ({'documents_to_borrow': (AuditDocument('  '),)}, 'document'),
 ])
 def test_template_rejects_invalid_values(tmp_path, changes, code):
     from dataclasses import replace
@@ -196,3 +212,20 @@ def test_template_rejects_invalid_values(tmp_path, changes, code):
     with pytest.raises(AuditDraftError, match=code):
         save_template(path, replace(draft(), **changes))
     assert not path.exists()
+
+
+def test_legacy_text_document_note_loads_as_one_row(tmp_path):
+    from spt_desktop.audit_program import draft_to_record, load_draft, load_template
+
+    record = draft_to_record(draft())
+    record['documents_to_borrow'] = 'Catatan lama\nbaris kedua'
+    draft_path = tmp_path / 'draft.json'
+    draft_path.write_text(json.dumps({'schema_version': 1, **record}), encoding='utf-8')
+    assert load_draft(draft_path).documents_to_borrow == (
+        AuditDocument(document='Catatan lama\nbaris kedua', remark=''),
+    )
+
+    record['documents_to_borrow'] = '   '
+    template_path = tmp_path / 'template.json'
+    template_path.write_text(json.dumps({'schema_version': 1, **record}), encoding='utf-8')
+    assert load_template(template_path).documents_to_borrow == ()

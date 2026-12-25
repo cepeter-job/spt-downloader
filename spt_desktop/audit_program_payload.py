@@ -3,19 +3,19 @@
 The local draft never replaces the whole ``Data`` object. The caller first
 loads the current record through the reviewed ``generichandler/view`` route;
 this module preserves every loaded field and overlays only the reviewed draft
-fields: header, periods, working-paper selection and the Normal plan/uraian
-rows. Revision collections, identity, attachments and other loaded rows stay
-as returned by Coretax.
+fields: header, periods, working-paper selection, the Normal plan/uraian rows,
+and the borrow-document rows. Revision collections, identity, attachments and
+other loaded rows stay as returned by Coretax.
 """
 import copy
 import re
 
 from .audit_program import (
-    AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
+    AuditDocument, AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
 )
 from .audit_program_api import (
-    AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS, validate_loaded_profile,
-    validate_save_payload,
+    _BORROW_ROW_KEYS, AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS,
+    validate_loaded_profile, validate_save_payload,
 )
 from .audit_program_catalog import load_bundled_catalog
 
@@ -240,6 +240,17 @@ def _apply_position(data, position, papers, catalog=None):
     })
 
 
+def _document_records(documents):
+    records = []
+    for item in documents:
+        if (not isinstance(item, AuditDocument) or not _text(item.document)
+                or not item.document.strip() or not _text(item.remark)):
+            raise AuditProgramRefused('row')
+        records.append({'DocumentRequiredBasedOnAuditProgram': item.document,
+                        'Remark': _optional_text(item.remark)})
+    return records
+
+
 def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None):
     """Overlay only reviewed draft fields onto one complete loaded record."""
     _validate_view_payload(view_payload)
@@ -256,6 +267,8 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft, cata
         data[key] = []
     for key in _URAIAN_COLLECTIONS.values():
         data[key] = []
+    data['NamaBukuCatatanDanDokumenYangDipinjams'] = _document_records(
+        draft.documents_to_borrow)
     for position in draft.positions:
         _apply_position(data, position, papers, catalog)
     envelope = {
@@ -405,6 +418,20 @@ def _validate_reviewed_collections(data, codes, catalog=None):
             raise AuditProgramRefused('profile')
 
 
+def _decode_documents(value):
+    if type(value) is not list:
+        raise AuditProgramRefused('row')
+    documents = []
+    for row in value:
+        row = _require_row(row, _BORROW_ROW_KEYS)
+        document = _loaded_optional_text(row['DocumentRequiredBasedOnAuditProgram'])
+        remark = _loaded_optional_text(row['Remark'])
+        if not document.strip():
+            raise AuditProgramRefused('row')
+        documents.append(AuditDocument(document=document, remark=remark))
+    return tuple(documents)
+
+
 def draft_from_view_payload(view_payload, case_url, catalog=None):
     """Map one loaded Normal/COMPLIANCE form record back to an editable draft."""
     _validate_view_payload(view_payload)
@@ -443,6 +470,8 @@ def draft_from_view_payload(view_payload, case_url, catalog=None):
         period_end=period_end,
         working_papers=labels,
         positions=tuple(positions),
+        documents_to_borrow=_decode_documents(
+            data['NamaBukuCatatanDanDokumenYangDipinjams']),
     )
     validate_draft(draft, require_positions=False, require_papers=False, catalog=catalog)
     return draft

@@ -80,6 +80,7 @@ def draft(**changes):
 
 
 def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
+    from spt_desktop.audit_program import AuditDocument
     from spt_desktop.audit_program_payload import build_save_payload
     from spt_desktop.audit_program_api import validate_save_payload
 
@@ -88,11 +89,17 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
     position = draft().positions[0]
     from dataclasses import replace
 
-    updated = draft(positions=(replace(
-        position, objective='Synthetic objective', method='Langsung',
-        technique='Wawancara; AUDIT_TECHNIQUES_14\nInspeksi',
-        procedure='Synthetic procedure', assignee='Synthetic assignee',
-    ),))
+    updated = draft(
+        positions=(replace(
+            position, objective='Synthetic objective', method='Langsung',
+            technique='Wawancara; AUDIT_TECHNIQUES_14\nInspeksi',
+            procedure='Synthetic procedure', assignee='Synthetic assignee',
+        ),),
+        documents_to_borrow=(
+            AuditDocument('Synthetic book', 'Synthetic remark'),
+            AuditDocument('Synthetic note'),
+        ),
+    )
     envelope = build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, updated)
     validate_save_payload(envelope)
     assert loaded == original
@@ -128,7 +135,9 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
         {'AccountTypeNormalOther': 'OTHER', 'AccountRemarksNormalOther': 'Loaded other'},
     ]
     assert data['NamaBukuCatatanDanDokumenYangDipinjams'] == [
-        {'DocumentRequiredBasedOnAuditProgram': 'Loaded document', 'Remark': None},
+        {'DocumentRequiredBasedOnAuditProgram': 'Synthetic book',
+         'Remark': 'Synthetic remark'},
+        {'DocumentRequiredBasedOnAuditProgram': 'Synthetic note', 'Remark': None},
     ]
     assert data['Lampirans'] == [
         {'DocumentNumber': 'SYNTHETIC-1', 'SupportingDocumentName': 'Loaded attachment'},
@@ -178,6 +187,7 @@ def test_builder_maps_empty_optional_fields_to_none_and_empty_list():
     assert row['AuditTechnique2As'] == []
     assert row['AuditProcedures2A'] is None
     assert row['PersonInCharge2A'] is None
+    assert envelope['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == []
 
 
 @pytest.mark.parametrize(('changes', 'reason'), [
@@ -278,6 +288,7 @@ def test_builder_refuses_unsupported_loaded_profile(field, value):
 
 
 def test_loader_maps_loaded_form_record_back_to_editable_draft():
+    from spt_desktop.audit_program import AuditDocument
     from spt_desktop.audit_program_payload import draft_from_view_payload
 
     loaded = view_payload()
@@ -291,7 +302,11 @@ def test_loader_maps_loaded_form_record_back_to_editable_draft():
         'PersonInCharge2A': 'Synthetic assignee',
     }]
     loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] = []
-    loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = []
+    loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = [
+        {'DocumentRequiredBasedOnAuditProgram': 'Synthetic book',
+         'Remark': 'Synthetic remark'},
+        {'DocumentRequiredBasedOnAuditProgram': 'Synthetic note', 'Remark': None},
+    ]
     loaded['Data']['Lampirans'] = []
     result = draft_from_view_payload(loaded, CASE_URL)
     assert result.case_url == CASE_URL
@@ -308,6 +323,39 @@ def test_loader_maps_loaded_form_record_back_to_editable_draft():
     assert position.technique == 'Wawancara; Inspeksi'
     assert position.procedure == 'Synthetic procedure'
     assert position.assignee == 'Synthetic assignee'
+    assert result.documents_to_borrow == (
+        AuditDocument('Synthetic book', 'Synthetic remark'),
+        AuditDocument('Synthetic note', ''),
+    )
+
+
+@pytest.mark.parametrize('value', [
+    None,
+    {'document': 'Synthetic book', 'remark': ''},
+    [{'DocumentRequiredBasedOnAuditProgram': 'Synthetic book', 'Remark': None, 'Extra': None}],
+    [{'DocumentRequiredBasedOnAuditProgram': None, 'Remark': None}],
+    [{'DocumentRequiredBasedOnAuditProgram': '   ', 'Remark': None}],
+])
+def test_loader_refuses_malformed_borrow_documents(value):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = value
+    with pytest.raises(AuditProgramRefused, match='row'):
+        draft_from_view_payload(loaded, CASE_URL)
+
+
+def test_builder_refuses_blank_borrow_document():
+    from spt_desktop.audit_program import AuditDocument
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    with pytest.raises(AuditProgramRefused, match='row'):
+        build_save_payload(
+            view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID,
+            draft(documents_to_borrow=(AuditDocument('   ', 'Synthetic remark'),)),
+        )
 
 
 def test_loader_allows_empty_positions_and_refuses_bad_bindings():

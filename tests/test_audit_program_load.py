@@ -436,6 +436,7 @@ class _SaveApi:
     views = []
     view_payload = None
     readback_mismatch = False
+    readback_document_mismatch = False
     save_outcome = 'ok'
 
     def __init__(self, portal, check_cancel, case_id):
@@ -453,6 +454,8 @@ class _SaveApi:
         if self.readback_mismatch:
             readback['Data']['StartTaxablePeriod'] = '01012024'
             readback['Data']['EndTaxablePeriod'] = '12122024'
+        if self.readback_document_mismatch:
+            readback['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = []
         return readback
 
     def save(self, payload):
@@ -462,7 +465,8 @@ class _SaveApi:
 
 
 def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
-                     readback_mismatch=False):
+                     readback_mismatch=False, documents=None,
+                     readback_document_mismatch=False):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
@@ -472,7 +476,10 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     from spt_desktop.audit_program import draft_to_record
 
     assert PAYLOAD_CASE_URL == CASE_URL
-    record = draft_to_record(payload_draft())
+    authoritative = payload_draft()
+    if documents is not None:
+        authoritative = payload_draft(documents_to_borrow=documents)
+    record = draft_to_record(authoritative)
     events, requests_seen, self_closed = [], [], []
     folder = tmp_path / 'requests'
     folder.mkdir(parents=True)
@@ -491,13 +498,15 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     class ConfiguredApi(_SaveApi):
         saved = []
         views = []
-        view_payload = staticmethod(view_payload)
         readback_mismatch = False
+        readback_document_mismatch = False
         save_outcome = 'ok'
 
     ConfiguredApi.saved = []
     ConfiguredApi.views = []
+    ConfiguredApi.view_payload = staticmethod(view_payload)
     ConfiguredApi.readback_mismatch = readback_mismatch
+    ConfiguredApi.readback_document_mismatch = readback_document_mismatch
     ConfiguredApi.save_outcome = save_outcome
     reply_payload = {'confirm': True, 'draft': record} if confirm else {'confirm': False}
 
@@ -537,6 +546,28 @@ def test_worker_post_saves_confirms_and_reads_back(tmp_path, monkeypatch):
     assert events[-1]['percent'] == 100
     assert events[-1]['message'] == 'Program Pemeriksaan berhasil diposting ke Coretax.'
     assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_post_overlays_borrow_documents_and_verifies_readback(tmp_path, monkeypatch):
+    from spt_desktop.audit_program import AuditDocument
+
+    document = AuditDocument('Synthetic book', 'Synthetic remark')
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, documents=(document,))
+    assert code == 0 and closed == [True]
+    assert len(saved) == 1 and len(views) == 2
+    assert saved[0]['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == [
+        {'DocumentRequiredBasedOnAuditProgram': 'Synthetic book',
+         'Remark': 'Synthetic remark'},
+    ]
+    assert events[-1]['status'] == 'COMPLETE'
+
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path / 'mismatch-document', documents=(document,),
+        readback_document_mismatch=True)
+    assert code == 2 and closed == [True]
+    assert len(saved) == 1 and len(views) == 2
+    assert events[-1]['status'] == 'PARTIAL'
 
 
 def test_worker_post_declines_confirmation_without_write(tmp_path, monkeypatch):

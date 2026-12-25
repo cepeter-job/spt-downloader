@@ -92,17 +92,20 @@ refuses a loaded record whose `DocumentVersioning` is not `Normal`, whose
 `AuditPurpose` is not `COMPLIANCE`, whose two working-paper selector lists
 disagree, or whose revision collections are non-empty, then preserves that
 loaded profile and identity. It preserves the loaded `Data` object and overlays
-only the reviewed draft fields: periods, working-paper selection and the Normal
-plan/uraian rows. Loaded identity, attachments, other rows and revision
-collections stay as returned by Coretax; the validator still refuses a
-non-empty revision collection because this flow is Normal-only. The local draft
-never replaces the whole `Data` object, and the builder refuses unknown
-working-paper, return-type, position, method or technique mappings instead of
-guessing codes. The draft's exact case-routing link must also match the loaded
-`CaseAggregateIdentifier`. The live loader additionally refuses a non-empty
-Normal plan or uraian collection for an unselected working paper, or a malformed
-reviewed collection, instead of silently projecting a partial record as
-complete.
+only the reviewed draft fields: periods, working-paper selection, the Normal
+plan/uraian rows, and the borrow-document rows
+(`NamaBukuCatatanDanDokumenYangDipinjams` built from each draft document and
+remark, with an empty remark mapped to `None`). Loaded identity, attachments,
+other rows and revision collections stay as returned by Coretax; the validator
+still refuses a non-empty revision collection because this flow is Normal-only.
+The local draft never replaces the whole `Data` object, and the builder refuses
+unknown working-paper, return-type, position, method or technique mappings
+instead of guessing codes. The draft's exact case-routing link must also match
+the loaded `CaseAggregateIdentifier`. The live loader maps the loaded
+borrow-document collection back to editable rows and refuses malformed rows or
+blank document names; it additionally refuses a non-empty Normal plan or uraian
+collection for an unselected working paper, or a malformed reviewed collection,
+instead of silently projecting a partial record as complete.
 
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
 page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It
@@ -114,9 +117,14 @@ transport for `view`/`routing` and the write transport for `save`.
 The position editor presents Audit Technique as a multi-select catalog list,
 matching the live form's list-valued `AuditTechnique*s` fields; selected
 captions are stored as semicolon-separated draft text and unknown tokens are
-still refused by payload mapping. The desktop editor saves a local JSON
-template from the current editor values, loads a local JSON template through
-**Load Template** beside **Simpan Template** (validating partial template
+still refused by payload mapping. The Supporting Notes tab presents
+**Rencana Buku, Catatan, dan Dokumen yang Akan Dipinjam** as a multi-row table
+with add/edit/delete actions and a validated row dialog for document and
+remark; local drafts and templates store the rows as objects with `document`
+and `remark` keys, while legacy text values load as one row. The desktop editor
+saves a local JSON template from the current editor values, loads a local JSON
+template through **Load Template** beside **Simpan Template** (validating
+partial template
 values and preserving the editor on invalid files), and saves a local JSON
 draft after a successful live load through **Simpan Draft Lokal**. Loading a
 template invalidates live-loaded provenance and keeps **Simpan Draft Lokal**
@@ -130,8 +138,8 @@ validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
 complete payload built from the loaded record and that draft. The worker does
 not retry and sends no write when confirmation is declined. On an `ok` outcome
 it reads the form back through the reviewed form-load route and compares the
-reviewed period, working-paper, and position fields; only a matching read-back
-is `COMPLETE`. Uncertain, malformed, HTTP-error, or mismatched read-back
+reviewed period, working-paper, position, and borrow-document fields; only a
+matching read-back is `COMPLETE`. Uncertain, malformed, HTTP-error, or mismatched read-back
 outcomes are `PARTIAL` and invalidate loaded provenance in the editor so a
 fresh live load is required before another posting attempt. Pre-dispatch
 refusals and explicit Coretax rejection are `BLOCKED`; declined confirmation or
@@ -148,15 +156,17 @@ maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
 through the private interaction channel. No Coretax write is sent. The active
 job retains the authorized case URL and UUID, and the controller refuses any
 packet whose draft case does not match before the editor stages it. The editor
-asks before discarding unsaved changes and disables individual case, position
-and note inputs while the load is active. Loaded positions may be empty; local
-draft save still requires at least one position. The editor prefills the period
-range and all 14 working papers and keeps both fields locked. **Simpan Draft
-Lokal** stays disabled until one live load has succeeded, while **Simpan Template** replaces
-the former **Buka Draf Lokal** action and writes the current editor values to a
-local JSON template, and **Load Template** beside it reads a local JSON template
-back into the editor after validation and discard confirmation. Local notes are
-not loaded from Coretax and are not part of the payload overlay.
+asks before discarding unsaved changes and disables individual case, position,
+borrow-document and note inputs while the load is active. Loaded positions may
+be empty; local draft save still requires at least one position. The editor
+prefills the period range and all 14 working papers and keeps both fields
+locked. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
+while **Simpan Template** replaces the former **Buka Draf Lokal** action and
+writes the current editor values to a local JSON template, and **Load Template**
+beside it reads a local JSON template back into the editor after validation and
+discard confirmation. Business-process and attachment text notes are not loaded
+from Coretax and are not part of the payload overlay; borrow-document rows are
+loaded from Coretax and are part of the payload overlay.
 
 The validated packet is staged privately and applied only after the controller
 accepts the matching receipt and the worker reports terminal `COMPLETE` without
@@ -245,9 +255,10 @@ back through the reviewed form-load path.
 
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. Synthetic tests cover form-load and
-routing validation, payload construction and mapping refusals, browser binding
-and transport, payload validation, pre-dispatch refusal paths, confirmation
-cancellation, response classification, read-back matching, and editor state
-after COMPLETE, PARTIAL, BLOCKED, and CANCELLED outcomes. They do not certify
-live acceptance or persistence. Run them on GitHub runners and bind results to
+routing validation, payload construction and mapping refusals, borrow-document
+row editing and payload/read-back mapping, browser binding and transport,
+payload validation, pre-dispatch refusal paths, confirmation cancellation,
+response classification, read-back matching, and editor state after COMPLETE,
+PARTIAL, BLOCKED, and CANCELLED outcomes. They do not certify live acceptance or
+persistence. Run them on GitHub runners and bind results to
 the exact head.

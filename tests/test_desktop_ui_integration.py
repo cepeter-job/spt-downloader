@@ -740,16 +740,19 @@ def test_audit_program_catalog_recovery_confirms_before_live_load(window, monkey
 def test_audit_program_presents_loaded_live_packet(window, monkeypatch):
     from spt_desktop import audit_program_window
     from spt_desktop.audit_program import (
-        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+        AuditDocument, AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
     )
 
     root, app, controller, _ = window
     url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
            '00000000-0000-4000-8000-000000000001')
     paper = WORKING_PAPERS[0]
-    draft = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
-                       (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
-                                                'EWS_SDT_SD_TOT01_ACC01'),))
+    draft = AuditDraft(
+        url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+        (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                 'EWS_SDT_SD_TOT01_ACC01'),),
+        documents_to_borrow=(AuditDocument('Dokumen live sintetis', 'Keterangan live'),),
+    )
     app.show_audit_program()
     editor = app._audit_program_window
     monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', lambda *_args, **_kwargs: True)
@@ -757,6 +760,8 @@ def test_audit_program_presents_loaded_live_packet(window, monkeypatch):
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     assert editor._snapshot() == draft
+    assert tuple(editor.document_table.item('0', 'values')) == (
+        'Dokumen live sintetis', 'Keterangan live')
     assert editor.status.get() == copy_text('audit_program.loaded_live')
     assert tool_buttons(editor)[copy_text('audit_program.save')].instate(['!disabled'])
 
@@ -1268,6 +1273,77 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
 
     tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
     assert editor._snapshot().positions == ()
+
+
+def test_audit_program_adds_edits_and_removes_a_selected_document(window, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import AuditDocument
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
+                    if w.winfo_class() == 'TNotebook')
+    notebook.select(2)
+    root.update_idletasks()
+
+    def document_entries(dialog):
+        body = dialog.winfo_children()[0]
+        return tuple(next(w for w in body.winfo_children()
+                          if w.winfo_class() == 'TEntry'
+                          and int(w.grid_info()['row']) == row)
+                     for row in (1, 3))
+
+    tool_buttons(editor)[copy_text('audit_program.borrow.add')].invoke()
+    dialog = editor._document_dialog
+    assert dialog is not None
+    document_entry, remark_entry = document_entries(dialog)
+    tool_buttons(dialog)[copy_text('audit_program.borrow.apply')].invoke()
+    assert editor._document_dialog is dialog
+    assert editor._snapshot().documents_to_borrow == ()
+    document_entry.insert(0, 'Dokumen sintetis')
+    remark_entry.insert(0, 'Keterangan sintetis')
+    tool_buttons(dialog)[copy_text('audit_program.borrow.apply')].invoke()
+    root.update()
+    assert editor._document_dialog is None
+    assert editor._snapshot().documents_to_borrow == (
+        AuditDocument('Dokumen sintetis', 'Keterangan sintetis'),)
+    assert editor.document_table.selection() == ('0',)
+    assert tuple(editor.document_table.item('0', 'values')) == (
+        'Dokumen sintetis', 'Keterangan sintetis')
+
+    tool_buttons(editor)[copy_text('audit_program.borrow.edit')].invoke()
+    dialog = editor._document_dialog
+    assert dialog is not None
+    edit_document, edit_remark = document_entries(dialog)
+    assert edit_document.get() == 'Dokumen sintetis'
+    assert edit_remark.get() == 'Keterangan sintetis'
+
+    def unexpected_dialog(**_kwargs):
+        pytest.fail('The document editor must be resolved before opening a file dialog')
+
+    monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', unexpected_dialog)
+    tool_buttons(editor)[copy_text('audit_program.borrow.remove')].invoke()
+    tool_buttons(editor)[copy_text('audit_program.save_template')].invoke()
+    assert not editor.allow_discard()
+    assert len(editor._snapshot().documents_to_borrow) == 1
+    assert editor._document_dialog is dialog
+    edit_document.delete(0, 'end')
+    tool_buttons(dialog)[copy_text('audit_program.borrow.apply')].invoke()
+    assert editor._document_dialog is dialog
+    edit_document.insert(0, 'Dokumen pengganti')
+    edit_remark.delete(0, 'end')
+    edit_remark.insert(0, 'Keterangan pengganti')
+    tool_buttons(dialog)[copy_text('audit_program.borrow.apply')].invoke()
+    root.update()
+    assert editor._document_dialog is None
+    assert editor._snapshot().documents_to_borrow == (
+        AuditDocument('Dokumen pengganti', 'Keterangan pengganti'),)
+    assert tuple(editor.document_table.item('0', 'values')) == (
+        'Dokumen pengganti', 'Keterangan pengganti')
+
+    tool_buttons(editor)[copy_text('audit_program.borrow.remove')].invoke()
+    assert editor._snapshot().documents_to_borrow == ()
 
 
 def tool_scope_entries(dialog):

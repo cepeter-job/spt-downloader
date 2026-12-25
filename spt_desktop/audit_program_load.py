@@ -161,6 +161,10 @@ def _position_key(position):
             position.procedure, position.assignee)
 
 
+def _document_key(document):
+    return (document.document, document.remark)
+
+
 def _reviewed_fields_match(actual, expected):
     return (actual.case_url == expected.case_url
             and actual.document_version == expected.document_version
@@ -169,7 +173,9 @@ def _reviewed_fields_match(actual, expected):
             and actual.period_end == expected.period_end
             and sorted(actual.working_papers) == sorted(expected.working_papers)
             and sorted(_position_key(item) for item in actual.positions)
-            == sorted(_position_key(item) for item in expected.positions))
+            == sorted(_position_key(item) for item in expected.positions)
+            and sorted(_document_key(item) for item in actual.documents_to_borrow)
+            == sorted(_document_key(item) for item in expected.documents_to_borrow))
 
 
 def _request_save_confirmation(requests, url, view_payload):

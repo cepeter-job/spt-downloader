@@ -14,7 +14,8 @@ When the window opens, the editor fills these defaults:
   editable main-form field. Both fields cannot be changed.
 - **Working Papers**: all 14 working papers are selected by default and the
   selection cannot be changed.
-- **Positions and Description** and **Supporting Notes**: empty.
+- **Positions and Description**, **Supporting Notes**, and the borrow-document
+  table: empty.
 
 This matches the Coretax KKP Generator default (`01`-`12` for the same
 app-provided scope year, or the current year). The Audit Program tool is
@@ -67,10 +68,20 @@ fields before saving.
 
 ### Supporting Notes tab
 
-- **Taxpayer Business Process Understanding**, **Plan for Books, Notes, and
-  Documents to Borrow**, and **Attachment Notes** are local draft notes. The
-  payload builder does not send them; original Coretax rows are preserved when
-  the payload is built. Live load does not fill local notes.
+- **Taxpayer Business Process Understanding** and **Attachment Notes** are
+  local draft notes. The payload builder does not send them; original Coretax
+  rows are preserved when the payload is built. Live load does not fill these
+  two text areas.
+- **Plan for Books, Notes, and Documents to Borrow** is a multi-row table with
+  **Dokumen yang Dipinjam** and **Keterangan** columns, matching the Coretax
+  `NamaBukuCatatanDanDokumenYangDipinjams` collection. **Tambah Dokumen** opens
+  the row dialog; **Terapkan** requires a non-empty document name and then adds
+  or replaces the row; **Tutup** or `Escape` cancels without changing the list.
+  **Ubah Dokumen** is active only when one row is selected, and **Hapus Dokumen**
+  removes the selected row. Rows are saved in local drafts and templates, filled
+  from live-loaded Coretax rows, overlaid when posting, and checked during
+  posting read-back. Older draft or template files whose
+  `documents_to_borrow` value is text load as one row.
 
 ### Bottom buttons
 
@@ -129,21 +140,24 @@ fields before saving.
   an owned worker, re-reads the case form and asks for explicit confirmation
   showing the verified NPWP/WP name and draft scope. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
-  to verify the reviewed fields. Only a matching read-back is COMPLETE; an
-  uncertain or mismatched result is PARTIAL and requires a fresh live load
-  before retrying. Declining confirmation cancels without a write.
+  to verify the reviewed fields, including borrow-document rows. Only a matching
+  read-back is COMPLETE; an uncertain or mismatched result is PARTIAL and
+  requires a fresh live load before retrying. Declining confirmation cancels
+  without a write.
 
 ## Live data limits
 
 Live load maps the `Normal` version, `COMPLIANCE` purpose, `YYYY-MM` periods,
-working-paper selection, and Normal plan and description rows to the editor
-draft. Both working-paper selection lists must match; known codes are mapped
-back to display labels, and unknown codes are refused. A non-empty Normal plan
-or description collection for an unselected working paper is also refused so
-mapping does not silently lose rows. General position rows, change rows,
-taxpayer identity, attachments, and local notes are not changed by this
-mapping. The Coretax **Simpan** payload is built only from the loaded
-record and overlays the reviewed draft fields. The
+working-paper selection, Normal plan and description rows, and borrow-document
+rows (`DocumentRequiredBasedOnAuditProgram` and `Remark`) to the editor draft.
+Both working-paper selection lists must match; known codes are mapped back to
+display labels, and unknown codes are refused. A non-empty Normal plan or
+description collection for an unselected working paper, or a malformed
+borrow-document collection, is also refused so mapping does not silently lose
+rows. General position rows, change rows, taxpayer identity, attachments, and
+the business-process/attachment local notes are not changed by this mapping.
+The Coretax **Simpan** payload is built only from the loaded record and overlays
+the reviewed draft fields, including borrow-document rows. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
 **Simpan** call, exposed through **Posting KKP ke Coretax** with explicit
 confirmation, one dispatch, and read-back verification.

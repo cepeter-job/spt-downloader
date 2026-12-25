@@ -10,9 +10,9 @@ import tkinter.messagebox as messagebox
 import tkinter.ttk as ttk
 
 from .audit_program import (
-    AuditDraft, AuditDraftError, AuditPosition, draft_to_record,
+    AuditDocument, AuditDraft, AuditDraftError, AuditPosition, draft_to_record,
     load_packet_draft, load_template, reconcile_draft_catalog, save_draft, save_template,
-    validate_case_url, validate_draft, validate_position, validate_template,
+    validate_case_url, validate_document, validate_draft, validate_position, validate_template,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .ui_copy import copy_text, format_text
@@ -20,7 +20,7 @@ from .ui_theme import configure_dialog, dip_to_px
 
 
 _HEADER = ('case_url', 'document_version', 'purpose', 'period_start', 'period_end')
-_NOTES = ('business_process', 'documents_to_borrow', 'attachments')
+_NOTES = ('business_process', 'attachments')
 _POSITION = ('working_paper', 'return_type', 'position', 'objective', 'method', 'technique', 'assignee')
 _ERRORS = {
     'case': 'audit_program.error.case',
@@ -28,6 +28,7 @@ _ERRORS = {
     'period': 'audit_program.error.period',
     'papers': 'audit_program.error.papers',
     'position': 'audit_program.error.position',
+    'document': 'audit_program.error.document',
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
 }
@@ -77,14 +78,17 @@ class _AuditProgramCatalog:
 
     def _lock_catalog_recovery_controls(self):
         for widget in (self.template_button, self.load_template_button, self.sync_button,
-                       self.post_button, self.add_button, self.edit_button, self.remove_button):
+                       self.post_button, self.add_button, self.edit_button, self.remove_button,
+                       self.document_add_button, self.document_edit_button,
+                       self.document_remove_button):
             widget.state(['disabled'])
 
     def _release_catalog_recovery_controls(self):
         for widget in (self.template_button, self.load_template_button, self.sync_button,
-                       self.post_button, self.add_button):
+                       self.post_button, self.add_button, self.document_add_button):
             widget.state(['!disabled'])
         self._update_position_selection()
+        self._update_document_selection()
 
     def _catalog_is_complete(self, entries, previous):
         try:
@@ -150,7 +154,7 @@ class _AuditProgramCatalog:
 
 
 class _AuditProgramLayout:
-    """Build the notebook, form fields and position table."""
+    """Build the notebook, form fields and shared editor widgets."""
 
     def _px(self, dip):
         return dip_to_px(dip, self.scale)
@@ -164,8 +168,10 @@ class _AuditProgramLayout:
         style = 'SPT.Tools.Primary.TButton' if primary else 'SPT.Tools.TButton'
         return ttk.Button(parent, text=copy_text(key), style=style, command=action)
 
-    def _entry(self, parent, name, value, row, col, *, choices=(), readonly=False):
-        ttk.Label(parent, text=copy_text(f'audit_program.field.{name}'), style='SPT.TLabel').grid(
+    def _entry(self, parent, name, value, row, col, *, choices=(), readonly=False,
+               label_key=None):
+        ttk.Label(parent, text=copy_text(label_key or f'audit_program.field.{name}'),
+                  style='SPT.TLabel').grid(
             row=row, column=col, sticky='w', pady=(self._px(6), 0))
         if choices:
             entry = ttk.Combobox(parent, values=choices, textvariable=value, width=16,
@@ -267,29 +273,11 @@ class _AuditProgramLayout:
         self.position_table.bind('<<TreeviewSelect>>', update_selection)
         update_selection()
 
-    def _make_notes_tab(self, panel):
-        self.notes = {}
-        panel.columnconfigure(0, weight=1)
-        for row, name in enumerate(_NOTES):
-            self.notes[name] = self._text_area(panel, name, row * 2)
-
-    def _text_area(self, parent, name, row, *, colspan=1):
-        ttk.Label(parent, text=copy_text(f'audit_program.field.{name}'), style='SPT.TLabel').grid(
-            row=row, column=0, sticky='w', pady=(self._px(6), 0))
-        frame = ttk.Frame(parent, style='SPT.Card.TFrame')
-        frame.grid(row=row + 1, column=0, columnspan=colspan, sticky='nsew')
-        parent.rowconfigure(row + 1, weight=1)
-        box = tk.Text(frame, width=1, height=2, wrap='word', font='SPTBody')
-        scroll = ttk.Scrollbar(frame, command=box.yview)
-        box.configure(yscrollcommand=scroll.set)
-        scroll.pack(side='right', fill='y')
-        box.pack(fill='both', expand=True)
-        return box
-
     def _snapshot(self):
         return AuditDraft(
             **{name: value.get() for name, value in self.fields.items()},
             working_papers=self._selected_papers(), positions=tuple(self.positions),
+            documents_to_borrow=tuple(self.documents),
             **{name: box.get('1.0', 'end-1c') for name, box in self.notes.items()},
         )
 
@@ -314,6 +302,7 @@ class _AuditProgramLayout:
             box.delete('1.0', 'end')
             box.insert('1.0', getattr(draft, name))
             box.configure(state=box_state)
+        self._populate_documents(draft)
         self._baseline = draft
 
     def _set_error(self, code):
@@ -330,10 +319,13 @@ class _AuditProgramLayout:
         self.notebook.state(state)
         self.paper_list.configure(state='disabled')
         self.position_table.state(state)
+        self.document_table.state(state)
         for box in self.notes.values():
             box.configure(state='disabled' if active else 'normal')
         if active:
-            for widget in (self.add_button, self.edit_button, self.remove_button):
+            for widget in (self.add_button, self.edit_button, self.remove_button,
+                           self.document_add_button, self.document_edit_button,
+                           self.document_remove_button):
                 widget.state(['disabled'])
             self.save_button.state(['disabled'])
             self.post_button.state(['disabled'])
@@ -342,11 +334,166 @@ class _AuditProgramLayout:
         else:
             self.stop_button.pack_forget()
             self.add_button.state(['!disabled'])
+            self.document_add_button.state(['!disabled'])
             self.save_button.state(['!disabled'] if self._live_loaded else ['disabled'])
             self.post_button.state(['!disabled'] if self._live_loaded else ['disabled'])
             self._update_position_selection()
+            self._update_document_selection()
         if self._catalog_recovery:
             self._lock_catalog_recovery_controls()
+
+
+class _AuditProgramDocuments:
+    """Manage the borrow-document rows and the supporting notes tab."""
+
+    def _make_notes_tab(self, panel):
+        self.notes = {}
+        self.documents = []
+        panel.columnconfigure(0, weight=1)
+        self.notes['business_process'] = self._text_area(panel, 'business_process', 0)
+        ttk.Label(panel, text=copy_text('audit_program.field.documents_to_borrow'),
+                  style='SPT.TLabel').grid(row=2, column=0, sticky='w',
+                                            pady=(self._px(10), 0))
+        table_frame = ttk.Frame(panel, style='SPT.Card.TFrame')
+        table_frame.grid(row=3, column=0, sticky='nsew')
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+        panel.rowconfigure(3, weight=1)
+        self.document_table = ttk.Treeview(
+            table_frame, columns=('document', 'remark'), show='headings',
+            selectmode='browse', style='SPT.Dialog.Treeview', height=4)
+        for name, width in (('document', 380), ('remark', 220)):
+            self.document_table.heading(
+                name, text=copy_text(f'audit_program.borrow.{name}'))
+            self.document_table.column(name, width=self._px(width),
+                                       minwidth=self._px(100))
+        vertical = ttk.Scrollbar(table_frame, command=self.document_table.yview)
+        horizontal = ttk.Scrollbar(table_frame, orient='horizontal',
+                                   command=self.document_table.xview)
+        self.document_table.configure(yscrollcommand=vertical.set,
+                                      xscrollcommand=horizontal.set)
+        self.document_table.grid(row=0, column=0, sticky='nsew')
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        buttons = ttk.Frame(panel, style='SPT.Card.TFrame')
+        buttons.grid(row=4, column=0, sticky='w', pady=(self._px(8), 0))
+        self.document_add_button = self._button(
+            buttons, 'audit_program.borrow.add', lambda: self._edit_document(None))
+        self.document_add_button.pack(side='left')
+        self.document_edit_button = self._button(
+            buttons, 'audit_program.borrow.edit', self._edit_selected_document)
+        self.document_edit_button.pack(side='left', padx=self._px(8))
+        self.document_remove_button = self._button(
+            buttons, 'audit_program.borrow.remove', self._remove_selected_document)
+        self.document_remove_button.pack(side='left')
+        self.notes['attachments'] = self._text_area(panel, 'attachments', 5)
+
+        def update_selection(_event=None):
+            enabled = (bool(self.document_table.selection())
+                       and not self._catalog_recovery and not self._load_active)
+            state = ['!disabled'] if enabled else ['disabled']
+            self.document_edit_button.state(state)
+            self.document_remove_button.state(state)
+
+        self._update_document_selection = update_selection
+        self.document_table.bind('<<TreeviewSelect>>', update_selection)
+        update_selection()
+
+    def _text_area(self, parent, name, row, *, colspan=1):
+        ttk.Label(parent, text=copy_text(f'audit_program.field.{name}'), style='SPT.TLabel').grid(
+            row=row, column=0, sticky='w', pady=(self._px(6), 0))
+        frame = ttk.Frame(parent, style='SPT.Card.TFrame')
+        frame.grid(row=row + 1, column=0, columnspan=colspan, sticky='nsew')
+        parent.rowconfigure(row + 1, weight=1)
+        box = tk.Text(frame, width=1, height=2, wrap='word', font='SPTBody')
+        scroll = ttk.Scrollbar(frame, command=box.yview)
+        box.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        box.pack(fill='both', expand=True)
+        return box
+
+    def _populate_documents(self, draft):
+        self.documents[:] = list(draft.documents_to_borrow)
+        self._show_documents()
+
+    def _show_documents(self, select=None):
+        self.document_table.delete(*self.document_table.get_children())
+        for index, item in enumerate(self.documents):
+            self.document_table.insert('', 'end', iid=str(index),
+                                       values=(item.document, item.remark))
+        if select is not None:
+            self.document_table.selection_set(str(select))
+            self.document_table.see(str(select))
+
+    def _edit_selected_document(self):
+        selected = self.document_table.selection()
+        if selected:
+            self._edit_document(int(selected[0]))
+
+    def _remove_selected_document(self):
+        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+            return
+        selected = self.document_table.selection()
+        if selected:
+            del self.documents[int(selected[0])]
+            self._show_documents()
+
+    def _edit_document(self, index):
+        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+            return
+        self.status.set('')
+        item = AuditDocument() if index is None else self.documents[index]
+        dialog = tk.Toplevel(self)
+        self._document_dialog = dialog
+
+        def release_editor(event):
+            if event.widget is dialog:
+                self._document_dialog = None
+
+        dialog.bind('<Destroy>', release_editor)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.borrow.add' if index is None
+                               else 'audit_program.borrow.edit'))
+        configure_dialog(dialog, self, size_dip=(620, 300))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        values = {name: tk.StringVar(dialog, value=getattr(item, name))
+                  for name in ('document', 'remark')}
+        document_entry = self._entry(body, 'document', values['document'], 0, 0,
+                                     label_key='audit_program.borrow.document')
+        document_entry.grid(columnspan=2)
+        remark_entry = self._entry(body, 'remark', values['remark'], 2, 0,
+                                   label_key='audit_program.borrow.remark')
+        remark_entry.grid(columnspan=2)
+        error = tk.StringVar(dialog)
+        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                  wraplength=self._px(460)).grid(row=4, column=0, columnspan=2, sticky='w')
+
+        def apply():
+            document = AuditDocument(document=values['document'].get(),
+                                     remark=values['remark'].get())
+            try:
+                validate_document(document)
+            except AuditDraftError:
+                error.set(copy_text('audit_program.error.document'))
+                return
+            if index is None:
+                self.documents.append(document)
+            else:
+                self.documents[index] = document
+            self._show_documents(len(self.documents) - 1 if index is None else index)
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=5, column=0, columnspan=2, sticky='e',
+                      pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.borrow.apply', apply,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+        document_entry.focus_set()
 
 
 class _AuditProgramPositions:
@@ -372,7 +519,7 @@ class _AuditProgramPositions:
             self._edit_position(int(selected[0]))
 
     def _remove_selected(self):
-        if self._load_active or self._catalog_recovery or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
             return
         selected = self.position_table.selection()
         if selected:
@@ -387,8 +534,18 @@ class _AuditProgramPositions:
         dialog.focus_lastfor().focus_set()
         return True
 
+    def _editor_dialog_open(self):
+        if self._position_editor_open():
+            return True
+        dialog = self._document_dialog
+        if dialog is None:
+            return False
+        dialog.lift()
+        dialog.focus_lastfor().focus_set()
+        return True
+
     def _edit_position(self, index):
-        if self._load_active or self._catalog_recovery or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
             return
         papers = self._selected_papers()
         if not papers:
@@ -532,7 +689,7 @@ class _AuditProgramLoad:
     """Stage, verify and commit one live-loaded draft."""
 
     def _save_template(self):
-        if self._load_active or self._catalog_recovery or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
             return
         draft = self._snapshot()
         try:
@@ -558,7 +715,7 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.template_saved'))
 
     def _load_template(self):
-        if self._load_active or self._catalog_recovery or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
             return
         path = filedialog.askopenfilename(parent=self, title=copy_text('audit_program.load_template'),
                                           filetypes=self._filetypes())
@@ -603,7 +760,7 @@ class _AuditProgramLoad:
             pass
 
     def _save(self):
-        if not self._live_loaded or self._load_active or self._position_editor_open():
+        if not self._live_loaded or self._load_active or self._editor_dialog_open():
             return
         draft = self._snapshot()
         if draft.case_url != self._loaded_case_url:
@@ -632,7 +789,7 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.saved'))
 
     def _load_live(self):
-        if self._load_active or self._position_editor_open():
+        if self._load_active or self._editor_dialog_open():
             return
         try:
             url = validate_case_url(self.fields['case_url'].get())
@@ -660,7 +817,7 @@ class _AuditProgramLoad:
         self._set_loading(True)
 
     def _sync_catalog(self):
-        if self._load_active or self._catalog_recovery or self._position_editor_open():
+        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
             return
         try:
             url = validate_case_url(self.fields['case_url'].get())
@@ -728,7 +885,7 @@ class _AuditProgramPosting:
     """Validate, start, and confirm one operator-reviewed Coretax posting."""
 
     def _post_coretax(self):
-        if (self._load_active or self._catalog_recovery or self._position_editor_open()
+        if (self._load_active or self._catalog_recovery or self._editor_dialog_open()
                 or not self._live_loaded):
             return
         draft = self._snapshot()
@@ -782,9 +939,9 @@ class _AuditProgramPosting:
         return {'confirm': True, 'draft': record}
 
 
-class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramPositions,
-                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramLoad,
-                         tk.Toplevel):
+class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramDocuments,
+                         _AuditProgramPositions, _AuditProgramLoadControl, _AuditProgramPosting,
+                         _AuditProgramLoad, tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  start_save=None, catalog=None, catalog_loader=None, year=None):
         super().__init__(root)
@@ -812,7 +969,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.status = tk.StringVar(self)
         self.fields = {name: tk.StringVar(self) for name in _HEADER}
         self.positions = []
+        self.documents = []
         self._position_dialog = None
+        self._document_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
@@ -858,7 +1017,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         ))
 
     def allow_discard(self):
-        if self._position_editor_open():
+        if self._editor_dialog_open():
             return False
         return (not self._catalog_recovery and self._snapshot() == self._baseline) or (
             messagebox.askyesno(self.title(), copy_text('audit_program.discard'),
