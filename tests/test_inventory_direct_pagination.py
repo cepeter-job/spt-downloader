@@ -195,17 +195,15 @@ def test_invalid_optional_baseline_is_refused(invalid):
 
 
 def test_direct_concurrency_skips_tail_through_batch_transport(browser, monkeypatch, tmp_path):
-    import coretax_browser as driver
-
-    collect_inventory = driver.collect_inventory
+    from coretax_browser import ListObserver, collect_inventory
 
     rows, displays = _wide_listing()
     with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, _):
         baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
                                      tmp_path / 'baseline', direct_pagination_pilot=True)
     batches, singles = [], []
-    original_batch = driver.ListObserver._fetch_direct_pages
-    original_single = driver.ListObserver._fetch_direct_page
+    original_batch = ListObserver._fetch_direct_pages
+    original_single = ListObserver._fetch_direct_page
 
     def batch_spy(self, requests):
         batches.append([body['First'] for body in requests])
@@ -215,8 +213,8 @@ def test_direct_concurrency_skips_tail_through_batch_transport(browser, monkeypa
         singles.append(request['First'])
         return original_single(self, request)
 
-    monkeypatch.setattr(driver.ListObserver, '_fetch_direct_pages', batch_spy)
-    monkeypatch.setattr(driver.ListObserver, '_fetch_direct_page', single_spy)
+    monkeypatch.setattr(ListObserver, '_fetch_direct_pages', batch_spy)
+    monkeypatch.setattr(ListObserver, '_fetch_direct_page', single_spy)
     with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, metrics):
         fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
                                   direct_pagination_baseline=baseline, direct_concurrency=2)
@@ -254,9 +252,7 @@ def test_direct_concurrency_discards_the_whole_staged_tail_on_one_mismatch(brows
 
 
 def test_direct_concurrency_honors_stop_before_the_next_batch(browser, monkeypatch, tmp_path):
-    import coretax_browser as driver
-
-    collect_inventory = driver.collect_inventory
+    from coretax_browser import ListObserver, _stage_verified_direct_page, collect_inventory
 
     rows, displays = _wide_listing()
     with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True, listing_rows=rows, listing_displays=displays) as (page, _):
@@ -268,8 +264,8 @@ def test_direct_concurrency_honors_stop_before_the_next_batch(browser, monkeypat
 
     batches = []
     staged = []
-    original_batch = driver.ListObserver._fetch_direct_pages
-    original_stage = driver._stage_verified_direct_page
+    original_batch = ListObserver._fetch_direct_pages
+    original_stage = _stage_verified_direct_page
 
     def batch_spy(self, requests):
         batches.append([body['First'] for body in requests])
@@ -281,8 +277,8 @@ def test_direct_concurrency_honors_stop_before_the_next_batch(browser, monkeypat
             staged.append(True)
         return result
 
-    monkeypatch.setattr(driver.ListObserver, '_fetch_direct_pages', batch_spy)
-    monkeypatch.setattr(driver, '_stage_verified_direct_page', stage_spy)
+    monkeypatch.setattr(ListObserver, '_fetch_direct_pages', batch_spy)
+    monkeypatch.setattr('coretax_browser._stage_verified_direct_page', stage_spy)
 
     def stop():
         if len(staged) >= 2:
@@ -305,12 +301,12 @@ def test_direct_concurrency_honors_stop_before_the_next_batch(browser, monkeypat
 def test_direct_tail_stage_refuses_pages_beyond_the_staged_byte_budget():
     from types import SimpleNamespace
 
-    import coretax_browser as driver
+    from coretax_browser import _stage_verified_direct_page
     from coretax_inventory import DIRECT_BASELINE_MAX_BYTES
 
     observer = SimpleNamespace(check_cancel=lambda: None)
     reply = {'status': 200, 'raw': 'x' * (DIRECT_BASELINE_MAX_BYTES + 1)}
-    added, reason = driver._stage_verified_direct_page(
+    added, reason = _stage_verified_direct_page(
         observer, [], 2, reply, size=2, total=4, taxpayer_id='0000000000000001',
         first_context={}, timezone='Asia/Jakarta', binding={}, query={'First': 2},
         staged=[], staged_bytes=0)
