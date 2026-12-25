@@ -50,14 +50,14 @@ def test_ppn_import_export_grid_columns_do_not_shift_when_empty(form, columns):
     assert values[2 if form == 'A-1' else 3] == '0000123'
 
 
-def test_ppn_grid_pages_preserve_duplicate_rows_and_page_local_ordinals():
+def test_ppn_grid_pages_preserve_duplicate_rows_and_global_ordinals():
     source = row()
     pages = [page([source, deepcopy(source)], 3), page([deepcopy(source)], 3, first=2)]
     before = deepcopy(pages)
     result = project('A-2', pages, ['column'] * 10)
     table = result['table']
     assert table['body_row_count'] == table['source_total'] == 3
-    assert [r[0] for r in table['rows']] == ['1', '2', '1']
+    assert [r[0] for r in table['rows']] == ['1', '2', '3']
     assert table['rows'][0][1:] == table['rows'][1][1:] == table['rows'][2][1:]
     assert pages == before
     assert {p['sequence'] for p in result['provenance']} == {1, 3}
