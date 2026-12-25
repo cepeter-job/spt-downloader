@@ -1,17 +1,21 @@
-"""Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+"""Form-oriented slice of coretax_corporate_projection."""
+import re
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
-import coretax_corporate_projection as _core
-JsonSafetyError = _core.JsonSafetyError
-L10B_KEYS = _core.L10B_KEYS
-L10B_KIND = _core.L10B_KIND
-L10B_ROOT = _core.L10B_ROOT
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_corporate_request_key = _core._corporate_request_key
-_current_induk_visibility = _core._current_induk_visibility
-_evidence = _core._evidence
-re = _core.re
+from coretax_corporate_projection_base import _current_induk_visibility, _current_urls
+from coretax_json import (
+    JsonSafetyError,
+    ORIGIN,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_request_key,
+)
+from coretax_masa_bindings import _evidence
+
+L10B_KIND = 'corporate-l10b-nondisplay-v1'
+L10B_ROOT = 'L10bFormData'
+L10B_KEYS = tuple('Question' + suffix for suffix in
+    ('1a', '1b', '1c', '1d', '2a', '2b', '2c', '3a', '3b', '3c', '3d', '3e', '4a', '4b', '4c'))
 
 
 def _apply_l10b(binding, section, observed_forms, *, root, payload, record, event):
@@ -91,8 +95,9 @@ def _apply_l10b(binding, section, observed_forms, *, root, payload, record, even
 
 
 def _l10b_pins(builds):
-    urls = set(_core._current_urls())
-    configured = _core.load_build_pins()
+    from coretax_build_pins import load_build_pins
+    urls = set(_current_urls())
+    configured = load_build_pins()
     expected = {url: configured.get(url) for url in urls}
     return (isinstance(builds, dict) and set(builds) == urls
             and all(type(value) is str and re.fullmatch(r'[a-f0-9]{64}', value)

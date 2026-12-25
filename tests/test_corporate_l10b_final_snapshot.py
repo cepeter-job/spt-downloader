@@ -5,7 +5,8 @@ import pytest
 from playwright.sync_api import JSHandle
 
 import coretax_corporate as observer
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l10b as l10b_projection
+from conftest import pin_override
 from coretax_json import JsonSafetyError, adapt_corporate_detail, has_audit_dump_tables
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l7_observer_fixture import Fixture as L7Fixture, mutate
@@ -27,7 +28,7 @@ class Fixture(L7Fixture):
         value['Payload']['IsTransactionWithRelated'] = corpus.Number('1')
         value['Payload']['CurrentFormData'] = corpus.wire(root)
         self.raw = corpus.wire(value).encode()
-        monkeypatch.setattr(projection, 'load_build_pins', lambda: dict(self.pins))
+        pin_override(monkeypatch, self.pins)
 
     def detail(self):
         markup = super().detail()
@@ -53,7 +54,7 @@ def test_final_dual_profile_snapshot_never_seals_a_stale_sibling(
             forms = observe(fixture, capture)
             assert forms is not None
             assert any('raw_negative_projection' in form for form in forms)
-            assert next(f for f in forms if f['name'] == 'L10-B')['projection']['kind'] == projection.L10B_KIND
+            assert next(f for f in forms if f['name'] == 'L10-B')['projection']['kind'] == l10b_projection.L10B_KIND
             assert capture._l7_requested and capture._l10b_requested
             requests_before = list(fixture.requests)
             # Document is an ElementHandle, histories are plain JSHandles.

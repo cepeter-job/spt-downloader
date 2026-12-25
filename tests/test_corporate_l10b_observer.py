@@ -5,6 +5,7 @@ import pytest
 
 import coretax_corporate as observer
 import coretax_corporate_projection as projection
+from conftest import pin_override
 from coretax_json import JsonSafetyError
 from test_corporate_l10b_nondisplay import ROUTE
 
@@ -52,7 +53,7 @@ def test_missing_proof_or_arbitrary_sha_cannot_get_nondisplay_permission(monkeyp
     if defect == 'missing-protocol': capture = object()
     elif defect == 'wrong-pin': page.builds[projection.CIT_SOURCE] = '0' * 64
     elif defect == 'null-pin':
-        monkeypatch.setattr(projection, 'load_build_pins', lambda: {})
+        pin_override(monkeypatch, {})
         page.builds = dict.fromkeys(original)
     elif defect == 'unloaded': page.builds = {}
     else: capture.failed = defect

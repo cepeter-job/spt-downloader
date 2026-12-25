@@ -60,10 +60,6 @@ L11A_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 L8_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 L11B_HYDRATED_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 L10B_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
-L10B_KIND = 'corporate-l10b-nondisplay-v1'
-L10B_ROOT = 'L10bFormData'
-L10B_KEYS = tuple('Question' + suffix for suffix in
-    ('1a', '1b', '1c', '1d', '2a', '2b', '2c', '3a', '3b', '3c', '3d', '3e', '4a', '4b', '4c'))
 INDUK_ROOT = 'MainFormData'
 # The reviewed identity slots, spelled exactly as
 # coretax_badan_template._INDUK_IDENTITY declares them. A caption is never a
@@ -1071,17 +1067,6 @@ _L3_LAYOUT_CAPTIONS = (
 
 
 
-def _current_induk_visibility(payload, main, flag, proof):
-    """Pinned callback plus an owned enabled form may bind an absent outer flag."""
-    current = main.get(flag) if isinstance(main, dict) else None
-    if type(current) is not _CorporateNumber or _decimal(current) != 1:
-        return False
-    if flag not in payload:
-        return proof.get('visibility_binding') == 'current-induk-enabled-v1'
-    outer = payload[flag]
-    return type(outer) is _CorporateNumber and _decimal(outer) == 1
-
-
 def _active_grid_payload(source):
     """The pinned Data/TotalRecords consumer ignores only this null envelope slot."""
     return (isinstance(source, dict) and set(source) in (
@@ -1226,7 +1211,8 @@ _SLICE_EXPORTS = {
         'l10a_projection_complete', 'project_l10a', 'project_l10a_populated'
     },
     'coretax_corporate_projection_l10b': {
-        '_apply_l10b', '_l10b_pins', 'l10b_nondisplay_covered'
+        '_apply_l10b', '_l10b_pins', 'l10b_nondisplay_covered',
+        'L10B_KEYS', 'L10B_KIND', 'L10B_ROOT', '_current_induk_visibility'
     },
     'coretax_corporate_projection_l11a': {
         '_apply_l11a', '_l11a_integer', '_l11a_source_contract', 'l11a_projection_complete',
