@@ -114,3 +114,23 @@ The held-out critical phase workload falls by roughly 250-290s per run and sprea
 Concurrency headroom: the repository is public on the organization Free plan, whose GitHub-hosted runner limit is 20 concurrent jobs. One full workflow peaks at about 18 (12 shards + 2 portable + package + 2 CodeQL + route). Two simultaneous full workflows can exceed the limit and queue; this was already possible at eight shards (about 14 jobs each) and is a known residual risk, not a regression introduced here.
 
 Manual serial, two, four, six and eight-shard dispatches remain available and unchanged. The final gate still rejects incomplete, duplicate or forged automatic matrices; the validators pin the twelve-shard plan. No coverage, provenance, artifact readback, security, dependency or bootstrap checks are removed. The twelve-shard plan must be validated by a full default-input dispatch on the adoption commit before any claim of automatic main-push acceptance.
+
+## Seed refresh from twelve-shard main runs
+
+The adopted seed was pinned to `9994dd6` (15,348 nodes, eight-shard era). After the twelve-shard adoption the suite grew to 15,487 nodes and 142 of them ran on the explicit 750ms unknown-node fallback. The seed was refreshed from the `test-inventory.json` artifacts of three successful complete `main` workflows, each reconciling to one complete disjoint twelve-shard collection with exactly one passing setup/call/teardown per selected node:
+
+| Run | Commit | Nodes | Total phase time |
+|---|---|---:|---:|
+| [51722949365](https://github.com/cepeter-job/spt-downloader/actions/runs/51722949365) | `4eec2ab` | 15,446 | 7,132.6s |
+| [51728683180](https://github.com/cepeter-job/spt-downloader/actions/runs/51728683180) | `899c7a7` | 15,451 | 6,878.3s |
+| [51737651853](https://github.com/cepeter-job/spt-downloader/actions/runs/51737651853) | `493f1ab` | 15,487 | 6,996.9s |
+
+The new seed is the per-node median total phase duration across the runs that contain the node, rounded to integer milliseconds (minimum 1ms), keyed by SHA-256 node digest; `source_commit` is the latest run's merge commit. Every node of the latest collection has a measured weight; no node relies on the fallback. Replay assigns with the deterministic integer LPT over twelve bins and evaluates per-shard load from each run's measured phase durations:
+
+| Run | Previous seed max / spread (s) | Refreshed seed max / spread (s) |
+|---|---:|---:|
+| 51722949365 | 661 / 139 | 608 / 22 |
+| 51728683180 | 648 / 119 | 586 / 28 |
+| 51737651853 | 684 / 208 | 593 / 20 |
+
+The held-out critical phase workload falls by 53–91s per run and spread collapses from 119–208s to 20–28s. This is a retrospective simulation, not a hosted job duration prediction; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
