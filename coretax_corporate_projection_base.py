@@ -2,8 +2,10 @@
 
 The form slices originally aliased every shared name from the large
 ``coretax_corporate_projection`` compatibility module. The cycle-free coercion
-helpers live here so slices can import them directly while each form keeps its
-own reviewed diagnostic codes. This is the first step of the F1/F5 series: the
+helpers and the shared build-pin/URL resolution runtime live here so slices can
+import them directly while each form keeps its own reviewed diagnostic codes.
+The compatibility core re-imports the pin/URL helpers so its existing callers
+and lazy slice bridge are unchanged. This is part of the F1/F5 series: the
 slice alias blocks, export registries and lazy re-export wrappers still exist
 and are retired separately.
 """
@@ -64,3 +66,23 @@ def coerce_text(value, *, code):
     if type(value) is not str:
         raise _UnsupportedMetadata(code)
     return value
+
+
+def _corporate_pins(urls):
+    # Imported inside the call so a test or a mid-run overlay that replaces
+    # ``load_build_pins`` is followed; a module-level import would freeze the
+    # reviewed snapshot and silently ignore the override.
+    from coretax_build_pins import load_build_pins
+    pins = load_build_pins()
+    return {url: pins[url] for url in urls if url in pins}
+
+
+def _current_urls():
+    """Resolve the three corporate roles at call time.
+
+    A rotation can move a chunk mid-run; the observer re-measures and records
+    the new filename, so a consumer holding import-time URLs would compare the
+    fresh proof against a retired URL and refuse.
+    """
+    from coretax_json import _current_corporate_reference_sources
+    return _current_corporate_reference_sources()

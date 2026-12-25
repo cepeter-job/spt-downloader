@@ -26,7 +26,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           _select_reference_version, _reference_consumer_order, _reference_locale)  # noqa: F401
 from coretax_masa_bindings import _decimal, _number, _evidence  # noqa: F401
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url  # noqa: F401
-from coretax_corporate_projection_base import _MAX_INTEGER  # noqa: F401 - re-exported for moved form slices.
+from coretax_corporate_projection_base import _MAX_INTEGER, _corporate_pins, _current_urls  # noqa: F401 - re-exported for moved form slices.
 
 # Resolved through the role so a rotation that renames a chunk is followed
 # without a release; the reviewed default applies until the overlay records
@@ -47,25 +47,6 @@ def _presence_evidence(value, path, *, missing=False):
         return {'path': path, 'type': 'missing', 'value': None}
     return _evidence(value, path)
 
-
-def _corporate_pins(urls):
-    # Imported inside the call so a test or a mid-run overlay that replaces
-    # ``load_build_pins`` is followed; a module-level import would freeze the
-    # reviewed snapshot and silently ignore the override.
-    from coretax_build_pins import load_build_pins
-    pins = load_build_pins()
-    return {url: pins[url] for url in urls if url in pins}
-
-
-def _current_urls():
-    """Resolve the three corporate roles at call time.
-
-    A rotation can move a chunk mid-run; the observer re-measures and records
-    the new filename, so a consumer holding import-time URLs would compare the
-    fresh proof against a retired URL and refuse.
-    """
-    from coretax_json import _current_corporate_reference_sources
-    return _current_corporate_reference_sources()
 
 BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE))
 L7_NEGATIVE_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
