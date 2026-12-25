@@ -478,7 +478,8 @@ def test_faktur_audit_csv_uses_fixed_safe_values_and_bom(tmp_path, monkeypatch):
     source.mkdir()
     progress = []
     complete, digests, taxpayer = faktur.capture_faktur(
-        object(), source, '0000000000000001', 2025, progress.append, lambda: None)
+        object(), source, '0000000000000001', 2025,
+        lambda index, total: progress.append((index, total)), lambda: None)
 
     assert complete is True and taxpayer == 'SYNTHETIC' and len(progress) == 24
     audit = source / 'Audit_Faktur.csv'
