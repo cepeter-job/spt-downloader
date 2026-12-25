@@ -1,4 +1,5 @@
 """Shared style-preserving primitives for the three approved Masa templates."""
+from bisect import bisect_left, bisect_right
 from copy import copy
 from decimal import Decimal
 import math
@@ -247,8 +248,76 @@ def _remove_deleted_runs(sheet, ordered):
             runs[-1][1] += 1
         else:
             runs.append([row, 1])
+    if len(runs) > 1:
+        _bulk_remove_deleted_rows(sheet, ordered)
+        return
     for first, count in reversed(runs):
         _remove_rows(sheet, first, count)
+
+
+def _bulk_remove_deleted_rows(sheet, ordered):
+    """Relocate survivors once for fragmented runs instead of per-run delete_rows.
+
+    Validate all merge geometry before mutating. Surviving cells, row dimensions
+    and fully surviving merges move by the number of deleted rows above them;
+    merges wholly inside deleted rows are removed. Moved survivor merges are
+    unmerged and remerged as in _remove_rows. Cells retain their literal formula
+    text, matching openpyxl delete_rows.
+    """
+    deleted = set(ordered)
+    moved_merges = []
+    removed_merges = []
+    for region in list(sheet.merged_cells.ranges):
+        count = (bisect_right(ordered, region.max_row)
+                 - bisect_left(ordered, region.min_row))
+        if count == 0:
+            if ordered[0] < region.min_row:
+                moved_merges.append(copy(region))
+            continue
+        if count == region.max_row - region.min_row + 1:
+            removed_merges.append(region)
+            continue
+        raise ValueError('Pemadatan body memotong merge template.')
+    for region in moved_merges:
+        sheet.unmerge_cells(str(region))
+    for region in removed_merges:
+        sheet.unmerge_cells(str(region))
+
+    shifts = {}
+
+    def shift(row):
+        value = shifts.get(row)
+        if value is None:
+            value = bisect_left(ordered, row)
+            shifts[row] = value
+        return value
+
+    cells = {}
+    for (row, column), cell in sheet._cells.items():
+        if row in deleted:
+            continue
+        new_row = row - shift(row)
+        if new_row != row:
+            cell.row = new_row
+        cells[(new_row, column)] = cell
+    sheet._cells = cells
+
+    dimensions = list(sheet.row_dimensions.items())
+    sheet.row_dimensions.clear()
+    for row, dimension in sorted(dimensions):
+        if row in deleted:
+            continue
+        new_row = row - shift(row)
+        dimension.index = new_row
+        sheet.row_dimensions[new_row] = dimension
+
+    for region in moved_merges:
+        region.shift(row_shift=-shift(region.min_row))
+        sheet.merge_cells(str(region))
+
+    sheet._current_row = sheet.max_row
+    if not sheet._cells:
+        sheet._current_row = 0
 
 
 def _remap_compacted_layout(der_row, averages, ordered):
