@@ -807,9 +807,11 @@ class _AuditProgramLoadControl:
             if self._post_draft is not None:
                 self._paper_order = self._post_draft.working_papers
                 self._baseline = self._post_draft
-        elif status in ('PARTIAL', 'ERROR'):
+        elif status in ('PARTIAL', 'ERROR') or (
+                status == 'CANCELLED' and self._post_confirmed):
             self._invalidate_loaded()
         self._post_draft = None
+        self._post_confirmed = False
         if isinstance(message, str):
             self.status.set(message)
 
@@ -1056,6 +1058,7 @@ class _AuditProgramPosting:
             return
         self._post_draft = draft
         self._post_active = True
+        self._post_confirmed = False
         self.discard_staged()
         self._set_loading(True)
 
@@ -1082,6 +1085,7 @@ class _AuditProgramPosting:
             else:
                 self.status.set(copy_text('audit_program.error.save'))
             return {'confirm': False}
+        self._post_confirmed = True
         return {'confirm': True, 'draft': record}
 
 
@@ -1106,6 +1110,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._sync_active = False
         self._post_active = False
         self._post_draft = None
+        self._post_confirmed = False
         self._live_loaded = False
         self._catalog_recovery = False
         self._loaded_case_url = None

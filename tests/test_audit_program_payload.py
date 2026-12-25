@@ -79,6 +79,28 @@ def draft(**changes):
     return AuditDraft(**values)
 
 
+def test_preserved_data_fields_excludes_only_overlay_fields():
+    from spt_desktop.audit_program_payload import (
+        _PLAN_COLLECTIONS, _URAIAN_COLLECTIONS, preserved_data_fields,
+    )
+
+    preserved = preserved_data_fields(view_payload())
+    assert preserved['Taxpayer'] == 'Synthetic taxpayer'
+    assert preserved['Tin'] == '0000000000000000'
+    assert preserved['Lampirans'] == [
+        {'DocumentNumber': 'SYNTHETIC-1', 'SupportingDocumentName': 'Loaded attachment'},
+    ]
+    assert preserved['IdentifikasiMasalahDanPosYangDiperiksas'] == [
+        {'AccountTypeNormalOther': 'OTHER', 'AccountRemarksNormalOther': 'Loaded other'},
+    ]
+    for key in ('StartTaxablePeriod', 'EndTaxablePeriod',
+                'WorkingPaperTypeSelectionNormals', 'WorkingPaperTypeSelection001s',
+                'NamaBukuCatatanDanDokumenYangDipinjams',
+                next(iter(_PLAN_COLLECTIONS.values())),
+                next(iter(_URAIAN_COLLECTIONS.values()))):
+        assert key not in preserved
+
+
 def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
     from spt_desktop.audit_program import AuditDocument
     from spt_desktop.audit_program_payload import build_save_payload

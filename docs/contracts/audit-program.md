@@ -144,12 +144,19 @@ validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
 complete payload built from the loaded record and that draft. The worker does
 not retry and sends no write when confirmation is declined. On an `ok` outcome
 it reads the form back through the reviewed form-load route and compares the
-reviewed period, working-paper, position, and borrow-document fields; only a
-matching read-back is `COMPLETE`. Uncertain, malformed, HTTP-error, or mismatched read-back
-outcomes are `PARTIAL` and invalidate loaded provenance in the editor so a
-fresh live load is required before another posting attempt. Pre-dispatch
-refusals and explicit Coretax rejection are `BLOCKED`; declined confirmation or
-Stop before dispatch is `CANCELLED`.
+reviewed period, working-paper, position, and borrow-document fields against
+the draft, and also compares the read-back's exact confirmed `Taxpayer`/`Tin`
+identity and every preserved non-overlay `Data` field against the original
+verified view. Only a matching read-back is `COMPLETE`. Uncertain, malformed,
+HTTP-error, or mismatched read-back outcomes are `PARTIAL` and invalidate
+loaded provenance in the editor so a fresh live load is required before another
+posting attempt. The controller records affirmative confirmation; after that
+confirmation, a Stop, worker crash, lost terminal, exit mismatch, or worker
+`CANCELLED`/uncertain status preserves a verified `COMPLETE` or becomes
+conservative `PARTIAL` instead of retryable `CANCELLED`, and the editor
+invalidates loaded provenance whenever post-confirmation cancellation reaches
+it. Pre-dispatch refusals and explicit Coretax rejection are `BLOCKED`; declined
+confirmation or Stop before affirmative confirmation is `CANCELLED`.
 
 ## Live form load
 
@@ -263,9 +270,10 @@ The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, plan and description row editing, borrow-document row editing
-and payload/read-back mapping, browser binding and transport, payload
-validation, pre-dispatch refusal paths, confirmation cancellation, response
-classification, read-back matching, and editor state after COMPLETE, PARTIAL,
-BLOCKED, and CANCELLED outcomes. They do not certify live acceptance or
-persistence. Run them on GitHub runners and bind results to
+and payload/read-back mapping including confirmed identity and preserved
+non-overlay fields, browser binding and transport, payload validation,
+pre-dispatch refusal paths, confirmation cancellation, post-confirmation
+Stop/lost-terminal controller and editor regressions, response classification,
+read-back matching, and editor state after COMPLETE, PARTIAL, BLOCKED, and
+CANCELLED outcomes. They do not certify live acceptance or persistence. Run them on GitHub runners and bind results to
 the exact head.

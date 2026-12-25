@@ -551,6 +551,174 @@ def _commit_loaded_audit_draft(app, url):
     return editor, draft
 
 
+def _begin_audit_post(app, editor, tmp_path, url, job_id):
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.controller import JobController
+
+    stdin = io.StringIO()
+    process = SimpleNamespace(poll=lambda: None, returncode=None, stdin=stdin,
+                              stdout=None, stderr=None)
+    controller = JobController(tmp_path, lambda event: app._on_audit_program_event(event))
+    app.controller = controller
+
+    def start_save(case_url):
+        controller.active = True
+        controller.operation = 'audit_program'
+        controller.job_id = job_id
+        controller.process = process
+        controller._audit_program_case = (case_url, case_url.rsplit('/', 1)[-1].lower())
+        controller._audit_program_save = True
+        controller._audit_program_save_consent = False
+        controller._percent = 60
+        controller._cancel.clear()
+        controller._terminal = None
+        controller._pending_request = None
+        controller._seen_requests.clear()
+        controller._readers = []
+        return job_id
+
+    editor._start_save = start_save
+    editor.post_button.invoke()
+    assert controller.active and editor._post_active and editor._load_active
+    return controller, process, stdin
+
+
+def _confirm_audit_post(app, editor, controller, tmp_path, url, request_id, stdin, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.interaction import _write_message
+
+    packet = {'step': 'confirm_save', 'case_url': url,
+              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000'}
+    _write_message(tmp_path / 'jobs' / controller.job_id, controller.job_id,
+                   request_id, packet)
+    controller._pending_request = (controller.job_id, 'audit_program_save', request_id)
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda *_args, **_kwargs: True)
+    app._on_audit_program_event({
+        'job_id': controller.job_id, 'type': 'audit_program_save_required',
+        'request_id': request_id, 'stage': 'audit_program_save', 'percent': 60,
+        'message': copy_text('worker.audit_program.post_review')})
+    assert controller._audit_program_save_consent is True
+    assert editor._post_confirmed is True
+    assert 'audit_program_save' in stdin.getvalue()
+
+
+def _finish_audit_post(controller, process, exit_code, terminal=None):
+    if terminal is not None:
+        controller._enqueue({'job_id': controller.job_id, 'type': 'terminal',
+                             'stage': 'audit_program', 'output': None, **terminal})
+    process.poll = lambda: exit_code
+    process.returncode = exit_code
+    controller.poll()
+    assert not controller.active
+
+
+@pytest.mark.parametrize(('worker_status', 'exit_code', 'worker_message'), [
+    ('PARTIAL', 2, 'worker.audit_program.post_partial'),
+    ('CANCELLED', 4, 'worker.audit_program.post_cancelled'),
+])
+def test_audit_program_stop_after_confirmed_post_requires_fresh_load(
+        window, tmp_path, monkeypatch, worker_status, exit_code, worker_message):
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    job_id = f'synthetic-post-stop-{worker_status.lower()}'
+    controller, process, stdin = _begin_audit_post(app, editor, tmp_path, url, job_id)
+    try:
+        _confirm_audit_post(app, editor, controller, tmp_path, url, 'c' * 32,
+                            stdin, monkeypatch)
+        assert controller.stop() is True
+        _finish_audit_post(controller, process, exit_code, terminal={
+            'status': worker_status,
+            'percent': 99 if worker_status == 'PARTIAL' else 10,
+            'message': copy_text(worker_message),
+        })
+        assert editor.status.get() == copy_text('worker.audit_program.post_partial')
+        assert not editor._post_active and not editor._live_loaded
+        assert editor.post_button.instate(['disabled'])
+        assert editor.save_button.instate(['disabled'])
+    finally:
+        controller.active = False
+
+
+def test_audit_program_stop_before_confirmation_remains_retryable(
+        window, tmp_path, monkeypatch):
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    controller, process, stdin = _begin_audit_post(
+        app, editor, tmp_path, url, 'synthetic-post-declined-stop')
+    try:
+        assert controller.stop() is True
+        _finish_audit_post(controller, process, 4, terminal={
+            'status': 'CANCELLED', 'percent': 10,
+            'message': copy_text('worker.audit_program.post_cancelled'),
+        })
+        assert editor.status.get() == copy_text('worker.audit_program.post_cancelled')
+        assert not editor._post_active and editor._live_loaded
+        assert editor.post_button.instate(['!disabled'])
+    finally:
+        controller.active = False
+
+
+@pytest.mark.parametrize('cancel', [False, True])
+def test_audit_program_lost_terminal_after_confirmed_post_requires_fresh_load(
+        window, tmp_path, monkeypatch, cancel):
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    controller, process, stdin = _begin_audit_post(
+        app, editor, tmp_path, url, f'synthetic-post-lost-{cancel}')
+    try:
+        _confirm_audit_post(app, editor, controller, tmp_path, url, 'd' * 32,
+                            stdin, monkeypatch)
+        if cancel:
+            assert controller.stop() is True
+        _finish_audit_post(controller, process, 1)
+        assert editor.status.get() == copy_text('worker.audit_program.post_partial')
+        assert not editor._post_active and not editor._live_loaded
+        assert editor.post_button.instate(['disabled'])
+        assert editor.save_button.instate(['disabled'])
+    finally:
+        controller.active = False
+
+
+def test_audit_program_late_stop_after_confirmed_complete_preserves_result(
+        window, tmp_path, monkeypatch):
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, draft = _commit_loaded_audit_draft(app, url)
+    controller, process, stdin = _begin_audit_post(
+        app, editor, tmp_path, url, 'synthetic-post-complete')
+    try:
+        _confirm_audit_post(app, editor, controller, tmp_path, url, 'e' * 32,
+                            stdin, monkeypatch)
+        controller._enqueue({
+            'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+            'status': 'COMPLETE', 'percent': 100, 'output': None,
+            'message': copy_text('worker.audit_program.post_complete'),
+        })
+        assert controller.stop() is True
+        process.poll = lambda: 0
+        process.returncode = 0
+        controller.poll()
+        assert not controller.active and not editor._post_active
+        assert editor._live_loaded and editor._snapshot() == draft
+        assert editor.status.get() == copy_text('worker.audit_program.post_complete')
+        assert editor.post_button.instate(['!disabled'])
+    finally:
+        controller.active = False
+
+
 def test_audit_program_defaults_choose_normal_code_when_reordered(window):
     import copy
     from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog

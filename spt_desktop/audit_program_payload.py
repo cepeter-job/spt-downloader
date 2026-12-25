@@ -80,6 +80,12 @@ _URAIAN_COLLECTIONS = {
 }
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
 _PERIOD_CODE = re.compile(r'(0[1-9]|1[0-2])\1([0-9]{4})')
+_OVERLAY_KEYS = frozenset({
+    'StartTaxablePeriod', 'EndTaxablePeriod',
+    'WorkingPaperTypeSelectionNormals', 'WorkingPaperTypeSelection001s',
+    'NamaBukuCatatanDanDokumenYangDipinjams',
+    *_PLAN_COLLECTIONS.values(), *_URAIAN_COLLECTIONS.values(),
+})
 _GUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 def _text(value):
     return isinstance(value, str) and '\x00' not in value and not re.search(r'[\ud800-\udfff]', value)
@@ -185,6 +191,13 @@ def _validate_view_payload(view_payload):
             or type(view_payload.get('Data')) is not dict
             or frozenset(view_payload['Data']) != DATA_KEYS):
         raise AuditProgramRefused('view_shape')
+
+
+def preserved_data_fields(view_payload):
+    """Return loaded Data fields unchanged by the Simpan payload overlay."""
+    _validate_view_payload(view_payload)
+    data = view_payload['Data']
+    return {key: copy.deepcopy(data[key]) for key in DATA_KEYS if key not in _OVERLAY_KEYS}
 
 
 def _validate_draft_binding(view_payload, draft, catalog=None):

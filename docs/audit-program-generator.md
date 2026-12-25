@@ -168,16 +168,23 @@ The first tab holds the case link and case metadata.
   an owned worker, re-reads the case form and asks for explicit confirmation
   showing the verified NPWP/WP name and draft scope. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
-  to verify the reviewed fields, including borrow-document rows. Only a matching
+  to verify the reviewed fields including borrow-document rows, the confirmed
+  taxpayer/TIN identity, and preserved non-overlay fields. Only a matching
   read-back is COMPLETE; an uncertain or mismatched result is PARTIAL and
   requires a fresh live load before retrying. Declining confirmation cancels
-  without a write.
+  without a write. After affirmative confirmation, Stop, crash, lost terminal,
+  or a cancelled/uncertain outcome never returns a retryable CANCELLED: a
+  verified COMPLETE is preserved and other uncertain outcomes become PARTIAL,
+  invalidating loaded provenance until the next successful live load.
 
 ## Live data limits
 
 Live load maps the `Normal` version, `COMPLIANCE` purpose, `YYYY-MM` periods,
 working-paper selection, Normal plan and description rows, and borrow-document
 rows (`DocumentRequiredBasedOnAuditProgram` and `Remark`) to the editor draft.
+Post read-back additionally requires the confirmed `Taxpayer`/`Tin` identity and
+all non-overlay `Data` fields to match the original verified view; a
+contradiction is PARTIAL.
 Both working-paper selection lists must match; known codes are mapped back to
 display labels, and unknown codes are refused. A non-empty Normal plan or
 description collection for an unselected working paper, or a malformed

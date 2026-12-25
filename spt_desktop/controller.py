@@ -110,6 +110,30 @@ def _interrupted_upload_event(controller):
     }, controller.operation, local=True)
 
 
+def _audit_save_uncertain_event(controller):
+    return annotate_message({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'PARTIAL', 'percent': min(controller._percent, 99), 'output': None,
+        'message': ('Hasil posting Program Pemeriksaan belum dapat dipastikan. '
+                    'Periksa formulir di Coretax sebelum mengulang.'),
+    }, controller.operation, local=True)
+
+
+def _preserved_audit_save_terminal(controller, event, exit_mismatch=False):
+    if (controller.operation != 'audit_program' or not controller._audit_program_save
+            or not controller._audit_program_save_consent):
+        return event, False, False
+    status = event.get('status') if isinstance(event, dict) else None
+    if status == 'COMPLETE' and not exit_mismatch:
+        return event, True, False
+    if status == 'PARTIAL':
+        return event, True, True
+    if (status == 'CANCELLED' or event is None or exit_mismatch
+            or controller._cancel.is_set()):
+        return _audit_save_uncertain_event(controller), True, True
+    return event, False, False
+
+
 def _preserved_upload_terminal(controller, event, exit_mismatch=False):
     if controller.operation != 'kkp_ews_upload':
         return event, False, False
@@ -314,6 +338,7 @@ class _JobLaunchMixin:
                                     and start_payload.get('mode') == 'sync_catalog')
         self._audit_program_save = (operation == 'audit_program' and isinstance(start_payload, dict)
                                     and start_payload.get('mode') == 'save')
+        self._audit_program_save_consent = False
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -570,6 +595,8 @@ class _JobConsentMixin:
         except (OSError,ValueError):
             self.stop()
             return False
+        if kind == 'audit_program_save' and payload.get('confirm') is True:
+            self._audit_program_save_consent = True
         if not (kind == 'kkp' and self._kkp_inventory_only):
             diagnostics.record('consent.replied', job_id=job_id, kind=kind,
                                accepted=payload.get('confirm', payload.get('overwrite',
@@ -706,7 +733,9 @@ class _JobLifecycleMixin:
         )
         event, preserve_upload, forced_upload_uncertain = _preserved_upload_terminal(
             self, event, exit_mismatch)
-        if self._cancel.is_set() and not preserve_upload:
+        event, preserve_audit_save, forced_audit_uncertain = _preserved_audit_save_terminal(
+            self, event, exit_mismatch)
+        if self._cancel.is_set() and not preserve_upload and not preserve_audit_save:
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
                    'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
@@ -722,7 +751,7 @@ class _JobLifecycleMixin:
             if self._kkp_create_row:
                 event['kkp_create_row']=self._kkp_create_row
         elif ((event is None or (self.process is not None and expected.get(event['status'])!=exit_code))
-              and not forced_upload_uncertain):
+              and not forced_upload_uncertain and not forced_audit_uncertain):
             event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
                    'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
                                             if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
@@ -751,6 +780,7 @@ class _JobLifecycleMixin:
         self._audit_program_case=None
         self._audit_program_sync=False
         self._audit_program_save=False
+        self._audit_program_save_consent=False
         self._readers=[]
         self._faktur_scope=None
         self.active=False
@@ -834,3 +864,4 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _TerminalOutcomeMixin, _J
         self._audit_program_case=None
         self._audit_program_sync=False
         self._audit_program_save=False
+        self._audit_program_save_consent=False

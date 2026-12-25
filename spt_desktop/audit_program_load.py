@@ -19,7 +19,9 @@ from .audit_program_catalog import (
     AuditCatalogError, catalog_entries, discard_staged_catalog, load_catalog,
     stage_catalog,
 )
-from .audit_program_payload import build_save_payload, draft_from_view_payload
+from .audit_program_payload import (
+    build_save_payload, draft_from_view_payload, preserved_data_fields,
+)
 from .auth import AuthBlocked, authenticate_owned
 from .interaction import ConsentTimeout
 from .kkp_plan import preview_digest
@@ -203,19 +205,28 @@ def _save_outcome(api, envelope):
     return outcome
 
 
-def _verify_save_readback(api, sub_process_id, workflow_step_id, url, draft, catalog):
+def _verify_save_readback(api, sub_process_id, workflow_step_id, url, draft, catalog,
+                          original_view):
     try:
+        expected_identity = (original_view['Data']['Taxpayer'], original_view['Data']['Tin'])
+        expected_preserved = preserved_data_fields(original_view)
         readback = api.view(sub_process_id, workflow_step_id)
         actual = draft_from_view_payload(readback, url, catalog=catalog)
+        actual_identity = (readback['Data']['Taxpayer'], readback['Data']['Tin'])
+        if actual_identity != expected_identity:
+            return 'PARTIAL'
+        if preserved_data_fields(readback) != expected_preserved:
+            return 'PARTIAL'
     except Exception:
         return 'PARTIAL'
     return 'COMPLETE' if _reviewed_fields_match(actual, draft) else 'PARTIAL'
 
 
-def _classify_save_outcome(outcome, api, sub_process_id, workflow_step_id, url, draft, catalog):
+def _classify_save_outcome(outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,
+                           original_view):
     if outcome == 'ok':
         return _verify_save_readback(
-            api, sub_process_id, workflow_step_id, url, draft, catalog)
+            api, sub_process_id, workflow_step_id, url, draft, catalog, original_view)
     if outcome in ('rejected', 'token', 'token_expired', 'origin'):
         return 'BLOCKED'
     return 'PARTIAL'
@@ -255,7 +266,8 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             check_cancel()
             outcome = _save_outcome(api, envelope)
             return _classify_save_outcome(
-                outcome, api, sub_process_id, workflow_step_id, url, draft, catalog)
+                outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,
+                view_payload)
         finally:
             context.close()
 

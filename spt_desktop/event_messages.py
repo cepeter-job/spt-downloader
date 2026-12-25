@@ -584,6 +584,11 @@ MESSAGES = {
         "worker.audit_program.post_controller_error", "terminal", "*", "ERROR",
         "audit_program", "none",
         "Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.", (), True),
+    "audit_program.post_controller.partial": MessageSpec(
+        "worker.audit_program.post_partial", "terminal", "*", "PARTIAL",
+        "audit_program", "none",
+        "Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.",
+        (), True),
     "audit_program.sync_loading": MessageSpec(
         "worker.audit_program.sync_loading", "progress", "audit_program", None,
         "audit_program", "none",
