@@ -1,29 +1,46 @@
-"""Form-oriented slice of coretax_corporate_projection (verbatim move)."""
-import coretax_corporate_projection as _core
-Decimal = _core.Decimal
-DecimalException = _core.DecimalException
-L6_EDIT_FLAGS = _core.L6_EDIT_FLAGS
-L6_FIELDS = _core.L6_FIELDS
-L6_ROOT = _core.L6_ROOT
-_CorporateNumber = _core._CorporateNumber
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_decimal = _core._decimal
-_number = _core._number
-_presence_evidence = _core._presence_evidence
-re = _core.re
+"""Form-oriented slice of coretax_corporate_projection."""
+import re
+from decimal import Decimal, DecimalException
+
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _corporate_pins,
+    _current_urls,
+)
+from coretax_json import _CorporateNumber, _UnsupportedMetadata
+from coretax_masa_bindings import _decimal, _number, _presence_evidence
+
+L6_ROOT = 'FiscalYearIncomeTax'
+# Approved Angsuran PPh 25 captions in template order (rows 2..8, column B).
+L6_FIELDS = (
+    ('IncomeAsTheBasisOfInstallment',
+     '1. PENGHASILAN YANG MENJADI DASAR PENGHITUNGAN ANGSURAN'),
+    ('FiscalLossCompensation',
+     '2. KOMPENSASI KERUGIAN FISKAL (Diisi dari Formulir Lampiran-07 Jumlah Kompensasi '
+     'Kerugian Fiskal Tahun Pajak Berjalan)'),
+    ('TaxableIncome', '3. PENGHASILAN KENA PAJAK'),
+    ('IncomeTaxPayable', '4. PPh YANG TERUTANG'),
+    ('TaxCreditWitheld',
+     '5. KREDIT PAJAK TAHUN PAJAK YANG LALU ATAS PENGHASILAN YANG TERMASUK DALAM '
+     'ANGKA 1 YANG DIPOTONG/DIPUNGUT PIHAK LAIN'),
+    ('IncomeTaxSelfpaid', '6. PPh YANG HARUS DIBAYAR SENDIRI'),
+    ('FollowingFiscalYear', '7. ANGSURAN PPh PASAL 25'),
+)
+# Non-display edit markers the pinned L6 owner always submits next to the values.
+L6_EDIT_FLAGS = ('IncomeAsTheBasisOfInstallmentEdited', 'IncomeTaxPayableEdited',
+                 'TaxCreditWitheldEdited')
 
 
 def _apply_l6(binding, section, observed_forms, *, root, payload, record, event):
     proof = binding['projection']
     builds = proof.get('builds') if isinstance(proof, dict) else None
-    cit_url, main_url, vendor_url = _core._current_urls()
+    cit_url, main_url, vendor_url = _current_urls()
     if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route'}
             or proof['kind'] != 'corporate-l6-v1'
             or not isinstance(builds, dict) or set(builds) != {cit_url}
             or type(builds[cit_url]) is not str or len(builds[cit_url]) != 64
             or any(character not in '0123456789abcdef' for character in builds[cit_url])
-            or builds[cit_url] != _core._corporate_pins((cit_url,)).get(cit_url)
+            or builds[cit_url] != _corporate_pins((cit_url,)).get(cit_url)
             or proof['route'] != event['frame_url']
             or binding.get('paths') != [[L6_ROOT]]
             or binding.get('grids') or binding.get('responses') or binding.get('dependencies')):

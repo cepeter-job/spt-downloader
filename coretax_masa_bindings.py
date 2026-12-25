@@ -147,6 +147,19 @@ def _evidence(value, path):
     raise _UnsupportedMetadata('unsupported_masa_projected_scalar')
 
 
+def _presence_evidence(value, path, *, missing=False):
+    """Preserve absence only at a caller's already reviewed optional leaf.
+
+    This is evidence encoding, not a new source admission or default rule.
+    The caller continues to validate source shape and render its nullish value.
+    """
+    if missing:
+        if value is not None:
+            raise ValueError('Missing corporate source leaf has a value')
+        return {'path': path, 'type': 'missing', 'value': None}
+    return _evidence(value, path)
+
+
 def project_unifikasi_tree(form, headers, *, locale):
     """Project the reviewed Induk tree; the caller must bind build and locale."""
     if locale not in ('en-US', 'id-ID'):

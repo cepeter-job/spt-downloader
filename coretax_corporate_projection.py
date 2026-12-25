@@ -35,18 +35,6 @@ CIT_SOURCE = resolve_role_url('cit', ORIGIN + '/returnsheets/id-ID/525.4e63a9d49
 MAIN_SOURCE = resolve_role_url('main', ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js')
 VENDOR_SOURCE = resolve_role_url('vendor', ORIGIN + '/returnsheets/id-ID/vendor.c32c4ee39d966e30.js')
 
-def _presence_evidence(value, path, *, missing=False):
-    """Preserve absence only at a caller's already reviewed optional leaf.
-
-    This is evidence encoding, not a new source admission or default rule.
-    The caller continues to validate source shape and render its nullish value.
-    """
-    if missing:
-        if value is not None:
-            raise ValueError('Missing corporate source leaf has a value')
-        return {'path': path, 'type': 'missing', 'value': None}
-    return _evidence(value, path)
-
 
 BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE))
 L7_NEGATIVE_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
@@ -92,26 +80,6 @@ L10A_HEADERS = ['Nama', 'NPWP/TIN', 'Negara', 'BENTUK HUBUNGAN', 'Kegiatan Usaha
                 'Jenis Transaksi', 'NILAI TRANSAKSI (Rupiah)',
                 'METODE PENENTUAN HARGA TRANSFER YANG DIGUNAKAN', 'ALASAN PENGGUNAAN METODE']
 
-
-L6_ROOT = 'FiscalYearIncomeTax'
-# Approved Angsuran PPh 25 captions in template order (rows 2..8, column B).
-L6_FIELDS = (
-    ('IncomeAsTheBasisOfInstallment',
-     '1. PENGHASILAN YANG MENJADI DASAR PENGHITUNGAN ANGSURAN'),
-    ('FiscalLossCompensation',
-     '2. KOMPENSASI KERUGIAN FISKAL (Diisi dari Formulir Lampiran-07 Jumlah Kompensasi '
-     'Kerugian Fiskal Tahun Pajak Berjalan)'),
-    ('TaxableIncome', '3. PENGHASILAN KENA PAJAK'),
-    ('IncomeTaxPayable', '4. PPh YANG TERUTANG'),
-    ('TaxCreditWitheld',
-     '5. KREDIT PAJAK TAHUN PAJAK YANG LALU ATAS PENGHASILAN YANG TERMASUK DALAM '
-     'ANGKA 1 YANG DIPOTONG/DIPUNGUT PIHAK LAIN'),
-    ('IncomeTaxSelfpaid', '6. PPh YANG HARUS DIBAYAR SENDIRI'),
-    ('FollowingFiscalYear', '7. ANGSURAN PPh PASAL 25'),
-)
-# Non-display edit markers the pinned L6 owner always submits next to the values.
-L6_EDIT_FLAGS = ('IncomeAsTheBasisOfInstallmentEdited', 'IncomeTaxPayableEdited',
-                 'TaxCreditWitheldEdited')
 
 L9_ROOT = 'RecapitulationFiscalDepreciationAmortization'
 # Approved L9 recap totals: template sheet rows 226..228 and 259..261 hold these
@@ -1240,7 +1208,8 @@ _SLICE_EXPORTS = {
         'l4_projection_complete', 'l4_tables', 'project_l4'
     },
     'coretax_corporate_projection_l6': {
-        '_apply_l6', 'l6_projection_complete', 'project_l6'
+        '_apply_l6', 'l6_projection_complete', 'project_l6',
+        'L6_EDIT_FLAGS', 'L6_FIELDS', 'L6_ROOT', '_presence_evidence'
     },
     'coretax_corporate_projection_l7': {
         '_l7_negative_profile', '_l7_source_contract', 'l7_headers', 'l7_projection_complete',
