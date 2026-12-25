@@ -282,16 +282,6 @@ jobs:
       - name: Summarize synthetic test timing and outcomes
         if: always() && steps.tests.outcome != 'skipped'
         run: python -m scripts.ci_report report
-      - name: Write Windows json branch coverage
-        if: always() && steps.tests.outcome != 'skipped'
-        env:
-          COVERAGE_FILE: ${{ runner.temp }}/.coverage.${{ matrix.mode }}
-        run: .venv/Scripts/python.exe -m coverage json --rcfile=.coveragerc -o "$env:RUNNER_TEMP/coverage-windows.json"
-      - name: Write Windows xml branch coverage
-        if: always() && steps.tests.outcome != 'skipped'
-        env:
-          COVERAGE_FILE: ${{ runner.temp }}/.coverage.${{ matrix.mode }}
-        run: .venv/Scripts/python.exe -m coverage xml --rcfile=.coveragerc -o "$env:RUNNER_TEMP/coverage-windows.xml"
       - name: Publish synthetic collection evidence
         if: always() && steps.tests.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -320,8 +310,6 @@ jobs:
           include-hidden-files: true
           path: |
             ${{ runner.temp }}/.coverage.${{ matrix.mode }}
-            ${{ runner.temp }}/coverage-windows.json
-            ${{ runner.temp }}/coverage-windows.xml
             ${{ runner.temp }}/test-inventory.json
           if-no-files-found: error
           retention-days: 14
