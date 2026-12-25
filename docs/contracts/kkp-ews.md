@@ -35,6 +35,11 @@ To continue PARTIAL run, resubmit same EWS case URL. Worker
 checks approved OOXML `monitor.xlsx` index and exact existing
 paths against fresh inventory. It re-reads matching EWS originals and compares hashes
 with saved workbooks.
+Reading `monitor.xlsx`
+is bounded before parsing: compressed size cap, per-member and total
+expanded ZIP member caps, streamed rows with the 2001-row cap and Stop
+checks, and literal cell types only (`data_only=False`; formula strings
+are refused, cached values are not trusted).
 Changed or unverified existing workbook blocks continuation. Verified
 workbooks keep bytes, file identity and Mark of the Web. Add missing
 workbooks with no-replace moves, then refresh only derived monitor. Stop

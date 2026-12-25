@@ -35,6 +35,11 @@ from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, KKP_EWS_OUTPUT_FOLDER, kkp_ews_
 
 _MAX_CASE_ROWS = 2000
 _MAX_WORKBOOK_BYTES = 128 * 1024 * 1024
+_MAX_MONITOR_BYTES = 8 * 1024 * 1024
+# The monitor is a tiny derived index; bound the expanded OOXML parts so a
+# hostile package cannot allocate unbounded padded grids before row checks.
+_MAX_MONITOR_MEMBER_BYTES = 8 * 1024 * 1024
+_MAX_MONITOR_EXPANDED_BYTES = 32 * 1024 * 1024
 _REQUEST_TIMEOUT_MS = 60_000
 _WORKBOOK_READ_TIMEOUT_MS = 300_000
 _TRANSIENT_WINDOWS_ERRORS = (5, 32)
@@ -43,7 +48,6 @@ _UNBLOCK_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.5)
 _MAX_UNBLOCK_RETRY_FAILURES = 3
 _MAX_DOWNLOAD_RETRIES = 8
 _DOWNLOAD_RETRY_DELAY = 0.5
-_MAX_MONITOR_BYTES = 8 * 1024 * 1024
 _MONITOR_HEADERS = ('no', 'file name', 'Jenis Pajak', 'Masa Pajak')
 _XLSM_WORKBOOK_TYPE = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
 _CONTENT_TYPES_NS = '{http://schemas.openxmlformats.org/package/2006/content-types}'
@@ -1249,7 +1253,7 @@ def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
             existing[_ews_relative_path(planned[key])] = _fingerprint(workbook)
 
     if _safe_path(monitor).exists():
-        monitor_state, recorded = _read_monitor_xlsx(monitor, locked_file)
+        monitor_state, recorded = _read_monitor_xlsx(monitor, locked_file, check_cancel)
     else:
         if not existing:
             raise EwsRefused('existing_output')
@@ -1263,8 +1267,61 @@ def _resume_ews_output(final, rows, total, guard, directories, check_cancel):
     return existing, monitor_state, recorded
 
 
-def _read_monitor_xlsx(monitor, locked_file):
-    """Read the OOXML monitor index written by the current build."""
+def _monitor_package_bounds(payload):
+    """Refuse packages whose expanded ZIP members exceed the fixed monitor bounds."""
+    from io import BytesIO
+    from zipfile import BadZipFile, ZipFile
+
+    try:
+        with ZipFile(BytesIO(payload)) as package:
+            expanded = 0
+            for info in package.infolist():
+                if not 0 < info.file_size <= _MAX_MONITOR_MEMBER_BYTES:
+                    raise EwsRefused('existing_output')
+                expanded += info.file_size
+                if expanded > _MAX_MONITOR_EXPANDED_BYTES:
+                    raise EwsRefused('existing_output')
+    except (BadZipFile, ZlibError, OSError, ValueError) as error:
+        raise EwsRefused('existing_output') from error
+
+
+def _monitor_recorded_rows(book, check_cancel):
+    """Stream bounded, literal monitor rows; refuse anything the writer never emits."""
+    sheet = book['Monitor']
+    grid = []
+    for row in sheet.iter_rows(values_only=True):
+        check_cancel()
+        grid.append(row)
+        if len(grid) > _MAX_CASE_ROWS + 1:
+            raise EwsRefused('existing_output')
+    if (not grid or len(grid[0]) != len(_MONITOR_HEADERS)
+            or tuple(grid[0]) != _MONITOR_HEADERS):
+        raise EwsRefused('existing_output')
+    recorded = []
+    for index, row in enumerate(grid[1:], 1):
+        if len(row) != len(_MONITOR_HEADERS):
+            raise EwsRefused('existing_output')
+        number, filename, tax, period = row
+        # Blank cells read back as None; normalize them to ''.
+        filename, tax, period = (value if value is not None else ''
+                                 for value in (filename, tax, period))
+        if (not isinstance(number, (int, float)) or isinstance(number, bool)
+                or number != index
+                or not all(isinstance(value, str) and not value.startswith('=')
+                           for value in (filename, tax, period))):
+            raise EwsRefused('existing_output')
+        recorded.append((filename, tax, period))
+    return recorded
+
+
+def _read_monitor_xlsx(monitor, locked_file, check_cancel):
+    """Read the OOXML monitor index written by the current build.
+
+    The package is bounded before parsing (compressed and expanded member
+    sizes), rows stream with an explicit cap and Stop checks, and only
+    literal cell types are accepted: formulas are refused instead of
+    trusting cached values.
+    """
     from io import BytesIO
 
     from openpyxl import load_workbook
@@ -1275,37 +1332,21 @@ def _read_monitor_xlsx(monitor, locked_file):
         monitor_state = _fingerprint(monitor)
         if not 0 < monitor_state[2] <= _MAX_MONITOR_BYTES:
             raise EwsRefused('existing_output')
-        try:
-            book = load_workbook(BytesIO(stream.read(_MAX_MONITOR_BYTES + 1)), read_only=True,
-                                 data_only=True)
-        except (BadZipFile, ZlibError, OSError, ValueError, KeyError,
-                ElementTree.ParseError) as error:
-            # openpyxl signals damaged packages through several exception types.
-            raise EwsRefused('existing_output') from error
+        payload = stream.read(_MAX_MONITOR_BYTES + 1)
+    _monitor_package_bounds(payload)
+    try:
+        book = load_workbook(BytesIO(payload), read_only=True, data_only=False)
         try:
             if book.sheetnames != ['Monitor']:
                 raise EwsRefused('existing_output')
-            sheet = book['Monitor']
-            grid = tuple(sheet.iter_rows(values_only=True))
-            if (not grid or not 1 <= len(grid) <= _MAX_CASE_ROWS + 1
-                    or len(grid[0]) != len(_MONITOR_HEADERS)
-                    or tuple(grid[0]) != _MONITOR_HEADERS):
-                raise EwsRefused('existing_output')
-            recorded = []
-            for index, row in enumerate(grid[1:], 1):
-                if len(row) != len(_MONITOR_HEADERS):
-                    raise EwsRefused('existing_output')
-                number, filename, tax, period = row
-                # Blank cells read back as None; normalize them to ''.
-                filename, tax, period = (value if value is not None else ''
-                                         for value in (filename, tax, period))
-                if (not isinstance(number, (int, float)) or isinstance(number, bool)
-                        or number != index
-                        or not all(isinstance(value, str) for value in (filename, tax, period))):
-                    raise EwsRefused('existing_output')
-                recorded.append((filename, tax, period))
+            recorded = _monitor_recorded_rows(book, check_cancel)
         finally:
             book.close()
+    except (BadZipFile, ZlibError, OSError, ValueError, KeyError,
+            ElementTree.ParseError) as error:
+        # openpyxl signals damaged packages through several exception types,
+        # including malformed worksheet XML found mid-iteration.
+        raise EwsRefused('existing_output') from error
     return monitor_state, recorded
 
 

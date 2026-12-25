@@ -368,6 +368,96 @@ def test_existing_output_is_never_replaced(tmp_path, monkeypatch):
     assert list(scope.iterdir()) == [existing]
 
 
+def _write_monitor_workbook(path, rows):
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = 'Monitor'
+    sheet.append(kkp_ews._MONITOR_HEADERS)
+    for index, row in enumerate(rows, 1):
+        sheet.append((index, *row))
+    book.save(path)
+
+
+def _read_monitor(path, check_cancel=lambda: None):
+    from spt_desktop.output_windows import locked_file
+
+    return kkp_ews._read_monitor_xlsx(path, locked_file, check_cancel)
+
+
+def test_monitor_reader_accepts_literal_rows(tmp_path):
+    monitor = tmp_path / 'monitor.xlsx'
+    rows = [('a.xlsm', 'PPh Badan', 'Januari - Desember 2025'),
+            ('b.xlsm', 'PPh Pasal 21', 'Januari 2025')]
+    _write_monitor_workbook(monitor, rows)
+    monitor_state, recorded = _read_monitor(monitor)
+    assert recorded == rows
+    assert monitor_state[2] == monitor.stat().st_size
+
+
+def test_monitor_reader_refuses_formula_cells(tmp_path):
+    monitor = tmp_path / 'monitor.xlsx'
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = 'Monitor'
+    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append((1, '=SUM(A1)', 'PPh Badan', 'Januari 2025'))
+    book.save(monitor)
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
+def test_monitor_reader_refuses_oversized_expanded_members(tmp_path):
+    monitor = tmp_path / 'monitor.xlsx'
+    with ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:
+        hostile.writestr('xl/worksheets/sheet1.xml',
+                         b'<' + b'0' * (kkp_ews._MAX_MONITOR_MEMBER_BYTES + 1))
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
+def test_monitor_reader_refuses_rows_beyond_the_cap(tmp_path):
+    monitor = tmp_path / 'monitor.xlsx'
+    _write_monitor_workbook(monitor, [(f'f{index}.xlsm', 'PPh Badan', 'Januari 2025')
+                                      for index in range(kkp_ews._MAX_CASE_ROWS + 2)])
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
+def test_monitor_reader_refuses_malformed_worksheet_xml(tmp_path):
+    monitor = tmp_path / 'monitor.xlsx'
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = 'Monitor'
+    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append((1, 'a.xlsm', 'PPh Badan', 'Januari 2025'))
+    payload = io.BytesIO()
+    book.save(payload)
+    with ZipFile(payload) as original, ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:
+        for info in original.infolist():
+            data = original.read(info.filename)
+            if info.filename == 'xl/worksheets/sheet1.xml':
+                data = data.replace(b'</row>', b'</row', 1)
+            hostile.writestr(info, data)
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
+def test_monitor_reader_honors_stop_during_iteration(tmp_path):
+    from coretax_browser import CaptureCancelled
+
+    monitor = tmp_path / 'monitor.xlsx'
+    _write_monitor_workbook(monitor, [(f'f{index}.xlsm', 'PPh Badan', 'Januari 2025')
+                                      for index in range(50)])
+    calls = count()
+
+    def stop():
+        if next(calls) >= 2:
+            raise CaptureCancelled('synthetic stop')
+
+    with pytest.raises(CaptureCancelled):
+        _read_monitor(monitor, stop)
+
+
 
 def test_browser_rejects_requests_from_a_page_outside_the_case(context):
     page = context.new_page()
