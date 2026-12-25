@@ -38,19 +38,20 @@ PAYLOADS = [
 ]
 
 
+def normalized_text(value):
+    return value.replace('\r\n', '\n').replace('\r', '\n') if isinstance(value, str) else value
+
+
 def assert_literal(cell, payload):
     # XML parsers may normalize a lone CR to LF; what matters is literal text,
     # not a formula, and no active link.
-    normalized = payload.replace('\r\n', '\n').replace('\r', '\n')
-    assert cell.value in (payload, normalized), (cell.value, payload)
+    assert cell.value in (payload, normalized_text(payload)), (cell.value, payload)
     assert cell.data_type == 's'
     assert cell.hyperlink is None
 
 
 def external_links(path):
     """Sheet/coordinate hyperlinks plus stable external workbook-link identities."""
-    from openpyxl import load_workbook
-
     workbook = load_workbook(path, keep_links=True)
     try:
         links = set()
@@ -86,100 +87,115 @@ def assert_link_inventory(path, baseline_path):
                    for _, _, target, _ in links)
 
 
-@pytest.mark.parametrize('payload', PAYLOADS)
-def test_template_cell_writer_keeps_payload_literal_after_save(tmp_path, payload):
+def build_baseline_and_payload(tmp_path, payload, build):
     paths = {}
     for name, value in (('baseline', 'SYNTHETIC BASELINE'), ('payload', payload)):
-        workbook = Workbook()
-        template_write(workbook.active, 1, 1, value)
-        paths[name] = tmp_path / f'{name}.xlsx'
-        workbook.save(paths[name])
-        workbook.close()
+        paths[name] = build(tmp_path, name, value)
+    return paths
 
+
+def assert_payload_workbook(tmp_path, payload, build, check):
+    paths = build_baseline_and_payload(tmp_path, payload, build)
     reopened = load_workbook(paths['payload'], keep_links=False)
     try:
-        assert_literal(reopened.active['A1'], payload)
+        check(reopened)
     finally:
         reopened.close()
     assert_link_inventory(paths['payload'], paths['baseline'])
+
+
+def matching_literal_cells(workbook, payload, *, sheet=None):
+    expected = normalized_text(payload)
+    worksheets = [workbook[sheet]] if sheet is not None else workbook.worksheets
+    return [cell for ws in worksheets for row in ws.iter_rows() for cell in row
+            if normalized_text(cell.value) == expected]
+
+
+def read_diag_rows(root):
+    raw = '\n'.join(path.read_text(encoding='utf-8')
+                    for path in (root / 'logs').glob('diag-*.jsonl'))
+    return raw, [json.loads(line) for line in raw.splitlines()]
+
+
+@pytest.mark.parametrize('payload', PAYLOADS)
+def test_template_cell_writer_keeps_payload_literal_after_save(tmp_path, payload):
+    def build(root, name, value):
+        workbook = Workbook()
+        template_write(workbook.active, 1, 1, value)
+        path = root / f'{name}.xlsx'
+        workbook.save(path)
+        workbook.close()
+        return path
+
+    assert_payload_workbook(tmp_path, payload, build,
+                            lambda workbook: assert_literal(workbook.active['A1'], payload))
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
 def test_generic_administration_and_detail_export_keep_payload_literal(tmp_path, payload):
-    paths = {}
-    for name, value in (('baseline', 'SYNTHETIC BASELINE'), ('payload', payload)):
+    def build(root, name, value):
         run = fixture_run()
         run['records'][0]['sections'][0]['fields'][0]['value'] = value
         run['records'][0]['meta']['Model SPT'] = value
         original = deepcopy(run)
-        paths[name] = tmp_path / f'{name}.xlsx'
-        exporter.export_workbook(run, paths[name])
+        path = root / f'{name}.xlsx'
+        exporter.export_workbook(run, path)
         assert run == original
+        return path
 
-    reopened = load_workbook(paths['payload'], keep_links=False)
-    try:
-        assert_literal(reopened['Daftar SPT']['E5'], payload)
-        assert_literal(reopened.worksheets[3]['C7'], payload)
-    finally:
-        reopened.close()
-    assert_link_inventory(paths['payload'], paths['baseline'])
+    def check(workbook):
+        assert_literal(workbook['Daftar SPT']['E5'], payload)
+        assert_literal(workbook.worksheets[3]['C7'], payload)
+
+    assert_payload_workbook(tmp_path, payload, build, check)
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
 def test_resume_layout_keeps_payload_literal(tmp_path, payload):
-    paths = {}
-    for name, value in (('baseline', 'SYNTHETIC BASELINE'), ('payload', payload)):
+    def build(root, name, value):
         run = fixture_run()
         run['taxpayer_name'] = value
         run['scope_description'] = value
-        folder = tmp_path / name
+        folder = root / name
         exporter.export_split_workbooks(run, folder)
-        paths[name] = folder / 'resume.xlsx'
+        return folder / 'resume.xlsx'
 
-    reopened = load_workbook(paths['payload'], keep_links=False)
-    try:
+    def check(workbook):
         # resume_format.xlsx owns these slots: identity at B4, scope text at B11.
-        assert_literal(reopened['Ringkasan']['B4'], payload)
-        assert_literal(reopened['Ringkasan']['B11'], payload)
-    finally:
-        reopened.close()
-    assert_link_inventory(paths['payload'], paths['baseline'])
+        assert_literal(workbook['Ringkasan']['B4'], payload)
+        assert_literal(workbook['Ringkasan']['B11'], payload)
+
+    assert_payload_workbook(tmp_path, payload, build, check)
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
 def test_masa_ppn_template_keeps_payload_literal_after_save(tmp_path, payload):
-    paths = {}
-    for name, value in (('baseline', 'SYNTHETIC BASELINE'), ('payload', payload)):
+    def build(root, name, value):
         identity = {'field': 'Masa Pajak', 'label': 'Masa Pajak', 'value': value}
         amount = {'field': '', 'label': 'PPN kurang atau (lebih) bayar (III.A - III.B - III.C - III.D)',
                   'value': value}
-        folder = tmp_path / name
+        folder = root / name
         folder.mkdir()
         workbook, _, source = export_ppn(folder, [section('Induk', fields=[identity, amount])])
         try:
             assert [field['value'] for field in source['records'][0]['sections'][0]['fields']] == [value] * 2
         finally:
             workbook.close()
-        paths[name] = folder / 'SPT Masa PPN/SPT_PPN_Januari 2025_Normal.xlsx'
+        return folder / 'SPT Masa PPN/SPT_PPN_Januari 2025_Normal.xlsx'
 
-    reopened = load_workbook(paths['payload'], keep_links=False)
-    try:
-        assert_literal(reopened['Induk']['D4'], payload)
-        assert_literal(reopened['Induk']['E45'], payload)
-    finally:
-        reopened.close()
-    assert_link_inventory(paths['payload'], paths['baseline'])
+    def check(workbook):
+        assert_literal(workbook['Induk']['D4'], payload)
+        assert_literal(workbook['Induk']['E45'], payload)
+
+    assert_payload_workbook(tmp_path, payload, build, check)
 
 
 @pytest.mark.parametrize('payload', [p for p in PAYLOADS if '\r' not in p])
 def test_faktur_workbook_keeps_csv_payload_literal_and_raw_csv_bytes(tmp_path, payload):
-    import csv
-
     from spt_desktop.faktur_excel import write_faktur_workbook
 
-    destinations, raw = {}, {}
-    for name, value in (('baseline', 'SYNTHETIC BASELINE'), ('payload', payload)):
-        source = tmp_path / name / 'faktur'
+    def build(root, name, value):
+        source = root / 'faktur'
         source.mkdir(parents=True)
         files = {}
         for filename, header in (
@@ -188,26 +204,21 @@ def test_faktur_workbook_keeps_csv_payload_literal_and_raw_csv_bytes(tmp_path, p
             with (source / filename).open('w', encoding='utf-8', newline='') as stream:
                 csv.writer(stream).writerows([header, ('001', value)])
             files[filename] = (source / filename).read_bytes()
-        destinations[name] = tmp_path / name / 'Faktur.xlsx'
-        write_faktur_workbook(source, sorted(files), destinations[name], lambda: None)
+        destination = root / 'Faktur.xlsx'
+        write_faktur_workbook(source, sorted(files), destination, lambda: None)
         # Re-read after the write: the source CSVs must be unchanged raw evidence.
-        raw[name] = {filename: (source / filename).read_bytes() for filename in files}
-        assert raw[name] == files
+        assert {filename: (source / filename).read_bytes() for filename in files} == files
+        return destination
 
-    reopened = load_workbook(destinations['payload'], keep_links=False)
-    try:
-        seen = [cell for sheet in reopened for row in sheet.iter_rows()
-                for cell in row if cell.value == payload]
+    def check(workbook):
+        seen = matching_literal_cells(workbook, payload)
         assert len(seen) == 2
         assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
-    finally:
-        reopened.close()
-    assert_link_inventory(destinations['payload'], destinations['baseline'])
+
+    assert_payload_workbook(tmp_path, payload, build, check)
 
 
 def test_faktur_workbook_refuses_a_payload_it_cannot_read_back_unchanged(tmp_path):
-    import csv
-
     from spt_desktop.faktur import FakturIncomplete
     from spt_desktop.faktur_excel import write_faktur_workbook
 
@@ -227,27 +238,23 @@ def test_pph21_template_keeps_payload_literal_after_save(tmp_path, payload):
     from support_masa_binding import reference_geometry
     from support_templates import table
 
-    paths = {}
-    for name, value in (('baseline', 'SYNTHETIC BASELINE'), ('payload', payload)):
+    def build(root, name, value):
         row = ['1', '0000000000000002', value, 'SYNTHETIC', '02-01-2025', '21-100-01', '1.234,50',
                '123,45', 'SYNTHETIC FACILITY', 'SYNTHETIC COUNTRY', '0000000000000002000001',
                '411121-100', 'SYNTHETIC STATUS']
         run = run_for([section('L-IB', tables=[table('BPA1', [row])])])
-        folder = tmp_path / name
+        folder = root / name
         with reference_geometry():
             exporter.export_split_workbooks(run, folder)
         coretax.verify_outputs(run, folder)
-        paths[name] = folder / 'SPT Masa 21/SPT_21_Januari 2025_Normal.xlsx'
+        return folder / 'SPT Masa 21/SPT_21_Januari 2025_Normal.xlsx'
 
-    reopened = load_workbook(paths['payload'], keep_links=False)
-    try:
-        seen = [cell for cells in reopened['L-IB'].iter_rows() for cell in cells
-                if isinstance(cell.value, str) and cell.value.strip('\r\n') == payload.lstrip('\r\n')]
+    def check(workbook):
+        seen = matching_literal_cells(workbook, payload, sheet='L-IB')
         assert len(seen) == 1
         assert_literal(seen[0], payload)
-    finally:
-        reopened.close()
-    assert_link_inventory(paths['payload'], paths['baseline'])
+
+    assert_payload_workbook(tmp_path, payload, build, check)
 
 
 @pytest.mark.parametrize('payload', PAYLOADS)
@@ -256,22 +263,20 @@ def test_corporate_control_row_keeps_payload_literal(tmp_path, payload):
 
     admitted, value = _literal_control(payload)
     assert admitted and value == payload
-    paths = {}
-    for name, cell_value in (('baseline', 'SYNTHETIC BASELINE'), ('payload', payload)):
+
+    def build(root, name, cell_value):
         workbook = Workbook()
         _write_control_row(workbook.active, 1, 'SYNTHETIC CAPTION', cell_value, width=4)
-        paths[name] = tmp_path / f'{name}.xlsx'
-        workbook.save(paths[name])
+        path = root / f'{name}.xlsx'
+        workbook.save(path)
         workbook.close()
+        return path
 
-    reopened = load_workbook(paths['payload'], keep_links=False)
-    try:
-        assert_literal(reopened.active.cell(1, 1), 'SYNTHETIC CAPTION')
-        assert_literal(reopened.active.cell(1, 4), payload)
-    finally:
-        reopened.close()
-    assert_link_inventory(paths['payload'], paths['baseline'])
+    def check(workbook):
+        assert_literal(workbook.active.cell(1, 1), 'SYNTHETIC CAPTION')
+        assert_literal(workbook.active.cell(1, 4), payload)
 
+    assert_payload_workbook(tmp_path, payload, build, check)
 
 def test_corporate_control_rejects_control_characters_and_non_text():
     from coretax_badan_template import _literal_control
@@ -332,8 +337,6 @@ def test_link_inventory_helper_rejects_moved_duplicated_and_transformed_targets(
 
 @pytest.mark.parametrize('field', ['status', 'operation'])
 def test_diagnostics_drops_nested_and_container_values_without_stringifying(tmp_path, field):
-    import json
-
     secret = 'SYNTHETIC_SECRET_NESTED'
     calls = []
 
@@ -353,8 +356,7 @@ def test_diagnostics_drops_nested_and_container_values_without_stringifying(tmp_
     assert results == [True] * len(values)
     assert sentinel is True
     assert calls == []
-    rows = [json.loads(line) for path in sorted((tmp_path / 'logs').glob('diag-*.jsonl'))
-            for line in path.read_text(encoding='utf-8').splitlines()]
+    raw, rows = read_diag_rows(tmp_path)
     started = [row for row in rows if row['event'] == 'operation.started']
     assert len(started) == len(values)
     assert all(field not in row for row in started)
@@ -364,19 +366,7 @@ def test_diagnostics_drops_nested_and_container_values_without_stringifying(tmp_
     assert len(control) == 1
     assert (control[0]['status'], control[0]['exit_code']) == ('COMPLETE', 0)
     assert [row['sequence'] for row in rows] == list(range(1, len(rows) + 1))
-    data = '\n'.join(path.read_text(encoding='utf-8')
-                     for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
-    assert secret not in data
-
-
-def normalized_text(value):
-    return value.replace('\r\n', '\n').replace('\r', '\n') if isinstance(value, str) else value
-
-
-def matching_literal_cells(workbook, payload):
-    expected = normalized_text(payload)
-    return [cell for sheet in workbook for row in sheet.iter_rows() for cell in row
-            if normalized_text(cell.value) == expected]
+    assert secret not in raw
 
 
 PUBLICATION_PAYLOADS = [PAYLOADS[0], PAYLOADS[1], PAYLOADS[-1]]
@@ -502,39 +492,40 @@ def test_unifikasi_full_template_appendices_keep_payload_literal(tmp_path, paylo
         caption = reference[form]['B3'].value if form != 'Lampiran I' else form
     finally:
         reference.close()
-    row = []
-    for header in headers:
-        label = str(header).casefold()
-        if label.rstrip('.') == 'no':
-            value = '1'
-        elif any(token in label for token in ('npwp', 'nik', 'nitku', 'identitas', 'tempat kegiatan')):
-            value = '0000000000000002000001' if 'nitku' in label or 'tempat kegiatan' in label else '0000000000000002'
-        elif 'tanggal' in label:
-            value = '02-01-2025'
-        elif '%' in label or 'tingkat' in label:
-            value = '2,00'
-        elif any(token in label for token in ('(rp)', 'dpp', 'harga jual', 'pajak penghasilan',
-                                              'dasar pengenaan')):
-            value = '1.234,50'
-        else:
-            value = payload
-        row.append(value)
-    table = {'name': str(caption), 'headers': list(headers), 'rows': [row], 'complete': True}
-    run = source_run('PPh Unifikasi', [section(form, tables=[table])])
-    original = deepcopy(run)
-    folder = tmp_path / 'export'
-    workbook = export('PPh Unifikasi', run, folder)
-    assert run == original
-    try:
+
+    def build(root, name, value):
+        row = []
+        for header in headers:
+            label = str(header).casefold()
+            if label.rstrip('.') == 'no':
+                cell_value = '1'
+            elif any(token in label for token in ('npwp', 'nik', 'nitku', 'identitas', 'tempat kegiatan')):
+                cell_value = '0000000000000002000001' if 'nitku' in label or 'tempat kegiatan' in label else '0000000000000002'
+            elif 'tanggal' in label:
+                cell_value = '02-01-2025'
+            elif '%' in label or 'tingkat' in label:
+                cell_value = '2,00'
+            elif any(token in label for token in ('(rp)', 'dpp', 'harga jual', 'pajak penghasilan',
+                                                  'dasar pengenaan')):
+                cell_value = '1.234,50'
+            else:
+                cell_value = value
+            row.append(cell_value)
+        appendix_table = {'name': str(caption), 'headers': list(headers), 'rows': [row], 'complete': True}
+        run = source_run('PPh Unifikasi', [section(form, tables=[appendix_table])])
+        original = deepcopy(run)
+        folder = root / name
+        workbook = export('PPh Unifikasi', run, folder)
+        assert run == original
+        workbook.close()
+        return folder / TYPES['PPh Unifikasi']['path']
+
+    def check(workbook):
         seen = matching_literal_cells(workbook, payload)
         assert seen
         assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
-    finally:
-        workbook.close()
-    path = folder / TYPES['PPh Unifikasi']['path']
-    links, external = external_links(path)
-    assert external == set()
-    assert not any(target and payload in target for _, _, target, _ in links)
+
+    assert_payload_workbook(tmp_path, payload, build, check)
 
 
 @pytest.mark.parametrize(('role', 'event'), [
@@ -560,10 +551,8 @@ def test_diagnostics_exception_nested_values_stay_private_across_roles_and_event
                                       nested={'cookie': secret}) is True
             assert log.flush()
 
-    raw = '\n'.join(path.read_text(encoding='utf-8')
-                    for path in (root / 'logs').glob('diag-*.jsonl'))
+    raw, rows = read_diag_rows(root)
     assert secret not in raw and 'authorization' not in raw and 'SYNTHETIC_NOTE_' not in raw
-    rows = [json.loads(line) for line in raw.splitlines()]
     row = next(row for row in rows if row['event'] == event)
     assert row['role'] == role and row['status'] == 'ERROR' and row['exit_code'] == 1
     assert set(row['error']) <= {'type', 'frames', 'errno', 'winerror'}
@@ -596,10 +585,8 @@ def test_probe_and_boundary_diagnostics_drop_nested_sensitive_fields(tmp_path, m
                                       nested={'password': secret}, error=caught) is True
             assert log.flush()
 
-    raw = '\n'.join(path.read_text(encoding='utf-8')
-                    for path in (tmp_path / 'logs').glob('diag-*.jsonl'))
+    raw, rows = read_diag_rows(tmp_path)
     assert secret not in raw and 'authorization' not in raw and 'nested' not in raw
-    rows = [json.loads(line) for line in raw.splitlines()]
     probe = next(row for row in rows if row['event'] == 'table.browser_rpc_probe')
     assert (probe['table_rpc_stage'], probe['table_rpc_state']) == ('before_previous_lookup', 'absent')
     assert not {'url', 'selector', 'nested', 'payload'} & probe.keys()
