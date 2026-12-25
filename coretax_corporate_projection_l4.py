@@ -1,6 +1,7 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
+from coretax_corporate_projection_base import coerce_text
 CORPORATE_L4_FOOTER_URL = _core.CORPORATE_L4_FOOTER_URL
 CORPORATE_L4_GRID_URL = _core.CORPORATE_L4_GRID_URL
 CORPORATE_L4_REFERENCE_URLS = _core.CORPORATE_L4_REFERENCE_URLS
@@ -391,11 +392,7 @@ def _l4_source_contract(form, *, pages, page_sources, footers, event, catalogs, 
 
 
 def _l4_text(value):
-    if value is None:
-        return ''
-    if type(value) is not str:
-        raise _UnsupportedMetadata('unsupported_corporate_l4_text')
-    return value
+    return coerce_text(value, code='unsupported_corporate_l4_text')
 
 
 def _l4_usd(value):
