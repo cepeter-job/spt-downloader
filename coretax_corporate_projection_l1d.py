@@ -1,6 +1,7 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import BALANCE_SHEET_SECTION, TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
+from coretax_corporate_projection_base import coerce_integer
 L1D_OMISSION_LAYOUT = _core.L1D_OMISSION_LAYOUT
 ORIGIN = _core.ORIGIN
 _CorporateNumber = _core._CorporateNumber
@@ -110,14 +111,10 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
 
 
 def _l1d_integer(value, *, nullish=False):
-    if value is None and nullish:
-        return 0
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l1d_numeric_type')
-    number = _decimal(value)
-    if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
-        raise _UnsupportedMetadata('unsupported_corporate_l1d_numeric_precision')
-    return int(number)
+    return coerce_integer(
+        value, nullish=nullish,
+        type_code='unsupported_corporate_l1d_numeric_type',
+        precision_code='unsupported_corporate_l1d_numeric_precision')
 
 
 def _l1d_source_contract(root, payload, event, proof):
