@@ -80,7 +80,7 @@ run on Windows runners. Its design and limits are in the
    coverage or native captures that do not yet qualify.
 4. **Write and read back private results.** [`save_output`](../coretax.py) runs
    [`export_split_workbooks`](../coretax_exporter.py), verifies the set through
-   `verify_outputs`, writes `run.json`, then publishes the set from staging.
+   `verify_outputs`, streams bounded `run.json` into staging, then publishes the set from staging.
    [`pdf_custody`](../coretax_pdf.py) holds verified PDF streams during the process.
 5. **Publish desktop results and finish the job.** The worker calls
    [`existing_outputs` and `publish_workbooks`](../spt_desktop/output.py), asks

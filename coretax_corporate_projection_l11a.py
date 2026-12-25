@@ -1,7 +1,7 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-from coretax_corporate_projection_base import coerce_integer
+from coretax_corporate_projection_base import coerce_integer, coerce_text
 CORPORATE_L11A_GRID_URLS = _core.CORPORATE_L11A_GRID_URLS
 CORPORATE_L11A_REFERENCE_URLS = _core.CORPORATE_L11A_REFERENCE_URLS
 CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
@@ -504,11 +504,7 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
         provenance.append(entry)
 
     def text(value):
-        if value is None:
-            return ''
-        if type(value) is not str:
-            raise _UnsupportedMetadata('unsupported_corporate_l11a_text')
-        return value
+        return coerce_text(value, code='unsupported_corporate_l11a_text')
 
     def number(value, fraction=0):
         if value is None:

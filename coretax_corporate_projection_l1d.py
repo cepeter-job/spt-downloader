@@ -1,7 +1,7 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import BALANCE_SHEET_SECTION, TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-from coretax_corporate_projection_base import coerce_integer
+from coretax_corporate_projection_base import coerce_integer, coerce_ordered_sum
 L1D_OMISSION_LAYOUT = _core.L1D_OMISSION_LAYOUT
 ORIGIN = _core.ORIGIN
 _CorporateNumber = _core._CorporateNumber
@@ -223,12 +223,7 @@ def _l1d_source_contract(root, payload, event, proof):
 
 
 def _l1d_sum(values):
-    result = 0
-    for value in values:
-        result += value
-        if abs(result) > _MAX_INTEGER:
-            raise _UnsupportedMetadata('unsafe_corporate_l1d_ordered_sum')
-    return result
+    return coerce_ordered_sum(values, code='unsafe_corporate_l1d_ordered_sum')
 
 
 def l1d_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):

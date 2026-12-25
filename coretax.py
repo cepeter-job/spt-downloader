@@ -360,8 +360,9 @@ def _publish_output(staging, folder, names, run, verified_digests):
     # Bind the manifest and all published files to their verified staging bytes.
     if set(names) != set(verified_digests) or len(names) != len(verified_digests):
         raise ValueError('Published file digest declarations differ from the selected set')
-    expected_manifest = coretax_run_json.encode_run_json(run)
-    if coretax_run_json.read_run_json_bytes(staging / 'run.json') != expected_manifest:
+    expected_manifest = coretax_run_json.run_json_sha256(run)
+    if (verified_digests['run.json'] != expected_manifest
+            or _verified_digest(staging / 'run.json') != expected_manifest):
         raise ValueError('Staged run.json differs from the verified export manifest')
     backup = staging / 'backup'
     backup.mkdir()
@@ -386,7 +387,7 @@ def _publish_output(staging, folder, names, run, verified_digests):
         verify_outputs(run, folder, staging=staging)
         if any(_verified_digest(folder / name) != verified_digests[name] for name in names):
             raise ValueError('Published output bytes differ from the verified digest')
-        if coretax_run_json.read_run_json_bytes(folder / 'run.json') != expected_manifest:
+        if _verified_digest(folder / 'run.json') != expected_manifest:
             raise ValueError('Published run.json differs from the verified export manifest')
     except BaseException as error:
         diagnostics.record('publish.rollback', phase='rollback', error=error, level='WARNING')
@@ -435,8 +436,10 @@ def save_output(run, folder, *, json_source=None):
             verify_outputs(saved_run, staging)
             names = [*current['output_json'], *files, 'run.json']
             verified_digests = {name: _verified_digest(staging / name) for name in names[:-1]}
-            (staging / 'run.json').write_bytes(coretax_run_json.encode_run_json(saved_run))
-            verified_digests['run.json'] = _verified_digest(staging / 'run.json')
+            run_json = staging / 'run.json'
+            with run_json.open('wb') as stream:
+                coretax_run_json.write_run_json(stream, saved_run)
+            verified_digests['run.json'] = _verified_digest(run_json)
             _check_output_scope(run, folder, staging)
             # Simpan staging/backup sejak publikasi dimulai agar interupsi atau
             # rollback yang terhalang tetap menyisakan bahan pemulihan.
@@ -719,6 +722,9 @@ def parser():
                      help='Compare direct submitted-list pages with a fresh, owned --inventory-only browser traversal')
     cli.add_argument('--direct-pagination-baseline', type=Path, metavar='INVENTORY_JSON',
                      help='Skip verified submitted-list pages using a private matching pilot inventory')
+    cli.add_argument('--direct-concurrency', type=int, default=1, metavar='1..4',
+                     help='Fetch up to N verified submitted-list tail pages concurrently in the page '
+                          '(default 1 = sequential; applies with --direct-pagination-baseline)')
     spt_scope = cli.add_mutually_exclusive_group()
     spt_scope.add_argument('--spt-only', choices=tuple(SPT_ONLY_CHOICES),
                            help='Capture details for one SPT tax type only '
@@ -936,6 +942,8 @@ def _validate_cli_mode_flags(cli, args):
     if args.direct_pagination_baseline and (
             args.pilot_direct_pagination or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--direct-pagination-baseline requires a fresh run with an owned browser')
+    if not 1 <= args.direct_concurrency <= 4:
+        cli.error('--direct-concurrency must be between 1 and 4')
     if args.l3b_api_first and (
             args.detail_source != 'json-first' or not args.spt_badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
@@ -1142,6 +1150,8 @@ def _collect_fresh_run(args, work_page, npwp, year, folder):
     pilot_options = {'direct_pagination_pilot': True} if args.pilot_direct_pagination else {}
     if args.direct_pagination_baseline:
         pilot_options['direct_pagination_baseline'] = args.direct_pagination_baseline
+    if args.direct_concurrency != 1:
+        pilot_options['direct_concurrency'] = args.direct_concurrency
     return collect_inventory(work_page, npwp, year, args.year_basis, folder, max_pages=args.max_pages,
                              **pilot_options)
 

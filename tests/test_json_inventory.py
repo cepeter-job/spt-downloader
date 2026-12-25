@@ -516,7 +516,8 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
                               restored_api_period=None, page_sizes=None, initial_page_size=2,
                               readiness_defect=None, listing_rows=None, listing_displays=None,
                               search_language='id-ID', search_redirect=False,
-                              direct_pilot=False, pilot_defect=None, timezone_id='Asia/Jakarta'):
+                              direct_pilot=False, pilot_defect=None, pilot_defect_offsets=None,
+                              timezone_id='Asia/Jakarta'):
     """Return only synthetic pages; abort every unregistered network target."""
     from contextlib import contextmanager
     from urllib.parse import urlsplit
@@ -775,25 +776,27 @@ def synthetic_listing_browser(browser, monkeypatch, *, unknown=False, unsafe=Fal
                         assert request.header_value('request_from') == SOURCE_URL
                         metrics['pilot_requests'].append(data)
                         total = len(candidates)
-                        if pilot_defect == 'http':
+                        defect = pilot_defect if (
+                            pilot_defect_offsets is None or data['First'] in pilot_defect_offsets) else None
+                        if defect == 'http':
                             route.fulfill(status=403)
                             return
-                        if pilot_defect == 'redirect':
+                        if defect == 'redirect':
                             route.fulfill(status=302, headers={'Location': 'https://untrusted.invalid/redirect'})
                             return
-                        if pilot_defect == 'order':
+                        if defect == 'order':
                             data_rows = list(reversed(data_rows))
-                        elif pilot_defect == 'ids':
+                        elif defect == 'ids':
                             data_rows = [dict(row, RecordId='fixture-different') if i == 0 else row
                                          for i, row in enumerate(data_rows)]
-                        elif pilot_defect == 'metadata':
+                        elif defect == 'metadata':
                             data_rows = [dict(row, OfficerName='Changed fixture name') for row in data_rows]
-                        elif pilot_defect == 'total':
+                        elif defect == 'total':
                             total += 1
-                        elif pilot_defect == 'foreign_taxpayer':
+                        elif defect == 'foreign_taxpayer':
                             data_rows = [dict(row, TaxpayerAggregateIdentifier='fixture-other-taxpayer')
                                          for row in data_rows]
-                        elif pilot_defect == 'status':
+                        elif defect == 'status':
                             data_rows = [dict(row, ReturnSheetStatusCode='DRAFT') for row in data_rows]
                         route.fulfill(json=envelope(data_rows, total=total))
                         return

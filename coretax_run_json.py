@@ -3,12 +3,16 @@
 The CLI and desktop aggregate checkpoint keeps its historical JSON shape, but
 compact UTF-8 serialization fits observed full-scope runs inside the existing
 128 MiB reader bound. Every in-repo run.json writer and reader uses this module
-so oversized files fail closed with one fixed message.
+so oversized files fail closed with one fixed message. Production writers stream
+encoded chunks directly to their owned staging file instead of materializing the
+whole JSON string and UTF-8 buffer first (issue #567).
 """
+import hashlib
 import json
 from pathlib import Path
 
 RUN_JSON_MAX_BYTES = 128 * 1024 * 1024
+RUN_JSON_WRITE_BATCH_BYTES = 64 * 1024
 RUN_JSON_TOO_LARGE = 'run.json exceeds the supported 128 MiB checkpoint bound'
 
 
@@ -16,12 +20,69 @@ class RunJsonTooLarge(ValueError):
     """A run.json checkpoint exceeds the shared 128 MiB bound."""
 
 
+def _run_json_chunks(value):
+    """Yield compact JSON text chunks matching json.dumps without joining them.
+
+    The standard one-shot C encoder buffers the full JSON result. The iterative
+    encoder keeps only its generator state and one emitted chunk, which is the
+    issue #567 bounded-memory path while preserving identical compact output.
+    """
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'))
+    yield from encoder.iterencode(value)
+
+
+def iter_run_json_bytes(value):
+    """Yield exact compact UTF-8 chunks while enforcing the shared byte bound."""
+    total = 0
+    for chunk in _run_json_chunks(value):
+        raw = chunk.encode('utf-8')
+        total += len(raw)
+        if total > RUN_JSON_MAX_BYTES:
+            raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
+        yield raw
+
+
+def write_run_json(stream, value):
+    """Stream one bounded checkpoint into an already-owned binary file.
+
+    Small iterative chunks are combined into bounded <=64 KiB writes; a
+    single larger scalar chunk is written directly after the byte-bound check.
+    """
+    total = 0
+    pending = bytearray()
+    for raw in iter_run_json_bytes(value):
+        total += len(raw)
+        if len(raw) >= RUN_JSON_WRITE_BATCH_BYTES:
+            if pending:
+                stream.write(bytes(pending))
+                pending = bytearray()
+            stream.write(raw)
+        else:
+            if len(pending) + len(raw) > RUN_JSON_WRITE_BATCH_BYTES:
+                stream.write(bytes(pending))
+                pending = bytearray()
+            pending.extend(raw)
+    if pending:
+        stream.write(bytes(pending))
+    return total
+
+
+def run_json_sha256(value):
+    """Return the SHA-256 digest of the exact streamed checkpoint bytes."""
+    digest = hashlib.sha256()
+    for raw in iter_run_json_bytes(value):
+        digest.update(raw)
+    return digest.digest()
+
+
 def encode_run_json(value):
-    """Serialize one run.json checkpoint within the shared reader bound."""
-    raw = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    if len(raw) > RUN_JSON_MAX_BYTES:
-        raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
-    return raw
+    """Return one bounded checkpoint in memory for compatibility and tests.
+
+    Production file writers use ``write_run_json`` instead. This helper still
+    checks the bound while iterating chunks, but returning bytes necessarily
+    materializes the final compact result.
+    """
+    return b''.join(iter_run_json_bytes(value))
 
 
 def read_run_json_bytes(path):
