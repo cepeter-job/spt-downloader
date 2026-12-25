@@ -238,7 +238,8 @@ independent reference.
 
 The full Windows suite is now also instrumented inside the Python parent
 process. Artifact `windows-coverage-<serial/shard>-python<versi>-<commit>-attempt<nomor>`
-stores hidden raw data, JSON/XML reports and the original inventory. The
+stores hidden raw data and the original inventory; per-shard JSON/XML reports
+are not generated because the package job combines the raw data itself. The
 package job checks the passing Windows union from the same run/attempt before
 combining explicitly declared slots. `coverage-policy.json` sets global and
 per-module line/branch floors and 80% changed executable production lines.
