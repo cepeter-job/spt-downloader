@@ -9,16 +9,18 @@ When the window opens, the editor fills these defaults:
 
 - **Document Version**: `Normal`.
 - **Audit Purpose**: `Menguji Kepatuhan` (the only available choice).
-- **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the year on the main
-  form, or the current year when the main year is invalid. Both fields cannot
-  be changed.
+- **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the app's last
+  validated SPT scope year (initialized to the current year), not from an
+  editable main-form field. Both fields cannot be changed.
 - **Working Papers**: all 14 working papers are selected by default and the
   selection cannot be changed.
 - **Positions and Description** and **Supporting Notes**: empty.
 
-This matches the Coretax KKP Generator, which uses start month `01`, end month
-`12`, and the year from the main form or the current year. Defaults only fill
-the local draft; the operator can still change other fields before saving.
+This matches the Coretax KKP Generator default (`01`-`12` for the same
+app-provided scope year, or the current year). The Audit Program tool is
+independent of the SPT download scope and case-bound by the Coretax Case Flow
+link. Defaults only fill the local draft; the operator can still change other
+fields before saving.
 
 ## Interface functions
 
