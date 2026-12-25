@@ -116,6 +116,109 @@ def test_completed_body_is_read_only_during_drain_and_saved_byte_for_byte(tmp_pa
     assert not any(context.listeners.values()) and not any(page.listeners.values())
 
 
+def test_request_observations_returns_detached_nested_metadata(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context)
+    payload = {'Rows': 10, 'Filters': [], 'Nested': {'Codes': ['a', None, True, 1.5]}}
+    with new_capture(module, context, page, tmp_path) as capture:
+        page.url = DETAIL_URL
+        exchange(context, page, post=payload)
+        capture.bind_detail_page(page)
+        expected = [{
+            'url': API_URL, 'method': 'POST', 'frame_url': DETAIL_URL,
+            'sequence': 1, 'request_json': payload, 'status': 200,
+        }]
+        observed = capture.request_observations()
+        assert observed == expected
+        observed[0]['url'] = 'mutated'
+        observed[0]['status'] = 401
+        observed[0]['request_json']['Filters'].append('mutated')
+        observed[0]['request_json']['Nested']['Codes'].append('mutated')
+        assert capture.request_observations() == expected
+
+
+def test_bound_observation_snapshots_are_six_field_read_only_and_detached(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context)
+    payload = {'Rows': 10, 'Filters': [], 'Nested': {'Codes': ['a', None, True, 1.5]}}
+    with new_capture(module, context, page, tmp_path) as capture:
+        page.url = DETAIL_URL
+        exchange(context, page, post=payload)
+        capture.bind_detail_page(page)
+        expected = capture.request_observations()
+        snapshots = capture._bound_observations()
+        assert snapshots == expected
+        assert all(tuple(item) == ('url', 'method', 'frame_url', 'sequence',
+                                   'request_json', 'status') for item in snapshots)
+        assert 'target' not in snapshots[0]
+        snapshots[0]['url'] = 'mutated'
+        snapshots[0]['status'] = 401
+        snapshots[0]['sequence'] = 99
+        assert capture.request_observations() == expected
+        with pytest.raises(TypeError):
+            snapshots[0]['request_json']['Filters'].append('mutated')
+        with pytest.raises(TypeError):
+            snapshots[0]['request_json']['Nested']['Codes'].append('mutated')
+        with pytest.raises(TypeError):
+            snapshots[0]['request_json']['Nested'] = {}
+        assert capture.request_observations() == expected
+
+
+def test_l3b_paginator_refuses_status_change_during_overlay_pump(tmp_path, monkeypatch):
+    import time
+    import coretax_browser
+    from coretax_json import CORPORATE_L3_GRID_URL
+
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    query = {
+        'ReturnSheetRecordId': RECORD, 'PeriodYear': '2025', 'First': 10,
+        'Rows': 10, 'SortField': 'WithholdingSlipsDate', 'SortOrder': 1,
+        'Filters': [], 'LanguageId': 'id-ID',
+    }
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page, url=CORPORATE_L3_GRID_URL, post=query)
+        capture.bind_detail_page(page)
+        initial = capture._bound_observations()[0]
+        state = {'zero': False, 'request': None}
+
+        def evaluate(script, *args):
+            if 'p-paginator-first' in script:
+                state['zero'] = True
+                request = Request(page, url=CORPORATE_L3_GRID_URL,
+                                  post={**query, 'First': 0})
+                response = Response(request)
+                context.emit('request', request)
+                context.emit('response', response)
+                request.finished = True
+                context.emit('requestfinished', request)
+                state['request'] = request
+                return True
+            return {
+                'size': '10',
+                'marker': ('Showing 1 of 20 entries' if state['zero']
+                           else 'Showing 11 of 20 entries'),
+                'first': state['zero'],
+            }
+
+        owner = SimpleNamespace(evaluate=evaluate)
+        monkeypatch.setattr(
+            coretax_browser, 'wait_idle',
+            lambda page, timeout_ms=0, settle=True: page.wait_for_timeout(1))
+
+        def late_status_change():
+            context.emit('response', Response(state['request'], status=401))
+
+        context.on_pump = late_status_change
+        result, refusal = capture._initialize_l3b_paginator(
+            owner, initial, 20, time.monotonic() + 5, None,
+            lambda: capture._bound is page)
+        assert result is None and refusal == 'first_response'
+
+
 def test_headers_received_but_pending_body_is_not_read_or_certified_complete(tmp_path, monkeypatch):
     module = capture_module()
     context = Context()
