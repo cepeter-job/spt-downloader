@@ -137,12 +137,20 @@ of the payload overlay.
 
 The validated packet is staged privately and applied only after the controller
 accepts the matching receipt and the worker reports terminal `COMPLETE` without
-Stop. A rejected receipt, failed or cancelled terminal, or Stop preserves the
-previous editor draft and loaded provenance. The editor does not ask for a
-second discard confirmation when the operator already authorized replacement
-and the editor state has not changed since the load started. Changing the case
-link after a successful load invalidates loaded provenance and disables
-**Simpan**, so rows loaded for one case cannot be saved under another case link.
+an accepted Stop. A rejected receipt, failed or cancelled terminal, or accepted
+Stop preserves the previous editor draft and loaded provenance and discards the
+stage. The editor Stop callback propagates an explicit boolean: only an
+accepted Stop discards staged data, while a late Stop refused because the worker
+already exited during reader cleanup preserves the acknowledged stage so the
+following terminal `COMPLETE` can still commit it. If the local commit is
+refused (missing/unaccepted stage or a declined discard confirmation), the
+editor and main status report the local commit failure instead of the worker
+success message and the previous editor values remain. The editor does not ask
+for a second discard confirmation when the operator already authorized
+replacement and the editor state has not changed since the load started.
+Changing the case link after a successful load invalidates loaded provenance and
+disables **Simpan**, so rows loaded for one case cannot be saved under another
+case link.
 
 ## Reference catalog sync
 

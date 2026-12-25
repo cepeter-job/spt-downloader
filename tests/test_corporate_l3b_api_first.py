@@ -576,9 +576,8 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
                 assert result['capture_complete']
             assert log.flush()
         assert verified == [0, 10]
-        assert attachment_events[-1] == ('L3-B', 0, None, None, 'fallback')
-        assert all(event[4] == 'direct_api' for event in attachment_events[:-1])
-        assert len(attachment_events) >= 2
+        assert attachment_events == [('L3-B', 1, 3, None, 'direct_api'),
+                                     ('L3-B', 0, None, None, 'fallback')]
         assert fixture.direct == [10]
         assert len(calls) == 1 and calls[0][0] is page
         assert calls[0][1]['record'] is fixture.record
@@ -588,6 +587,144 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
         assert acquisition['status'] == 'PARTIAL'
         assert acquisition['l3b_native_gate'] == 'page_guard'
         assert acquisition['pages'] == 2
+    finally:
+        fixture.close()
+
+
+def test_hybrid_detail_early_tab_refusal_emits_no_l3b_fallback_reset(
+        browser, monkeypatch, tmp_path):
+    fixture = ApiFixture(browser, monkeypatch, 'ok')
+    attachment_events = []
+    sentinel = {'name': 'SYNTHETIC DOM SENTINEL'}
+    dom_calls = []
+
+    def dom(*args, **kwargs):
+        dom_calls.append(True)
+        return {'sections': [sentinel], 'capture_complete': True,
+                'attachments': [], 'errors': []}
+
+    def refuse_earlier_tab(ctx):
+        return {'reason': 'panel_unavailable'}
+
+    monkeypatch.setattr(coretax_corporate, '_observe_form_induk', refuse_earlier_tab)
+    monkeypatch.setattr(driver, 'capture_detail', dom)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                               corpus.SCOPE, tmp_path, l3b_api_first=True,
+                               on_attachment_progress=lambda label, done, total,
+                               verified=None, *, mode=None: attachment_events.append(
+                                   (label, done, total, verified, mode))) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
+                                           tmp_path, capture, 100, None)
+            assert result['sections'] == [sentinel]
+            assert result['detail_source']['used'] == 'dom'
+            assert result['capture_complete']
+            assert capture._l3b_api_attempted is False
+            assert capture._l3b_api_progress_reported is False
+        assert attachment_events == []
+        assert dom_calls == [True]
+        assert fixture.direct == []
+        assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
+def test_hybrid_detail_stop_during_l3b_emits_no_fallback_reset(
+        browser, monkeypatch, tmp_path):
+    fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
+    attachment_events = []
+    verified, stopped = [], []
+    real_rows = pilot.native_l3b_rows
+    dom_calls = []
+
+    def rows(*args):
+        result = real_rows(*args)
+        verified.append(args[1]['First'])
+        if len(verified) == 2:
+            stopped.append(True)
+        return result
+
+    def stop():
+        if stopped:
+            raise driver.CaptureCancelled('SYNTHETIC STOP AFTER PROGRESS')
+
+    def dom(*args, **kwargs):
+        dom_calls.append(True)
+        pytest.fail('Stop must not fall back to DOM')
+
+    monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
+    monkeypatch.setattr(driver, 'capture_detail', dom)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                               corpus.SCOPE, tmp_path, l3b_api_first=True,
+                               on_attachment_progress=lambda label, done, total,
+                               verified=None, *, mode=None: attachment_events.append(
+                                   (label, done, total, verified, mode))) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            with pytest.raises(driver.CaptureCancelled, match='SYNTHETIC STOP AFTER PROGRESS'):
+                driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
+                                      tmp_path, capture, 100, stop)
+            assert capture._l3b_api_attempted
+            assert capture._l3b_api_progress_reported
+        assert attachment_events == [('L3-B', 1, 3, None, 'direct_api')]
+        assert dom_calls == []
+        assert fixture.direct == [10]
+        assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
+def test_hybrid_detail_strict_refusal_emits_no_fallback_reset(
+        browser, monkeypatch, tmp_path):
+    import time
+    from types import SimpleNamespace
+
+    fixture = ApiFixture(browser, monkeypatch, 'ok', total=30)
+    attachment_events = []
+    offset = [0.0]
+    verified = []
+    real_rows = pilot.native_l3b_rows
+    dom_calls = []
+
+    monkeypatch.setattr(
+        'coretax_json_capture.time',
+        SimpleNamespace(monotonic=lambda: time.monotonic() + offset[0]))
+
+    def rows(*args):
+        result = real_rows(*args)
+        verified.append(args[1]['First'])
+        if len(verified) == 2:
+            offset[0] += 1000
+        return result
+
+    def dom(*args, **kwargs):
+        dom_calls.append(True)
+        pytest.fail('json-only must not fall back to DOM')
+
+    monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
+    monkeypatch.setattr(driver, 'capture_detail', dom)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                               corpus.SCOPE, tmp_path, l3b_api_first=True,
+                               on_attachment_progress=lambda label, done, total,
+                               verified=None, *, mode=None: attachment_events.append(
+                                   (label, done, total, verified, mode))) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
+                                           tmp_path, capture, 100, None,
+                                           detail_source='json-only')
+            assert result['detail_source']['used'] == 'none'
+            assert result['capture_complete'] is False
+            assert capture._l3b_api_attempted
+            assert capture._l3b_api_progress_reported
+        assert attachment_events == [('L3-B', 1, 3, None, 'direct_api')]
+        assert dom_calls == []
+        assert fixture.direct == [10]
+        assert fixture.unexpected == []
     finally:
         fixture.close()
 
