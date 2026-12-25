@@ -49,7 +49,7 @@ Issues and specs live as GitHub issues in `cepeter-job/spt-downloader`, managed 
 
 ### Triage labels
 
-Default canonical triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+Default canonical triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`, plus repo-local `deferred` for intentionally postponed work (not `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
