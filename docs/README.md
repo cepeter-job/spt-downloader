@@ -86,6 +86,15 @@ of a contract. Old URLs/paths are preserved; no evidence is deleted.
 - Do not copy setup procedures, version tables, benchmarks or PR history into multiple
   places; update the topic owner and link from elsewhere.
 
+<a id="status-dokumen"></a>
+#### Document status at a glance
+
+| Status | Where | Rule |
+| --- | --- | --- |
+| Current | `docs/contracts/`, topic-owner guides, `docs/adr/` | Source of truth; update the owner guide when behavior changes. |
+| Historical evidence | `docs/audits/`, `docs/superpowers/plans/`, `reports/`, `specs/` | Revision snapshots, not an active work list; paths and anchors are preserved. |
+| Superseded | A plan/report/snapshot replaced by a later owner guide or ADR | Still-valid decisions are summarized into the owner guide; the original stays as evidence and is not rewritten as current. |
+
 | Topic | Retained notes |
 | --- | --- |
 | Design/hygiene audit review | [issue134 follow-up corrections and order](audits/2026-10-28-issue134-review-follow-up.md); baseline and implementation status of each phase remain in the issue/PR. |

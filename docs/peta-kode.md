@@ -145,6 +145,47 @@ reviewed diagnostic list and cross-module display vocabulary.
 | Logs and per-stage timing | [`record`, `measure`, `traced`](../spt_desktop/diagnostics.py), [`SegmentStore`](../spt_desktop/diagnostic_store.py) | [Diagnostics](../tests/test_diagnostics.py), [capture measurements](../tests/test_benchmark_diagnostics.py) |
 | Routing, sharding, and artifacts | [`choose_mode`, `validate_needs`](../scripts/ci_route.py), [`shard_for`, `check_inventories`](../scripts/ci_tests.py), [`verify`](../scripts/ci_artifact.py) | [Routing](../tests/test_ci_routing.py), [sharding](../tests/test_ci_sharding.py), [artifacts](../tests/test_ci_artifacts.py) |
 
+<a id="indeks-kepemilikan-dan-katalog"></a>
+### Ownership index, script catalog, and path-sensitive consumers
+
+Use this index to pick the owning module and contract before searching by
+symbol. Test patterns are starting points only; section 3 above names the
+specific tests for each change, and CI inventory aggregation remains the
+full-coverage authority.
+
+| Domain | Primary modules | Test start pattern | Contract |
+| --- | --- | --- | --- |
+| Inventory and access | `coretax_browser.py`, `coretax_inventory.py` | `tests/test_inventory_*.py`, `tests/test_capture_*.py` | [Inventory](contracts/inventory.md) |
+| Corporate Badan | `coretax_corporate*.py`, `coretax_corporate_projection_*.py` | `tests/test_corporate_*.py` | [Corporate native](contracts/native-corporate.md) |
+| Masa: PPh21, PPN, Unifikasi | `coretax_pph21_*.py`, `coretax_masa_*.py` | `tests/test_pph21_*.py`, `tests/test_ppn_*.py`, `tests/test_unifikasi_*.py`, `tests/test_masa_*.py` | [Masa native](contracts/native-masa.md) |
+| MPN accounting | `coretax_mpn*.py` | `tests/test_mpn*.py` | [MPN](contracts/mpn.md) |
+| Export, workbook, PDF | `coretax_exporter.py`, `coretax_pdf.py`, `coretax_*template*.py` | `tests/test_model_*.py`, `tests/test_*template*.py`, `tests/test_financial_*.py` | [Mapping](contracts/mapping.md), [output](contracts/output.md) |
+| Desktop GUI and worker | `spt_desktop/` (Tk-only UI, owned worker) | `tests/test_desktop_*.py`, `tests/test_diagnostics.py` | [Desktop](contracts/desktop.md) |
+| KKP/EWS, Audit Program, Faktur | `spt_desktop/kkp_*.py`, `spt_desktop/audit_program_*.py`, `spt_desktop/faktur_*.py` | `tests/test_kkp_*.py`, `tests/test_audit_program_*.py`, `tests/test_faktur_*.py` | [KKP](contracts/kkp.md), [KKP EWS](contracts/kkp-ews.md), [Audit Program](contracts/audit-program.md), [Faktur](contracts/faktur.md) |
+| CI, coverage, ratchets | `scripts/ci_*.py`, `scripts/coverage_ratchet.py`, `scripts/quality_inventory.py` | `tests/test_ci_*.py`, `tests/test_*ratchet*.py` | [Verification](contracts/verification.md), [CI and release](ci-dan-rilis.md) |
+
+Script catalog (`scripts/*.py`; data files sit beside their owner):
+
+| Group | Scripts |
+| --- | --- |
+| CI routing, runtime, artifacts | `ci_route.py`, `ci_tests.py` (+ `ci_experimental_weights.json`), `ci_runtime.py`, `ci_artifact.py`, `ci_attempts.py`, `ci_report.py`, `ci_sbom.py`, `ci_python_cache.py`, `ci_release.py` |
+| Quality and coverage | `coverage_ratchet.py`, `quality_inventory.py`, `offline_source_contracts.py` |
+| Benchmark and profiling | `benchmark_run_metadata.py`, `benchmark_run_json.py`, `benchmark_row_compaction.py`, `benchmark_resume_reader.py`, `benchmark_capture_metadata.py`, `profile_phases.py`, `ui_delivery_performance.py`, `ui_delivery_accessibility.py` |
+| Build and locks | `compile_ui_copy.py`, `update_locks.py` |
+| Maintenance and migration | `cleanup_branches.py`, `migrate_legacy_checkpoint.py`, `migrate_historical_output.py`, `sanitize_resume_template.py` |
+
+Path-sensitive consumers must be checked before any file move. A rename that
+skips one silently bypasses a gate or breaks the frozen package:
+
+| Consumer | Owner | Move risk |
+| --- | --- | --- |
+| `spt_desktop.runtime.WORKER_FILES` | `spt_desktop/runtime.py` (mirrored by `spt_desktop/diagnostics.py` `_RUNTIME_RESOURCE_NAMES`) | Update allowlist and mirror together; consumed by `build_desktop.BUILD_DATA`, `spt_gui.py` self-test fingerprints, and `scripts/ci_runtime.py`. Equality is locked by `tests/test_shared_audit_contracts.py`. |
+| Portable membership and timing weights | `scripts/ci_tests.py` `PORTABLE_FILES`, `scripts/ci_experimental_weights.json` | Renamed test path changes its node digest and portable membership; weights fall back to the unknown-node value until re-measured. |
+| Coverage floors | `coverage-policy.json` | Module floors are keyed by module path; a move must remap the key one-to-one. |
+| Length/complexity ratchets | `tests/length_ratchet_baseline.json`, `tests/complexity_ratchet_baseline.json`, `.gitignore` negations | Keys are `file::kind::qualified-name` / `file::qualified-name`; unmatched keys drop out of the ratchet. Baselines regenerate only from committed bytes with reviewed approval. |
+| Workflow shard conditions | `.github/workflows/windows-build.yml` | Job conditions match `windows_mode` strings (`twelve-shards` default); renaming a mode breaks every condition. |
+| Offline source selectors | `scripts/offline_source_contracts.py` | Fixed synthetic selectors reference test paths; moves break selector parity until remapped. |
+
 <a id="4-kenali-bukti-yang-sedang-dibaca"></a>
 ## 4. Recognize the evidence being read
 
