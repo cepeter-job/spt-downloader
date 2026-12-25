@@ -3,7 +3,7 @@ import pytest
 import coretax_browser
 from masa_json_fixtures import SCOPE
 from support_masa_native import browser as browser, observed, exported
-from unifikasi_observer_fixture import NativeFixture
+from support.unifikasi_observer_fixture import NativeFixture
 
 
 @pytest.mark.parametrize('submitted', [False, True])

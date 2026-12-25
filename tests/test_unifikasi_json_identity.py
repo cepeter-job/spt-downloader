@@ -9,7 +9,7 @@ from coretax_json import JsonSafetyError
 from coretax_masa_json import adapt_masa_detail
 from masa_json_fixtures import packet
 from test_ppn_json_listing_binding import case as listing_case, seal, SCOPE
-from support_unifikasi_identity import source_case
+from support.support_unifikasi_identity import source_case
 
 
 def listing():

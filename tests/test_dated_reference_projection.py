@@ -133,7 +133,7 @@ def test_real_edge_clock_and_dated_response_reach_native_workbook_without_dom_va
 
 @pytest.mark.parametrize('model', ['Normal', 'Amendment 002'])
 def test_dated_unifikasi_catalogs_reach_all_forms_and_preserve_period_dropdown(tmp_path, model):
-    from unifikasi_projection_fixture import case as unifikasi_case, URL
+    from support.unifikasi_projection_fixture import case as unifikasi_case, URL
     from support_masa_native import exported
     fixture = unifikasi_case(model=model)
     next(form for form in fixture['forms'] if form['name'] == 'INDUK')['reference_order_build'] = VENDOR_SHA

@@ -51,6 +51,7 @@ def test_support_and_observer_fixtures_have_no_reachable_test_imports():
     # Direct boundary for every observer/support entry point.
     direct_files = [ROOT / "support_observer_fixture_data.py"]
     direct_files.extend(sorted(ROOT.glob("*_observer_fixture.py")))
+    direct_files.extend(sorted((ROOT / "support").glob("*_observer_fixture.py")))
     direct = [(path.name, module) for path in direct_files for module in _imported_modules(path)
               if module == "test" or module.startswith("test_")]
     assert not direct, direct
@@ -58,7 +59,7 @@ def test_support_and_observer_fixtures_have_no_reachable_test_imports():
     closure_files = [ROOT / "support_observer_fixture_data.py",
                      ROOT / "l1d_observer_fixture.py", ROOT / "l7_observer_fixture.py",
                      ROOT / "l8_observer_fixture.py", ROOT / "pph21_observer_fixture.py",
-                     ROOT / "unifikasi_observer_fixture.py"]
+                     ROOT / "support" / "unifikasi_observer_fixture.py"]
     violations = reachable_test_imports(closure_files)
     assert not violations, violations
 

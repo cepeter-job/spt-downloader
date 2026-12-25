@@ -69,7 +69,7 @@ def test_optional_induk_proof_requires_loaded_digest_without_business_reads(
             assert fixture.vendor_requests == requests
     else:
         from support_masa_native import observed
-        from unifikasi_observer_fixture import NativeFixture
+        from support.unifikasi_observer_fixture import NativeFixture
         monkeypatch.setattr('support_masa_native.Fixture', NativeFixture)
         with observed(browser, tmp_path, monkeypatch, 'PPh Unifikasi', vendor=raw) as (module, fixture, capture):
             non_script_asset(fixture, vendor)
