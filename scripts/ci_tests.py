@@ -314,8 +314,8 @@ def _checked_inventory(report, workload, target, python_version, commit, run_id,
 def check_windows_inventories(windows, python_version, commit, *, run_id, run_attempt, attempt_map=None):
     """Validate original serial or shard evidence and return its full collection."""
     reports = [windows] if isinstance(windows, dict) else windows
-    if not isinstance(reports, list) or len(reports) not in (1, 2, 4, 6, 8):
-        raise ValueError('Expected one serial Windows report or exactly two, four, six or eight shard reports.')
+    if not isinstance(reports, list) or len(reports) not in (1, 2, 4, 6, 8, 12):
+        raise ValueError('Expected one serial Windows report or exactly two, four, six, eight or twelve shard reports.')
     all_nodes = None
     for index, report in enumerate(reports):
         slot = 'serial' if len(reports) == 1 else f'shard-{index}'
