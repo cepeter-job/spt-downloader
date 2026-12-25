@@ -14,7 +14,7 @@ When the window opens, the editor fills these defaults:
   editable main-form field. Both fields cannot be changed.
 - **Working Papers**: all 14 working papers are selected by default and the
   selection cannot be changed.
-- **Positions and Description**, **Supporting Notes**, and the borrow-document
+- **Positions**, **description rows**, local notes, and the borrow-document
   table: empty.
 
 This matches the Coretax KKP Generator default (`01`-`12` for the same
@@ -32,10 +32,14 @@ fields before saving.
 - **Status line** shows validation messages, draft save/open results, live load
   progress, login requests, and fixed refusal reasons.
 
+The window has seven section tabs in Coretax form order:
+**Detail Kasus Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**,
+**Pos-pos SPT yang Akan Diperiksa**, **General and amendment items**,
+**Program Uraian Pemeriksaan**, **Rencana Peminjaman**, and **Lampiran**.
+
 ### Detail Kasus Pemeriksaan tab
 
-The first tab, **Detail Kasus Pemeriksaan**, holds the case link, metadata, and
-working-paper selection.
+The first tab holds the case link and case metadata.
 
 - **Coretax Case Flow link**: accepts only a validated HTTPS
   `case-management/id-ID/case-routing/{uuid}` link. The link binds the case for
@@ -48,33 +52,48 @@ working-paper selection.
 - **Audit Purpose**: choice `Menguji Kepatuhan`. Prefilled.
 - **Start/End Tax Period**: format `YYYY-MM`. Prefilled and cannot be changed.
   The end period must be the same as or after the start period.
+
+### Pemahaman Proses Bisnis Wajib Pajak tab
+
+- The **Taxpayer Business Process Understanding** text area is a local draft
+  note. The payload builder does not send it; original Coretax rows are
+  preserved when the payload is built. Live load does not fill this text area.
+
+### Pos-pos SPT yang Akan Diperiksa tab
+
 - **Working Papers**: multi-select list of 14 working papers. All choices are
   selected by default and cannot be changed. The selection determines which
   working papers each position may use. Selection order is preserved when a
   draft is saved and opened again.
-
-### Position and Description tab
-
 - **Position table** shows Working Paper, SPT Type, and SPT Position columns.
-- **Tambah Pos** opens the position dialog. The dialog asks for a selected
-  working paper, SPT Type, SPT Position, Audit Objective, Audit Method, Audit
-  Technique, Audit Procedure, and Person in Charge. **Terapkan** validates and
-  then adds or replaces the row; **Tutup** or `Escape` cancels without changing
-  the list.
+- **Tambah Pos** opens the position dialog for a selected working paper, SPT
+  Type, and SPT Position. **Terapkan** validates and then adds or replaces the
+  row; **Tutup** or `Escape` cancels without changing the list. Editing a plan
+  row preserves its description fields.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
-  the selected row. Both are disabled while the position dialog is open or a
-  live load is running.
+  the selected row. Both are disabled while a section dialog is open or a live
+  load is running.
+
+### General and amendment items tab
+
+- This tab explains that the local editor currently edits only the `Normal`
+  profile; the section has no editable controls yet, and supported loaded
+  `General and amendment items` data is preserved during posting. Amendment
+  collections remain unsupported by the Normal-only flow.
+
+### Program Uraian Pemeriksaan tab
+
+- **Description table** shows Working Paper, SPT Type, SPT Position, Objective,
+  Method, Technique, Procedure, and Person in Charge for each plan row.
+- **Ubah Uraian** opens the description dialog for the selected row. **Terapkan**
+  validates and updates that row; **Tutup** or `Escape` cancels.
 - **Audit Technique** is a multi-select list of catalog techniques, matching
   the live form's list-valued technique fields. Selected captions are stored
   in the draft as semicolon-separated text; existing labels or codes preselect
   their matching options, and unknown codes are refused during payload mapping.
 
-### Supporting Notes tab
+### Rencana Peminjaman tab
 
-- **Taxpayer Business Process Understanding** and **Attachment Notes** are
-  local draft notes. The payload builder does not send them; original Coretax
-  rows are preserved when the payload is built. Live load does not fill these
-  two text areas.
 - **Plan for Books, Notes, and Documents to Borrow** is a multi-row table with
   **Dokumen yang Dipinjam** and **Keterangan** columns, matching the Coretax
   `NamaBukuCatatanDanDokumenYangDipinjams` collection. **Tambah Dokumen** opens
@@ -85,6 +104,12 @@ working-paper selection.
   from live-loaded Coretax rows, overlaid when posting, and checked during
   posting read-back. Older draft or template files whose
   `documents_to_borrow` value is text load as one row.
+
+### Lampiran tab
+
+- **Attachment Notes** is a local draft note. The payload builder does not send
+  it; original Coretax rows are preserved when the payload is built. Live load
+  does not fill this text area.
 
 ### Bottom buttons
 
@@ -126,8 +151,8 @@ working-paper selection.
   used by the active draft is refused, adopts the new workspace catalog as the
   active catalog, invalidates loaded provenance and **Simpan Draft Lokal**, and preserves
   the previous draft unchanged in an explicit recovery state bound to its
-  original draft catalog. Sync, template and position actions stay locked
-  while recovery is active, so another refresh cannot remap retained captions;
+  original draft catalog. Sync, template, and section editing actions stay
+  locked while recovery is active, so another refresh cannot remap retained captions;
   closing and the next live load require confirmation. The previous draft
   remains intact until a successful live-load terminal commits its replacement.
   Reconciliation never treats an unidentified old caption as valid merely

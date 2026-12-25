@@ -114,14 +114,20 @@ binding, waits for the form's visible enabled `Simpan` control, checks the case
 route and the iframe binding before and after each call, and uses the read
 transport for `view`/`routing` and the write transport for `save`.
 
-The position editor presents Audit Technique as a multi-select catalog list,
-matching the live form's list-valued `AuditTechnique*s` fields; selected
-captions are stored as semicolon-separated draft text and unknown tokens are
-still refused by payload mapping. The Supporting Notes tab presents
-**Rencana Buku, Catatan, dan Dokumen yang Akan Dipinjam** as a multi-row table
-with add/edit/delete actions and a validated row dialog for document and
-remark; local drafts and templates store the rows as objects with `document`
-and `remark` keys, while legacy text values load as one row. The desktop editor
+The editor is divided into seven Coretax form section tabs: **Detail Kasus
+Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**, **Pos-pos SPT yang Akan
+Diperiksa**, **General and amendment items**, **Program Uraian Pemeriksaan**,
+**Rencana Peminjaman**, and **Lampiran**. The Pos-pos tab edits working-paper
+selection and plan rows (working paper, SPT type, SPT position). The Program
+Uraian tab edits each plan row's description and presents Audit Technique as a
+multi-select catalog list, matching the live form's list-valued
+`AuditTechnique*s` fields; selected captions are stored as semicolon-separated
+draft text and unknown tokens are still refused by payload mapping. The
+Rencana Peminjaman tab presents **Rencana Buku, Catatan, dan Dokumen yang Akan
+Dipinjam** as a multi-row table with add/edit/delete actions and a validated
+row dialog for document and remark; local drafts and templates store the rows
+as objects with `document` and `remark` keys, while legacy text values load as
+one row. The desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating
 partial template
@@ -156,9 +162,9 @@ maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
 through the private interaction channel. No Coretax write is sent. The active
 job retains the authorized case URL and UUID, and the controller refuses any
 packet whose draft case does not match before the editor stages it. The editor
-asks before discarding unsaved changes and disables individual case, position,
-borrow-document and note inputs while the load is active. Loaded positions may
-be empty; local draft save still requires at least one position. The editor
+asks before discarding unsaved changes and disables individual case, plan,
+description, borrow-document and note inputs while the load is active. Loaded
+positions may be empty; local draft save still requires at least one position. The editor
 prefills the period range and all 14 working papers and keeps both fields
 locked. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
 while **Simpan Template** replaces the former **Buka Draf Lokal** action and
@@ -255,10 +261,11 @@ back through the reviewed form-load path.
 
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. Synthetic tests cover form-load and
-routing validation, payload construction and mapping refusals, borrow-document
-row editing and payload/read-back mapping, browser binding and transport,
-payload validation, pre-dispatch refusal paths, confirmation cancellation,
-response classification, read-back matching, and editor state after COMPLETE,
-PARTIAL, BLOCKED, and CANCELLED outcomes. They do not certify live acceptance or
+routing validation, payload construction and mapping refusals, seven-tab
+section layout, plan and description row editing, borrow-document row editing
+and payload/read-back mapping, browser binding and transport, payload
+validation, pre-dispatch refusal paths, confirmation cancellation, response
+classification, read-back matching, and editor state after COMPLETE, PARTIAL,
+BLOCKED, and CANCELLED outcomes. They do not certify live acceptance or
 persistence. Run them on GitHub runners and bind results to
 the exact head.

@@ -268,7 +268,17 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor.save_button.cget('text') == copy_text('audit_program.save') == 'Simpan Draft Lokal'
     assert editor.post_button.cget('text') == copy_text('audit_program.post_coretax') == 'Posting KKP ke Coretax'
     assert editor.post_button.instate(['disabled'])
-    assert editor.notebook.tab(0, 'text') == copy_text('audit_program.tab.case') == 'Detail Kasus Pemeriksaan'
+    expected_tabs = (
+        'Detail Kasus Pemeriksaan',
+        'Pemahaman Proses Bisnis Wajib Pajak',
+        'Pos-pos SPT yang Akan Diperiksa',
+        'General and amendment items',
+        'Program Uraian Pemeriksaan',
+        'Rencana Peminjaman',
+        'Lampiran',
+    )
+    assert [editor.notebook.tab(index, 'text') for index in range(editor.notebook.index('end'))] == list(expected_tabs)
+    assert editor.notebook.tab(0, 'text') == copy_text('audit_program.tab.case') == expected_tabs[0]
     xs = [button.winfo_x() for button in (
         editor.load_button, editor.template_button, editor.load_template_button, editor.sync_button)]
     assert len(set(xs)) == 4 and xs == sorted(xs)
@@ -1205,7 +1215,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     editor = app._audit_program_window
     notebook = next(w for w in editor.winfo_children()[0].winfo_children()
                     if w.winfo_class() == 'TNotebook')
-    notebook.select(1)
+    notebook.select(2)
     root.update_idletasks()
 
     tool_buttons(editor)[copy_text('audit_program.add_position')].invoke()
@@ -1217,36 +1227,19 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     return_type = next(w for w in body.winfo_children()
                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
     position = next(w for w in body.winfo_children()
-                    if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 3)
-
-    def descendants(widget):
-        for child in widget.winfo_children():
-            yield child
-            yield from descendants(child)
-
-    technique_choice = next(w for w in descendants(body)
-                            if w.winfo_class() == 'Listbox')
-    assert str(technique_choice.cget('selectmode')) == 'multiple'
-    technique_choice.selection_set(0)
-    technique_choice.selection_set(1)
-    selected_techniques = [technique_choice.get(index)
-                           for index in technique_choice.curselection()]
+                    if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 5)
     return_type.set('SPT sintetis')
     position.insert(0, 'Pos sintetis')
     tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
     assert editor._snapshot().positions == (AuditPosition(
-        WORKING_PAPERS[0], 'SPT sintetis', 'Pos sintetis',
-        technique='; '.join(selected_techniques)),)
+        WORKING_PAPERS[0], 'SPT sintetis', 'Pos sintetis'),)
     assert editor.position_table.selection() == ('0',)
 
     tool_buttons(editor)[copy_text('audit_program.edit_position')].invoke()
     dialog = editor._position_dialog
     assert dialog is not None
     assert root.grab_current() is None
-    edit_technique = next(w for w in descendants(dialog.winfo_children()[0])
-                          if w.winfo_class() == 'Listbox')
-    assert [edit_technique.get(index) for index in edit_technique.curselection()] == selected_techniques
     from spt_desktop import audit_program_window
 
     def unexpected_dialog(**_kwargs):
@@ -1260,7 +1253,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     assert len(editor._snapshot().positions) == 1
     assert editor._position_dialog is dialog
     old_position = next(w for w in dialog.winfo_children()[0].winfo_children()
-                        if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 3)
+                        if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 5)
     old_position.delete(0, 'end')
     tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     assert editor._position_dialog is dialog
@@ -1269,11 +1262,79 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     root.update()
     assert editor._position_dialog is None
     assert editor._snapshot().positions == (AuditPosition(
-        WORKING_PAPERS[0], 'SPT sintetis', 'Pos pengganti',
-        technique='; '.join(selected_techniques)),)
+        WORKING_PAPERS[0], 'SPT sintetis', 'Pos pengganti'),)
 
     tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
     assert editor._snapshot().positions == ()
+
+
+def test_audit_program_edits_selected_uraian(window):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    paper = WORKING_PAPERS[0]
+    position = AuditPosition(paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01')
+    editor._populate(AuditDraft(
+        case_url='',
+        document_version='Normal',
+        purpose='Menguji Kepatuhan',
+        period_start='2025-01',
+        period_end='2025-12',
+        working_papers=WORKING_PAPERS,
+        positions=(position,),
+    ))
+    editor.notebook.select(4)
+    editor.uraian_table.selection_set('0')
+    root.update()
+    tool_buttons(editor)[copy_text('audit_program.edit_uraian')].invoke()
+    dialog = editor._uraian_dialog
+    assert dialog is not None
+    body = dialog.winfo_children()[0]
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    objective = next(w for w in body.winfo_children()
+                     if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 1
+                     and int(w.grid_info()['column']) == 0)
+    method = next(w for w in body.winfo_children()
+                  if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 1
+                  and int(w.grid_info()['column']) == 2)
+    technique_choice = next(w for w in descendants(body)
+                            if w.winfo_class() == 'Listbox')
+    assert str(technique_choice.cget('selectmode')) == 'multiple'
+    technique_choice.selection_set(0)
+    technique_choice.selection_set(1)
+    selected_techniques = [technique_choice.get(index)
+                           for index in technique_choice.curselection()]
+    assignee = next(w for w in body.winfo_children()
+                    if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 3
+                    and int(w.grid_info()['column']) == 2)
+    procedure = next(w for w in descendants(body) if w.winfo_class() == 'Text')
+    objective.insert(0, 'Tujuan uji sintetis')
+    method.set('Langsung')
+    assignee.insert(0, 'Tim sintetis')
+    procedure.insert('1.0', 'Prosedur sintetis')
+    tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    expected = AuditPosition(
+        paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01',
+        objective='Tujuan uji sintetis', method='Langsung',
+        technique='; '.join(selected_techniques),
+        procedure='Prosedur sintetis', assignee='Tim sintetis',
+    )
+    assert editor._uraian_dialog is None
+    assert editor._snapshot().positions == (expected,)
+    assert tuple(editor.position_table.item('0', 'values')) == (
+        paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01')
+    assert tuple(editor.uraian_table.item('0', 'values')) == (
+        paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01',
+        'Tujuan uji sintetis', 'Langsung', '; '.join(selected_techniques),
+        'Prosedur sintetis', 'Tim sintetis')
 
 
 def test_audit_program_adds_edits_and_removes_a_selected_document(window, monkeypatch):
@@ -1285,7 +1346,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_document(window, monkey
     editor = app._audit_program_window
     notebook = next(w for w in editor.winfo_children()[0].winfo_children()
                     if w.winfo_class() == 'TNotebook')
-    notebook.select(2)
+    notebook.select(5)
     root.update_idletasks()
 
     def document_entries(dialog):
