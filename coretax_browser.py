@@ -38,7 +38,8 @@ from coretax_json import (JsonSafetyError, LOOKUP_HEADERS, SUBMITTED_ENDPOINT,
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_ORIGIN as ORIGIN,
-                                    CORETAX_SESSION_PREFIX, dispose_owned_document)
+                                    CORETAX_SESSION_PREFIX, dispose_owned_document,
+                                    trusted_origin as _portal_trusted_origin)
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
                                matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
@@ -2896,14 +2897,9 @@ SEARCH_URL = ORIGIN + '/returnsheets/id-ID/taxpayer-search'
 
 def trusted_origin(url):
     """Periksa origin HTTPS lengkap sebelum menerima navigasi atau respons."""
-    if not isinstance(url, str) or url != url.strip() or '\\' in url or any(ord(c) < 32 for c in url):
-        return False
-    try:
-        parsed = urlparse(url)
-        return (parsed.scheme == 'https' and parsed.hostname == urlparse(ORIGIN).hostname
-                and parsed.port in (None, 443) and parsed.username is None and parsed.password is None)
-    except ValueError:
-        return False
+    # Late-bound module ORIGIN: synthetic browser tests patch coretax_browser.ORIGIN.
+    # The trust logic itself lives in coretax_portal_request.trusted_origin.
+    return _portal_trusted_origin(url, ORIGIN)
 
 
 class CoretaxLanguageMismatch(RuntimeError):

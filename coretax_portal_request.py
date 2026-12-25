@@ -1,7 +1,27 @@
 """In-page transport for reviewed Coretax operations. Credentials stay in the browser."""
+from urllib.parse import urlparse
 
 CORETAX_ORIGIN = 'https://coretax.intranet.pajak.go.id'
 CORETAX_SESSION_PREFIX = 'cats-angular-clientuser:'
+
+
+def trusted_origin(value, expected_origin=CORETAX_ORIGIN):
+    """Periksa origin HTTPS lengkap sebelum menerima navigasi atau respons.
+
+    Single origin-trust implementation. coretax_browser and coretax_json keep
+    thin wrappers that pass their module ORIGIN; ORIGIN must stay a late-bound
+    module global because the synthetic browser tests monkeypatch it. Do not
+    import this function directly into those modules or delete the wrappers
+    without moving that test seam.
+    """
+    if not isinstance(value, str) or value != value.strip() or '\\' in value or any(ord(c) < 32 for c in value):
+        return False
+    try:
+        parsed = urlparse(value)
+        return (parsed.scheme == 'https' and parsed.hostname == urlparse(expected_origin).hostname
+                and parsed.port in (None, 443) and parsed.username is None and parsed.password is None)
+    except ValueError:
+        return False
 
 
 def dispose_owned_document(document):
