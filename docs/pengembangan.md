@@ -72,7 +72,7 @@ expanding them. This does not replace runtime validation or the full Windows gat
    [artifact is read back and verified](ci-dan-rilis.md#memverifikasi-artifact).
    Record the proven scope and keep it separate from live portal acceptance.
 
-Normal CI runs the full Windows suite across four shards, plus the portable
+Normal CI runs the full Windows suite across twelve shards, plus the portable
 subset, audit, worker bootstrap, source/frozen self-tests, build, and artifact
 verification. Manual dispatch is available for additional checks or serial control;
 do not change workflows or selectors to make results green.
@@ -137,7 +137,7 @@ The portable workload gives early feedback. The Windows workload without `--ci-s
 runs the full suite, including portable logic, then real browser/Tk/native where
 the tests require it; fixtures and payloads remain synthetic.
 The Windows example above is the serial form. Regular CI gives each
-runner `--ci-shard 0/4`, `1/4`, `2/4`, or `3/4`, together with `--ci-manifest`, then
+runner its own `--ci-shard` position (`0/12` through `11/12`), together with `--ci-manifest`, then
 verifies the combined inventory before packaging. Do not run multiple
 GUI/Job Object tests at once on the same workspace or profile.
 

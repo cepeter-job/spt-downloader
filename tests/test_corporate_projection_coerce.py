@@ -1,19 +1,25 @@
 """Shared corporate coercion keeps every form's reviewed diagnostics.
 
-F5/F1 series: the L3, L1-D and L11-A ``*_integer`` helpers, the L3/L1-D/L1-A
-ordered-sum callbacks and the L4/L3/L11-A text closures were line-identical
-except for their error-code literals. They now bind
+F5/F1 series: the L3, L1-D, L11-A and L11-C ``*_integer`` validation bodies,
+the L3/L1-D/L1-A ordered-sum callbacks and the L4/L3/L11-A text closures were
+line-identical except for their error-code literals. They now bind
 ``coretax_corporate_projection_base`` helpers while passing their own exact
 codes, so diagnostics, nullish handling, the 15-digit bound, ordered-sum
-overflow and blank-text normalization are pinned. Product execution is
-GitHub-runner-only; these are synthetic leaf checks with no browser, capture
-or workbook.
+first-crossing overflow, Decimal accumulation and blank-text normalization
+are pinned. The leaf's optional ``nullish`` switch is exposed by L3/L1-D/L11-A;
+L11-C deliberately does not expose it and keeps its reviewed external None
+handling (body/render ternaries; the unguarded total site raises the type
+code). Product execution is GitHub-runner-only; these are synthetic leaf
+checks with no browser, capture or workbook.
 """
+from decimal import Decimal
+
 import pytest
 
 from coretax_json import _CorporateNumber, _UnsupportedMetadata
 import coretax_corporate_projection_base as base
 import coretax_corporate_projection_l11a as l11a_slice
+import coretax_corporate_projection_l11c as l11c_slice
 import coretax_corporate_projection_l1d as l1d_slice
 import coretax_corporate_projection_l3 as l3_slice
 import coretax_corporate_projection_l4 as l4_slice
@@ -100,3 +106,74 @@ def test_shared_coerce_text_passes_code_verbatim():
     assert base.coerce_text('ok', code='sentinel_text') == 'ok'
     with pytest.raises(_UnsupportedMetadata, match='^sentinel_text$'):
         base.coerce_text(123, code='sentinel_text')
+
+
+def test_l11c_integer_wrapper_keeps_external_nullish_and_reviewed_codes():
+    # The l11c wrapper has no nullish switch: the body/render call sites turn
+    # None into 0 externally, while the unguarded total-reconciliation site
+    # lets None raise the type code. The base default (nullish=False) keeps
+    # both paths identical to the original inline helper.
+    assert l11c_slice._l11c_integer(_CorporateNumber('123')) == 123
+    assert l11c_slice._l11c_integer(_CorporateNumber('999999999999999')) == 999999999999999
+    assert l11c_slice._l11c_integer(_CorporateNumber('-999999999999999')) == -999999999999999
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsupported_corporate_l11c_number_type$'):
+        l11c_slice._l11c_integer(123)  # a plain int is not the native JSON token type
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsupported_corporate_l11c_number_type$'):
+        # _CorporateNumber is a str subclass; a real Decimal is still the wrong
+        # exact type, so the strict type check rejects it instead of converting.
+        l11c_slice._l11c_integer(Decimal('123'))
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsupported_corporate_l11c_number_type$'):
+        l11c_slice._l11c_integer(None)
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsupported_corporate_l11c_number_precision$'):
+        l11c_slice._l11c_integer(_CorporateNumber('1.5'))  # fractional token is not integral
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsupported_corporate_l11c_number_precision$'):
+        l11c_slice._l11c_integer(_CorporateNumber('1000000000000000'))  # over the 15-digit bound
+
+
+def test_ordered_sum_raises_at_first_crossing_before_later_cancellation():
+    # The bound is checked after every addition, not against the final total.
+    # [MAX, +1, -1] ends exactly at MAX, but the +1 crosses after the second add
+    # and raises before the trailing -1 can cancel it.
+    crossing_then_cancel = [999999999999999, 1, -1]
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsafe_corporate_l3_ordered_sum$'):
+        l3_slice._l3_sum(crossing_then_cancel)
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsafe_corporate_l1d_ordered_sum$'):
+        l1d_slice._l1d_sum(crossing_then_cancel)
+
+    with pytest.raises(_UnsupportedMetadata, match='^sentinel_ordered_sum$'):
+        base.coerce_ordered_sum(crossing_then_cancel, code='sentinel_ordered_sum')
+
+    # Control: cancellation before the crossing never exceeds the bound and
+    # returns the exact final total, pinning order rather than only end value.
+    reordered = [999999999999999, -1, 1]
+    assert l3_slice._l3_sum(reordered) == 999999999999999
+    assert l1d_slice._l1d_sum(reordered) == 999999999999999
+    assert base.coerce_ordered_sum(reordered, code='sentinel_ordered_sum') == 999999999999999
+
+
+def test_ordered_sum_preserves_decimal_accumulation_without_int_cast():
+    # Balance-form totals can be Decimal; the shared loop must accumulate and
+    # return the Decimal result instead of casting the accumulator to int.
+    values = [Decimal('100.50'), Decimal('200.25'), Decimal('-0.75')]
+    result = base.coerce_ordered_sum(values, code='sentinel_decimal_sum')
+    assert result == Decimal('300.00')
+    assert isinstance(result, Decimal)
+
+    # The per-add bound still applies to Decimal accumulation, at first crossing.
+    with pytest.raises(_UnsupportedMetadata, match='^sentinel_decimal_sum$'):
+        base.coerce_ordered_sum(
+            [Decimal('999999999999999'), Decimal('1')], code='sentinel_decimal_sum')
