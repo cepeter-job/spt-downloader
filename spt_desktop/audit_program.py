@@ -263,7 +263,7 @@ def _documents_from_record(value):
     if isinstance(value, str):
         if not _valid_text(value):
             raise AuditDraftError('file')
-        return (AuditDocument(document=value, remark=''),) if value.strip() else ()
+        value = [{'document': value, 'remark': ''}] if value.strip() else []
     if not isinstance(value, list):
         raise AuditDraftError('file')
     documents = []

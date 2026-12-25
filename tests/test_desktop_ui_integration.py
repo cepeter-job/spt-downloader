@@ -444,7 +444,6 @@ def test_audit_program_post_partial_requires_fresh_live_load(window, tmp_path):
     url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
            '00000000-0000-4000-8000-000000000001')
     app.show_audit_program()
-    editor = app._audit_program_window
     editor, draft = _commit_loaded_audit_draft(app, url)
     assert editor.post_button.instate(['!disabled'])
     editor._post_draft = draft
