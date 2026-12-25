@@ -478,6 +478,12 @@ def test_monitor_reader_refuses_out_of_range_cell_coordinates(tmp_path):
         _read_monitor(monitor)
 
 
+def test_monitor_reader_refuses_equivalent_coordinate_aliases(tmp_path):
+    monitor = _hostile_monitor(tmp_path, (b'r="C2"', b'r="C02"'))
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
 def test_monitor_reader_refuses_oversized_expanded_members(tmp_path):
     monitor = tmp_path / 'monitor.xlsx'
     with ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:

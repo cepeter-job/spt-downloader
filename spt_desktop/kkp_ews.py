@@ -1300,13 +1300,18 @@ def _monitor_dimension(sheet):
 
 
 def _monitor_cell_coordinates(element, number, seen):
-    """Refuse cell coordinates outside the bounded monitor layout of one row."""
+    """Refuse cell coordinates outside the bounded monitor layout of one row.
+
+    Coordinates must use the writer's canonical text: one column letter
+    from A-D and the row number without leading zeros, so equivalent
+    aliases like ``B02`` cannot bypass uniqueness.
+    """
     tag = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}c'
     for cell in element.findall(tag):
         reference = cell.get('r') or ''
         letters, digits = reference[:1], reference[1:]
-        if (letters not in ('A', 'B', 'C', 'D') or not digits.isdigit()
-                or int(digits) != number or reference in seen):
+        if (letters not in ('A', 'B', 'C', 'D') or digits != str(number)
+                or reference in seen):
             raise EwsRefused('existing_output')
         seen.add(reference)
 
