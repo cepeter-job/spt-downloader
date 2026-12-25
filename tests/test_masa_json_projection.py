@@ -46,7 +46,7 @@ def test_verified_packets_become_business_sections_not_corporate_leaf_tables(tax
         assert table['body_row_count'] == (13 if populated else 0)
         if populated:
             assert [row[1] for row in table['rows'][:13]] == ['SYNTHETIC BUYER'] * 13
-            assert table['rows'][10][0] == '1', 'PPN row numbers restart on each source page'
+            assert table['rows'][10][0] == '11', 'PPN row numbers continue globally across source pages'
     else:
         tree = result['sections'][0]['tables'][0]
         assert tree['rows'][0][3:5] == ['17', '19']
