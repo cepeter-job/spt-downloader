@@ -20,10 +20,11 @@ requires a separately reviewed migration. The GUI says only `update tersedia`,
 provides **Update** (opens the fixed organization-permissioned SharePoint
 folder in the user's browser) and **Close** (dismisses). No auto-download,
 installer, GitHub/Graph client call or Coretax/worker network mutation is
-permitted. Updates are checked off Tk's thread with a bounded no-redirect
-HTTPS JSON GET, strict source-build identity validation, no source tax data,
-and idle-only notifications. Failed checks never block jobs; keep synthetic
-offline tests and frozen GUI self-test gates. See
+permitted. Updates are checked automatically at startup and daily, off Tk's
+thread, with a bounded no-redirect HTTPS JSON GET, strict source-build identity
+validation, no source tax data, and idle-only notifications. Settings has no
+manual update-check button or manual update-check action. Failed checks never
+block jobs; keep synthetic offline tests and frozen GUI self-test gates. See
 [update notification contract](../update-notifications.md).
 
 ## Selection and consent

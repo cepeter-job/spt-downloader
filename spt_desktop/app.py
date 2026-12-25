@@ -238,16 +238,15 @@ def _event_display_message(event, operation):
     return copy_text(key, **values)
 
 
-def _record_update_check(outcome, manual, duration_ms=None):
+def _record_update_check(outcome, duration_ms=None):
     """Record only fixed update outcomes and duration, never response metadata."""
-    fields = {'update_check_result': outcome,
-              'update_check_trigger': 'manual' if manual else 'automatic'}
+    fields = {'update_check_result': outcome, 'update_check_trigger': 'automatic'}
     if duration_ms is not None:
         fields['duration_ms'] = max(0.0, duration_ms)
     diagnostics.record('update.check', **fields)
 
 
-def _fetch_update_with_logging(installed, manual):
+def _fetch_update_with_logging(installed):
     """Isolate network work from Tk; never log the URL, manifest or exception."""
     began = time.monotonic()
     try:
@@ -259,97 +258,77 @@ def _fetch_update_with_logging(installed, manual):
     else:
         result = ('ok', notice)
         outcome = 'update_available' if notice is not None else 'up_to_date'
-    _record_update_check(outcome, manual, (time.monotonic() - began) * 1000)
+    _record_update_check(outcome, (time.monotonic() - began) * 1000)
     return result
 
 
 
 
 class _UpdateMixin:
-    def check_updates(self, manual=False):
+    def check_updates(self):
         """Fetch public release metadata off Tk's thread, never touching Coretax."""
         self._update_after = None
         if self._disposed or self._closing:
             return
         if self._update_pending:
-            _record_update_check('already_pending', manual)
+            _record_update_check('already_pending')
             return
         if self.controller.active:
             # Automatic retries run every 15s; emit only one deferral per job.
-            if manual or not self._update_deferred_logged:
-                _record_update_check('deferred_active', manual)
+            if not self._update_deferred_logged:
+                _record_update_check('deferred_active')
             self._update_deferred_logged = True
-            if manual:
-                messagebox.showinfo(copy_text('update.dialog.title.pekerjaan.sedang.berjalan'),
-                    copy_text('update.dialog.body.pemeriksaan.pembaruan.tersedia.setelah.pekerjaan'),
-                    parent=self._settings_dialog or self.root)
-            else:
-                self._update_after = self.root.after(15000, self.check_updates)
+            self._update_after = self.root.after(15000, self.check_updates)
             return
         self._update_deferred_logged = False
         installed = read_build_info()
         if installed is None:
-            _record_update_check('invalid_build', manual)
-            if manual:
-                messagebox.showinfo(copy_text('update.dialog.title.identitas.build.tidak.tersedia'),
-                    copy_text('update.dialog.body.versi.aplikasi.tidak.dapat.diverifikasi'), parent=self._settings_dialog or self.root)
+            _record_update_check('invalid_build')
             return
         self._update_pending = True
-        _record_update_check('started', manual)
+        _record_update_check('started')
 
         def worker():
-            self._update_results.put(_fetch_update_with_logging(installed, manual))
+            self._update_results.put(_fetch_update_with_logging(installed))
 
         threading.Thread(target=worker, daemon=True, name='spt-update-check').start()
-        self._update_after = self.root.after(200, lambda: self._receive_update(manual))
+        self._update_after = self.root.after(200, self._receive_update)
 
-    def _receive_update(self, manual=False):
+    def _receive_update(self):
         self._update_after = None
         if self._disposed:
             return
         try:
             state, notice = self._update_results.get_nowait()
         except queue.Empty:
-            self._update_after = self.root.after(200, lambda: self._receive_update(manual))
+            self._update_after = self.root.after(200, self._receive_update)
             return
         self._update_pending = False
         if notice is not None and (self.controller.active or self._interaction is not None
                                    or self._tool_scope_dialog is not None
                                    or self._kkp_dialog is not None or self._kkp_catalog_dialog is not None
-                                   or not manual and self._audit_program_window is not None
-                                   or self._settings_dialog is not None and not manual
-                                   or not manual and self.root.state() == 'iconic'):
-            # Automatic checks also wait for a restored main window; a manual
-            # Settings check must not disappear into an invisible retry loop.
+                                   or self._audit_program_window is not None
+                                   or self._settings_dialog is not None
+                                   or self.root.state() == 'iconic'):
             if not self._update_notice_deferred_logged:
-                _record_update_check('notice_deferred', manual)
+                _record_update_check('notice_deferred')
             self._update_notice_deferred_logged = True
             self._update_results.put((state, notice))
             self._update_pending = True
-            self._update_after = self.root.after(2000, lambda: self._receive_update(manual))
+            self._update_after = self.root.after(2000, self._receive_update)
             return
         self._update_notice_deferred_logged = False
-        if state != 'ok':
-            if manual:
-                messagebox.showinfo(copy_text('update.dialog.title.pemeriksaan.tidak.tersedia'),
-                    copy_text('update.dialog.body.pembaruan.belum.dapat.diperiksa.coba'),
-                    parent=self._settings_dialog or self.root)
-        elif notice is None:
-            if manual:
-                messagebox.showinfo(copy_text('update.dialog.title.pembaruan'),
-                    copy_text('update.dialog.body.tidak.ada.pembaruan.yang.lebih'),
-                    parent=self._settings_dialog or self.root)
-        elif notice.run_id not in self._update_seen:
+        if state == 'ok' and notice is not None and notice.run_id not in self._update_seen:
             self._update_seen.add(notice.run_id)
             self._show_update_notice(notice)
-        if not manual and self._owns_controller:
+        if self._owns_controller:
             self._update_after = self.root.after(24 * 60 * 60 * 1000, self.check_updates)
 
     def _show_update_notice(self, notice):
         """Show one short, dismissible notice; browser navigation is user-initiated."""
         if self._disposed or self._closing or self._update_dialog is not None:
             return
-        parent = self._settings_dialog or self.root
+        parent = self.root
         dialog = tk.Toplevel(parent)
         # Avoid flashing the new window at Tk's default screen origin.
         dialog.withdraw()
@@ -389,9 +368,8 @@ class _UpdateMixin:
         ttk.Button(actions, text=copy_text('update.widget.close'), command=dismiss).pack(side='left')
         dialog.protocol('WM_DELETE_WINDOW', dismiss)
 
-        # Position after Tk has measured the controls, relative to the window
-        # that owns the notice (Settings for a manual check, otherwise the app).
-        # Use screen coordinates so this also works on secondary monitors.
+        # Position after Tk has measured the controls relative to the main
+        # window. Use screen coordinates so this also works on secondary monitors.
         parent.update_idletasks()
         dialog.update_idletasks()
         width, height = dialog.winfo_reqwidth(), dialog.winfo_reqheight()
@@ -2370,13 +2348,13 @@ class _SettingsWidgetsMixin:
         keep_jobs=tk.StringVar(dialog,value=str(self.preferences['keep_jobs']))
         self._credential_status=tk.StringVar(dialog,value=copy_text('settings.status.akun.tersimpan.dipakai.saat.mulai'))
         controls=[(copy_text('settings.field.label.akun.username'),ttk.Entry(frame,textvariable=identifier,width=40)),
+                  (copy_text('settings.appportal.username'),ttk.Entry(frame,name='appportal_user',textvariable=appportal_user,width=40)),
                   (copy_text('settings.field.label.password.baru'),ttk.Entry(frame,textvariable=password,show='●',width=40)),
                   (copy_text('settings.field.label.browser'),ttk.Combobox(frame,textvariable=browser,values=('msedge','chrome'),state='readonly',width=20)),
                   (copy_text('settings.field.label.sumber.detail.spt'),ttk.Combobox(frame,textvariable=detail_source,
                     values=tuple(DETAIL_SOURCE_LABELS.values()),state='readonly',width=25)),
                   (copy_text('settings.field.label.jumlah.cache.job.0.nonaktif'),ttk.Spinbox(frame,from_=0,to=100,
-                    textvariable=keep_jobs,width=8)),
-                  (copy_text('settings.appportal.username'),ttk.Entry(frame,name='appportal_user',textvariable=appportal_user,width=40))]
+                    textvariable=keep_jobs,width=8))]
         for row,(label,widget) in enumerate(controls):
             ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=5)
             widget.grid(row=row,column=1,sticky='ew',pady=5)
@@ -2389,12 +2367,8 @@ class _SettingsWidgetsMixin:
         buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
         ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=8)
         ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=11,column=0,columnspan=2,sticky='w',pady=(4,0))
-        update_actions = ttk.Frame(frame)
-        update_actions.grid(row=12, column=0, columnspan=2, sticky='w', pady=(4, 0))
-        ttk.Button(update_actions, text=copy_text('settings.widget.cek.pembaruan'),
-                   command=lambda: self.check_updates(manual=True)).pack(side='left', padx=(0, 8))
         storage_frame=ttk.LabelFrame(frame, text=copy_text('settings.widget.dashboard.penyimpanan.job'), padding=10)
-        storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(12,4))
+        storage_frame.grid(row=12,column=0,columnspan=2,sticky='ew',pady=(12,4))
         self._storage_vars={
             name:tk.StringVar(dialog, value=copy_text('settings.storage.unavailable'))
             for name in ('total','complete','partial','failed','protected','retained','oversized','size')}
@@ -2409,12 +2383,14 @@ class _SettingsWidgetsMixin:
             ttk.Label(cell,textvariable=self._storage_vars[key]).pack(anchor='w')
         ttk.Label(storage_frame,text=copy_text('settings.widget.protected.dapat.termasuk.complete.partial'),
                   wraplength=540).grid(row=3,column=0,columnspan=3,sticky='w',pady=(6,4))
-        storage_refresh_button=ttk.Button(storage_frame,text=copy_text('settings.widget.perbarui.penggunaan.storage'),
+        storage_actions=ttk.Frame(storage_frame)
+        storage_actions.grid(row=4,column=0,columnspan=3,sticky='w')
+        storage_refresh_button=ttk.Button(storage_actions,text=copy_text('settings.widget.perbarui.penggunaan.storage'),
                                           command=self._refresh_storage)
-        storage_refresh_button.grid(row=4,column=0,columnspan=3,sticky='w')
+        storage_refresh_button.pack(side='left',padx=(0,8))
         self._paint_storage()
         return (dialog, identifier, password, appportal_account, appportal_user, browser, hidden,
-                detail_source, keep_jobs, controls, hidden_button, buttons, storage_frame,
+                detail_source, keep_jobs, controls, hidden_button, buttons, storage_actions,
                 storage_refresh_button)
 
 
@@ -2442,7 +2418,7 @@ class _SettingsDialogMixin:
         if self.controller.active:
             return None
         (dialog, identifier, password, appportal_account, appportal_user, browser, hidden,
-         detail_source, keep_jobs, controls, hidden_button, buttons, storage_frame,
+         detail_source, keep_jobs, controls, hidden_button, buttons, storage_actions,
          storage_refresh_button) = self._settings_dialog_widgets()
         traces=[]
         decision_dialog = None
@@ -2614,12 +2590,12 @@ class _SettingsDialogMixin:
         save_button.pack(side='left',padx=(0,8))
         remove_button=ttk.Button(buttons,text=copy_text('settings.delete'),command=remove)
         remove_button.pack(side='left',padx=(0,8))
-        prune_button=ttk.Button(buttons,text=copy_text('settings.widget.bersihkan.cache.job'),
-            command=lambda: self._prune_old_jobs(dialog,dirty))
-        prune_button.pack(side='left',padx=(0,8))
-        incomplete_button=ttk.Button(storage_frame,text=copy_text('settings.widget.hapus.job.partial.gagal'),
+        incomplete_button=ttk.Button(storage_actions,text=copy_text('settings.widget.hapus.job.partial.gagal'),
             command=lambda: self._remove_incomplete_jobs(dialog,dirty))
-        incomplete_button.grid(row=5,column=0,columnspan=3,sticky='w',pady=(6,0))
+        incomplete_button.pack(side='left',padx=(0,8))
+        prune_button=ttk.Button(storage_actions,text=copy_text('settings.widget.bersihkan.cache.job'),
+            command=lambda: self._prune_old_jobs(dialog,dirty))
+        prune_button.pack(side='left')
         ttk.Button(buttons,text=copy_text('settings.widget.tutup'),command=close).pack(side='left')
         self._settings_close=close
         self._settings_refresh=refresh

@@ -57,8 +57,8 @@ proof of delivery. Private reporting guidance is in [SECURITY.md](../SECURITY.md
 <a id="retensi-job-otomatis-mulai-versi-dengan-segel-publikasi"></a>
 ## Automatic job retention (starting with the publication-seal version)
 
-In Settings, fill in **jumlah cache job**. The initial value **10** means the
-application keeps the **10 newest job directories** (including PARTIAL and
+In Settings, fill in **jumlah cache job**. The initial value **30** means the
+application keeps the **30 newest job directories** (including PARTIAL and
 failed), then after the worker stops it tries to delete older jobs **only**
 if they previously reached COMPLETE and have the local seal
 .spt-published-prune-v1.json issued after verified publication. Fill **0** to
@@ -92,7 +92,7 @@ jobs still require manual backup and deletion procedures.
 <a id="pemangkasan-manual-dari-pengaturan"></a>
 ## Manual pruning from Settings
 
-Click **bersihkan cache job** after saving retention settings (1–100; 10 by
+Click **bersihkan cache job** after saving retention settings (1–100; 30 by
 default). The application first performs a **preview without deleting**: the
 number of old jobs that still have valid COMPLETE seals and the estimated
 size of private data that can be freed (MiB). The review runs on a separate
@@ -126,8 +126,9 @@ freed.
 <a id="pengelolaan-job-partialgagal-manual-saja"></a>
 ## Managing PARTIAL/failed jobs (manual only)
 
-Settings now provides **hapus job PARTIAL/gagal** beside **bersihkan cache
-job** (which remains specific to sealed, already-published COMPLETE jobs).
+Settings places **hapus job PARTIAL/gagal** beside **Perbarui penggunaan
+storage**, with **bersihkan cache job** beside it (which remains specific to
+sealed, already-published COMPLETE jobs).
 PARTIAL/failed deletion is **not automatic**, including when the application
 is first opened or after a worker fails. The setting `jumlah
 cache job = 0` disables COMPLETE pruning, but does not disable the

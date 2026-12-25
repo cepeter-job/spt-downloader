@@ -18,7 +18,7 @@ GUI_SOURCES = ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_gui.py')
 def test_desktop_ui_strings_cover_settings_and_cleanup():
     assert len(COPY) >= 200
     keys = {'settings.widget.simpan', 'settings.widget.bersihkan.cache.job',
-            'settings.widget.hapus.job.partial.gagal', 'settings.widget.cek.pembaruan',
+            'settings.widget.hapus.job.partial.gagal',
             'settings.widget.perbarui.penggunaan.storage', 'settings.widget.buka.folder.log',
             'settings.widget.select.all', 'settings.storage.label.protected.auto.clean',
             'settings.storage.checking', 'settings.storage.unavailable'}

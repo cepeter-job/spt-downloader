@@ -341,7 +341,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.dialog.title.tidak.ada.job.partial.gagal">Tidak ada job PARTIAL/gagal</string>
   <string id="settings.dialog.title.tidak.ada.job.yang.memenuhi">Tidak ada job yang memenuhi syarat</string>
   <string id="settings.dialog.title.tidak.dapat.menghapus">Tidak dapat menghapus</string>
-  <string id="settings.field.label.akun.username">Akun / username</string>
+  <string id="settings.field.label.akun.username">Username Satu Kemenkeu</string>
   <string id="settings.field.label.browser">Browser</string>
   <string id="settings.field.label.jumlah.cache.job.0.nonaktif">jumlah cache job disimpan (0 = nonaktif)</string>
   <string id="settings.field.label.password.baru">Password baru</string>
@@ -389,7 +389,6 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.widget.batal">Batal</string>
   <string id="settings.widget.bersihkan.cache.job">bersihkan cache job</string>
   <string id="settings.widget.buka.folder.log">Buka folder log</string>
-  <string id="settings.widget.cek.pembaruan">Cek pembaruan</string>
   <string id="settings.kkp.catalog.refresh">Update Daftar Jenis KKP SPT</string>
   <string id="settings.widget.dashboard.penyimpanan.job">Dashboard penyimpanan job</string>
   <string id="settings.widget.gunakan.ctrl.shift.untuk.memilih">Gunakan Ctrl/Shift untuk memilih beberapa baris. Job dengan recovery, segel COMPLETE, atau file tak terverifikasi tidak tersedia di daftar ini.</string>
@@ -407,15 +406,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.window.title.pilih.job.partial.gagal">Pilih job PARTIAL/gagal</string>
   <!-- update: application presentation only -->
   <string id="update.dialog.body.folder.pembaruan.tidak.dapat.dibuka">Folder pembaruan tidak dapat dibuka.</string>
-  <string id="update.dialog.body.pembaruan.belum.dapat.diperiksa.coba">Pembaruan belum dapat diperiksa. Coba lagi ketika jaringan tersedia.</string>
-  <string id="update.dialog.body.pemeriksaan.pembaruan.tersedia.setelah.pekerjaan">Pemeriksaan pembaruan tersedia setelah pekerjaan selesai.</string>
-  <string id="update.dialog.body.tidak.ada.pembaruan.yang.lebih">Tidak ada pembaruan yang lebih baru dan terverifikasi.</string>
-  <string id="update.dialog.body.versi.aplikasi.tidak.dapat.diverifikasi">Versi aplikasi tidak dapat diverifikasi.</string>
   <string id="update.dialog.title.browser.tidak.tersedia">Browser tidak tersedia</string>
-  <string id="update.dialog.title.identitas.build.tidak.tersedia">Identitas build tidak tersedia</string>
-  <string id="update.dialog.title.pekerjaan.sedang.berjalan">Pekerjaan sedang berjalan</string>
-  <string id="update.dialog.title.pembaruan">Pembaruan</string>
-  <string id="update.dialog.title.pemeriksaan.tidak.tersedia">Pemeriksaan tidak tersedia</string>
   <string id="update.widget.close">Close</string>
   <string id="update.widget.update">Update</string>
   <string id="update.widget.update.tersedia">update tersedia</string>

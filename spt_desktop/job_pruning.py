@@ -20,7 +20,7 @@ from .profile_lifecycle import _identity, _ordinary
 from .run_metadata import InvalidRunMetadata, RunMetadataBudget, parse_run_metadata
 from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE
 
-DEFAULT_KEEP_JOBS = 10
+DEFAULT_KEEP_JOBS = 30
 MAX_KEEP_JOBS = 100
 SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
