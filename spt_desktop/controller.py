@@ -128,7 +128,10 @@ def _preserved_audit_save_terminal(controller, event, exit_mismatch=False):
         return event, True, False
     if status == 'PARTIAL':
         return event, True, True
-    if (status == 'CANCELLED' or event is None or exit_mismatch
+    # Setelah consent afirmatif, ERROR generik pun tidak membuktikan tidak ada
+    # dispatch (misalnya cleanup gagal setelah request terkirim). Hanya BLOCKED
+    # yang merupakan penolakan pra-dispatch atau penolakan Coretax eksplisit.
+    if (status in ('CANCELLED', 'ERROR') or event is None or exit_mismatch
             or controller._cancel.is_set()):
         return _audit_save_uncertain_event(controller), True, True
     return event, False, False
@@ -588,6 +591,10 @@ class _JobConsentMixin:
         if not self._request_active(job_id,kind,request_id):return False
         # Consume before signalling: repeated callbacks cannot authorize a second answer.
         self._pending_request=None
+        # Tandai otorisasi sebelum menulis sinyal: write/flush yang gagal tidak
+        # membuktikan worker tidak sempat menerima command afirmatif.
+        if kind == 'audit_program_save' and payload.get('confirm') is True:
+            self._audit_program_save_consent = True
         try:
             self.process.stdin.write(json.dumps({'job_id':job_id,'command':kind,
                                                  'request_id':request_id})+'\n')
@@ -595,8 +602,6 @@ class _JobConsentMixin:
         except (OSError,ValueError):
             self.stop()
             return False
-        if kind == 'audit_program_save' and payload.get('confirm') is True:
-            self._audit_program_save_consent = True
         if not (kind == 'kkp' and self._kkp_inventory_only):
             diagnostics.record('consent.replied', job_id=job_id, kind=kind,
                                accepted=payload.get('confirm', payload.get('overwrite',

@@ -481,7 +481,7 @@ class _SaveApi:
 def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_mismatch=False, documents=None,
                      readback_document_mismatch=False, readback_taxpayer=None,
-                     readback_tin=None, readback_protected=False):
+                     readback_tin=None, readback_protected=False, close_error=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
@@ -508,7 +508,7 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         yield object()
 
     def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
-        return _FakeContext(self_closed), object()
+        return _FakeContext(self_closed, close_error), object()
 
     class ConfiguredApi(_SaveApi):
         saved = []
@@ -638,9 +638,23 @@ def test_worker_post_rejected_is_blocked_without_readback(tmp_path, monkeypatch)
     assert events[-1]['message'].startswith('Posting Program Pemeriksaan belum berhasil.')
 
 
+def test_worker_post_cleanup_failure_after_dispatch_emits_error(tmp_path, monkeypatch):
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, close_error=OSError('synthetic close failure'))
+    assert code == 1 and closed == [True]
+    assert len(saved) == 1 and len(views) == 2
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'ERROR'
+    assert events[-1]['message'] == 'Posting Program Pemeriksaan gagal.'
+
+
 @pytest.mark.parametrize(('status', 'exit_code', 'cancel', 'consent', 'expected', 'code'), [
     ('COMPLETE', 0, True, True, 'COMPLETE', None),
     ('PARTIAL', 2, True, True, 'PARTIAL', None),
+    ('BLOCKED', 3, False, True, 'BLOCKED', None),
+    ('ERROR', 1, False, True, 'PARTIAL', 'audit_program.post_controller.partial'),
+    ('ERROR', 1, True, True, 'PARTIAL', 'audit_program.post_controller.partial'),
+    ('ERROR', 1, False, False, 'ERROR', None),
     ('CANCELLED', 4, True, True, 'PARTIAL', 'audit_program.post_controller.partial'),
     ('CANCELLED', 4, False, True, 'PARTIAL', 'audit_program.post_controller.partial'),
     (None, 1, True, True, 'PARTIAL', 'audit_program.post_controller.partial'),
@@ -681,4 +695,73 @@ def test_controller_post_confirmation_stop_preserves_complete_or_partial_uncerta
         assert 'message_code' not in terminal
     else:
         assert terminal['message_code'] == code
+    assert controller._audit_program_save_consent is False
+
+
+@pytest.mark.parametrize(('status', 'exit_code'), [('CANCELLED', 4), (None, 1)])
+def test_controller_transport_exception_after_save_signal_delivery_fences_terminal(
+        tmp_path, status, exit_code):
+    import json
+    from types import SimpleNamespace
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.controller import JobController
+    from spt_desktop.interaction import _write_message
+
+    class DeliverThenRaise:
+        def __init__(self):
+            self.lines = []
+            self._raise_flush = True
+
+        def write(self, line):
+            self.lines.append(line)
+            return len(line)
+
+        def flush(self):
+            if self._raise_flush:
+                self._raise_flush = False
+                raise OSError('synthetic flush failure after delivery')
+
+        def close(self):
+            pass
+
+        def getvalue(self):
+            return ''.join(self.lines)
+
+    events = []
+    job_id = 'synthetic-save-transport'
+    request_id = 'b' * 32
+    controller = JobController(tmp_path, events.append)
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller._audit_program_save = True
+    controller._audit_program_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    controller._percent = 60
+    transport = DeliverThenRaise()
+    controller.process = SimpleNamespace(
+        returncode=None, poll=lambda: None, stdin=transport, stdout=None, stderr=None)
+    controller._pending_request = (job_id, 'audit_program_save', request_id)
+    packet = {'step': 'confirm_save', 'case_url': CASE_URL,
+              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000'}
+    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
+    reply = {'confirm': True, 'draft': draft_to_record(draft())}
+    assert controller.respond('audit_program_save', request_id, reply) is False
+    assert controller._audit_program_save_consent is True
+    assert controller._cancel.is_set()
+    lines = [json.loads(line) for line in transport.getvalue().splitlines()]
+    assert lines[0] == {
+        'job_id': job_id, 'command': 'audit_program_save', 'request_id': request_id}
+    assert {'job_id': job_id, 'command': 'stop'} in lines[1:]
+    if status is not None:
+        controller._enqueue({
+            'job_id': job_id, 'type': 'terminal', 'stage': 'audit_program',
+            'status': status, 'percent': 10, 'output': None,
+            'message': 'Synthetic terminal',
+        })
+    controller.process.returncode = exit_code
+    controller.process.poll = lambda: exit_code
+    controller._finish(exit_code)
+    terminal = events[-1]
+    assert terminal['status'] == 'PARTIAL'
+    assert terminal['message_code'] == 'audit_program.post_controller.partial'
     assert controller._audit_program_save_consent is False

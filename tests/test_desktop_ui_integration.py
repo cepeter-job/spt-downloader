@@ -690,6 +690,31 @@ def test_audit_program_lost_terminal_after_confirmed_post_requires_fresh_load(
         controller.active = False
 
 
+def test_audit_program_confirmed_post_error_without_stop_requires_fresh_load(
+        window, tmp_path, monkeypatch):
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _ = _commit_loaded_audit_draft(app, url)
+    controller, process, stdin = _begin_audit_post(
+        app, editor, tmp_path, url, 'synthetic-post-error')
+    try:
+        _confirm_audit_post(app, editor, controller, tmp_path, url, 'f' * 32,
+                            stdin, monkeypatch)
+        _finish_audit_post(controller, process, 1, terminal={
+            'status': 'ERROR', 'percent': 10,
+            'message': copy_text('worker.audit_program.post_error'),
+            'message_code': 'audit_program.post_error',
+        })
+        assert editor.status.get() == copy_text('worker.audit_program.post_partial')
+        assert not editor._post_active and not editor._live_loaded
+        assert editor.post_button.instate(['disabled'])
+        assert editor.save_button.instate(['disabled'])
+    finally:
+        controller.active = False
+
+
 def test_audit_program_late_stop_after_confirmed_complete_preserves_result(
         window, tmp_path, monkeypatch):
     root, app, _, _ = window

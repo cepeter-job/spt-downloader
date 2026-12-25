@@ -172,10 +172,12 @@ The first tab holds the case link and case metadata.
   taxpayer/TIN identity, and preserved non-overlay fields. Only a matching
   read-back is COMPLETE; an uncertain or mismatched result is PARTIAL and
   requires a fresh live load before retrying. Declining confirmation cancels
-  without a write. After affirmative confirmation, Stop, crash, lost terminal,
-  or a cancelled/uncertain outcome never returns a retryable CANCELLED: a
-  verified COMPLETE is preserved and other uncertain outcomes become PARTIAL,
-  invalidating loaded provenance until the next successful live load.
+  without a write. After affirmative confirmation, including when signalling
+  the worker raises after a possible delivery, a worker `ERROR`, Stop, crash,
+  lost terminal, or cancelled/uncertain outcome never returns a retryable
+  CANCELLED: a verified COMPLETE is preserved and other uncertain outcomes
+  become PARTIAL, invalidating loaded provenance until the next successful live
+  load.
 
 ## Live data limits
 

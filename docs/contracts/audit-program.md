@@ -150,13 +150,15 @@ identity and every preserved non-overlay `Data` field against the original
 verified view. Only a matching read-back is `COMPLETE`. Uncertain, malformed,
 HTTP-error, or mismatched read-back outcomes are `PARTIAL` and invalidate
 loaded provenance in the editor so a fresh live load is required before another
-posting attempt. The controller records affirmative confirmation; after that
-confirmation, a Stop, worker crash, lost terminal, exit mismatch, or worker
-`CANCELLED`/uncertain status preserves a verified `COMPLETE` or becomes
-conservative `PARTIAL` instead of retryable `CANCELLED`, and the editor
-invalidates loaded provenance whenever post-confirmation cancellation reaches
-it. Pre-dispatch refusals and explicit Coretax rejection are `BLOCKED`; declined
-confirmation or Stop before affirmative confirmation is `CANCELLED`.
+posting attempt. The controller records affirmative confirmation before writing
+the affirmative signal, so a write/flush exception or any post-confirmation
+worker `ERROR` (including cleanup failure after dispatch), Stop, crash, lost
+terminal, exit mismatch, or `CANCELLED`/uncertain status preserves a verified
+`COMPLETE` or becomes conservative `PARTIAL` instead of retryable `CANCELLED`;
+the editor invalidates loaded provenance whenever post-confirmation cancellation
+or failure reaches it. Pre-dispatch refusals and explicit Coretax rejection
+remain `BLOCKED`; declined confirmation or Stop before affirmative confirmation
+is `CANCELLED`.
 
 ## Live form load
 
