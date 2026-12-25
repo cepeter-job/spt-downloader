@@ -521,9 +521,8 @@ def validate_measurements(document, job_names):
             assert _expression(step.get('if')) == expected_guard
             if name == 'windows' and step.get('id') == 'coverage-upload':
                 assert set(lines) == {'${{ runner.temp }}/' + filename for filename in
-                                      ('.coverage.${{ matrix.mode }}', 'coverage-windows.json',
-                                       'coverage-windows.xml', 'test-inventory.json')}
-                assert len(lines) == 4
+                                      ('.coverage.${{ matrix.mode }}', 'test-inventory.json')}
+                assert len(lines) == 2
                 assert step['with']['include-hidden-files'] is True
                 continue
             if name == 'portable':
@@ -552,15 +551,8 @@ def validate_windows_coverage(document):
     assert upload['with']['if-no-files-found'] == 'error'
     assert upload['with']['name'] == 'windows-coverage-${{ matrix.mode }}-python${{ matrix.python }}-${{ github.sha }}-attempt${{ github.run_attempt }}'
     lines = upload['with']['path'].splitlines()
-    assert len(lines) == 4 and set(lines) == {'${{ runner.temp }}/' + name for name in
-        ('.coverage.${{ matrix.mode }}', 'coverage-windows.json', 'coverage-windows.xml', 'test-inventory.json')}
-    for fmt in ('json', 'xml'):
-        report_i, report = _one(windows, lambda s: _runs(s, '-m', 'coverage', fmt))
-        _success_only(report, "always()&&steps.tests.outcome!='skipped'")
-        assert report['env']['COVERAGE_FILE'] == tests['env']['COVERAGE_FILE']
-        assert _single_command(report) == ['-m', 'coverage', fmt, '--rcfile=.coveragerc',
-                                          '-o', '$env:RUNNER_TEMP/coverage-windows.' + fmt]
-        assert tests_i < report_i < upload_i
+    assert len(lines) == 2 and set(lines) == {'${{ runner.temp }}/' + name for name in
+        ('.coverage.${{ matrix.mode }}', 'test-inventory.json')}
     gate_i, gate = _one(package, lambda s: s.get('id') == 'coverage-gate')
     _success_only(gate)
     assert _single_command(gate) == [
