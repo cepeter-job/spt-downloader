@@ -4,7 +4,7 @@ Local application for retrieving Coretax SPT through authorized access and expor
 
 **For contributors:** start with the [development guide](docs/README.md) and [code function map](docs/peta-kode.md). Those guides cover `uv` setup, architecture, testing on GitHub runners, CI, production Python policy, and manual acceptance.
 
-For changes already merged into `main`, the latest test evidence, and open work, read the [project status snapshot 10 December 2026](docs/status-2026-12-10.md). The snapshot is not a list of promised features or a pointer to the latest artifact.
+For changes already merged into `main`, the latest test evidence, and open work, read the [project status snapshot 25 December 2026](docs/status-2026-12-25.md). The snapshot is not a list of promised features or a pointer to the latest artifact.
 
 <a id="memakai-aplikasi-windows"></a>
 ## Using the Windows application
@@ -24,7 +24,7 @@ The runtime cache ownership guard runs during normal startup. Run the applicatio
 If the guard rejects cache, use the verified official executable and the same user account; run once as administrator only for cache files that qualify. Do not manually change ownership/ACL to work around a file lock.
 
 1. Open **Pengaturan** if needed. Choose the `msedge` or `chrome` browser, **Sumber detail SPT**, and the background preference. Login always goes through Coretax → Satu; there is no origin choice. Enter the account/password in the Windows dialog for saved login, or leave the account empty for manual login.
-2. Enter the **exactly 16 ASCII-digit NPWP** and **four-digit tax year**. Spaces, separators, and automatic changes to input are not accepted. Click **Mulai unduh**. Only one application/job may use this dedicated profile at a time.
+2. Click **Download SPT** to open the scope dialog. Enter the **exactly 16 ASCII-digit NPWP** and **four-digit tax year**, then confirm. Spaces, separators, and automatic changes to input are not accepted. Only one application/job may use this dedicated profile at a time.
 3. First preparation checks for a suitable runtime or sets up an isolated production CPython in `%LOCALAPPDATA%\SPTDownloader`, then installs dependencies with `uv` and hash verification. Preparation needs package/runtime download access; SPT retrieval needs an authorized intranet connection and installed Edge/Chrome. Setup failures can be retried.
 4. Complete CAPTCHA, MFA, or an unrecognized login in the application's visible browser. Automatic login applies only to already-inspected forms and credentials matching the origin. If the session transfer to headless is rejected, the browser stays visible.
 5. After the SPT list appears, search by tax type, Masa, amendment, or ID. Use **All**, **Pemb. Terakhir**, **SPT PPh 21**, **SPT Unifikasi**, or **PPN** to prepare the selection. PPh 21 covers PPh Pasal 21/26; Unifikasi is separate. Pemb. Terakhir selects the highest amendment per type and Masa/year, or Normal if there is no amendment. Review the selection then click **Sedot SPT terpilih** to retrieve the confirmed ID details. Closing the selection dialog cancels the job.
@@ -37,10 +37,14 @@ Checkpoint writes on Stop use a temporary file that is flushed before atomic rep
 
 ### Tools
 
-Click **Tools** next to **Buka folder hasil** to open a selection window in the center of the screen. MPN and Detail Faktur use their own inputs, without changing the NPWP and tax year on the main SPT form.
+The main window has direct buttons under **Tools** beside the scope/progress summary. Each tool owns its inputs; **Download SPT**, **Unduh MPN**, and **Unduh detail faktur** each open a scope dialog rather than editable NPWP/year fields on the main window.
 
-- **Unduh MPN** asks for NPWP and tax year in a separate dialog, then retrieves Accounting payments covering the selected tax year. The application uses the Coretax login and asks for confirmation before replacing an old MPN workbook.
+- **Unduh MPN** asks for NPWP and tax year in a separate dialog, then retrieves Accounting payments covering the selected tax year. The application uses the Coretax login and asks for confirmation before replacing an old MPN workbook. The desktop defaults to [verified year-scoped acquisition](docs/mpn-period-probe.md#native-scoped-only), with an all-years bootstrap page only, not a full all-years inventory. Missing or contradictory guard evidence stays PARTIAL; there is no automatic all-years rollback.
 - **Unduh detail faktur** asks for NPWP and tax year in a separate dialog, then runs an Appportal January–December search for **Penjual** and **Pembeli** with the **Semua** and **Semua Status** filters. Each result contains a **Faktur Penjualan** or **Faktur Pembelian** CSV and a **Detil Objek Faktur** CSV. See `Audit_Faktur.csv` for the results for each Masa and role, including empty or incomplete results.
+
+- **Coretax KKP Generator** opens the case and period editor; any generation or deletion must follow the verified inventory and explicit consent in the [KKP contract](docs/contracts/kkp.md).
+- **Audit Program Generator** opens the [editor](docs/audit-program-generator.md) for reference catalog sync, read-only live load, and local JSON draft/template saving. Desktop **Simpan** does not POST the draft to Coretax.
+- **Upload KKP EWS** selects one EWS case and one verified taxpayer-year KKP EWS folder. Review the private file/scope consent before any POST. Uncertain outcomes require read-only reconciliation, never automatic retry; see the [upload contract](docs/contracts/kkp-ews.md#upload-kkp-ews). Packaged live upload acceptance remains a separate operator-confirmed gate.
 
 Fill in **Username Appportal** in **Pengaturan**. Appportal automatic login uses the Coretax/Satu password stored in Windows Credential Manager. The application browser remains available for manual login or completing challenges.
 
@@ -64,7 +68,7 @@ Open **Pengaturan → Buka folder log** to view rotated local diagnostics. Logs 
 <a id="login-tersimpan"></a>
 ### Saved login
 
-Save the account and password in **Pengaturan**, close the dialog, then choose **Mulai unduh** with an authorized NPWP and year. Automatic login runs as part of the download through Coretax → Satu. There is no separate button or operation to check login. An empty account uses manual login; CAPTCHA/MFA and unrecognized forms are completed in the visible browser.
+Save the account and password in **Pengaturan**, close the dialog, then choose **Download SPT** and enter an authorized NPWP and year. Automatic login runs as part of the download through Coretax → Satu. There is no separate button or operation to check login. An empty account uses manual login; CAPTCHA/MFA and unrecognized forms are completed in the visible browser.
 
 Passwords are stored only in Windows Credential Manager, bound to the authorized Satu origin. An empty password retains the old entry; deletion via **Hapus login** asks for confirmation. Preference files do not store passwords, tokens, or cookies. For saved accounts, every download uses a new temporary profile and matches the account before filling the form; an SSO session whose identity is not yet linked to an account is not enough to start an automatic download.
 
@@ -235,6 +239,8 @@ To retrieve **MPN only** without downloading the SPT list and details, use `--mp
 
 Enter NPWP and tax year when prompted. Use a new output folder and dedicated browser profile. Without `--mpn-direct-api`, this mode uses the ordinary MPN browser path. Results contain `MPN_<tahun>.xlsx`, `resume.xlsx` and private checkpoints, with no SPT workbook. This mode uses only the parent Masa Pajak; re-retrieval must start as a new job, not `--resume`. `--from-json` remains available to rebuild workbooks offline with the stored original evidence.
 
+For scoped-only CLI acquisition, also pass `--mpn-scoped-only` (with `--mpn-direct-api`), including on a fresh combined SPT+MPN run. Without this opt-in, the combined CLI retains the ordinary all-years acquisition default. Explicit `--mpn-all-years` is available; see [native scoped-only](docs/mpn-period-probe.md#native-scoped-only) for guard and refusal rules.
+
 To try the MPN API read, add `--mpn-direct-api` to a new live CLI process that includes MPN and uses a dedicated browser profile. The CLI verifies Cari and one Detail Transaksi through Buku Besar WP, then reads later pages and further details through the Accounting API. The three Buku Besar WP filters remain in effect and the year scope follows the parent Masa Pajak. The result stays PARTIAL if the Accounting response or source has not passed verification. This mode requires a reviewed Accounting provider and does not apply to resume, offline export, or inventory-only.
 
 <a id="eksperimen-api-first-l3-b"></a>
@@ -246,7 +252,7 @@ If the browser profile stores a previous page size or position, the application 
 
 The corporate-l3-v1 native contract still uses 10 rows per page, a maximum of 500 pages or a lower --max-pages limit, a 180-second acquisition budget, at most 8 seconds transport per request, and a 4 MiB body limit. The 500-row DOM baseline does not extend this native contract. The entire SPT must still pass coverage, projection, registry, and attachment checks. If evidence is insufficient, json-first uses the whole-SPT DOM result, not a mix of JSON and DOM tables. Identity, privacy, authorization-refusal, or Stop violations do not permit fallback.
 
-Check detail_source.used and corporate.l3b_native_acquisition in the private checkpoint/log. The default mode and GUI are unchanged. This flag is not available for resume, offline, inventory-only, or json-only.
+Check detail_source.used and corporate.l3b_native_acquisition in the private checkpoint/log. CLI default remains unchanged. The desktop JSON path has a separate opt-in L3-B attachment-progress pilot (`SPT_L3B_ATTACHMENT_PILOT=1`), not a default expansion. See the [project status](docs/status-2026-12-25.md#live-acceptance) for scope and gaps. This CLI flag is not available for resume, offline, inventory-only, or json-only.
 
 Retirement note: the `--pilot-l3b-direct-api` flag for the DOM-only L3-B comparison pilot has been removed. The parser still recognizes it but refuses it with a migration message before the browser starts. That pilot retrieved a fresh L3-B table through the DOM and then compared it with direct read requests; `--l3b-api-first` is the native API-first acquisition path for `json-first`, not a silent alias. Use `--spt-badan-only --detail-source json-first --l3b-api-first` for native acquisition.
 For L9 in the same experimental mode, each GroupType read query is initialized independently to First=0, without changing paginator configuration or browser storage. Only sizes 10 or 50 already observed in that group's original query are used; all other parameters are retained. Valid old pages are retrieved again after reset and must be identical to the original bytes. Empty responses beyond the total are still stored as initialization dependencies (not coverage pages), must precede the new zero page, and their count must equal the group total. There are no added endpoints or reduced identity, authorization, catalog, coverage, projection, and replay validations. The L9 budget is 120 seconds for all groups, at most 8 seconds per request and a 4 MiB response limit. The L9 default mode is unchanged.
