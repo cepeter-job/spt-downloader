@@ -1,10 +1,12 @@
 """Coverage gates require the complete Windows union and exact integer ratios."""
 from copy import deepcopy
+import configparser
 import importlib
 import importlib.util
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -14,6 +16,13 @@ from test_ci_sharding import evidence, VERSION, COMMIT, RUN_ID, RUN_ATTEMPT
 def gate():
     assert importlib.util.find_spec('scripts.coverage_ratchet'), 'Windows coverage ratchet is not implemented'
     return importlib.import_module('scripts.coverage_ratchet')
+
+
+def test_repository_coverage_pins_the_fast_sysmon_core():
+    """A conflicting future setting must warn loudly, not silently slow down."""
+    parser = configparser.ConfigParser()
+    parser.read(Path(__file__).resolve().parent.parent / '.coveragerc', encoding='utf-8')
+    assert parser['run']['core'] == 'sysmon'
 
 
 def report():
