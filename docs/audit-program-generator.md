@@ -86,15 +86,18 @@ the local draft; the operator can still change other fields before saving.
   No Coretax write call is made. While running, the **Hentikan Proses** button
   appears and editor controls, including case inputs, are disabled until
   completion. The draft is staged and applied only after the receipt matches
-  and the worker reports terminal `COMPLETE` without Stop; failure,
-  cancellation, or Stop preserves the previous draft.
+  and the worker reports terminal `COMPLETE` without an accepted Stop. Failure,
+  cancellation or accepted Stop preserves the previous draft. A late Stop refused
+  after the worker has exited does not discard the acknowledged stage; the matching
+  COMPLETE can still commit it. If local commit is refused, the status reports that
+  refusal rather than claiming worker success applied the draft.
 - **Sync Data Coretax**: validates the case link, then starts the
   `audit_program` worker in `sync_catalog` mode with the same browser/background
   settings as live load. The worker calls only the reviewed reference read
   path, stages the validated complete caption catalog for that job, and sends
   no draft or Coretax write. The controller publishes the staged catalog to the
   workspace file `audit-program-catalog.json` only after verified terminal
-  `COMPLETE` without Stop; failure, cancellation, or Stop preserves the previous
+  `COMPLETE` without an accepted Stop; failure, cancellation, or accepted Stop preserves the previous
   catalog bytes and discards the staged file. The editor reloads the catalog
   only after that completion and reconciles the draft, position rows and
   baseline by stable catalog code and rebuilds the working-paper listbox from
