@@ -1,4 +1,6 @@
-"""Issue #509: one bounded policy for run.json writers and readers."""
+"""Issue #509/#567: bounded streaming and reading for run.json checkpoints."""
+import hashlib
+import io
 import json
 from types import SimpleNamespace
 
@@ -37,6 +39,141 @@ def test_published_run_json_uses_same_compact_bounded_encoding(tmp_path):
     saved = coretax_run_json.load_run_json(tmp_path / 'run.json')
     assert raw == coretax_run_json.encode_run_json(saved)
     assert b'\n' not in raw
+
+
+def test_streamed_checkpoint_matches_compact_utf8_bytes_and_exact_bound(tmp_path, monkeypatch):
+    value = {'text': 'é', 'items': ['漢字', 1, True, None],
+             'nested': {'key': 'value'}}
+    raw = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    assert len(raw) > len(raw.decode('utf-8'))
+    path = tmp_path / 'run.json'
+    writes = []
+
+    class ChunkStream:
+        def write(self, raw):
+            writes.append(raw)
+            return len(raw)
+
+    chunked = {'items': list(range(20_000))}
+    expected = json.dumps(chunked, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    assert coretax_run_json.write_run_json(ChunkStream(), chunked) == len(expected)
+    assert len(writes) > 1 and b''.join(writes) == expected
+    assert max(map(len, writes)) <= coretax_run_json.RUN_JSON_WRITE_BATCH_BYTES
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw))
+    stream = io.BytesIO()
+    assert coretax_run_json.write_run_json(stream, value) == len(raw)
+    assert stream.getvalue() == raw
+    assert coretax_run_json.run_json_sha256(value) == hashlib.sha256(raw).digest()
+    coretax_browser._atomic_checkpoint(path, value)
+    assert path.read_bytes() == raw
+    old = path.read_bytes()
+
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw) - 1)
+    with pytest.raises(coretax_run_json.RunJsonTooLarge, match='run.json exceeds'):
+        coretax_browser._atomic_checkpoint(path, value)
+    assert path.read_bytes() == old
+    assert not list(tmp_path.glob('run.json.*.tmp'))
+
+
+def test_oversized_stream_stops_before_complete_traversal(monkeypatch):
+    class CountingValues(list):
+        seen = 0
+
+        def __iter__(self):
+            for item in super().__iter__():
+                self.seen += 1
+                yield item
+
+    values = CountingValues(range(100_000))
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 128)
+    with pytest.raises(coretax_run_json.RunJsonTooLarge):
+        coretax_run_json.write_run_json(io.BytesIO(), {'items': values})
+    assert 0 < values.seen < 1000
+
+
+def test_production_run_json_writers_do_not_materialize_full_encoder(tmp_path, monkeypatch):
+    def refused(value):
+        raise AssertionError('production writer called the full in-memory encoder')
+
+    monkeypatch.setattr(coretax_run_json, 'encode_run_json', refused)
+    checkpoint = tmp_path / 'checkpoint' / 'run.json'
+    checkpoint.parent.mkdir()
+    coretax_browser._atomic_checkpoint(checkpoint, {'a': 1})
+    assert checkpoint.read_bytes() == b'{"a":1}'
+
+    run = fixture_run()
+    folder = tmp_path / 'published'
+    coretax.save_output(run, folder)
+    saved = coretax_run_json.load_run_json(folder / 'run.json')
+    assert saved['npwp'] == run['npwp'] and saved['year'] == run['year']
+
+
+def test_streamed_checkpoint_interrupt_keeps_prior_bytes_and_removes_temp(tmp_path, monkeypatch):
+    path = tmp_path / 'run.json'
+    prior = b'{"synthetic":"prior"}'
+    path.write_bytes(prior)
+
+    def interrupted(stream, value):
+        stream.write(b'{"synthetic":"partial"')
+        stream.flush()
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(coretax_run_json, 'write_run_json', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        coretax_browser._atomic_checkpoint(path, {'synthetic': 'replacement'})
+    assert path.read_bytes() == prior
+    assert not list(tmp_path.glob('run.json.*.tmp'))
+
+
+def test_interrupted_published_run_json_staging_keeps_prior_publication(tmp_path, monkeypatch):
+    run = fixture_run()
+    coretax.save_output(run, tmp_path)
+    before = {path.relative_to(tmp_path).as_posix(): path.read_bytes()
+              for path in tmp_path.rglob('*') if path.is_file()}
+    replacement = fixture_run()
+    replacement['taxpayer_name'] = 'SYNTHETIC UPDATED NAME'
+
+    def interrupted(stream, value):
+        stream.write(b'{"synthetic":')
+        stream.flush()
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(coretax_run_json, 'write_run_json', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        coretax.save_output(replacement, tmp_path)
+    assert {path.relative_to(tmp_path).as_posix(): path.read_bytes()
+            for path in tmp_path.rglob('*') if path.is_file()} == before
+    assert not list(tmp_path.glob('.spt-export-*'))
+    assert 'output_files' not in replacement
+
+
+def test_publish_manifest_digest_mismatch_refuses_before_any_move(tmp_path, monkeypatch):
+    initial = fixture_run()
+    coretax.save_output(initial, tmp_path)
+    durable = {path.relative_to(tmp_path).as_posix(): path.read_bytes()
+               for path in tmp_path.rglob('*') if path.is_file()}
+    prior_staging = {path.name for path in tmp_path.glob('.spt-export-*')}
+    replacement = fixture_run()
+    replacement['taxpayer_name'] = 'SYNTHETIC REPLACEMENT NAME'
+
+    monkeypatch.setattr(coretax_run_json, 'run_json_sha256', lambda value: b'\x00' * 32)
+    with pytest.raises(ValueError, match='Staged run.json differs'):
+        coretax.save_output(replacement, tmp_path)
+
+    durable_after = {
+        path.relative_to(tmp_path).as_posix(): path.read_bytes()
+        for path in tmp_path.rglob('*')
+        if path.is_file() and not path.relative_to(tmp_path).parts[0].startswith('.spt-export-')
+    }
+    assert durable_after == durable
+    assert 'output_files' not in replacement
+    retained = [path for path in tmp_path.glob('.spt-export-*') if path.name not in prior_staging]
+    assert len(retained) == 1 and retained[0].is_dir()
+    assert not (retained[0] / 'backup').exists()
+    staged_run = coretax_run_json.load_run_json(retained[0] / 'run.json')
+    assert staged_run['taxpayer_name'] == 'SYNTHETIC REPLACEMENT NAME'
+    assert (retained[0] / 'run.json').read_bytes() == coretax_run_json.encode_run_json(staged_run)
+    assert not list(tmp_path.rglob('backup'))
 
 
 def test_cli_scope_reader_rejects_oversized_run_json(tmp_path, monkeypatch):
