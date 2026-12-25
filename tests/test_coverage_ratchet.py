@@ -305,11 +305,12 @@ def twelve_raw_inputs(tmp_path, monkeypatch):
     _, shards = evidence()
     nodes = shards[0]['all']
     common = {key: shards[0][key] for key in
-              ('workload', 'platform', 'python', 'commit', 'exitstatus', 'run_id', 'run_attempt')}
+              ('all', 'workload', 'platform', 'python', 'commit', 'exitstatus', 'run_id', 'run_attempt')}
     for index in range(12):
         folder = tmp_path / f'shard-{index}'
         folder.mkdir()
-        selected = [node for node in nodes if ci_tests.shard_for(node, 12) == index]
+        assignment = ci_tests.shard_assignments(nodes, 12)
+        selected = [node for node in nodes if assignment[node] == index]
         report = dict(common, selected=selected, shard={'index': index, 'count': 12},
                       elapsed_seconds=60.0 + index)
         report['outcomes'] = completed_outcomes(report)
