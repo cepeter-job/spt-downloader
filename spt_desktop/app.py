@@ -938,6 +938,7 @@ class _KkpWindowsMixin:
             self.root, self._close_audit_program,
             start_load=self._start_audit_program, stop_load=self.stop,
             start_sync=self._start_audit_program_sync,
+            start_save=self._start_audit_program_save,
             catalog=load_audit_program_catalog(self.workspace),
             catalog_loader=lambda: load_audit_program_catalog(self.workspace),
             year=self.year.get())
@@ -948,7 +949,10 @@ class _KkpWindowsMixin:
     def _start_audit_program_sync(self, url):
         return self._start_audit_program_job(url, sync_catalog=True)
 
-    def _start_audit_program_job(self, url, *, sync_catalog):
+    def _start_audit_program_save(self, url):
+        return self._start_audit_program_job(url, sync_catalog=False, save=True)
+
+    def _start_audit_program_job(self, url, *, sync_catalog, save=False):
         if self._closing or self._disposed or self._manual_prune_busy or self.controller.active:
             return False
         try:
@@ -956,6 +960,10 @@ class _KkpWindowsMixin:
                 self.controller.start_audit_program(
                     url, self.preferences['browser'], self.preferences['headless'],
                     account=self.preferences['identifier'], sync_catalog=True)
+            elif save:
+                self.controller.start_audit_program(
+                    url, self.preferences['browser'], self.preferences['headless'],
+                    account=self.preferences['identifier'], save=True)
             else:
                 self.controller.start_audit_program(
                     url, self.preferences['browser'], self.preferences['headless'],
@@ -967,7 +975,8 @@ class _KkpWindowsMixin:
         self.view.set_busy(True)
         if self._settings_refresh is not None:
             self._settings_refresh(preserve_status=True)
-        self.status.set(copy_text('audit_program.sync_loading' if sync_catalog
+        self.status.set(copy_text('audit_program.post_loading' if save
+                                  else 'audit_program.sync_loading' if sync_catalog
                                   else 'audit_program.loading'))
         return True
 
@@ -1084,6 +1093,26 @@ class _KkpWindowsMixin:
                 editor.discard_staged()
                 if not accepted:
                     self.stop()
+            return
+        if kind == 'audit_program_save_required':
+            if editor is None or not editor._post_active:
+                self.controller.stop()
+                return
+            try:
+                packet = self.controller.read_request(event)
+            except (KeyError, OSError, RuntimeError, ValueError):
+                self.stop()
+                return
+            try:
+                reply = editor._confirm_save(packet)
+            except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+                reply = {'confirm': False}
+            try:
+                accepted = self.controller.respond('audit_program_save', event['request_id'], reply)
+            except (KeyError, OSError, RuntimeError, ValueError):
+                accepted = False
+            if not accepted:
+                self.stop()
             return
         display_message = _event_display_message(event, 'audit_program')
         display_message = self._audit_program_load_status(editor, event, display_message)

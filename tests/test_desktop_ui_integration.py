@@ -266,6 +266,8 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert not [w for w in shell.winfo_children() if w.winfo_class() == 'TLabel']
     assert editor.load_button.cget('text') == copy_text('audit_program.load_live')
     assert editor.save_button.cget('text') == copy_text('audit_program.save') == 'Simpan Draft Lokal'
+    assert editor.post_button.cget('text') == copy_text('audit_program.post_coretax') == 'Posting KKP ke Coretax'
+    assert editor.post_button.instate(['disabled'])
     xs = [button.winfo_x() for button in (
         editor.load_button, editor.template_button, editor.load_template_button, editor.sync_button)]
     assert len(set(xs)) == 4 and xs == sorted(xs)
@@ -311,6 +313,7 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
         'schema_version': 1, **draft_to_record(draft)}
     assert editor.status.get() == copy_text('audit_program.template_saved')
     assert buttons[copy_text('audit_program.save')].instate(['disabled'])
+    assert editor.post_button.instate(['disabled'])
 
     replacement = AuditDraft(document_version='Normal', purpose='Tujuan template',
                              period_start='2025-01', period_end='2025-12')
@@ -332,12 +335,116 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     assert buttons[copy_text('audit_program.save')].instate(['!disabled'])
+    assert editor.post_button.instate(['!disabled'])
     monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', lambda **_: str(destination))
     buttons[copy_text('audit_program.save')].invoke()
     assert load_draft(destination) == draft and not controller.active
     tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
     assert controller.audit_starts == [(url, 'msedge', True, '', False)]
     assert editor._load_active
+
+
+def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+    from spt_desktop.interaction import _write_message, read_message
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    paper = WORKING_PAPERS[0]
+    draft = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
+                       (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                'EWS_SDT_SD_TOT01_ACC01'),))
+    controller = _audit_controller(tmp_path, url)
+    controller._audit_program_save = True
+    starts = []
+
+    def start(target, browser, headless, *, account='', sync_catalog=False, save=False):
+        starts.append((target, browser, headless, account, sync_catalog, save))
+        controller.active = True
+        controller.operation = 'audit_program'
+        controller.job_id = 'synthetic-post'
+        return controller.job_id
+
+    monkeypatch.setattr(controller, 'start_audit_program', start, raising=False)
+    try:
+        app.show_audit_program()
+        editor = app._audit_program_window
+        app.controller = controller
+        editor.fields['case_url'].set(url)
+        assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+        editor.mark_staged_accepted()
+        assert editor.commit_loaded()
+        assert editor.post_button.instate(['!disabled'])
+        assert editor.post_button.cget('text') == 'Posting KKP ke Coretax'
+        editor.post_button.invoke()
+        assert starts == [(url, 'msedge', True, '', False, True)]
+        assert editor._load_active and editor._post_active
+        assert editor.post_button.instate(['disabled'])
+        assert app.status.get() == copy_text('audit_program.post_loading')
+
+        prompts = []
+
+        def confirm(title, body, **kwargs):
+            prompts.append((title, body, kwargs))
+            return True
+
+        monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', confirm)
+        request_id = 'f' * 32
+        packet = {'step': 'confirm_save', 'case_url': url,
+                  'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000'}
+        _write_message(tmp_path / 'jobs' / controller.job_id, controller.job_id,
+                       request_id, packet)
+        controller._pending_request = (controller.job_id, 'audit_program_save', request_id)
+        app._on_audit_program_event({
+            'job_id': controller.job_id, 'type': 'audit_program_save_required',
+            'request_id': request_id, 'stage': 'audit_program_save', 'percent': 60,
+            'message': copy_text('worker.audit_program.post_review')})
+        assert len(prompts) == 1
+        assert prompts[0][0] == 'Posting KKP ke Coretax'
+        assert prompts[0][1].count(url) == 1
+        assert 'Synthetic taxpayer' in prompts[0][1]
+        assert '0000000000000000' in prompts[0][1]
+        assert '2025-01' in prompts[0][1] and '2025-12' in prompts[0][1]
+        assert prompts[0][2] == {'parent': editor, 'default': 'no'}
+        reply = read_message(tmp_path / 'jobs' / controller.job_id, controller.job_id,
+                             request_id, reply=True)
+        assert reply == {'confirm': True, 'draft': draft_to_record(draft)}
+        assert 'audit_program_save' in controller.process.stdin.getvalue()
+
+        app._on_audit_program_event({
+            'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+            'status': 'COMPLETE', 'percent': 100, 'output': None,
+            'message': copy_text('worker.audit_program.post_complete'),
+            'message_code': 'audit_program.post_complete'})
+        assert not editor._post_active and not editor._load_active
+        assert editor.status.get() == copy_text('worker.audit_program.post_complete')
+        assert editor.post_button.instate(['!disabled'])
+    finally:
+        controller.active = False
+
+
+def test_audit_program_post_partial_requires_fresh_live_load(window, tmp_path):
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor, draft = _commit_loaded_audit_draft(app, url)
+    assert editor.post_button.instate(['!disabled'])
+    editor._post_draft = draft
+    editor._post_active = True
+    editor._set_loading(True)
+    editor.update_load({
+        'type': 'terminal', 'stage': 'audit_program', 'status': 'PARTIAL', 'percent': 99,
+        'output': None, 'message': copy_text('worker.audit_program.post_partial')})
+    assert not editor._post_active and not editor._live_loaded
+    assert editor.post_button.instate(['disabled'])
+    assert editor.save_button.instate(['disabled'])
+    assert editor.status.get() == copy_text('worker.audit_program.post_partial')
 
 
 def test_audit_program_load_live_follows_background_setting(window, monkeypatch):

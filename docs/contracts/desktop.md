@@ -79,8 +79,9 @@ incompatible previous draft in an explicit confirmed recovery state. No
 Coretax write is made. The
 [Audit Program](audit-program.md) contract permits one narrow Coretax **Simpan**
 call after the payload profile has been fully reviewed. The desktop window
-still saves a local draft and does not call the Coretax write. See the
-[guide](../audit-program-generator.md).
+exposes it through **Posting KKP ke Coretax** with explicit confirmation, one
+dispatch, and read-back verification, alongside the separate **Simpan Draft
+Lokal** action. See the [guide](../audit-program-generator.md).
 
 ## Capture-mode dependency boundary
 

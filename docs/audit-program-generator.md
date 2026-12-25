@@ -124,6 +124,14 @@ fields before saving.
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write
   to Coretax.
+- **Posting KKP ke Coretax**: active after **Muat Data Live Coretax** has
+  loaded data for the same case link. It validates the complete draft, starts
+  an owned worker, re-reads the case form and asks for explicit confirmation
+  showing the verified NPWP/WP name and draft scope. On confirmation the worker
+  sends one reviewed Coretax Simpan call for the draft, then reads the form back
+  to verify the reviewed fields. Only a matching read-back is COMPLETE; an
+  uncertain or mismatched result is PARTIAL and requires a fresh live load
+  before retrying. Declining confirmation cancels without a write.
 
 ## Live data limits
 
@@ -134,10 +142,10 @@ back to display labels, and unknown codes are refused. A non-empty Normal plan
 or description collection for an unselected working paper is also refused so
 mapping does not silently lose rows. General position rows, change rows,
 taxpayer identity, attachments, and local notes are not changed by this
-mapping. The Coretax **Simpan** payload is still built only from the loaded
+mapping. The Coretax **Simpan** payload is built only from the loaded
 record and overlays the reviewed draft fields. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
-**Simpan** call; the desktop window still saves a local draft until the direct
-Save action and its confirmation are installed and tested.
+**Simpan** call, exposed through **Posting KKP ke Coretax** with explicit
+confirmation, one dispatch, and read-back verification.
 [Coretax Analysis](superpowers/reports/2026-12-21-audit-program-coretax.md)
 · [Plan](superpowers/plans/2026-12-21-audit-program-generator.md)

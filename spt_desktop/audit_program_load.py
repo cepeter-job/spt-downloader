@@ -1,21 +1,25 @@
-"""Load one Audit Program form record through the owned Coretax browser.
+"""Load, save (post), or sync one Audit Program form through the owned browser.
 
-The worker authenticates with the application-owned browser, binds the exact
-case-routing page and form-render iframe, reads the current form record through
-the reviewed read routes, and delivers one validated draft to the GUI through
-the private interaction channel. No Coretax write is sent.
+Read modes authenticate with the application-owned browser, bind the exact
+case-routing page and form-render iframe, read the current form record through
+the reviewed read routes, and deliver one validated draft to the GUI through the
+private interaction channel. Save mode requests explicit confirmation with the
+verified scope, sends at most one reviewed Simpan call for the confirmed draft,
+then reads the form back to verify the reviewed fields.
 """
 from coretax_browser import CaptureCancelled
 from coretax_transport import system_ca_manager
 from . import diagnostics
-from .audit_program import AuditDraftError, draft_to_record, validate_case_url
+from .audit_program import (
+    AuditDraftError, draft_from_record, draft_to_record, validate_case_url,
+)
 from .audit_program_api import AuditProgramApi, AuditProgramRefused
 from .audit_program_browser import AuditProgramPage
 from .audit_program_catalog import (
     AuditCatalogError, catalog_entries, discard_staged_catalog, load_catalog,
     stage_catalog,
 )
-from .audit_program_payload import draft_from_view_payload
+from .audit_program_payload import build_save_payload, draft_from_view_payload
 from .auth import AuthBlocked, authenticate_owned
 from .interaction import ConsentTimeout
 from .kkp_plan import preview_digest
@@ -33,7 +37,8 @@ def _valid_payload(payload):
     keys = set(payload)
     if keys == {'url', 'account'}:
         return True
-    return keys == {'url', 'account', 'mode'} and payload['mode'] == 'sync_catalog'
+    return (keys == {'url', 'account', 'mode'}
+            and payload['mode'] in ('sync_catalog', 'save'))
 
 
 def _receipt_ok(reply, packet):
@@ -114,6 +119,10 @@ def _is_sync(payload):
     return isinstance(payload, dict) and payload.get('mode') == 'sync_catalog'
 
 
+def _is_save(payload):
+    return isinstance(payload, dict) and payload.get('mode') == 'save'
+
+
 def _auth_event(send):
     def event(kind, _message):
         if kind == 'login_required':
@@ -121,26 +130,119 @@ def _auth_event(send):
     return event
 
 
-def _messages(sync):
+def _messages(sync, save=False):
     if sync:
         return {
             'complete': 'Daftar referensi Program Pemeriksaan berhasil diperbarui dari Coretax.',
             'blocked': 'Daftar referensi Program Pemeriksaan belum dapat diperbarui dari Coretax.',
             'cancelled': 'Pembaruan daftar referensi Program Pemeriksaan dihentikan.',
+            'error': 'Pembaruan daftar referensi Program Pemeriksaan gagal.',
+        }
+    if save:
+        return {
+            'loading': 'Mengirim Program Pemeriksaan ke Coretax…',
+            'complete': 'Program Pemeriksaan berhasil diposting ke Coretax.',
+            'partial': 'Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.',
+            'blocked': 'Posting Program Pemeriksaan belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.',
+            'cancelled': 'Posting Program Pemeriksaan dihentikan.',
+            'error': 'Posting Program Pemeriksaan gagal.',
         }
     return {
         'complete': 'Data Program Pemeriksaan berhasil dimuat dari Coretax.',
         'blocked': 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.',
         'cancelled': 'Pemuatan data Program Pemeriksaan dihentikan.',
+        'error': 'Pemuatan data Program Pemeriksaan gagal.',
     }
+
+
+def _position_key(position):
+    return (position.working_paper, position.return_type, position.position,
+            position.objective, position.method, position.technique,
+            position.procedure, position.assignee)
+
+
+def _reviewed_fields_match(actual, expected):
+    return (actual.case_url == expected.case_url
+            and actual.document_version == expected.document_version
+            and actual.purpose == expected.purpose
+            and actual.period_start == expected.period_start
+            and actual.period_end == expected.period_end
+            and sorted(actual.working_papers) == sorted(expected.working_papers)
+            and sorted(_position_key(item) for item in actual.positions)
+            == sorted(_position_key(item) for item in expected.positions))
+
+
+def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
+                     requests, playwright_factory, send, messages):
+    try:
+        url = validate_case_url(payload['url'])
+    except AuditDraftError as error:
+        raise AuditProgramRefused('case') from error
+    account = payload['account']
+    with (temporary_profile(root, 'login-run') as profile,
+          system_ca_manager(playwright_factory()) as playwright):
+        context, page = authenticate_owned(playwright, profile, browser, headless,
+                                           auth_event, check_cancel, account=account)
+        try:
+            send('progress', messages['loading'])
+            portal = AuditProgramPage(page, url, check_cancel)
+            api = AuditProgramApi(portal, check_cancel, portal.case_id)
+            sub_process_id, _ = portal.frame_ids()
+            workflow_step_id, component_id = api.routing_binding(sub_process_id)
+            view_payload = api.view(sub_process_id, workflow_step_id)
+            data = view_payload['Data']
+            packet = {'step': 'confirm_save', 'case_url': url,
+                      'taxpayer': data['Taxpayer'], 'tin': data['Tin']}
+            reply = requests.request('audit_program_save', packet, 60)
+            if reply == {'confirm': False}:
+                return 'CANCELLED'
+            if (not isinstance(reply, dict) or set(reply) != {'confirm', 'draft'}
+                    or reply.get('confirm') is not True):
+                raise AuditProgramRefused('consent')
+            try:
+                catalog = load_catalog(root)
+            except AuditCatalogError as error:
+                raise AuditProgramRefused('catalog') from error
+            try:
+                draft = draft_from_record(reply['draft'], catalog=catalog)
+            except AuditDraftError as error:
+                raise AuditProgramRefused('consent') from error
+            envelope = build_save_payload(
+                view_payload, workflow_step_id, component_id, draft, catalog=catalog)
+            check_cancel()
+            try:
+                outcome = api.save(envelope)
+            except CaptureCancelled:
+                if getattr(api, 'dispatch_attempted', False):
+                    return 'PARTIAL'
+                raise
+            except AuditProgramRefused:
+                raise
+            except Exception:
+                if getattr(api, 'dispatch_attempted', False):
+                    return 'PARTIAL'
+                raise
+            if outcome == 'ok':
+                try:
+                    readback = api.view(sub_process_id, workflow_step_id)
+                    actual = draft_from_view_payload(readback, url, catalog=catalog)
+                except Exception:
+                    return 'PARTIAL'
+                return 'COMPLETE' if _reviewed_fields_match(actual, draft) else 'PARTIAL'
+            if outcome in ('rejected', 'token', 'token_expired', 'origin'):
+                return 'BLOCKED'
+            return 'PARTIAL'
+        finally:
+            context.close()
 
 
 def run_audit_program_load(payload, root, job_id, browser, headless, emit, check_cancel,
                            requests, *, playwright_factory):
-    """Load one live Audit Program draft or refresh its reference catalog."""
+    """Load, save (post), or refresh the Audit Program reference catalog."""
     percent = 0
     sync = _is_sync(payload)
-    messages = _messages(sync)
+    save = _is_save(payload)
+    messages = _messages(sync, save)
 
     def send(kind, message, **fields):
         emit({'job_id': job_id, 'type': kind, 'stage': 'audit_program',
@@ -169,6 +271,22 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
             code = finish('COMPLETE', messages['complete'], 0)
             completed = True
             return code
+        if save:
+            percent = 10
+            outcome = _save_live_draft(
+                payload, root, browser, headless, auth_event, check_cancel, requests,
+                playwright_factory, send, messages)
+            if outcome == 'COMPLETE':
+                percent = 100
+                code = finish('COMPLETE', messages['complete'], 0)
+                completed = True
+                return code
+            if outcome == 'PARTIAL':
+                percent = 99
+                return finish('PARTIAL', messages['partial'], 2)
+            if outcome == 'CANCELLED':
+                return finish('CANCELLED', messages['cancelled'], 4)
+            return finish('BLOCKED', messages['blocked'], 3)
         draft = _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                                  requests, playwright_factory, send)
         if draft is None:
@@ -181,10 +299,15 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
         return finish('CANCELLED', messages['cancelled'], 4)
     except (AuthBlocked, ConsentTimeout):
         return finish('BLOCKED', messages['blocked'], 3)
-    except Exception as error:
-        reason = error.reason if isinstance(error, AuditProgramRefused) else None
+    except AuditProgramRefused as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
-                           error=error, level='ERROR', audit_program_refusal_reason=reason)
+                           error=error, level='ERROR', audit_program_refusal_reason=error.reason)
+        return finish('BLOCKED', messages['blocked'], 3)
+    except Exception as error:
+        diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
+                           error=error, level='ERROR')
+        if save:
+            return finish('ERROR', messages['error'], 1)
         return finish('BLOCKED', messages['blocked'], 3)
     finally:
         if sync and not completed:

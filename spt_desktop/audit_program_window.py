@@ -10,12 +10,12 @@ import tkinter.messagebox as messagebox
 import tkinter.ttk as ttk
 
 from .audit_program import (
-    AuditDraft, AuditDraftError, AuditPosition,
+    AuditDraft, AuditDraftError, AuditPosition, draft_to_record,
     load_packet_draft, load_template, reconcile_draft_catalog, save_draft, save_template,
     validate_case_url, validate_draft, validate_position, validate_template,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
-from .ui_copy import copy_text
+from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
 
 
@@ -77,12 +77,12 @@ class _AuditProgramCatalog:
 
     def _lock_catalog_recovery_controls(self):
         for widget in (self.template_button, self.load_template_button, self.sync_button,
-                       self.add_button, self.edit_button, self.remove_button):
+                       self.post_button, self.add_button, self.edit_button, self.remove_button):
             widget.state(['disabled'])
 
     def _release_catalog_recovery_controls(self):
         for widget in (self.template_button, self.load_template_button, self.sync_button,
-                       self.add_button):
+                       self.post_button, self.add_button):
             widget.state(['!disabled'])
         self._update_position_selection()
 
@@ -323,7 +323,7 @@ class _AuditProgramLayout:
         self._load_active = active
         state = ['disabled'] if active else ['!disabled']
         for widget in (self.template_button, self.load_template_button,
-                       self.load_button, self.sync_button):
+                       self.load_button, self.sync_button, self.post_button):
             widget.state(state)
         for widget in self._case_inputs:
             widget.state(state)
@@ -336,12 +336,14 @@ class _AuditProgramLayout:
             for widget in (self.add_button, self.edit_button, self.remove_button):
                 widget.state(['disabled'])
             self.save_button.state(['disabled'])
+            self.post_button.state(['disabled'])
             self.stop_button.state(['!disabled'])
             self.stop_button.pack(side='left', padx=(self._px(8), 0))
         else:
             self.stop_button.pack_forget()
             self.add_button.state(['!disabled'])
             self.save_button.state(['!disabled'] if self._live_loaded else ['disabled'])
+            self.post_button.state(['!disabled'] if self._live_loaded else ['disabled'])
             self._update_position_selection()
         if self._catalog_recovery:
             self._lock_catalog_recovery_controls()
@@ -474,6 +476,7 @@ class _AuditProgramLoadControl:
         if not accepted:
             return False
         self.status.set(copy_text('audit_program.sync_stopping' if self._sync_active
+                                  else 'audit_program.post_stopping' if self._post_active
                                   else 'audit_program.stopping'))
         self.discard_staged()
         return True
@@ -485,8 +488,22 @@ class _AuditProgramLoadControl:
                 self.status.set(message)
             return None
         was_sync = self._sync_active
+        was_post = self._post_active
         self._sync_active = False
+        self._post_active = False
         self._set_loading(False)
+        if was_post:
+            status = event.get('status')
+            if status == 'COMPLETE':
+                if self._post_draft is not None:
+                    self._paper_order = self._post_draft.working_papers
+                    self._baseline = self._post_draft
+            elif status in ('PARTIAL', 'ERROR'):
+                self._invalidate_loaded()
+            self._post_draft = None
+            if isinstance(message, str):
+                self.status.set(message)
+            return self.status.get()
         if was_sync:
             if event.get('status') == 'COMPLETE':
                 if self._reload_catalog():
@@ -564,6 +581,7 @@ class _AuditProgramLoad:
         self._live_loaded = False
         self._loaded_case_url = None
         self.save_button.state(['disabled'])
+        self.post_button.state(['disabled'])
 
     def _case_changed(self, *_args):
         if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
@@ -606,6 +624,60 @@ class _AuditProgramLoad:
         self._paper_order = draft.working_papers
         self._baseline = draft
         self.status.set(copy_text('audit_program.saved'))
+
+    def _post_coretax(self):
+        if (self._load_active or self._catalog_recovery or self._position_editor_open()
+                or not self._live_loaded):
+            return
+        draft = self._snapshot()
+        if draft.case_url != self._loaded_case_url:
+            self._invalidate_loaded()
+            return
+        try:
+            validate_draft(draft, catalog=self._catalog)
+        except AuditDraftError as error:
+            self._set_error(str(error))
+            return
+        if self._start_save is None:
+            self.status.set(copy_text('audit_program.error.post_start'))
+            return
+        self.status.set(copy_text('audit_program.post_loading'))
+        try:
+            started = self._start_save(draft.case_url)
+        except (OSError, RuntimeError, ValueError):
+            started = False
+        if not started:
+            self.status.set(copy_text('audit_program.error.post_start'))
+            return
+        self._post_draft = draft
+        self._post_active = True
+        self.discard_staged()
+        self._set_loading(True)
+
+    def _confirm_save(self, packet):
+        if not self._post_active or self._post_draft is None:
+            return {'confirm': False}
+        draft = self._post_draft
+        body = format_text('audit_program.post_confirm_body',
+                           case_url=draft.case_url, tin=packet['tin'],
+                           taxpayer=packet['taxpayer'],
+                           period_start=draft.period_start,
+                           period_end=draft.period_end,
+                           papers='; '.join(draft.working_papers),
+                           positions=len(draft.positions))
+        if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
+                                   parent=self, default='no'):
+            return {'confirm': False}
+        try:
+            record = draft_to_record(draft, catalog=self._catalog)
+        except AuditDraftError as error:
+            code = str(error)
+            if code in _ERRORS:
+                self._set_error(code)
+            else:
+                self.status.set(copy_text('audit_program.error.save'))
+            return {'confirm': False}
+        return {'confirm': True, 'draft': record}
 
     def _load_live(self):
         if self._load_active or self._position_editor_open():
@@ -703,7 +775,7 @@ class _AuditProgramLoad:
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramPositions,
                          _AuditProgramLoadControl, _AuditProgramLoad, tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
-                 catalog=None, catalog_loader=None, year=None):
+                 start_save=None, catalog=None, catalog_loader=None, year=None):
         super().__init__(root)
         self.title(copy_text('tools.audit_program'))
         self.scale = configure_dialog(self, root, size_dip=(990, 650))
@@ -711,11 +783,14 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._start_load = start_load
         self._stop_load = stop_load
         self._start_sync = start_sync
+        self._start_save = start_save
         self._catalog = catalog or load_bundled_catalog()
         self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader
         self._load_active = False
         self._sync_active = False
+        self._post_active = False
+        self._post_draft = None
         self._live_loaded = False
         self._catalog_recovery = False
         self._loaded_case_url = None
@@ -749,6 +824,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.save_button = self._button(buttons, 'audit_program.save', self._save, primary=True)
         self.save_button.state(['disabled'])
         self.save_button.pack(side='right')
+        self.post_button = self._button(buttons, 'audit_program.post_coretax', self._post_coretax)
+        self.post_button.state(['disabled'])
+        self.post_button.pack(side='right', padx=(0, self._px(8)))
 
         self.notebook = ttk.Notebook(shell)
         self.notebook.pack(fill='both', expand=True, pady=(self._px(10), 0))

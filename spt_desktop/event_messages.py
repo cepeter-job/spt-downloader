@@ -548,6 +548,42 @@ MESSAGES = {
         "worker.audit_program.error", "terminal", "audit_program", "ERROR",
         "audit_program", "none",
         "Pemuatan data Program Pemeriksaan gagal.", (), False),
+    "audit_program.post_loading": MessageSpec(
+        "worker.audit_program.post_loading", "progress", "audit_program", None,
+        "audit_program", "none",
+        "Mengirim Program Pemeriksaan ke Coretax…", (), False),
+    "audit_program.post_review": MessageSpec(
+        "worker.audit_program.post_review", "audit_program_save_required", "audit_program_save",
+        None, "audit_program", "none",
+        "Konfirmasi posting Program Pemeriksaan ke Coretax.", (), False),
+    "audit_program.post_complete": MessageSpec(
+        "worker.audit_program.post_complete", "terminal", "audit_program", "COMPLETE",
+        "audit_program", "none",
+        "Program Pemeriksaan berhasil diposting ke Coretax.", (), False),
+    "audit_program.post_partial": MessageSpec(
+        "worker.audit_program.post_partial", "terminal", "audit_program", "PARTIAL",
+        "audit_program", "none",
+        "Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.", (), False),
+    "audit_program.post_blocked": MessageSpec(
+        "worker.audit_program.post_blocked", "terminal", "audit_program", "BLOCKED",
+        "audit_program", "none",
+        "Posting Program Pemeriksaan belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.", (), False),
+    "audit_program.post_cancelled": MessageSpec(
+        "worker.audit_program.post_cancelled", "terminal", "audit_program", "CANCELLED",
+        "audit_program", "none",
+        "Posting Program Pemeriksaan dihentikan.", (), False),
+    "audit_program.post_error": MessageSpec(
+        "worker.audit_program.post_error", "terminal", "audit_program", "ERROR",
+        "audit_program", "none",
+        "Posting Program Pemeriksaan gagal.", (), False),
+    "audit_program.post_controller.cancelled": MessageSpec(
+        "worker.audit_program.post_cancelled", "terminal", "*", "CANCELLED",
+        "audit_program", "none",
+        "Posting Program Pemeriksaan dihentikan.", (), True),
+    "audit_program.post_controller.error": MessageSpec(
+        "worker.audit_program.post_controller_error", "terminal", "*", "ERROR",
+        "audit_program", "none",
+        "Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.", (), True),
     "audit_program.sync_loading": MessageSpec(
         "worker.audit_program.sync_loading", "progress", "audit_program", None,
         "audit_program", "none",
@@ -676,7 +712,8 @@ def valid_message_code(event: Mapping[str, object], operation: str, *, local: bo
     if code == UNKNOWN_CODE:
         return event.get('type') in ('progress', 'login_required', 'terminal',
                                     'selection_required', 'overwrite_required', 'upload_required',
-                                    'kkp_required', 'audit_program_required', 'setup') and (
+                                    'kkp_required', 'audit_program_required',
+                                    'audit_program_save_required', 'setup') and (
             local or event.get('type') != 'setup')
     spec = MESSAGES.get(code)
     return spec is not None and _matches(event, spec, operation, local)

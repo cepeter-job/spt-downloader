@@ -82,6 +82,19 @@
   <string id="audit_program.save_template">Simpan Template</string>
   <string id="audit_program.load_template">Load Template</string>
   <string id="audit_program.save">Simpan Draft Lokal</string>
+  <string id="audit_program.post_coretax">Posting KKP ke Coretax</string>
+  <string id="audit_program.post_loading">Mengirim Program Pemeriksaan ke Coretax…</string>
+  <string id="audit_program.post_stopping">Menghentikan posting Program Pemeriksaan…</string>
+  <string id="audit_program.post_confirm_body">Posting KKP ke Coretax?
+
+Kasus: {case_url}
+NPWP: {tin}
+Nama WP: {taxpayer}
+Periode: {period_start} s.d. {period_end}
+Kertas kerja: {papers}
+Jumlah pos: {positions}
+
+Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?</string>
   <string id="audit_program.save_local">Simpan Draft Lokal</string>
   <string id="audit_program.filetype">Draf Audit Program JSON</string>
   <string id="audit_program.saved">Draf Program Pemeriksaan tersimpan di berkas lokal.</string>
@@ -104,6 +117,7 @@
   <string id="audit_program.error.save">Berkas draf tidak dapat disimpan. Periksa folder dan akses berkas.</string>
   <string id="audit_program.error.template_load">Template Program Pemeriksaan tidak dapat dibaca.</string>
   <string id="audit_program.error.start">Pemuatan data Program Pemeriksaan belum dapat dimulai.</string>
+  <string id="audit_program.error.post_start">Posting Program Pemeriksaan belum dapat dimulai.</string>
   <string id="audit_program.error.sync_start">Pembaruan daftar referensi Program Pemeriksaan belum dapat dimulai.</string>
   <string id="audit_program.error.catalog">Daftar referensi Program Pemeriksaan tidak dapat dibaca.</string>
   <string id="audit_program.catalog_recovery">Daftar referensi Coretax berubah dan pilihan draf sebelumnya tidak tersedia. Draf sebelumnya dipertahankan; konfirmasi sebelum memuat data baru.</string>
@@ -118,6 +132,14 @@
   <string id="worker.audit_program.cancelled">Pemuatan data Program Pemeriksaan dihentikan.</string>
   <string id="worker.audit_program.error">Pemuatan data Program Pemeriksaan gagal.</string>
   <string id="worker.audit_program.controller_error">Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.</string>
+  <string id="worker.audit_program.post_loading">Mengirim Program Pemeriksaan ke Coretax…</string>
+  <string id="worker.audit_program.post_review">Konfirmasi posting Program Pemeriksaan ke Coretax.</string>
+  <string id="worker.audit_program.post_complete">Program Pemeriksaan berhasil diposting ke Coretax.</string>
+  <string id="worker.audit_program.post_partial">Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.</string>
+  <string id="worker.audit_program.post_blocked">Posting Program Pemeriksaan belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.</string>
+  <string id="worker.audit_program.post_cancelled">Posting Program Pemeriksaan dihentikan.</string>
+  <string id="worker.audit_program.post_error">Posting Program Pemeriksaan gagal.</string>
+  <string id="worker.audit_program.post_controller_error">Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.</string>
   <string id="worker.audit_program.sync_loading">Memperbarui daftar referensi Program Pemeriksaan dari Coretax.</string>
   <string id="worker.audit_program.sync_complete">Daftar referensi Program Pemeriksaan berhasil diperbarui dari Coretax.</string>
   <string id="worker.audit_program.sync_blocked">Daftar referensi Program Pemeriksaan belum dapat diperbarui dari Coretax.</string>

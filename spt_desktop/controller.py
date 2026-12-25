@@ -20,7 +20,7 @@ from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
-from .audit_program import AuditDraftError, load_packet_draft, validate_case_url
+from .audit_program import AuditDraftError, draft_from_record, load_packet_draft, validate_case_url
 from .audit_program_catalog import (
     AuditCatalogError, commit_staged_catalog, discard_staged_catalog,
     load_catalog as load_audit_program_catalog,
@@ -279,7 +279,7 @@ class _JobLaunchMixin:
                                   start_payload={'url': url, 'account': account, 'folder': folder})
 
     def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
-                            sync_catalog=False):
+                            sync_catalog=False, save=False):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         try:
@@ -292,9 +292,15 @@ class _JobLaunchMixin:
             raise ValueError('Mode browser tidak valid.')
         if type(sync_catalog) is not bool:
             raise ValueError('Mode sinkronisasi tidak valid.')
+        if type(save) is not bool:
+            raise ValueError('Mode posting tidak valid.')
+        if sync_catalog and save:
+            raise ValueError('Mode audit program tidak valid.')
         payload = {'url': url, 'account': account}
         if sync_catalog:
             payload['mode'] = 'sync_catalog'
+        elif save:
+            payload['mode'] = 'save'
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
 
@@ -306,6 +312,8 @@ class _JobLaunchMixin:
         self._audit_program_case = _audit_program_case(operation, start_payload)
         self._audit_program_sync = (operation == 'audit_program' and isinstance(start_payload, dict)
                                     and start_payload.get('mode') == 'sync_catalog')
+        self._audit_program_save = (operation == 'audit_program' and isinstance(start_payload, dict)
+                                    and start_payload.get('mode') == 'save')
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -430,6 +438,23 @@ def _validate_audit_program_reply(payload, request):
     raise ValueError('Invalid audit program receipt')
 
 
+def _validate_audit_program_save_reply(payload, request, root, expected_case):
+    if payload == {'confirm': False}:
+        return 0
+    if (not isinstance(payload, dict) or set(payload) != {'confirm', 'draft'}
+            or payload.get('confirm') is not True):
+        raise ValueError('Invalid audit program save reply')
+    try:
+        draft = draft_from_record(payload['draft'], catalog=load_audit_program_catalog(root))
+    except (AuditDraftError, AuditCatalogError, TypeError, ValueError) as error:
+        raise ValueError('Invalid audit program save draft') from error
+    if (expected_case is None or draft.case_url != request['case_url']
+            or draft.case_url != expected_case[0]
+            or draft.case_url.rsplit('/', 1)[-1].lower() != expected_case[1]):
+        raise ValueError('Audit program save case does not match the active job')
+    return len(draft.positions)
+
+
 class _JobConsentMixin:
     def stop(self):
         if not self.active:
@@ -490,6 +515,16 @@ class _JobConsentMixin:
                 raise ValueError('Upload request is invalid')
         elif kind == 'audit_program':
             self._audit_program_packet(packet)
+        elif kind == 'audit_program_save':
+            expected = self._audit_program_case
+            if (not self._audit_program_save or not isinstance(packet, dict)
+                    or set(packet) != {'step', 'case_url', 'taxpayer', 'tin'}
+                    or packet.get('step') != 'confirm_save'
+                    or expected is None or packet.get('case_url') != expected[0]
+                    or any(not isinstance(packet[key], str) or not packet[key].strip()
+                           or len(packet[key]) > 512 or '\0' in packet[key]
+                           for key in ('taxpayer', 'tin'))):
+                raise ValueError('Audit program save request is invalid')
         return packet
 
     def _selection_reply_count(self, request, payload):
@@ -518,6 +553,9 @@ class _JobConsentMixin:
         elif kind == 'audit_program':
             _validate_audit_program_reply(payload, request)
             count = 0
+        elif kind == 'audit_program_save':
+            count = _validate_audit_program_save_reply(
+                payload, request, self.root, self._audit_program_case)
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False
@@ -674,6 +712,8 @@ class _JobLifecycleMixin:
                                             if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
                                             if self.operation == 'kkp_ews' else 'Unggahan KKP EWS dihentikan.'
                                             if self.operation == 'kkp_ews_upload' else
+                                            'Posting Program Pemeriksaan dihentikan.'
+                                            if self.operation == 'audit_program' and self._audit_program_save else
                                             'Pembaruan daftar referensi Program Pemeriksaan dihentikan.'
                                             if self.operation == 'audit_program' and self._audit_program_sync else
                                             'Pemuatan data Program Pemeriksaan dihentikan.'
@@ -688,6 +728,8 @@ class _JobLifecycleMixin:
                                             if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
                                             if self.operation == 'kkp_ews' else 'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.'
                                             if self.operation == 'kkp_ews_upload' else
+                                            'Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.'
+                                            if self.operation == 'audit_program' and self._audit_program_save else
                                             'Worker berhenti tanpa hasil pembaruan daftar referensi Program Pemeriksaan terverifikasi.'
                                             if self.operation == 'audit_program' and self._audit_program_sync else
                                             'Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.'
@@ -708,6 +750,7 @@ class _JobLifecycleMixin:
         self._kkp_ews_upload_counts=None
         self._audit_program_case=None
         self._audit_program_sync=False
+        self._audit_program_save=False
         self._readers=[]
         self._faktur_scope=None
         self.active=False
@@ -790,3 +833,4 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _TerminalOutcomeMixin, _J
         self._kkp_inventory_only=False
         self._audit_program_case=None
         self._audit_program_sync=False
+        self._audit_program_save=False

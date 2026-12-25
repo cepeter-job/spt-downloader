@@ -121,8 +121,21 @@ values and preserving the editor on invalid files), and saves a local JSON
 draft after a successful live load through **Simpan Draft Lokal**. Loading a
 template invalidates live-loaded provenance and keeps **Simpan Draft Lokal**
 disabled until the next successful live load.
-A direct-save action remains disabled until its confirmation flow is reviewed
-and wired.
+**Posting KKP ke Coretax** is enabled after a successful live load for the same
+case link. It validates the complete draft, starts the owned `audit_program`
+worker in `mode: "save"`, and the worker re-reads the case form and requests
+explicit confirmation through the private `audit_program_save` interaction with
+the verified `Taxpayer` and `Tin`. Only an affirmative confirmation carrying the
+validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
+complete payload built from the loaded record and that draft. The worker does
+not retry and sends no write when confirmation is declined. On an `ok` outcome
+it reads the form back through the reviewed form-load route and compares the
+reviewed period, working-paper, and position fields; only a matching read-back
+is `COMPLETE`. Uncertain, malformed, HTTP-error, or mismatched read-back
+outcomes are `PARTIAL` and invalidate loaded provenance in the editor so a
+fresh live load is required before another posting attempt. Pre-dispatch
+refusals and explicit Coretax rejection are `BLOCKED`; declined confirmation or
+Stop before dispatch is `CANCELLED`.
 
 ## Live form load
 
@@ -230,8 +243,11 @@ back through the reviewed form-load path.
 
 ## UI and tests
 
-The desktop editor continues to save local JSON drafts. Synthetic tests cover
-form-load and routing validation, payload construction and mapping refusals,
-browser binding and transport, payload validation, pre-dispatch refusal paths
-and response classification. They do not certify live acceptance or
-persistence. Run them on GitHub runners and bind results to the exact head.
+The desktop editor saves local JSON drafts and posts through **Posting KKP ke
+Coretax** after explicit confirmation. Synthetic tests cover form-load and
+routing validation, payload construction and mapping refusals, browser binding
+and transport, payload validation, pre-dispatch refusal paths, confirmation
+cancellation, response classification, read-back matching, and editor state
+after COMPLETE, PARTIAL, BLOCKED, and CANCELLED outcomes. They do not certify
+live acceptance or persistence. Run them on GitHub runners and bind results to
+the exact head.

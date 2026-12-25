@@ -48,4 +48,6 @@ DISPLAY_PARAMETERS = {
     'view.metric.caption.processed.total': frozenset({'caption', 'processed', 'total'}),
     'view.metric.lengkap.verified': frozenset({'verified'}),
     'view.metric.lampiran.progress': frozenset({'label', 'done', 'total', 'mode'}),
+    'audit_program.post_confirm_body': frozenset({
+        'case_url', 'tin', 'taxpayer', 'period_start', 'period_end', 'papers', 'positions'}),
 }
