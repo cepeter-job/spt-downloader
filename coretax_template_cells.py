@@ -314,7 +314,7 @@ def _materialize_deleted_rows(sheet, ordered):
     merge), so replay it only after data and merge preflight has passed.
     """
     for row in ordered:
-        sheet[row]
+        _ = sheet[row]
 
 
 def _remap_surviving_rows(sheet, ordered):
