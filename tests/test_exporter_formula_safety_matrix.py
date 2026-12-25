@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coretax_exporter as exporter
 import spt_desktop.diagnostics as diagnostics
 from coretax_template_cells import _write as template_write
-from support_templates import TYPES, export, export_ppn, run_for, section, source_run
+from support_templates import RAW_MARKER, TYPES, export_ppn, run_for, section, source_run
 from test_export_safety import fixture_run
 
 # Leading characters Excel or a CSV consumer may interpret as a formula.
@@ -113,7 +113,7 @@ def matching_literal_cells(workbook, payload, *, sheet=None):
 
 def read_diag_rows(root):
     raw = '\n'.join(path.read_text(encoding='utf-8')
-                    for path in (root / 'logs').glob('diag-*.jsonl'))
+                    for path in sorted((root / 'logs').glob('diag-*.jsonl')))
     return raw, [json.loads(line) for line in raw.splitlines()]
 
 
@@ -195,7 +195,7 @@ def test_faktur_workbook_keeps_csv_payload_literal_and_raw_csv_bytes(tmp_path, p
     from spt_desktop.faktur_excel import write_faktur_workbook
 
     def build(root, name, value):
-        source = root / 'faktur'
+        source = root / name / 'faktur'
         source.mkdir(parents=True)
         files = {}
         for filename, header in (
@@ -219,7 +219,7 @@ def test_faktur_workbook_keeps_csv_payload_literal_and_raw_csv_bytes(tmp_path, p
 
 
 def test_faktur_workbook_refuses_a_payload_it_cannot_read_back_unchanged(tmp_path):
-    from spt_desktop.faktur import FakturIncomplete
+    from spt_desktop import faktur
     from spt_desktop.faktur_excel import write_faktur_workbook
 
     source = tmp_path / 'faktur'
@@ -227,7 +227,7 @@ def test_faktur_workbook_refuses_a_payload_it_cannot_read_back_unchanged(tmp_pat
     with (source / '2025-01-Penjual-Faktur.csv').open('w', encoding='utf-8', newline='') as stream:
         csv.writer(stream).writerows([('TAX_INVOICE_NUMBER', 'SELLER_TAXPAYER_NAME'), ('001', '\r=1+1')])
     original = (source / '2025-01-Penjual-Faktur.csv').read_bytes()
-    with pytest.raises(FakturIncomplete, match='differed after saving'):
+    with pytest.raises(faktur.FakturIncomplete, match='differed after saving'):
         write_faktur_workbook(source, ['2025-01-Penjual-Faktur.csv'], tmp_path / 'Faktur.xlsx', lambda: None)
     assert (source / '2025-01-Penjual-Faktur.csv').read_bytes() == original
 
@@ -372,6 +372,26 @@ def test_diagnostics_drops_nested_and_container_values_without_stringifying(tmp_
 PUBLICATION_PAYLOADS = [PAYLOADS[0], PAYLOADS[1], PAYLOADS[-1]]
 
 
+def assert_desktop_publication_payload(final, workbook_name, payload, baseline_final, baseline_name):
+    resume_path = final / 'resume.xlsx'
+    resume = load_workbook(resume_path, keep_links=False)
+    try:
+        assert_literal(resume['Ringkasan']['B11'], payload)
+    finally:
+        resume.close()
+    workbook_path = final / workbook_name
+    workbook = load_workbook(workbook_path, keep_links=False)
+    try:
+        seen = matching_literal_cells(workbook, payload)
+        assert seen
+        assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
+        assert all(normalized_text(cell.value) == normalized_text(payload) for cell in seen)
+    finally:
+        workbook.close()
+    assert_link_inventory(resume_path, baseline_final / 'resume.xlsx')
+    assert_link_inventory(workbook_path, baseline_final / baseline_name)
+
+
 @pytest.mark.parametrize('payload', PUBLICATION_PAYLOADS)
 def test_desktop_new_and_replaced_publication_keep_payload_literal(tmp_path, payload):
     import coretax
@@ -386,35 +406,38 @@ def test_desktop_new_and_replaced_publication_keep_payload_literal(tmp_path, pay
         coretax.save_output(run, source)
         return run, source
 
+    def badan_name(run):
+        return next(name for name in run['output_files']
+                    if name.startswith('SPT_Badan_') and name.endswith('_Normal.xlsx'))
+
     baseline_run, baseline_source = prepared(tmp_path / 'baseline', 'base', 'SYNTHETIC BASELINE')
     baseline_final = output.publish_workbooks(
         baseline_run, baseline_source, tmp_path / 'baseline' / 'Downloads', 'baseline-job')
-    baseline_name = next(name for name in baseline_run['output_files']
-                         if name.startswith('SPT_Badan_') and name.endswith('_Normal.xlsx'))
+    baseline_name = badan_name(baseline_run)
 
-    first_run, first_source = prepared(tmp_path / 'payload', 'base', 'SYNTHETIC BASELINE')
     payload_downloads = tmp_path / 'payload' / 'Downloads'
-    output.publish_workbooks(first_run, first_source, payload_downloads, 'replace-first')
-    payload_run, payload_source = prepared(tmp_path / 'payload', 'value', payload)
+    first_run, first_source = prepared(tmp_path / 'payload', 'first', payload)
+    first_final = output.publish_workbooks(
+        first_run, first_source, payload_downloads, 'replace-first')
+    assert_desktop_publication_payload(
+        first_final, badan_name(first_run), payload, baseline_final, baseline_name)
+
+    replacement = PUBLICATION_PAYLOADS[(PUBLICATION_PAYLOADS.index(payload) + 1)
+                                       % len(PUBLICATION_PAYLOADS)]
+    payload_run, payload_source = prepared(tmp_path / 'payload', 'replacement', replacement)
     final = output.publish_workbooks(
         payload_run, payload_source, payload_downloads, 'replace-second', overwrite=True)
-    workbook_name = next(name for name in payload_run['output_files']
-                         if name.startswith('SPT_Badan_') and name.endswith('_Normal.xlsx'))
-
+    workbook_name = badan_name(payload_run)
+    assert final == first_final
+    assert_desktop_publication_payload(
+        final, workbook_name, replacement, baseline_final, baseline_name)
     resume = load_workbook(final / 'resume.xlsx', keep_links=False)
     try:
-        assert_literal(resume['Ringkasan']['B11'], payload)
+        value = resume['Ringkasan']['B11'].value
+        assert normalized_text(value) == normalized_text(replacement)
+        assert normalized_text(value) != normalized_text(payload)
     finally:
         resume.close()
-    workbook = load_workbook(final / workbook_name, keep_links=False)
-    try:
-        seen = matching_literal_cells(workbook, payload)
-        assert seen
-        assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
-        assert all(normalized_text(cell.value) == normalized_text(payload) for cell in seen)
-    finally:
-        workbook.close()
-    assert_link_inventory(final / workbook_name, baseline_final / baseline_name)
 
 
 @pytest.mark.parametrize('complete', [False, True])
@@ -461,7 +484,7 @@ def test_faktur_publication_keeps_payload_literal_and_raw_audit_csv_bytes(tmp_pa
 
 
 def test_faktur_audit_csv_uses_fixed_safe_values_and_bom(tmp_path, monkeypatch):
-    import spt_desktop.faktur as faktur
+    from spt_desktop import faktur
 
     monkeypatch.setattr(faktur, '_search', lambda *args: ('SYNTHETIC', None))
     source = tmp_path / 'source'
@@ -471,7 +494,8 @@ def test_faktur_audit_csv_uses_fixed_safe_values_and_bom(tmp_path, monkeypatch):
         object(), source, '0000000000000001', 2025,
         lambda index, total: progress.append((index, total)), lambda: None)
 
-    assert complete is True and taxpayer == 'SYNTHETIC' and len(progress) == 24
+    assert complete is True and taxpayer == 'SYNTHETIC'
+    assert progress == [(index, 24) for index in range(1, 25)]
     audit = source / 'Audit_Faktur.csv'
     raw = audit.read_bytes()
     assert raw.startswith(b'\xef\xbb\xbf')
@@ -482,48 +506,109 @@ def test_faktur_audit_csv_uses_fixed_safe_values_and_bom(tmp_path, monkeypatch):
     assert digests['Audit_Faktur.csv'] == hashlib.sha256(raw).hexdigest()
 
 
+UNIFIKASI_APPENDIX_LAYOUT = {
+    'Daftar I': {
+        'source_header_rows': (4, 10),
+        'output_header_rows': (4, 11),
+        'body_rows': (5, 12),
+        'caption_cells': ('B3', 'B9'),
+        'numeric': {9: 1234.5, 10: 0.02, 11: 1234.5},
+        'rate_columns': {10},
+        'max_row': 19,
+    },
+    'Daftar II': {
+        'source_header_rows': (4, 13),
+        'output_header_rows': (4, 13),
+        'body_rows': (5, 14),
+        'caption_cells': ('B3', 'B12'),
+        'numeric': {5: 1234.5, 7: 1234.5},
+        'rate_columns': set(),
+        'max_row': 18,
+    },
+    'Lampiran I': {
+        'source_header_rows': (4,),
+        'output_header_rows': (4,),
+        'body_rows': (5,),
+        'caption_cells': (None,),
+        'numeric': {11: 1234.5, 13: 1234.5},
+        'rate_columns': set(),
+        'max_row': 7,
+    },
+}
+
+
 @pytest.mark.parametrize('form', ['Daftar I', 'Daftar II', 'Lampiran I'])
 @pytest.mark.parametrize('payload', PAYLOADS)
 def test_unifikasi_full_template_appendices_keep_payload_literal(tmp_path, payload, form):
+    import coretax
+    from support_masa_binding import reference_geometry
+
+    layout = UNIFIKASI_APPENDIX_LAYOUT[form]
     reference_path = Path(__file__).parent / 'fixtures' / TYPES['PPh Unifikasi']['reference']
     reference = load_workbook(reference_path, read_only=True)
     try:
-        headers = [cell.value for cell in reference[form][4] if cell.value is not None]
-        caption = reference[form]['B3'].value if form != 'Lampiran I' else form
+        sheets = []
+        for (source_header_row, output_header_row, body_row, caption_cell) in zip(
+                layout['source_header_rows'], layout['output_header_rows'],
+                layout['body_rows'], layout['caption_cells']):
+            headers = [reference[form].cell(source_header_row, column).value
+                       for column in range(1, reference[form].max_column + 1)]
+            assert all(isinstance(header, str) for header in headers)
+            caption = str(reference[form][caption_cell].value) if caption_cell else form
+            sheets.append((headers, output_header_row, body_row, caption))
     finally:
         reference.close()
 
+    numeric = layout['numeric']
+    rate_columns = layout['rate_columns']
+
     def build(root, name, value):
-        row = []
-        for header in headers:
-            label = str(header).casefold()
-            if label.rstrip('.') == 'no':
-                cell_value = '1'
-            elif any(token in label for token in ('npwp', 'nik', 'nitku', 'identitas', 'tempat kegiatan')):
-                cell_value = '0000000000000002000001' if 'nitku' in label or 'tempat kegiatan' in label else '0000000000000002'
-            elif 'tanggal' in label:
-                cell_value = '02-01-2025'
-            elif '%' in label or 'tingkat' in label:
-                cell_value = '2,00'
-            elif any(token in label for token in ('(rp)', 'dpp', 'harga jual', 'pajak penghasilan',
-                                                  'dasar pengenaan')):
-                cell_value = '1.234,50'
-            else:
-                cell_value = value
-            row.append(cell_value)
-        appendix_table = {'name': str(caption), 'headers': list(headers), 'rows': [row], 'complete': True}
-        run = source_run('PPh Unifikasi', [section(form, tables=[appendix_table])])
+        tables = []
+        for headers, _, _, caption in sheets:
+            row = []
+            for column in range(1, len(headers) + 1):
+                if column in numeric:
+                    row.append('2,00' if column in rate_columns else '1.234,50')
+                else:
+                    row.append(value)
+            tables.append({'name': caption, 'headers': list(headers), 'rows': [row],
+                           'body_row_count': 1, 'source_total': 1,
+                           'complete': True, 'footer': [], 'footer_spans': []})
+        run = source_run('PPh Unifikasi', [section(form, tables=tables)])
         original = deepcopy(run)
         folder = root / name
-        workbook = export('PPh Unifikasi', run, folder)
+        reports = []
+        with reference_geometry():
+            files = exporter.export_split_workbooks(run, folder, mapping_reports=reports)
         assert run == original
-        workbook.close()
+        coretax.verify_outputs(run, folder)
+        assert set(files) == {'resume.xlsx', TYPES['PPh Unifikasi']['path']}
+        assert len(reports) == 1
+        report = reports[0]
+        assert report['complete'] is True
+        assert report['unmapped_tables'] == 0 and report['unmapped_rows'] == 0
+        assert report.get('unmapped_fields', 0) == 0
         return folder / TYPES['PPh Unifikasi']['path']
 
     def check(workbook):
-        seen = matching_literal_cells(workbook, payload)
-        assert seen
-        assert all(cell.data_type == 's' and cell.hyperlink is None for cell in seen)
+        sheet = workbook[form]
+        assert sheet.max_row == layout['max_row']
+        expected_literal = set()
+        for headers, output_header_row, body_row, _ in sheets:
+            assert [sheet.cell(output_header_row, column).value
+                    for column in range(1, len(headers) + 1)] == headers
+            for column in range(1, len(headers) + 1):
+                cell = sheet.cell(body_row, column)
+                if column in numeric:
+                    assert cell.value == numeric[column]
+                    assert cell.data_type == 'n'
+                else:
+                    assert_literal(cell, payload)
+                    expected_literal.add((body_row, column))
+        actual_literal = {(cell.row, cell.column) for row in sheet.iter_rows() for cell in row
+                          if normalized_text(cell.value) == normalized_text(payload)}
+        assert actual_literal == expected_literal
+        assert not any(cell.value == RAW_MARKER for row in sheet.iter_rows() for cell in row)
 
     assert_payload_workbook(tmp_path, payload, build, check)
 
