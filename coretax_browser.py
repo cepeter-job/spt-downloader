@@ -4878,7 +4878,8 @@ def _atomic_checkpoint(path, value):
     from coretax_pdf import _directories
     from spt_desktop.output_windows import DirectoryGuard
     path = Path(path).absolute()
-    payload = (coretax_run_json.encode_run_json(value) if path.name == 'run.json'
+    bounded = path.name == 'run.json'
+    payload = (None if bounded
                else json.dumps(value, ensure_ascii=False, indent=2).encode('utf-8'))
     temporary = path.with_name(path.name + '.' + uuid4().hex + '.tmp')
     created = None
@@ -4888,7 +4889,10 @@ def _atomic_checkpoint(path, value):
             with temporary.open('xb') as stream:
                 info = os.fstat(stream.fileno())
                 created = (info.st_dev, info.st_ino)
-                stream.write(payload)
+                if bounded:
+                    coretax_run_json.write_run_json(stream, value)
+                else:
+                    stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, path)
