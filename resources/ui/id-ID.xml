@@ -32,8 +32,8 @@
   <string id="worker.kkp_ews.complete">Unduhan KKP EWS selesai.</string>
   <string id="worker.kkp_ews.complete_unblock_failed">Unduhan KKP EWS selesai, tetapi sebagian file belum dapat di-unblock otomatis. Buka Properties lalu centang Unblock secara manual.</string>
   <string id="worker.kkp_ews.empty">Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.</string>
-  <string id="worker.kkp_ews.partial">Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xls.</string>
-  <string id="worker.kkp_ews.partial_unblock_failed">Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. Periksa monitor.xls lalu centang Unblock secara manual pada Properties.</string>
+  <string id="worker.kkp_ews.partial">Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xlsx.</string>
+  <string id="worker.kkp_ews.partial_unblock_failed">Sebagian KKP EWS belum tersedia atau gagal diunduh, dan sebagian file belum dapat di-unblock otomatis. Periksa monitor.xlsx lalu centang Unblock secara manual pada Properties.</string>
   <string id="worker.kkp_ews.cancelled">Unduhan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews.controller_cancelled">Unduhan KKP EWS dihentikan.</string>
   <string id="worker.kkp_ews.blocked">Login atau akses kasus EWS belum terverifikasi.</string>

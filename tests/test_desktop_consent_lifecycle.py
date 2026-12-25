@@ -39,8 +39,8 @@ def test_replacement_consent_forwards_the_operator_decision():
 
     channel = Channel()
     confirm = replacement_consent(channel, lambda: 95)
-    assert confirm(Path(r'C:\Downloads\Hasil'), ['A.xlsm', 'monitor.xls']) is True
-    assert asked == [('overwrite', {'files': ['A.xlsm', 'monitor.xls'],
+    assert confirm(Path(r'C:\Downloads\Hasil'), ['A.xlsm', 'monitor.xlsx']) is True
+    assert asked == [('overwrite', {'files': ['A.xlsm', 'monitor.xlsx'],
                                     'folder': r'C:\Downloads\Hasil'}, 95)]
     channel.reply = {'overwrite': False}
     assert confirm(Path(r'C:\Downloads\Hasil'), ['A.xlsm']) is False
