@@ -10,7 +10,7 @@ Issue134 follow-up: [metadata, import and lint triage policy](audits/2026-11-01-
 To use the application or recover a checkpoint, read the [main README](../README.md).
 Contributors start with [AGENTS.md](../AGENTS.md), then use the [development contract index](contracts/README.md) to read only the topics being changed. The access, privacy and execution-environment instructions in AGENTS remain in force; this documentation does not extend permissions.
 
-Integration, acceptance and backlog status as of 10 December 2026: [project snapshot](status-2026-12-10.md). Use the [open PRs](https://github.com/cepeter-job/spt-downloader/pulls) and [open issues](https://github.com/cepeter-job/spt-downloader/issues) for status after that date.
+Integration, acceptance and backlog status as of 25 December 2026: [project snapshot](status-2026-12-25.md). The [10 December snapshot](status-2026-12-10.md) remains historical. Use the [open PRs](https://github.com/cepeter-job/spt-downloader/pulls) and [open issues](https://github.com/cepeter-job/spt-downloader/issues) for status after that date.
 
 <a id="mulai-dari-kebutuhan-anda"></a>
 ## Start from your need

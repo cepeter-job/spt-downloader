@@ -9,16 +9,18 @@ When the window opens, the editor fills these defaults:
 
 - **Document Version**: `Normal`.
 - **Audit Purpose**: `Menguji Kepatuhan` (the only available choice).
-- **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the year on the main
-  form, or the current year when the main year is invalid. Both fields cannot
-  be changed.
+- **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the app's last
+  validated SPT scope year (initialized to the current year), not from an
+  editable main-form field. Both fields cannot be changed.
 - **Working Papers**: all 14 working papers are selected by default and the
   selection cannot be changed.
 - **Positions and Description** and **Supporting Notes**: empty.
 
-This matches the Coretax KKP Generator, which uses start month `01`, end month
-`12`, and the year from the main form or the current year. Defaults only fill
-the local draft; the operator can still change other fields before saving.
+This matches the Coretax KKP Generator default (`01`-`12` for the same
+app-provided scope year, or the current year). The Audit Program tool is
+independent of the SPT download scope and case-bound by the Coretax Case Flow
+link. Defaults only fill the local draft; the operator can still change other
+fields before saving.
 
 ## Interface functions
 
@@ -86,15 +88,18 @@ the local draft; the operator can still change other fields before saving.
   No Coretax write call is made. While running, the **Hentikan Proses** button
   appears and editor controls, including case inputs, are disabled until
   completion. The draft is staged and applied only after the receipt matches
-  and the worker reports terminal `COMPLETE` without Stop; failure,
-  cancellation, or Stop preserves the previous draft.
+  and the worker reports terminal `COMPLETE` without an accepted Stop. Failure,
+  cancellation or accepted Stop preserves the previous draft. A late Stop refused
+  after the worker has exited does not discard the acknowledged stage; the matching
+  COMPLETE can still commit it. If local commit is refused, the status reports that
+  refusal rather than claiming worker success applied the draft.
 - **Sync Data Coretax**: validates the case link, then starts the
   `audit_program` worker in `sync_catalog` mode with the same browser/background
   settings as live load. The worker calls only the reviewed reference read
   path, stages the validated complete caption catalog for that job, and sends
   no draft or Coretax write. The controller publishes the staged catalog to the
   workspace file `audit-program-catalog.json` only after verified terminal
-  `COMPLETE` without Stop; failure, cancellation, or Stop preserves the previous
+  `COMPLETE` without an accepted Stop; failure, cancellation, or accepted Stop preserves the previous
   catalog bytes and discards the staged file. The editor reloads the catalog
   only after that completion and reconciles the draft, position rows and
   baseline by stable catalog code and rebuilds the working-paper listbox from
