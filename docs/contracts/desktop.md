@@ -20,10 +20,11 @@ requires a separately reviewed migration. The GUI says only `update tersedia`,
 provides **Update** (opens the fixed organization-permissioned SharePoint
 folder in the user's browser) and **Close** (dismisses). No auto-download,
 installer, GitHub/Graph client call or Coretax/worker network mutation is
-permitted. Updates are checked off Tk's thread with a bounded no-redirect
-HTTPS JSON GET, strict source-build identity validation, no source tax data,
-and idle-only notifications. Failed checks never block jobs; keep synthetic
-offline tests and frozen GUI self-test gates. See
+permitted. Updates are checked automatically at startup and daily, off Tk's
+thread, with a bounded no-redirect HTTPS JSON GET, strict source-build identity
+validation, no source tax data, and idle-only notifications. Settings has no
+manual update-check button or manual update-check action. Failed checks never
+block jobs; keep synthetic offline tests and frozen GUI self-test gates. See
 [update notification contract](../update-notifications.md).
 
 ## Selection and consent
@@ -61,9 +62,9 @@ Stop/stale-job guards and empty initial selection.
 Audit Program Generator opens a nontransient Tk window for local drafts. The
 editor validates the Case Flow link and saves/opens version-1 JSON files. The
 start/end periods and working-paper selection are prefilled and cannot be
-changed. **Simpan** becomes active only after **Muat Data dari Coretax** has
+changed. **Simpan Draft Lokal** becomes active only after **Muat Data Live Coretax** has
 loaded data once for the same case link. Only links that pass validation may be
-opened through an operator action. **Muat Data dari Coretax** starts the
+opened through an operator action. **Muat Data Live Coretax** starts the
 `audit_program` worker with the same browser and background settings as other
 jobs, reads the form through the reviewed read path, and stages the validated
 draft privately until the receipt matches and terminal `COMPLETE` arrives
@@ -78,8 +79,9 @@ incompatible previous draft in an explicit confirmed recovery state. No
 Coretax write is made. The
 [Audit Program](audit-program.md) contract permits one narrow Coretax **Simpan**
 call after the payload profile has been fully reviewed. The desktop window
-still saves a local draft and does not call the Coretax write. See the
-[guide](../audit-program-generator.md).
+exposes it through **Posting KKP ke Coretax** with explicit confirmation, one
+dispatch, and read-back verification, alongside the separate **Simpan Draft
+Lokal** action. See the [guide](../audit-program-generator.md).
 
 ## Capture-mode dependency boundary
 
@@ -97,6 +99,7 @@ or recovery decoupling; filesystem, source and completion gates are unchanged.
 ## GUI and worker isolation
 
 - The bottom-right bug-report contact uses its own 12-point font and retains wrapping and bottom-right placement. Compact windows stack the action column above the information/progress column and keep the primary action reachable; retain existing horizontal wrapping measurements. Source/frozen self-tests verify its effective font size and real geometry; do not enlarge shared caption/status styles to achieve this.
+- The main window does not render the four numbered process stage markers. Keep stage progression in the controller/state and show it through the progress title, help text, counters, percent, and result panel; do not reintroduce the marker strip or its stage-label copy without a reviewed UI contract change.
 - The SPT selection list uses presentation-only period captions: exact case-insensitive PPh Badan displays `Tahunan`; recognized monthly numbers, same-month period codes and Indonesian month/year captions display the month name. Ambiguous periods remain literal. Preserve original metadata, checkpoint/export periods, identifiers, search by source values, original chronology keys and inventory-order consent IDs.
 - The GUI is a thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into its process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update both that explicit allowlist and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` when adding worker modules; keep the equality regression test green and never recursively package workspace/profile/output directories.
 - Desktop `json-first` jobs forward `masa_api_first='all'` to `collect_details`; Desktop DOM jobs keep the existing call contract. Direct-grid evidence, fallback and refusal contracts remain owned by [native-masa.md](native-masa.md).

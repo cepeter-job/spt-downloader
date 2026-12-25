@@ -92,13 +92,11 @@ comparison, not a signed update proof or Git ancestry verification.
 The app schedules its first automatic check immediately after the window is
 constructed, on the first Tk event-loop turn (no four-second startup delay),
 and checks again daily while open. Network work runs off the Tk UI thread.
-Manual check is available in Settings via
-**Cek pembaruan**. The notice opens centered over its owning window (the
-main app, or Settings when requested there), without a transient flash at
-the screen origin. Automatic notices are deferred while the main window is
-minimized and shown after it is restored. A user-triggered check from
-Settings is not delayed merely because the main window is minimized.
-The popup still defers while an SPT job or interaction is active.
+There is no manual update-check button in Settings; checks remain automatic.
+The notice opens centered over the main window without a transient flash at
+the screen origin. Notices are deferred while the main window is minimized, an
+SPT job or interaction is active, or an idle dialog/window is open, then
+shown after it is restored or closed.
 If the Worker is empty, malformed, blocked, or offline, automatic checks do
 nothing; they never block Coretax or local export. Only the release notice
 has the two buttons.

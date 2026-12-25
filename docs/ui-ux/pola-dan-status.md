@@ -28,7 +28,7 @@ The main button **Download SPT** uses Alt+M; Stop stays Alt+S. Settings Alt+P. D
 <a id="tahap-proses"></a>
 ## Process stages
 
-The four B-TK-1 markers: **Masuk ke Coretax · Daftar SPT · Mengambil rincian · Hasil unduhan**. Preparation enters the first stage; selection is in the second stage; replacement approval in the fourth stage. Markers are not navigation buttons. Idle has no running stage yet.
+The main window does not show the four numbered B-TK-1 stage markers. The current stage remains visible through the progress title, help text, counters, percent, and result panel below. Stage markers were presentation only, not navigation buttons; idle has no running stage yet.
 
 | Evidence/condition | Main title | Important content/action |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ Missing folder: explain it may have been moved/deleted. Folder exists but fails 
 <a id="pengaturan-dan-login-tersimpan"></a>
 ## Settings and saved login
 
-Existing widget order: **Akun / username**, **Password baru**, **Browser**, **Sumber detail SPT**, checkbox **jalankan proses sedot di background**. The detail source provides **DOM** and **JSON**; a new desktop profile or a missing/invalid mode uses `json-first`, and valid `dom` or `json-first` preferences are retained. CLI/library stays DOM default without an explicit option. **Buka folder log** is already available; the open-folder action does not send its contents to another party. The Satu origin is set by the application, not a free combobox or URL. Helpers explain automatic login and empty/manual account mode. Microsoft Edge/Google Chrome are mapped to `msedge`/`chrome`.
+Existing widget order: **Username Satu Kemenkeu**, **Username Appportal**, **Password baru**, **Browser**, **Sumber detail SPT**, **jumlah cache job**, checkbox **jalankan proses sedot di background**. The detail source provides **DOM** and **JSON**; a new desktop profile or a missing/invalid mode uses `json-first`, and valid `dom` or `json-first` preferences are retained. CLI/library stays DOM default without an explicit option. **Buka folder log** is already available; the open-folder action does not send its contents to another party. The Satu origin is set by the application, not a free combobox or URL. Helpers explain automatic login and empty/manual account mode. Microsoft Edge/Google Chrome are mapped to `msedge`/`chrome`.
 
 An empty password keeps the entry per contract; account changes that need a new password are explained near the field. Delete login only removes the application entry at the fixed Satu origin (`LOGIN_ORIGIN`), not the user's site choices, portal account, legacy Coretax entries, or the whole Credential Manager. Do not promise atomic transactions between Credential Manager and the preferences file.
 

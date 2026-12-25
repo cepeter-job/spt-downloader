@@ -26,7 +26,7 @@ def test_event_message_catalog_contract(code, monkeypatch):
         if spec.status == 'COMPLETE':
             event['percent'] = 100
     if spec.kind in ('selection_required', 'overwrite_required', 'upload_required', 'kkp_required',
-                     'audit_program_required'):
+                     'audit_program_required', 'audit_program_save_required'):
         event['request_id'] = 'a' * 32
     if spec.key in ('worker.progress.attachment', 'worker.progress.attachment_unknown_total'):
         event.update(attachment='L3-B', attachment_mode='direct_api')

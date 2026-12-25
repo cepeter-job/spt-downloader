@@ -43,12 +43,12 @@ non-blocking. Show no popup. Never auto-delete PARTIAL/failed jobs.
 
 ## Automatic completed-job pruning (Settings)
 
-Desktop Settings allows 0–100 retained jobs (default 10, 0 disables).
+Desktop Settings allows 0–100 retained jobs (default 30, 0 disables).
 Limit background pruning to jobs explicitly sealed after
 verified COMPLETE publication by seal-supporting version.
-Checkpoint or folder age never permits deletion. Protect ten newest run
-directories (including failed/partial). Always retain older unsealed,
-modified, redirected, in-use or recovery-bearing jobs.
+Checkpoint or folder age never permits deletion. Protect the configured number
+of newest run directories (default 30, including failed/partial). Always retain
+older unsealed, modified, redirected, in-use or recovery-bearing jobs.
 Seal binds private source inventory and current published output
 hashes. Recheck both before removal. If operator already removed published
 output, recheck seal contract, run hash,

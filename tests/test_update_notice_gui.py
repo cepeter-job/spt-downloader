@@ -17,9 +17,9 @@ def test_production_gui_schedules_automatic_check_on_first_event_loop(
                         lambda workspace, callback: Controller())
     invoked = []
 
-    def fake_check_updates(self, manual=False):
+    def fake_check_updates(self):
         self._update_after = None
-        invoked.append(manual)
+        invoked.append('checked')
 
     monkeypatch.setattr(gui.App, 'check_updates', fake_check_updates)
     root = tk.Tk()
@@ -38,9 +38,9 @@ def test_production_gui_schedules_automatic_check_on_first_event_loop(
         assert scheduled == [0]
         assert invoked == []
         root.update()
-        assert invoked == [False]
+        assert invoked == ['checked']
         root.update()
-        assert invoked == [False]
+        assert invoked == ['checked']
         app._dispose()
     finally:
         root.destroy()
@@ -64,7 +64,7 @@ def test_dispose_before_startup_does_not_check_for_updates(
         root.destroy()
 
 
-def test_check_updates_without_valid_build_does_not_fetch_or_open_browser(tmp_path, monkeypatch):
+def test_automatic_check_without_valid_build_does_not_fetch_or_open_browser(tmp_path, monkeypatch):
     notices = []
     monkeypatch.setattr(gui, 'read_build_info', lambda: None)
     def forbidden(*args, **kwargs):
@@ -77,11 +77,14 @@ def test_check_updates_without_valid_build_does_not_fetch_or_open_browser(tmp_pa
     try:
         app = gui.App(root, tmp_path, controller=Controller())
         root.update()
-        settings = app.settings()
-        assert button(settings, copy_text('settings.widget.cek.pembaruan')) is not None
-        button(settings, copy_text('settings.widget.cek.pembaruan')).invoke()
-        assert notices == [copy_text('update.dialog.title.identitas.build.tidak.tersedia')]
+        app.check_updates()
+        assert notices == []
         assert app._update_after is None and not app._update_pending
+        settings = app.settings()
+        root.update()
+        assert 'Cek pembaruan' not in [
+            str(widget.cget('text')) for widget in widgets(settings)
+            if widget.winfo_class() == 'TButton']
         assert root.grab_current() is settings
         app._dispose()
     finally:
@@ -122,16 +125,13 @@ def test_close_only_closes_notice_and_update_opens_fixed_folder(tmp_path, monkey
 
 
 
-@pytest.mark.parametrize('from_settings', [False, True])
-def test_update_notice_is_centered_on_its_visible_parent(
-        tmp_path, from_settings):
+def test_update_notice_is_centered_on_visible_main_window(tmp_path):
     root = tk.Tk()
     try:
         app = gui.App(root, tmp_path, controller=Controller())
         root.geometry('900x620+210+135')
         root.update()
-        parent = app.settings() if from_settings else root
-        root.update()
+        parent = root
         notice = update_notice.UpdateNotice('b' * 40, '420', 1)
         app._show_update_notice(notice)
         root.update_idletasks()
@@ -146,8 +146,7 @@ def test_update_notice_is_centered_on_its_visible_parent(
         assert abs(notice_center_y - parent_center_y) <= 24
         button(dialog, copy_text('update.widget.close')).invoke()
         assert app._update_dialog is None
-        if from_settings:
-            assert root.grab_current() is parent
+        assert root.grab_current() is None
         app._dispose()
     finally:
         root.destroy()
@@ -163,7 +162,7 @@ def test_automatic_notice_waits_for_minimized_app_to_restore(
         app._update_results.put(('ok', notice))
         normal_state = root.state
         monkeypatch.setattr(root, 'state', lambda: 'iconic')
-        app._receive_update(manual=False)
+        app._receive_update()
         assert app._update_dialog is None
         assert app._update_pending and app._update_results.qsize() == 1
         assert app._update_seen == set()
@@ -171,67 +170,10 @@ def test_automatic_notice_waits_for_minimized_app_to_restore(
 
         root.after_cancel(app._update_after)
         monkeypatch.setattr(root, 'state', normal_state)
-        app._receive_update(manual=False)
+        app._receive_update()
         assert app._update_dialog is not None
         assert app._update_seen == {'420'}
         button(app._update_dialog, copy_text('update.widget.close')).invoke()
-        app._dispose()
-    finally:
-        root.destroy()
-
-
-def test_manual_settings_notice_is_not_deferred_by_iconic_main(
-        tmp_path, monkeypatch):
-    # The user explicitly triggered a check from Settings. The main window
-    # may be minimized independently; avoid a silent two-second retry loop.
-    root = tk.Tk()
-    try:
-        app = gui.App(root, tmp_path, controller=Controller())
-        root.update()
-        settings = app.settings()
-        assert root.grab_current() is settings
-        notice = update_notice.UpdateNotice('b' * 40, '420', 1)
-        app._update_pending = True
-        app._update_results.put(('ok', notice))
-        monkeypatch.setattr(root, 'state', lambda: 'iconic')
-
-        app._receive_update(manual=True)
-        # On Windows a transient may need one native event-loop pass after
-        # deiconify before Tk reports it as mapped.
-        root.update()
-
-        dialog = app._update_dialog
-        assert dialog is not None and dialog.winfo_ismapped()
-        assert app._update_seen == {'420'}
-        assert not app._update_pending and app._update_results.empty()
-        assert app._update_after is None
-        assert root.grab_current() is dialog
-        button(dialog, copy_text('update.widget.close')).invoke()
-        assert app._update_dialog is None
-        assert root.grab_current() is settings
-        app._dispose()
-    finally:
-        root.destroy()
-
-
-def test_update_from_settings_restores_settings_grab(tmp_path, monkeypatch):
-    opened = []
-    monkeypatch.setattr(gui.webbrowser, 'open',
-                        lambda url, new=0: opened.append(url) or True)
-    root = tk.Tk()
-    try:
-        app = gui.App(root, tmp_path, controller=Controller())
-        root.update()
-        settings = app.settings()
-        assert root.grab_current() is settings
-        notice = update_notice.UpdateNotice('b' * 40, '420', 1)
-        app._show_update_notice(notice)
-        dialog = app._update_dialog
-        assert root.grab_current() is dialog
-        button(dialog, copy_text('update.widget.update')).invoke()
-        assert opened == [gui.UPDATE_FOLDER_URL]
-        assert root.grab_current() is settings
-        assert settings.winfo_exists()
         app._dispose()
     finally:
         root.destroy()
@@ -246,7 +188,7 @@ def test_automatic_notice_deferred_until_active_job_finishes(tmp_path):
         notice = update_notice.UpdateNotice('b' * 40, '420', 1)
         app._update_pending = True
         app._update_results.put(('ok', notice))
-        app._receive_update(manual=False)
+        app._receive_update()
         assert app._update_pending
         assert app._update_results.qsize() == 1
         assert app._update_dialog is None
@@ -255,7 +197,7 @@ def test_automatic_notice_deferred_until_active_job_finishes(tmp_path):
 
         root.after_cancel(app._update_after)
         controller.active = False
-        app._receive_update(manual=False)
+        app._receive_update()
         assert not app._update_pending
         assert app._update_results.empty()
         assert app._update_dialog is not None
@@ -283,7 +225,7 @@ def test_automatic_notice_deferred_until_idle_dialog_closed(tmp_path, dialog_kin
         notice = update_notice.UpdateNotice('b' * 40, '420', 1)
         app._update_pending = True
         app._update_results.put(('ok', notice))
-        app._receive_update(manual=False)
+        app._receive_update()
         assert app._update_pending
         assert app._update_results.qsize() == 1
         assert app._update_dialog is None
@@ -291,7 +233,7 @@ def test_automatic_notice_deferred_until_idle_dialog_closed(tmp_path, dialog_kin
 
         root.after_cancel(app._update_after)
         button(dialog, close_text).invoke()
-        app._receive_update(manual=False)
+        app._receive_update()
         assert not app._update_pending
         assert app._update_results.empty()
         assert app._update_dialog is not None
@@ -316,7 +258,7 @@ def test_automatic_check_reschedules_next_day(tmp_path, monkeypatch, result):
         monkeypatch.setattr(root, 'after', capture_after)
         app._update_pending = True
         app._update_results.put(result)
-        app._receive_update(manual=False)
+        app._receive_update()
         assert not app._update_pending
         assert scheduled == [24 * 60 * 60 * 1000]
         assert app._update_after is not None
@@ -346,14 +288,14 @@ def test_update_lookup_logs_safe_outcome_and_bounded_elapsed(
         return value
 
     monkeypatch.setattr(update_notice, 'fetch_notice', fake_fetch)
-    state, notice = gui._fetch_update_with_logging({'synthetic': True}, manual=True)
+    state, notice = gui._fetch_update_with_logging({'synthetic': True})
     assert (state, notice) == (('unavailable', None) if outcome == 'unavailable'
                                else ('ok', value))
     assert len(emitted) == 1
     event, fields = emitted[0]
     assert event == 'update.check'
     assert fields['update_check_result'] == outcome
-    assert fields['update_check_trigger'] == 'manual'
+    assert fields['update_check_trigger'] == 'automatic'
     assert type(fields['duration_ms']) is float
     assert fields['duration_ms'] >= 0
     assert set(fields) == {'duration_ms', 'update_check_result', 'update_check_trigger'}
@@ -379,9 +321,9 @@ def test_check_updates_logs_invalid_build_and_throttles_active_deferrals(tmp_pat
         assert len(events) == 1
         root.after_cancel(app._update_after)
         controller.active = False
-        app.check_updates(manual=True)
+        app.check_updates()
         assert events[-1] == ('update.check', {'update_check_result': 'invalid_build',
-                                              'update_check_trigger': 'manual'})
+                                              'update_check_trigger': 'automatic'})
         assert app._update_after is None and not app._update_pending
         app._dispose()
     finally:
@@ -401,15 +343,15 @@ def test_update_notice_deferral_logs_once_until_presented(tmp_path, monkeypatch)
         app._update_pending = True
         app._update_results.put(('ok', notice))
         controller.active = True
-        app._receive_update(manual=False)
+        app._receive_update()
         assert events == [('update.check', {'update_check_result': 'notice_deferred',
                                              'update_check_trigger': 'automatic'})]
         root.after_cancel(app._update_after)
-        app._receive_update(manual=False)
+        app._receive_update()
         assert len(events) == 1
         root.after_cancel(app._update_after)
         controller.active = False
-        app._receive_update(manual=False)
+        app._receive_update()
         assert app._update_dialog is not None
         assert not app._update_notice_deferred_logged
         button(app._update_dialog, copy_text('update.widget.close')).invoke()

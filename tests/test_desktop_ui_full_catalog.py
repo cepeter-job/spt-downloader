@@ -18,7 +18,7 @@ GUI_SOURCES = ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_gui.py')
 def test_desktop_ui_strings_cover_settings_and_cleanup():
     assert len(COPY) >= 200
     keys = {'settings.widget.simpan', 'settings.widget.bersihkan.cache.job',
-            'settings.widget.hapus.job.partial.gagal', 'settings.widget.cek.pembaruan',
+            'settings.widget.hapus.job.partial.gagal',
             'settings.widget.perbarui.penggunaan.storage', 'settings.widget.buka.folder.log',
             'settings.widget.select.all', 'settings.storage.label.protected.auto.clean',
             'settings.storage.checking', 'settings.storage.unavailable'}
@@ -187,7 +187,7 @@ def test_tk_widgets_dialog_titles_and_prompts_have_no_static_literal_text():
     'action.start', 'action.stop', 'app.subtitle', 'form.help', 'overwrite.keep_hint',
     'selection.filter_reset', 'selection.focused_id', 'selection.help', 'selection.mpn',
     'selection.shortcuts.help', 'selection.shortcuts.manual', 'selection.title',
-    'setup.hint', 'status.initial',
+    'setup.hint',
 ])
 def test_pr313_catalog_keys_are_preserved_without_frozen_values(key):
     """PR #313 IDs remain stable while wording can be revised by developers."""

@@ -57,6 +57,12 @@ class AuditPosition:
 
 
 @dataclass(frozen=True)
+class AuditDocument:
+    document: str = ''
+    remark: str = ''
+
+
+@dataclass(frozen=True)
 class AuditDraft:
     case_url: str = ''
     document_version: str = 'Normal'
@@ -66,7 +72,7 @@ class AuditDraft:
     working_papers: tuple[str, ...] = ()
     positions: tuple[AuditPosition, ...] = ()
     business_process: str = ''
-    documents_to_borrow: str = ''
+    documents_to_borrow: tuple[AuditDocument, ...] = ()
     attachments: str = ''
 
 
@@ -75,6 +81,20 @@ def validate_case_url(url: str) -> str:
     if not isinstance(url, str) or not _CASE_URL.fullmatch(url):
         raise AuditDraftError('case')
     return url
+
+
+def validate_document(document: AuditDocument) -> None:
+    if not isinstance(document, AuditDocument) or not _has_valid_text(document):
+        raise AuditDraftError('text')
+    if not document.document.strip():
+        raise AuditDraftError('document')
+
+
+def _validate_documents(documents) -> None:
+    if not isinstance(documents, tuple):
+        raise AuditDraftError('document')
+    for document in documents:
+        validate_document(document)
 
 
 def validate_position(position: AuditPosition, working_papers: tuple[str, ...]) -> None:
@@ -100,8 +120,9 @@ def _catalog_values(catalog, section, error):
 
 def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
                    require_papers: bool = True, catalog=None) -> None:
-    if not _has_valid_text(draft, exclude=('working_papers', 'positions')):
+    if not _has_valid_text(draft, exclude=('working_papers', 'positions', 'documents_to_borrow')):
         raise AuditDraftError('text')
+    _validate_documents(draft.documents_to_borrow)
     validate_case_url(draft.case_url)
     versions = _catalog_values(catalog, 'document_versions', 'version')
     if draft.document_version not in versions.values():
@@ -123,8 +144,9 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
 
 def validate_template(draft: AuditDraft, *, catalog=None) -> None:
     """Validate edited editor values for a reusable JSON template."""
-    if not _has_valid_text(draft, exclude=('working_papers', 'positions')):
+    if not _has_valid_text(draft, exclude=('working_papers', 'positions', 'documents_to_borrow')):
         raise AuditDraftError('text')
+    _validate_documents(draft.documents_to_borrow)
     if draft.case_url:
         validate_case_url(draft.case_url)
     versions = _catalog_values(catalog, 'document_versions', 'version')
@@ -233,28 +255,57 @@ def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
     record = asdict(draft)
     record['working_papers'] = list(draft.working_papers)
     record['positions'] = [asdict(position) for position in draft.positions]
+    record['documents_to_borrow'] = [asdict(document) for document in draft.documents_to_borrow]
     return record
+
+
+def _documents_from_record(value):
+    if isinstance(value, str):
+        if not _valid_text(value):
+            raise AuditDraftError('file')
+        value = [{'document': value, 'remark': ''}] if value.strip() else []
+    if not isinstance(value, list):
+        raise AuditDraftError('file')
+    documents = []
+    for row in value:
+        if not _valid_document_record(row):
+            raise AuditDraftError('file')
+        documents.append(AuditDocument(**row))
+    return tuple(documents)
+
+
+def _valid_document_record(record) -> bool:
+    return (isinstance(record, dict)
+            and record.keys() == AuditDocument.__dataclass_fields__.keys()
+            and all(_valid_text(value) for value in record.values()))
+
+
+def _record_to_draft(record):
+    """Check record shape and value types without semantic draft validation."""
+    if not isinstance(record, dict) or record.keys() != AuditDraft.__dataclass_fields__.keys():
+        raise AuditDraftError('file')
+    papers = record['working_papers']
+    positions = record['positions']
+    documents = _documents_from_record(record['documents_to_borrow'])
+    scalars = (value for key, value in record.items()
+               if key not in ('working_papers', 'positions', 'documents_to_borrow'))
+    if (not isinstance(papers, list) or not isinstance(positions, list)
+            or not all(_valid_text(value) for value in (*papers, *scalars))
+            or not all(_valid_position_record(row) for row in positions)):
+        raise AuditDraftError('file')
+    return AuditDraft(
+        **{key: value for key, value in record.items()
+           if key not in ('working_papers', 'positions', 'documents_to_borrow')},
+        working_papers=tuple(papers),
+        positions=tuple(AuditPosition(**row) for row in positions),
+        documents_to_borrow=documents,
+    )
 
 
 def draft_from_record(record, *, require_positions: bool = True,
                       require_papers: bool = True, catalog=None) -> AuditDraft:
     """Validate one draft record without accepting substitute types or unknown fields."""
-    if not isinstance(record, dict) or record.keys() != AuditDraft.__dataclass_fields__.keys():
-        raise AuditDraftError('file')
-    papers = record['working_papers']
-    positions = record['positions']
-    scalars = (value for key, value in record.items()
-               if key not in ('working_papers', 'positions'))
-    if (not isinstance(papers, list) or not isinstance(positions, list)
-            or not all(_valid_text(value) for value in (*papers, *scalars))
-            or not all(_valid_position_record(row) for row in positions)):
-        raise AuditDraftError('file')
-    draft = AuditDraft(
-        **{key: value for key, value in record.items()
-           if key not in ('working_papers', 'positions')},
-        working_papers=tuple(papers),
-        positions=tuple(AuditPosition(**row) for row in positions),
-    )
+    draft = _record_to_draft(record)
     validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
                    catalog=catalog)
     return draft
@@ -269,8 +320,7 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
                              catalog=catalog)
 
 
-def load_draft(path: Path, *, catalog=None) -> AuditDraft:
-    """Read a versioned draft without accepting substitute types or unknown fields."""
+def _read_record(path: Path) -> dict:
     try:
         with path.open('rb') as stream:
             payload = stream.read(_MAX_DRAFT_BYTES + 1)
@@ -283,9 +333,20 @@ def load_draft(path: Path, *, catalog=None) -> AuditDraft:
         if (not isinstance(record, dict) or type(record.get('schema_version')) is not int
                 or record.pop('schema_version') != _SCHEMA_VERSION):
             raise AuditDraftError('file')
-        draft = draft_from_record(record, catalog=catalog)
     except (ValueError, RecursionError) as exc:
         raise AuditDraftError('file') from exc
+    return record
+
+
+def load_draft(path: Path, *, catalog=None) -> AuditDraft:
+    """Read a versioned draft without accepting substitute types or unknown fields."""
+    return draft_from_record(_read_record(path), catalog=catalog)
+
+
+def load_template(path: Path, *, catalog=None) -> AuditDraft:
+    """Read a versioned JSON template, allowing partial editor values."""
+    draft = _record_to_draft(_read_record(path))
+    validate_template(draft, catalog=catalog)
     return draft
 
 

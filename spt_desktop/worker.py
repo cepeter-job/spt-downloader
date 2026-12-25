@@ -658,7 +658,7 @@ def _authorized(args):
     audit_program = getattr(args, 'audit_program', False)
     operation = _operation_name(args)
     consent_commands = (('kkp',) if kkp else ('upload',) if kkp_ews_upload
-                        else ('audit_program',) if audit_program
+                        else ('audit_program', 'audit_program_save') if audit_program
                         else ('selection', 'overwrite'))
     start_payload = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
