@@ -97,13 +97,13 @@ is always the same as the PR head. This event behavior is described in the
 Ordinary PRs use the automatic checks above. For an additional full check, use
 a pushed remote branch and record the expected full SHA. Dispatch always
 selects `full` mode, including when the change is documentation only. This
-example uses the default four shards and cache restore:
+example uses the default twelve shards and cache restore:
 
 ```powershell
 $SptRepo = "cepeter-job/spt-downloader"
 $SptBranch = "GANTI_DENGAN_BRANCH_TERPUSH"
 $SptCommit = "GANTI_DENGAN_SHA_BRANCH_40_KARAKTER"
-gh workflow run windows-build.yml --repo $SptRepo --ref $SptBranch -f windows_mode=four-shards -f cache_mode=restore
+gh workflow run windows-build.yml --repo $SptRepo --ref $SptBranch -f windows_mode=twelve-shards -f cache_mode=restore
 gh run list --repo $SptRepo --workflow windows-build.yml --event workflow_dispatch --branch $SptBranch --commit $SptCommit --limit 10 --json databaseId,event,headBranch,headSha,attempt,status,conclusion,url
 ```
 
@@ -314,7 +314,7 @@ Several decisions keep the load measured:
 - Documentation changes proven safe do not run all interpreters, browsers, and builds.
 - The Linux subset gives portable feedback without browser/GUI; the full Windows suite retains all target behavior.
 - One pytest process per runner avoids multiplying browser processes and contention for Tk/Windows Job Object resources.
-- The test phases use one portable runner, twelve Windows shard runners (one for serial/two-shard dispatch), and one audit runner; one build runner starts after those gates. Outdated PR runs are canceled; `main` pushes use a per-run group so code-build evidence is not lost.
+- The test phases use one portable runner, twelve Windows shard runners by default (one for serial, or the explicitly selected manual shard count), and one audit runner; one build runner starts after those gates. Outdated PR runs are canceled; `main` pushes use a per-run group so code-build evidence is not lost.
 - The weekly audit does not rebuild executables or run the browser suite.
 - Already-compressed executable artifacts are uploaded without additional compression.
 - Job durations and cache state must be compared at equivalent scope before claiming numerical savings.
