@@ -1,6 +1,7 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
+from coretax_corporate_projection_base import coerce_integer
 CORPORATE_COUNTRY_REFERENCE_URL = _core.CORPORATE_COUNTRY_REFERENCE_URL
 CORPORATE_INDUK_REFERENCE_URLS = _core.CORPORATE_INDUK_REFERENCE_URLS
 CORPORATE_L10_REFERENCE_URLS = _core.CORPORATE_L10_REFERENCE_URLS
@@ -39,12 +40,13 @@ timezone = _core.timezone
 
 
 def _l11c_integer(value):
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l11c_number_type')
-    number = _decimal(value)
-    if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
-        raise _UnsupportedMetadata('unsupported_corporate_l11c_number_precision')
-    return int(number)
+    # No nullish kwarg: body/render sites normalize None externally, while the
+    # unguarded total-reconciliation site lets None raise the type code; the
+    # base default (nullish=False) preserves both reviewed paths.
+    return coerce_integer(
+        value,
+        type_code='unsupported_corporate_l11c_number_type',
+        precision_code='unsupported_corporate_l11c_number_precision')
 
 
 def _l11c_date(value):
