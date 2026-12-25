@@ -235,10 +235,30 @@ def _ordered_deleted_rows(deleted):
 
 
 def _validate_deleted_rows(sheet, ordered):
-    for row in ordered:
-        if row < 1 or any(c.value is not None and str(c.value).strip()
-                          for c in sheet[row]):
-            raise ValueError('Pemadatan template menargetkan baris berisi data.')
+    deleted = set(ordered)
+    if any(row < 1 for row in ordered):
+        raise ValueError('Pemadatan template menargetkan baris berisi data.')
+    if any(row in deleted and cell.value is not None and str(cell.value).strip()
+           for (row, _), cell in sheet._cells.items()):
+        raise ValueError('Pemadatan template menargetkan baris berisi data.')
+
+
+def _bulk_remap_is_exact(sheet, ordered):
+    """Return whether openpyxl delete_rows would not materialize missing cells.
+
+    Repeated delete_rows calls materialize every missing cell in moved rows
+    across the current sheet width. Bulk remapping only relocates existing
+    cells, so it is equivalent only when every surviving row below the first
+    deleted row already has cells across that width.
+    """
+    deleted = set(ordered)
+    columns = range(1, sheet.max_column + 1)
+    for row in range(ordered[0] + 1, sheet.max_row + 1):
+        if row in deleted:
+            continue
+        if any((row, column) not in sheet._cells for column in columns):
+            return False
+    return True
 
 
 def _remove_deleted_runs(sheet, ordered):
@@ -249,7 +269,12 @@ def _remove_deleted_runs(sheet, ordered):
         else:
             runs.append([row, 1])
     if len(runs) > 1:
-        _bulk_remove_deleted_rows(sheet, ordered)
+        moved_merges, removed_merges = _classify_deleted_merges(sheet, ordered)
+        if _bulk_remap_is_exact(sheet, ordered):
+            _bulk_remove_deleted_rows(sheet, ordered, moved_merges, removed_merges)
+        else:
+            for first, count in reversed(runs):
+                _remove_rows(sheet, first, count)
         return
     for first, count in reversed(runs):
         _remove_rows(sheet, first, count)
@@ -303,16 +328,15 @@ def _remap_surviving_rows(sheet, ordered):
     return shift
 
 
-def _bulk_remove_deleted_rows(sheet, ordered):
+def _bulk_remove_deleted_rows(sheet, ordered, moved_merges, removed_merges):
     """Relocate survivors once for fragmented runs instead of per-run delete_rows.
 
-    Validate all merge geometry before mutating. Surviving cells, row dimensions
-    and fully surviving merges move by the number of deleted rows above them;
-    merges wholly inside deleted rows are removed. Moved survivor merges are
-    unmerged and remerged as in _remove_rows. Cells retain their literal formula
-    text, matching openpyxl delete_rows.
+    Merge geometry was validated before mutation. Surviving cells, row
+    dimensions and fully surviving merges move by the number of deleted rows
+    above them; merges wholly inside deleted rows are removed. Moved survivor
+    merges are unmerged and remerged as in _remove_rows. Cells retain their
+    literal formula text, matching openpyxl delete_rows.
     """
-    moved_merges, removed_merges = _classify_deleted_merges(sheet, ordered)
     for region in moved_merges:
         sheet.unmerge_cells(str(region))
     for region in removed_merges:

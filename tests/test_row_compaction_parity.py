@@ -1,5 +1,8 @@
 """Row-compaction parity for Corporate and Masa; synthetic sheets only (#410)."""
 
+from xml.etree import ElementTree
+import zipfile
+
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
@@ -184,6 +187,52 @@ def run_engine(sheet, engine, deleted, footer):
     cells._compact_rows(sheet, set(deleted))
 
 
+def _sparse_extent_workbook():
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'synthetic'
+    sheet['A1'] = 'HEADER'
+    sheet['Z2'].number_format = '@'
+    sheet['Z2'].font = Font(bold=True)
+    sheet['A3'] = 'SURVIVOR'
+    sheet['A5'] = 'TOTAL'
+    sheet.row_dimensions[5].height = 22.0
+    return workbook, sheet
+
+
+def _legacy_remove_deleted_runs(sheet, deleted):
+    ordered = sorted(deleted)
+    runs = []
+    for row in ordered:
+        if runs and runs[-1][0] + runs[-1][1] == row:
+            runs[-1][1] += 1
+        else:
+            runs.append([row, 1])
+    for first, count in reversed(runs):
+        cells._remove_rows(sheet, first, count)
+
+
+def raw_used_range(sheet):
+    return (sheet.max_row, sheet.max_column, sheet.calculate_dimension(),
+            tuple(sorted(sheet._cells)))
+
+
+def saved_dimension_ref(path):
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read('xl/worksheets/sheet1.xml'))
+    namespace = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    return root.find('m:dimension', namespace).get('ref')
+
+
+def sparse_visible_geometry(sheet):
+    cells_seen = {coordinate: (sheet[coordinate].value, sheet[coordinate].font.bold,
+                               sheet[coordinate].number_format)
+                  for coordinate in ('A1', 'A2', 'A3')}
+    dimensions = {row: (dimension.height, dimension.hidden)
+                  for row, dimension in sorted(sheet.row_dimensions.items())}
+    return cells_seen, dimensions
+
+
 @pytest.mark.parametrize('engine', ['corporate', 'masa'])
 @pytest.mark.parametrize('pattern', PATTERNS)
 def test_compaction_preserves_values_styles_merges_dimensions_and_footer(
@@ -248,6 +297,52 @@ def test_multi_run_partial_merge_refusal_is_atomic(engine):
         with pytest.raises(ValueError, match='Pemadatan body memotong merge template'):
             run_engine(sheet, engine, {3, 6, 9}, 10)
         assert snapshot(sheet) == before
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize('engine', ['corporate', 'masa'])
+def test_sparse_styled_extent_matches_legacy_used_range_and_reopen(tmp_path, engine):
+    deleted = {2, 4}
+    legacy_book, legacy_sheet = _sparse_extent_workbook()
+    engine_book, engine_sheet = _sparse_extent_workbook()
+    try:
+        _legacy_remove_deleted_runs(legacy_sheet, deleted)
+        run_engine(engine_sheet, engine, deleted, 5)
+        expected_raw = raw_used_range(legacy_sheet)
+        assert raw_used_range(engine_sheet) == expected_raw
+        assert expected_raw[:3] == (3, 26, 'A1:Z3')
+        legacy_path = tmp_path / f'{engine}-sparse-legacy.xlsx'
+        engine_path = tmp_path / f'{engine}-sparse-engine.xlsx'
+        legacy_book.save(legacy_path)
+        engine_book.save(engine_path)
+    finally:
+        legacy_book.close()
+        engine_book.close()
+    assert saved_dimension_ref(engine_path) == saved_dimension_ref(legacy_path) == 'A1:Z3'
+    legacy_reopen = load_workbook(legacy_path)
+    engine_reopen = load_workbook(engine_path)
+    try:
+        assert raw_used_range(engine_reopen.active) == raw_used_range(legacy_reopen.active)
+        assert (sparse_visible_geometry(engine_reopen.active)
+                == sparse_visible_geometry(legacy_reopen.active))
+    finally:
+        legacy_reopen.close()
+        engine_reopen.close()
+
+
+@pytest.mark.parametrize('engine', ['corporate', 'masa'])
+def test_sparse_multi_run_merge_refusal_preserves_raw_cells(engine):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet['A1'] = 'TITLE'
+    sheet['Z4'].number_format = '@'
+    sheet.merge_cells('C5:D6')
+    try:
+        before = raw_used_range(sheet)
+        with pytest.raises(ValueError, match='Pemadatan body memotong merge template'):
+            run_engine(sheet, engine, {3, 5}, 7)
+        assert raw_used_range(sheet) == before
     finally:
         workbook.close()
 
