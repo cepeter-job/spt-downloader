@@ -249,7 +249,6 @@ Pilih SPT yang ingin disedot.</string>
   <string id="scope.title">Ringkasan sedotan</string>
   <string id="scope.year.label">Tahun pajak</string>
   <string id="scope.selected.label">SPT dipilih</string>
-  <string id="status.initial">Klik Download SPT untuk memasukkan NPWP dan tahun pajak.</string>
   <string id="form.year.label">Tahun pajak</string>
   <string id="setup.hint">Setup Python/uv otomatis saat mulai. Password hanya tersimpan di Windows Credential Manager.</string>
   <!-- bootstrap: application presentation only -->

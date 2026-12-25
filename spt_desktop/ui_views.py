@@ -313,7 +313,7 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
         self._indeterminate = False
         self._state = ExportState()
         self._root_bindings = []
-        self.status = tk.StringVar(self, value=copy_text('status.initial'))
+        self.status = tk.StringVar(self)
         self.percent = tk.StringVar(self, value=copy_text('view.progress.zero'))
         self.scope_npwp, self.scope_year, self.scope_selected = (tk.StringVar(self, value=copy_text('view.placeholder.unknown')) for _ in range(3))
         self.process_title, self.process_help = tk.StringVar(self), tk.StringVar(self)

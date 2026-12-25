@@ -58,6 +58,7 @@ def test_shell_has_one_real_heading_and_action_buttons(shell):
                 and str(w.cget('style')) == 'Title.TLabel']
     assert len(headings) == 1 and headings[0] is view.heading
     assert view.heading.cget('text') == copy_text('app.title')
+    assert view.status.get() == ''
     assert [w.cget('text') for w in widgets(root) if isinstance(w, ttk.Label)].count(
         copy_text('results.location_hint')) == 1
     assert not hasattr(view, 'stage_strip') and not hasattr(view, 'stage_labels')
