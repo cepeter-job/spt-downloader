@@ -87,7 +87,20 @@ def test_settings_shows_requested_cache_and_login_copy(settings):
               if w.winfo_class() == 'TLabel']
     assert copy_text('settings.field.label.jumlah.cache.job.0.nonaktif') in labels
     assert copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu') in labels
+    assert copy_text('settings.field.label.akun.username') == 'Username Satu Kemenkeu'
+    assert 'Username Satu Kemenkeu' in labels
     assert button(dialog, copy_text('settings.widget.bersihkan.cache.job'))
+    assert not writes and not errors
+
+
+def test_settings_places_appportal_username_below_satu_username(settings):
+    root, app, ctl, dialog, path, writes, errors = settings
+    labels = {str(w.cget('text')): w for w in widgets(dialog)
+              if w.winfo_class() == 'TLabel'}
+    satu = labels[copy_text('settings.field.label.akun.username')]
+    appportal = labels[copy_text('settings.appportal.username')]
+    assert int(appportal.grid_info()['row']) == int(satu.grid_info()['row']) + 1
+    assert str(satu.grid_info()['column']) == str(appportal.grid_info()['column']) == '0'
     assert not writes and not errors
 
 
@@ -320,6 +333,7 @@ def test_settings_actions_preserve_credentials_without_starting_a_job(settings):
     labels = [w.cget('text') for w in widgets(dialog) if w.winfo_class() == 'TButton']
     assert {copy_text('settings.widget.simpan'), copy_text('settings.delete'), copy_text('settings.widget.tutup')} <= set(labels)
     assert 'Cek login' not in labels and 'Batalkan cek' not in labels
+    assert 'Cek pembaruan' not in labels
     button(dialog, copy_text('settings.widget.tutup')).invoke()
     root.update()
     assert app._settings_dialog is None and root.grab_current() is None
@@ -498,14 +512,14 @@ def test_return_discard_reopen_and_save_retire_old_dialog_callbacks(settings):
     assert persisted(path)['browser'] == 'chrome' and not writes and not errors
 
 
-def test_retention_setting_defaults_to_ten_and_persists_without_credential_changes(settings):
+def test_retention_setting_defaults_to_thirty_and_persists_without_credential_changes(settings):
     root, app, ctl, dialog, path, writes, errors = settings
     spinner = next(w for w in widgets(dialog) if w.winfo_class() == 'TSpinbox')
-    assert spinner.get() == '10'
+    assert spinner.get() == '30'
     spinner.delete(0, 'end')
     spinner.insert(0, '3')
     root.update()
-    assert app.preferences['keep_jobs'] == 10  # Dirty until saved.
+    assert app.preferences['keep_jobs'] == 30  # Dirty until saved.
     button(dialog, copy_text('settings.widget.simpan')).invoke()
     root.update()
     assert persisted(path)['keep_jobs'] == 3
@@ -521,8 +535,8 @@ def test_invalid_retention_input_does_not_get_saved_or_claim_success(settings):
     root.update()
     button(dialog, copy_text('settings.widget.simpan')).invoke()
     root.update()
-    assert errors and persisted(path)['keep_jobs'] == 10
-    assert app.preferences['keep_jobs'] == 10
+    assert errors and persisted(path)['keep_jobs'] == 30
+    assert app.preferences['keep_jobs'] == 30
     assert app._settings_dialog is dialog and dialog.winfo_exists()
     assert not writes
 
@@ -586,7 +600,7 @@ def test_manual_prune_refuses_unsaved_retention_change(settings, monkeypatch):
     button(dialog, copy_text('settings.widget.bersihkan.cache.job')).invoke()
     assert notices and copy_text('settings.dialog.title.simpan.pengaturan') == notices[0][0]
     assert not app._manual_prune_busy
-    assert app.preferences['keep_jobs'] == 10 and not writes
+    assert app.preferences['keep_jobs'] == 30 and not writes
 
 
 def test_incomplete_preview_never_presents_delete_confirmation(settings, monkeypatch):
@@ -671,26 +685,23 @@ def test_storage_dashboard_shows_aggregate_fields_and_manual_action(settings):
     assert copy_text('settings.storage.label.oversized') in labels
     assert button(dialog, copy_text('settings.widget.hapus.job.partial.gagal'))
     assert button(dialog, 'Perbarui penggunaan storage')
+    assert button(dialog, copy_text('settings.widget.bersihkan.cache.job'))
 
 
-def test_settings_storage_buttons_do_not_overlap(settings):
+def test_settings_storage_management_buttons_share_one_row_in_order(settings):
     root, app, ctl, dialog, path, writes, errors = settings
     root.update_idletasks()
     root.update()
     refresh = button(dialog, copy_text('settings.widget.perbarui.penggunaan.storage'))
     cleanup = button(dialog, copy_text('settings.widget.hapus.job.partial.gagal'))
-    assert str(refresh.winfo_parent()) == str(cleanup.winfo_parent())
-    refresh_grid = refresh.grid_info()
-    cleanup_grid = cleanup.grid_info()
-    assert refresh_grid['row'] != cleanup_grid['row']
-    root.update_idletasks()
-    root.update()
-    r1 = (refresh.winfo_x(), refresh.winfo_y(),
-          refresh.winfo_width(), refresh.winfo_height())
-    r2 = (cleanup.winfo_x(), cleanup.winfo_y(),
-          cleanup.winfo_width(), cleanup.winfo_height())
-    assert not (r1[0] < r2[0] + r2[2] and r2[0] < r1[0] + r1[2] and
-                r1[1] < r2[1] + r2[3] and r2[1] < r1[1] + r1[3])
+    prune = button(dialog, copy_text('settings.widget.bersihkan.cache.job'))
+    assert len({str(widget.winfo_parent()) for widget in (refresh, cleanup, prune)}) == 1
+    boxes = [(widget.winfo_x(), widget.winfo_y(), widget.winfo_width(), widget.winfo_height())
+             for widget in (refresh, cleanup, prune)]
+    assert boxes[0][2] > 0 and boxes[1][2] > 0 and boxes[2][2] > 0
+    assert boxes[0][0] + boxes[0][2] <= boxes[1][0]
+    assert boxes[1][0] + boxes[1][2] <= boxes[2][0]
+    assert boxes[0][1] == boxes[1][1] == boxes[2][1]
 
 
 def test_incomplete_manual_cleanup_requires_selected_rows_and_confirmation(
@@ -878,7 +889,7 @@ def test_owned_app_starts_inventory_and_async_auto_prune_only(
     app = gui.App(root, tmp_path)
     try:
         _pump_manual_prune(root)
-        assert calls == ['inspect', ('prune', 10, None)]
+        assert calls == ['inspect', ('prune', 30, None)]
         assert app._storage_snapshot == preview
         assert not app._storage_pending
     finally:

@@ -467,7 +467,7 @@ ENUMS = {
         'routing', 'routing_shape', 'route_changed', 'frame', 'frame_changed',
         'frame_binding', 'view_binding', 'sub_process_binding', 'step_binding',
         'component_binding', 'already_dispatched', 'period', 'papers', 'position',
-        'mapping', 'text', 'input', 'receipt', 'reference', 'catalog'}),
+        'mapping', 'text', 'input', 'receipt', 'reference', 'catalog', 'consent'}),
     'audit_program_catalog_source': frozenset({'bundled', 'local'}),
     'audit_program_catalog_read_reason': frozenset({
         'oversized', 'schema', 'missing', 'unreadable', 'invalid_json', 'invalid_entries',

@@ -18,13 +18,12 @@ def test_owner_copy_uses_xml_value_without_frozen_literal(key):
 
 
 def test_main_copy_is_exact_and_selection_is_not_automatic():
-    from spt_desktop.ui_copy import copy_text, STAGE_LABELS
+    from spt_desktop.ui_copy import copy_text
     from spt_desktop.ui_text_xml import load_strings
     source = load_strings()
     for key in ('action.start', 'form.help', 'selection.confirm'):
         assert copy_text(key) == source[key]
-    assert STAGE_LABELS == tuple(source[key] for key in (
-        'stage.authentication', 'stage.inventory', 'stage.details', 'stage.results'))
+    assert not any(key.startswith('stage.') for key in source)
 
 
 def test_selection_summary_requires_named_integer_counts():

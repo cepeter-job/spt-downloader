@@ -144,7 +144,7 @@ def test_foreign_output_or_traversing_receipt_cannot_authorize_cleanup(tmp_path,
 
 def test_saved_preference_defaults_and_rejects_invalid_retention(tmp_path):
     from spt_desktop.app import load_preferences, save_preferences
-    assert load_preferences(tmp_path)['keep_jobs'] == 10
+    assert load_preferences(tmp_path)['keep_jobs'] == 30
     for count in (0, 5, 100):
         save_preferences(tmp_path, {'keep_jobs': count})
         assert load_preferences(tmp_path)['keep_jobs'] == count

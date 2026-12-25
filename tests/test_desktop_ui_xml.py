@@ -6,15 +6,13 @@ import re
 import pytest
 
 from scripts.compile_ui_copy import generate
-from spt_desktop.ui_copy import COPY, STAGE_LABELS, copy_text
+from spt_desktop.ui_copy import COPY, copy_text
 from spt_desktop.ui_text_xml import CATALOG_FILE, load_strings
 
 
 def test_xml_catalog_matches_active_source_view():
     assert load_strings() == dict(COPY)
-    assert STAGE_LABELS == tuple(COPY[key] for key in (
-        'stage.authentication', 'stage.inventory', 'stage.details', 'stage.results',
-    ))
+    assert not any(key.startswith('stage.') for key in COPY)
 
 
 def test_compiler_generates_identical_python_constants(tmp_path):
@@ -54,7 +52,7 @@ def replace_entry(xml: str, key: str, value: str) -> str:
     lambda value: replace_entry(value.replace('id="action.start"', 'id="unknown.placeholder"'),
                                 'unknown.placeholder', '{unreviewed}'),
     lambda value: replace_entry(value, 'selection.summary', '{selection}'),
-    lambda value: value.replace('id="stage.results"', 'id="stage.results.removed"'),
+    lambda value: value.replace('id="app.title"', 'id="app.title.removed"'),
     lambda value: replace_entry(value, 'action.start', '<b>Nested UI</b>'),
     lambda value: replace_entry(value, 'action.start', ''),
     lambda value: replace_entry(value, 'action.start', '&unexpected;'),
@@ -76,7 +74,7 @@ def test_xml_rejects_invalid_edit(tmp_path, mutation):
 @pytest.mark.parametrize(('key', 'value'), [
     ('app.title', 'SYNTHETIC TITLE'),
     ('action.start', 'SYNTHETIC START'),
-    ('stage.results', 'SYNTHETIC RESULTS'),
+    ('app.subtitle', 'SYNTHETIC SUBTITLE'),
     ('settings.field.label.jumlah.cache.job.0.nonaktif', 'SYNTHETIC SETTING'),
     ('main.status.value1.menghentikan.unduhan', '{value1} synthetic stopping'),
     ('download.details.body', '{total} total, {processed} processed, {verified} verified'),

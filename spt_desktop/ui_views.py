@@ -2,14 +2,11 @@
 import tkinter as tk
 import tkinter.ttk as ttk
 from typing import Callable
-from .ui_copy import copy_text, format_text, STAGE_LABELS
+from .ui_copy import copy_text, format_text
 from .ui_state import ExportState
 from .ui_theme import configure_theme, effective_scale, dip_to_px, layout_policy
 
 
-_STAGE_INDEX = {'authentication': 0, 'inventory': 1, 'selection': 1,
-                'details': 2, 'mpn': 2, 'faktur': 2, 'kkp_ews': 2, 'kkp_ews_upload': 2,
-                'export': 3, 'publish': 3, 'overwrite': 3, 'upload': 3}
 _TITLES = {
     'preparing': copy_text('view.state.title.menyiapkan.aplikasi'), 'authenticating': copy_text('view.state.title.memeriksa.akses.ke.coretax'),
     'login_required': copy_text('view.state.title.selesaikan.login.di.browser'), 'inventory': copy_text('view.state.title.membaca.daftar.spt'),
@@ -91,13 +88,6 @@ class _MainViewRenderMixin:
                 self.bar.stop()
                 self._indeterminate = False
             self.bar.configure(mode='determinate', value=state.percent)
-        index = _STAGE_INDEX.get(state.stage, 0)
-        if state.view_state in ('awaiting_selection', 'selection_submitted'):
-            index = 1
-        elif state.view_state in ('awaiting_overwrite', 'complete', 'empty_complete', 'partial'):
-            index = 3
-        for ordinal, label in enumerate(self.stage_labels):
-            label.configure(style='SPT.ActiveStage.TLabel' if active and ordinal == index else 'SPT.Stage.TLabel')
         self.set_busy(active, stopping=state.view_state in ('stopping', 'cancellation_pending'))
         self.open_button.configure(text=copy_text('action.open_partial' if state.terminal_status == 'PARTIAL' else 'action.open_result'))
         can_open = bool(not active and state.output and state.terminal_status in ('COMPLETE', 'PARTIAL'))
@@ -234,13 +224,6 @@ class _MainViewReflowMixin:
                         column=ordinal if compact_summary else 0, sticky='ew',
                         padx=(0, self.px(8)) if compact_summary and ordinal < 2 else (0, 0),
                         pady=(0, 0) if compact_summary else (0, self.px(8)))
-        for column in range(4):
-            self.stage_strip.columnconfigure(column, weight=1 if column < content_policy.stage_columns else 0)
-        stage_width = max(80, (self.winfo_width() - 2 * padding) // content_policy.stage_columns - self.px(8))
-        for ordinal, label in enumerate(self.stage_labels):
-            label.grid(row=ordinal // content_policy.stage_columns, column=ordinal % content_policy.stage_columns,
-                       sticky='ew', padx=(0, self.px(8)))
-            self._wrap(label, stage_width)
         self._wrap(self.tools_hint, action_content_width)
         for label in (self.progress_title_label, self.progress_help_label,
                        self.metrics_label, self.status_label, self.setup_hint,
@@ -330,13 +313,13 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
         self._indeterminate = False
         self._state = ExportState()
         self._root_bindings = []
-        self.status = tk.StringVar(self, value=copy_text('status.initial'))
+        self.status = tk.StringVar(self)
         self.percent = tk.StringVar(self, value=copy_text('view.progress.zero'))
         self.scope_npwp, self.scope_year, self.scope_selected = (tk.StringVar(self, value=copy_text('view.placeholder.unknown')) for _ in range(3))
         self.process_title, self.process_help = tk.StringVar(self), tk.StringVar(self)
         self.metric_text = tk.StringVar(self)
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(2, weight=1)
+        self.rowconfigure(1, weight=1)
         self.header = ttk.Frame(self, style='SPT.Shell.TFrame')
         self.header.grid(row=0, column=0, sticky='ew', pady=(0, self.px(12)))
         self.header.columnconfigure(0, weight=1)
@@ -346,13 +329,8 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
         self.settings_button.grid(row=0, column=1, sticky='ne')
         self.subtitle = ttk.Label(self.header, text=copy_text('app.subtitle'), style='SPT.Stage.TLabel', wraplength=self.px(500))
         self.subtitle.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(self.px(4), 0))
-        self.stage_strip = ttk.Frame(self, style='SPT.Shell.TFrame')
-        self.stage_strip.grid(row=1, column=0, sticky='ew', pady=(0, self.px(12)))
-        self.stage_labels = tuple(ttk.Label(self.stage_strip, text=format_text('view.widget.value1.label', value1=index + 1, label=label),
-            style='SPT.Stage.TLabel', takefocus=False, padding=(0, self.px(4)))
-            for index, label in enumerate(STAGE_LABELS))
         self.viewport = ttk.Frame(self, style='SPT.Shell.TFrame')
-        self.viewport.grid(row=2, column=0, sticky='nsew')
+        self.viewport.grid(row=1, column=0, sticky='nsew')
         self.viewport.columnconfigure(0, weight=1)
         self.viewport.rowconfigure(0, weight=1)
         self.canvas = tk.Canvas(self.viewport, borderwidth=0, highlightthickness=0,
@@ -422,7 +400,7 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
                                       state='disabled', width=0, style='SPT.TButton')
         self.open_button.grid(row=0, column=2)
         self.footer = ttk.Frame(self, style='SPT.Shell.TFrame')
-        self.footer.grid(row=4, column=0, sticky='ew', pady=(self.px(12), 0))
+        self.footer.grid(row=2, column=0, sticky='ew', pady=(self.px(12), 0))
         self.footer.columnconfigure(0, weight=1)
         self.results_label = ttk.Label(self.footer, text=copy_text('results.location_hint'), style='SPT.Stage.TLabel', wraplength=self.px(500))
         self.results_label.grid(row=0, column=0, sticky='ew')

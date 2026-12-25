@@ -13,9 +13,7 @@ _MAX_BYTES = 71680
 _MAX_ENTRIES = 640
 _KEY_PATTERN = re.compile(r'[a-z][a-z0-9_.]*\Z')
 _FIELD_PATTERN = re.compile(r'[a-z][a-z0-9_]*\Z')
-_STAGE_KEYS = frozenset({
-    'stage.authentication', 'stage.inventory', 'stage.details', 'stage.results',
-})
+_REQUIRED_KEYS = frozenset({'app.title', 'action.start'})
 
 
 def load_strings(path: Path | None = None) -> dict[str, str]:
@@ -54,6 +52,6 @@ def load_strings(path: Path | None = None) -> dict[str, str]:
         if fields != COUNT_PARAMETERS.get(key, DISPLAY_PARAMETERS.get(key, frozenset())):
             raise ValueError('UI text placeholder contract mismatch')
         entries[key] = value
-    if not entries or not _STAGE_KEYS.issubset(entries):
+    if not entries or not _REQUIRED_KEYS.issubset(entries):
         raise ValueError('Missing required UI text IDs')
     return entries

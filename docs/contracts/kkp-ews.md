@@ -24,6 +24,11 @@ before publishing. Retry sharing violations briefly with Stop checks.
 Persistent incompatible lock blocks job and prompts operator to close
 file.
 
+After a terminal COMPLETE download, the desktop shows an informational popup
+telling the operator that the folder structure must not be changed when using
+Upload KKP EWS; the popup's OK button dismisses it. PARTIAL, CANCELLED, ERROR,
+BLOCKED and other non-COMPLETE outcomes do not show this success popup.
+
 Original workbook GET may retry once on explicitly transient HTTP
 status (408, 429, 500, 502, 503 or 504) or empty successful response.
 Use same bound browser, exact original filename and URL, 0.5 s delay and

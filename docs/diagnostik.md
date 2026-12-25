@@ -372,10 +372,10 @@ number of creates; a refusal records 0.
 ## Update check diagnostics
 
 `update.check` records the check status of the Cloudflare Worker **public
-manifest** in the **GUI** log, both when scheduled automatically and when the
-user chooses **Cek pembaruan**. The `update_check_trigger` field is only
-`automatic` or `manual`. The `update_check_result` field is limited to the
-following categories:
+manifest** in the **GUI** log when the automatic check runs at startup or on
+its daily schedule. The `update_check_trigger` field is `automatic` for new
+events; the schema still accepts legacy `manual` rows in old logs. The
+`update_check_result` field is limited to the following categories:
 
 - `started`: local build identity is available and the asynchronous check
   job was scheduled; it does not yet mean the network succeeded.
