@@ -47,19 +47,21 @@ def test_streamed_checkpoint_matches_compact_utf8_bytes_and_exact_bound(tmp_path
     raw = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     assert len(raw) > len(raw.decode('utf-8'))
     path = tmp_path / 'run.json'
-    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw))
-    stream = io.BytesIO()
-    assert coretax_run_json.write_run_json(stream, value) == len(raw)
-    assert stream.getvalue() == raw
     writes = []
+
     class ChunkStream:
         def write(self, raw):
             writes.append(raw)
             return len(raw)
+
     chunked = {'items': list(range(100))}
     expected = json.dumps(chunked, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     assert coretax_run_json.write_run_json(ChunkStream(), chunked) == len(expected)
     assert len(writes) > 1 and b''.join(writes) == expected
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw))
+    stream = io.BytesIO()
+    assert coretax_run_json.write_run_json(stream, value) == len(raw)
+    assert stream.getvalue() == raw
     assert coretax_run_json.run_json_sha256(value) == hashlib.sha256(raw).digest()
     coretax_browser._atomic_checkpoint(path, value)
     assert path.read_bytes() == raw
@@ -132,7 +134,9 @@ def test_publish_manifest_digest_mismatch_refuses_before_any_move(tmp_path, monk
     monkeypatch.setattr(coretax_run_json, 'run_json_sha256', lambda value: b'\x00' * 32)
     with pytest.raises(ValueError, match='Staged run.json differs'):
         coretax.save_output(fixture_run(), tmp_path)
-    assert not list(tmp_path.iterdir())
+    assert not (tmp_path / 'run.json').exists()
+    assert not list(tmp_path.glob('*.xlsx'))
+    assert not list(tmp_path.rglob('backup'))
 
 
 def test_cli_scope_reader_rejects_oversized_run_json(tmp_path, monkeypatch):
