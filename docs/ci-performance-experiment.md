@@ -98,3 +98,19 @@ The new seed is the per-node median total phase duration across the runs that co
 | 51635560433 | 911 / 228 | 811 / 39 |
 
 The held-out critical phase workload falls by 50–100s per run and spread collapses from 135–228s to 22–41s. This is a retrospective simulation, not a hosted job duration prediction; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
+
+## Twelve-shard automatic routing (R4)
+
+The automatic PR/main-push/default-dispatch mode moves from eight to twelve shards. The LPT assignment is generic over the shard count, so the same reviewed seed (15,348 measured weights, no fallback) partitions the collection into twelve bins. Replay over the three source runs, evaluated with each run's measured phase durations:
+
+| Run | Eight-shard max / spread (s) | Twelve-shard max / spread (s) |
+|---|---:|---:|
+| 51615865822 | 897 / 41 | 611 / 40 |
+| 51626634693 | 848 / 22 | 565 / 20 |
+| 51635560433 | 811 / 39 | 540 / 28 |
+
+The held-out critical phase workload falls by roughly 250-290s per run and spread stays at 20-40s. With per-job overhead of roughly 50-90s observed on eight-shard runs, the predicted slowest shard wall clock is roughly 600-700s versus roughly 900s today.
+
+Concurrency headroom: the repository is public on the organization Free plan, whose GitHub-hosted runner limit is 20 concurrent jobs. One full workflow peaks at about 18 (12 shards + 2 portable + package + 2 CodeQL + route). Two simultaneous full workflows can exceed the limit and queue; this was already possible at eight shards (about 14 jobs each) and is a known residual risk, not a regression introduced here.
+
+Manual serial, two, four, six and eight-shard dispatches remain available and unchanged. The final gate still rejects incomplete, duplicate or forged automatic matrices; the validators pin the twelve-shard plan. No coverage, provenance, artifact readback, security, dependency or bootstrap checks are removed. The twelve-shard plan must be validated by a full default-input dispatch on the adoption commit before any claim of automatic main-push acceptance.

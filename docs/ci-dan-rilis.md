@@ -130,7 +130,7 @@ changes.
 | --- | --- | --- |
 | `route` | Decides safe documentation or full code checks; validates workflows. | Small job, no application stack installation. |
 | `portable` | Production CPython 3.14.8 on Linux; logic without browser/Tk/Windows native. | One pytest process on one runner. |
-| `windows` | Production CPython 3.14.8 suite; Edge fixtures, Tk GUI, native boundaries, and real worker bootstrap. | Four isolated runners, one pytest process per shard; manual dispatch also provides serial control and two shards. |
+| `windows` | Production CPython 3.14.8 suite; Edge fixtures, Tk GUI, native boundaries, and real worker bootstrap. | Twelve isolated runners, one pytest process per shard; manual dispatch also provides serial, two, four, six and eight shards. |
 | `dependency-audit` | Build environment on Windows production Python and an isolated audit tool. | One runner; the weekly schedule runs the audit without a build. |
 | `package` | One production 3.14.8 executable after tests/audit; source then frozen self-tests. | One build, artifacts read back and re-verified. |
 | Artifact checks | Allowlist files, self-test reports, checksums, and run/commit/artifact identities. | Only the distribution set is uploaded and read back. |
@@ -166,8 +166,9 @@ the cause; do not keep raising the limit without evidence.
 ### Full pipeline comparison
 
 The [build workflow](../.github/workflows/windows-build.yml) dispatch accepts
-`windows_mode=serial`, `two-shards`, or `four-shards` and `cache_mode=restore` or `cold`.
-Push, PR, and default dispatch use four shards. The three manual options run
+`windows_mode=serial`, `two-shards`, `four-shards`, `six-shards`, `eight-shards`,
+or `twelve-shards` and `cache_mode=restore` or `cold`.
+Push, PR, and default dispatch use twelve shards. The other manual options run
 the same portable, audit, managed worker, source/frozen GUI, build, upload,
 artifact readback and combined checks. Manual runs have their own concurrency
 group so a pair on one commit can be compared without canceling each other.
@@ -313,7 +314,7 @@ Several decisions keep the load measured:
 - Documentation changes proven safe do not run all interpreters, browsers, and builds.
 - The Linux subset gives portable feedback without browser/GUI; the full Windows suite retains all target behavior.
 - One pytest process per runner avoids multiplying browser processes and contention for Tk/Windows Job Object resources.
-- The test phases use one portable runner, four Windows shard runners (one for serial/two-shard dispatch), and one audit runner; one build runner starts after those gates. Outdated PR runs are canceled; `main` pushes use a per-run group so code-build evidence is not lost.
+- The test phases use one portable runner, twelve Windows shard runners (one for serial/two-shard dispatch), and one audit runner; one build runner starts after those gates. Outdated PR runs are canceled; `main` pushes use a per-run group so code-build evidence is not lost.
 - The weekly audit does not rebuild executables or run the browser suite.
 - Already-compressed executable artifacts are uploaded without additional compression.
 - Job durations and cache state must be compared at equivalent scope before claiming numerical savings.
