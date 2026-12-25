@@ -167,9 +167,21 @@ def _parent(args):
                 report['rows'].append(_run_sample(records, mode, repetition))
             output.write_text(json.dumps(report, indent=2), encoding='utf-8')
     lines = ['## Resume reader benchmark', '',
-             f"Commit: {commit}; OS: {sys.platform}; Python: {platform.python_version()}.",
-             '', '| Records | Mode | OK | Median s | Max s |',
-             '|---:|---|---:|---:|---:|']
+             f"Commit: {commit}; OS: {sys.platform}; Python: {platform.python_version()}."]
+    ok = _append_group_summaries(report, lines)
+    note = ('calamine_index cross-checks sheet names and every cell value against the '
+            'openpyxl read-only result before timing. Hyperlink verification stays on '
+            'openpyxl; calamine does not expose hyperlinks.')
+    lines += ['', note, 'Synthetic fixture only; no live portal, taxpayer data or production change.']
+    with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
+        stream.write('\n'.join(lines) + '\n')
+    return 0 if ok else 1
+
+
+def _append_group_summaries(report, lines):
+    """Append one table row per records/mode group; render missing statistics as n/a."""
+    lines += ['', '| Records | Mode | OK | Median s | Max s |',
+              '|---:|---|---:|---:|---:|']
     ok = True
     for records in RECORDS:
         for mode in MODES:
@@ -178,19 +190,15 @@ def _parent(args):
             passed = [row for row in group if row['status'] == 'ok']
             ok = ok and len(passed) == len(group)
             seconds = sorted(row['seconds'] for row in passed)
+            median = statistics.median(seconds) if seconds else None
+            slowest = max(seconds) if seconds else None
             summary = {'records': records, 'mode': mode, 'ok': f'{len(passed)}/{len(group)}',
-                       'median_s': statistics.median(seconds) if seconds else None,
-                       'max_s': max(seconds) if seconds else None}
+                       'median_s': median, 'max_s': slowest}
             print('BENCHMARK_SUMMARY ' + json.dumps(summary, sort_keys=True), flush=True)
             lines.append(f"| {records} | {mode} | {summary['ok']} | "
-                         f"{summary['median_s']:.3f} | {summary['max_s']:.3f} |")
-    lines += ['', 'calamine_index cross-checks sheet names and every cell value against '
-              'the openpyxl read-only result before timing. Hyperlink verification '
-              'stays on openpyxl; calamine does not expose hyperlinks.',
-              'Synthetic fixture only; no live portal, taxpayer data or production change.']
-    with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
-        stream.write('\n'.join(lines) + '\n')
-    return 0 if ok else 1
+                         f"{'n/a' if median is None else format(median, '.3f')} | "
+                         f"{'n/a' if slowest is None else format(slowest, '.3f')} |")
+    return ok
 
 
 def main():
