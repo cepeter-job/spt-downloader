@@ -6,6 +6,7 @@ dipakai untuk menjawab "di mana waktu satu run habis" sebelum optimasi apa pun.
 """
 import argparse
 import json
+import math
 import statistics
 import sys
 from pathlib import Path
@@ -59,6 +60,12 @@ def select(rows, *, session=None, job=None, role=None):
         yield row
 
 
+def _finite_duration(value):
+    """Accept only real, nonnegative, finite numbers; refuse bool and NaN/inf."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value >= 0)
+
+
 def summarize(rows):
     """Aggregate phase timings across the selected rows.
 
@@ -71,7 +78,7 @@ def summarize(rows):
     for row in rows:
         identity = row.get('session_id')
         elapsed = row.get('elapsed_ms')
-        if identity is not None and isinstance(elapsed, (int, float)):
+        if identity is not None and _finite_duration(elapsed):
             walls[identity] = max(walls.get(identity, 0.0), elapsed)
         event = row.get('event')
         phase = row.get('phase')
@@ -79,7 +86,7 @@ def summarize(rows):
             continue
         if event == 'phase.completed':
             duration = row.get('duration_ms')
-            if isinstance(duration, (int, float)) and duration >= 0:
+            if _finite_duration(duration):
                 entry = phases.setdefault(phase, {'count': 0, 'total_ms': 0.0, 'values': []})
                 entry['count'] += 1
                 entry['total_ms'] += duration
@@ -93,8 +100,12 @@ def summarize(rows):
     return {'sessions': sorted(walls.values()), 'phases': phases, 'failed': failed}
 
 
-def report(summary, wall_unit=1000.0):
-    """Render the summary as a fixed text table (seconds)."""
+def report(summary, wall_unit=1000.0, filtered=False):
+    """Render the summary as a fixed text table (seconds).
+
+    Durations cover completed phases only; a phase that only failed or was
+    cancelled gets a row without duration statistics.
+    """
     wall_total = sum(summary['sessions'])
     lines = []
     if not summary['sessions']:
@@ -104,12 +115,24 @@ def report(summary, wall_unit=1000.0):
                  f"{max(summary['sessions']) / wall_unit:.1f} s")
     lines.append(f"{'phase':<34}{'category':<20}{'n':>5}{'total s':>10}{'median s':>10}"
                  f"{'max s':>9}{'fail':>6}")
-    ordered = sorted(summary['phases'].items(), key=lambda item: (-item[1]['total_ms'], item[0]))
-    for phase, entry in ordered:
+    names = set(summary['phases']) | set(summary['failed'])
+    ordered = sorted(names, key=lambda phase: (-summary['phases'].get(phase, {}).get('total_ms',
+                                                                                0.0), phase))
+    for phase in ordered:
+        entry = summary['phases'].get(phase)
+        if entry is None:
+            lines.append(f"{phase:<34}{category_of(phase):<20}{0:>5}{'-':>10}{'-':>10}"
+                         f"{'-':>9}{summary['failed'][phase]:>6}")
+            continue
         lines.append(f"{phase:<34}{category_of(phase):<20}{entry['count']:>5}"
                      f"{entry['total_ms'] / wall_unit:>10.2f}{entry['median_ms'] / wall_unit:>10.3f}"
                      f"{entry['max_ms'] / wall_unit:>9.3f}"
                      f"{summary['failed'].get(phase, 0):>6}")
+    lines.append('Durasi hanya dari fase yang selesai; baris tanpa durasi berarti '
+                 'fase hanya gagal atau dibatalkan.')
+    if filtered:
+        lines.append('Wall dihitung dari elapsed seluruh sesi (sejak awal sesi), '
+                     'bukan hanya job/role yang difilter.')
     if wall_total:
         lines.append('')
         lines.append(f"{'category':<20}{'total s':>10}{'share of wall':>15}")
@@ -147,7 +170,7 @@ def main(argv=None):
     if args.json:
         print(json.dumps(summary, indent=2, sort_keys=True))
     else:
-        print(report(summary))
+        print(report(summary, filtered=bool(args.job or args.role)))
     return 0
 
 

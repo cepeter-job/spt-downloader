@@ -95,8 +95,41 @@ def test_report_renders_table_and_category_shares(capsys):
     assert '60.0' in text and '14.1%' not in text
     assert 'share of wall' in text and '60.0%' in text and '10.0%' in text
     assert 'tumpang tindih' in text
+    assert 'Durasi hanya dari fase yang selesai' in text
     assert module.report({'sessions': [], 'phases': {}, 'failed': {}}) == \
         'Tidak ada sesi yang cocok dengan filter.'
+
+
+def test_report_includes_failure_only_phases_and_filtered_wall_note():
+    module = profile_module()
+    summary = {'sessions': [4000.0],
+               'phases': {'verify': {'count': 1, 'total_ms': 100.0, 'median_ms': 100.0,
+                                     'max_ms': 100.0}},
+               'failed': {'publish': 2}}
+    text = module.report(summary, filtered=True)
+    assert 'publish' in text and 'publish' in text.splitlines()[3]
+    assert '2' in text.splitlines()[3]
+    assert 'Wall dihitung dari elapsed seluruh sesi' in text
+    assert 'fase hanya gagal atau dibatalkan' in text
+
+
+def test_summarize_rejects_nonfinite_and_boolean_durations():
+    module = profile_module()
+    rows = [
+        {'session_id': 's1', 'elapsed_ms': 100.0, 'event': 'phase.completed',
+         'phase': 'verify', 'duration_ms': 50.0},
+        {'session_id': 's1', 'elapsed_ms': True, 'event': 'phase.completed',
+         'phase': 'verify', 'duration_ms': True},
+        {'session_id': 's1', 'elapsed_ms': float('nan'), 'event': 'phase.completed',
+         'phase': 'verify', 'duration_ms': float('inf')},
+        {'session_id': 's1', 'elapsed_ms': float('nan'), 'event': 'phase.failed',
+         'phase': 'publish'},
+    ]
+    summary = module.summarize(rows)
+    assert summary['sessions'] == [100.0]
+    assert summary['phases']['verify'] == {'count': 1, 'total_ms': 50.0,
+                                           'median_ms': 50.0, 'max_ms': 50.0}
+    assert summary['failed'] == {'publish': 1}
 
 
 def test_main_reads_logs_folder_and_json_output(tmp_path, capsys, monkeypatch):
