@@ -1,4 +1,5 @@
 """Shared style-preserving primitives for the three approved Masa templates."""
+from bisect import bisect_left, bisect_right
 from copy import copy
 from decimal import Decimal
 import math
@@ -225,7 +226,8 @@ def _grow(sheet, boundary, count, style_row):
 def _compact_rows(sheet, deleted):
     """Validate and remove declared empty rows via the shared run-removal primitive."""
     ordered = _ordered_deleted_rows(deleted)
-    _validate_deleted_rows(sheet, ordered)
+    _preflight_deleted_rows(sheet, ordered)
+    _materialize_deleted_rows(sheet, ordered)
     _remove_deleted_runs(sheet, ordered)
 
 
@@ -234,10 +236,31 @@ def _ordered_deleted_rows(deleted):
 
 
 def _validate_deleted_rows(sheet, ordered):
-    for row in ordered:
-        if row < 1 or any(c.value is not None and str(c.value).strip()
-                          for c in sheet[row]):
-            raise ValueError('Pemadatan template menargetkan baris berisi data.')
+    """Check deleted rows for content without materializing blank cells."""
+    deleted = set(ordered)
+    if any(row < 1 for row in ordered):
+        raise ValueError('Pemadatan template menargetkan baris berisi data.')
+    if any(row in deleted and cell.value is not None and str(cell.value).strip()
+           for (row, _), cell in sheet._cells.items()):
+        raise ValueError('Pemadatan template menargetkan baris berisi data.')
+
+
+def _bulk_remap_is_exact(sheet, ordered):
+    """Return whether openpyxl delete_rows would not materialize missing cells.
+
+    Repeated delete_rows calls materialize every missing cell in moved rows
+    across the current sheet width. Bulk remapping only relocates existing
+    cells, so it is equivalent only when every surviving row below the first
+    deleted row already has cells across that width.
+    """
+    deleted = set(ordered)
+    columns = range(1, sheet.max_column + 1)
+    for row in range(ordered[0] + 1, sheet.max_row + 1):
+        if row in deleted:
+            continue
+        if any((row, column) not in sheet._cells for column in columns):
+            return False
+    return True
 
 
 def _remove_deleted_runs(sheet, ordered):
@@ -247,8 +270,105 @@ def _remove_deleted_runs(sheet, ordered):
             runs[-1][1] += 1
         else:
             runs.append([row, 1])
+    if len(runs) > 1:
+        moved_merges, removed_merges = _classify_deleted_merges(sheet, ordered)
+        if _bulk_remap_is_exact(sheet, ordered):
+            _bulk_remove_deleted_rows(sheet, ordered, moved_merges, removed_merges)
+        else:
+            for first, count in reversed(runs):
+                _remove_rows(sheet, first, count)
+        return
     for first, count in reversed(runs):
         _remove_rows(sheet, first, count)
+
+
+def _classify_deleted_merges(sheet, ordered):
+    moved_merges = []
+    removed_merges = []
+    for region in list(sheet.merged_cells.ranges):
+        count = (bisect_right(ordered, region.max_row)
+                 - bisect_left(ordered, region.min_row))
+        if count == 0:
+            if ordered[0] < region.min_row:
+                moved_merges.append(copy(region))
+        elif count == region.max_row - region.min_row + 1:
+            removed_merges.append(region)
+        else:
+            raise ValueError('Pemadatan body memotong merge template.')
+    return moved_merges, removed_merges
+
+
+def _preflight_deleted_rows(sheet, ordered):
+    """Run every nonmutating refusal check before materializing or deleting."""
+    _validate_deleted_rows(sheet, ordered)
+    if ordered:
+        _classify_deleted_merges(sheet, ordered)
+
+
+def _materialize_deleted_rows(sheet, ordered):
+    """Replay legacy Masa validation materialization after preflight passes.
+
+    The pre-change validator read each deleted row through Worksheet.__getitem__,
+    which materialized missing cells across the current width. Successful-path
+    geometry can depend on those blank cells (for example a deleted widest
+    merge), so replay it only after data and merge preflight has passed.
+    """
+    for row in ordered:
+        _ = sheet[row]
+
+
+def _remap_surviving_rows(sheet, ordered):
+    deleted = set(ordered)
+    shifts = {}
+
+    def shift(row):
+        value = shifts.get(row)
+        if value is None:
+            value = bisect_left(ordered, row)
+            shifts[row] = value
+        return value
+
+    cells = {}
+    for (row, column), cell in sheet._cells.items():
+        if row in deleted:
+            continue
+        new_row = row - shift(row)
+        if new_row != row:
+            cell.row = new_row
+        cells[(new_row, column)] = cell
+    sheet._cells = cells
+
+    dimensions = list(sheet.row_dimensions.items())
+    sheet.row_dimensions.clear()
+    for row, dimension in sorted(dimensions):
+        if row in deleted:
+            continue
+        new_row = row - shift(row)
+        dimension.index = new_row
+        sheet.row_dimensions[new_row] = dimension
+    return shift
+
+
+def _bulk_remove_deleted_rows(sheet, ordered, moved_merges, removed_merges):
+    """Relocate survivors once for fragmented runs instead of per-run delete_rows.
+
+    Merge geometry was validated before mutation. Surviving cells, row
+    dimensions and fully surviving merges move by the number of deleted rows
+    above them; merges wholly inside deleted rows are removed. Moved survivor
+    merges are unmerged and remerged as in _remove_rows. Cells retain their
+    literal formula text, matching openpyxl delete_rows.
+    """
+    for region in moved_merges:
+        sheet.unmerge_cells(str(region))
+    for region in removed_merges:
+        sheet.unmerge_cells(str(region))
+    shift = _remap_surviving_rows(sheet, ordered)
+    for region in moved_merges:
+        region.shift(row_shift=-shift(region.min_row))
+        sheet.merge_cells(str(region))
+    sheet._current_row = sheet.max_row
+    if not sheet._cells:
+        sheet._current_row = 0
 
 
 def _remap_compacted_layout(der_row, averages, ordered):
@@ -265,11 +385,13 @@ def _remap_compacted_layout(der_row, averages, ordered):
 def _compact_layout(sheet, deleted, *, der_row=None, averages=None,
                     whole_accounting=False, validate=False):
     """Shared compaction: remove deleted rows, optionally accounting + DER remap."""
-    if whole_accounting:
-        _whole_accounting(sheet)
     ordered = _ordered_deleted_rows(deleted)
     if validate:
-        _validate_deleted_rows(sheet, ordered)
+        _preflight_deleted_rows(sheet, ordered)
+    if whole_accounting:
+        _whole_accounting(sheet)
+    if validate:
+        _materialize_deleted_rows(sheet, ordered)
     _remove_deleted_runs(sheet, ordered)
     if der_row is None:
         return None
