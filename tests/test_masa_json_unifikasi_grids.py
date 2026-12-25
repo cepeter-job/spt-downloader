@@ -63,7 +63,7 @@ def test_empty_unifikasi_grids_keep_verified_zero_totals(grid):
     assert result['table']['rows'] == [] and result['table']['source_total'] == 0
 
 
-def test_unifikasi_ordinals_are_global_with_a_dot_unlike_ppn_page_local_numbers():
+def test_unifikasi_ordinals_are_global_with_a_trailing_dot():
     source = row('list-i-bpu')
     result = project('list-i-bpu', [page([source, deepcopy(source)], 3),
                                   page([deepcopy(source)], 3, first=2)])

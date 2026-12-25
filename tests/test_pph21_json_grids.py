@@ -19,13 +19,15 @@ def project(grid, pages, headers, *, lookups=LOOKUPS):
 
 
 @pytest.mark.parametrize('grid,form,group', GRIDS)
-def test_all_grids_preserve_duplicates_literal_identity_page_local_ordinals_and_source(grid, form, group):
+def test_all_grids_preserve_duplicates_literal_identity_global_ordinals_and_source(grid, form, group):
     headers, pages = fixture(grid, form, group)
     before = deepcopy(pages)
     result = project(grid, pages, headers)
     table = result['table']
     assert table['complete'] and table['body_row_count'] == table['source_total'] == 2
-    assert table['rows'][0] == table['rows'][1]  # Duplicates survive, No resets on each page.
+    # Identical source duplicates both survive; the global ordinal continues across pages.
+    assert table['rows'][0][1:] == table['rows'][1][1:]
+    assert [row[0] for row in table['rows']] == ['1', '2']
     row = dict(zip(headers, table['rows'][0]))
     assert row['NO.'] == '1' and row['NIK/NPWP'] == '0000000000000002'
     assert row['NAMA'] == 'SYNTHETIC NAME '

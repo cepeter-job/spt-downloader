@@ -514,7 +514,7 @@ def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
         fixture.context.close()
 
 
-def test_ppn_direct_cross_page_size_workbook_parity_keeps_page_local_no_column(
+def test_ppn_direct_cross_page_size_global_ordinal_workbook_parity(
         browser, tmp_path, monkeypatch):
     pin_masa(monkeypatch)
     monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
@@ -536,10 +536,11 @@ def test_ppn_direct_cross_page_size_workbook_parity_keeps_page_local_no_column(
         assert direct_a2['body_row_count'] == passive_a2['body_row_count'] == 25
         direct_body = direct_a2['rows'][:direct_a2['body_row_count']]
         passive_body = passive_a2['rows'][:passive_a2['body_row_count']]
-        # PPN `No.` is the page-local Data index: one 50-row API page vs 10-row DOM pages.
-        assert [row[0] for row in direct_body] == [str(i) for i in range(1, 26)]
-        assert [row[0] for row in passive_body] == (
-            [str(i) for i in range(1, 11)] * 2 + [str(i) for i in range(1, 6)])
+        # Global request-offset ordinal: one 50-row API page and 10-row natural
+        # pages both number 1..25 continuously, so the No. column now matches.
+        expected_no = [str(i) for i in range(1, 26)]
+        assert [row[0] for row in direct_body] == expected_no
+        assert [row[0] for row in passive_body] == expected_no
         assert [row[1:] for row in direct_body] == [row[1:] for row in passive_body]
         direct_book = exported(tmp_path / 'xlsx-direct', 'PPN', result['sections'])
         passive_book = exported(tmp_path / 'xlsx-passive', 'PPN', passive_result['sections'])
@@ -555,9 +556,7 @@ def test_ppn_direct_cross_page_size_workbook_parity_keeps_page_local_no_column(
                     for column, (direct_cell, passive_cell) in enumerate(zip(direct_row, passive_row)):
                         if direct_cell != passive_cell:
                             diffs.append((sheet, row_index, column, direct_cell, passive_cell))
-            assert diffs
-            assert all(sheet == 'A-2' and column == 0
-                       for sheet, _, column, _, _ in diffs)
+            assert diffs == []
         finally:
             direct_book.close()
             passive_book.close()

@@ -863,11 +863,11 @@ def project_ppn_grid(form_name, pages, headers, *, record_id, timezone_name, loo
 def project_unifikasi_grid(grid_name, pages, headers, *, record_id, timezone_name, lookups):
     return _project_masa_grid(_UNIFIKASI_GRID_COLUMNS.get(grid_name), pages, headers,
                               record_id=record_id, timezone_name=timezone_name,
-                              lookups=lookups, global_ordinal=True)
+                              lookups=lookups, ordinal_suffix='.')
 
 
 def _project_masa_grid(columns, pages, headers, *, record_id, timezone_name,
-                       lookups, ppn_form=None, global_ordinal=False, date_prefix_fields=()):
+                       lookups, ppn_form=None, ordinal_suffix='', date_prefix_fields=()):
     """Share page custody for the observed grids, not their semantic bindings.
 
     Endpoint/build/header/reference binding remains the observer/adapter's job;
@@ -931,9 +931,8 @@ def _project_masa_grid(columns, pages, headers, *, record_id, timezone_name,
         for index, source in enumerate(data):
             if not isinstance(source, dict):
                 raise _UnsupportedMetadata('unsupported_ppn_grid_row')
-            # PPN components use page-local Data.indexOf; generic Unifikasi
-            # RowNumber includes the request offset and a trailing dot.
-            rendered = [f'{first + index + 1}.' if global_ordinal else str(index + 1)]
+            # Global request-offset ordinal; only Unifikasi RowNumber keeps its trailing dot suffix.
+            rendered = [f'{first + index + 1}{ordinal_suffix}']
             for key, kind in columns:
                 if key not in source:
                     raise _UnsupportedMetadata('missing_ppn_grid_source_column')
