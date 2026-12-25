@@ -54,10 +54,11 @@ def test_streamed_checkpoint_matches_compact_utf8_bytes_and_exact_bound(tmp_path
             writes.append(raw)
             return len(raw)
 
-    chunked = {'items': list(range(100))}
+    chunked = {'items': list(range(20_000))}
     expected = json.dumps(chunked, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     assert coretax_run_json.write_run_json(ChunkStream(), chunked) == len(expected)
     assert len(writes) > 1 and b''.join(writes) == expected
+    assert max(map(len, writes)) <= coretax_run_json.RUN_JSON_WRITE_BATCH_BYTES
     monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', len(raw))
     stream = io.BytesIO()
     assert coretax_run_json.write_run_json(stream, value) == len(raw)
@@ -72,6 +73,22 @@ def test_streamed_checkpoint_matches_compact_utf8_bytes_and_exact_bound(tmp_path
         coretax_browser._atomic_checkpoint(path, value)
     assert path.read_bytes() == old
     assert not list(tmp_path.glob('run.json.*.tmp'))
+
+
+def test_oversized_stream_stops_before_complete_traversal(monkeypatch):
+    class CountingValues(list):
+        seen = 0
+
+        def __iter__(self):
+            for item in super().__iter__():
+                self.seen += 1
+                yield item
+
+    values = CountingValues(range(100_000))
+    monkeypatch.setattr(coretax_run_json, 'RUN_JSON_MAX_BYTES', 128)
+    with pytest.raises(coretax_run_json.RunJsonTooLarge):
+        coretax_run_json.write_run_json(io.BytesIO(), {'items': values})
+    assert 0 < values.seen < 1000
 
 
 def test_production_run_json_writers_do_not_materialize_full_encoder(tmp_path, monkeypatch):

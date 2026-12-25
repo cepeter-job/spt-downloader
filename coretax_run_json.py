@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 RUN_JSON_MAX_BYTES = 128 * 1024 * 1024
+RUN_JSON_WRITE_BATCH_BYTES = 64 * 1024
 RUN_JSON_TOO_LARGE = 'run.json exceeds the supported 128 MiB checkpoint bound'
 
 
@@ -27,7 +28,7 @@ def _run_json_chunks(value):
     issue #567 bounded-memory path while preserving identical compact output.
     """
     encoder = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'))
-    yield from encoder.iterencode(value, _one_shot=False)
+    yield from encoder.iterencode(value)
 
 
 def iter_run_json_bytes(value):
@@ -42,11 +43,27 @@ def iter_run_json_bytes(value):
 
 
 def write_run_json(stream, value):
-    """Stream one bounded checkpoint into an already-owned binary file."""
+    """Stream one bounded checkpoint into an already-owned binary file.
+
+    Small iterative chunks are combined into bounded <=64 KiB writes; a
+    single larger scalar chunk is written directly after the byte-bound check.
+    """
     total = 0
+    pending = bytearray()
     for raw in iter_run_json_bytes(value):
-        stream.write(raw)
         total += len(raw)
+        if len(raw) >= RUN_JSON_WRITE_BATCH_BYTES:
+            if pending:
+                stream.write(bytes(pending))
+                pending = bytearray()
+            stream.write(raw)
+        else:
+            if len(pending) + len(raw) > RUN_JSON_WRITE_BATCH_BYTES:
+                stream.write(bytes(pending))
+                pending = bytearray()
+            pending.extend(raw)
+    if pending:
+        stream.write(bytes(pending))
     return total
 
 

@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import tracemalloc
+from uuid import uuid4
 
 MIB = 1024 * 1024
 SIZES = (2, 16, 64, 128, 129)
@@ -96,23 +97,33 @@ def _fixture(size_mib):
     return value, count, expected
 
 
-def _legacy_atomic(path, value, run_json):
+def _legacy_atomic(path, value, run_json, directories, guard_type):
     payload = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     if len(payload) > run_json.RUN_JSON_MAX_BYTES:
         raise run_json.RunJsonTooLarge(run_json.RUN_JSON_TOO_LARGE)
-    temporary = path.with_name(path.name + '.legacy.tmp')
-    try:
-        with temporary.open('xb') as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    temporary = path.with_name(path.name + '.' + uuid4().hex + '.tmp')
+    created = None
+    with guard_type() as guard:
+        guard.include(directories(path.parent))
+        try:
+            with temporary.open('xb') as stream:
+                info = os.fstat(stream.fileno())
+                created = (info.st_dev, info.st_ino)
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            if created is not None and temporary.exists():
+                current = temporary.lstat()
+                if (current.st_dev, current.st_ino) == created:
+                    temporary.unlink()
 
 
 def _child(args):
     from coretax_browser import _atomic_checkpoint
+    from coretax_pdf import _directories
+    from spt_desktop.output_windows import DirectoryGuard
     import coretax_run_json
 
     with tempfile.TemporaryDirectory(prefix='spt-567-', dir=os.environ['RUNNER_TEMP']) as scratch:
@@ -130,7 +141,7 @@ def _child(args):
         outcome = 'written'
         try:
             if args.mode == 'legacy-in-memory':
-                _legacy_atomic(path, value, coretax_run_json)
+                _legacy_atomic(path, value, coretax_run_json, _directories, DirectoryGuard)
             else:
                 _atomic_checkpoint(path, value)
         except coretax_run_json.RunJsonTooLarge:
