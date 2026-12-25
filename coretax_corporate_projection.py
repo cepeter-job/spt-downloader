@@ -26,8 +26,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           _select_reference_version, _reference_consumer_order, _reference_locale)  # noqa: F401
 from coretax_masa_bindings import _decimal, _number, _evidence  # noqa: F401
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url  # noqa: F401
-from coretax_corporate_projection_base import _MAX_INTEGER, _corporate_pins, _current_induk_visibility, _current_urls  # noqa: F401 - re-exported for moved form slices.
-from coretax_corporate_projection_l10b import L10B_KEYS, L10B_KIND, L10B_ROOT  # noqa: F401 - re-exported compatibility names.
+from coretax_corporate_projection_base import _MAX_INTEGER, _corporate_pins, _current_urls  # noqa: F401 - re-exported for moved form slices.
 
 # Resolved through the role so a rotation that renames a chunk is followed
 # without a release; the reviewed default applies until the overlay records
@@ -1212,7 +1211,8 @@ _SLICE_EXPORTS = {
         'l10a_projection_complete', 'project_l10a', 'project_l10a_populated'
     },
     'coretax_corporate_projection_l10b': {
-        '_apply_l10b', '_l10b_pins', 'l10b_nondisplay_covered'
+        '_apply_l10b', '_l10b_pins', 'l10b_nondisplay_covered',
+        'L10B_KEYS', 'L10B_KIND', 'L10B_ROOT', '_current_induk_visibility'
     },
     'coretax_corporate_projection_l11a': {
         '_apply_l11a', '_l11a_integer', '_l11a_source_contract', 'l11a_projection_complete',
