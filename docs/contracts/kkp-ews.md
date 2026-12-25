@@ -7,7 +7,7 @@ EWS My Cases URL. Job-owned browser follows configured headless mode, uses exist
 with visible manual challenge handling. Use only case-bound EWS detail-assignment
 GET and original download-file GET. Keep URL/case IDs, account, session
 token, literal filenames and workbook contents out of diagnostics and process
-arguments. Preserve original `.xlsm` bytes, request downloads by exact `originFile` basename, and record literal `originFile` in `monitor.xls`; rename each saved workbook on disk to `<Masa Pajak>.xlsm` from parsed `taxPeriodCode` (resolve same-folder collisions by tax label and minimal numeric suffix, keep validated `originFile` if `taxPeriodCode` absent or unparsed).
+arguments. Preserve original `.xlsm` bytes, request downloads by exact `originFile` basename, and record literal `originFile` in `monitor.xlsx`; rename each saved workbook on disk to `<Masa Pajak>.xlsm` from parsed `taxPeriodCode` (resolve same-folder collisions by tax label and minimal numeric suffix, keep validated `originFile` if `taxPeriodCode` absent or unparsed).
 Derive eligible EWS captions from shared KKP Generator TAXES and refreshed/bundled object catalog; translate known EWS aliases into fixed tax folders. Never infer Badan currency or duplicate shared PPh 26 object. Preserve final/non-final monitor labels and include PPnBM under PPN. Refuse ambiguous catalog captions, unsafe names and Windows destination collisions before downloading.
 
 Derive taxpayer identity from unique rendered NPWP (16 digits) and Nama WP on bound case. For Informasi Penugasan layout, accept only visible readonly/disabled inputs semantically bound or immediately adjacent to exact labels, with no competing label or duplicate control ID. Require both independently bound controls in that layout. Refuse missing or conflicting identity, guessed 16th digit, or distinct raw names sanitizing to same directory. Diagnostics record fixed field states and source shape without values.
@@ -32,16 +32,21 @@ failures retain existing refusal rules. Repeated download failure
 still yields PARTIAL.
 
 To continue PARTIAL run, resubmit same EWS case URL. Worker
-checks approved BIFF8 monitor and exact existing paths against fresh
-inventory. It re-reads matching EWS originals and compares hashes
-with saved workbooks, including outputs from earlier builds.
+checks approved OOXML `monitor.xlsx` index and exact existing
+paths against fresh inventory. It re-reads matching EWS originals and compares hashes
+with saved workbooks.
+Reading `monitor.xlsx`
+is bounded before parsing: compressed size cap, per-member and total
+expanded ZIP member caps, streamed rows with the 2001-row cap and Stop
+checks, and literal cell types only (`data_only=False`; formula strings
+are refused, cached values are not trusted).
 Changed or unverified existing workbook blocks continuation. Verified
 workbooks keep bytes, file identity and Mark of the Web. Add missing
 workbooks with no-replace moves, then refresh only derived monitor. Stop
 or failure during additive publication may leave verified additions beside
 previous monitor. Retry rechecks those files and reconciles
 monitor. If worker stops after displacing previous monitor,
-`.previous-monitor.xls` backup may remain in original staging folder.
+`.previous-monitor.xlsx` backup may remain in original staging folder.
 Later retries independently reconcile canonical output and retain
 backup. A completed destination is replaced only with operator's explicit
 consent through overwrite dialog (folder and file list, then snapshot
@@ -53,7 +58,7 @@ and same-volume publication require ordinary directory access.
 Persistent ACL denials remain failures. Resume needs no previous
 machine's private job store and leaves Windows ownership, ACLs and privileges unchanged.
 Create SPT tax subfolder only for at least one verified `.xlsm` workbook; never create empty SPT folders. Generate
-BIFF8 `monitor.xls` with `no`, `file name`, `Jenis Pajak` and `Masa Pajak` (derive Indonesian period label from each verified row's `taxPeriodCode`, use Arial 10pt bold centered headers and thin cell borders) for verified
+OOXML `monitor.xlsx` with `no`, `file name`, `Jenis Pajak` and `Masa Pajak` (derive Indonesian period label from each verified row's `taxPeriodCode`, use Arial 10pt bold centered headers and thin cell borders) for verified
 files only. Unavailable or failed eligible file makes run PARTIAL. Preserve Windows Mark of the Web (`:Zone.Identifier`) on downloaded `.xlsm` files by default; only if operator explicitly opts in per job via Download KKP EWS checkbox (`unblock=True`), remove `:Zone.Identifier` alternate stream via handle-bound `SetFileInformationByHandle(FileDispositionInfo)` call after workbook verification on non-reparse, single-link staging files without altering main file bytes. If Windows/AV refuses `:Zone.Identifier` removal, keep verified workbook, record `kkp_ews_failure=unblock`, and clearly report unblock failure at both COMPLETE and PARTIAL completion. Local EWS staging/publication writes (`tax_folder.mkdir`, `_write_monitor`, `move_no_replace`) may retry briefly (~3.15s limit, check Stop before every attempt) only on transient Windows `WinError 5` (`ERROR_ACCESS_DENIED`) and `WinError 32` (`ERROR_SHARING_VIOLATION`) locks; opt-in `remove_zone_identifier` retries only on `WinError 32` with shorter bounded schedule (up to 1.15s per file, cap at 3 unblock retry failures per job, then use zero-sleep single attempts for persistent locks). Never bypass `DirectoryGuard` or exclusive/no-replace guarantees (`WinError 183` fails immediately).
 
 ## Upload KKP EWS

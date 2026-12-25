@@ -35,7 +35,7 @@ def dispose_owned_document(document):
 
 # Mirrors the Coretax browser transport. Callers own the exact route, method,
 # document and operation-specific authorization and response validation.
-CORETAX_BROWSER_REQUEST = r"""async (request) => {
+_CORETAX_BROWSER_REQUEST_BODY = r"""
     const profiling = request.profile === true;
     const scriptStarted = profiling ? performance.now() : 0;
     const profile = {};
@@ -186,3 +186,15 @@ CORETAX_BROWSER_REQUEST = r"""async (request) => {
     }
     return finish(profiling ? {status: response.status, json, decodeMs} : {status: response.status, json});
 }"""
+
+# The body keeps the arrow function's own closing brace, so no suffix is added.
+CORETAX_BROWSER_REQUEST = 'async (request) => {' + _CORETAX_BROWSER_REQUEST_BODY
+
+# Bounded in-page fan-out of the same reviewed transport. Every element keeps
+# the full single-request guards (origin, token, timeout, size, redirect);
+# callers own the batch size and the per-item validation order.
+CORETAX_BROWSER_REQUEST_BATCH = (
+    'async (request) => {'
+    ' const single = one => (' + CORETAX_BROWSER_REQUEST + ')({...request, ...one});'
+    ' return Promise.all(request.requests.map(single));'
+    '}')
