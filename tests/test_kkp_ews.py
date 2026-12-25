@@ -441,6 +441,43 @@ def test_monitor_reader_refuses_oversized_declared_dimension(tmp_path):
         _read_monitor(monitor)
 
 
+def _hostile_monitor(tmp_path, replacement):
+    """Write a valid two-row monitor, then rewrite one sheet-XML fragment."""
+    monitor = tmp_path / 'monitor.xlsx'
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = 'Monitor'
+    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append((1, 'a.xlsm', 'PPh Badan', 'Januari 2025'))
+    payload = io.BytesIO()
+    book.save(payload)
+    with ZipFile(payload) as original, ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:
+        for info in original.infolist():
+            data = original.read(info.filename)
+            if info.filename == 'xl/worksheets/sheet1.xml':
+                data = data.replace(*replacement)
+            hostile.writestr(info, data)
+    return monitor
+
+
+def test_monitor_reader_refuses_trailing_rows_hidden_by_understated_dimension(tmp_path):
+    monitor = _hostile_monitor(tmp_path, (b'<dimension ref="A1:D2" />', b'<dimension ref="A1:D1" />'))
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
+def test_monitor_reader_refuses_conflicting_cell_coordinates(tmp_path):
+    monitor = _hostile_monitor(tmp_path, (b'r="C2"', b'r="B2"'))
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
+def test_monitor_reader_refuses_out_of_range_cell_coordinates(tmp_path):
+    monitor = _hostile_monitor(tmp_path, (b'r="D2"', b'r="E2"'))
+    with pytest.raises(EwsRefused, match='existing_output'):
+        _read_monitor(monitor)
+
+
 def test_monitor_reader_refuses_oversized_expanded_members(tmp_path):
     monitor = tmp_path / 'monitor.xlsx'
     with ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:

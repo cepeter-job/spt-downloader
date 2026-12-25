@@ -1286,7 +1286,7 @@ def _monitor_package_bounds(payload):
 
 
 def _monitor_dimension(sheet):
-    """Refuse declared worksheet dimensions the writer never emits."""
+    """Refuse declared worksheet dimensions the writer never emits; return its row bound."""
     from openpyxl.utils.cell import range_boundaries
 
     try:
@@ -1295,6 +1295,55 @@ def _monitor_dimension(sheet):
         raise EwsRefused('existing_output') from error
     if (min_col, min_row) != (1, 1) or max_col != len(_MONITOR_HEADERS) \
             or not 1 <= max_row <= _MAX_CASE_ROWS + 1:
+        raise EwsRefused('existing_output')
+    return max_row
+
+
+def _monitor_cell_coordinates(element, number, seen):
+    """Refuse cell coordinates outside the bounded monitor layout of one row."""
+    tag = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}c'
+    for cell in element.findall(tag):
+        reference = cell.get('r') or ''
+        letters, digits = reference[:1], reference[1:]
+        if (letters not in ('A', 'B', 'C', 'D') or not digits.isdigit()
+                or int(digits) != number or reference in seen):
+            raise EwsRefused('existing_output')
+        seen.add(reference)
+
+
+def _monitor_actual_coordinates(payload, sheet, declared_rows):
+    """Validate actual worksheet coordinates independently of the declared dimension.
+
+    Read-only iteration trusts the declared dimension, so an understated
+    dimension could hide trailing rows or cells. The raw worksheet XML is
+    scanned instead: rows must be contiguous from the header up to the
+    declared bound, and every cell coordinate must sit in columns A-D of
+    its own row without duplicates or conflicts.
+    """
+    from io import BytesIO
+    from xml.etree import ElementTree
+    from zipfile import BadZipFile, ZipFile
+
+    tag = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}row'
+    expected = 0
+    seen = set()
+    try:
+        with ZipFile(BytesIO(payload)) as package:
+            with package.open(sheet._worksheet_path) as member:
+                for _, element in ElementTree.iterparse(member, events=('end',)):
+                    if element.tag != tag:
+                        continue
+                    expected += 1
+                    number = element.get('r') or ''
+                    if not number.isdigit() or int(number) != expected \
+                            or expected > declared_rows:
+                        raise EwsRefused('existing_output')
+                    _monitor_cell_coordinates(element, expected, seen)
+                    element.clear()
+    except (BadZipFile, ZlibError, OSError, ValueError, KeyError,
+            ElementTree.ParseError) as error:
+        raise EwsRefused('existing_output') from error
+    if expected != declared_rows:
         raise EwsRefused('existing_output')
 
 
@@ -1320,15 +1369,13 @@ def _monitor_literal_row(row, index):
     return filename, tax, period
 
 
-def _monitor_recorded_rows(book, check_cancel):
+def _monitor_recorded_rows(sheet, check_cancel):
     """Stream bounded, literal monitor rows; refuse anything the writer never emits.
 
-    The declared dimension is preflighted and every row is validated as it
-    streams, so a hostile padded grid allocates at most one row before
-    refusal instead of materializing the full padded grid.
+    The declared dimension is preflighted, actual coordinates are validated
+    against it independently, and every row is validated as it streams, so
+    a hostile padded grid allocates at most one row before refusal.
     """
-    sheet = book['Monitor']
-    _monitor_dimension(sheet)
     recorded = []
     header_seen = False
     for index, row in enumerate(sheet.iter_rows(), 1):
@@ -1371,7 +1418,10 @@ def _read_monitor_xlsx(monitor, locked_file, check_cancel):
         try:
             if book.sheetnames != ['Monitor']:
                 raise EwsRefused('existing_output')
-            recorded = _monitor_recorded_rows(book, check_cancel)
+            sheet = book['Monitor']
+            declared_rows = _monitor_dimension(sheet)
+            _monitor_actual_coordinates(payload, sheet, declared_rows)
+            recorded = _monitor_recorded_rows(sheet, check_cancel)
         finally:
             book.close()
     except (BadZipFile, ZlibError, OSError, ValueError, KeyError,
