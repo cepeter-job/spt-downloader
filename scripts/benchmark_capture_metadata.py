@@ -1,7 +1,8 @@
 """Hosted synthetic profile for capture observation metadata access (#567).
 
-Compares legacy JSON encode/decode copies with detached direct copying for the
-public request_observations path, and legacy full-copy polling with the private
+Compares legacy JSON encode/decode copies over plain builtin DTO storage with
+detached direct copying over frozen ingress metadata for the public
+request_observations path, and legacy full-copy polling with the private
 six-field snapshot view for matched internal filtered reads. Each sample runs
 in its own process so timings stay isolated. No live browser, portal data, or
 private capture is involved.
@@ -51,7 +52,20 @@ class _Page:
         return None
 
 
-def _capture(count):
+def _request_payload(index):
+    return {
+        'ReturnSheetRecordId': '0' * 32,
+        'First': (index % 16) * 10,
+        'Rows': 10,
+        'Filters': [],
+        'SortField': '',
+        'SortOrder': 1,
+        'LanguageId': 'id-ID',
+        'Nested': {'Codes': [f'c{index % 7}', None, True, index + 0.5]},
+    }
+
+
+def _capture(count, *, frozen):
     from coretax_json_capture import DetailJsonCapture, _freeze_observation_value
 
     context = object()
@@ -68,22 +82,16 @@ def _capture(count):
     capture.check_cancel = None
     capture._observations = []
     for index in range(count):
+        payload = _request_payload(index)
+        if frozen:
+            payload = _freeze_observation_value(payload)
         capture._observations.append({
             'target': other if index % 11 == 10 else page,
             'url': ENDPOINT,
             'method': 'POST',
             'frame_url': BOUND_URL if index % 2 else ORIGIN + '/returnsheets/id-ID/fixture-return',
             'sequence': index + 1,
-            'request_json': _freeze_observation_value({
-                'ReturnSheetRecordId': '0' * 32,
-                'First': (index % 16) * 10,
-                'Rows': 10,
-                'Filters': [],
-                'SortField': '',
-                'SortOrder': 1,
-                'LanguageId': 'id-ID',
-                'Nested': {'Codes': [f'c{index % 7}', None, True, index + 0.5]},
-            }),
+            'request_json': payload,
             'status': 200 if index % 3 else None,
         })
     return capture
@@ -104,24 +112,25 @@ def _internal_filter(observations):
             and item['sequence'] > 0 and item['status'] in (None, 200)]
 
 
-def _child(args):
-    capture = _capture(CASES[args.case])
-    legacy_public = _legacy_request_observations(capture)
+def _validate_optimized(capture, expected_public, expected_internal):
+    from coretax_json_capture import _FrozenDict, _FrozenList
+
+    _require(all(isinstance(item['request_json'], (_FrozenDict, _FrozenList))
+                 for item in capture._observations
+                 if item['target'] is capture._bound), 'frozen-fixture')
     optimized_public = capture.request_observations()
-    _require(legacy_public == optimized_public and legacy_public, 'metadata-parity')
-    legacy_internal = _internal_filter(legacy_public)
-    optimized_internal = _internal_filter(capture._bound_observations())
-    _require(legacy_internal == optimized_internal and legacy_internal,
+    _require(optimized_public == expected_public, 'metadata-parity')
+    snapshots = capture._bound_observations()
+    _require(_internal_filter(snapshots) == expected_internal,
              'internal-metadata-parity')
     _require(all(tuple(item) == ('url', 'method', 'frame_url', 'sequence',
                                  'request_json', 'status')
-                 for item in capture._bound_observations()), 'snapshot-shape')
-    metadata_bytes = len(json.dumps(legacy_public).encode('utf-8'))
+                 for item in snapshots), 'snapshot-shape')
     optimized_public[0]['url'] = 'mutated'
     optimized_public[0]['status'] = 401
     optimized_public[0]['request_json']['Filters'].append('mutated')
     optimized_public[0]['request_json']['Nested']['Codes'].append('mutated')
-    _require(capture.request_observations() == legacy_public, 'detached-copy')
+    _require(capture.request_observations() == expected_public, 'detached-copy')
     snapshot = capture._bound_observations()
     snapshot[0]['url'] = 'mutated'
     snapshot[0]['status'] = 401
@@ -131,27 +140,56 @@ def _child(args):
         pass
     else:
         raise RuntimeError('snapshot-read-only')
-    _require(capture.request_observations() == legacy_public, 'snapshot-detached')
+    _require(capture.request_observations() == expected_public, 'snapshot-detached')
+
+
+def _validate_legacy(capture, expected_public, expected_internal):
+    _require(all(type(item['request_json']) is dict
+                 for item in capture._observations
+                 if item['target'] is capture._bound), 'plain-fixture')
+    observed_public = _legacy_request_observations(capture)
+    _require(observed_public == expected_public, 'metadata-parity')
+    _require(_internal_filter(observed_public) == expected_internal,
+             'internal-metadata-parity')
+
+
+def _timed(capture, mode):
     started = time.perf_counter()
-    if args.mode == 'legacy-json':
+    if mode == 'legacy-json':
         for _ in range(CALLS):
             result = _legacy_request_observations(capture)
-        expected = legacy_public
-    elif args.mode == 'optimized':
+    elif mode == 'optimized':
         for _ in range(CALLS):
             result = capture.request_observations()
-        expected = legacy_public
-    elif args.mode == 'legacy-internal-json':
+    elif mode == 'legacy-internal-json':
         for _ in range(CALLS):
             result = _internal_filter(_legacy_request_observations(capture))
-        expected = legacy_internal
     else:
         for _ in range(CALLS):
             result = _internal_filter(capture._bound_observations())
-        expected = legacy_internal
     elapsed = time.perf_counter() - started
+    return elapsed, result
+
+
+def _child(args):
+    optimized = args.mode in ('optimized', 'optimized-internal-view')
+    capture = _capture(CASES[args.case], frozen=optimized)
+    expected_capture = _capture(CASES[args.case], frozen=False)
+    expected_public = _legacy_request_observations(expected_capture)
+    expected_internal = _internal_filter(expected_public)
+    _require(expected_public and expected_internal, 'fixture')
+    if optimized:
+        _validate_optimized(capture, expected_public, expected_internal)
+    else:
+        _validate_legacy(capture, expected_public, expected_internal)
+    metadata_bytes = len(json.dumps(expected_public).encode('utf-8'))
+    elapsed, result = _timed(capture, args.mode)
+    expected = (expected_internal if args.mode in
+                ('legacy-internal-json', 'optimized-internal-view')
+                else expected_public)
     _require(result == expected, 'result-parity')
     return {'status': 'ok', 'case': args.case, 'mode': args.mode,
+            'fixture_storage': 'frozen' if optimized else 'plain',
             'observations': len(capture._observations), 'returned': len(result),
             'metadata_bytes': metadata_bytes, 'calls': CALLS,
             'seconds': elapsed, 'ms_per_call': elapsed * 1000 / CALLS}
@@ -207,10 +245,11 @@ def _parent(args):
     output = args.output
     _require(output is not None and output.resolve().is_relative_to(
         Path(os.environ['RUNNER_TEMP']).resolve()), 'output')
-    report = {'schema': 2, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
+    report = {'schema': 3, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
               'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'os': sys.platform,
               'python': platform.python_version(),
-              'fixture': 'synthetic DetailJsonCapture observations with nested request metadata',
+              'fixture': ('synthetic DetailJsonCapture observations with nested request metadata; '
+                          'legacy arms use plain builtin DTOs, optimized arms use frozen ingress metadata'),
               'calls': CALLS, 'repetitions': REPETITIONS,
               'cases': list(cases), 'modes': list(MODES), 'rows': []}
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -236,7 +275,8 @@ def _parent(args):
             display(row, 'ms_per_call_median'), display(row, 'ms_per_call_max'),
             display(row, 'seconds_median'), display(row, 'returned_median'),
             display(row, 'metadata_bytes_median')]) + ' |')
-    lines += ['', 'Paired public and internal filtered reads validate equal output on identical synthetic observations.',
+    lines += ['', 'Paired public and internal filtered reads validate equal output on identical metadata values.',
+              'Legacy arms store plain builtin dict/list request metadata as before this change; optimized arms store frozen ingress metadata.',
               'Internal snapshots expose six fields with immutable request metadata and copied scalar status.',
               'Synthetic metadata excludes browser capture, portal values and private paths.']
     with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
