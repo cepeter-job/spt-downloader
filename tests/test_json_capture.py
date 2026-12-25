@@ -116,6 +116,28 @@ def test_completed_body_is_read_only_during_drain_and_saved_byte_for_byte(tmp_pa
     assert not any(context.listeners.values()) and not any(page.listeners.values())
 
 
+def test_request_observations_returns_detached_nested_metadata(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context)
+    payload = {'Rows': 10, 'Filters': [], 'Nested': {'Codes': ['a', None, True, 1.5]}}
+    with new_capture(module, context, page, tmp_path) as capture:
+        page.url = DETAIL_URL
+        exchange(context, page, post=payload)
+        capture.bind_detail_page(page)
+        expected = [{
+            'url': API_URL, 'method': 'POST', 'frame_url': DETAIL_URL,
+            'sequence': 1, 'request_json': payload, 'status': 200,
+        }]
+        observed = capture.request_observations()
+        assert observed == expected
+        observed[0]['url'] = 'mutated'
+        observed[0]['status'] = 401
+        observed[0]['request_json']['Filters'].append('mutated')
+        observed[0]['request_json']['Nested']['Codes'].append('mutated')
+        assert capture.request_observations() == expected
+
+
 def test_headers_received_but_pending_body_is_not_read_or_certified_complete(tmp_path, monkeypatch):
     module = capture_module()
     context = Context()

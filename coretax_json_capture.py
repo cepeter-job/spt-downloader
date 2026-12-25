@@ -547,6 +547,21 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=_object_pairs, parse_constant=_reject_constant)
 
 
+def _copy_observation_value(value):
+    """Copy JSON-shaped metadata without a JSON encode/decode round trip."""
+    if type(value) is dict:
+        return {key: _copy_observation_value(item) for key, item in value.items()}
+    if type(value) is list:
+        return [_copy_observation_value(item) for item in value]
+    return value
+
+
+def _scoped_observations(capture):
+    """Use the internal read-only record view when available."""
+    reader = getattr(capture, '_bound_observations', None)
+    return reader() if callable(reader) else capture.request_observations()
+
+
 def _has_secret(value, depth=0):
     if depth > 64:
         raise ValueError('JSON nesting exceeds capture privacy inspection')
@@ -868,14 +883,18 @@ class _CaptureBindingMixin:
         if active_rate and successful:
             self._induk_rate_successful_envelopes.add((entry['url'], entry['sequence']))
         return raw
-    def request_observations(self):
-        """Expose this attempt's bounded metadata, including excluded replies."""
+    def _bound_observations(self):
+        """Internal read-only observation records for the currently bound page."""
         self._cancel()
         self._verify_binding()
+        bound = self._bound
+        return [item for item in self._observations if item['target'] is bound]
+
+    def request_observations(self):
+        """Expose detached bounded metadata for this attempt, including excluded replies."""
         keys = ('url', 'method', 'frame_url', 'sequence', 'request_json', 'status')
-        return json.loads(json.dumps([{key: item.get(key) for key in keys}
-                                      for item in self._observations
-                                      if item['target'] is self._bound]))
+        return [{key: _copy_observation_value(item.get(key)) for key in keys}
+                for item in self._bound_observations()]
 
 class _ComponentLifetimeMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
@@ -1432,7 +1451,7 @@ class _CorporateCatalogMixin:
                 or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'
                 or self.observe_component_lifetime(check_cancel=check_cancel) is None):
             return None
-        observations = self.request_observations()
+        observations = self._bound_observations()
         observed = [item for item in observations if item['url'] in urls]
         missing = [url for url in urls if not any(item['url'] == url for item in observed)]
         if (self._seen + len(missing) > self._limits['responses']
@@ -1458,7 +1477,7 @@ class _CorporateCatalogMixin:
             if (passive_url, country_sequence) not in self._l10a_successful_envelopes or self._reasons:
                 return None
             # Reading the passive body can pump a naturally issued catalog GET.
-            observations = self.request_observations()
+            observations = self._bound_observations()
             observed = [item for item in observations if item['url'] in urls]
             missing = [url for url in missing if not any(item['url'] == url for item in observed)]
             if (self._seen + len(missing) > self._limits['responses']
@@ -1582,7 +1601,7 @@ class _CorporateCatalogMixin:
                 boundaries.pop(url, None)
         if self.observe_component_lifetime(check_cancel=check_cancel) is None or self._reasons or completed is not True:
             return None
-        observations = self.request_observations()
+        observations = self._bound_observations()
         acquired = {}
         for url in missing:
             matching = [item for item in observations if item['url'] == url]
@@ -2164,7 +2183,7 @@ class _L9GroupMixin:
             if not bound():
                 return None
             gate = 'initial_query'
-            observations = [item for item in self.request_observations()
+            observations = [item for item in self._bound_observations()
                             if item['url'] == endpoint and isinstance(item['request_json'], dict)
                             and item['request_json'].get('GroupType') == group]
             if len(observations) != 1:
@@ -2239,7 +2258,7 @@ class _L9GroupMixin:
             if not bound() or self.observe_component_lifetime(check_cancel=check_cancel) is None or not bound():
                 return None
             # No unexplained extra request may enter this group binding.
-            actual = [item['request_json'] for item in self.request_observations()
+            actual = [item['request_json'] for item in self._bound_observations()
                       if item['url'] == endpoint and isinstance(item['request_json'], dict)
                       and item['request_json'].get('GroupType') == group]
             expected = queries + ([query] if query['First'] != 0 else [])
@@ -2335,7 +2354,7 @@ class _ReviewedGridMixin:
 
             if not bound():
                 return False
-            observations = [item for item in self.request_observations() if item['url'] == endpoint]
+            observations = [item for item in self._bound_observations() if item['url'] == endpoint]
             if len(observations) != 1:
                 return False
             initial = observations[0]
@@ -2417,7 +2436,7 @@ class _ReviewedGridMixin:
             if not bound() or self.observe_component_lifetime(check_cancel=check_cancel) is None or not bound():
                 return False
             # No unplanned request or unexplained duplicate earns a binding.
-            actual = [item['request_json'] for item in self.request_observations() if item['url'] == endpoint]
+            actual = [item['request_json'] for item in self._bound_observations() if item['url'] == endpoint]
             if sorted(json.dumps(q, sort_keys=True) for q in actual) != sorted(json.dumps(q, sort_keys=True) for q in queries):
                 return False
             complete = True
@@ -2456,7 +2475,7 @@ class _L3bPacketMixin:
             self._verify_binding()
             if self._reasons:
                 return None
-            matches = [item for item in self.request_observations()
+            matches = [item for item in self._bound_observations()
                        if item['url'] == url and item['method'] == method
                        and item['request_json'] == query and item['sequence'] > after
                        and (sequence is None or item['sequence'] == sequence)]
@@ -2492,7 +2511,7 @@ class _L3bPacketMixin:
         url = CORPORATE_L3_REFERENCE_URLS['TAX_TYPE_BY_OTHER_PARTIES']
 
         def sequences():
-            return sorted(item['sequence'] for item in self.request_observations()
+            return sorted(item['sequence'] for item in self._bound_observations()
                           if item['url'] == url and item['method'] == 'GET' and item['request_json'] is None)
 
         while time.monotonic() < deadline:
@@ -2583,7 +2602,7 @@ class _L3bPaginatorMixin:
             # Do not infer a new request from a changed label. All fresh
             # observations must belong to this exact document/record/query.
             while time.monotonic() < deadline and bound():
-                found = [item for item in self.request_observations()
+                found = [item for item in self._bound_observations()
                          if item['url'] == CORPORATE_L3_GRID_URL and item['sequence'] > after]
                 if len(found) > 1:
                     return None
@@ -2599,7 +2618,7 @@ class _L3bPaginatorMixin:
                         return None
                     if entries[0]['state'] == 'finished' and item['status'] == 200 and matches(state(), q):
                         _overlay_wait(page, deadline, check_cancel)
-                        final = [e for e in self.request_observations()
+                        final = [e for e in self._bound_observations()
                                  if e['url'] == CORPORATE_L3_GRID_URL and e['sequence'] > after]
                         return item if final == [item] and matches(state(), q) else None
                 page.wait_for_timeout(50)
@@ -2789,7 +2808,7 @@ class _L3bPagesMixin:
             total = int(re.sub(r'[^0-9]', '', match[1]))
             gate = 'initial_request'
             from coretax_l3b_native import _grid_request
-            observations = self.request_observations()
+            observations = self._bound_observations()
             grids = [item for item in observations if item['url'] == CORPORATE_L3_GRID_URL]
             if (len(grids) != 1 or grids[0]['method'] != 'POST' or grids[0]['status'] != 200
                     or grids[0]['frame_url'] != self._bound_url
@@ -2815,7 +2834,7 @@ class _L3bPagesMixin:
                     or snapshot.get('footer_spans') != _L3_FOOTER_SPANS[1]
                     or len(snapshot.get('rows', [])) != min(10, total)):
                 return False
-            observations = self.request_observations()
+            observations = self._bound_observations()
             gate = 'footer_request'
             footers = [item for item in observations if item['url'] == CORPORATE_L3_FOOTER_URL]
             if len(footers) != 1 or any(
@@ -3091,7 +3110,7 @@ def _masa_valid_initial_query(initial, bound_url, record_id):
 def _select_masa_initial_seed(capture, endpoint, record_id):
     (failed_sequences, recorded_replacement, reacquire_attempted,
      reentry_begun, recovery_floor) = _masa_recovery_state(capture, endpoint)
-    observations = [item for item in capture.request_observations()
+    observations = [item for item in _scoped_observations(capture)
                     if item['url'] == endpoint
                     and item['sequence'] not in failed_sequences]
     if recovery_floor is not None:
@@ -3121,7 +3140,7 @@ def _masa_grid_fingerprint(item):
 
 
 def _masa_inventory_matches(capture, endpoint, queries, failed_sequences, recovery_floor):
-    observations = capture.request_observations()
+    observations = _scoped_observations(capture)
     if recovery_floor is not None:
         observations = [item for item in observations
                         if item['sequence'] >= recovery_floor]
@@ -3184,7 +3203,7 @@ class _MasaSeedMixin:
             self._verify_binding()
             if self._reasons:
                 return False
-            fresh = [item for item in self.request_observations()
+            fresh = [item for item in self._bound_observations()
                      if item['url'] == endpoint and item['method'] == 'POST'
                      and item['sequence'] > after_sequence
                      and item['sequence'] not in failed
