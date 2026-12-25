@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from test_ci_sharding import evidence, VERSION, COMMIT, RUN_ID, RUN_ATTEMPT
+from scripts import ci_tests
+from test_ci_sharding import completed_outcomes, evidence, VERSION, COMMIT, RUN_ID, RUN_ATTEMPT
 
 
 def gate():
@@ -292,3 +293,43 @@ def test_experimental_coverage_requires_each_exact_raw_slot(tmp_path, mode, coun
     (tmp_path / f'shard-{count - 1}' / f'.coverage.shard-{count - 1}').unlink()
     with pytest.raises(ValueError):
         gate().data_files(tmp_path, mode)
+
+
+def twelve_raw_inputs(tmp_path, monkeypatch):
+    """Exercise the actual CLI entry point with a complete twelve-shard set."""
+    from coverage import CoverageData
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / '.coveragerc').write_text('[run]\nbranch=True\nrelative_files=True\nsource=.\n', encoding='utf-8')
+    (tmp_path / 'coretax_fixture.py').write_text('value = 1\nvalue += 1\n', encoding='utf-8')
+    _, shards = evidence()
+    nodes = shards[0]['all']
+    common = {key: shards[0][key] for key in
+              ('workload', 'platform', 'python', 'commit', 'exitstatus', 'run_id', 'run_attempt')}
+    for index in range(12):
+        folder = tmp_path / f'shard-{index}'
+        folder.mkdir()
+        selected = [node for node in nodes if ci_tests.shard_for(node, 12) == index]
+        report = dict(common, selected=selected, shard={'index': index, 'count': 12},
+                      elapsed_seconds=60.0 + index)
+        report['outcomes'] = completed_outcomes(report)
+        (folder / 'test-inventory.json').write_text(json.dumps(report), encoding='utf-8')
+        path = folder / f'.coverage.shard-{index}'
+        data = CoverageData(basename=str(path))
+        data.add_arcs({'coretax_fixture.py': [(-1, 1), (1, 2), (2, -1)]})
+        data.write()
+    rules = {'schema': 1, 'totals': {'line': 1, 'branch': 0},
+             'modules': {'coretax_fixture.py': {'line': 1, 'branch': 0}}, 'diff_line': 80}
+    (tmp_path / 'policy.json').write_text(json.dumps(rules), encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', ['coverage_ratchet', '--root', str(tmp_path),
+        '--mode', 'twelve-shards', '--python-version', VERSION, '--commit', COMMIT,
+        '--run-id', RUN_ID, '--run-attempt', RUN_ATTEMPT,
+        '--policy', str(tmp_path / 'policy.json'), '--output', str(tmp_path / 'proof')])
+
+
+def test_twelve_shard_gate_publishes_through_the_real_entry_point(tmp_path, monkeypatch):
+    twelve_raw_inputs(tmp_path, monkeypatch)
+    gate().main()
+    result = json.loads((tmp_path / 'proof' / 'coverage-gate.json').read_text(encoding='utf-8'))
+    assert result['measured']['totals']['line'] == 100
+    assert result['mode'] == 'twelve-shards'

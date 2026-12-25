@@ -266,7 +266,7 @@ def changed_lines(base, head):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--mode', choices=('serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards'), required=True)
+    parser.add_argument('--mode', choices=('serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards', 'twelve-shards'), required=True)
     parser.add_argument('--python-version', required=True)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--run-id', required=True)
