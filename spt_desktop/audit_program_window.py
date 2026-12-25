@@ -59,6 +59,18 @@ class _AuditProgramCatalog:
     def _techniques(self):
         return tuple(self._catalog['techniques'].values())
 
+    def _technique_selection(self, value):
+        captions = self._catalog['techniques']
+        options = set(captions.values())
+        selected = set()
+        for token in re.split(r'[;\n]+', value):
+            token = token.strip()
+            if token in captions:
+                selected.add(captions[token])
+            elif token in options:
+                selected.add(token)
+        return selected
+
     def _configure_catalog_choices(self):
         self.version_entry.configure(values=self._document_versions())
         self.purpose_entry.configure(values=(self._purpose_caption(),))
@@ -164,6 +176,26 @@ class _AuditProgramLayout:
                 entry.state(['readonly'])
         entry.grid(row=row + 1, column=col, sticky='ew')
         return entry
+
+    def _multi_select(self, parent, label_key, options, selected, row, col, *, height=4):
+        ttk.Label(parent, text=copy_text(label_key), style='SPT.TLabel').grid(
+            row=row, column=col, sticky='w', pady=(self._px(6), 0))
+        frame = ttk.Frame(parent, style='SPT.Card.TFrame')
+        frame.grid(row=row + 1, column=col, sticky='ew')
+        frame.columnconfigure(0, weight=1)
+        listbox = tk.Listbox(frame, width=1, height=height, selectmode='multiple',
+                             exportselection=False, font='SPTBody')
+        vertical = ttk.Scrollbar(frame, command=listbox.yview)
+        horizontal = ttk.Scrollbar(frame, orient='horizontal', command=listbox.xview)
+        listbox.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        for index, option in enumerate(options):
+            listbox.insert('end', option)
+            if option in selected:
+                listbox.selection_set(index)
+        listbox.grid(row=0, column=0, sticky='nsew')
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        return listbox
 
     def _make_case_tab(self, panel):
         panel.columnconfigure(0, weight=1)
@@ -378,18 +410,23 @@ class _AuditProgramPositions:
         body.columnconfigure(0, weight=1)
         body.columnconfigure(1, minsize=self._px(12))
         body.columnconfigure(2, weight=1)
-        values = {name: tk.StringVar(dialog, value=getattr(item, name)) for name in _POSITION}
+        values = {name: tk.StringVar(dialog, value=getattr(item, name))
+                  for name in _POSITION if name != 'technique'}
         paper = self._entry(body, 'working_paper', values['working_paper'], 0, 0, choices=papers, readonly=True)
         paper.grid(columnspan=3)
         choices = {
             'return_type': self._return_types(),
             'method': self._methods(),
-            'technique': self._techniques(),
         }
         for offset, name in enumerate(_POSITION[1:]):
             col = 0 if offset % 2 == 0 else 2
-            self._entry(body, name, values[name], 2 + 2 * (offset // 2), col,
-                        choices=choices.get(name, ()))
+            row = 2 + 2 * (offset // 2)
+            if name == 'technique':
+                technique_choice = self._multi_select(
+                    body, 'audit_program.field.technique', self._techniques(),
+                    self._technique_selection(item.technique), row, col)
+            else:
+                self._entry(body, name, values[name], row, col, choices=choices.get(name, ()))
         procedure = self._text_area(body, 'procedure', 8, colspan=3)
         procedure.insert('1.0', item.procedure)
         error = tk.StringVar(dialog)
@@ -397,8 +434,10 @@ class _AuditProgramPositions:
                   wraplength=self._px(460)).grid(row=10, column=0, columnspan=3, sticky='w')
 
         def apply():
-            position = AuditPosition(**{name: value.get() for name, value in values.items()},
-                                     procedure=procedure.get('1.0', 'end-1c'))
+            fields = {name: value.get() for name, value in values.items()}
+            fields['technique'] = '; '.join(
+                technique_choice.get(index) for index in technique_choice.curselection())
+            position = AuditPosition(**fields, procedure=procedure.get('1.0', 'end-1c'))
             try:
                 validate_position(position, self._selected_papers())
             except AuditDraftError:

@@ -111,13 +111,17 @@ binding, waits for the form's visible enabled `Simpan` control, checks the case
 route and the iframe binding before and after each call, and uses the read
 transport for `view`/`routing` and the write transport for `save`.
 
-The desktop editor saves a local JSON template from the current editor values,
-loads a local JSON template through **Load Template** beside **Simpan Template**
-(validating partial template values and preserving the editor on invalid files),
-and saves a local JSON draft after a successful live load. Loading a template
-invalidates live-loaded provenance and keeps **Simpan** disabled until the next
-successful live load. A direct-save action remains disabled until its
-confirmation flow is reviewed and wired.
+The position editor presents Audit Technique as a multi-select catalog list,
+matching the live form's list-valued `AuditTechnique*s` fields; selected
+captions are stored as semicolon-separated draft text and unknown tokens are
+still refused by payload mapping. The desktop editor saves a local JSON
+template from the current editor values, loads a local JSON template through
+**Load Template** beside **Simpan Template** (validating partial template
+values and preserving the editor on invalid files), and saves a local JSON
+draft after a successful live load. Loading a template invalidates live-loaded
+provenance and keeps **Simpan** disabled until the next successful live load.
+A direct-save action remains disabled until its confirmation flow is reviewed
+and wired.
 
 ## Live form load
 

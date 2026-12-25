@@ -1099,17 +1099,35 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
     position = next(w for w in body.winfo_children()
                     if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 3)
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    technique_choice = next(w for w in descendants(body)
+                            if w.winfo_class() == 'Listbox')
+    assert str(technique_choice.cget('selectmode')) == 'multiple'
+    technique_choice.selection_set(0)
+    technique_choice.selection_set(1)
+    selected_techniques = [technique_choice.get(index)
+                           for index in technique_choice.curselection()]
     return_type.set('SPT sintetis')
     position.insert(0, 'Pos sintetis')
     tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
-    assert editor._snapshot().positions == (AuditPosition(WORKING_PAPERS[0], 'SPT sintetis', 'Pos sintetis'),)
+    assert editor._snapshot().positions == (AuditPosition(
+        WORKING_PAPERS[0], 'SPT sintetis', 'Pos sintetis',
+        technique='; '.join(selected_techniques)),)
     assert editor.position_table.selection() == ('0',)
 
     tool_buttons(editor)[copy_text('audit_program.edit_position')].invoke()
     dialog = editor._position_dialog
     assert dialog is not None
     assert root.grab_current() is None
+    edit_technique = next(w for w in descendants(dialog.winfo_children()[0])
+                          if w.winfo_class() == 'Listbox')
+    assert [edit_technique.get(index) for index in edit_technique.curselection()] == selected_techniques
     from spt_desktop import audit_program_window
 
     def unexpected_dialog(**_kwargs):
@@ -1131,7 +1149,9 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
     assert editor._position_dialog is None
-    assert editor._snapshot().positions == (AuditPosition(WORKING_PAPERS[0], 'SPT sintetis', 'Pos pengganti'),)
+    assert editor._snapshot().positions == (AuditPosition(
+        WORKING_PAPERS[0], 'SPT sintetis', 'Pos pengganti',
+        technique='; '.join(selected_techniques)),)
 
     tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
     assert editor._snapshot().positions == ()

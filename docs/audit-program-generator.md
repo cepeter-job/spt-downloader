@@ -60,9 +60,10 @@ fields before saving.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
   the selected row. Both are disabled while the position dialog is open or a
   live load is running.
-- **Audit Technique** accepts several techniques separated by semicolons or
-  newlines. Known labels and codes are accepted; unknown codes are refused
-  during payload mapping.
+- **Audit Technique** is a multi-select list of catalog techniques, matching
+  the live form's list-valued technique fields. Selected captions are stored
+  in the draft as semicolon-separated text; existing labels or codes preselect
+  their matching options, and unknown codes are refused during payload mapping.
 
 ### Supporting Notes tab
 
