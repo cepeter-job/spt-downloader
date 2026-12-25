@@ -212,6 +212,28 @@ def _legacy_remove_deleted_runs(sheet, deleted):
         cells._remove_rows(sheet, first, count)
 
 
+def _pre_change_masa_compact_rows(sheet, deleted):
+    """Pre-change Masa engine: sheet[row] validation then repeated _remove_rows."""
+    ordered = sorted(set(deleted))
+    for row in ordered:
+        if row < 1 or any(cell.value is not None and str(cell.value).strip()
+                          for cell in sheet[row]):
+            raise ValueError('Pemadatan template menargetkan baris berisi data.')
+    _legacy_remove_deleted_runs(sheet, set(ordered))
+
+
+def _deleted_widest_merge_workbook():
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'synthetic'
+    sheet['A1'] = 'HEADER'
+    sheet['A3'] = 'SURVIVOR'
+    sheet['A5'] = 'TOTAL'
+    sheet.row_dimensions[5].height = 22.0
+    sheet.merge_cells('A4:Z4')
+    return workbook, sheet
+
+
 def raw_used_range(sheet):
     return (sheet.max_row, sheet.max_column, sheet.calculate_dimension(),
             tuple(sorted(sheet._cells)))
@@ -307,13 +329,45 @@ def test_sparse_styled_extent_matches_legacy_used_range_and_reopen(tmp_path, eng
     legacy_book, legacy_sheet = _sparse_extent_workbook()
     engine_book, engine_sheet = _sparse_extent_workbook()
     try:
-        _legacy_remove_deleted_runs(legacy_sheet, deleted)
+        if engine == 'masa':
+            _pre_change_masa_compact_rows(legacy_sheet, deleted)
+        else:
+            _legacy_remove_deleted_runs(legacy_sheet, deleted)
         run_engine(engine_sheet, engine, deleted, 5)
         expected_raw = raw_used_range(legacy_sheet)
         assert raw_used_range(engine_sheet) == expected_raw
         assert expected_raw[:3] == (3, 26, 'A1:Z3')
         legacy_path = tmp_path / f'{engine}-sparse-legacy.xlsx'
         engine_path = tmp_path / f'{engine}-sparse-engine.xlsx'
+        legacy_book.save(legacy_path)
+        engine_book.save(engine_path)
+    finally:
+        legacy_book.close()
+        engine_book.close()
+    assert saved_dimension_ref(engine_path) == saved_dimension_ref(legacy_path) == 'A1:Z3'
+    legacy_reopen = load_workbook(legacy_path)
+    engine_reopen = load_workbook(engine_path)
+    try:
+        assert raw_used_range(engine_reopen.active) == raw_used_range(legacy_reopen.active)
+        assert (sparse_visible_geometry(engine_reopen.active)
+                == sparse_visible_geometry(legacy_reopen.active))
+    finally:
+        legacy_reopen.close()
+        engine_reopen.close()
+
+
+def test_masa_deleted_widest_merge_matches_pre_change_engine_geometry(tmp_path):
+    deleted = {2, 4}
+    legacy_book, legacy_sheet = _deleted_widest_merge_workbook()
+    engine_book, engine_sheet = _deleted_widest_merge_workbook()
+    try:
+        _pre_change_masa_compact_rows(legacy_sheet, deleted)
+        cells._compact_rows(engine_sheet, deleted)
+        expected_raw = raw_used_range(legacy_sheet)
+        assert raw_used_range(engine_sheet) == expected_raw
+        assert expected_raw[:3] == (3, 26, 'A1:Z3')
+        legacy_path = tmp_path / 'masa-widest-merge-legacy.xlsx'
+        engine_path = tmp_path / 'masa-widest-merge-engine.xlsx'
         legacy_book.save(legacy_path)
         engine_book.save(engine_path)
     finally:
@@ -342,6 +396,21 @@ def test_sparse_multi_run_merge_refusal_preserves_raw_cells(engine):
         before = raw_used_range(sheet)
         with pytest.raises(ValueError, match='Pemadatan body memotong merge template'):
             run_engine(sheet, engine, {3, 5}, 7)
+        assert raw_used_range(sheet) == before
+    finally:
+        workbook.close()
+
+
+def test_masa_layout_preflight_refusal_preserves_sparse_raw_cells():
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet['A1'] = 'TITLE'
+    sheet['Z4'].number_format = '@'
+    sheet.merge_cells('C5:D6')
+    try:
+        before = raw_used_range(sheet)
+        with pytest.raises(ValueError, match='Pemadatan body memotong merge template'):
+            cells._compact_layout(sheet, {3, 5}, whole_accounting=True, validate=True)
         assert raw_used_range(sheet) == before
     finally:
         workbook.close()

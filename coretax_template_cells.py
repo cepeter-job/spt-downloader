@@ -226,7 +226,8 @@ def _grow(sheet, boundary, count, style_row):
 def _compact_rows(sheet, deleted):
     """Validate and remove declared empty rows via the shared run-removal primitive."""
     ordered = _ordered_deleted_rows(deleted)
-    _validate_deleted_rows(sheet, ordered)
+    _preflight_deleted_rows(sheet, ordered)
+    _materialize_deleted_rows(sheet, ordered)
     _remove_deleted_runs(sheet, ordered)
 
 
@@ -235,6 +236,7 @@ def _ordered_deleted_rows(deleted):
 
 
 def _validate_deleted_rows(sheet, ordered):
+    """Check deleted rows for content without materializing blank cells."""
     deleted = set(ordered)
     if any(row < 1 for row in ordered):
         raise ValueError('Pemadatan template menargetkan baris berisi data.')
@@ -294,6 +296,25 @@ def _classify_deleted_merges(sheet, ordered):
         else:
             raise ValueError('Pemadatan body memotong merge template.')
     return moved_merges, removed_merges
+
+
+def _preflight_deleted_rows(sheet, ordered):
+    """Run every nonmutating refusal check before materializing or deleting."""
+    _validate_deleted_rows(sheet, ordered)
+    if ordered:
+        _classify_deleted_merges(sheet, ordered)
+
+
+def _materialize_deleted_rows(sheet, ordered):
+    """Replay legacy Masa validation materialization after preflight passes.
+
+    The pre-change validator read each deleted row through Worksheet.__getitem__,
+    which materialized missing cells across the current width. Successful-path
+    geometry can depend on those blank cells (for example a deleted widest
+    merge), so replay it only after data and merge preflight has passed.
+    """
+    for row in ordered:
+        sheet[row]
 
 
 def _remap_surviving_rows(sheet, ordered):
@@ -364,11 +385,13 @@ def _remap_compacted_layout(der_row, averages, ordered):
 def _compact_layout(sheet, deleted, *, der_row=None, averages=None,
                     whole_accounting=False, validate=False):
     """Shared compaction: remove deleted rows, optionally accounting + DER remap."""
-    if whole_accounting:
-        _whole_accounting(sheet)
     ordered = _ordered_deleted_rows(deleted)
     if validate:
-        _validate_deleted_rows(sheet, ordered)
+        _preflight_deleted_rows(sheet, ordered)
+    if whole_accounting:
+        _whole_accounting(sheet)
+    if validate:
+        _materialize_deleted_rows(sheet, ordered)
     _remove_deleted_runs(sheet, ordered)
     if der_row is None:
         return None
