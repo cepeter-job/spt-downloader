@@ -148,11 +148,31 @@ def test_interrupted_published_run_json_staging_keeps_prior_publication(tmp_path
 
 
 def test_publish_manifest_digest_mismatch_refuses_before_any_move(tmp_path, monkeypatch):
+    initial = fixture_run()
+    coretax.save_output(initial, tmp_path)
+    durable = {path.relative_to(tmp_path).as_posix(): path.read_bytes()
+               for path in tmp_path.rglob('*') if path.is_file()}
+    prior_staging = {path.name for path in tmp_path.glob('.spt-export-*')}
+    replacement = fixture_run()
+    replacement['taxpayer_name'] = 'SYNTHETIC REPLACEMENT NAME'
+
     monkeypatch.setattr(coretax_run_json, 'run_json_sha256', lambda value: b'\x00' * 32)
     with pytest.raises(ValueError, match='Staged run.json differs'):
-        coretax.save_output(fixture_run(), tmp_path)
-    assert not (tmp_path / 'run.json').exists()
-    assert not list(tmp_path.glob('*.xlsx'))
+        coretax.save_output(replacement, tmp_path)
+
+    durable_after = {
+        path.relative_to(tmp_path).as_posix(): path.read_bytes()
+        for path in tmp_path.rglob('*')
+        if path.is_file() and not path.relative_to(tmp_path).parts[0].startswith('.spt-export-')
+    }
+    assert durable_after == durable
+    assert 'output_files' not in replacement
+    retained = [path for path in tmp_path.glob('.spt-export-*') if path.name not in prior_staging]
+    assert len(retained) == 1 and retained[0].is_dir()
+    assert not (retained[0] / 'backup').exists()
+    staged_run = coretax_run_json.load_run_json(retained[0] / 'run.json')
+    assert staged_run['taxpayer_name'] == 'SYNTHETIC REPLACEMENT NAME'
+    assert (retained[0] / 'run.json').read_bytes() == coretax_run_json.encode_run_json(staged_run)
     assert not list(tmp_path.rglob('backup'))
 
 
