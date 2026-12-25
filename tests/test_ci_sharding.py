@@ -540,7 +540,7 @@ def test_inventory_records_real_terminal_phases_without_failure_messages(tmp_pat
     assert 'DO_NOT_RECORD' not in json.dumps(data)
 
 
-@pytest.mark.parametrize('count', [6, 8])
+@pytest.mark.parametrize('count', [6, 8, 12])
 def test_experimental_lpt_partition_is_stable_complete_and_gate_enforced(count):
     nodes = sorted({
         'tests/test_kkp_browser.py::test_confirmed_kkp_clicks_only_the_batch_and_stops_on_unmatched_row[verified]',

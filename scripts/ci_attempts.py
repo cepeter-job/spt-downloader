@@ -23,6 +23,7 @@ _SLOT_MODES = {
     'four-shards': ('shard-0', 'shard-1', 'shard-2', 'shard-3'),
     'six-shards': tuple(f'shard-{i}' for i in range(6)),
     'eight-shards': tuple(f'shard-{i}' for i in range(8)),
+    'twelve-shards': tuple(f'shard-{i}' for i in range(12)),
 }
 
 

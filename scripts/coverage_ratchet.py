@@ -157,8 +157,8 @@ def _slots(mode):
         return ('serial',)
     if mode == 'two-shards':
         return ('shard-0', 'shard-1')
-    if mode in ('four-shards', 'six-shards', 'eight-shards'):
-        count = {'four-shards': 4, 'six-shards': 6, 'eight-shards': 8}[mode]
+    if mode in ('four-shards', 'six-shards', 'eight-shards', 'twelve-shards'):
+        count = {'four-shards': 4, 'six-shards': 6, 'eight-shards': 8, 'twelve-shards': 12}[mode]
         return tuple(f'shard-{i}' for i in range(count))
     raise ValueError('Unknown Windows coverage mode')
 
@@ -266,7 +266,7 @@ def changed_lines(base, head):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--mode', choices=('serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards'), required=True)
+    parser.add_argument('--mode', choices=('serial', 'two-shards', 'four-shards', 'six-shards', 'eight-shards', 'twelve-shards'), required=True)
     parser.add_argument('--python-version', required=True)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--run-id', required=True)
