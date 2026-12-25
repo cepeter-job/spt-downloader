@@ -1,9 +1,10 @@
-"""Hosted synthetic benchmark for fragmented row compaction (#410); no production change.
+"""Hosted synthetic benchmark for fragmented row compaction (#410/#567).
 
-Measures the current Corporate ``_compact_layout``/``_remove_rows`` path and the
-Masa ``_compact_rows`` path on identical synthetic sheets. Each sample runs in
-its own process so native peak RSS and ordinary timings stay isolated. Traced
-samples use ``tracemalloc`` and never replace untraced timings.
+Compares the legacy repeated-run ``_remove_rows`` deletion path with the bulk
+single-pass survivor remap for Corporate ``_compact_layout`` and Masa
+``_compact_rows`` on identical synthetic sheets. Each sample runs in its own
+process so native peak RSS and ordinary timings stay isolated. Traced samples
+use ``tracemalloc`` and never replace untraced timings.
 """
 import argparse
 import ctypes
@@ -24,6 +25,7 @@ REPETITIONS = 3
 CHILD_TIMEOUT = 360
 BUDGET_SECONDS = 2400
 ENGINES = ('corporate', 'masa')
+ALGORITHMS = ('legacy-runs', 'bulk-remap')
 CASES = {
     'contiguous-100': ('contiguous', 100),
     'alternating-1000': ('alternating', 1000),
@@ -167,15 +169,36 @@ def _resolve_engine(engine):
     return module
 
 
-def _run_engine(sheet, module, engine, footer, deleted):
-    if engine == 'corporate':
-        module._compact_layout(sheet, 'l11-b', set(deleted), footer,
-                               {'0': f'C{footer}', '1': f'D{footer}'})
-        return
-    module._compact_rows(sheet, set(deleted))
+def _run_engine(sheet, module, engine, algorithm, footer, deleted):
+    import coretax_template_cells as cells
+
+    original = None
+    if algorithm == 'legacy-runs':
+        original = cells._remove_deleted_runs
+
+        def legacy_remove_deleted_runs(sheet, ordered):
+            runs = []
+            for row in ordered:
+                if runs and runs[-1][0] + runs[-1][1] == row:
+                    runs[-1][1] += 1
+                else:
+                    runs.append([row, 1])
+            for first, count in reversed(runs):
+                cells._remove_rows(sheet, first, count)
+
+        cells._remove_deleted_runs = legacy_remove_deleted_runs
+    try:
+        if engine == 'corporate':
+            module._compact_layout(sheet, 'l11-b', set(deleted), footer,
+                                   {'0': f'C{footer}', '1': f'D{footer}'})
+        else:
+            module._compact_rows(sheet, set(deleted))
+    finally:
+        if original is not None:
+            cells._remove_deleted_runs = original
 
 
-def _verify_geometry(sheet, rows, footer, deleted, counts, expected_calls):
+def _verify_geometry(sheet, rows, footer, deleted, counts, expected_calls, algorithm):
     remaining = footer - len(deleted)
     footer_row = footer - len(deleted)
     _require(sheet.max_row == remaining, 'final-row-count')
@@ -186,8 +209,11 @@ def _verify_geometry(sheet, rows, footer, deleted, counts, expected_calls):
              'footer-survives')
     _require(sheet.cell(footer_row, 3).value == f'=SUM(C2:C{rows + 1})',
              'footer-formula-survives')
-    _require(counts['delete_rows_calls'] == expected_calls, 'delete-call-count')
-    _require(counts['rows_deleted'] == len(deleted), 'rows-deleted-count')
+    bulk = algorithm == 'bulk-remap' and expected_calls > 1
+    _require(counts['delete_rows_calls'] == (0 if bulk else expected_calls),
+             'delete-call-count')
+    _require(counts['rows_deleted'] == (0 if bulk else len(deleted)),
+             'rows-deleted-count')
 
 
 def _child(args):
@@ -203,16 +229,17 @@ def _child(args):
         tracemalloc.start()
     started = time.perf_counter()
     try:
-        _run_engine(sheet, module, args.engine, footer, deleted)
+        _run_engine(sheet, module, args.engine, args.algorithm, footer, deleted)
         elapsed = time.perf_counter() - started
         _, peak = _memory()
         python_peak = tracemalloc.get_traced_memory()[1] if args.trace else None
     finally:
         if args.trace:
             tracemalloc.stop()
-    _verify_geometry(sheet, rows, footer, deleted, counts, expected_calls)
+    _verify_geometry(sheet, rows, footer, deleted, counts, expected_calls, args.algorithm)
     remaining = footer - len(deleted)
-    return {'status': 'ok', 'case': args.case, 'engine': args.engine, 'traced': args.trace,
+    return {'status': 'ok', 'case': args.case, 'engine': args.engine,
+            'algorithm': args.algorithm, 'traced': args.trace,
             'rows': rows, 'deleted_rows': len(deleted), 'final_rows': remaining,
             **counts, 'openpyxl': openpyxl.__version__, 'seconds': elapsed,
             'baseline_rss_bytes': baseline, 'prior_peak_rss_bytes': prior_peak,
@@ -221,12 +248,13 @@ def _child(args):
             'python_peak_bytes': python_peak}
 
 
-def _run_sample(case, engine, traced, repetition, timeout):
+def _run_sample(case, engine, algorithm, traced, repetition, timeout):
     command = [sys.executable, '-m', 'scripts.benchmark_row_compaction',
-               '--child', '--case', case, '--engine', engine]
+               '--child', '--case', case, '--engine', engine, '--algorithm', algorithm]
     if traced:
         command.append('--trace')
-    row = {'case': case, 'engine': engine, 'traced': traced, 'repetition': repetition}
+    row = {'case': case, 'engine': engine, 'algorithm': algorithm,
+           'traced': traced, 'repetition': repetition}
     try:
         completed = subprocess.run(command, capture_output=True, text=True,
                                    timeout=timeout, check=False)
@@ -235,7 +263,9 @@ def _run_sample(case, engine, traced, repetition, timeout):
         else:
             result = json.loads(completed.stdout)
             _require(isinstance(result, dict) and result.get('case') == case
-                     and result.get('engine') == engine and result.get('traced') is traced,
+                     and result.get('engine') == engine
+                     and result.get('algorithm') == algorithm
+                     and result.get('traced') is traced,
                      'child-result')
             row.update(result)
     except subprocess.TimeoutExpired:
@@ -249,23 +279,29 @@ def _run_sample(case, engine, traced, repetition, timeout):
 def _summaries(rows):
     for case in CASES:
         for engine in ENGINES:
-            group = [row for row in rows if row['case'] == case
-                     and row['engine'] == engine and not row['traced']]
-            ok = [row for row in group if row['status'] == 'ok']
-            summary = {'case': case, 'engine': engine, 'ok': len(ok), 'attempted': len(group)}
-            for metric in ('seconds', 'delete_rows_calls', 'rows_deleted', 'merge_cells_calls',
-                           'unmerge_cells_calls', 'peak_rss_bytes', 'peak_minus_baseline_bytes',
-                           'baseline_rss_bytes', 'new_high_water_bytes', 'final_rows'):
-                values = [row[metric] for row in ok if row.get(metric) is not None]
-                if values:
-                    summary[metric + '_median'] = statistics.median(values)
-                    summary[metric + '_max'] = max(values)
-            traced = [row for row in rows if row['case'] == case and row['engine'] == engine
-                      and row['traced'] and row['status'] == 'ok']
-            if traced:
-                summary['python_peak_bytes_traced'] = traced[0]['python_peak_bytes']
-                summary['traced_seconds'] = traced[0]['seconds']
-            yield summary
+            for algorithm in ALGORITHMS:
+                group = [row for row in rows if row['case'] == case
+                         and row['engine'] == engine
+                         and row.get('algorithm') == algorithm and not row['traced']]
+                ok = [row for row in group if row['status'] == 'ok']
+                summary = {'case': case, 'engine': engine, 'algorithm': algorithm,
+                           'ok': len(ok), 'attempted': len(group)}
+                for metric in ('seconds', 'delete_rows_calls', 'rows_deleted',
+                               'merge_cells_calls', 'unmerge_cells_calls',
+                               'peak_rss_bytes', 'peak_minus_baseline_bytes',
+                               'baseline_rss_bytes', 'new_high_water_bytes', 'final_rows'):
+                    values = [row[metric] for row in ok if row.get(metric) is not None]
+                    if values:
+                        summary[metric + '_median'] = statistics.median(values)
+                        summary[metric + '_max'] = max(values)
+                traced = [row for row in rows if row['case'] == case
+                          and row['engine'] == engine
+                          and row.get('algorithm') == algorithm
+                          and row['traced'] and row['status'] == 'ok']
+                if traced:
+                    summary['python_peak_bytes_traced'] = traced[0]['python_peak_bytes']
+                    summary['traced_seconds'] = traced[0]['seconds']
+                yield summary
 
 
 def _parent(args):
@@ -281,11 +317,12 @@ def _parent(args):
     output = args.output
     _require(output is not None and output.resolve().is_relative_to(
         Path(os.environ['RUNNER_TEMP']).resolve()), 'output')
-    report = {'schema': 1, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
+    report = {'schema': 2, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
               'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'os': sys.platform,
               'python': platform.python_version(),
               'fixture': 'synthetic sheet with header, body, merged cells, row dimensions and footer',
-              'repetitions': REPETITIONS, 'cases': list(cases), 'rows': []}
+              'repetitions': REPETITIONS, 'cases': list(cases),
+              'algorithms': list(ALGORITHMS), 'rows': []}
     output.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + BUDGET_SECONDS
 
@@ -295,20 +332,23 @@ def _parent(args):
 
     for case in cases:
         for engine in ENGINES:
-            samples = [(False, repetition) for repetition in range(1, REPETITIONS + 1)]
-            if case in TRACED_CASES:
-                samples.append((True, 1))
-            for traced, repetition in samples:
-                remaining = deadline - time.monotonic()
-                if remaining < 1:
-                    report['rows'].append({'case': case, 'engine': engine,
-                                           'traced': traced, 'repetition': repetition,
-                                           'status': 'budget_exhausted'})
+            for algorithm in ALGORITHMS:
+                samples = [(False, repetition) for repetition in range(1, REPETITIONS + 1)]
+                if case in TRACED_CASES:
+                    samples.append((True, 1))
+                for traced, repetition in samples:
+                    remaining = deadline - time.monotonic()
+                    if remaining < 1:
+                        report['rows'].append({'case': case, 'engine': engine,
+                                               'algorithm': algorithm,
+                                               'traced': traced, 'repetition': repetition,
+                                               'status': 'budget_exhausted'})
+                        persist()
+                        continue
+                    report['rows'].append(_run_sample(
+                        case, engine, algorithm, traced, repetition,
+                        min(CHILD_TIMEOUT, remaining)))
                     persist()
-                    continue
-                report['rows'].append(_run_sample(
-                    case, engine, traced, repetition, min(CHILD_TIMEOUT, remaining)))
-                persist()
     _write_summary(report)
     return int(any(row['status'] != 'ok' for row in report['rows']))
 
@@ -317,8 +357,8 @@ def _write_summary(report):
     commit = report['commit']
     lines = ['## Row compaction benchmark', '',
              f"Commit: {commit}; OS: {sys.platform}; Python: {platform.python_version()}.", '',
-             '| Case | Engine | OK | Median s | Max s | Delete calls | Rows deleted | Peak RSS MiB | Peak − baseline MiB | Traced Python MiB |',
-             '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|']
+             '| Case | Engine | Algorithm | OK | Median s | Max s | Delete calls | Rows deleted | Peak RSS MiB | Peak − baseline MiB | Traced Python MiB |',
+             '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|']
 
     def display(row, key, divisor=1):
         return f'{row[key] / divisor:.2f}' if key in row else '—'
@@ -326,14 +366,14 @@ def _write_summary(report):
     for row in report['summaries']:
         print('COMPACTION_SUMMARY ' + json.dumps(row, sort_keys=True), flush=True)
         lines.append('| ' + ' | '.join([
-            row['case'], row['engine'], f"{row['ok']}/{row['attempted']}",
+            row['case'], row['engine'], row['algorithm'], f"{row['ok']}/{row['attempted']}",
             display(row, 'seconds_median'), display(row, 'seconds_max'),
             display(row, 'delete_rows_calls_median'), display(row, 'rows_deleted_median'),
             display(row, 'peak_rss_bytes_max', MIB),
             display(row, 'peak_minus_baseline_bytes_max', MIB),
             display(row, 'python_peak_bytes_traced', MIB)]) + ' |')
     lines += ['', 'Peak RSS is a lifetime process high-water mark; prior peak and baseline RSS are retained in JSON.',
-              'Delete calls count openpyxl delete_rows invocations; each call is one contiguous run.',
+              'Delete calls count openpyxl delete_rows invocations; legacy-runs makes one call per contiguous run, bulk-remap makes none for fragmented runs.',
               'Traced samples are separate from ordinary timings; synthetic sheets exclude portal, capture and publication.']
     with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
         stream.write('\n'.join(lines) + '\n')
@@ -346,6 +386,7 @@ def main():
     parser.add_argument('--child', action='store_true')
     parser.add_argument('--case', choices=tuple(CASES))
     parser.add_argument('--engine', choices=ENGINES)
+    parser.add_argument('--algorithm', choices=ALGORITHMS, default=ALGORITHMS[-1])
     parser.add_argument('--trace', action='store_true')
     args = parser.parse_args()
     _require(os.environ.get('GITHUB_ACTIONS') == 'true' and 'RUNNER_TEMP' in os.environ,
