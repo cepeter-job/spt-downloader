@@ -650,49 +650,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
     return projected
 
 
-_L3_ROOT = 'ListIncomeTaxWithheldByOtherParties'
-_L3_OWNERS = ('rsh-citr-l3-grid1', 'rshshr-citr-l3-grid2')
-_L3_GROUPS = ('A. PENGHASILAN DARI LUAR NEGERI', 'B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN')
-_L3_HEADERS = [['NO.', 'PEMOTONG PAJAK / NAMA', 'PEMOTONG PAJAK / NEGARA',
-    'TANGGAL TRANSAKSI/PEMBAYARAN PPh', 'JENIS PENGHASILAN', 'PENGHASILAN NETO (RUPIAH)',
-    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / NILAI (Rp)',
-    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / MATA UANG',
-    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / NILAI DALAM MATA UANG ASING',
-    'JUMLAH KREDIT PAJAK YANG DAPAT DIPERHITUNGKAN (Rp)'],
-    ['NO.', 'NAMA PEMOTONG/PEMUNGUT', 'NPWPW PEMOTONG/PEMUNGUT', 'Jenis Pajak',
-     'DASAR PENGENAAN PAJAK (Rupiah)', 'PPH YANG DIPOTONG/DIPUNGUT (Rupiah)',
-     'BUKTI POTONG/SSP/SSPCP - NOMOR', 'BUKTI POTONG/SSP/SSPCP - TANGGAL']]
-_L3_FOOTER_SPANS = [[[1, 4, 1, 1, 2, 1]], [[4, 1, 1, 2] for _ in range(3)]]
-_L3_SCALARS = ('OverseasTotalNetIncome', 'OverseasTotalTaxPayable', 'OverseasTotalTaxCredit',
-    'OverseasRefundPreviousYear', 'OverseasTotalCalculatedCurrentYear', 'OtherPartiesTotalTaxBase',
-    'OtherPartiesIncomeTaxWithheld', 'OtherPartiesIncomeTaxWithheldUsd',
-    'OtherPartiesOverseasIncomeTax', 'OtherPartiesTotalCredit', 'OtherPartiesTotalCreditUsd')
-_L3_A_FIELDS = ('Name', 'CountryCode', 'DateOfTransaction', 'IncomeCode', 'NetIncome',
-    'PayableRupiah', 'PayableCurrency', 'AmountForeignCurrency', 'CreditCalculated')
-_L3_B_FIELDS = ('Name', 'TIN', 'TaxType', 'TaxBase', 'IncomeTax',
-    'WithholdingSlipsNumber', 'WithholdingSlipsDate')
-_L3_B_METADATA = ('IncomeTaxUsd', 'IsManually', 'TableSource', 'Index', 'Action')
-# The pinned L3-B grid emits rows from these two source grids (plus manual rows
-# with a null TableSource). Any other TableSource is unproved and refuses.
-_L3_B_TABLE_SOURCES = frozenset((None, 'EBUPOTBPU_GRID', 'TAXPAYER_ACCOUNTING'))
-# The two pinned source grids a non-manual (grid-sourced) row may name.
-_L3_B_GRID_SOURCES = frozenset(('EBUPOTBPU_GRID', 'TAXPAYER_ACCOUNTING'))
-_L3_B_ROW_FIELDS = frozenset(('RecordId', *_L3_B_FIELDS))
-_L3_B_EXTENDED_FIELDS = _L3_B_ROW_FIELDS | frozenset(_L3_B_METADATA)
-_L3_LABELS = ('COUNTRY_CODE', 'CURRENCY', 'FOREIGN_INCOME_TYPE_CIT', 'TAX_TYPE_BY_OTHER_PARTIES')
-# The pinned L3-B grid emits these two bare aliases as well as catalog codes.
-# The resolved code must still bind through the observed catalog.
-_L3_B_TAX_TYPE_BARE_LABELS = {'Pasal 22': 'ARTICLE22', 'Pasal 23': 'ARTICLE23'}
-_L3_CAPTIONS = (
-    'PENGEMBALIAN/PENGURANGAN PAJAK PENGHASILAN LUAR NEGERI (PASAL 24) YANG TELAH DIKREDITKAN UNTUK TAHUN SEBELUMNYA',
-    'JUMLAH PAJAK PENGHASILAN YANG DIBAYAR DI LUAR NEGERI YANG DAPAT DIPERHITUNGKAN DALAM TAHUN BERJALAN')
-# The portal renamed these two header-only controls to English in the reviewed
-# redeploy. The worksheet labels stay the approved Indonesian template text; only
-# the structural layout proof accepts either exact source pair.
-_L3_LAYOUT_CAPTIONS = (
-    _L3_CAPTIONS,
-    ('REFUND/DEDUCTION OF CREDITED OVERSEAS INCOME TAXES(ARTICLE 24) THAT HAS BEEN CREDITED FOR PREVIOUS YEAR',
-     'TOTAL INCOME TAX PAID IN OVERSEAS THAT CAN BE CALCULATED IN CURRENT YEAR'))
+
 
 
 
@@ -843,7 +801,15 @@ _SLICE_EXPORTS = {
     'coretax_corporate_projection_l3': {
         '_apply_l3', '_l3_date', '_l3_initialization_partition', '_l3_initialization_receipts',
         '_l3_integer', '_l3_source_contract', '_l3_sum', '_l3_usd', '_l3_usd_exact',
-        'l3_projection_complete', 'project_l3', 'project_l3_domestic_row'
+        'l3_projection_complete', 'project_l3', 'project_l3_domestic_row',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter/test function-level _L3_CAPTIONS/_L3_LAYOUT_CAPTIONS imports work.
+        '_L3_A_FIELDS', '_L3_B_EXTENDED_FIELDS', '_L3_B_FIELDS', '_L3_B_GRID_SOURCES',
+        '_L3_B_METADATA', '_L3_B_ROW_FIELDS', '_L3_B_TABLE_SOURCES',
+        '_L3_B_TAX_TYPE_BARE_LABELS', '_L3_CAPTIONS', '_L3_FOOTER_SPANS', '_L3_GROUPS',
+        '_L3_HEADERS', '_L3_LABELS', '_L3_LAYOUT_CAPTIONS', '_L3_OWNERS', '_L3_ROOT',
+        '_L3_SCALARS',
     },
     'coretax_corporate_projection_l4': {
         '_apply_l4', '_l4_label', '_l4_metadata', '_l4_numeric', '_l4_reviewed_query',
