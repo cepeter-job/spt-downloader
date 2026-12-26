@@ -186,6 +186,16 @@ skips one silently bypasses a gate or breaks the frozen package:
 | Workflow shard conditions | `.github/workflows/windows-build.yml` | Job conditions match `windows_mode` strings (`twelve-shards` default); renaming a mode breaks every condition. |
 | Offline source selectors | `scripts/offline_source_contracts.py` | Fixed synthetic selectors reference test paths; moves break selector parity until remapped. |
 
+Pilot relocation (#592, stage 3): the Unifikasi synthetic support group
+(`support_unifikasi_identity.py`, `support_unifikasi_references.py`,
+`unifikasi_projection_fixture.py`, `unifikasi_observer_fixture.py`) now lives
+in `tests/support/` as a namespace package (no `__init__.py`, matching
+`scripts/`), imported as `support.<module>`. No `test_*.py` file moved, so
+collected node IDs, portable membership, timing weights, coverage floors and
+ratchet keys are unchanged; the group had no ratchet-baseline entries. The
+observer-fixture boundary test and offline source contracts were remapped to
+the new paths deliberately.
+
 <a id="4-kenali-bukti-yang-sedang-dibaca"></a>
 ## 4. Recognize the evidence being read
 

@@ -41,7 +41,7 @@ from support_masa_native import browser as browser, exported
 from support_templates import run_for
 from test_diagnostics import records as diagnostic_records
 from test_pph21_template import export as export_pph21
-from unifikasi_observer_fixture import NativeFixture as UnifikasiNativeFixture
+from support.unifikasi_observer_fixture import NativeFixture as UnifikasiNativeFixture
 
 
 class _OwnedBrowser:

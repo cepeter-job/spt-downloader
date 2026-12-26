@@ -3,7 +3,7 @@ import html
 import json
 import re
 from masa_observer_fixture import Fixture
-from unifikasi_projection_fixture import URL, case
+from support.unifikasi_projection_fixture import URL, case
 from support_observer_fixture_data import PERIOD
 
 

@@ -58,7 +58,7 @@ def case(family):
         from masa_json_fixtures import SCOPE
         record, packets, forms = create()
         return record, packets, forms, SCOPE, REFERENCE
-    from unifikasi_projection_fixture import case as create, URL
+    from support.unifikasi_projection_fixture import case as create, URL
     value = create()
     return value['record'], value['packets'], value['forms'], value['scope'], URL
 
