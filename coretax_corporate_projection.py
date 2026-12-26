@@ -699,103 +699,6 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
     return projected
 
 
-# Static captions/control ownership from the pinned L1-D source; no source defaults.
-_L1D_BALANCE_ROWS = [[('group', 'body', None, 'Aset Lancar', None),
-  ('amount', 'body', '1101', 'Kas dan Setara Kas', 'AC1101'),
-  ('amount', 'body', '1122', 'Piutang Usaha - Pihak Ketiga', 'AC1122'),
-  ('amount', 'body', '1123', 'Piutang Usaha - Pihak yang Mempunyai Hubungan Istimewa', 'AC1123'),
-  ('amount', 'body', '1124', 'Piutang Lainnya - Pihak Ketiga', 'AC1124'),
-  ('amount', 'body', '1125', 'Piutang Lainnya - Pihak yang Mempunyai Hubungan Istimewa', 'AC1125'),
-  ('amount', 'body', '1131', 'Cadangan Kerugian Penurunan Nilai - Aset Lancar', 'AC1131'),
-  ('amount', 'body', '1181', 'Aset Kontrak', 'AC1181'),
-  ('amount', 'body', '1200', 'Investasi', 'AC1200'),
-  ('amount', 'body', '1401', 'Persediaan', 'AC1401'),
-  ('amount', 'body', '1421', 'Beban Dibayar di Muka', 'AC1421'),
-  ('amount', 'body', '1422', 'Uang Muka', 'AC1422'),
-  ('amount', 'body', '1423', 'Pajak Dibayar di Muka', 'AC1423'),
-  ('amount', 'body', '1499', 'Aset lancar lainnya', 'AC1499'),
-  ('group', 'body', None, 'Aset Tidak Lancar', None),
-  ('amount', 'body', '1501', 'Piutang Jangka Panjang', 'AC1501'),
-  ('amount', 'body', '1521', 'Aset tetap dan inventaris', 'AC1521'),
-  ('amount', 'body', '1522', 'Dikurangi: Akumulasi penyusutan aset tetap dan inventaris', 'AC1522'),
-  ('amount',
-   'body',
-   '1551',
-   'Investasi pada Perusahaan Asosiasi, Ventura Bersama dan Anak Perusahaan',
-   'AC1551'),
-  ('amount', 'body', '1599', 'Investasi Jangka Panjang Lainnya', 'AC1599'),
-  ('amount', 'body', '1600', 'Aset Tak Berwujud', 'AC1600'),
-  ('amount', 'body', '1601', 'Dikurangi : Akumulasi Amortisasi-Aset Tak Berwujud', 'AC1601'),
-  ('amount', 'body', '1611', 'Aktiva Pajak Tangguhan', 'AC1611'),
-  ('amount', 'body', '1651', 'Klaim atas pengembalian pajak', 'AC1651'),
-  ('amount', 'body', '1658', 'Cadangan Kerugian Penurunan Nilai - Aset Tidak Lancar', 'AC1658'),
-  ('amount', 'body', '1698', 'Aset Tidak Lancar Lainnya', 'AC1698'),
-  ('footer_total', 'footer', '1700', 'Jumlah Aset', 'AC1700')],
- [('group', 'body', None, 'Liabilitas Jangka Pendek', None),
-  ('amount', 'body', '2102', 'Utang Usaha - Pihak Ketiga', 'AC2102'),
-  ('amount', 'body', '2103', 'Utang Usaha - Pihak yang Mempunyai Hubungan Istimewa', 'AC2103'),
-  ('amount', 'body', '2111', 'Utang Bunga', 'AC2111'),
-  ('amount', 'body', '2186', 'Liabilitas Kontrak', 'AC2186'),
-  ('amount', 'body', '2187', 'Liabilitas Sewa Jangka Pendek', 'AC2187'),
-  ('amount', 'body', '2191', 'Utang Pajak', 'AC2191'),
-  ('amount', 'body', '2192', 'Utang Dividen', 'AC2192'),
-  ('amount', 'body', '2195', 'Beban yang Masih Harus Dibayar', 'AC2195'),
-  ('amount', 'body', '2201', 'Utang Bank Jangka Pendek', 'AC2201'),
-  ('amount', 'body', '2202', 'Utang Jangka Panjang yang Jatuh Tempo dalam Satu Tahun', 'AC2202'),
-  ('amount', 'body', '2203', 'Pendapatan Diterima di Muka', 'AC2203'),
-  ('amount', 'body', '2228', 'Liabilitas Jangka Pendek Lainnya', 'AC2228'),
-  ('group', 'body', None, 'Liabilitas Jangka Panjang', None),
-  ('amount', 'body', '2301', 'Utang Bank Jangka Panjang', 'AC2301'),
-  ('amount', 'body', '2303', 'Utang Jangka Panjang-Pihak Ketiga', 'AC2303'),
-  ('amount',
-   'body',
-   '2304',
-   'Utang Jangka Panjang - Pihak yang Mempunyai Hubungan Istimewa',
-   'AC2304'),
-  ('amount', 'body', '2312', 'Liabilitas Sewa Jangka Panjang', 'AC2312'),
-  ('amount', 'body', '2321', 'Liabilitas Pajak Tangguhan', 'AC2321'),
-  ('amount', 'body', '2322', 'Liabilitas Imbalan Kerja', 'AC2322'),
-  ('amount', 'body', '2998', 'Liabilitas Jangka Panjang Lainnya', 'AC2998'),
-  ('body_total', 'body', '2999', 'Jumlah Liabilitas', 'AC2999'),
-  ('group', 'body', None, 'Ekuitas', None),
-  ('amount', 'body', '3102', 'Modal Saham', 'AC3102'),
-  ('amount', 'body', '3120', 'Tambahan Modal Disetor', 'AC3120'),
-  ('amount', 'body', '3200', 'Laba Ditahan', 'AC3200'),
-  ('amount', 'body', '3297', 'Pendapatan Komprehensif Lainnya', 'AC3297'),
-  ('amount', 'body', '3298', 'Ekuitas Lainnya', 'AC3298'),
-  ('body_total', 'body', '3299', 'Jumlah Ekuitas', 'AC3299'),
-  ('footer_total', 'footer', '3300', 'Jumlah Liabilitas dan Ekuitas', 'AC3300')]]
-
-_L1D_FIELDS = ('Amount', 'NonTaxableObject', 'SubjectToFinalTax', 'NonFinal',
-               'PositiveFiscalCorrection', 'NegativeFiscalCorrection', 'FinalAmount')
-L1D_OMISSION_LAYOUT = 'absent-5322-34x10-v1'
-_L1D_ORDER = ['Pendapatan:', '4021', '4013', '5020', '4300', '4199', 'Beban Usaha',
-    *[str(code) for code in range(5311, 5323)], '5399', '5400', '4500',
-    'Pendapatan Non Usaha', '4501', '4503', '4511', '4599', '4600',
-    'Beban Non Usaha', '5405', '5409', '5421', '5499', '5500', '4700']
-_L1D_HEADERS = [['KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL', 'TIDAK TERMASUK OBJEK PAJAK',
-    'DIKENAKAN PPh BERSIFAT FINAL', 'OBJEK PAJAK TIDAK FINAL', 'PENYESUAIAN FISKAL POSITIF',
-    'PENYESUAIAN FISKAL NEGATIF', 'KODE PENYESUAIAN FISKAL', 'NILAI FISKAL'],
-    ['KODE AKUN', 'NAMA AKUN', 'NILAI'], ['KODE AKUN', 'NAMA AKUN', 'NILAI']]
-_L1D_ASSET_CALC = ['1101', '1122', '1123', '1124', '1125', '-1131', '1181', '1200', '1401',
-    '1421', '1423', '1422', '1499', '1501', '1521', '-1522', '1551', '1599',
-    '1600', '-1601', '1611', '1651', '-1658', '1698']
-_L1D_DEBT_CALC = ['2102', '2103', '2111', '2186', '2187', '2191', '2192', '2195',
-    '2201', '2202', '2203', '2228', '2301', '2303', '2304', '2312', '2322', '2321', '2998']
-_L1D_EQUITY_CALC = ['3102', '3120', '3200', '3297', '3298']
-_L1D_UNCHANGED = {'4021', '4199', '4501', '4503', '4511', '4599'}
-_L1D_SUBTOTALS = {'4300', '5400', '4500', '4600', '5500', '4700'}
-_L1D_MASKS = {'NonTaxableObject', 'SubjectToFinalTax',
-              'PositiveFiscalCorrection', 'NegativeFiscalCorrection'}
-
-
-
-
-
-
-
-
-
 _L3_ROOT = 'ListIncomeTaxWithheldByOtherParties'
 _L3_OWNERS = ('rsh-citr-l3-grid1', 'rshshr-citr-l3-grid2')
 _L3_GROUPS = ('A. PENGHASILAN DARI LUAR NEGERI', 'B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN')
@@ -1015,7 +918,13 @@ _SLICE_EXPORTS = {
     },
     'coretax_corporate_projection_l1d': {
         '_apply_l1d', '_l1d_integer', '_l1d_source_contract', '_l1d_sum',
-        'l1d_projection_complete', 'project_l1d'
+        'l1d_projection_complete', 'project_l1d',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level L1D_OMISSION_LAYOUT import works.
+        'L1D_OMISSION_LAYOUT', '_L1D_ASSET_CALC', '_L1D_BALANCE_ROWS', '_L1D_DEBT_CALC',
+        '_L1D_EQUITY_CALC', '_L1D_FIELDS', '_L1D_HEADERS', '_L1D_MASKS', '_L1D_ORDER',
+        '_L1D_SUBTOTALS', '_L1D_UNCHANGED',
     },
     'coretax_corporate_projection_l2': {
         '_apply_l2', '_apply_l2_owner', '_l2_exact', '_l2_format', '_l2_owner_source_contract',

@@ -9,16 +9,18 @@ from coretax_corporate_projection_base import (
     _closed_form_expectation,
     coerce_ordered_sum,
 )
+from coretax_corporate_projection_l1d import (
+    _L1D_BALANCE_ROWS,
+    _L1D_FIELDS,
+    _L1D_HEADERS,
+    _L1D_MASKS,
+)
 from coretax_json import ORIGIN, _CorporateNumber, _UnsupportedMetadata
 from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
 
 # The compatibility core stays as _core for the late-bound
-# _current_urls/_corporate_pins seam in _apply_l1a and for the L1-D balance
-# layouts still owned by the unmigrated l1d slice (moved in the l1d vertical).
-_L1D_BALANCE_ROWS = _core._L1D_BALANCE_ROWS
-_L1D_FIELDS = _core._L1D_FIELDS
-_L1D_HEADERS = _core._L1D_HEADERS
-_L1D_MASKS = _core._L1D_MASKS
+# _current_urls/_corporate_pins seam in _apply_l1a. The L1-D balance
+# layouts are owned by the l1d slice and imported from it above.
 
 # Submitted BC01 L1-A layout, independently observed on the owned Coretax panel.
 L1A_KIND = 'corporate-l1a-submitted-v1'
