@@ -3087,8 +3087,6 @@ def test_audit_program_bulk_apply_updates_only_selected_rows(window):
 
 
 def test_audit_program_bulk_apply_rejects_invalid_results_without_changes(window):
-    from spt_desktop.audit_program import WORKING_PAPERS
-
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
     editor.paper_list.selection_clear(0, 'end')
@@ -3174,7 +3172,7 @@ def test_audit_program_duplicate_template_still_refuses_the_source_code(window):
 def test_audit_program_csv_import_shows_dry_run_report_then_applies_valid_rows(
         window, tmp_path, monkeypatch):
     from spt_desktop import audit_program_window
-    from spt_desktop.audit_program import WORKING_PAPERS
+    from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
 
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
