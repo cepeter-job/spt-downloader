@@ -13,7 +13,6 @@ import re
 from collections import Counter, defaultdict
 from hashlib import sha256
 
-from . import diagnostics
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
 )
