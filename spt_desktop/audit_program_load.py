@@ -165,12 +165,14 @@ def _messages(sync, save=False):
             'partial': 'Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.',
             'blocked': 'Posting Program Pemeriksaan belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.',
             'stale': 'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.',
+            'mapping_blocked': 'Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.',
             'cancelled': 'Posting Program Pemeriksaan dihentikan.',
             'error': 'Posting Program Pemeriksaan gagal.',
         }
     return {
         'complete': 'Data Program Pemeriksaan berhasil dimuat dari Coretax.',
         'blocked': 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.',
+        'mapping_blocked': 'Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.',
         'cancelled': 'Pemuatan data Program Pemeriksaan dihentikan.',
         'error': 'Pemuatan data Program Pemeriksaan gagal.',
     }
@@ -374,7 +376,15 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
     except AuditProgramRefused as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
                            error=error, level='ERROR', audit_program_refusal_reason=error.reason)
-        message = messages['stale'] if save and error.reason == 'stale' else messages['blocked']
+        # An unmapped reference code means the local catalog is behind the
+        # live one; point the operator at Sync Data Coretax instead of the
+        # generic blocked copy.
+        if save and error.reason == 'stale':
+            message = messages['stale']
+        elif error.reason == 'mapping':
+            message = messages.get('mapping_blocked', messages['blocked'])
+        else:
+            message = messages['blocked']
         return finish('BLOCKED', message, 3)
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
