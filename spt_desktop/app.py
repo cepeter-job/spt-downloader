@@ -1020,10 +1020,12 @@ class _KkpWindowsMixin:
     def _start_audit_program_sync(self, url):
         return self._start_audit_program_job(url, sync_catalog=True)
 
-    def _start_audit_program_save(self, url):
-        return self._start_audit_program_job(url, sync_catalog=False, save=True)
+    def _start_audit_program_save(self, url, digest, overlay):
+        return self._start_audit_program_job(url, sync_catalog=False, save=True,
+                                             digest=digest, overlay=overlay)
 
-    def _start_audit_program_job(self, url, *, sync_catalog, save=False):
+    def _start_audit_program_job(self, url, *, sync_catalog, save=False,
+                                 digest=None, overlay=None):
         if self._closing or self._disposed or self._manual_prune_busy or self.controller.active:
             return False
         try:
@@ -1034,7 +1036,8 @@ class _KkpWindowsMixin:
             elif save:
                 self.controller.start_audit_program(
                     url, self.preferences['browser'], self.preferences['headless'],
-                    account=self.preferences['identifier'], save=True)
+                    account=self.preferences['identifier'], save=True,
+                    digest=digest, overlay=overlay)
             else:
                 self.controller.start_audit_program(
                     url, self.preferences['browser'], self.preferences['headless'],

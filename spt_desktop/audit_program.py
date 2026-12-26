@@ -18,6 +18,7 @@ _CASE_URL = re.compile(
     r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 )
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
+_PACKET_DIGEST = re.compile(r'[0-9a-f]{64}')
 _MAX_DRAFT_BYTES = 2 * 1024 * 1024
 _SCHEMA_VERSION = 1
 
@@ -313,8 +314,19 @@ def draft_from_record(record, *, require_positions: bool = True,
 
 def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
     """Validate the private live-load packet and return its draft."""
-    if (not isinstance(packet, dict) or set(packet) != {'step', 'draft'}
+    if (not isinstance(packet, dict)
+            or not {'step', 'draft'} <= frozenset(packet) <= {'step', 'draft', 'digest', 'overlay'}
             or packet.get('step') != 'loaded'):
+        raise AuditDraftError('file')
+    digest = packet.get('digest')
+    overlay = packet.get('overlay')
+    # The stale-write guard fields travel together; the editor refuses to post
+    # without them, so a malformed pair is refused here instead of staged.
+    if (digest is None) != (overlay is None):
+        raise AuditDraftError('file')
+    if digest is not None and (
+            not isinstance(digest, str) or _PACKET_DIGEST.fullmatch(digest) is None
+            or not isinstance(overlay, dict)):
         raise AuditDraftError('file')
     return draft_from_record(packet['draft'], require_positions=False, require_papers=False,
                              catalog=catalog)

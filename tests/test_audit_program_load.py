@@ -66,7 +66,9 @@ class _FakeApi:
                 '00000000-0000-4000-8000-000000000003')
 
     def view(self, sub_process_id, workflow_step_id):
-        return {'synthetic': True}
+        from test_audit_program_payload import view_payload
+
+        return view_payload()
 
 
 def test_load_packet_round_trips_one_draft():
@@ -75,10 +77,20 @@ def test_load_packet_round_trips_one_draft():
     original = draft()
     packet = {'step': 'loaded', 'draft': draft_to_record(original)}
     assert load_packet_draft(packet) == original
+    guarded = {**packet, 'digest': 'a' * 64, 'overlay': {}}
+    assert load_packet_draft(guarded) == original
     with pytest.raises(ValueError):
         load_packet_draft({'step': 'other', 'draft': packet['draft']})
     with pytest.raises(ValueError):
         load_packet_draft({'step': 'loaded', 'draft': {**packet['draft'], 'extra': True}})
+    with pytest.raises(ValueError):
+        load_packet_draft({**packet, 'digest': 'a' * 64})
+    with pytest.raises(ValueError):
+        load_packet_draft({**packet, 'overlay': {}})
+    with pytest.raises(ValueError):
+        load_packet_draft({**packet, 'digest': 'nothex', 'overlay': {}})
+    with pytest.raises(ValueError):
+        load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': []})
 
 
 def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypatch):
@@ -104,15 +116,29 @@ def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypa
         controller.start_audit_program(CASE_URL, 'msedge', 'yes')
     with pytest.raises(ValueError):
         controller.start_audit_program(CASE_URL, 'msedge', True, account='   ')
+    digest = 'a' * 64
     assert controller.start_audit_program(
-        CASE_URL, 'msedge', True, account='SYNTHETIC_ACCOUNT', save=True) == 'synthetic-audit'
+        CASE_URL, 'msedge', True, account='SYNTHETIC_ACCOUNT', save=True,
+        digest=digest, overlay={}) == 'synthetic-audit'
     assert calls[-1] == (
         ['--audit-program'], 'msedge', True, 'audit_program',
-        {'url': CASE_URL, 'account': 'SYNTHETIC_ACCOUNT', 'mode': 'save'})
+        {'url': CASE_URL, 'account': 'SYNTHETIC_ACCOUNT', 'mode': 'save',
+         'digest': digest, 'overlay': {}})
     with pytest.raises(ValueError):
         controller.start_audit_program(CASE_URL, 'msedge', True, save='yes')
     with pytest.raises(ValueError):
         controller.start_audit_program(CASE_URL, 'msedge', True, sync_catalog=True, save=True)
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', True, save=True)
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', True, save=True,
+                                       digest='nothex', overlay={})
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', True, save=True,
+                                       digest=digest, overlay=[])
+    with pytest.raises(ValueError):
+        controller.start_audit_program(CASE_URL, 'msedge', True, sync_catalog=True,
+                                       digest=digest, overlay={})
 
 
 def _run_worker_load(monkeypatch, tmp_path, reply):
@@ -166,14 +192,18 @@ def _run_worker_load(monkeypatch, tmp_path, reply):
 
 
 def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkeypatch):
+    from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
     from spt_desktop.kkp_plan import preview_digest
+    from test_audit_program_payload import view_payload
 
     code, events, requests_seen, closed, record = _run_worker_load(
         monkeypatch, tmp_path,
         lambda packet: {'received': True, 'digest': preview_digest(packet)})
     assert code == 0
     assert requests_seen == [
-        ('audit_program', {'step': 'loaded', 'draft': record}, 5),
+        ('audit_program', {'step': 'loaded', 'draft': record,
+                           'digest': overlay_digest(view_payload()),
+                           'overlay': overlay_snapshot(view_payload())}, 5),
     ]
     assert closed == [True]
     assert events[-1]['type'] == 'terminal'
@@ -443,6 +473,8 @@ class _SaveApi:
     readback_tin = None
     readback_protected = False
     save_outcome = 'ok'
+    view_drift = None
+    consent_drift = None
 
     def __init__(self, portal, check_cancel, case_id):
         self.dispatch_attempted = False
@@ -454,7 +486,12 @@ class _SaveApi:
     def view(self, sub_process_id, workflow_step_id):
         self.views.append((sub_process_id, workflow_step_id))
         if not self.saved:
-            return self.view_payload()
+            payload = self.view_payload()
+            if self.view_drift is not None:
+                self.view_drift(payload)
+            if len(self.views) == 2 and self.consent_drift is not None:
+                self.consent_drift(payload)
+            return payload
         readback = {**self.view_payload(), 'Data': copy.deepcopy(self.saved[-1]['Data'])}
         if self.readback_mismatch:
             readback['Data']['StartTaxablePeriod'] = '01012024'
@@ -481,7 +518,8 @@ class _SaveApi:
 def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_mismatch=False, documents=None,
                      readback_document_mismatch=False, readback_taxpayer=None,
-                     readback_tin=None, readback_protected=False, close_error=None):
+                     readback_tin=None, readback_protected=False, close_error=None,
+                     view_drift=None, consent_drift=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
@@ -489,6 +527,7 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     )
     from spt_desktop import audit_program_load as load
     from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
 
     assert PAYLOAD_CASE_URL == CASE_URL
     authoritative = payload_draft()
@@ -519,6 +558,8 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         readback_tin = None
         readback_protected = False
         save_outcome = 'ok'
+        view_drift = None
+        consent_drift = None
 
     ConfiguredApi.saved = []
     ConfiguredApi.views = []
@@ -529,6 +570,9 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     ConfiguredApi.readback_tin = readback_tin
     ConfiguredApi.readback_protected = readback_protected
     ConfiguredApi.save_outcome = save_outcome
+    ConfiguredApi.view_drift = staticmethod(view_drift) if view_drift is not None else None
+    ConfiguredApi.consent_drift = (
+        staticmethod(consent_drift) if consent_drift is not None else None)
     reply_payload = {'confirm': True, 'draft': record} if confirm else {'confirm': False}
 
     def no_cancel():
@@ -543,8 +587,11 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
     monkeypatch.setattr(load, 'AuditProgramApi', ConfiguredApi)
     monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
+    baseline = view_payload()
     code = load.run_audit_program_load(
-        {'url': CASE_URL, 'account': '', 'mode': 'save'}, tmp_path, 'synthetic-save',
+        {'url': CASE_URL, 'account': '', 'mode': 'save',
+         'digest': overlay_digest(baseline), 'overlay': overlay_snapshot(baseline)},
+        tmp_path, 'synthetic-save',
         'msedge', True, events.append, no_cancel,
         _FakeRequests(folder, requests_seen, lambda _packet: reply_payload),
         playwright_factory=fake_playwright)
@@ -558,10 +605,11 @@ def test_worker_post_saves_confirms_and_reads_back(tmp_path, monkeypatch):
     assert requests_seen[0][0] == 'audit_program_save'
     assert requests_seen[0][1] == {
         'step': 'confirm_save', 'case_url': CASE_URL,
-        'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000'}
+        'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+        'diff': {'added': 0, 'removed': 0, 'changed': 0}}
     assert requests_seen[0][2] == 60
     assert len(saved) == 1 and saved[0]['RequestingAction'] == 'Save'
-    assert len(views) == 2
+    assert len(views) == 3
     assert events[-1]['type'] == 'terminal'
     assert events[-1]['status'] == 'COMPLETE'
     assert events[-1]['percent'] == 100
@@ -576,7 +624,7 @@ def test_worker_post_overlays_borrow_documents_and_verifies_readback(tmp_path, m
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path, documents=(document,))
     assert code == 0 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
+    assert len(saved) == 1 and len(views) == 3
     assert saved[0]['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == [
         {'DocumentRequiredBasedOnAuditProgram': 'Synthetic book',
          'Remark': 'Synthetic remark'},
@@ -587,7 +635,7 @@ def test_worker_post_overlays_borrow_documents_and_verifies_readback(tmp_path, m
         monkeypatch, tmp_path / 'mismatch-document', documents=(document,),
         readback_document_mismatch=True)
     assert code == 2 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
+    assert len(saved) == 1 and len(views) == 3
     assert events[-1]['status'] == 'PARTIAL'
 
 
@@ -601,7 +649,7 @@ def test_worker_post_readback_must_preserve_identity_and_protected_fields(
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path / label, **changes)
     assert code == 2 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
+    assert len(saved) == 1 and len(views) == 3
     assert events[-1]['status'] == 'PARTIAL'
     assert events[-1]['message'].startswith(
         'Hasil posting Program Pemeriksaan belum dapat dipastikan.')
@@ -616,25 +664,80 @@ def test_worker_post_declines_confirmation_without_write(tmp_path, monkeypatch):
     assert events[-1]['message'] == 'Posting Program Pemeriksaan dihentikan.'
 
 
+def _plan_row_drift(payload):
+    payload['Data'][
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+    ].append({'ReturnSheetType2Normal': 'ICT_RCITR',
+              'TaxReturnsAccounts2Normal': 'EWS_ICT_CI_GTS_TOT01_ACC02'})
+
+
+def _uraian_row_drift(payload):
+    payload['Data'][
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+    ][0]['AuditMethods2A'] = 'AUDIT_METHODS_01'
+
+
+def _borrow_row_drift(payload):
+    payload['Data']['NamaBukuCatatanDanDokumenYangDipinjams'].append(
+        {'DocumentRequiredBasedOnAuditProgram': 'Synthetic newer document', 'Remark': None})
+
+
+def _taxpayer_drift(payload):
+    payload['Data']['Taxpayer'] = 'Synthetic changed taxpayer'
+
+
+def _period_drift(payload):
+    payload['Data']['StartTaxablePeriod'] = '01012024'
+
+
+@pytest.mark.parametrize('view_drift', [
+    _plan_row_drift, _uraian_row_drift, _borrow_row_drift, _taxpayer_drift,
+    _period_drift,
+])
+def test_worker_post_refuses_stale_coretax_view_without_write(
+        tmp_path, monkeypatch, view_drift):
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path / view_drift.__name__, view_drift=view_drift)
+    assert code == 3 and closed == [True]
+    assert not requests_seen and not saved and len(views) == 1
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
+
+
+@pytest.mark.parametrize('consent_drift', [_plan_row_drift, _period_drift])
+def test_worker_post_rechecks_coretax_after_consent_and_refuses_drift(
+        tmp_path, monkeypatch, consent_drift):
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path / consent_drift.__name__, consent_drift=consent_drift)
+    assert code == 3 and closed == [True]
+    assert len(requests_seen) == 1 and not saved and len(views) == 2
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
+
+
 def test_worker_post_uncertain_or_mismatched_is_partial(tmp_path, monkeypatch):
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path, save_outcome='uncertain')
     assert code == 2 and events[-1]['status'] == 'PARTIAL'
     assert events[-1]['percent'] < 100
     assert events[-1]['message'].startswith('Hasil posting Program Pemeriksaan belum dapat dipastikan.')
-    assert len(saved) == 1 and len(views) == 1
+    assert len(saved) == 1 and len(views) == 2
 
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path / 'mismatch', readback_mismatch=True)
     assert code == 2 and events[-1]['status'] == 'PARTIAL'
-    assert len(views) == 2
+    assert len(views) == 3
 
 
 def test_worker_post_rejected_is_blocked_without_readback(tmp_path, monkeypatch):
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path, save_outcome='rejected')
     assert code == 3 and events[-1]['status'] == 'BLOCKED'
-    assert len(saved) == 1 and len(views) == 1
+    assert len(saved) == 1 and len(views) == 2
     assert events[-1]['message'].startswith('Posting Program Pemeriksaan belum berhasil.')
 
 
@@ -642,7 +745,7 @@ def test_worker_post_cleanup_failure_after_dispatch_emits_error(tmp_path, monkey
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path, close_error=OSError('synthetic close failure'))
     assert code == 1 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
+    assert len(saved) == 1 and len(views) == 3
     assert events[-1]['type'] == 'terminal'
     assert events[-1]['status'] == 'ERROR'
     assert events[-1]['message'] == 'Posting Program Pemeriksaan gagal.'
@@ -742,7 +845,8 @@ def test_controller_transport_exception_after_save_signal_delivery_fences_termin
         returncode=None, poll=lambda: None, stdin=transport, stdout=None, stderr=None)
     controller._pending_request = (job_id, 'audit_program_save', request_id)
     packet = {'step': 'confirm_save', 'case_url': CASE_URL,
-              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000'}
+              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+              'diff': {'added': 0, 'removed': 0, 'changed': 0}}
     _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
     reply = {'confirm': True, 'draft': draft_to_record(draft())}
     assert controller.respond('audit_program_save', request_id, reply) is False
