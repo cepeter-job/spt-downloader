@@ -7,7 +7,7 @@ import pytest
 
 from coretax_json import JsonSafetyError, _UnsupportedMetadata, _corporate_json
 from masa_json_fixtures import RECORD, FOREIGN
-from support_pph21_grids import GRIDS, LOOKUPS, fixture
+from support.support_pph21_grids import GRIDS, LOOKUPS, fixture
 
 def project(grid, pages, headers, *, lookups=LOOKUPS):
     name = 'coretax_pph21_json_bindings'

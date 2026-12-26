@@ -4,9 +4,9 @@ import json
 
 from coretax_json import ORIGIN
 from masa_json_fixtures import RECORD, packet
-from support_pph21_primary import TAX, case as primary_case
-from support_pph21_grids import GRIDS, LOOKUPS, fixture as grid_fixture
-from support_pph21_dom import appendix_table, induk_tables
+from support.support_pph21_primary import TAX, case as primary_case
+from support.support_pph21_grids import GRIDS, LOOKUPS, fixture as grid_fixture
+from support.support_pph21_dom import appendix_table, induk_tables
 from support.pph21_observer_fixture import INDUK_CONTROLS
 
 MAIN = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
