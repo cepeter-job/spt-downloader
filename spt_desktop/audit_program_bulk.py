@@ -24,7 +24,12 @@ CSV_COLUMNS = ('working_paper', 'return_type', 'position', 'objective',
                'method', 'technique', 'procedure', 'PIC')
 
 _ACCOUNT_PREFIXES = {spec.code: spec.account_prefix for spec in WORKING_PAPER_SPECS}
-_POSITION_CODE = re.compile(r'EWS_[A-Za-z0-9]+_TOT([0-9]{2})_ACC([0-9]{2})')
+# The frozen registry emits underscore-separated account prefixes (ICT_CI_CB,
+# SDT_SD, VAT_VAT, ...), so the prefix is alphanumeric segments joined by
+# single underscores — exactly the shape ``suggest_positions`` generates and
+# ``validate_position_code`` in ``audit_program`` enforces per working paper.
+_POSITION_CODE = re.compile(
+    r'EWS_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_TOT([0-9]{2})_ACC([0-9]{2})')
 _MAX_CSV_TEXT = 2 * 1024 * 1024
 _MAX_SUGGESTIONS = 12
 

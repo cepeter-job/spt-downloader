@@ -116,3 +116,23 @@ def test_suggest_positions_ignores_other_working_papers_and_unknown_papers():
     existing = (AuditPosition(other, 'SPT', 'EWS_VAT_VAT_TOT01_ACC01'),)
     assert suggest_positions(PAPER, existing)[0] == 'EWS_SDT_SD_TOT01_ACC01'
     assert suggest_positions('Kertas Kerja Tidak Dikenal', ()) == ()
+
+
+def test_position_code_pattern_accepts_every_registry_prefix_and_only_that_shape():
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
+    from spt_desktop.audit_program_bulk import _POSITION_CODE
+
+    # Every candidate the registry's position-code generator can emit —
+    # including underscored account segments such as SDT_SD and ICT_CI_CB —
+    # must match the shared bulk pattern.
+    for spec in WORKING_PAPER_SPECS:
+        assert _POSITION_CODE.fullmatch(
+            f'EWS_{spec.account_prefix}_TOT04_ACC04') is not None
+    assert _POSITION_CODE.fullmatch('EWS_SDT_SD_TOT04_ACC04') is not None
+    # The pattern stays exactly the generated shape: no doubled, leading or
+    # trailing underscores in the prefix, and the TOTnn_ACCnn tail is fixed.
+    assert _POSITION_CODE.fullmatch('EWS_SDT__SD_TOT04_ACC04') is None
+    assert _POSITION_CODE.fullmatch('EWS__SDT_SD_TOT04_ACC04') is None
+    assert _POSITION_CODE.fullmatch('EWS_SDT_SD__TOT04_ACC04') is None
+    assert _POSITION_CODE.fullmatch('EWS_SDT_SD_TOT4_ACC04') is None
+    assert _POSITION_CODE.fullmatch('EWS_SDT_SD_TOT04_ACC04_X') is None
