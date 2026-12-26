@@ -111,6 +111,41 @@ def test_v2_load_refuses_codes_missing_from_catalog(tmp_path):
         load_draft(path)
 
 
+def test_v2_load_refuses_missing_non_null_codes(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': 'PURPOSE_REMOVED', 'caption': 'Tujuan sintetis'}
+    record['positions'][0]['method'] = {
+        'code': 'AUDIT_METHODS_REMOVED', 'caption': 'Langsung'}
+    record['positions'][0]['technique'] = [
+        {'code': 'AUDIT_TECHNIQUES_REMOVED', 'caption': 'Wawancara'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # A stored non-null code that left the catalog refuses the load; it never
+    # falls back to the stored caption, which a refreshed catalog can reuse
+    # for another code ('Wawancara' belongs to AUDIT_TECHNIQUES_14 here).
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_caption_matching_the_catalog(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': None, 'caption': 'Menguji Kepatuhan'}
+    record['positions'][0]['method'] = {'code': None, 'caption': 'Langsung'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # A null-code caption that now matches a catalog caption refuses instead
+    # of being silently promoted to whichever code currently owns the text;
+    # free-text captions that match nothing keep loading (round-trip above).
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
 def test_v2_catalog_digest_mismatch_still_loads_by_code(tmp_path, monkeypatch):
     from spt_desktop import audit_program as module
     from spt_desktop.audit_program import load_draft, save_draft

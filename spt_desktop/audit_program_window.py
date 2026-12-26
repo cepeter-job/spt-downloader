@@ -27,6 +27,7 @@ _ERRORS = {
     'period': 'audit_program.error.period',
     'papers': 'audit_program.error.papers',
     'position': 'audit_program.error.position',
+    'code': 'audit_program.error.code',
     'document': 'audit_program.error.document',
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
