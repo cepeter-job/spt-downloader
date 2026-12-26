@@ -244,7 +244,19 @@ unchanged, and every resulting row is validated before anything changes),
 **Duplikat Pos** copies each selected row, and **Impor CSV** validates a CSV
 of the eight position columns in a dry-run report dialog (row-by-row
 valid/invalid with the shared validator reasons) before the operator applies
-the valid rows; Excel import is out of scope. The position dialog offers
+the valid rows; Excel import is out of scope. Both batch paths enforce the one
+shared canonical duplicate key (working paper, resolved return-type code,
+position code) so the editor can never silently produce rows the strict
+validator refuses at draft save and posting: **Duplikat Pos** skips a copy
+whose key already exists — an exact copy always shares its source row's key —
+or another copy in the same batch, and reports the skipped count on the status
+label instead of inserting; the CSV dry-run report marks rows that repeat an
+existing table row or a previous CSV row with the fixed `duplicate` reason and
+**Terapkan Baris Valid** excludes them from the applied set (the first
+occurrence stays valid). The report dialog registers with the editor state
+machine like every other section dialog: while it is open, row actions are
+refused, no second section dialog can open, and closing the main window is
+refused until the operator closes the report. The position dialog offers
 **Pilih Pos**, which suggests free `EWS_<prefix>_TOTnn_ACCnn` codes for the
 chosen working paper from the frozen spec registry and the active catalog,
 next free number first. The Program

@@ -3195,6 +3195,58 @@ def test_audit_program_csv_import_without_valid_rows_disables_apply(
     assert len(editor.positions) == 3
 
 
+def test_audit_program_csv_report_is_tracked_and_marks_duplicate_rows(
+        window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
+
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    paper = WORKING_PAPERS[0]
+    path = tmp_path / 'positions.csv'
+    path.write_text('\n'.join((
+        'working_paper,return_type,position,objective,method,technique,procedure,PIC',
+        f'{paper},SPT satu,EWS_SDT_SD_TOT01_ACC01,Tujuan,,,,',
+        f'{paper},SPT impor,EWS_SDT_SD_TOT04_ACC04,,,,,',
+        f'{paper},SPT impor,EWS_SDT_SD_TOT04_ACC04,,,,,',
+    )) + '\n', encoding='utf-8')
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename',
+                        lambda **_: str(path))
+    editor.import_button.invoke()
+    root.update()
+    report = editor._import_dialog
+    assert report is not None
+    assert report.title() == copy_text('audit_program.import.report')
+    # The APG-16 state machine knows the report is open: row actions are
+    # refused and no second section dialog can open while it is up.
+    assert editor._state.dialog_open
+    editor.add_button.invoke()
+    editor.duplicate_button.invoke()
+    root.update()
+    assert editor._position_dialog is None
+    assert len(editor.positions) == 3
+    table = next(child for child in report.winfo_children()
+                 for child in (child, *child.winfo_children())
+                 if child.winfo_class() == 'Treeview')
+    assert len(table.get_children()) == 3
+    # Duplicates of an existing table row or of a previous CSV row are shown
+    # in the dry-run report, never silently dropped or applied.
+    assert table.set('1', 'reason') == copy_text('audit_program.error.duplicate')
+    assert table.set('2', 'status') == copy_text('audit_program.import.valid')
+    assert table.set('3', 'reason') == copy_text('audit_program.error.duplicate')
+    # Closing the main window is refused while the report dialog is open, so
+    # the dialog is never orphaned.
+    editor._close_requested()
+    root.update()
+    assert editor.winfo_exists()
+    _dialog_buttons(report)[copy_text('audit_program.import.apply')].invoke()
+    root.update()
+    assert editor._import_dialog is None
+    assert len(editor.positions) == 4
+    assert editor.positions[3] == AuditPosition(
+        paper, 'SPT impor', 'EWS_SDT_SD_TOT04_ACC04', objective='Tujuan')
+
+
 def test_audit_program_position_picker_suggests_the_next_free_code(window):
     from spt_desktop.audit_program import WORKING_PAPERS
 

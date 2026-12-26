@@ -690,8 +690,17 @@ class _AuditProgramPositions:
         dialog.focus_lastfor().focus_set()
         return True
 
+    def _import_editor_open(self):
+        dialog = self._import_dialog
+        if dialog is None:
+            return False
+        dialog.lift()
+        dialog.focus_lastfor().focus_set()
+        return True
+
     def _editor_dialog_open(self):
-        open_dialog = self._position_editor_open() or self._uraian_editor_open()
+        open_dialog = (self._position_editor_open() or self._uraian_editor_open()
+                       or self._import_editor_open())
         if not open_dialog:
             dialog = self._document_dialog
             if dialog is not None:
@@ -952,6 +961,9 @@ class _AuditProgramPositions:
                           else 'audit_program.import.invalid'),
                 '' if entry.error is None else copy_text(key),
             ))
+        # Like every tracked section dialog, the report sets an initial focus
+        # so the state machine's lift-and-focus re-entry keeps working.
+        table.focus_set()
         controls = ttk.Frame(dialog, style='SPT.Card.TFrame')
         controls.grid(row=1, column=0, columnspan=2, sticky='e', pady=(self._px(8), 0))
 
@@ -1612,6 +1624,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._position_dialog = None
         self._uraian_dialog = None
         self._document_dialog = None
+        self._import_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')

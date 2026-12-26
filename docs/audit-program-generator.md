@@ -120,13 +120,26 @@ The first tab holds the case link and case metadata.
   method, technique, and person-in-charge. Fields left empty do not change the
   rows; filled fields are applied to every selected row after each resulting
   row passes the shared position validator. An invalid result changes nothing.
-- **Duplikat Pos** copies each selected row directly after it.
+- **Duplikat Pos** copies each selected row directly after it, skipping any
+  copy whose canonical duplicate key (working paper, resolved Jenis SPT code,
+  Pos SPT) already exists — an exact copy always shares its source row's key —
+  or that would repeat another copy in the same batch; the skipped count is
+  reported on the status line instead of silently creating rows the strict
+  validator refuses at draft save and posting.
 - **Impor CSV** reads a CSV with the header
   `working_paper,return_type,position,objective,method,technique,procedure,PIC`
   and always shows a dry-run validation report first: one row per CSV line
-  with valid/invalid and the validator's reason. Nothing changes until the
-  operator clicks **Terapkan Baris Valid**, which appends the valid rows in
-  file order. Excel import is out of scope.
+  with valid/invalid and the validator's reason. The report dialog registers
+  with the editor state machine like every other section dialog: while it is
+  open, row actions are refused, no second section dialog can open, and
+  closing the main window is refused until the report is closed. CSV rows that
+  repeat an existing table row or a previous CSV row — compared with the one
+  shared canonical duplicate key, so a caption and its code count as the same
+  row — are shown in the report with the duplicate reason and **Terapkan
+  Baris Valid** excludes them from the applied set; the first occurrence stays
+  valid. Nothing changes until the operator clicks **Terapkan Baris Valid**,
+  which appends the remaining valid rows in file order. Excel import is out of
+  scope.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
   the selected rows. All row actions are disabled while a section dialog is
   open, a live load is running, or catalog recovery is active.
