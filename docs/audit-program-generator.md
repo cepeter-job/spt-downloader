@@ -176,7 +176,11 @@ The first tab holds the case link and case metadata.
   posting.** when Coretax changed any of those fields after the load, so newer
   rows from a colleague can never be silently deleted. The confirmation dialog
   also shows how many rows Coretax added, removed, or changed since the load
-  (counts only, never row contents). On confirmation the worker
+  (counts only, never row contents). Because the dialog can stay open for up
+  to a minute, the worker re-reads the form and re-verifies the digest
+  immediately after affirmative confirmation and refuses with the same message
+  before any write when Coretax changed during the dialog; it never retries.
+  On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
   to verify the reviewed fields including borrow-document rows, the confirmed
   taxpayer/TIN identity, and preserved non-overlay fields. Only a matching
@@ -207,8 +211,9 @@ The Coretax **Simpan** payload is built only from the loaded record and overlays
 the reviewed draft fields, including borrow-document rows. Before dispatch, the
 worker compares a canonical digest of every loaded field the posting overwrites
 (period range, working-paper selections, plan, description, borrow-document,
-revision, and taxpayer-identity fields) against the fresh form record and
-refuses a changed record as BLOCKED; the confirmation dialog reports
+revision, and taxpayer-identity fields) against the fresh form record, both
+before the confirmation dialog and again immediately after it, and refuses a
+changed record as BLOCKED; the confirmation dialog reports
 added/removed/changed row counts for the overlay fields. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
 **Simpan** call, exposed through **Posting KKP ke Coretax** with explicit

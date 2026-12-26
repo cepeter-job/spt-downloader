@@ -164,7 +164,17 @@ overlay-relevant `Data` fields and the fresh record (counts only, never raw
 values), and the confirmation dialog shows that diff line. Only an affirmative
 confirmation carrying the
 validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
-complete payload built from the loaded record and that draft. The worker does
+complete payload built from the loaded record and that draft. Because the
+consent dialog can stay open for up to a minute, the worker re-reads the bound
+record immediately after affirmative confirmation, re-verifies the guarded-scope
+digest against the baseline, and refuses with the same `BLOCKED` stale-write
+message before building or dispatching anything when Coretax changed during
+confirmation; it never retries. The captured Coretax API offers no reviewed
+server-side version or precondition (no ETag/`If-Match`/optimistic-concurrency
+field on the Simpan route), so the residual window between this post-consent
+re-read and the server applying the write cannot be closed client-side and is
+accepted as a documented race; the read-back verification and provenance
+invalidation below are the compensating controls. The worker does
 not retry and sends no write when confirmation is declined. On an `ok` outcome
 it reads the form back through the reviewed form-load route and compares the
 reviewed period, working-paper, position, and borrow-document fields against
@@ -306,8 +316,10 @@ pre-dispatch refusal paths, confirmation cancellation, post-confirmation
 Stop/lost-terminal controller and editor regressions, response classification,
 read-back matching, and editor state after COMPLETE, PARTIAL, BLOCKED, and
 CANCELLED outcomes. Stale-write coverage includes digest stability and
-sensitivity over the guarded scope, overlay diff counts, the worker refusing a
-changed Coretax record with `BLOCKED` before any confirmation or write, and
-the confirmation diff counts for drift outside the digest scope. They do not
+sensitivity over the guarded scope (including the period and working-paper
+selection fields), overlay diff counts, the worker refusing a changed Coretax
+record with `BLOCKED` before any confirmation or write, and the worker
+re-checking the record after affirmative confirmation and refusing drift
+during the consent window with `BLOCKED` and no dispatch. They do not
 certify live acceptance or persistence. Run them on GitHub runners and bind results to
 the exact head.

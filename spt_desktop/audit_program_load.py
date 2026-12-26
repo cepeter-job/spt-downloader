@@ -287,13 +287,20 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                 draft = draft_from_record(reply, catalog=catalog)
             except AuditDraftError as error:
                 raise AuditProgramRefused('consent') from error
+            # The consent dialog can stay open for up to a minute while
+            # another writer edits Coretax. Re-read the bound record and
+            # re-verify the stale-write digest immediately before building
+            # and dispatching the payload; never retry after a mismatch.
+            fresh_view = api.view(sub_process_id, workflow_step_id)
+            if overlay_digest(fresh_view) != payload['digest']:
+                raise AuditProgramRefused('stale')
             envelope = build_save_payload(
-                view_payload, workflow_step_id, component_id, draft, catalog=catalog)
+                fresh_view, workflow_step_id, component_id, draft, catalog=catalog)
             check_cancel()
             outcome = _save_outcome(api, envelope)
             return _classify_save_outcome(
                 outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,
-                view_payload)
+                fresh_view)
         finally:
             context.close()
 

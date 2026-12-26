@@ -474,6 +474,7 @@ class _SaveApi:
     readback_protected = False
     save_outcome = 'ok'
     view_drift = None
+    consent_drift = None
 
     def __init__(self, portal, check_cancel, case_id):
         self.dispatch_attempted = False
@@ -488,6 +489,8 @@ class _SaveApi:
             payload = self.view_payload()
             if self.view_drift is not None:
                 self.view_drift(payload)
+            if len(self.views) == 2 and self.consent_drift is not None:
+                self.consent_drift(payload)
             return payload
         readback = {**self.view_payload(), 'Data': copy.deepcopy(self.saved[-1]['Data'])}
         if self.readback_mismatch:
@@ -516,7 +519,7 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_mismatch=False, documents=None,
                      readback_document_mismatch=False, readback_taxpayer=None,
                      readback_tin=None, readback_protected=False, close_error=None,
-                     view_drift=None):
+                     view_drift=None, consent_drift=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
@@ -556,6 +559,7 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         readback_protected = False
         save_outcome = 'ok'
         view_drift = None
+        consent_drift = None
 
     ConfiguredApi.saved = []
     ConfiguredApi.views = []
@@ -567,6 +571,8 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     ConfiguredApi.readback_protected = readback_protected
     ConfiguredApi.save_outcome = save_outcome
     ConfiguredApi.view_drift = staticmethod(view_drift) if view_drift is not None else None
+    ConfiguredApi.consent_drift = (
+        staticmethod(consent_drift) if consent_drift is not None else None)
     reply_payload = {'confirm': True, 'draft': record} if confirm else {'confirm': False}
 
     def no_cancel():
@@ -603,7 +609,7 @@ def test_worker_post_saves_confirms_and_reads_back(tmp_path, monkeypatch):
         'diff': {'added': 0, 'removed': 0, 'changed': 0}}
     assert requests_seen[0][2] == 60
     assert len(saved) == 1 and saved[0]['RequestingAction'] == 'Save'
-    assert len(views) == 2
+    assert len(views) == 3
     assert events[-1]['type'] == 'terminal'
     assert events[-1]['status'] == 'COMPLETE'
     assert events[-1]['percent'] == 100
@@ -618,7 +624,7 @@ def test_worker_post_overlays_borrow_documents_and_verifies_readback(tmp_path, m
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path, documents=(document,))
     assert code == 0 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
+    assert len(saved) == 1 and len(views) == 3
     assert saved[0]['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == [
         {'DocumentRequiredBasedOnAuditProgram': 'Synthetic book',
          'Remark': 'Synthetic remark'},
@@ -629,7 +635,7 @@ def test_worker_post_overlays_borrow_documents_and_verifies_readback(tmp_path, m
         monkeypatch, tmp_path / 'mismatch-document', documents=(document,),
         readback_document_mismatch=True)
     assert code == 2 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
+    assert len(saved) == 1 and len(views) == 3
     assert events[-1]['status'] == 'PARTIAL'
 
 
@@ -643,7 +649,7 @@ def test_worker_post_readback_must_preserve_identity_and_protected_fields(
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path / label, **changes)
     assert code == 2 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
+    assert len(saved) == 1 and len(views) == 3
     assert events[-1]['status'] == 'PARTIAL'
     assert events[-1]['message'].startswith(
         'Hasil posting Program Pemeriksaan belum dapat dipastikan.')
@@ -700,25 +706,38 @@ def test_worker_post_refuses_stale_coretax_view_without_write(
         'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
 
 
+@pytest.mark.parametrize('consent_drift', [_plan_row_drift, _period_drift])
+def test_worker_post_rechecks_coretax_after_consent_and_refuses_drift(
+        tmp_path, monkeypatch, consent_drift):
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path / consent_drift.__name__, consent_drift=consent_drift)
+    assert code == 3 and closed == [True]
+    assert len(requests_seen) == 1 and not saved and len(views) == 2
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
+
+
 def test_worker_post_uncertain_or_mismatched_is_partial(tmp_path, monkeypatch):
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path, save_outcome='uncertain')
     assert code == 2 and events[-1]['status'] == 'PARTIAL'
     assert events[-1]['percent'] < 100
     assert events[-1]['message'].startswith('Hasil posting Program Pemeriksaan belum dapat dipastikan.')
-    assert len(saved) == 1 and len(views) == 1
+    assert len(saved) == 1 and len(views) == 2
 
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path / 'mismatch', readback_mismatch=True)
     assert code == 2 and events[-1]['status'] == 'PARTIAL'
-    assert len(views) == 2
+    assert len(views) == 3
 
 
 def test_worker_post_rejected_is_blocked_without_readback(tmp_path, monkeypatch):
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path, save_outcome='rejected')
     assert code == 3 and events[-1]['status'] == 'BLOCKED'
-    assert len(saved) == 1 and len(views) == 1
+    assert len(saved) == 1 and len(views) == 2
     assert events[-1]['message'].startswith('Posting Program Pemeriksaan belum berhasil.')
 
 
@@ -726,7 +745,7 @@ def test_worker_post_cleanup_failure_after_dispatch_emits_error(tmp_path, monkey
     code, events, requests_seen, saved, views, closed = _run_worker_save(
         monkeypatch, tmp_path, close_error=OSError('synthetic close failure'))
     assert code == 1 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
+    assert len(saved) == 1 and len(views) == 3
     assert events[-1]['type'] == 'terminal'
     assert events[-1]['status'] == 'ERROR'
     assert events[-1]['message'] == 'Posting Program Pemeriksaan gagal.'
