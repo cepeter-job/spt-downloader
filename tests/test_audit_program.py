@@ -43,7 +43,12 @@ def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
     save_draft(path, original)
     assert load_draft(path) == original
     record = json.loads(path.read_text(encoding='utf-8'))
-    assert record['schema_version'] == 1
+    assert record['schema_version'] == 2
+    assert record['document_version'] == {'code': 'Normal', 'caption': 'Normal'}
+    assert record['working_papers'] == [
+        {'code': 'WP_SDT_SD', 'caption': 'Kertas Kerja Bea Meterai'}]
+    assert record['positions'][0]['return_type'] == {'code': None, 'caption': 'SPT sintetis'}
+    assert isinstance(record['catalog_digest'], str) and len(record['catalog_digest']) == 64
     assert record['documents_to_borrow'] == [
         {'document': 'Buku besar sintetis', 'remark': 'Salinan sintetis'},
         {'document': 'Catatan rapat sintetis', 'remark': ''},
@@ -53,6 +58,88 @@ def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
     save_draft(path, updated)
     assert load_draft(path) == updated
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_v1_draft_file_loads_and_resaves_as_schema_version_2(tmp_path):
+    from spt_desktop.audit_program import draft_to_record, load_draft, save_draft
+
+    original = draft()
+    record = {'schema_version': 1, **draft_to_record(original)}
+    path = tmp_path / 'draft.json'
+    path.write_text(json.dumps(record), encoding='utf-8')
+    assert load_draft(path) == original
+    save_draft(path, original)
+    reloaded = json.loads(path.read_text(encoding='utf-8'))
+    assert reloaded['schema_version'] == 2
+    assert reloaded['document_version'] == {'code': 'Normal', 'caption': 'Normal'}
+
+
+def test_v2_round_trip_resolves_captions_by_code(tmp_path):
+    import copy
+
+    from spt_desktop.audit_program import load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    original = draft()
+    save_draft(path, original)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    renamed = copy.deepcopy(record)
+    renamed['document_version'] = {'code': 'Normal', 'caption': 'Caption lama'}
+    renamed['working_papers'] = [{'code': 'WP_SDT_SD', 'caption': 'Kertas Kerja lama'}]
+    path.write_text(json.dumps(renamed), encoding='utf-8')
+    loaded = load_draft(path)
+    assert loaded.document_version == 'Normal'
+    assert loaded.working_papers == ('Kertas Kerja Bea Meterai',)
+    assert loaded == original
+
+
+def test_v2_load_refuses_codes_missing_from_catalog(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['working_papers'] = [{'code': 'WP_REMOVED', 'caption': 'Kertas Kerja lama'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='papers'):
+        load_draft(path)
+
+    record = json.loads((tmp_path / 'draft.json').read_text(encoding='utf-8'))
+    record['document_version'] = {'code': 'Removed', 'caption': 'Normal'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='version'):
+        load_draft(path)
+
+
+def test_v2_catalog_digest_mismatch_still_loads_by_code(tmp_path, monkeypatch):
+    from spt_desktop import audit_program as module
+    from spt_desktop.audit_program import load_draft, save_draft
+
+    records = []
+    monkeypatch.setattr(module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    path = tmp_path / 'draft.json'
+    original = draft()
+    save_draft(path, original)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['catalog_digest'] = '0' * 64
+    path.write_text(json.dumps(record), encoding='utf-8')
+    assert load_draft(path) == original
+    assert records == [('audit_program.draft_catalog_mismatch', {'level': 'WARNING'})]
+
+
+def test_catalog_digest_tracks_catalog_changes():
+    import copy
+
+    from spt_desktop.audit_program import catalog_digest
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    entries = load_bundled_catalog()
+    digest = catalog_digest(entries)
+    assert digest == catalog_digest(load_bundled_catalog())
+    changed = copy.deepcopy(entries)
+    changed['methods']['AUDIT_METHODS_01'] = 'Langsung lain'
+    assert catalog_digest(changed) != digest
 
 
 @pytest.mark.parametrize('suffix', ('?next=1', '#doc', '/'))
@@ -153,8 +240,8 @@ def test_template_saves_and_loads_partial_editor_values(tmp_path):
                          business_process='Catatan template')
     save_template(path, partial)
     record = json.loads(path.read_text(encoding='utf-8'))
-    assert record['schema_version'] == 1
-    assert record['purpose'] == 'Template sintetis'
+    assert record['schema_version'] == 2
+    assert record['purpose'] == {'code': None, 'caption': 'Template sintetis'}
     assert record['case_url'] == ''
     assert record['working_papers'] == []
     assert record['positions'] == []
