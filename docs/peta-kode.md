@@ -217,9 +217,16 @@ selected Slice F (#603): the remaining PPh21 synthetic support modules
 preserved, imported as `support.support_pph21_<module>`; measurement found
 no ratchet, offline-contract, coverage, portable, or observer-boundary
 entries for this group and no outgoing test-module imports, so no
-path-sensitive baseline remap was required. Corporate-native support (imports
-test modules), L observer fixtures, and the Masa cluster remain deferred
-pending a post-Slice-F reassessment.
+path-sensitive baseline remap was required (the template `REFERENCE`
+`__file__` anchor was re-pointed to `tests/fixtures/` on the fix commit).
+Post-Slice-F reassessment (#605) then measured every remaining candidate on
+merged Slice F and decided to **stop relocation pilots and leave the
+remaining modules flat**: corporate-native support imports `test_corporate_*`
+modules; L observer fixtures need ratchet/boundary remaps; the Masa cluster,
+JSON support, and login/browser helpers have 62–118 importer files. Revisit
+only on new evidence (test-import decoupling, a settled ratchet baseline, or
+a newly measured low-fan-in coherent cluster scanned for `__file__`
+anchors); no Slice G is authorized by the pilot evidence.
 
 <a id="4-kenali-bukti-yang-sedang-dibaca"></a>
 ## 4. Recognize the evidence being read
