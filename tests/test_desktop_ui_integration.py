@@ -1617,7 +1617,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
     assert editor._snapshot().positions == (AuditPosition(
-        WORKING_PAPERS[0], 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01'),)
+        WORKING_PAPERS[0], 'ICT_RCITR', 'EWS_SDT_SD_TOT01_ACC01'),)
     assert editor.position_table.selection() == ('0',)
 
     tool_buttons(editor)[copy_text('audit_program.edit_position')].invoke()
@@ -1646,7 +1646,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     root.update()
     assert editor._position_dialog is None
     assert editor._snapshot().positions == (AuditPosition(
-        WORKING_PAPERS[0], 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC02'),)
+        WORKING_PAPERS[0], 'ICT_RCITR', 'EWS_SDT_SD_TOT01_ACC02'),)
 
     tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
     assert editor._snapshot().positions == ()
