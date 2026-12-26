@@ -322,6 +322,17 @@ def _save_terminal(outcome, messages):
     return 'BLOCKED', messages['blocked'], 3, 10
 
 
+def _refused_message(save, error, messages):
+    # An unmapped reference code means the local catalog is behind the
+    # live one; point the operator at Sync Data Coretax instead of the
+    # generic blocked copy.
+    if save and error.reason == 'stale':
+        return messages['stale']
+    if error.reason == 'mapping':
+        return messages.get('mapping_blocked', messages['blocked'])
+    return messages['blocked']
+
+
 def run_audit_program_load(payload, root, job_id, browser, headless, emit, check_cancel,
                            requests, *, playwright_factory):
     """Load, save (post), or refresh the Audit Program reference catalog."""
@@ -376,16 +387,7 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
     except AuditProgramRefused as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
                            error=error, level='ERROR', audit_program_refusal_reason=error.reason)
-        # An unmapped reference code means the local catalog is behind the
-        # live one; point the operator at Sync Data Coretax instead of the
-        # generic blocked copy.
-        if save and error.reason == 'stale':
-            message = messages['stale']
-        elif error.reason == 'mapping':
-            message = messages.get('mapping_blocked', messages['blocked'])
-        else:
-            message = messages['blocked']
-        return finish('BLOCKED', message, 3)
+        return finish('BLOCKED', _refused_message(save, error, messages), 3)
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
                            error=error, level='ERROR')

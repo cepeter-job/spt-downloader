@@ -494,6 +494,33 @@ def _v2_position_record(row, papers, returns, methods, techniques):
     }
 
 
+def _v2_catalog_values(entries):
+    """Resolve the six catalog sections one schema version 2 record needs."""
+    return (
+        _catalog_values(entries, 'document_versions', 'version'),
+        _catalog_values(entries, 'working_papers', 'papers'),
+        _catalog_values(entries, 'return_sheet_types', 'position'),
+        _catalog_values(entries, 'methods', 'position'),
+        _catalog_values(entries, 'techniques', 'position'),
+        _catalog_labels(entries, 'audit_purposes'),
+    )
+
+
+def _v2_check_scalars(record):
+    for key in ('case_url', 'period_start', 'period_end', 'business_process', 'attachments'):
+        if not _valid_text(record[key]):
+            raise AuditDraftError('file')
+
+
+def _v2_paper_captions(pairs, papers):
+    captions = []
+    for pair in pairs:
+        if not _valid_pair(pair) or pair['code'] not in papers:
+            raise AuditDraftError('papers')
+        captions.append(papers[pair['code']])
+    return captions
+
+
 def _v2_to_record(record, entries):
     """Resolve one schema version 2 record back to the caption record shape."""
     if record.keys() != _V2_RECORD_KEYS:
@@ -501,15 +528,8 @@ def _v2_to_record(record, entries):
     if (not isinstance(record['catalog_digest'], str)
             or not _DIGEST.fullmatch(record['catalog_digest'])):
         raise AuditDraftError('file')
-    for key in ('case_url', 'period_start', 'period_end', 'business_process', 'attachments'):
-        if not _valid_text(record[key]):
-            raise AuditDraftError('file')
-    versions = _catalog_values(entries, 'document_versions', 'version')
-    papers = _catalog_values(entries, 'working_papers', 'papers')
-    returns = _catalog_values(entries, 'return_sheet_types', 'position')
-    methods = _catalog_values(entries, 'methods', 'position')
-    techniques = _catalog_values(entries, 'techniques', 'position')
-    purposes = _catalog_labels(entries, 'audit_purposes')
+    _v2_check_scalars(record)
+    versions, papers, returns, methods, techniques, purposes = _v2_catalog_values(entries)
     if (not _valid_pair(record['document_version'])
             or record['document_version']['code'] not in versions):
         raise AuditDraftError('version')
@@ -518,11 +538,6 @@ def _v2_to_record(record, entries):
     purpose = _resolved_caption(record['purpose'], purposes)
     if not isinstance(record['working_papers'], list):
         raise AuditDraftError('file')
-    paper_captions = []
-    for pair in record['working_papers']:
-        if not _valid_pair(pair) or pair['code'] not in papers:
-            raise AuditDraftError('papers')
-        paper_captions.append(papers[pair['code']])
     if not isinstance(record['positions'], list):
         raise AuditDraftError('file')
     if not isinstance(record['documents_to_borrow'], list):
@@ -534,7 +549,7 @@ def _v2_to_record(record, entries):
         'purpose': purpose,
         'period_start': record['period_start'],
         'period_end': record['period_end'],
-        'working_papers': paper_captions,
+        'working_papers': _v2_paper_captions(record['working_papers'], papers),
         'positions': [
             _v2_position_record(row, papers, returns, methods, techniques)
             for row in record['positions']],

@@ -138,6 +138,59 @@ def parse_reference(payload, types=_REFERENCE_TYPE_NAMES):
     return groups
 
 
+def _reference_now(now):
+    """Default to the current WIB time; naive stamps read as Coretax-local WIB."""
+    if now is None:
+        return datetime.now(_WIB)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=_WIB)
+    return now
+
+
+def _live_section_entries(entries, now):
+    """Collect the live, validly captioned entries of one reference section."""
+    live = []
+    skipped = 0
+    for entry in entries:
+        if not _live(entry, now) or not _valid_label(entry.caption):
+            skipped += 1
+            continue
+        live.append(entry)
+    return live, skipped
+
+
+def _quarantined_values(live):
+    """Keep one caption per code, quarantining every ambiguous mapping.
+
+    A caption claimed by several distinct codes, or a code claiming several
+    distinct captions, is ambiguous: every mapping involved is skipped so the
+    kept set never depends on the response order, while exact duplicates
+    (same code and caption) still collapse.
+    """
+    code_captions = {}
+    caption_codes = {}
+    for entry in live:
+        code_captions.setdefault(entry.code, set()).add(entry.caption)
+        caption_codes.setdefault(entry.caption, set()).add(entry.code)
+    values = {}
+    skipped = 0
+    for entry in live:
+        if (len(code_captions[entry.code]) > 1
+                or len(caption_codes[entry.caption]) > 1
+                or entry.code in values):
+            skipped += 1
+            continue
+        values[entry.code] = entry.caption
+    return values, skipped
+
+
+def _section_values(reference, now, section):
+    """Build one catalog section; return its values and the total skipped count."""
+    live, skipped = _live_section_entries(reference[REFERENCE_TYPES[section]], now)
+    values, ambiguous = _quarantined_values(live)
+    return values, skipped + ambiguous
+
+
 def catalog_entries(reference, now=None):
     """Build the complete caption catalog from one live reference response.
 
@@ -152,32 +205,10 @@ def catalog_entries(reference, now=None):
     """
     if not isinstance(reference, dict) or set(reference) != set(REFERENCE_TYPE_NAMES):
         raise AuditCatalogError('catalog')
-    if now is None:
-        now = datetime.now(_WIB)
-    elif now.tzinfo is None:
-        now = now.replace(tzinfo=_WIB)
+    now = _reference_now(now)
     result = {}
     for section in SECTIONS:
-        live = []
-        skipped = 0
-        for entry in reference[REFERENCE_TYPES[section]]:
-            if not _live(entry, now) or not _valid_label(entry.caption):
-                skipped += 1
-                continue
-            live.append(entry)
-        code_captions = {}
-        caption_codes = {}
-        for entry in live:
-            code_captions.setdefault(entry.code, set()).add(entry.caption)
-            caption_codes.setdefault(entry.caption, set()).add(entry.code)
-        values = {}
-        for entry in live:
-            if (len(code_captions[entry.code]) > 1
-                    or len(caption_codes[entry.caption]) > 1
-                    or entry.code in values):
-                skipped += 1
-                continue
-            values[entry.code] = entry.caption
+        values, skipped = _section_values(reference, now, section)
         if skipped:
             diagnostics.record('audit_program.catalog_entry_skipped', level='WARNING',
                                audit_program_catalog_section=section,

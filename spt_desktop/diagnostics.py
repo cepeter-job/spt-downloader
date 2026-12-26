@@ -685,6 +685,14 @@ def _error_summary(error):
     return result
 
 
+def _bounded_int_fields(fields, result, names, limit):
+    """Copy each non-negative integer field at or below ``limit`` unchanged."""
+    for name in names:
+        value = fields.get(name)
+        if type(value) is int and 0 <= value <= limit:
+            result[name] = value
+
+
 def _safe_fields(fields):
     # Pilih field aman dari allowlist; jangan ubah objek/pesan bebas menjadi teks
     # karena nilainya dapat memuat identitas pajak atau rahasia autentikasi.
@@ -693,30 +701,23 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) is str and value in allowed:
             result[name] = value
-    for name in COUNTERS:
-        value = fields.get(name)
-        if type(value) is int and 0 <= value <= 10_000_000:
-            result[name] = value
-    for name in ('mpn_request_first', 'mpn_request_rows', 'mpn_response_total',
-                 'mpn_expected_rows', 'mpn_actual_rows'):
-        value = fields.get(name)
-        if type(value) is int and 0 <= value <= 999_999_999:
-            result[name] = value
+    _bounded_int_fields(fields, result, COUNTERS, 10_000_000)
+    _bounded_int_fields(fields, result,
+                        ('mpn_request_first', 'mpn_request_rows', 'mpn_response_total',
+                         'mpn_expected_rows', 'mpn_actual_rows'), 999_999_999)
     filter_mask = fields.get('mpn_filter_default_mask')
     if type(filter_mask) is int and 0 <= filter_mask <= 63:
         result['mpn_filter_default_mask'] = filter_mask
     catalog_mask = fields.get('mpn_catalog_type_mask')
     if type(catalog_mask) is int and 0 <= catalog_mask <= 15:
         result['mpn_catalog_type_mask'] = catalog_mask
-    for name in ('kkp_ram_total_bytes', 'kkp_ram_free_bytes', 'kkp_commit_limit_bytes',
-                 'kkp_commit_available_bytes', 'kkp_chromium_working_set_bytes', 'kkp_chromium_private_bytes'):
-        value = fields.get(name)
-        if type(value) is int and 0 <= value <= 1 << 50:
-            result[name] = value
-    for name in ('kkp_owned_processes', 'kkp_chromium_processes', 'kkp_observed_remaining', 'kkp_identity_unknown'):
-        value = fields.get(name)
-        if type(value) is int and 0 <= value <= 256:
-            result[name] = value
+    _bounded_int_fields(fields, result,
+                        ('kkp_ram_total_bytes', 'kkp_ram_free_bytes', 'kkp_commit_limit_bytes',
+                         'kkp_commit_available_bytes', 'kkp_chromium_working_set_bytes',
+                         'kkp_chromium_private_bytes'), 1 << 50)
+    _bounded_int_fields(fields, result,
+                        ('kkp_owned_processes', 'kkp_chromium_processes', 'kkp_observed_remaining',
+                         'kkp_identity_unknown'), 256)
     for name, limit in (('kkp_cpu_percent', 100), ('kkp_page_reads_sec', 10_000_000),
                         ('kkp_pages_input_sec', 10_000_000)):
         value = fields.get(name)
@@ -781,10 +782,9 @@ def _safe_fields(fields):
     value = fields.get('duration_ms')
     if type(value) in (int, float) and 0 <= value <= 604_800_000:
         result['duration_ms'] = round(value, 2)
-    for name in ('kkp_response_chars', 'kkp_resource_encoded_bytes', 'kkp_resource_decoded_bytes'):
-        value = fields.get(name)
-        if type(value) is int and 0 <= value <= 1 << 30:
-            result[name] = value
+    _bounded_int_fields(fields, result,
+                        ('kkp_response_chars', 'kkp_resource_encoded_bytes',
+                         'kkp_resource_decoded_bytes'), 1 << 30)
     for name in ('cli_search_control_visible', 'headless',
                  'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
                  'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall',
