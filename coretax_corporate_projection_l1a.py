@@ -1,32 +1,60 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+
 from coretax_contract_literals import BALANCE_SHEET_SECTION, TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-from coretax_corporate_projection_base import coerce_ordered_sum
-L1A_COUNTS = _core.L1A_COUNTS
-L1A_KIND = _core.L1A_KIND
-L1A_ROOT = _core.L1A_ROOT
-L1A_WIDTHS = _core.L1A_WIDTHS
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_L1A_BALANCES = _core._L1A_BALANCES
-_L1A_BALANCE_CAPTIONS = _core._L1A_BALANCE_CAPTIONS
-_L1A_ORDER = _core._L1A_ORDER
-_L1A_SIGN_REVERSED_ASSETS = _core._L1A_SIGN_REVERSED_ASSETS
-_L1A_SUBTOTALS = _core._L1A_SUBTOTALS
-_L1A_TREE_FIELDS = _core._L1A_TREE_FIELDS
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _closed_form_complete,
+    _closed_form_expectation,
+    coerce_ordered_sum,
+)
+from coretax_json import ORIGIN, _CorporateNumber, _UnsupportedMetadata
+from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins seam in _apply_l1a and for the L1-D balance
+# layouts still owned by the unmigrated l1d slice (moved in the l1d vertical).
 _L1D_BALANCE_ROWS = _core._L1D_BALANCE_ROWS
 _L1D_FIELDS = _core._L1D_FIELDS
 _L1D_HEADERS = _core._L1D_HEADERS
 _L1D_MASKS = _core._L1D_MASKS
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_closed_form_complete = _core._closed_form_complete
-_closed_form_expectation = _core._closed_form_expectation
-_decimal = _core._decimal
-_evidence = _core._evidence
-_number = _core._number
-_presence_evidence = _core._presence_evidence
-re = _core.re
+
+# Submitted BC01 L1-A layout, independently observed on the owned Coretax panel.
+L1A_KIND = 'corporate-l1a-submitted-v1'
+L1A_ROOT = 'L1aFormData'
+L1A_WIDTHS = (10, 3, 3)
+L1A_COUNTS = (47, 33, 29)
+_L1A_ORDER = ('Penjualan', 4002, 4003, 4004, 'Dikurangi :', 4011, 4012, 4013, 4020,
+    'Harga Pokok Penjualan (HPP)', 5001, 5003, 5007, 5008, 5009, 5020, 4300, 4199,
+    'Beban Usaha', *range(5311, 5323), 5399, 5400, 4500, 'Pendapatan Non Usaha',
+    4501, 4503, 4511, 4599, 4600, 'Beban Non Usaha', 5405, 5409, 5421, 5499, 5500, 4700)
+_L1A_SUBTOTALS = {4004, 4020, 5020, 4300, 5400, 4500, 4600, 5500, 4700}
+_L1A_BALANCES = (
+    (('Aset Lancar', (1101, 1122, 1123, 1124, 1125, 1131, 1181, 1200, 1401, 1421, 1423, 1405, 1422, 1499)),
+     ('Aset Tidak Lancar', (1501, 1520, 1523, 1524, 1529, 1530, 1531, 1533, 1534, 1551, 1599,
+                           1600, 1601, 1611, 1651, 1658, 1698))),
+    (('Liabilitas Jangka Pendek', (2102, 2103, 2111, 2186, 2187, 2191, 2192, 2195, 2201, 2202, 2203, 2228)),
+     ('Liabilitas Jangka Panjang', (2301, 2303, 2304, 2312, 2322, 2321, 2998, 2999)),
+     ('Ekuitas', (3102, 3120, 3200, 3297, 3298, 3299))),
+)
+_L1A_BALANCE_CAPTIONS = {
+    1131: 'Cadangan Kerugian Penurunan Nilai - Aset Tidak Lancar',
+    1421: 'Biaya Dibayar di Muka',
+    1405: 'Aset yang Dimiliki Untuk Dijual',
+    1422: 'Pendapatan Diterima di Muka',
+    1520: 'Properti Investasi',
+    1523: 'Tanah dan Bangunan',
+    1524: 'Dikurangi : Akumulasi Penyusutan-Tanah dan Bangunan',
+    1529: 'Aset Tetap Lainnya',
+    1530: 'Dikurangi : Akumulasi Penyusutan-Aset Tetap Lainnya',
+    1531: 'Aset Biologis',
+    1533: 'Aset Hak Guna',
+    1534: 'Dikurangi: Akumulasi Penyusutan - Aset Hak Guna',
+    2312: 'Liabilitas Sewa Jangka Pendek',
+}
+_L1A_SIGN_REVERSED_ASSETS = {1131, 1524, 1530, 1534, 1601, 1658}
+_L1A_TREE_FIELDS = (*_L1D_FIELDS[:6], 'CorrectionCode', _L1D_FIELDS[-1])
 
 
 def _apply_l1a(binding, section, observed_forms, *, root, payload, record, event, contracts):
