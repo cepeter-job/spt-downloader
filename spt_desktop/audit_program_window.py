@@ -25,6 +25,7 @@ _PLAN = ('working_paper', 'return_type', 'position')
 _ERRORS = {
     'case': 'audit_program.error.case',
     'version': 'audit_program.error.version',
+    'purpose': 'audit_program.error.purpose',
     'period': 'audit_program.error.period',
     'papers': 'audit_program.error.papers',
     'position': 'audit_program.error.position',
@@ -43,9 +44,6 @@ class _AuditProgramCatalog:
 
     def _working_papers(self):
         return tuple(self._catalog['working_papers'].values())
-
-    def _document_versions(self):
-        return tuple(self._catalog['document_versions'].values())
 
     def _normal_version_caption(self):
         versions = self._catalog['document_versions']
@@ -92,8 +90,13 @@ class _AuditProgramCatalog:
                 selected.add(token)
         return selected
 
+    def _supported_versions(self):
+        # Until amendment profiles exist, only the Normal version is offered;
+        # every live path already refuses Perubahan/Perubahan Selanjutnya.
+        return (self._normal_version_caption(),)
+
     def _configure_catalog_choices(self):
-        self.version_entry.configure(values=self._document_versions())
+        self.version_entry.configure(values=self._supported_versions())
         self.purpose_entry.configure(values=(self._purpose_caption(),))
 
     def _lock_catalog_recovery_controls(self):
@@ -231,7 +234,7 @@ class _AuditProgramLayout:
         url = self._entry(panel, 'case_url', self.fields['case_url'], 0, 0)
         url.grid(columnspan=3)
         self.version_entry = self._entry(panel, 'document_version', self.fields['document_version'], 2, 0,
-                                         choices=self._document_versions(), readonly=True)
+                                         choices=self._supported_versions(), readonly=True)
         self.purpose_entry = self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
                                          choices=(self._purpose_caption(),))
         self.period_start_entry = self._entry(panel, 'period_start', self.fields['period_start'], 4, 0,

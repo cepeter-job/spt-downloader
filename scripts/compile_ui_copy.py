@@ -60,6 +60,7 @@ _DYNAMIC_UI_KEYS = frozenset({
     'audit_program.borrow.add', 'audit_program.borrow.edit',
     'audit_program.borrow.remove', 'audit_program.borrow.apply',
     'audit_program.error.case', 'audit_program.error.version', 'audit_program.error.period',
+    'audit_program.error.purpose',
     'audit_program.error.papers', 'audit_program.error.position',
     'audit_program.error.position_format', 'audit_program.error.mapping',
     'audit_program.error.duplicate',

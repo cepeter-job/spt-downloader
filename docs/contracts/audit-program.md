@@ -116,7 +116,11 @@ unmapped return type). When a working paper's frozen spec carries
 and refuses disallowed codes in drafts and payloads; no captured WP→return-type
 map exists in this repository, so every bundled spec stays `None`
 (unrestricted) until a reviewed capture records the per-working-paper
-restriction. The draft's exact case-routing link must also match
+restriction. Draft and template validation also check the audit purpose
+against the catalog `audit_purposes` section with the fixed `purpose` code
+(templates may leave it empty), and the editor offers only the `Normal`
+document version until amendment profiles exist. The draft's exact
+case-routing link must also match
 the loaded `CaseAggregateIdentifier`. Draft validation refuses duplicate
 positions — the same working paper, return type and position code twice — with
 the fixed `duplicate` code on save, load and posting confirmation, while the

@@ -205,6 +205,9 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
     versions = _catalog_values(catalog, 'document_versions', 'version')
     if draft.document_version not in versions.values():
         raise AuditDraftError('version')
+    purposes = _catalog_values(catalog, 'audit_purposes', 'purpose')
+    if draft.purpose not in purposes.values():
+        raise AuditDraftError('purpose')
     if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
             or draft.period_start > draft.period_end):
         raise AuditDraftError('period')
@@ -234,6 +237,11 @@ def validate_template(draft: AuditDraft, *, catalog=None) -> None:
     versions = _catalog_values(catalog, 'document_versions', 'version')
     if draft.document_version not in versions.values():
         raise AuditDraftError('version')
+    purposes = _catalog_values(catalog, 'audit_purposes', 'purpose')
+    # Templates keep partial editor values: an empty purpose stays allowed,
+    # a filled purpose must still be a catalog entry.
+    if draft.purpose and draft.purpose not in purposes.values():
+        raise AuditDraftError('purpose')
     if draft.period_start or draft.period_end:
         if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
                 or draft.period_start > draft.period_end):

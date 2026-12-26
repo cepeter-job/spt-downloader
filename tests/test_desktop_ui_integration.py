@@ -297,6 +297,18 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert not editor.winfo_exists() and app._audit_program_window is None
 
 
+def test_audit_program_offers_only_the_supported_normal_profile(window):
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    assert tuple(editor.version_entry.cget('values')) == ('Normal',)
+    assert editor.fields['document_version'].get() == 'Normal'
+    assert editor.fields['purpose'].get() == (
+        load_bundled_catalog()['audit_purposes']['COMPLIANCE'])
+
+
 def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
         window, tmp_path, monkeypatch):
     from spt_desktop import audit_program_window
@@ -308,7 +320,7 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
            '00000000-0000-4000-8000-000000000001')
     paper = WORKING_PAPERS[0]
-    draft = AuditDraft(url, 'Normal', 'Tujuan sintetis', '2025-01', '2025-12',
+    draft = AuditDraft(url, 'Normal', 'Menguji Kepatuhan', '2025-01', '2025-12',
                        (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
                                                 'EWS_SDT_SD_TOT01_ACC01'),))
     destination = tmp_path / 'audit-program.json'
@@ -330,7 +342,7 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     assert buttons[copy_text('audit_program.save')].instate(['disabled'])
     assert editor.post_button.instate(['disabled'])
 
-    replacement = AuditDraft(document_version='Normal', purpose='Tujuan template',
+    replacement = AuditDraft(document_version='Normal', purpose='Menguji Kepatuhan',
                              period_start='2025-01', period_end='2025-12')
     editor._populate(replacement)
     monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename', lambda **_: str(template))

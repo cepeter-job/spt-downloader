@@ -20,7 +20,7 @@ def draft():
     return AuditDraft(
         case_url=CASE_URL,
         document_version='Normal',
-        purpose='Tujuan sintetis',
+        purpose='Menguji Kepatuhan',
         period_start='2025-01',
         period_end='2025-12',
         working_papers=(paper,),
@@ -55,7 +55,8 @@ def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
         {'document': 'Catatan rapat sintetis', 'remark': ''},
     ]
 
-    updated = replace(original, document_version='Perubahan Selanjutnya', purpose='Tujuan pengganti')
+    updated = replace(original, document_version='Perubahan Selanjutnya',
+                      purpose='Menguji Kepatuhan')
     save_draft(path, updated)
     assert load_draft(path) == updated
     assert list(tmp_path.iterdir()) == [path]
@@ -217,6 +218,33 @@ def test_invalid_draft_does_not_replace_saved_file(tmp_path, changes, code):
     assert path.read_text(encoding='utf-8') == 'existing file'
 
 
+@pytest.mark.parametrize('changes', ({'purpose': 'Tujuan sintetis'}, {'purpose': ''}))
+def test_draft_purpose_must_be_a_catalog_entry(tmp_path, changes):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDraftError, draft, save_draft, validate_draft
+
+    with pytest.raises(AuditDraftError, match='purpose'):
+        validate_draft(replace(draft(), **changes))
+    path = tmp_path / 'draft.json'
+    with pytest.raises(AuditDraftError, match='purpose'):
+        save_draft(path, replace(draft(), **changes))
+    assert not path.exists()
+
+
+def test_template_purpose_must_be_a_catalog_entry_when_filled(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDraft, AuditDraftError, draft, save_template
+
+    path = tmp_path / 'template.json'
+    save_template(path, AuditDraft(period_start='2025-01', period_end='2025-12'))
+    with pytest.raises(AuditDraftError, match='purpose'):
+        save_template(tmp_path / 'filled.json',
+                      replace(draft(), case_url='', positions=(), purpose='Tujuan sintetis'))
+    assert not (tmp_path / 'filled.json').exists()
+
+
 def test_position_requires_its_selected_working_paper(tmp_path):
     from dataclasses import replace
 
@@ -373,12 +401,12 @@ def test_template_saves_and_loads_partial_editor_values(tmp_path):
     from spt_desktop.audit_program import AuditDraft, load_template, save_template
 
     path = tmp_path / 'template.json'
-    partial = AuditDraft(purpose='Template sintetis', period_start='2025-01', period_end='2025-12',
+    partial = AuditDraft(purpose='Menguji Kepatuhan', period_start='2025-01', period_end='2025-12',
                          business_process='Catatan template')
     save_template(path, partial)
     record = json.loads(path.read_text(encoding='utf-8'))
     assert record['schema_version'] == 2
-    assert record['purpose'] == {'code': None, 'caption': 'Template sintetis'}
+    assert record['purpose'] == {'code': 'COMPLIANCE', 'caption': 'Menguji Kepatuhan'}
     assert record['case_url'] == ''
     assert record['working_papers'] == []
     assert record['positions'] == []

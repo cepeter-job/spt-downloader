@@ -46,10 +46,14 @@ The first tab holds the case link and case metadata.
   live load and draft validation. Changing the link after a successful live
   load invalidates the live-data status and disables **Simpan Draft Lokal** until the next
   load succeeds.
-- **Document Version**: choices `Normal`, `Perubahan`, and `Perubahan
-  Selanjutnya`. Default `Normal`. The version is draft metadata; live load
-  accepts only the `Normal`/`COMPLIANCE` profile supported by the read path.
-- **Audit Purpose**: choice `Menguji Kepatuhan`. Prefilled.
+- **Document Version**: fixed to `Normal`; the read-only choice offers only the
+  `Normal` catalog caption until amendment profiles exist, because every live
+  path refuses `Perubahan` and `Perubahan Selanjutnya`. The version is draft
+  metadata; live load accepts only the `Normal`/`COMPLIANCE` profile supported
+  by the read path.
+- **Audit Purpose**: choice `Menguji Kepatuhan`. Prefilled. Draft and template
+  validation refuse any purpose that is not a catalog `audit_purposes` entry
+  (templates may still leave it empty).
 - **Start/End Tax Period**: format `YYYY-MM`. Prefilled and cannot be changed.
   The end period must be the same as or after the start period.
 
