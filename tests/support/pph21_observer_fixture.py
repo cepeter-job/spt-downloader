@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 from coretax_json import ORIGIN
 from coretax_json_capture import DetailJsonCapture
 from masa_json_fixtures import FOREIGN, RECORD, SCOPE, TAXPAYER, selected
-from support_pph21_dom import appendix_table, induk_tables
+from support.support_pph21_dom import appendix_table, induk_tables
 
 MAIN = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 ARTICLE = ORIGIN + '/returnsheets/id-ID/803.144030cf113a3ffb.js'

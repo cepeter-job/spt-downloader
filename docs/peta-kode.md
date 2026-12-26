@@ -208,7 +208,18 @@ same namespace package with filenames preserved, imported as
 `support.support_financial_<module>`; fresh measurement found no
 length/complexity ratchet keys, offline-contract paths, coverage-policy
 keys, portable-membership entries, or observer-boundary closure entries
-for this group, so no path-sensitive baseline remap was required.
+for this group, so no path-sensitive baseline remap was required. Dedicated
+reassessment after Slice E (#602) measured the remaining candidates and
+selected Slice F (#603): the remaining PPh21 synthetic support modules
+(`support_pph21_dom.py`, `support_pph21_grids.py`,
+`support_pph21_numeric.py`, `support_pph21_primary.py`,
+`support_pph21_template.py`) into the same namespace package with filenames
+preserved, imported as `support.support_pph21_<module>`; measurement found
+no ratchet, offline-contract, coverage, portable, or observer-boundary
+entries for this group and no outgoing test-module imports, so no
+path-sensitive baseline remap was required. Corporate-native support (imports
+test modules), L observer fixtures, and the Masa cluster remain deferred
+pending a post-Slice-F reassessment.
 
 <a id="4-kenali-bukti-yang-sedang-dibaca"></a>
 ## 4. Recognize the evidence being read
