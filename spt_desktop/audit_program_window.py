@@ -847,7 +847,8 @@ class _AuditProgramPositions:
                 ))
             try:
                 for item in updated:
-                    validate_position(item, self._selected_papers())
+                    validate_position(item, self._selected_papers(),
+                                      catalog=self._catalog)
             except AuditDraftError:
                 error.set(copy_text('audit_program.error.position'))
                 return
@@ -912,7 +913,8 @@ class _AuditProgramPositions:
             self.status.set(copy_text('audit_program.import.error'))
             return
         try:
-            report = parse_positions_csv(text, working_papers=papers)
+            report = parse_positions_csv(text, working_papers=papers,
+                                         catalog=self._catalog)
         except AuditDraftError as error:
             code = str(error)
             if code in _ERRORS:

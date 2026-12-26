@@ -43,13 +43,15 @@ class CsvRowReport:
     error: str | None
 
 
-def parse_positions_csv(text, *, working_papers):
+def parse_positions_csv(text, *, working_papers, catalog=None):
     """Validate CSV text row by row without changing any draft state.
 
     The first row must be the exact column header. Every data row is checked
     with the shared ``validate_position`` validator against the currently
-    selected working papers; blank lines are skipped. Returns one report row
-    per data line in file order.
+    selected working papers and the caller's catalog — the editor passes its
+    active catalog so a synced catalog's codes are accepted and removed codes
+    are refused exactly like a manually edited row; blank lines are skipped.
+    Returns one report row per data line in file order.
     """
     if not isinstance(text, str) or len(text) > _MAX_CSV_TEXT:
         raise AuditDraftError('size')
@@ -76,7 +78,7 @@ def parse_positions_csv(text, *, working_papers):
             assignee=values['PIC'],
         )
         try:
-            validate_position(position, working_papers)
+            validate_position(position, working_papers, catalog)
         except AuditDraftError as error:
             report.append(CsvRowReport(number, None, str(error)))
             continue

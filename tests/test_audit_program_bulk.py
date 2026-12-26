@@ -136,3 +136,26 @@ def test_position_code_pattern_accepts_every_registry_prefix_and_only_that_shape
     assert _POSITION_CODE.fullmatch('EWS_SDT_SD__TOT04_ACC04') is None
     assert _POSITION_CODE.fullmatch('EWS_SDT_SD_TOT4_ACC04') is None
     assert _POSITION_CODE.fullmatch('EWS_SDT_SD_TOT04_ACC04_X') is None
+
+
+def test_parse_positions_csv_validates_return_types_against_the_active_catalog():
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+    from spt_desktop.audit_program_bulk import parse_positions_csv
+
+    bundled = load_bundled_catalog()
+    active = {**bundled, 'return_sheet_types': {
+        **bundled['return_sheet_types'], 'TEST_RCITR': 'SPT Uji Katalog Aktif'}}
+    row = csv_text(f'{PAPER},SPT Uji Katalog Aktif,EWS_SDT_SD_TOT01_ACC01,,,,,')
+    # A code that only exists in the synced active catalog is accepted when the
+    # caller threads that catalog, and refused under the bundled default.
+    assert [entry.error for entry in parse_positions_csv(
+        row, working_papers=PAPERS, catalog=active)] == [None]
+    assert [entry.error for entry in parse_positions_csv(
+        row, working_papers=PAPERS)] == ['mapping']
+    # A bundled caption that the active catalog removed is refused too.
+    removed = {**bundled, 'return_sheet_types': {
+        code: caption for code, caption in bundled['return_sheet_types'].items()
+        if caption != 'SPT Masa PPN'}}
+    assert [entry.error for entry in parse_positions_csv(
+        csv_text(f'{PAPER},SPT Masa PPN,EWS_SDT_SD_TOT01_ACC01,,,,,'),
+        working_papers=PAPERS, catalog=removed)] == ['mapping']
