@@ -3107,17 +3107,37 @@ def test_audit_program_bulk_apply_rejects_invalid_results_without_changes(window
     root.update()
 
 
-def test_audit_program_duplicate_copies_each_selected_row(window):
+def test_audit_program_duplicate_skips_canonical_duplicates_and_reports_them(window):
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
     editor.position_table.selection_set('0', '2')
     root.update()
     editor.duplicate_button.invoke()
     root.update()
-    assert len(editor.positions) == 6
-    assert editor.positions[1] == editor.positions[2]
-    assert editor.positions[4] == editor.positions[5]
-    assert editor.positions[0] != editor.positions[3]
+    # An exact copy shares the canonical duplicate key with its own source
+    # row, so every copy of a distinct row is skipped instead of silently
+    # creating rows the strict validator refuses at draft save and posting.
+    assert [item.position for item in editor.positions] == [
+        'EWS_SDT_SD_TOT01_ACC01', 'EWS_SDT_SD_TOT02_ACC02', 'EWS_SDT_SD_TOT03_ACC03']
+    assert editor.status.get() == copy_text('audit_program.duplicate.skipped', count=2)
+
+
+def test_audit_program_duplicate_skips_copies_of_loaded_duplicate_rows(window):
+    from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
+
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    paper = WORKING_PAPERS[0]
+    # A tolerant live load can stage duplicate rows for repair; duplicating
+    # them must not add more unsavable copies.
+    editor.positions.append(AuditPosition(paper, 'SPT satu', 'EWS_SDT_SD_TOT01_ACC01'))
+    editor._show_positions()
+    editor.position_table.selection_set('0', '3')
+    root.update()
+    editor.duplicate_button.invoke()
+    root.update()
+    assert len(editor.positions) == 4
+    assert editor.status.get() == copy_text('audit_program.duplicate.skipped', count=2)
 
 
 def test_audit_program_csv_import_shows_dry_run_report_then_applies_valid_rows(
