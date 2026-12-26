@@ -320,8 +320,11 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     editor._populate(draft)
     monkeypatch.setattr(audit_program_window.filedialog, 'asksaveasfilename', lambda **_: str(template))
     buttons[copy_text('audit_program.save_template')].invoke()
-    assert json.loads(template.read_text(encoding='utf-8')) == {
-        'schema_version': 1, **draft_to_record(draft)}
+    written = json.loads(template.read_text(encoding='utf-8'))
+    assert written['schema_version'] == 2
+    assert written['document_version'] == {'code': 'Normal', 'caption': 'Normal'}
+    assert written['working_papers'] == [
+        {'code': 'WP_SDT_SD', 'caption': 'Kertas Kerja Bea Meterai'}]
     assert editor.status.get() == copy_text('audit_program.template_saved')
     assert buttons[copy_text('audit_program.save')].instate(['disabled'])
     assert editor.post_button.instate(['disabled'])
