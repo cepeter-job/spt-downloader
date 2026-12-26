@@ -413,7 +413,7 @@ def test_invalid_draft_does_not_replace_saved_file(tmp_path, changes, code):
 def test_draft_purpose_must_be_a_catalog_entry(tmp_path, changes):
     from dataclasses import replace
 
-    from spt_desktop.audit_program import AuditDraftError, draft, save_draft, validate_draft
+    from spt_desktop.audit_program import AuditDraftError, save_draft, validate_draft
 
     with pytest.raises(AuditDraftError, match='purpose'):
         validate_draft(replace(draft(), **changes))
@@ -426,7 +426,7 @@ def test_draft_purpose_must_be_a_catalog_entry(tmp_path, changes):
 def test_template_purpose_must_be_a_catalog_entry_when_filled(tmp_path):
     from dataclasses import replace
 
-    from spt_desktop.audit_program import AuditDraft, AuditDraftError, draft, save_template
+    from spt_desktop.audit_program import AuditDraft, AuditDraftError, save_template
 
     path = tmp_path / 'template.json'
     save_template(path, AuditDraft(period_start='2025-01', period_end='2025-12'))
@@ -451,7 +451,7 @@ def test_duplicate_positions_are_refused_on_save_and_load(tmp_path):
     from dataclasses import replace
 
     from spt_desktop.audit_program import (
-        AuditDraftError, draft, draft_to_record, load_draft, save_draft, validate_draft,
+        AuditDraftError, draft_to_record, load_draft, save_draft, validate_draft,
     )
 
     original = draft()
@@ -475,7 +475,7 @@ def test_duplicate_positions_are_refused_on_save_and_load(tmp_path):
 def test_distinct_positions_on_the_same_working_paper_are_accepted(tmp_path):
     from dataclasses import replace
 
-    from spt_desktop.audit_program import draft, load_draft, save_draft
+    from spt_desktop.audit_program import load_draft, save_draft
 
     original = draft()
     second = replace(original.positions[0], position='EWS_SDT_SD_TOT01_ACC02')
@@ -513,7 +513,7 @@ def test_shared_return_type_rule_accepts_captions_and_codes_only():
 def test_validate_position_enforces_the_shared_rules():
     from dataclasses import replace
 
-    from spt_desktop.audit_program import AuditDraftError, WORKING_PAPERS, draft, validate_position
+    from spt_desktop.audit_program import AuditDraftError, WORKING_PAPERS, validate_position
 
     paper = WORKING_PAPERS[0]
     base = draft().positions[0]
