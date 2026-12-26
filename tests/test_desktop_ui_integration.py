@@ -506,7 +506,6 @@ def test_audit_program_post_confirmation_shows_checklist_and_local_note(
 
 
 def test_audit_program_local_note_tabs_are_labelled_local_only(window):
-    import tkinter as tk
     import tkinter.ttk as ttk
 
     root, app, _, _ = window
@@ -1487,7 +1486,7 @@ def test_audit_program_case_change_invalidates_loaded_draft(window, tmp_path, mo
 
 
 def test_audit_program_position_dialog_refuses_duplicate_rows(window):
-    from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
+    from spt_desktop.audit_program import WORKING_PAPERS
 
     root, app, _, _ = window
     app.show_audit_program()
