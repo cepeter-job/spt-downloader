@@ -46,18 +46,23 @@ The first tab holds the case link and case metadata.
   live load and draft validation. Changing the link after a successful live
   load invalidates the live-data status and disables **Simpan Draft Lokal** until the next
   load succeeds.
-- **Document Version**: choices `Normal`, `Perubahan`, and `Perubahan
-  Selanjutnya`. Default `Normal`. The version is draft metadata; live load
-  accepts only the `Normal`/`COMPLIANCE` profile supported by the read path.
-- **Audit Purpose**: choice `Menguji Kepatuhan`. Prefilled.
+- **Document Version**: fixed to `Normal`; the read-only choice offers only the
+  `Normal` catalog caption until amendment profiles exist, because every live
+  path refuses `Perubahan` and `Perubahan Selanjutnya`. The version is draft
+  metadata; live load accepts only the `Normal`/`COMPLIANCE` profile supported
+  by the read path.
+- **Audit Purpose**: choice `Menguji Kepatuhan`. Prefilled. Draft and template
+  validation refuse any purpose that is not a catalog `audit_purposes` entry
+  (templates may still leave it empty).
 - **Start/End Tax Period**: format `YYYY-MM`. Prefilled and cannot be changed.
   The end period must be the same as or after the start period.
 
 ### Pemahaman Proses Bisnis Wajib Pajak tab
 
 - The **Taxpayer Business Process Understanding** text area is a local draft
-  note. The payload builder does not send it; original Coretax rows are
-  preserved when the payload is built. Live load does not fill this text area.
+  note and is labelled **Catatan lokal – tidak dikirim ke Coretax**. The
+  payload builder does not send it; original Coretax rows are preserved when
+  the payload is built. Live load does not fill this text area.
 
 ### Pos-pos SPT yang Akan Diperiksa tab
 
@@ -67,9 +72,19 @@ The first tab holds the case link and case metadata.
   draft is saved and opened again.
 - **Position table** shows Working Paper, SPT Type, and SPT Position columns.
 - **Tambah Pos** opens the position dialog for a selected working paper, SPT
-  Type, and SPT Position. **Terapkan** validates and then adds or replaces the
-  row; **Tutup** or `Escape` cancels without changing the list. Editing a plan
-  row preserves its description fields.
+  Type, and SPT Position. **Jenis SPT** is a read-only choice filled from the
+  active reference catalog. **Terapkan** validates the row with the same shared
+  rules the payload builder uses — the selected working paper, a catalog Jenis
+  SPT, and a Pos SPT matching `EWS_<prefiks>_TOTnn_ACCnn` for that working
+  paper — and then adds or replaces the row; a malformed Pos SPT, an unknown
+  Jenis SPT, or a missing field is reported on the dialog error label before
+  the row is accepted. The Jenis SPT choices follow the working paper's frozen
+  spec: no captured per-working-paper restriction exists yet, so every working
+  paper currently offers the full catalog. **Terapkan** also refuses a
+  duplicate row — the same working paper, Jenis SPT, and Pos SPT already in the
+  table — with its own error message. **Tutup** or `Escape` cancels
+  without changing the list. Editing a plan row preserves its description
+  fields.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
   the selected row. Both are disabled while a section dialog is open or a live
   load is running.
@@ -107,9 +122,10 @@ The first tab holds the case link and case metadata.
 
 ### Lampiran tab
 
-- **Attachment Notes** is a local draft note. The payload builder does not send
-  it; original Coretax rows are preserved when the payload is built. Live load
-  does not fill this text area.
+- **Attachment Notes** is a local draft note and is labelled **Catatan lokal –
+  tidak dikirim ke Coretax**. The payload builder does not send it; original
+  Coretax rows are preserved when the payload is built. Live load does not
+  fill this text area.
 
 ### Bottom buttons
 
@@ -193,11 +209,14 @@ The first tab holds the case link and case metadata.
   posting.** when Coretax changed any of those fields after the load, so newer
   rows from a colleague can never be silently deleted. The confirmation dialog
   also shows how many rows Coretax added, removed, or changed since the load
-  (counts only, never row contents). Because the dialog can stay open for up
-  to a minute, the worker re-reads the form and re-verifies the digest
-  immediately after affirmative confirmation and refuses with the same message
-  before any write when Coretax changed during the dialog; it never retries.
-  On confirmation the worker
+  (counts only, never row contents), a non-blocking checklist of counts —
+  positions without method/procedure/PIC, selected working papers without
+  positions, and an empty borrow list — and a line noting that the
+  business-process and attachment notes are local-only and are not posted.
+  Because the dialog can stay open for up to a minute, the worker re-reads the
+  form and re-verifies the digest immediately after affirmative confirmation
+  and refuses with the same message before any write when Coretax changed
+  during the dialog; it never retries. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
   to verify the reviewed fields including borrow-document rows, the confirmed
   taxpayer/TIN identity, and preserved non-overlay fields. Only a matching

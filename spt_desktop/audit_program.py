@@ -18,6 +18,7 @@ import re
 from tempfile import NamedTemporaryFile
 
 from . import diagnostics
+from .audit_program_api import WORKING_PAPER_SPECS
 from .audit_program_catalog import (
     SECTIONS, AuditCatalogError, load_bundled_catalog,
 )
@@ -55,6 +56,25 @@ WORKING_PAPERS = (
 
 class AuditDraftError(ValueError):
     """A fixed UI error code for an invalid draft or case link."""
+
+
+# The frozen APG-11 registry is the single source of the per-working-paper
+# position prefix and return-type restriction; the draft model, the position
+# dialog and the payload builder all validate against it.
+_SPECS_BY_CODE = {spec.code: spec for spec in WORKING_PAPER_SPECS}
+
+
+def working_paper_spec(value, catalog=None):
+    """Return the frozen WorkingPaperSpec for one working-paper caption or code."""
+    entries = load_bundled_catalog() if catalog is None else catalog
+    papers = entries.get('working_papers') if isinstance(entries, dict) else None
+    if isinstance(papers, dict) and papers:
+        code = _code_for(value, papers)
+        if code is not None:
+            spec = _SPECS_BY_CODE.get(code)
+            if spec is not None:
+                return spec
+    raise AuditDraftError('papers')
 
 
 @dataclass(frozen=True)
@@ -120,12 +140,47 @@ def _validate_documents(documents) -> None:
         validate_document(document)
 
 
-def validate_position(position: AuditPosition, working_papers: tuple[str, ...]) -> None:
+def validate_return_type(value, working_paper, catalog=None):
+    """Shared catalog return-type rule for the dialog, drafts and payloads.
+
+    Accepts a catalog caption or its stable code and, when the working paper's
+    frozen spec restricts ``allowed_return_types``, requires the code to be in
+    that set. Raises ``AuditDraftError('mapping')`` for an unknown or
+    disallowed return type.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise AuditDraftError('mapping')
+    spec = working_paper_spec(working_paper, catalog)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    returns = entries.get('return_sheet_types') if isinstance(entries, dict) else None
+    if not isinstance(returns, dict) or not returns:
+        raise AuditDraftError('mapping')
+    code = _code_for(value, returns)
+    if code is None or (spec.allowed_return_types is not None
+                        and code not in spec.allowed_return_types):
+        raise AuditDraftError('mapping')
+    return value
+
+
+def validate_position_code(value, working_paper, catalog=None):
+    """Shared ``EWS_<prefix>_TOTnn_ACCnn`` position rule for every entry path."""
+    spec = working_paper_spec(working_paper, catalog)
+    if (not isinstance(value, str) or value != value.strip()
+            or re.fullmatch(r'EWS_' + spec.account_prefix + r'_TOT[0-9]{2}_ACC[0-9]{2}',
+                            value) is None):
+        raise AuditDraftError('position_format')
+    return value
+
+
+def validate_position(position: AuditPosition, working_papers: tuple[str, ...],
+                      catalog=None) -> None:
     if not isinstance(position, AuditPosition) or not _has_valid_text(position):
         raise AuditDraftError('text')
     if (position.working_paper not in working_papers
             or not position.return_type.strip() or not position.position.strip()):
         raise AuditDraftError('position')
+    validate_return_type(position.return_type, position.working_paper, catalog)
+    validate_position_code(position.position, position.working_paper, catalog)
 
 
 def _has_valid_text(record, *, exclude=()) -> bool:
@@ -150,6 +205,9 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
     versions = _catalog_values(catalog, 'document_versions', 'version')
     if draft.document_version not in versions.values():
         raise AuditDraftError('version')
+    purposes = _catalog_values(catalog, 'audit_purposes', 'purpose')
+    if draft.purpose not in purposes.values():
+        raise AuditDraftError('purpose')
     if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
             or draft.period_start > draft.period_end):
         raise AuditDraftError('period')
@@ -162,7 +220,11 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
     if not isinstance(draft.positions, tuple) or (require_positions and not draft.positions):
         raise AuditDraftError('position')
     for position in draft.positions:
-        validate_position(position, draft.working_papers)
+        validate_position(position, draft.working_papers, catalog)
+    keys = [(position.working_paper, position.return_type, position.position)
+            for position in draft.positions]
+    if len(set(keys)) != len(keys):
+        raise AuditDraftError('duplicate')
 
 
 def validate_template(draft: AuditDraft, *, catalog=None) -> None:
@@ -175,6 +237,11 @@ def validate_template(draft: AuditDraft, *, catalog=None) -> None:
     versions = _catalog_values(catalog, 'document_versions', 'version')
     if draft.document_version not in versions.values():
         raise AuditDraftError('version')
+    purposes = _catalog_values(catalog, 'audit_purposes', 'purpose')
+    # Templates keep partial editor values: an empty purpose stays allowed,
+    # a filled purpose must still be a catalog entry.
+    if draft.purpose and draft.purpose not in purposes.values():
+        raise AuditDraftError('purpose')
     if draft.period_start or draft.period_end:
         if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
                 or draft.period_start > draft.period_end):
@@ -187,7 +254,7 @@ def validate_template(draft: AuditDraft, *, catalog=None) -> None:
     if not isinstance(draft.positions, tuple):
         raise AuditDraftError('position')
     for position in draft.positions:
-        validate_position(position, draft.working_papers)
+        validate_position(position, draft.working_papers, catalog)
 
 
 def _catalog_labels(catalog, section):
