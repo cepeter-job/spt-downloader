@@ -47,8 +47,6 @@ VENDOR_SOURCE = resolve_role_url('vendor', ORIGIN + '/returnsheets/id-ID/vendor.
 
 BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE))
 L7_NEGATIVE_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
-L7_OWNER_CHAIN = ['rshshr-corporate-income-tax-return', 'rshshr-citr-l7-form',
-                  'rsh-citr-l7-grid1', 'p-table', 'table']
 L11C_BUILD_DIGESTS = {**BUILD_DIGESTS, **_corporate_pins((VENDOR_SOURCE,))}
 L10C_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 L1D_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
@@ -148,8 +146,6 @@ INDUK_INACTIVE_FIELDS = (
 
 
 L7_ROOT = 'CalculationOfFiscalLossCompensation'
-L7_BODY = 'FiscalNetProfitAndLossCompensation'
-L7_SUFFIXES = ('YearMinus4', 'YearMinus3', 'YearMinus2', 'YearMinus1', 'YearCurrent', 'YearNext')
 L2_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 # L9 recap amounts are stored verbatim by the owner while the twelve reduction
 # operands are whole-rupiah `Math.round` results, so a recap total may carry at
@@ -799,7 +795,14 @@ _SLICE_EXPORTS = {
     },
     'coretax_corporate_projection_l7': {
         '_l7_negative_profile', '_l7_source_contract', 'l7_headers', 'l7_projection_complete',
-        'project_l7'
+        'project_l7',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # adapter/test function-level imports of the moved L7 constants work.
+        # L7_ROOT is intentionally not moved: the inline L7 branch of the core
+        # apply_projections dispatcher and the induk slice still consume the
+        # canonical core definition.
+        'L7_BODY', 'L7_OWNER_CHAIN', 'L7_SUFFIXES',
     },
     'coretax_corporate_projection_l8': {
         '_apply_l8', '_l8_source_contract', 'l8_projection_complete', 'project_l8'

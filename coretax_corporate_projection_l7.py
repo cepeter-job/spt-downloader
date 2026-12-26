@@ -1,19 +1,37 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+
 import coretax_corporate_projection as _core
-L7_BODY = _core.L7_BODY
-L7_OWNER_CHAIN = _core.L7_OWNER_CHAIN
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _closed_form_complete,
+    _closed_form_expectation,
+)
+from coretax_json import _CorporateNumber, _UnsupportedMetadata
+from coretax_masa_bindings import _evidence, _number
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins pin/url calls in _l7_negative_profile (the
+# observer/pin tests monkeypatch projection._current_urls/_corporate_pins), and
+# for core-resident bridges that have not moved yet:
+#   * L7_ROOT remains a core definition because the inline L7 branch of the
+#     core apply_projections dispatcher and the induk slice both consume that
+#     same canonical root constant;
+#   * _integer is shared by the core apply_projections L7 branch, this slice and
+#     the induk slice, and _year is core-defined beside it. Both stay core
+#     bridges until the l7 apply/helper extraction in the endgame PR.
+# l7 has no bind_corporate_reference_catalogs call and no inline project_l7
+# self-call: the core dispatcher reaches project_l7/_l7_negative_profile through
+# the core wrapper functions. The endgame removes these bridges once the inline
+# L7 apply branch and the shared numeric/year helpers leave the compatibility core.
 L7_ROOT = _core.L7_ROOT
-L7_SUFFIXES = _core.L7_SUFFIXES
-_CorporateNumber = _core._CorporateNumber
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_closed_form_complete = _core._closed_form_complete
-_closed_form_expectation = _core._closed_form_expectation
-_evidence = _core._evidence
 _integer = _core._integer
-_number = _core._number
 _year = _core._year
-re = _core.re
+
+L7_OWNER_CHAIN = ['rshshr-corporate-income-tax-return', 'rshshr-citr-l7-form',
+                  'rsh-citr-l7-grid1', 'p-table', 'table']
+L7_BODY = 'FiscalNetProfitAndLossCompensation'
+L7_SUFFIXES = ('YearMinus4', 'YearMinus3', 'YearMinus2', 'YearMinus1', 'YearCurrent', 'YearNext')
 
 
 def _l7_negative_profile(binding, *, root, payload, record, event, route, table):
