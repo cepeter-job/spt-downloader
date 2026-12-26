@@ -74,20 +74,6 @@ INDUK_IDENTITY_FIELDS = (
     ('A. IDENTITAS WAJIB PAJAK', 'PhoneNumber', '4. Nomor Telepon'),
 )
 INDUK_UNPROJECTED_REASON = 'unprojected_induk_captions'
-L10A_ROOT = 'DeclarationTransactionRelatedParties'
-L10A_GRID_ENDPOINT = CORPORATE_L10A_GRID_URL
-L10A_GRID_NAME = 'L10-A/l10a-grid'
-L10A_REACQUIRED_KIND = 'corporate-l10a-reacquired-v1'
-# The pinned L10-A panel owns no scalar body control: it remembers the declared
-# root but only re-reads PeriodYear/CollectorTin from outer baseFormData.
-# All worksheet body data belongs to the independent l10a-grid response.
-# Columns and captions are read from that owner's initColumn()/ngOnChanges.
-L10A_COLUMNS = ('Name', 'TIN', 'Country', 'RelationshipCode', 'BusinessActivity',
-                'TypeOfTransaction', 'TransactionValue', 'PricingMethod', 'ReasonPricingMethod')
-# Row 2 of the approved L10-A sheet, in the reviewed grid order.
-L10A_HEADERS = ['Nama', 'NPWP/TIN', 'Negara', 'BENTUK HUBUNGAN', 'Kegiatan Usaha',
-                'Jenis Transaksi', 'NILAI TRANSAKSI (Rupiah)',
-                'METODE PENENTUAN HARGA TRANSFER YANG DIGUNAKAN', 'ALASAN PENGGUNAAN METODE']
 
 
 L9_ROOT = 'RecapitulationFiscalDepreciationAmortization'
@@ -413,23 +399,6 @@ _INDUK_BASE_IDENTITY = ('PeriodYear', 'PeriodMonthStart', 'PeriodMonthEnd', 'Ret
 
 
 
-L10A_LABELS = {'Country': 'COUNTRY_CODE',
-               'TypeOfTransaction': 'TRANSACTION_TYPE', 'PricingMethod': 'PRICING_METHOD'}
-# The relationship code is not exposed as a live reference request; the portal
-# resolves it from its own reviewed enum. Pinned from the portal's
-# RELATIONSHIP_TYPE catalog (Pasal 18 ayat (4) huruf a-c, Pasal 9 ayat (1)).
-L10A_RELATIONSHIP_LABELS = {
-    'CIT_RT_01': 'Hubungan istimewa karena kepemilikan saham/ penyertaan sebagaimana '
-                 'diatur oleh Pasal 18 ayat (4) huruf a UU Pajak Penghasilan',
-    'CIT_RT_02': 'Hubungan istimewa karena penguasaan sebagaimana diatur oleh '
-                 'Pasal 18 ayat (4) huruf b UU Pajak Penghasilan',
-    'CIT_RT_03': 'Hubungan istimewa karena hubungan keluarga sebagaimana diatur oleh '
-                 'Pasal 18 ayat (4) huruf c UU Pajak Penghasilan',
-    'CIT_RT_04': 'Hubungan istimewa karena pengendalian sebagaimana diatur oleh '
-                 'Pasal 9 ayat (1) Perjanjian Penghindaran Pajak Berganda (tax treaty) '
-                 'antara Indonesia dengan negara domisili pihak yang mempunyai '
-                 'hubungan istimewa dengan wajib pajak',
-}
 L10A_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 
 
@@ -879,7 +848,12 @@ _SLICE_EXPORTS = {
     'coretax_corporate_projection_l10a': {
         '_apply_l10a', '_apply_l10a_populated', '_l10a_grid_binding', '_l10a_number',
         '_l10a_page_source', '_l10a_reviewed_query', '_l10a_source_contract', '_l10a_source_page',
-        'l10a_projection_complete', 'project_l10a', 'project_l10a_populated'
+        'l10a_projection_complete', 'project_l10a', 'project_l10a_populated',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level L10A_HEADERS/L10A_LABELS/... import works.
+        'L10A_COLUMNS', 'L10A_GRID_ENDPOINT', 'L10A_GRID_NAME', 'L10A_HEADERS',
+        'L10A_LABELS', 'L10A_REACQUIRED_KIND', 'L10A_RELATIONSHIP_LABELS', 'L10A_ROOT',
     },
     'coretax_corporate_projection_l10b': {
         '_apply_l10b', '_l10b_pins', 'l10b_nondisplay_covered',
