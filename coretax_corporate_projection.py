@@ -74,44 +74,6 @@ INDUK_IDENTITY_FIELDS = (
 INDUK_UNPROJECTED_REASON = 'unprojected_induk_captions'
 
 
-L9_ROOT = 'RecapitulationFiscalDepreciationAmortization'
-# Approved L9 recap totals: template sheet rows 226..228 and 259..261 hold these
-# six captions in column A and the amount in column H. Each one is the payload
-# control the pinned owner's `getFormData()` emits for that slot.
-L9_FIELDS = (
-    ('TotalFiscalDepreciationTangible', 'JUMLAH PENYUSUTAN FISKAL'),
-    ('TotalCommercialDepreciationTangible', 'JUMLAH PENYUSUTAN KOMERSIAL'),
-    ('DiferencesDepreciationTangible', 'SELISIH PENYUSUTAN'),
-    ('TotalFiscalAmortization', 'JUMLAH AMORTISASI FISKAL'),
-    ('TotalCommercialAmortization', 'JUMLAH AMORTISASI KOMERSIAL'),
-    ('DiferencesAmortization', 'SELISIH AMORTISASI'),
-)
-# The pinned owner's twelve per-group grid totals, in `TotalTable1..12` order:
-# tables 1..7 are the tangible groups, 8..12 the intangible ones.
-L9_TABLE_TOTALS = tuple('TotalTable' + str(index) for index in range(1, 13))
-L9_KEYS = frozenset([name for name, _ in L9_FIELDS] + list(L9_TABLE_TOTALS))
-# Only the two differences may be negative; every other control is a sum.
-L9_SIGNED = frozenset(('DiferencesDepreciationTangible', 'DiferencesAmortization'))
-L9_UNPROJECTED_REASON = 'unprojected_l9_grid_rows'
-# The twelve grid requests the observer declares, in the order it appends them.
-L9_GRIDS = tuple(
-    ('L9/' + suffix + '/' + group, ORIGIN + '/returnsheet/api/loadcit/' + suffix)
-    for suffix, groups in (
-        ('l9-table-1-grid', ('Group 1', 'Group 2', 'Group 3', 'Group 4', 'Other Group')),
-        ('l9-table-2-grid', ('Permanent', 'Non-permanent')),
-        ('l9-table-3-grid', ('Group 1', 'Group 2', 'Group 3', 'Group 4', 'Other Group')))
-    for group in groups)
-L9_GRID_HEADERS = ['KODE HARTA', 'KELOMPOK/JENIS HARTA', 'BULAN/TAHUN PEROLEHAN',
-    'BIAYA PEROLEHAN (Rp)', 'NILAI SISA BUKU FISKAL PADA AWAL TAHUN (Rp)',
-    'METODE PENYUSUTAN/AMORTISASI / KOMERSIAL', 'METODE PENYUSUTAN/AMORTISASI / FISKAL',
-    'PENYUSUTAN/AMORTISASI FISKAL TAHUN INI (Rp)', 'KETERANGAN']
-L9_GRID_SPANS = [[7, 1, 1]]
-L9_GRID_COLUMNS = ('GroupAssetType', 'GroupAssetType', 'MonthYearAcquisition',
-    'AcquisitionPrice', 'RemainingBeginningValue', 'MethodCommercial', 'MethodFiscal',
-    'FiscalYearValue', 'Notes')
-L9_ROW_METADATA = frozenset(('GroupType', 'CodeOfAsset', 'RecordId', 'Index', 'Action'))
-L9_REFERENCE_KINDS = ('TANGIBLE_ASSET', 'COMMERCIAL_METHOD', 'FISCAL_METHOD',
-                      'GROUP_OF_BUILDINGS', 'INTANGIBLE_ASSET')
 L9_DETAIL_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 INDUK_SUBMITTED_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 # Caption-only template slots bind the actual amount input, NOT the radio
@@ -147,12 +109,6 @@ INDUK_INACTIVE_FIELDS = (
 
 L7_ROOT = 'CalculationOfFiscalLossCompensation'
 L2_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
-# L9 recap amounts are stored verbatim by the owner while the twelve reduction
-# operands are whole-rupiah `Math.round` results, so a recap total may carry at
-# most cents and may differ from its operand sum by a strictly sub-rupiah
-# fractional remainder. See `project_l9`.
-L9_CENTS = Decimal('0.01')
-L9_SUB_UNIT = Decimal(1)
 
 
 def _integer(value):
@@ -793,7 +749,20 @@ _SLICE_EXPORTS = {
     'coretax_corporate_projection_l9': {
         '_apply_l9', '_apply_l9_details', '_l9_amount', '_l9_fraction', '_l9_grid_number',
         '_l9_month', '_l9_source_contract', 'l9_grid_structure', 'l9_projection_complete',
-        'project_l9', 'project_l9_grid'
+        'project_l9', 'project_l9_grid',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> is slice.<name> and adapter/
+        # test function-level imports of the moved L9 constants keep working.
+        # Unlike L7_ROOT, all fourteen L9 constants move: the core dispatcher L9
+        # branch only calls the _apply_l9 wrapper (no bare core constant use),
+        # induk consumes none of them, and L9_CENTS/L9_SUB_UNIT are l9-only.
+        # No core-resident l9 integer helper is bridged; l9 uses
+        # _corporate_integer/_decimal/_number/_MAX_INTEGER directly. The pinned
+        # L9_DETAIL_BUILD_DIGESTS stays core with the other build digests.
+        'L9_ROOT', 'L9_FIELDS', 'L9_TABLE_TOTALS', 'L9_KEYS', 'L9_SIGNED',
+        'L9_UNPROJECTED_REASON', 'L9_GRIDS', 'L9_GRID_HEADERS', 'L9_GRID_SPANS',
+        'L9_GRID_COLUMNS', 'L9_ROW_METADATA', 'L9_REFERENCE_KINDS', 'L9_CENTS',
+        'L9_SUB_UNIT',
     },
 }
 
