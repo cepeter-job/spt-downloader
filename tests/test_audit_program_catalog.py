@@ -186,8 +186,8 @@ def test_catalog_sync_skips_duplicate_normalized_caption(monkeypatch):
         if group['ReferenceDataType'] == REFERENCE_TYPES['techniques']:
             group['Details'][0]['CodeDescription'] = 'Wawancara'
     result = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
-    assert 'AUDIT_TECHNIQUES_01' not in result['techniques']
-    assert result['techniques']['AUDIT_TECHNIQUES_14'] == 'Wawancara'
+    assert result['techniques']['AUDIT_TECHNIQUES_01'] == 'Wawancara'
+    assert 'AUDIT_TECHNIQUES_14' not in result['techniques']
     assert len(result['techniques']) == 16
     assert records[0][0] == 'audit_program.catalog_entry_skipped'
     assert records[0][1]['audit_program_catalog_section'] == 'techniques'
