@@ -141,10 +141,14 @@ def parse_reference(payload, types=_REFERENCE_TYPE_NAMES):
 def catalog_entries(reference, now=None):
     """Build the complete caption catalog from one live reference response.
 
-    Sections are independent: one expired, duplicated or invalid entry is
-    skipped with a per-section warning diagnostic (section name and skipped
-    count, never entry content) while structurally invalid input still
-    refuses the whole sync with the strict 'catalog' reason.
+    Sections are independent: one expired, duplicated, ambiguous or invalid
+    entry is skipped with a per-section warning diagnostic (section name and
+    skipped count, never entry content) while structurally invalid input still
+    refuses the whole sync with the strict 'catalog' reason. A caption claimed
+    by several distinct codes, or a code claiming several distinct captions,
+    is ambiguous: every mapping involved is quarantined so the kept set never
+    depends on the response order, while exact duplicates (same code and
+    caption) still collapse.
     """
     if not isinstance(reference, dict) or set(reference) != set(REFERENCE_TYPE_NAMES):
         raise AuditCatalogError('catalog')
@@ -154,18 +158,26 @@ def catalog_entries(reference, now=None):
         now = now.replace(tzinfo=_WIB)
     result = {}
     for section in SECTIONS:
-        values = {}
-        captions = set()
+        live = []
         skipped = 0
         for entry in reference[REFERENCE_TYPES[section]]:
-            if not _live(entry, now):
+            if not _live(entry, now) or not _valid_label(entry.caption):
                 skipped += 1
                 continue
-            if entry.code in values or not _valid_label(entry.caption) or entry.caption in captions:
+            live.append(entry)
+        code_captions = {}
+        caption_codes = {}
+        for entry in live:
+            code_captions.setdefault(entry.code, set()).add(entry.caption)
+            caption_codes.setdefault(entry.caption, set()).add(entry.code)
+        values = {}
+        for entry in live:
+            if (len(code_captions[entry.code]) > 1
+                    or len(caption_codes[entry.caption]) > 1
+                    or entry.code in values):
                 skipped += 1
                 continue
             values[entry.code] = entry.caption
-            captions.add(entry.caption)
         if skipped:
             diagnostics.record('audit_program.catalog_entry_skipped', level='WARNING',
                                audit_program_catalog_section=section,

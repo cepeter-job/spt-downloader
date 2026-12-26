@@ -160,8 +160,11 @@ The first tab holds the case link and case metadata.
   `COMPLIANCE` codes explicitly. Bundled defaults live in
   `resources/audit-program-catalog-default.json`. Catalog expiry is compared
   timezone-aware (`Z` as UTC, explicit offsets kept, naive stamps read as WIB),
-  single expired or duplicated entries are skipped with a per-section warning
-  instead of failing the whole sync, and a live load or posting that meets an
+  single expired, duplicated or ambiguous entries are skipped with a
+  per-section warning instead of failing the whole sync — a caption claimed by
+  several distinct codes, or a code claiming several distinct captions, is
+  quarantined as a whole so the kept catalog never depends on the response
+  order — and a live load or posting that meets an
   unknown SPT type reports that the local catalog is behind and asks the
   operator to run **Sync Data Coretax** first.
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has

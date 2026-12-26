@@ -287,9 +287,13 @@ code. The normal document-version default is selected by the `Normal` code and
 the purpose default by the `COMPLIANCE` code, not by server order. Catalog
 expiry is compared timezone-aware: a `ValidTo` ending in `Z` is UTC, an
 explicit offset is kept, and a naive stamp is read as Coretax server-local
-WIB. One expired, duplicated or invalid-label entry is skipped with a
-per-section warning diagnostic carrying the section name and skipped count
-(never entry content); a section left without live entries still refuses the
+WIB. One expired, duplicated, invalid-label or ambiguous entry is skipped with
+a per-section warning diagnostic carrying the section name and skipped count
+(never entry content): a caption claimed by several distinct codes, or a code
+claiming several distinct captions, is quarantined as a whole — every mapping
+involved is excluded — so the kept catalog never depends on the response
+order, while exact duplicates (same code and caption) still collapse; a
+section left without live entries still refuses the
 whole sync with the fixed `catalog` reason and names the section in the
 diagnostic.
 
