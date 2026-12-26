@@ -117,7 +117,8 @@ transport for `view`/`routing` and the write transport for `save`.
 The editor is divided into seven Coretax form section tabs: **Detail Kasus
 Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**, **Pos-pos SPT yang Akan
 Diperiksa**, **General and amendment items**, **Program Uraian Pemeriksaan**,
-**Rencana Peminjaman**, and **Lampiran**. The Pos-pos tab edits working-paper
+**Rencana Peminjaman**, and **Lampiran**. The active tab uses the same blue
+selected-tab highlight as the KKP selector. The Pos-pos tab edits working-paper
 selection and plan rows (working paper, SPT type, SPT position). The Program
 Uraian tab edits each plan row's description and presents Audit Technique as a
 multi-select catalog list, matching the live form's list-valued
@@ -125,9 +126,12 @@ multi-select catalog list, matching the live form's list-valued
 draft text and unknown tokens are still refused by payload mapping. The
 Rencana Peminjaman tab presents **Rencana Buku, Catatan, dan Dokumen yang Akan
 Dipinjam** as a multi-row table with add/edit/delete actions and a validated
-row dialog for document and remark; local drafts and templates store the rows
-as objects with `document` and `remark` keys, while legacy text values load as
-one row. The desktop editor
+row dialog for document and remark; the document name stays free text because
+no reviewed Coretax borrow-document reference catalog exists. Local drafts and
+templates store the rows as objects with `document` and `remark` keys, while
+legacy text values load as one row. The Lampiran tab states that upload is not
+supported and that existing Coretax attachment rows are preserved; attachment
+upload remains outside the Simpan exception. The desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating
 partial template

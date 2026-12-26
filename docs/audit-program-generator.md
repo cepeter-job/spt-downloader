@@ -96,7 +96,10 @@ The first tab holds the case link and case metadata.
 
 - **Plan for Books, Notes, and Documents to Borrow** is a multi-row table with
   **Dokumen yang Dipinjam** and **Keterangan** columns, matching the Coretax
-  `NamaBukuCatatanDanDokumenYangDipinjams` collection. **Tambah Dokumen** opens
+  `NamaBukuCatatanDanDokumenYangDipinjams` collection. **Dokumen yang Dipinjam**
+  is currently a free-text field because no reviewed Coretax reference catalog
+  for borrow-document choices has been captured; the dialog does not invent a
+  dropdown list. **Tambah Dokumen** opens
   the row dialog; **Terapkan** requires a non-empty document name and then adds
   or replaces the row; **Tutup** or `Escape` cancels without changing the list.
   **Ubah Dokumen** is active only when one row is selected, and **Hapus Dokumen**
@@ -107,6 +110,8 @@ The first tab holds the case link and case metadata.
 
 ### Lampiran tab
 
+- The tab shows an explicit local-note notice: document upload is not supported,
+  and existing Coretax attachment rows are preserved when posting.
 - **Attachment Notes** is a local draft note. The payload builder does not send
   it; original Coretax rows are preserved when the payload is built. Live load
   does not fill this text area.

@@ -279,6 +279,15 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     )
     assert [editor.notebook.tab(index, 'text') for index in range(editor.notebook.index('end'))] == list(expected_tabs)
     assert editor.notebook.tab(0, 'text') == copy_text('audit_program.tab.case') == expected_tabs[0]
+    import tkinter.ttk as ttk
+    assert editor.notebook.cget('style') == 'SPT.Audit.TNotebook'
+    style = ttk.Style(editor)
+    assert style.lookup('SPT.Audit.TNotebook.Tab', 'background', ('selected',)) == '#dbeafe'
+    assert style.lookup('SPT.Audit.TNotebook.Tab', 'foreground', ('selected',)) == '#1d4ed8'
+    attachments_tab = editor.nametowidget(editor.notebook.tabs()[6])
+    assert copy_text('audit_program.section.attachments_note') in [
+        widget.cget('text') for widget in attachments_tab.winfo_children()
+        if widget.winfo_class() == 'TLabel']
     xs = [button.winfo_x() for button in (
         editor.load_button, editor.template_button, editor.load_template_button, editor.sync_button)]
     assert len(set(xs)) == 4 and xs == sorted(xs)

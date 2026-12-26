@@ -320,7 +320,10 @@ class _AuditProgramSections:
 
     def _make_attachments_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        self.notes['attachments'] = self._text_area(panel, 'attachments', 0)
+        ttk.Label(panel, text=copy_text('audit_program.section.attachments_note'),
+                  style='SPT.TLabel', wraplength=self._px(640)).grid(
+            row=0, column=0, sticky='nw', pady=(0, self._px(8)))
+        self.notes['attachments'] = self._text_area(panel, 'attachments', 1, colspan=1)
 
 
 class _AuditProgramDocuments:
@@ -1152,7 +1155,12 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.post_button.state(['disabled'])
         self.post_button.pack(side='right', padx=(0, self._px(8)))
 
-        self.notebook = ttk.Notebook(shell)
+        style = ttk.Style(self)
+        style.configure('SPT.Audit.TNotebook.Tab', font='SPTBody')
+        style.map('SPT.Audit.TNotebook.Tab',
+                  foreground=[('selected', '#1d4ed8')], background=[('selected', '#dbeafe')],
+                  font=[('selected', 'SPTLabel')])
+        self.notebook = ttk.Notebook(shell, style='SPT.Audit.TNotebook')
         self.notebook.pack(fill='both', expand=True, pady=(self._px(10), 0))
         self._make_case_tab(self._tab(self.notebook, 'audit_program.tab.case'))
         self._make_business_tab(self._tab(self.notebook, 'audit_program.tab.business_process'))
