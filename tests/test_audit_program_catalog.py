@@ -90,7 +90,7 @@ def test_bundled_return_type_codes_decode():
     }
     for code, caption in entries.items():
         assert _decode_return_type(code) == caption
-        assert _return_code(caption) == code
+        assert _return_code(caption, 'WP_SDT_SD') == code
 
 
 def test_parse_reference_and_catalog_entries_round_trip():
