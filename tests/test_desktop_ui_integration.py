@@ -494,7 +494,7 @@ def test_audit_program_post_confirmation_shows_checklist_and_local_note(
                                  'EWS_SDT_SD_TOT01_ACC01'),),
     )
     editor._post_draft = draft
-    editor._post_active = True
+    editor._state.begin_post()
     captured = {}
     monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
                         lambda title, body, **kwargs:
