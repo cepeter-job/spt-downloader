@@ -119,6 +119,8 @@ The first tab holds the case link and case metadata.
   preserved when posting.
 - Implementation requires authorized live capture of the Coretax Lampiran
   upload control and request, then focused worker/confirmation/read-back tests.
+  Read-back must uniquely correlate the new `Lampirans` row and preserve
+  pre-existing rows/protected fields; filename or response alone is not proof.
   No upload endpoint is guessed.
 - **Attachment Notes** is still a local draft note. The payload builder does not
   send it; original Coretax rows are preserved when the payload is built. Live

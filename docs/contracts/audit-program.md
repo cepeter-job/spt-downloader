@@ -43,30 +43,45 @@ remains a separate local-file action.
 ## Lampiran upload boundary
 
 - Upload requires a prior successful live load of the exact case link with
-  verified `Taxpayer`/`Tin`; the worker re-reads and binds the same case and
-  form iframe before dispatch.
+  verified `Taxpayer`/`Tin`. Before dispatch the worker re-reads and binds the
+  same case/form iframe and captures an authoritative pre-dispatch `Lampirans`
+  snapshot from the reviewed form-load response.
 - The operator explicitly selects each local file and receives private
   confirmation showing the verified case, taxpayer, filename, size, SHA-256 and
   upload action. Templates, drafts and folder scans never trigger automatic
   upload.
-- Before dispatch, verify the selected file is a regular non-reparse file with
-  unchanged bytes and filesystem identity and within the live-verified type and
-  size limits. Unsupported types, changed files or unbounded/ambiguous controls
-  are refused before any request. Local paths and file bytes never enter logs,
-  GUI events or repository evidence.
-- Use only the application-owned worker, authenticated session and bound form
-  iframe. Session tokens stay in the page; file bytes do not leave the owned
-  worker process. No credentials or session material reach the GUI or logs.
-- Honor Stop before dispatch; send at most one request per file and never
-  automatically retry. Only the reviewed explicit success response is an
-  acknowledgement. Explicit refusal blocks that file; malformed, empty,
-  transport-loss or post-dispatch uncertain outcomes are `PARTIAL` with a
-  do-not-reupload-until-reconciled caution.
-- After an acknowledged upload, read the form back and verify the added
-  `Lampirans` row (`DocumentNumber` and `SupportingDocumentName`) against the
-  confirmed scope and selected file. A missing or mismatched read-back is
-  `PARTIAL`. The Simpan payload builder continues to preserve loaded
-  `Lampirans` rows; it does not overlay unverified local attachments.
+- Before confirmation and before dispatch, verify the selected absolute file and
+  every ancestor path are regular non-reparse paths with pinned filesystem
+  identities, within live-verified type and size limits. After confirmation and
+  before the single dispatch, revalidate the same pinned identities and reread
+  the exact approved bytes by handle-bound read (no path-reopen substitution) to
+  confirm unchanged bytes/hash. Unsupported type/size, changed bytes, identity
+  mismatch, missing pin, or unbounded/ambiguous control is refused before any
+  request.
+- Local disk paths and file bytes never enter logs, GUI events, process
+  arguments, templates, drafts, diagnostics, or unrelated services. Only the
+  exact approved bytes may travel through the authenticated owned browser/page
+  to the captured Coretax upload endpoint in the bound form iframe; session
+  tokens stay in the page and never reach Python/logs/files. No credentials or
+  session material reach the GUI or logs.
+- Use only the application-owned worker and authenticated session. Honor Stop
+  before dispatch; send at most one request per file and never automatically
+  retry. Only the reviewed explicit success response is an acknowledgement.
+  Explicit refusal blocks that file. Malformed, empty, transport-loss,
+  post-dispatch uncertain outcomes, or worker/controller interruption after
+  dispatch begins are `PARTIAL` with a do-not-reupload-until-reconciled
+  caution.
+- After an acknowledged upload, read the form back through the reviewed
+  form-load path and require one uniquely correlated new `Lampirans` row
+  (identifier/fields captured from live evidence) for the confirmed scope and
+  exact selected file. A successful response or filename alone is not proof of
+  persistence. Every pre-existing `Lampirans` row and every other protected
+  loaded field must be preserved unchanged; same-name existing rows, duplicate
+  IDs, replacement/removal, ambiguous correlation, or identity/workflow change
+  is `PARTIAL`.
+- The Simpan payload builder continues to preserve loaded `Lampirans` rows; it
+  never overlays unverified local attachments. Upload implementation remains
+  blocked until authorized live capture pins the exact route/request/response.
 
 ## Captured evidence
 
