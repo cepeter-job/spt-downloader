@@ -80,7 +80,10 @@ The first tab holds the case link and case metadata.
   SPT, and a Pos SPT matching `EWS_<prefiks>_TOTnn_ACCnn` for that working
   paper — and then adds or replaces the row; a malformed Pos SPT, an unknown
   Jenis SPT, or a missing field is reported on the dialog error label before
-  the row is accepted. The Jenis SPT choices follow the working paper's frozen
+  the row is accepted. The row is stored with the canonical Jenis SPT API code
+  (for example `VAT_VATR`), never the displayed caption; the tables map the
+  code back to its caption for display. The Jenis SPT choices follow the
+  working paper's frozen
   spec: no captured per-working-paper restriction exists yet, so every working
   paper currently offers the full catalog. **Terapkan** also refuses a
   duplicate row — the same working paper, Jenis SPT, and Pos SPT already in the

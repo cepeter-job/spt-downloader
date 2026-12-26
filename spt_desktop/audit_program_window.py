@@ -56,6 +56,12 @@ class _AuditProgramCatalog:
     def _return_types(self):
         return tuple(self._catalog['return_sheet_types'].values())
 
+    def _return_type_caption(self, value):
+        """Display one stored return type: a canonical code maps back to its
+        catalog caption, an already-stored caption stays unchanged."""
+        returns = self._catalog['return_sheet_types']
+        return returns.get(value, value)
+
     def _return_types_for(self, paper):
         """Return the return-type captions the working paper's spec allows.
 
@@ -631,8 +637,10 @@ class _AuditProgramPositions:
     def _show_positions(self, select=None):
         self.position_table.delete(*self.position_table.get_children())
         for index, item in enumerate(self.positions):
-            self.position_table.insert('', 'end', iid=str(index),
-                                       values=(item.working_paper, item.return_type, item.position))
+            self.position_table.insert(
+                '', 'end', iid=str(index),
+                values=(item.working_paper, self._return_type_caption(item.return_type),
+                        item.position))
         if select is not None:
             self.position_table.selection_set(str(select))
             self.position_table.see(str(select))
@@ -695,6 +703,9 @@ class _AuditProgramPositions:
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
         values = {name: tk.StringVar(dialog, value=getattr(item, name)) for name in _PLAN}
+        # A stored return-type code displays as its catalog caption; Terapkan
+        # resolves the choice back to the canonical code before storing it.
+        values['return_type'].set(self._return_type_caption(item.return_type))
         paper = self._entry(body, 'working_paper', values['working_paper'], 0, 0,
                             choices=papers, readonly=True)
         return_entry = self._entry(body, 'return_type', values['return_type'], 2, 0,
@@ -722,6 +733,12 @@ class _AuditProgramPositions:
             except AuditDraftError as failed:
                 error.set(copy_text(_ERRORS.get(str(failed), 'audit_program.error.position')))
                 return
+            # Store the canonical catalog code, never the displayed caption;
+            # the tables map the code back to its caption for display.
+            position = replace(
+                position,
+                return_type=validate_return_type(
+                    position.return_type, position.working_paper, catalog=self._catalog))
             key = (position.working_paper, position.return_type, position.position)
             if any(other_index != index
                    and (other.working_paper, other.return_type, other.position) == key
@@ -791,7 +808,8 @@ class _AuditProgramUraian:
     def _show_uraian(self, select=None):
         self.uraian_table.delete(*self.uraian_table.get_children())
         for index, item in enumerate(self.positions):
-            values = (item.working_paper, item.return_type, item.position, item.objective,
+            values = (item.working_paper, self._return_type_caption(item.return_type),
+                      item.position, item.objective,
                       item.method, item.technique, item.procedure, item.assignee)
             self.uraian_table.insert('', 'end', iid=str(index), values=values)
         if select is not None:

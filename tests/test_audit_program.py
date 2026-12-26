@@ -500,7 +500,9 @@ def test_shared_return_type_rule_accepts_captions_and_codes_only():
     from spt_desktop.audit_program import AuditDraftError, WORKING_PAPERS, validate_return_type
 
     paper = WORKING_PAPERS[0]
-    assert validate_return_type('SPT PPh Badan Rupiah', paper) == 'SPT PPh Badan Rupiah'
+    # Both input forms resolve to the canonical API code; the caption itself
+    # is never stored or forwarded.
+    assert validate_return_type('SPT PPh Badan Rupiah', paper) == 'ICT_RCITR'
     assert validate_return_type('ICT_RCITR', paper) == 'ICT_RCITR'
     with pytest.raises(AuditDraftError, match='mapping'):
         validate_return_type('SPT sintetis', paper)
@@ -534,7 +536,7 @@ def test_return_type_restriction_follows_the_working_paper_spec(monkeypatch):
 
     paper = WORKING_PAPERS[0]
     assert working_paper_spec(paper).allowed_return_types is None
-    assert validate_return_type('SPT Masa PPN', paper) == 'SPT Masa PPN'
+    assert validate_return_type('SPT Masa PPN', paper) == 'VAT_VATR'
 
     restricted = {
         spec.code: (replace(spec, allowed_return_types=frozenset({'VAT_VATR'}))
@@ -543,7 +545,7 @@ def test_return_type_restriction_follows_the_working_paper_spec(monkeypatch):
     }
     monkeypatch.setattr(audit_program, '_SPECS_BY_CODE', restricted)
     assert working_paper_spec(paper).allowed_return_types == frozenset({'VAT_VATR'})
-    assert validate_return_type('SPT Masa PPN', paper) == 'SPT Masa PPN'
+    assert validate_return_type('SPT Masa PPN', paper) == 'VAT_VATR'
     with pytest.raises(AuditDraftError, match='mapping'):
         validate_return_type('SPT PPh Badan Rupiah', paper)
 

@@ -7,7 +7,9 @@ catalog, or a null-code caption that now matches a catalog caption or a raw
 catalog key, refuses the load with the fixed ``code`` error instead of
 falling back to captions.
 Schema version 1 files (display captions only) still load and migrate to
-version 2 on the next save.
+version 2 on the next save. The position dialog stores the resolved
+return-type code; drafts tolerate either the caption or the code in memory
+and every stored pair keeps the code authoritative.
 """
 
 from dataclasses import asdict, dataclass, fields
@@ -146,8 +148,10 @@ def validate_return_type(value, working_paper, catalog=None):
 
     Accepts a catalog caption or its stable code and, when the working paper's
     frozen spec restricts ``allowed_return_types``, requires the code to be in
-    that set. Raises ``AuditDraftError('mapping')`` for an unknown or
-    disallowed return type.
+    that set. Returns the canonical API code (for example ``VAT_VATR``), never
+    the typed caption, so stored positions and payload fields always carry the
+    code. Raises ``AuditDraftError('mapping')`` for an unknown or disallowed
+    return type.
     """
     if not isinstance(value, str) or not value.strip():
         raise AuditDraftError('mapping')
@@ -160,7 +164,7 @@ def validate_return_type(value, working_paper, catalog=None):
     if code is None or (spec.allowed_return_types is not None
                         and code not in spec.allowed_return_types):
         raise AuditDraftError('mapping')
-    return value
+    return code
 
 
 def validate_position_code(value, working_paper, catalog=None):
@@ -464,7 +468,10 @@ def _technique_pairs(value, values):
 def _v2_position(position, papers, returns, methods, techniques):
     return {
         'working_paper': _required_pair(position.working_paper, papers, 'papers'),
-        'return_type': _pair_for(position.return_type, returns),
+        # The draft may hold the caption or the canonical code; validation has
+        # already resolved it, so the stored pair always carries the code plus
+        # its catalog caption.
+        'return_type': _required_pair(position.return_type, returns, 'position'),
         'position': position.position,
         'objective': position.objective,
         'method': _pair_for(position.method, methods),

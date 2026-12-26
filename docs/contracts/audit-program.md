@@ -163,7 +163,12 @@ frozen `WorkingPaperSpec` registry); the position dialog applies them on
 **Terapkan**, draft and template validation apply them on every save and load,
 and the payload builder applies the same rules while keeping its fixed refusal
 codes (`position` for a malformed position code, `mapping` for an unknown or
-unmapped return type). When a working paper's frozen spec carries
+unmapped return type). `validate_return_type` accepts a catalog caption or its
+stable code as input but always returns the canonical API code (for example
+`VAT_VATR`): the dialog stores that code in the draft position (tables map it
+back to the caption for display), and the payload builder forwards codes, never
+raw captions, into the `ReturnSheetType*` fields. When a working paper's frozen
+spec carries
 `allowed_return_types`, the same rule restricts the dialog's Jenis SPT choices
 and refuses disallowed codes in drafts and payloads; no captured WP→return-type
 map exists in this repository, so every bundled spec stays `None`
