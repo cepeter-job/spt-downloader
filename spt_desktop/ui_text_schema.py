@@ -16,6 +16,7 @@ COUNT_PARAMETERS = {
     'worker.progress.attachment_unknown_total': frozenset({'attachment_done'}),
     'worker.progress.mpn': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.faktur': frozenset({'processed', 'total'}),
+    'audit_program.post_confirm_drift': frozenset({'added', 'removed', 'changed'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.progress': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.partial': frozenset({'verified', 'total'}),
