@@ -10,7 +10,6 @@ other loaded rows stay as returned by Coretax.
 import copy
 import re
 
-from . import diagnostics
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
 )
