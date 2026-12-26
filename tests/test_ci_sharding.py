@@ -571,10 +571,10 @@ def test_experimental_lpt_partition_is_stable_complete_and_gate_enforced(count):
 
 def test_experimental_weights_manifest_has_complete_reviewed_timing_evidence():
     document = json.loads((ROOT / 'scripts/ci_experimental_weights.json').read_text(encoding='utf-8'))
-    assert document['source_commit'] == '493f1ab7dd937eff6d11ac65a33e277f64b51bbd'
-    assert document['source_runs'] == ['51722949365', '51728683180', '51737651853']
+    assert document['source_commit'] == 'ddb46af5cad852e5d79b8870ec47e141a6b7a3e4'
+    assert document['source_runs'] == ['51813276053', '51875196881', '51878264498']
     weights = ci_tests.parse_experimental_weights(document)
-    assert len(weights) == 15487
+    assert len(weights) == 15588
     node = 'tests/test_job_pruning.py::test_candidate_large_run_metadata_budget'
     assert 15_000 < weights[hashlib.sha256(node.encode()).hexdigest()] < 30_000
 
