@@ -287,7 +287,9 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor.fields['period_start'].get().endswith('-01')
     assert editor.fields['period_end'].get().endswith('-12')
     assert editor._snapshot().working_papers == WORKING_PAPERS
-    assert str(editor.paper_list.cget('state')) == 'disabled'
+    # The state machine owns the paper list lock: enabled while idle, disabled
+    # only while a worker runs (APG-16; the old widget was hard-disabled).
+    assert str(editor.paper_list.cget('state')) == 'normal'
     assert editor.period_start_entry.instate(['readonly'])
     assert editor.period_end_entry.instate(['readonly'])
     assert not root.grab_current() and not controller.active
@@ -453,7 +455,7 @@ def test_audit_program_post_partial_requires_fresh_live_load(window, tmp_path):
     editor, draft = _commit_loaded_audit_draft(app, url)
     assert editor.post_button.instate(['!disabled'])
     editor._post_draft = draft
-    editor._post_active = True
+    editor._state.begin_post()
     editor._set_loading(True)
     editor.update_load({
         'type': 'terminal', 'stage': 'audit_program', 'status': 'PARTIAL', 'percent': 99,

@@ -15,6 +15,7 @@ from .audit_program import (
     validate_case_url, validate_document, validate_draft, validate_position, validate_template,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
+from .audit_program_state import AuditProgramEditorState, Phase
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
 
@@ -75,21 +76,6 @@ class _AuditProgramCatalog:
         self.version_entry.configure(values=self._document_versions())
         self.purpose_entry.configure(values=(self._purpose_caption(),))
 
-    def _lock_catalog_recovery_controls(self):
-        for widget in (self.template_button, self.load_template_button, self.sync_button,
-                       self.post_button, self.add_button, self.edit_button, self.remove_button,
-                       self.edit_uraian_button, self.document_add_button,
-                       self.document_edit_button, self.document_remove_button):
-            widget.state(['disabled'])
-
-    def _release_catalog_recovery_controls(self):
-        for widget in (self.template_button, self.load_template_button, self.sync_button,
-                       self.post_button, self.add_button, self.document_add_button):
-            widget.state(['!disabled'])
-        self._update_position_selection()
-        self._update_uraian_selection()
-        self._update_document_selection()
-
     def _catalog_is_complete(self, entries, previous):
         try:
             reconcile_draft_catalog(AuditDraft(document_version='', purpose=''), previous, entries)
@@ -119,15 +105,15 @@ class _AuditProgramCatalog:
                 return False
             self._catalog = entries
             self._configure_catalog_choices()
-            self._catalog_recovery = True
-            self._lock_catalog_recovery_controls()
+            self._state.enter_recovery()
+            self._apply_editor_state()
             self.status.set(copy_text('audit_program.catalog_recovery'))
             return False
         if not migrated.working_papers and not self._live_loaded:
             migrated = replace(migrated, working_papers=tuple(entries['working_papers'].values()))
         self._catalog = entries
         self._draft_catalog = entries
-        self._catalog_recovery = False
+        self._state.exit_recovery()
         self._configure_catalog_choices()
         self._populate(migrated)
         self._baseline = baseline
@@ -268,41 +254,53 @@ class _AuditProgramLayout:
     def _set_error(self, code):
         self.status.set(copy_text(_ERRORS[code]))
 
-    def _set_loading(self, active):
-        self._load_active = active
-        state = ['disabled'] if active else ['!disabled']
-        for widget in (self.template_button, self.load_template_button,
-                       self.load_button, self.sync_button, self.post_button):
-            widget.state(state)
-        for widget in self._case_inputs:
-            widget.state(state)
-        self.notebook.state(state)
-        self.paper_list.configure(state='disabled')
-        self.position_table.state(state)
-        self.uraian_table.state(state)
-        self.document_table.state(state)
-        for box in self.notes.values():
-            box.configure(state='disabled' if active else 'normal')
-        if active:
-            for widget in (self.add_button, self.edit_button, self.remove_button,
-                           self.edit_uraian_button, self.document_add_button,
-                           self.document_edit_button, self.document_remove_button):
-                widget.state(['disabled'])
-            self.save_button.state(['disabled'])
-            self.post_button.state(['disabled'])
-            self.stop_button.state(['!disabled'])
+    def _allowed(self, action):
+        """Sync the dialog flag, then ask the state machine for permission."""
+        self._editor_dialog_open()
+        return self._state.action_allowed(action)
+
+    def _apply_editor_state(self):
+        """Apply every control state owned by the Tk-free state machine."""
+        state = self._state
+        for widget, control in (
+                (self.load_button, 'load'),
+                (self.sync_button, 'sync'),
+                (self.template_button, 'template'),
+                (self.load_template_button, 'load_template'),
+                (self.save_button, 'save'),
+                (self.post_button, 'post'),
+                (self.add_button, 'add_position'),
+                (self.document_add_button, 'add_document')):
+            widget.state(['!disabled'] if state.control_enabled(control) else ['disabled'])
+        self.stop_button.state(
+            ['!disabled'] if state.control_enabled('stop') else ['disabled'])
+        if state.busy:
             self.stop_button.pack(side='left', padx=(self._px(8), 0))
         else:
             self.stop_button.pack_forget()
-            self.add_button.state(['!disabled'])
-            self.document_add_button.state(['!disabled'])
-            self.save_button.state(['!disabled'] if self._live_loaded else ['disabled'])
-            self.post_button.state(['!disabled'] if self._live_loaded else ['disabled'])
-            self._update_position_selection()
-            self._update_uraian_selection()
-            self._update_document_selection()
-        if self._catalog_recovery:
-            self._lock_catalog_recovery_controls()
+        editor_state = ['disabled'] if state.busy else ['!disabled']
+        for widget in self._case_inputs:
+            widget.state(editor_state)
+        self.notebook.state(editor_state)
+        self.paper_list.configure(
+            state='normal' if state.control_enabled('paper_list') else 'disabled')
+        for table in (self.position_table, self.uraian_table, self.document_table):
+            table.state(editor_state)
+        for box in self.notes.values():
+            box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
+        self._update_position_selection()
+        self._update_uraian_selection()
+        self._update_document_selection()
+
+    def _set_loading(self, active):
+        if active:
+            # Callers that need a specific busy phase (posting, syncing) set it
+            # on the state machine before asking for the loading widgets.
+            if self._state.phase is Phase.IDLE:
+                self._state.begin_load()
+        else:
+            self._state.end_phase()
+        self._apply_editor_state()
 
 
 class _AuditProgramSections:
@@ -365,8 +363,8 @@ class _AuditProgramDocuments:
         self.document_remove_button.pack(side='left')
 
         def update_selection(_event=None):
-            enabled = (bool(self.document_table.selection())
-                       and not self._catalog_recovery and not self._load_active)
+            enabled = self._state.control_enabled(
+                'edit_document', selected=bool(self.document_table.selection()))
             state = ['!disabled'] if enabled else ['disabled']
             self.document_edit_button.state(state)
             self.document_remove_button.state(state)
@@ -394,7 +392,7 @@ class _AuditProgramDocuments:
             self._edit_document(int(selected[0]))
 
     def _remove_selected_document(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('remove_document'):
             return
         selected = self.document_table.selection()
         if selected:
@@ -402,7 +400,7 @@ class _AuditProgramDocuments:
             self._show_documents()
 
     def _edit_document(self, index):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('add_document' if index is None else 'edit_document'):
             return
         self.status.set('')
         item = AuditDocument() if index is None else self.documents[index]
@@ -477,7 +475,6 @@ class _AuditProgramPositions:
         horizontal = ttk.Scrollbar(papers, orient='horizontal', command=self.paper_list.xview)
         self.paper_list.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         self.paper_list.insert('end', *self._working_papers())
-        self.paper_list.configure(state='disabled')
         self.paper_list.grid(row=0, column=0, sticky='nsew')
         vertical.grid(row=0, column=1, sticky='ns')
         horizontal.grid(row=1, column=0, sticky='ew')
@@ -513,8 +510,8 @@ class _AuditProgramPositions:
         self.remove_button.pack(side='left')
 
         def update_selection(_event=None):
-            enabled = (bool(self.position_table.selection()) and not self._catalog_recovery
-                       and not self._load_active)
+            enabled = self._state.control_enabled(
+                'edit_position', selected=bool(self.position_table.selection()))
             state = ['!disabled'] if enabled else ['disabled']
             self.edit_button.state(state)
             self.remove_button.state(state)
@@ -544,7 +541,7 @@ class _AuditProgramPositions:
             self._edit_position(int(selected[0]))
 
     def _remove_selected(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('remove_position'):
             return
         selected = self.position_table.selection()
         if selected:
@@ -560,17 +557,18 @@ class _AuditProgramPositions:
         return True
 
     def _editor_dialog_open(self):
-        if self._position_editor_open() or self._uraian_editor_open():
-            return True
-        dialog = self._document_dialog
-        if dialog is None:
-            return False
-        dialog.lift()
-        dialog.focus_lastfor().focus_set()
-        return True
+        open_dialog = self._position_editor_open() or self._uraian_editor_open()
+        if not open_dialog:
+            dialog = self._document_dialog
+            if dialog is not None:
+                dialog.lift()
+                dialog.focus_lastfor().focus_set()
+                open_dialog = True
+        self._state.set_dialog_open(open_dialog)
+        return open_dialog
 
     def _edit_position(self, index):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('add_position' if index is None else 'edit_position'):
             return
         papers = self._selected_papers()
         if not papers:
@@ -668,8 +666,8 @@ class _AuditProgramUraian:
         self.edit_uraian_button.pack(side='left')
 
         def update_selection(_event=None):
-            enabled = (bool(self.uraian_table.selection()) and not self._catalog_recovery
-                       and not self._load_active)
+            enabled = self._state.control_enabled(
+                'edit_uraian', selected=bool(self.uraian_table.selection()))
             self.edit_uraian_button.state(['!disabled'] if enabled else ['disabled'])
 
         self._update_uraian_selection = update_selection
@@ -700,7 +698,7 @@ class _AuditProgramUraian:
         return True
 
     def _edit_uraian(self, index):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('edit_uraian'):
             return
         item = self.positions[index]
         dialog = tk.Toplevel(self)
@@ -791,7 +789,6 @@ class _AuditProgramLoadControl:
                 self.status.set(message)
             return None
         was_sync, was_post = self._sync_active, self._post_active
-        self._sync_active = self._post_active = False
         self._set_loading(False)
         if was_post:
             self._finish_post(event, message)
@@ -837,7 +834,7 @@ class _AuditProgramLoad:
     """Stage, verify and commit one live-loaded draft."""
 
     def _save_template(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('save_template'):
             return
         draft = self._snapshot()
         try:
@@ -863,7 +860,7 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.template_saved'))
 
     def _load_template(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('load_template'):
             return
         path = filedialog.askopenfilename(parent=self, title=copy_text('audit_program.load_template'),
                                           filetypes=self._filetypes())
@@ -889,12 +886,11 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.template_loaded'))
 
     def _invalidate_loaded(self):
-        self._live_loaded = False
+        self._state.set_live_loaded(False)
         self._loaded_case_url = None
         self._loaded_digest = None
         self._loaded_overlay = None
-        self.save_button.state(['disabled'])
-        self.post_button.state(['disabled'])
+        self._apply_editor_state()
 
     def _case_changed(self, *_args):
         if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
@@ -910,7 +906,7 @@ class _AuditProgramLoad:
             pass
 
     def _save(self):
-        if not self._live_loaded or self._load_active or self._editor_dialog_open():
+        if not self._allowed('save_draft'):
             return
         draft = self._snapshot()
         if draft.case_url != self._loaded_case_url:
@@ -939,7 +935,7 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.saved'))
 
     def _load_live(self):
-        if self._load_active or self._editor_dialog_open():
+        if not self._allowed('load_live'):
             return
         try:
             url = validate_case_url(self.fields['case_url'].get())
@@ -967,7 +963,7 @@ class _AuditProgramLoad:
         self._set_loading(True)
 
     def _sync_catalog(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('sync_catalog'):
             return
         try:
             url = validate_case_url(self.fields['case_url'].get())
@@ -985,7 +981,7 @@ class _AuditProgramLoad:
         if not started:
             self.status.set(copy_text('audit_program.error.sync_start'))
             return
-        self._sync_active = True
+        self._state.begin_sync()
         self._set_loading(True)
 
     def discard_staged(self):
@@ -1020,21 +1016,20 @@ class _AuditProgramLoad:
                 and not self.allow_discard()):
             self.discard_staged()
             return False
-        self._live_loaded = False
+        self._state.set_live_loaded(False)
         self._loaded_case_url = None
         self._loaded_digest = None
         self._loaded_overlay = None
-        self._catalog_recovery = False
+        self._state.exit_recovery()
         self._draft_catalog = self._catalog
         self._populate(draft)
-        self._live_loaded = True
+        self._state.set_live_loaded(True)
         self._loaded_case_url = draft.case_url
         self._loaded_digest = self._staged_digest
         self._loaded_overlay = self._staged_overlay
         self.discard_staged()
-        if not self._load_active:
-            self.save_button.state(['!disabled'])
-            self._release_catalog_recovery_controls()
+        if not self._state.busy:
+            self._apply_editor_state()
         self.status.set(copy_text('audit_program.loaded_live'))
         return True
 
@@ -1043,8 +1038,7 @@ class _AuditProgramPosting:
     """Validate, start, and confirm one operator-reviewed Coretax posting."""
 
     def _post_coretax(self):
-        if (self._load_active or self._catalog_recovery or self._editor_dialog_open()
-                or not self._live_loaded):
+        if not self._allowed('post'):
             return
         draft = self._snapshot()
         if draft.case_url != self._loaded_case_url:
@@ -1073,7 +1067,7 @@ class _AuditProgramPosting:
             self.status.set(copy_text('audit_program.error.post_start'))
             return
         self._post_draft = draft
-        self._post_active = True
+        self._state.begin_post()
         self._post_confirmed = False
         self.discard_staged()
         self._set_loading(True)
@@ -1126,13 +1120,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._catalog = catalog or load_bundled_catalog()
         self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader
-        self._load_active = False
-        self._sync_active = False
-        self._post_active = False
+        self._state = AuditProgramEditorState()
         self._post_draft = None
         self._post_confirmed = False
-        self._live_loaded = False
-        self._catalog_recovery = False
         self._loaded_case_url = None
         self._loaded_digest = None
         self._loaded_overlay = None
@@ -1197,6 +1187,29 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
             period_end=f'{default_year}-12',
             working_papers=self._working_papers(),
         ))
+        self._apply_editor_state()
+
+    # The Tk-free state machine owns these flags; the properties keep the
+    # historical attribute names readable for the mixins and tests.
+    @property
+    def _load_active(self):
+        return self._state.busy
+
+    @property
+    def _sync_active(self):
+        return self._state.phase is Phase.SYNCING
+
+    @property
+    def _post_active(self):
+        return self._state.phase is Phase.POSTING
+
+    @property
+    def _live_loaded(self):
+        return self._state.live_loaded
+
+    @property
+    def _catalog_recovery(self):
+        return self._state.recovery
 
     def allow_discard(self):
         if self._editor_dialog_open():
