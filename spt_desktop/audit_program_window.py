@@ -833,8 +833,8 @@ class _AuditProgramLoadControl:
                 self.status.set(message)
 
 
-class _AuditProgramLoad:
-    """Stage, verify and commit one live-loaded draft."""
+class _AuditProgramTemplates:
+    """Save and load local JSON templates for the Audit Program editor."""
 
     def _save_template(self):
         if self._load_active or self._catalog_recovery or self._editor_dialog_open():
@@ -887,6 +887,10 @@ class _AuditProgramLoad:
         self._populate(draft)
         self.discard_staged()
         self.status.set(copy_text('audit_program.template_loaded'))
+
+
+class _AuditProgramLoad:
+    """Stage, verify and commit one live-loaded draft."""
 
     def _invalidate_loaded(self):
         self._live_loaded = False
@@ -1111,7 +1115,8 @@ class _AuditProgramPosting:
 
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSections,
                          _AuditProgramDocuments, _AuditProgramPositions, _AuditProgramUraian,
-                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramLoad,
+                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramTemplates,
+                         _AuditProgramLoad,
                          tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  start_save=None, catalog=None, catalog_loader=None, year=None):

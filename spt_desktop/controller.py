@@ -53,6 +53,45 @@ def _audit_program_case(operation, start_payload):
     return (url, url.rsplit('/', 1)[-1].lower())
 
 
+def _audit_program_mode_error(sync_catalog, save, digest, overlay):
+    if type(sync_catalog) is not bool:
+        raise ValueError('Mode sinkronisasi tidak valid.')
+    if type(save) is not bool:
+        raise ValueError('Mode posting tidak valid.')
+    if sync_catalog and save:
+        raise ValueError('Mode audit program tidak valid.')
+    if (digest is not None or overlay is not None) and not save:
+        raise ValueError('Mode audit program tidak valid.')
+
+
+def _audit_program_save_guard(digest, overlay):
+    if (not isinstance(digest, str) or _AUDIT_PROGRAM_DIGEST.fullmatch(digest) is None
+            or not isinstance(overlay, dict)):
+        raise ValueError('Basis posting Program Pemeriksaan tidak valid.')
+
+
+def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
+                                 digest, overlay):
+    try:
+        validate_case_url(url)
+    except AuditDraftError as error:
+        raise ValueError('Tautan Alur Kasus Coretax tidak valid.') from error
+    if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+        raise ValueError('Akun login tidak valid.')
+    if type(headless) is not bool:
+        raise ValueError('Mode browser tidak valid.')
+    _audit_program_mode_error(sync_catalog, save, digest, overlay)
+    payload = {'url': url, 'account': account}
+    if sync_catalog:
+        payload['mode'] = 'sync_catalog'
+    elif save:
+        _audit_program_save_guard(digest, overlay)
+        payload['mode'] = 'save'
+        payload['digest'] = digest
+        payload['overlay'] = overlay
+    return payload
+
+
 def _valid_attachment_event(event, operation, kind):
     if not any(key in event for key in ATTACHMENT_KEYS):
         return True
@@ -312,32 +351,9 @@ class _JobLaunchMixin:
                             sync_catalog=False, save=False, digest=None, overlay=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
-        try:
-            validate_case_url(url)
-        except AuditDraftError as error:
-            raise ValueError('Tautan Alur Kasus Coretax tidak valid.') from error
-        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
-            raise ValueError('Akun login tidak valid.')
-        if type(headless) is not bool:
-            raise ValueError('Mode browser tidak valid.')
-        if type(sync_catalog) is not bool:
-            raise ValueError('Mode sinkronisasi tidak valid.')
-        if type(save) is not bool:
-            raise ValueError('Mode posting tidak valid.')
-        if sync_catalog and save:
-            raise ValueError('Mode audit program tidak valid.')
-        if (digest is not None or overlay is not None) and not save:
-            raise ValueError('Mode audit program tidak valid.')
-        payload = {'url': url, 'account': account}
-        if sync_catalog:
-            payload['mode'] = 'sync_catalog'
-        elif save:
-            if (not isinstance(digest, str) or _AUDIT_PROGRAM_DIGEST.fullmatch(digest) is None
-                    or not isinstance(overlay, dict)):
-                raise ValueError('Basis posting Program Pemeriksaan tidak valid.')
-            payload['mode'] = 'save'
-            payload['digest'] = digest
-            payload['overlay'] = overlay
+        payload = _audit_program_start_payload(
+            url, account, headless=headless, sync_catalog=sync_catalog, save=save,
+            digest=digest, overlay=overlay)
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
 
