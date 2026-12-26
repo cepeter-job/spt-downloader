@@ -168,18 +168,18 @@ class _AuditProgramSectionNav:
         for index in range(self.notebook.index('end')):
             label = self.notebook.tab(index, 'text')
             row = tk.Frame(inner, bg='SystemWindow', highlightthickness=0, bd=0)
-            row.pack(fill='x', pady=(0, self._px(4)))
+            row.pack(fill='x', pady=(0, self._px(2)))
             accent = tk.Frame(row, bg='SystemWindow', width=self._px(4),
                               highlightthickness=0, bd=0)
             accent.pack(side='left', fill='y')
             accent.pack_propagate(False)
             button = tk.Button(
                 row, text=label, anchor='w', justify='left', font='SPTBody',
-                relief='groove', borderwidth=1, highlightthickness=0,
+                relief='flat', borderwidth=0, highlightthickness=0,
                 background='SystemWindow', foreground='SystemWindowText',
                 activebackground='#eff6ff', activeforeground='#1d4ed8',
                 disabledforeground='#6b7280',
-                padx=self._px(10), pady=self._px(7), wraplength=self._px(220),
+                padx=self._px(10), pady=self._px(8), wraplength=self._px(220),
                 cursor='hand2', command=lambda index=index: self.notebook.select(index))
             button.pack(side='left', fill='x', expand=True)
             button.bind('<Up>', lambda _e, i=index: self._focus_section_nav(i - 1))
@@ -203,19 +203,20 @@ class _AuditProgramSectionNav:
         selected = self.notebook.select()
         for index, button in enumerate(self._section_buttons):
             chosen = self.notebook.tabs()[index] == selected
+            disabled = str(button.cget('state')) == 'disabled'
             button.configure(
                 background='#dbeafe' if chosen else 'SystemWindow',
-                foreground='#1d4ed8' if chosen else 'SystemWindowText',
+                foreground=('#93c5fd' if disabled else '#1d4ed8') if chosen else (
+                    '#9ca3af' if disabled else 'SystemWindowText'),
                 activebackground='#dbeafe' if chosen else '#eff6ff',
                 activeforeground='#1d4ed8' if chosen else 'SystemWindowText',
                 font='SPTLabel' if chosen else 'SPTBody',
-                relief='sunken' if chosen else 'groove')
+                relief='flat', borderwidth=0)
             accent = self._section_accents[index]
-            disabled = str(button.cget('state')) == 'disabled'
-            if disabled:
-                accent.configure(background='#93c5fd' if chosen else '#e5e7eb')
+            if chosen:
+                accent.configure(background='#93c5fd' if disabled else '#1d4ed8')
             else:
-                accent.configure(background='#1d4ed8' if chosen else '#d1d5db')
+                accent.configure(background='SystemWindow')
 
 
 class _AuditProgramLayout:
