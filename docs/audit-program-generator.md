@@ -158,11 +158,28 @@ The first tab holds the case link and case metadata.
   Reconciliation never treats an unidentified old caption as valid merely
   because the new catalog reuses that text. Defaults select the `Normal` and
   `COMPLIANCE` codes explicitly. Bundled defaults live in
-  `resources/audit-program-catalog-default.json`.
+  `resources/audit-program-catalog-default.json`. Catalog expiry is compared
+  timezone-aware (`Z` as UTC, explicit offsets kept, naive stamps read as WIB),
+  single expired, duplicated or ambiguous entries are skipped with a
+  per-section warning instead of failing the whole sync — a caption claimed by
+  several distinct codes, or a code claiming several distinct captions, is
+  quarantined as a whole so the kept catalog never depends on the response
+  order — and a live load or posting that meets an
+  unknown SPT type reports that the local catalog is behind and asks the
+  operator to run **Sync Data Coretax** first.
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write
-  to Coretax.
+  to Coretax. Drafts and templates are saved as schema version 2: every
+  catalog-bound value is stored as a stable code with its readable caption plus
+  a catalog digest, so a later catalog refresh keeps the file loadable by code.
+  Loading refuses with a fixed error when a stored non-null code is missing
+  from the active catalog, or when a stored free-text caption now matches a
+  catalog caption; the editor asks the operator to re-select the value or run
+  **Sync Data Coretax** first, so a refreshed catalog can never silently
+  remap a saved choice to a replacement code.
+  Older schema version 1 files (captions only) still load and are rewritten in
+  version 2 on the next save.
 - **Posting KKP ke Coretax**: active after **Muat Data Live Coretax** has
   loaded data for the same case link. It validates the complete draft, starts
   an owned worker, re-reads the case form and asks for explicit confirmation
