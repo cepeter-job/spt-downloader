@@ -315,7 +315,11 @@ def _document_records(documents):
 def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None):
     """Overlay only reviewed draft fields onto one complete loaded record."""
     _validate_view_payload(view_payload)
-    validate_loaded_profile(view_payload['Data'])
+    # The loaded record was already accepted on the inbound side, so a blank
+    # form stays a valid overlay base for a new program. The built envelope is
+    # validated strictly by validate_save_payload below, so the blank
+    # allowance never relaxes the outbound payload.
+    validate_loaded_profile(view_payload['Data'], allow_blank=True)
     _validate_draft_binding(view_payload, draft, catalog)
     papers = _draft_papers(draft, catalog)
     _validate_draft_period(draft)
@@ -496,7 +500,8 @@ def _decode_documents(value):
 def draft_from_view_payload(view_payload, case_url, catalog=None):
     """Map one loaded Normal/COMPLIANCE form record back to an editable draft."""
     _validate_view_payload(view_payload)
-    validate_loaded_profile(view_payload['Data'])
+    # Inbound view-to-draft mapping: a blank form maps to an empty draft.
+    validate_loaded_profile(view_payload['Data'], allow_blank=True)
     try:
         validate_case_url(case_url)
     except AuditDraftError as error:

@@ -17,7 +17,10 @@ When the window opens, the editor fills these defaults:
   entirely. An empty selection is a new blank program; saving a draft or
   posting still requires at least one selected working paper and one position,
   and a chosen working paper without positions surfaces through the pre-post
-  validation instead of a hard block.
+  validation instead of a hard block. The blank-form allowance is inbound
+  only: it permits loading and editing a Coretax form that has no rows, never
+  relaxing the outbound validation of a draft save, template save, payload
+  build, or post.
 - **Positions**, **description rows**, local notes, and the borrow-document
   table: empty.
 
@@ -29,7 +32,11 @@ fields before saving.
 
 Live-acceptance caveat for blank cases: the code now accepts a loaded Coretax
 record whose two working-paper selection lists are both empty (a blank form)
-and treats it as a new program. Whether Coretax itself accepts a first
+and treats it as a new program. The allowance is inbound only — loading the
+form and mapping it to an editable draft — while every outbound check (draft
+save, template save, payload build, posting) keeps requiring at least one
+selected working paper and at least one position. Whether Coretax itself
+accepts a first
 **Simpan** on such a blank case is NOT proven by the captured evidence. The
 change is fail-safe: the editor still refuses to save or post a draft without
 working papers and positions, so the worst case is a Coretax refusal reported

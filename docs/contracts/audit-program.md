@@ -135,10 +135,17 @@ validates the exact envelope keys, UUID identifiers, `FormId`
 `FC I.02.1_FORM002`, `RequestingAction` `Save`, the three form flags, the exact
 57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the unique
 working-paper selection, the eight-digit repeated-month period codes with
-start no later than end, and the typed row shapes. An empty selection is
-accepted only when `WorkingPaperTypeSelectionNormals` and
-`WorkingPaperTypeSelection001s` are both empty: that shape is a blank Coretax
-form, i.e. a new program that has never been saved. Every other strictness is
+start no later than end, and the typed row shapes. A blank-form allowance
+exists only on the inbound side: an empty selection is accepted only when
+`WorkingPaperTypeSelectionNormals` and `WorkingPaperTypeSelection001s` are both
+empty — that shape is a blank Coretax form, i.e. a new program that has never
+been saved — and only for loading and editing (the live view load and the
+view-to-draft mapping; the payload builder keeps accepting such a loaded record
+as the overlay base because the built envelope is validated strictly
+afterwards). Outbound validation never receives the allowance:
+`validate_save_payload`, the payload build and posting keep requiring at least
+one selected working paper, and a draft with zero positions is still refused at
+save and post as before APG-02. Every other strictness is
 kept (list types, exact equality between the two lists, known codes,
 uniqueness). Live acceptance caveat: whether Coretax accepts a first Simpan
 on a blank case is NOT proven. The change is fail-safe — the payload builder

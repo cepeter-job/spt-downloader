@@ -251,7 +251,7 @@ def test_profile_refuses_unknown_working_paper_and_revision_data():
         validate_save_payload(changed)
 
 
-def test_blank_form_selection_is_accepted_only_when_both_lists_are_empty():
+def test_blank_form_selection_is_inbound_only():
     from spt_desktop.audit_program_api import (
         AuditProgramRefused, validate_loaded_profile, validate_save_payload,
     )
@@ -259,8 +259,13 @@ def test_blank_form_selection_is_accepted_only_when_both_lists_are_empty():
     blank = payload()
     blank['Data']['WorkingPaperTypeSelectionNormals'] = []
     blank['Data']['WorkingPaperTypeSelection001s'] = []
-    validate_loaded_profile(blank['Data'])
-    validate_save_payload(blank)
+    # Inbound: a blank live form loads and maps to an editable draft.
+    validate_loaded_profile(blank['Data'], allow_blank=True)
+    # Outbound: the save payload keeps the pre-APG-02 minimum selection.
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        validate_loaded_profile(blank['Data'])
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        validate_save_payload(blank)
 
     normals_empty = payload()
     normals_empty['Data']['WorkingPaperTypeSelectionNormals'] = []
@@ -277,6 +282,29 @@ def test_blank_form_selection_is_accepted_only_when_both_lists_are_empty():
     duplicated['Data']['WorkingPaperTypeSelection001s'] = ['WP_VAT_VAT', 'WP_VAT_VAT']
     with pytest.raises(AuditProgramRefused, match='profile'):
         validate_save_payload(duplicated)
+
+
+def test_view_loads_a_blank_form_but_save_still_refuses_it():
+    from spt_desktop.audit_program_api import AuditProgramApi, AuditProgramRefused
+
+    blank = view_payload()
+    blank['Data']['WorkingPaperTypeSelectionNormals'] = []
+    blank['Data']['WorkingPaperTypeSelection001s'] = []
+    portal = Portal(read_result={
+        'status': 200,
+        'json': {'IsSuccessful': True, 'ErrorCode': 0, 'Payload': blank},
+    })
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    # Inbound: the blank live form loads into the editor path.
+    assert api.view(SUB_PROCESS_ID, WORKFLOW_STEP_ID) == blank
+    # Outbound: the same blank record is refused as a save payload before any
+    # dispatch, exactly as before APG-02.
+    save = payload()
+    save['Data']['WorkingPaperTypeSelectionNormals'] = []
+    save['Data']['WorkingPaperTypeSelection001s'] = []
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        api.save(save)
+    assert portal.calls == []
 
 
 @pytest.mark.parametrize(('start', 'end'), [
