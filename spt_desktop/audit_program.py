@@ -1,12 +1,20 @@
-"""Local Audit Program draft model. Contains display labels and no portal request schema."""
+"""Local Audit Program draft model. Contains display labels and no portal request schema.
+
+Saved drafts and templates use schema version 2: every catalog-bound value is
+stored as a ``{code, caption}`` pair plus a catalog digest, with the stable
+code authoritative on load. Schema version 1 files (display captions only)
+still load and migrate to version 2 on the next save.
+"""
 
 from dataclasses import asdict, dataclass, fields
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 
+from . import diagnostics
 from .audit_program_catalog import (
     SECTIONS, AuditCatalogError, load_bundled_catalog,
 )
@@ -20,7 +28,8 @@ _CASE_URL = re.compile(
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
 _PACKET_DIGEST = re.compile(r'[0-9a-f]{64}')
 _MAX_DRAFT_BYTES = 2 * 1024 * 1024
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
+_V1_SCHEMA_VERSION = 1
 
 DOCUMENT_VERSIONS = ('Normal', 'Perubahan', 'Perubahan Selanjutnya')
 WORKING_PAPERS = (
@@ -75,6 +84,16 @@ class AuditDraft:
     business_process: str = ''
     documents_to_borrow: tuple[AuditDocument, ...] = ()
     attachments: str = ''
+
+
+_PAIR_KEYS = frozenset({'code', 'caption'})
+_V2_RECORD_KEYS = frozenset({
+    'catalog_digest', 'case_url', 'document_version', 'purpose', 'period_start',
+    'period_end', 'working_papers', 'positions', 'business_process',
+    'documents_to_borrow', 'attachments',
+})
+_V2_POSITION_KEYS = frozenset(AuditPosition.__dataclass_fields__)
+_DIGEST = re.compile(r'[0-9a-f]{64}')
 
 
 def validate_case_url(url: str) -> str:
@@ -332,7 +351,202 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
                              catalog=catalog)
 
 
-def _read_record(path: Path) -> dict:
+def catalog_digest(entries) -> str:
+    """Return the stable digest of one caption catalog for draft provenance."""
+    canonical = json.dumps(
+        {section: sorted(values.items()) for section, values in sorted(entries.items())},
+        ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _code_for(value, values):
+    if value in values.values():
+        return next(code for code, caption in values.items() if caption == value)
+    if value in values:
+        return value
+    return None
+
+
+def _pair_for(value, values):
+    """Store one catalog-bound value as a {code, caption} pair; code may be None."""
+    return {'code': _code_for(value, values), 'caption': value}
+
+
+def _required_pair(value, values, error):
+    code = _code_for(value, values)
+    if code is None:
+        raise AuditDraftError(error)
+    return {'code': code, 'caption': values[code]}
+
+
+def _technique_pairs(value, values):
+    if value == '':
+        return []
+    pairs = []
+    for token in re.split(r'[;\n]+', value):
+        token = token.strip()
+        if token:
+            pairs.append(_pair_for(token, values))
+    return pairs
+
+
+def _v2_position(position, papers, returns, methods, techniques):
+    return {
+        'working_paper': _required_pair(position.working_paper, papers, 'papers'),
+        'return_type': _pair_for(position.return_type, returns),
+        'position': position.position,
+        'objective': position.objective,
+        'method': _pair_for(position.method, methods),
+        'technique': _technique_pairs(position.technique, techniques),
+        'procedure': position.procedure,
+        'assignee': position.assignee,
+    }
+
+
+def _v2_record(draft, entries):
+    """Convert one validated draft into the schema version 2 code-based record."""
+    versions = _catalog_values(entries, 'document_versions', 'version')
+    papers = _catalog_values(entries, 'working_papers', 'papers')
+    returns = _catalog_values(entries, 'return_sheet_types', 'position')
+    methods = _catalog_values(entries, 'methods', 'position')
+    techniques = _catalog_values(entries, 'techniques', 'position')
+    purposes = _catalog_labels(entries, 'audit_purposes')
+    return {
+        'schema_version': _SCHEMA_VERSION,
+        'catalog_digest': catalog_digest(entries),
+        'case_url': draft.case_url,
+        'document_version': _required_pair(draft.document_version, versions, 'version'),
+        'purpose': _pair_for(draft.purpose, purposes),
+        'period_start': draft.period_start,
+        'period_end': draft.period_end,
+        'working_papers': [
+            _required_pair(paper, papers, 'papers') for paper in draft.working_papers],
+        'positions': [
+            _v2_position(position, papers, returns, methods, techniques)
+            for position in draft.positions],
+        'business_process': draft.business_process,
+        'documents_to_borrow': [asdict(document) for document in draft.documents_to_borrow],
+        'attachments': draft.attachments,
+    }
+
+
+def _valid_pair(value) -> bool:
+    return (isinstance(value, dict) and value.keys() == _PAIR_KEYS
+            and (value['code'] is None or isinstance(value['code'], str))
+            and _valid_text(value['caption']))
+
+
+def _caption_for(pair, values):
+    """Resolve one stored pair by its authoritative code; None when unknown."""
+    code = pair['code']
+    if code is None:
+        return pair['caption']
+    return values.get(code)
+
+
+def _v2_position_record(row, papers, returns, methods, techniques):
+    if not isinstance(row, dict) or row.keys() != _V2_POSITION_KEYS:
+        raise AuditDraftError('file')
+    for key in ('position', 'objective', 'procedure', 'assignee'):
+        if not _valid_text(row[key]):
+            raise AuditDraftError('file')
+    if not _valid_pair(row['working_paper']) or row['working_paper']['code'] not in papers:
+        raise AuditDraftError('papers')
+    if (not _valid_pair(row['return_type'])
+            or (row['return_type']['code'] is not None
+                and row['return_type']['code'] not in returns)):
+        raise AuditDraftError('position')
+    if not _valid_pair(row['method']):
+        raise AuditDraftError('file')
+    if not isinstance(row['technique'], list) or not all(
+            _valid_pair(pair) for pair in row['technique']):
+        raise AuditDraftError('file')
+    tokens = []
+    for pair in row['technique']:
+        caption = _caption_for(pair, techniques)
+        tokens.append(pair['caption'] if caption is None else caption)
+    return {
+        'working_paper': papers[row['working_paper']['code']],
+        'return_type': _caption_for(row['return_type'], returns),
+        'position': row['position'],
+        'objective': row['objective'],
+        'method': _caption_for(row['method'], methods),
+        'technique': '; '.join(tokens),
+        'procedure': row['procedure'],
+        'assignee': row['assignee'],
+    }
+
+
+def _v2_to_record(record, entries):
+    """Resolve one schema version 2 record back to the caption record shape."""
+    if record.keys() != _V2_RECORD_KEYS:
+        raise AuditDraftError('file')
+    if (not isinstance(record['catalog_digest'], str)
+            or not _DIGEST.fullmatch(record['catalog_digest'])):
+        raise AuditDraftError('file')
+    for key in ('case_url', 'period_start', 'period_end', 'business_process', 'attachments'):
+        if not _valid_text(record[key]):
+            raise AuditDraftError('file')
+    versions = _catalog_values(entries, 'document_versions', 'version')
+    papers = _catalog_values(entries, 'working_papers', 'papers')
+    returns = _catalog_values(entries, 'return_sheet_types', 'position')
+    methods = _catalog_values(entries, 'methods', 'position')
+    techniques = _catalog_values(entries, 'techniques', 'position')
+    purposes = _catalog_labels(entries, 'audit_purposes')
+    if (not _valid_pair(record['document_version'])
+            or record['document_version']['code'] not in versions):
+        raise AuditDraftError('version')
+    if not _valid_pair(record['purpose']):
+        raise AuditDraftError('file')
+    purpose = _caption_for(record['purpose'], purposes)
+    if purpose is None:
+        # Free-text purpose: the stored caption stays readable even when the
+        # recorded code left the catalog.
+        purpose = record['purpose']['caption']
+    if not isinstance(record['working_papers'], list):
+        raise AuditDraftError('file')
+    paper_captions = []
+    for pair in record['working_papers']:
+        if not _valid_pair(pair) or pair['code'] not in papers:
+            raise AuditDraftError('papers')
+        paper_captions.append(papers[pair['code']])
+    if not isinstance(record['positions'], list):
+        raise AuditDraftError('file')
+    if not isinstance(record['documents_to_borrow'], list):
+        raise AuditDraftError('file')
+    documents = _documents_from_record(record['documents_to_borrow'])
+    return {
+        'case_url': record['case_url'],
+        'document_version': versions[record['document_version']['code']],
+        'purpose': purpose,
+        'period_start': record['period_start'],
+        'period_end': record['period_end'],
+        'working_papers': paper_captions,
+        'positions': [
+            _v2_position_record(row, papers, returns, methods, techniques)
+            for row in record['positions']],
+        'business_process': record['business_process'],
+        'documents_to_borrow': [asdict(document) for document in documents],
+        'attachments': record['attachments'],
+    }
+
+
+def _record_catalog_mismatch(record, entries):
+    if record.get('catalog_digest') != catalog_digest(entries):
+        # Codes stay authoritative; the warning only flags caption drift.
+        diagnostics.record('audit_program.draft_catalog_mismatch', level='WARNING')
+
+
+def _load_record(path, catalog):
+    version, record = _read_record(path)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    if version == _SCHEMA_VERSION:
+        _record_catalog_mismatch(record, entries)
+        record = _v2_to_record(record, entries)
+    return record, entries
+
+
+def _read_record(path):
     try:
         with path.open('rb') as stream:
             payload = stream.read(_MAX_DRAFT_BYTES + 1)
@@ -342,23 +556,30 @@ def _read_record(path: Path) -> dict:
             payload.decode('utf-8'),
             object_pairs_hook=lambda pairs: strict_object_pairs(pairs, lambda: AuditDraftError('file')),
         )
-        if (not isinstance(record, dict) or type(record.get('schema_version')) is not int
-                or record.pop('schema_version') != _SCHEMA_VERSION):
+        version = record.get('schema_version') if isinstance(record, dict) else None
+        if type(version) is not int or version not in (_V1_SCHEMA_VERSION, _SCHEMA_VERSION):
             raise AuditDraftError('file')
+        record.pop('schema_version')
     except (ValueError, RecursionError) as exc:
         raise AuditDraftError('file') from exc
-    return record
+    return version, record
 
 
 def load_draft(path: Path, *, catalog=None) -> AuditDraft:
-    """Read a versioned draft without accepting substitute types or unknown fields."""
-    return draft_from_record(_read_record(path), catalog=catalog)
+    """Read a versioned draft without accepting substitute types or unknown fields.
+
+    Schema version 2 resolves catalog-bound values by their stable code;
+    schema version 1 files still load by caption and migrate on the next save.
+    """
+    record, entries = _load_record(path, catalog)
+    return draft_from_record(record, catalog=entries)
 
 
 def load_template(path: Path, *, catalog=None) -> AuditDraft:
     """Read a versioned JSON template, allowing partial editor values."""
-    draft = _record_to_draft(_read_record(path))
-    validate_template(draft, catalog=catalog)
+    record, entries = _load_record(path, catalog)
+    draft = _record_to_draft(record)
+    validate_template(draft, catalog=entries)
     return draft
 
 
@@ -391,10 +612,12 @@ def _write_record(path: Path, record: dict) -> None:
 def save_draft(path: Path, draft: AuditDraft, *, catalog=None) -> None:
     """Replace a user-selected draft after the complete new bytes have been written."""
     validate_draft(draft, catalog=catalog)
-    _write_record(path, {'schema_version': _SCHEMA_VERSION, **asdict(draft)})
+    entries = load_bundled_catalog() if catalog is None else catalog
+    _write_record(path, _v2_record(draft, entries))
 
 
 def save_template(path: Path, draft: AuditDraft, *, catalog=None) -> None:
     """Write the edited editor values as a reusable JSON template."""
     validate_template(draft, catalog=catalog)
-    _write_record(path, {'schema_version': _SCHEMA_VERSION, **asdict(draft)})
+    entries = load_bundled_catalog() if catalog is None else catalog
+    _write_record(path, _v2_record(draft, entries))
