@@ -200,7 +200,15 @@ expand one group per PR. Slice D (#596) relocates the PPh21
 projection+observer fixture pair (`pph21_projection_fixture.py`,
 `pph21_observer_fixture.py`) into the same `tests/support/` namespace
 package; its 3 complexity-ratchet keys and 7 offline-contract fixture paths
-were remapped one-to-one with values unchanged.
+were remapped one-to-one with values unchanged. Slice E (#599) relocates
+the financial synthetic support group (`support_financial_publication.py`,
+`support_financial_post.py`, `support_financial_modern.py`,
+`support_financial_evidence.py`, `support_financial_browser.py`) into the
+same namespace package with filenames preserved, imported as
+`support.support_financial_<module>`; fresh measurement found no
+length/complexity ratchet keys, offline-contract paths, coverage-policy
+keys, portable-membership entries, or observer-boundary closure entries
+for this group, so no path-sensitive baseline remap was required.
 
 <a id="4-kenali-bukti-yang-sedang-dibaca"></a>
 ## 4. Recognize the evidence being read
