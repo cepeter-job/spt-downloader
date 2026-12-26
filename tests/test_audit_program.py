@@ -61,8 +61,6 @@ def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
 
 
 def test_v1_draft_file_loads_and_resaves_as_schema_version_2(tmp_path):
-    import copy
-
     from spt_desktop.audit_program import draft_to_record, load_draft, save_draft
 
     original = draft()
