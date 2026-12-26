@@ -46,7 +46,7 @@ class Fixture:
         self.record = selected('PPh Pasal 21/26')
         self.source_packets = {}
         if native:
-            from pph21_projection_fixture import case
+            from support.pph21_projection_fixture import case
             if branch_summary:
                 from support_observer_fixture_data import branch_case
                 self.record, packets, _ = branch_case(1)

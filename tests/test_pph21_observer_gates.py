@@ -8,7 +8,7 @@ import hashlib
 import importlib
 
 from masa_json_fixtures import SCOPE, TAXPAYER, selected
-from pph21_observer_fixture import MAIN, ARTICLE, browser  # noqa: F401  (browser unused; kept for parity)
+from support.pph21_observer_fixture import MAIN, ARTICLE, browser  # noqa: F401  (browser unused; kept for parity)
 from spt_desktop import diagnostics
 from test_diagnostics import records
 
@@ -339,7 +339,7 @@ def test_pph21_builds_follow_rotated_overlay_in_same_process(monkeypatch):
     import coretax_build_pins as pins
     import coretax_pph21_observer as mod
     from coretax_pph21_projection import _forms
-    from pph21_projection_fixture import case
+    from support.pph21_projection_fixture import case
 
     before = mod._pph21_pins()
     rotated = {MAIN.rsplit('/', 1)[0] + '/main.' + 'a' * 16 + '.js': '1' * 64,
@@ -382,7 +382,7 @@ def test_pph21_reviewed_chunk_id_rotation_persists_and_projects(monkeypatch):
     import coretax_corporate as corporate
     import coretax_pph21_observer as mod
     from coretax_pph21_projection import _forms
-    from pph21_projection_fixture import case
+    from support.pph21_projection_fixture import case
 
     successor = ARTICLE.rsplit('/', 1)[0] + '/353.' + 'b' * 16 + '.js'
     live = {MAIN: '1' * 64, successor: '2' * 64}

@@ -3,7 +3,7 @@ import coretax_corporate
 import support_json_corpus as corpus
 import support_corporate_native as shared
 from masa_json_fixtures import RECORD, packet
-from pph21_projection_fixture import case as pph21_case
+from support.pph21_projection_fixture import case as pph21_case
 from coretax_pph21_json_bindings import (
     BRANCH_SUMMARY_COLUMNS, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS,
     BRANCH_SUMMARY_NAME,
