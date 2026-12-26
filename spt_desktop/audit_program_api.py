@@ -328,10 +328,15 @@ def _validate_envelope(payload):
 
 
 def _valid_selection(data):
+    # An empty selection equal on both lists is a blank Coretax form: a new
+    # program starts with nothing selected. Every other strictness is kept:
+    # list types, exact equality with the zeroes list, known codes and
+    # uniqueness. A blank first Simpan is not live-proven; the fail-safe is
+    # that the payload builder refuses an empty draft, so the worst case is a
+    # server refusal (BLOCKED/PARTIAL), never a silent overwrite.
     normals = data.get('WorkingPaperTypeSelectionNormals')
     zeroes = data.get('WorkingPaperTypeSelection001s')
     return (type(normals) is list and type(zeroes) is list and normals == zeroes
-            and bool(normals)
             and all(_is_code(code) and code in KNOWN_WORKING_PAPER_CODES for code in normals)
             and len(set(normals)) == len(normals))
 
