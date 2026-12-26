@@ -2,13 +2,17 @@
 
 The form slices originally aliased every shared name from the large
 ``coretax_corporate_projection`` compatibility module. The cycle-free coercion
-helpers, the shared build-pin/URL resolution runtime and the current-Induk
+helpers, canonical-JSON contract/digest and closed-form completeness
+predicates, the shared build-pin/URL resolution runtime and the current-Induk
 visibility predicate live here so slices can import them directly while each
 form keeps its own reviewed diagnostic codes. The compatibility core
 re-imports these shared helpers so its existing callers and lazy slice bridge
 are unchanged. This is part of the F1/F5 series: the slice alias blocks, export
 registries and lazy re-export wrappers still exist and are retired separately.
 """
+import json
+from hashlib import sha256
+
 from coretax_json import _CorporateNumber, _UnsupportedMetadata
 from coretax_masa_bindings import _decimal
 
@@ -97,3 +101,94 @@ def _current_induk_visibility(payload, main, flag, proof):
         return proof.get('visibility_binding') == 'current-induk-enabled-v1'
     outer = payload[flag]
     return type(outer) is _CorporateNumber and _decimal(outer) == 1
+
+
+def _corporate_contract_digest(value):
+    # Only already-validated JSON DTOs. Type-sensitive canonical bytes also
+    # distinguish bool from int and preserve the order of duplicate rows.
+    return sha256(json.dumps(value, ensure_ascii=True, sort_keys=True,
+                             separators=(',', ':'), allow_nan=False).encode('ascii')).hexdigest()
+
+
+def _l3_digest_add(digest, item):
+    """Hash one canonical JSON item; newline cannot occur unescaped in JSON."""
+    digest.update(json.dumps(item, ensure_ascii=True, sort_keys=True,
+                             separators=(',', ':'), allow_nan=False).encode('ascii'))
+    digest.update(b'\n')
+
+
+def _l3_stream_digest(items):
+    digest = sha256()
+    for item in items:
+        _l3_digest_add(digest, item)
+    return digest.hexdigest()
+
+
+# Closed primary-source form contracts. Expected rows and evidence are
+# enumerated from admitted original operands, not from projector results.
+def _closed_form_expectation(kind, event, *, tables, fields, values, section_facts=None, report_facts=None):
+    table_contracts = []
+    for table in tables:
+        table_contracts.append({
+            'name': table['name'], 'rows': len(table['rows']),
+            'metadata_digest': _corporate_contract_digest({k: v for k, v in table.items() if k != 'rows'}),
+            'rows_digest': _l3_stream_digest(table['rows'])})
+    return {'version': 1, 'kind': kind, 'primary_sequence': event['sequence'],
+            'tables': table_contracts, 'fields_count': len(fields),
+            'fields_digest': _corporate_contract_digest(fields),
+            'ledger_count': len(values), 'ledger_digest': _l3_stream_digest(values),
+            'section_facts': section_facts or {}, 'report_facts': report_facts or {}}
+
+
+def _closed_form_complete(section, report, contract, coverage, events, binding, *, primary_sequence, kinds):
+    if (not isinstance(section, dict) or not isinstance(report, dict)
+            or section.get('name') != report.get('form') or report.get('kind') not in kinds
+            or not isinstance(contract, dict) or type(contract.get('version')) is not int or contract['version'] != 1
+            or contract.get('kind') != report['kind'] or type(primary_sequence) is not int or primary_sequence <= 0
+            or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
+            or not isinstance(coverage, dict) or coverage.get('complete') is not True
+            or not isinstance(events, list) or not isinstance(binding, dict)):
+        return False
+    try:
+        proof = (binding['raw_negative_projection'] if report['kind'] == 'corporate-l7-stable-negative-v1'
+                 else binding['projection'])
+        if any(report.get(k) != proof.get(k) for k in ('kind', 'builds', 'route')):
+            return False
+        event_map = {}
+        for item in events:
+            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+                return False
+            event_map[item['sequence']] = item
+        if primary_sequence not in event_map:
+            return False
+        tables, expected, fields, values = section['tables'], contract['tables'], section['fields'], report['values']
+        if (not isinstance(tables, list) or not isinstance(expected, list) or len(tables) != len(expected)
+                or not isinstance(fields, list) or not isinstance(values, list)
+                or type(contract.get('fields_count')) is not int or contract['fields_count'] != len(fields)
+                or type(contract.get('ledger_count')) is not int or contract['ledger_count'] != len(values)
+                or _corporate_contract_digest(fields) != contract.get('fields_digest')):
+            return False
+        for table, spec in zip(tables, expected, strict=True):
+            if (not isinstance(table, dict) or not isinstance(spec, dict)
+                    or table.get('name') != spec.get('name') or not isinstance(table.get('rows'), list)
+                    or type(spec.get('rows')) is not int or len(table['rows']) != spec['rows']
+                    or _corporate_contract_digest({k: v for k, v in table.items() if k != 'rows'}) != spec.get('metadata_digest')
+                    or _l3_stream_digest(table['rows']) != spec.get('rows_digest')):
+                return False
+        # Optional profile facts are exact, not merely truthy. Unknown or
+        # newly introduced facts cannot silently change the reviewed report.
+        report_facts = {k: v for k, v in report.items() if k not in ('form', 'kind', 'builds', 'route', 'values')}
+        section_facts = {k: section[k] for k in ('projection_complete', 'projection_reason',
+                          'projection_unresolved_fields', 'l11b_der_display') if k in section}
+        if (_corporate_contract_digest(report_facts) != _corporate_contract_digest(contract['report_facts'])
+                or _corporate_contract_digest(section_facts) != _corporate_contract_digest(contract['section_facts'])):
+            return False
+        for entry in values:
+            seq = entry['response_sequence']
+            if type(seq) is not int or seq not in event_map:
+                return False
+            if entry.get('container') == ['Payload', 'CurrentFormData'] and seq != primary_sequence:
+                return False
+        return _l3_stream_digest(values) == contract.get('ledger_digest')
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return False
