@@ -57,6 +57,11 @@ def _local_module_path(module, root=ROOT):
     return None
 
 
+def _is_test_module(module):
+    tail = module.split(".")[-1]
+    return tail == "test" or tail.startswith("test_")
+
+
 def reachable_test_imports(start_paths, *, root=ROOT, resolver=None):
     """Walk reachable local modules; return (importer, test_module) violations."""
     resolve = resolver or (lambda module: _local_module_path(module, root))
@@ -69,7 +74,7 @@ def reachable_test_imports(start_paths, *, root=ROOT, resolver=None):
             continue
         visited.add(path)
         for module in _imported_modules(path, root=root, resolve=resolve):
-            if module.split(".")[-1] == "test" or module.split(".")[-1].startswith("test_"):
+            if _is_test_module(module):
                 violations.append((path.name, module))
             local = resolve(module)
             if local is not None and local not in visited:
@@ -83,12 +88,13 @@ def test_support_and_observer_fixtures_have_no_reachable_test_imports():
     direct_files.extend(sorted(ROOT.glob("*_observer_fixture.py")))
     direct_files.extend(sorted((ROOT / "support").glob("*_observer_fixture.py")))
     direct = [(path.name, module) for path in direct_files for module in _imported_modules(path)
-              if module == "test" or module.startswith("test_")]
+              if _is_test_module(module)]
     assert not direct, direct
     # Transitive closure for the decoupled observer-fixture dependency graph.
     closure_files = [ROOT / "support_observer_fixture_data.py",
                      ROOT / "l1d_observer_fixture.py", ROOT / "l7_observer_fixture.py",
-                     ROOT / "l8_observer_fixture.py", ROOT / "pph21_observer_fixture.py",
+                     ROOT / "l8_observer_fixture.py",
+                     ROOT / "support" / "pph21_observer_fixture.py",
                      ROOT / "support" / "unifikasi_observer_fixture.py"]
     violations = reachable_test_imports(closure_files)
     assert not violations, violations

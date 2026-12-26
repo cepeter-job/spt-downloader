@@ -9,11 +9,11 @@ from openpyxl import load_workbook
 
 from coretax_masa_json import adapt_masa_detail
 from masa_json_fixtures import SCOPE, RECORD
-from pph21_projection_fixture import case, REFERENCE
+from support.pph21_projection_fixture import case, REFERENCE
 from support_templates import run_for
 from test_dated_reference_catalogs import CLOCK
 from test_pph21_template import export
-from pph21_observer_fixture import browser as browser
+from support.pph21_observer_fixture import browser as browser
 from test_reference_order_safety import VENDOR_SHA
 
 VENDOR_BUILD = b'/* SYNTHETIC ORDER VENDOR -- no portal code */'
@@ -94,7 +94,7 @@ def test_real_edge_clock_and_dated_response_reach_native_workbook_without_dom_va
         browser, tmp_path, monkeypatch):
     import coretax_browser as driver
     import coretax_json
-    from pph21_observer_fixture import observed
+    from support.pph21_observer_fixture import observed
     from test_pph21_json_observer import feature, assert_no_values_or_actions
     # feature() overrides the call-time loader shared by observer and projection.
     feature(monkeypatch)

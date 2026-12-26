@@ -1203,15 +1203,15 @@
       "count": 1,
       "max_complexity": 13
     },
-    "tests/pph21_observer_fixture.py::Fixture.document": {
+    "tests/support/pph21_observer_fixture.py::Fixture.document": {
       "count": 1,
       "max_complexity": 14
     },
-    "tests/pph21_observer_fixture.py::Fixture.route": {
+    "tests/support/pph21_observer_fixture.py::Fixture.route": {
       "count": 1,
       "max_complexity": 14
     },
-    "tests/pph21_projection_fixture.py::case": {
+    "tests/support/pph21_projection_fixture.py::case": {
       "count": 1,
       "max_complexity": 12
     },

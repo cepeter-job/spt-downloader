@@ -194,7 +194,13 @@ in `tests/support/` as a namespace package (no `__init__.py`, matching
 collected node IDs, portable membership, timing weights, coverage floors and
 ratchet keys are unchanged; the group had no ratchet-baseline entries. The
 observer-fixture boundary test and offline source contracts were remapped to
-the new paths deliberately.
+the new paths deliberately. Stage-4 reassessment (#593) measured the pilot
+operationally neutral (inventory parity, unchanged fan-in) and decided to
+expand one group per PR. Slice D (#596) relocates the PPh21
+projection+observer fixture pair (`pph21_projection_fixture.py`,
+`pph21_observer_fixture.py`) into the same `tests/support/` namespace
+package; its 3 complexity-ratchet keys and 7 offline-contract fixture paths
+were remapped one-to-one with values unchanged.
 
 <a id="4-kenali-bukti-yang-sedang-dibaca"></a>
 ## 4. Recognize the evidence being read
