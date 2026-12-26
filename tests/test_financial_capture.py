@@ -8,7 +8,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 import coretax_browser as driver
-from support_financial_browser import static_financial_discovery as static_financial_discovery
+from support.support_financial_browser import static_financial_discovery as static_financial_discovery
 from test_diagnostics import records as diagnostic_records
 
 ORIGIN = 'https://coretax.synthetic.invalid'
