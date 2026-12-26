@@ -15,6 +15,7 @@ from hashlib import sha256
 
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
+    validate_position_code, validate_return_type,
 )
 from .audit_program_api import (
     _BORROW_ROW_KEYS, _REVISION_COLLECTIONS, _record_data_drift, AuditProgramRefused, DATA_KEYS,
@@ -89,22 +90,18 @@ def _working_paper_code(value, catalog=None):
     raise AuditProgramRefused('mapping')
 
 
-def _return_code(value, catalog=None):
-    _, return_types, _, _ = _maps(catalog)
-    if value in return_types:
-        return return_types[value]
-    if value in return_types.values():
-        return value
-    raise AuditProgramRefused('mapping')
+def _return_code(value, working_paper, catalog=None):
+    try:
+        return validate_return_type(value, working_paper, catalog)
+    except AuditDraftError as error:
+        raise AuditProgramRefused('mapping') from error
 
 
-def _position_code(value, working_paper):
-    if not _text(value) or value != value.strip():
-        raise AuditProgramRefused('position')
-    prefix = _WORKING_PAPER_ACCOUNT_PREFIX[working_paper]
-    if re.fullmatch(r'EWS_' + prefix + r'_TOT[0-9]{2}_ACC[0-9]{2}', value) is None:
-        raise AuditProgramRefused('position')
-    return value
+def _position_code(value, working_paper, catalog=None):
+    try:
+        return validate_position_code(value, working_paper, catalog)
+    except AuditDraftError as error:
+        raise AuditProgramRefused('position') from error
 
 
 def _period_code(value):
@@ -286,8 +283,8 @@ def _apply_position(data, position, papers, catalog=None):
     if working_paper not in papers:
         raise AuditProgramRefused('position')
     suffix = _WORKING_PAPER_SUFFIX[working_paper]
-    return_code = _return_code(position.return_type, catalog)
-    position_code = _position_code(position.position, working_paper)
+    return_code = _return_code(position.return_type, working_paper, catalog)
+    position_code = _position_code(position.position, working_paper, catalog)
     data[_PLAN_COLLECTIONS[working_paper]].append({
         f'ReturnSheetType{suffix}Normal': return_code,
         f'TaxReturnsAccounts{suffix}Normal': position_code,
@@ -452,13 +449,13 @@ def _loaded_positions(data, code, label, catalog=None):
     for row in uraian_rows:
         row = _require_row(row, uraian_keys)
         return_type = _decode_return_type(row[f'ReturnSheetType{suffix}A'], catalog)
-        position = _position_code(row[f'TaxReturnsAccounts{suffix}A'], code)
+        position = _position_code(row[f'TaxReturnsAccounts{suffix}A'], code, catalog)
         pending.append((return_type, position, row))
     positions = []
     for row in plan_rows:
         row = _require_row(row, plan_keys)
         return_type = _decode_return_type(row[f'ReturnSheetType{suffix}Normal'], catalog)
-        position = _position_code(row[f'TaxReturnsAccounts{suffix}Normal'], code)
+        position = _position_code(row[f'TaxReturnsAccounts{suffix}Normal'], code, catalog)
         match_index = next((index for index, item in enumerate(pending)
                             if item[0] == return_type and item[1] == position), None)
         if match_index is None:
