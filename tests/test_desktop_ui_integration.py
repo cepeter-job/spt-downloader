@@ -1422,8 +1422,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
-                    if w.winfo_class() == 'TNotebook')
+    notebook = editor.notebook
     notebook.select(2)
     root.update_idletasks()
 
@@ -1553,8 +1552,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_document(window, monkey
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
-                    if w.winfo_class() == 'TNotebook')
+    notebook = editor.notebook
     notebook.select(5)
     root.update_idletasks()
 
