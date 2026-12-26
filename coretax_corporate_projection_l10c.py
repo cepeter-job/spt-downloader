@@ -4,14 +4,13 @@ from copy import deepcopy
 from decimal import Decimal, DecimalException
 
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
+import coretax_corporate_projection as _core
 from coretax_corporate_projection_base import (
     L10C_CONTROL_BUILDS,
     _MAX_INTEGER,
     _closed_form_complete,
     _closed_form_expectation,
-    _corporate_pins,
     _current_induk_visibility,
-    _current_urls,
 )
 from coretax_corporate_projection_l11c import _project_corporate_catalog
 from coretax_json import (
@@ -267,14 +266,17 @@ def _apply_l10c(binding, section, observed_forms, *, root, payload, record, even
     """Consume shared original catalogs; caller labels can never be permission."""
     proof = binding['projection']
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references', 'visibility_binding'}
-    current_urls = _current_urls()
+    # Late-bound via the compatibility core on purpose: the l10c control unit
+    # tests monkeypatch projection._current_urls/_corporate_pins; the endgame
+    # test repoint to the pin_override/load_build_pins seam removes these.
+    current_urls = _core._current_urls()
     if (not isinstance(proof, dict) or set(proof) != keys
             or proof['kind'] not in ('corporate-l10c-v1', L10C_CONTROL_KIND)
             or (proof['kind'] == L10C_CONTROL_KIND and not l10c_controls_reviewed(proof['builds']))
-            or proof['builds'] != _corporate_pins(current_urls)
-            or set(_corporate_pins(current_urls)) != set(current_urls)
+            or proof['builds'] != _core._corporate_pins(current_urls)
+            or set(_core._corporate_pins(current_urls)) != set(current_urls)
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
-                   for value in _corporate_pins(current_urls).values())
+                   for value in _core._corporate_pins(current_urls).values())
             or proof['locale'] != 'id-ID' or proof['timezone'] != 'Asia/Jakarta'
             or proof['visibility_binding'] != 'current-induk-enabled-v1'
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[L10C_ROOT]]
