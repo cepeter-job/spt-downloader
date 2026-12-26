@@ -251,24 +251,6 @@ def _l8_integer(value):
 
 
 
-L4_ROOT = 'ListOfIncomeSubjectToFinalTaxAndNonTaxableObject'
-L4_GRID_NAME = 'L4/l4-table-a-grid'
-L4_FINAL_TABLE = 'L4/final-income'
-L4_EXCLUDED_TABLE = 'L4/non-taxable-object'
-# Approved block headers, spelled exactly as the template header rows 2 and 8.
-L4_A_HEADERS = ['NPWP PEMOTONG/PEMUNGUT', 'NAMA PEMOTONG/PEMUNGUT', 'KODE OBJEK PAJAK',
-    'OBJEK PAJAK', 'DASAR PENGENAAN PAJAK (Rupiah)', 'TINGKAT (%)',
-    'PPH FINAL TERUTANG (Rupiah)']
-L4_B_HEADERS = ['NO.', 'KODE', 'JENIS PENGHASILAN', 'SUMBER PENGHASILAN',
-    'PENGHASILAN BRUTO(Rp)']
-# Physical source footer cells, not template-expanded seven/five-cell rows.
-# The pinned ui-grid has spacing disabled; the offline B row has a blank No.
-# cell followed by the three-column JUMLAH label and its amount.
-L4_A_SPANS = [[4, 1, 1, 1]]
-L4_B_SPANS = [[1, 3, 1]]
-L4_ROOT_FIELDS = frozenset(('TotalTaxBase', 'TotalFinalIncomeTaxPayable',
-    'TotalFinalIncomeTaxPayableUsd', 'TotalGrossIncome', 'ListOfIncomeExcludedFromIncomeTax'))
-L4_FOOTER_FIELDS = frozenset(('TaxBase', 'IncomeTax', 'TaxBaseUsd', 'IncomeTaxUsd'))
 
 
 
@@ -277,28 +259,15 @@ L4_FOOTER_FIELDS = frozenset(('TaxBase', 'IncomeTax', 'TaxBaseUsd', 'IncomeTaxUs
 
 
 
-L4_CATALOG_KINDS = ('TAX_OBJECT_CODE', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT')
-L4_REACQUIRED_KIND = 'corporate-l4-reacquired-v1'
+
 L4_POPULATED_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
-_L4_A_COLUMNS = ('TIN', 'Name', 'TaxObjectCode', 'TaxBase', 'TaxRate', 'IncomeTax')
-_L4_A_METADATA = frozenset(('TaxObject', 'TaxBaseUsd', 'IncomeTaxUsd', 'Index',
-                            'RecordId', 'IsManually', 'TableSource', 'Action'))
-# Withholding-slip-sourced L4 A rows carry these extra read-only fields. They are
-# not projected into any destination; they are evidenced as unused row metadata
-# only, so their presence must not force a whole-record fallback.
-_L4_A_EXTRA_METADATA = frozenset(('WithholdingDate', 'WithholdingSlipsAggregateIdentifier'))
-_L4_B_COLUMNS = ('TaxObjectCode', 'TypeOfIncome', 'IncomeSource', 'GrossIncome')
 
 
 
 
 
 
-# Non-displayed USD metadata (row TaxBaseUsd/IncomeTaxUsd, root
-# TotalFinalIncomeTaxPayableUsd/TotalTaxBaseUsd, footer TaxBaseUsd/IncomeTaxUsd)
-# carries finite, nonnegative exchange-rate precision up to eight decimal places.
-# It is validated but never rendered or summed; the original lexeme is preserved.
-_L4_USD_DECIMALS = 8
+
 
 
 
@@ -425,7 +394,7 @@ def _reviewed_unfiltered_grid_query(query, record_id, offset, *, size=None, reas
 
 
 
-_L4_REVIEWED_GRID_SIZES = (10, 25, 50, 100, 250, 500)
+
 
 
 
@@ -814,7 +783,15 @@ _SLICE_EXPORTS = {
     'coretax_corporate_projection_l4': {
         '_apply_l4', '_l4_label', '_l4_metadata', '_l4_numeric', '_l4_reviewed_query',
         '_l4_source_contract', '_l4_text', '_l4_usd', '_l4_zero', '_project_l4_populated',
-        'l4_projection_complete', 'l4_tables', 'project_l4'
+        'l4_projection_complete', 'l4_tables', 'project_l4',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # adapter/test function-level imports of the moved L4 constants work.
+        'L4_A_HEADERS', 'L4_A_SPANS', 'L4_B_HEADERS', 'L4_B_SPANS', 'L4_CATALOG_KINDS',
+        'L4_EXCLUDED_TABLE', 'L4_FINAL_TABLE', 'L4_FOOTER_FIELDS', 'L4_GRID_NAME',
+        'L4_REACQUIRED_KIND', 'L4_ROOT', 'L4_ROOT_FIELDS', '_L4_A_COLUMNS',
+        '_L4_A_EXTRA_METADATA', '_L4_A_METADATA', '_L4_B_COLUMNS',
+        '_L4_REVIEWED_GRID_SIZES', '_L4_USD_DECIMALS',
     },
     'coretax_corporate_projection_l6': {
         '_apply_l6', 'l6_projection_complete', 'project_l6',

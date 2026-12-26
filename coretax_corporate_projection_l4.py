@@ -1,48 +1,76 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+from copy import deepcopy
+from decimal import Decimal, DecimalException
+from hashlib import sha256
+from itertools import islice
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-from coretax_corporate_projection_base import coerce_text
-CORPORATE_L4_FOOTER_URL = _core.CORPORATE_L4_FOOTER_URL
-CORPORATE_L4_GRID_URL = _core.CORPORATE_L4_GRID_URL
-CORPORATE_L4_REFERENCE_URLS = _core.CORPORATE_L4_REFERENCE_URLS
-Decimal = _core.Decimal
-DecimalException = _core.DecimalException
-JsonSafetyError = _core.JsonSafetyError
-L4_A_HEADERS = _core.L4_A_HEADERS
-L4_A_SPANS = _core.L4_A_SPANS
-L4_B_HEADERS = _core.L4_B_HEADERS
-L4_B_SPANS = _core.L4_B_SPANS
-L4_CATALOG_KINDS = _core.L4_CATALOG_KINDS
-L4_CATALOG_MAX_BYTES = _core.L4_CATALOG_MAX_BYTES
-L4_EXCLUDED_TABLE = _core.L4_EXCLUDED_TABLE
-L4_FINAL_TABLE = _core.L4_FINAL_TABLE
-L4_FOOTER_FIELDS = _core.L4_FOOTER_FIELDS
-L4_GRID_NAME = _core.L4_GRID_NAME
-L4_REACQUIRED_KIND = _core.L4_REACQUIRED_KIND
-L4_ROOT = _core.L4_ROOT
-L4_ROOT_FIELDS = _core.L4_ROOT_FIELDS
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_L4_A_COLUMNS = _core._L4_A_COLUMNS
-_L4_A_EXTRA_METADATA = _core._L4_A_EXTRA_METADATA
-_L4_A_METADATA = _core._L4_A_METADATA
-_L4_B_COLUMNS = _core._L4_B_COLUMNS
-_L4_REVIEWED_GRID_SIZES = _core._L4_REVIEWED_GRID_SIZES
-_L4_USD_DECIMALS = _core._L4_USD_DECIMALS
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_corporate_contract_digest = _core._corporate_contract_digest
-_corporate_integer = _core._corporate_integer
-_corporate_request_key = _core._corporate_request_key
-_decimal = _core._decimal
-_evidence = _core._evidence
-_l3_digest_add = _core._l3_digest_add
-_l3_stream_digest = _core._l3_stream_digest
-_number = _core._number
-deepcopy = _core.deepcopy
-islice = _core.islice
-re = _core.re
-sha256 = _core.sha256
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _corporate_contract_digest,
+    _l3_digest_add,
+    _l3_stream_digest,
+    coerce_text,
+)
+from coretax_json import (
+    CORPORATE_L4_FOOTER_URL,
+    CORPORATE_L4_GRID_URL,
+    CORPORATE_L4_REFERENCE_URLS,
+    L4_CATALOG_MAX_BYTES,
+    ORIGIN,
+    JsonSafetyError,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_integer,
+    _corporate_request_key,
+)
+from coretax_masa_bindings import _decimal, _evidence, _number
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins pin/url calls in _apply_l4 (tests monkeypatch
+# projection._current_urls/_corporate_pins), for the
+# bind_corporate_reference_catalogs observer seam in _apply_l4 (the passive
+# catalogs observer test monkeypatches projection.bind_corporate_reference_catalogs,
+# so this stays late-bound on _core instead of direct-importing it like l10a), and
+# for the inline project_l4 lazy self-call. The endgame removes this bridge once
+# the observer/pin/self-call seams repoint.
+
+L4_ROOT = 'ListOfIncomeSubjectToFinalTaxAndNonTaxableObject'
+L4_GRID_NAME = 'L4/l4-table-a-grid'
+L4_FINAL_TABLE = 'L4/final-income'
+L4_EXCLUDED_TABLE = 'L4/non-taxable-object'
+# Approved block headers, spelled exactly as the template header rows 2 and 8.
+L4_A_HEADERS = ['NPWP PEMOTONG/PEMUNGUT', 'NAMA PEMOTONG/PEMUNGUT', 'KODE OBJEK PAJAK',
+    'OBJEK PAJAK', 'DASAR PENGENAAN PAJAK (Rupiah)', 'TINGKAT (%)',
+    'PPH FINAL TERUTANG (Rupiah)']
+L4_B_HEADERS = ['NO.', 'KODE', 'JENIS PENGHASILAN', 'SUMBER PENGHASILAN',
+    'PENGHASILAN BRUTO(Rp)']
+# Physical source footer cells, not template-expanded seven/five-cell rows.
+# The pinned ui-grid has spacing disabled; the offline B row has a blank No.
+# cell followed by the three-column JUMLAH label and its amount.
+L4_A_SPANS = [[4, 1, 1, 1]]
+L4_B_SPANS = [[1, 3, 1]]
+L4_ROOT_FIELDS = frozenset(('TotalTaxBase', 'TotalFinalIncomeTaxPayable',
+    'TotalFinalIncomeTaxPayableUsd', 'TotalGrossIncome', 'ListOfIncomeExcludedFromIncomeTax'))
+L4_FOOTER_FIELDS = frozenset(('TaxBase', 'IncomeTax', 'TaxBaseUsd', 'IncomeTaxUsd'))
+L4_CATALOG_KINDS = ('TAX_OBJECT_CODE', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT')
+L4_REACQUIRED_KIND = 'corporate-l4-reacquired-v1'
+_L4_A_COLUMNS = ('TIN', 'Name', 'TaxObjectCode', 'TaxBase', 'TaxRate', 'IncomeTax')
+_L4_A_METADATA = frozenset(('TaxObject', 'TaxBaseUsd', 'IncomeTaxUsd', 'Index',
+                            'RecordId', 'IsManually', 'TableSource', 'Action'))
+# Withholding-slip-sourced L4 A rows carry these extra read-only fields. They are
+# not projected into any destination; they are evidenced as unused row metadata
+# only, so their presence must not force a whole-record fallback.
+_L4_A_EXTRA_METADATA = frozenset(('WithholdingDate', 'WithholdingSlipsAggregateIdentifier'))
+_L4_B_COLUMNS = ('TaxObjectCode', 'TypeOfIncome', 'IncomeSource', 'GrossIncome')
+# Non-displayed USD metadata (row TaxBaseUsd/IncomeTaxUsd, root
+# TotalFinalIncomeTaxPayableUsd/TotalTaxBaseUsd, footer TaxBaseUsd/IncomeTaxUsd)
+# carries finite, nonnegative exchange-rate precision up to eight decimal places.
+# It is validated but never rendered or summed; the original lexeme is preserved.
+_L4_USD_DECIMALS = 8
+_L4_REVIEWED_GRID_SIZES = (10, 25, 50, 100, 250, 500)
 
 
 def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
