@@ -1,48 +1,108 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+from copy import deepcopy
+from hashlib import sha256
+from itertools import islice
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-from coretax_corporate_projection_base import coerce_integer, coerce_text
-CORPORATE_L11A_GRID_URLS = _core.CORPORATE_L11A_GRID_URLS
-CORPORATE_L11A_REFERENCE_URLS = _core.CORPORATE_L11A_REFERENCE_URLS
-CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
-JsonSafetyError = _core.JsonSafetyError
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_L11A_CAPTIONS = _core._L11A_CAPTIONS
-_L11A_COSTS = _core._L11A_COSTS
-_L11A_ENDPOINTS = _core._L11A_ENDPOINTS
-_L11A_ENTERTAINMENT_ONLY = _core._L11A_ENTERTAINMENT_ONLY
-_L11A_FIELDS = _core._L11A_FIELDS
-_L11A_GROUP = _core._L11A_GROUP
-_L11A_GROUPS = _core._L11A_GROUPS
-_L11A_HEADERS = _core._L11A_HEADERS
-_L11A_LABELS = _core._L11A_LABELS
-_L11A_MONEY = _core._L11A_MONEY
-_L11A_OWNERS = _core._L11A_OWNERS
-_L11A_RECAP = _core._L11A_RECAP
-_L11A_ROOT = _core._L11A_ROOT
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_active_grid_payload = _core._active_grid_payload
-_corporate_contract_digest = _core._corporate_contract_digest
-_corporate_integer = _core._corporate_integer
-_corporate_json = _core._corporate_json
-_corporate_request_key = _core._corporate_request_key
-_current_induk_visibility = _core._current_induk_visibility
-_decimal = _core._decimal
-_evidence = _core._evidence
-_l3_digest_add = _core._l3_digest_add
-_l3_stream_digest = _core._l3_stream_digest
-_number = _core._number
-_presence_evidence = _core._presence_evidence
-_project_corporate_catalog = _core._project_corporate_catalog
-_reviewed_unfiltered_grid_query = _core._reviewed_unfiltered_grid_query
-_unused_grid_index = _core._unused_grid_index
-deepcopy = _core.deepcopy
-islice = _core.islice
-re = _core.re
-sha256 = _core.sha256
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _corporate_contract_digest,
+    _current_induk_visibility,
+    _l3_digest_add,
+    _l3_stream_digest,
+    coerce_integer,
+    coerce_text,
+)
+from coretax_corporate_projection_l11c import _project_corporate_catalog
 from coretax_corporate_projection_l3 import _l3_date
+from coretax_json import (
+    CORPORATE_L11A_GRID_URLS,
+    CORPORATE_L11A_REFERENCE_URLS,
+    CORPORATE_REFERENCE_REQUESTS,
+    ORIGIN,
+    JsonSafetyError,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_integer,
+    _corporate_json,
+    _corporate_request_key,
+)
+from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins call in _apply_l11a (the l11a control tests
+# monkeypatch projection._current_urls/_corporate_pins), for the inline
+# project_l11a lazy self-call, and for the core-resident grid helpers
+# _reviewed_unfiltered_grid_query, _active_grid_payload and _unused_grid_index,
+# still defined in the compatibility core with no leaf home yet; the reviewed
+# grid query is shared with l10a and coretax_json_capture. The endgame removes
+# this bridge once those helpers find a shared/leaf home and the pin/url seams
+# repoint to pin_override/load_build_pins.
+_reviewed_unfiltered_grid_query = _core._reviewed_unfiltered_grid_query
+_active_grid_payload = _core._active_grid_payload
+_unused_grid_index = _core._unused_grid_index
+
+# Active L11-A consumers in the pinned corporate build; no taxpayer defaults.
+_L11A_ROOT = 'L11AFormData'
+_L11A_ENTERTAINMENT_ONLY = 'corporate-l11a-entertainment-only-v1'
+_L11A_COSTS = ('ResidencyCost', 'HealthServiceCost', 'EducationCost', 'WorshipCost',
+               'TransportationCost', 'SportsCost')
+_L11A_RECAP = ('LocationAddress', 'NumberOfDecreeOfSpecificAreasDetermination',
+    'DateOfDecreeOfSpecificAreasDetermination', 'NumberOfDecreeOfExtensificationOfSpecificAreasDetermination',
+    'DateOfDecreeOfExtensificationOfSpecificAreasDetermination', *_L11A_COSTS, 'TotalAmountofCosts')
+_L11A_CAPTIONS = ('Alamat Lokasi', 'Nomor Surat Keputusan Penetapan Daerah Tertentu',
+    'Tanggal Surat Keputusan Penetapan Daerah Tertentu',
+    'Nomor Surat Keputusan Perpanjangan Penetapan Daerah Tertentu',
+    'Tanggal Surat Keputusan Perpanjangan Penetapan Daerah Tertentu',
+    'Biaya yang dikeluarkan untuk tempat tinggal, termasuk perumahan untuk pegawai dan keluarganya',
+    'Biaya yang dikeluarkan untuk pelayanan kesehatan',
+    'Biaya yang dikeluarkan untuk pendidikan bagi pegawai dan keluarganya',
+    'Biaya yang dikeluarkan untuk peribadatan',
+    'Biaya yang dikeluarkan untuk pengangkutan bagi pegawai dan keluarganya',
+    'Biaya yang dikeluarkan untuk olahraga bagi pegawai dan keluarganya, tidak termasuk golf, '
+    'power boating, pacuan kuda, dan terbang layang', 'Jumlah Biaya yang dikeluarkan')
+_L11A_GROUP = ('IV.B RINCIAN PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN '
+               'YANG DIBERIKAN BERKENAAN DENGAN PELAKSANAAN PEKERJAAN DI DAERAH TERTENTU')
+_L11A_FIELDS = [
+    ('Index', 'RecipientIdentityNumber', 'RecipientName', 'RecipientAddress', 'RecipientDate',
+     'RecipientFormAndTypeOfPromotionCost', 'RecipientAmountOfPromotionCost', 'RecipientDescription',
+     'IncomeTax', 'WithholdingSlipNumber'),
+    ('EntertainmentDate', 'EntertainmentPlace', 'EntertainmentAddress', 'EntertainmentType',
+     'EntertainmentAmount', 'PartnerName', 'PartnerPosition', 'PartnerCompanyName', 'PartnerTypeOfBusiness', 'Description'),
+    ('Index', 'IdentityNumber', 'Name', 'Address', 'DebtCeiling', 'UncollectibleDebt', 'DeductionMethod', 'TypeOfFulfillment'),
+    ('TypeOfTangibleAssets', 'YearOfAcquisition', 'AcquisitionValue', 'UpToPreviousYear', 'CurrentYear', 'UpToCurrentYear'),
+    ('Index', 'IdentityNumber', 'Name', 'Address', 'AmountBeginning', 'AmountEnd', 'AmountInterestCurrentYear', 'Category')]
+_L11A_HEADERS = [
+    ['No.', 'NOMOR IDENTITAS PENERIMA', 'NAMA PENERIMA', 'ALAMAT PENERIMA', 'TANGGAL', 'JENIS BIAYA',
+     'NILAI (Rp.)', 'KETERANGAN', 'PPh YANG DIPOTONG/DIPUNGUT (Rp.)Rp.)', 'NOMOR BUKTI POTONG'],
+    ['TANGGAL PEMBERIAN ENTERTAINMENT', 'TEMPAT PEMBERIAN ENTERTAINMENT', 'ALAMAT PEMBERIAN ENTERTAINMENT',
+     'JENIS PEMBERIAN ENTERTAINMENT', 'NILAI PEMBERIAN ENTERTAINMENTRp.)', 'NAMA RELASI USAHA',
+     'JABATAN RELASI USAHA', 'NAMA PERUSAHAAN RELASI USAHA', 'JENIS USAHA RELASI USAHA', 'DESKRIPSI'],
+    ['No.', 'NOMOR IDENTITAS', 'NAMA DEBITUR', 'ALAMAT', 'PLAFON PIUTANG',
+     'PIUTANG YANG NYATA-NYATA TIDAK DAPAT DITAGIH', 'METODE PEMBEBANAN',
+     'JENIS DOKUMEN PEMBUKTIAN PEMENUHAN PERSYARATAN'],
+    ['NO.', 'JENIS HARTA BERWUJUD', 'TAHUN PEROLEHAN', 'NILAI PEROLEHAN', 'PENYUSUTAN / S.D. TAHUN LALU',
+     'PENYUSUTAN / PENYUSUTAN TAHUN INI', 'PENYUSUTAN / S.D. TAHUN INI'],
+    ['No.', 'NOMOR IDENTITAS', 'NAMA DEBITUR', 'ALAMAT', 'NILAI KREDIT KURANG LANCAR AWAL TAHUN BUKU',
+     'NILAI KREDIT KURANG LANCAR AKHIR TAHUN BUKU', 'JUMLAH BUNGA PADA TAHUN BUKU (AKRUAL)', 'KATEGORI']]
+_L11A_LABELS = {'RecipientFormAndTypeOfPromotionCost': 'TYPE_OF_PROMOTION_COST',
+    'TypeOfTangibleAssets': 'TANGIBLE_ASSET_INCLUDING_BUILDINGS', 'Category': 'NON_PERFORMING_LOAN_CATEGORY',
+    'DeductionMethod': 'DEDUCTION_METHOD', 'TypeOfFulfillment': 'TYPE_OF_FULFILLMENT'}
+_L11A_MONEY = {'RecipientAmountOfPromotionCost', 'IncomeTax', 'EntertainmentAmount', 'DebtCeiling',
+    'UncollectibleDebt', 'AcquisitionValue', 'UpToPreviousYear', 'CurrentYear', 'UpToCurrentYear',
+    'AmountBeginning', 'AmountEnd', 'AmountInterestCurrentYear'}
+_L11A_ENDPOINTS = {index: f'l11a-table-{index + 1}-grid' for index in (0, 1, 2, 4)}
+_L11A_OWNERS = ('rshshr-citr-l11a-grid1', 'rshshr-citr-l11a-grid2', 'rshshr-citr-l11a-grid3',
+                'rsh-citr-l11a-grid4', 'rshshr-citr-l11a-grid5')
+_L11A_GROUPS = [
+    ['I. DAFTAR NOMINATIF BIAYA PROMOSI DAN PENJUALAN, SERTA PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN'],
+    ['II. DAFTAR NOMINATIF BIAYA ENTERTAINMENT'],
+    ['III. DAFTAR PIUTANG YANG NYATA-NYATA TIDAK DAPAT DITAGIH'],
+    ['IV. RINCIAN BAGI WAJIB PAJAK PEMBERI NATURA DAN/ATAU KENIKMATAN',
+     'IV.A DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA'],
+    ['V. DAFTAR DEBITUR NON-PERFORMING LOAN']]
 
 
 def _apply_l11a(binding, section, observed_forms, *, root, payload, record, event,

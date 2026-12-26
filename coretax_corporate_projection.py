@@ -737,65 +737,7 @@ def _unused_grid_index(source, event, form):
 
 
 
-# Active L11-A consumers in the pinned corporate build; no taxpayer defaults.
-_L11A_ROOT = 'L11AFormData'
-_L11A_ENTERTAINMENT_ONLY = 'corporate-l11a-entertainment-only-v1'
-_L11A_COSTS = ('ResidencyCost', 'HealthServiceCost', 'EducationCost', 'WorshipCost',
-               'TransportationCost', 'SportsCost')
-_L11A_RECAP = ('LocationAddress', 'NumberOfDecreeOfSpecificAreasDetermination',
-    'DateOfDecreeOfSpecificAreasDetermination', 'NumberOfDecreeOfExtensificationOfSpecificAreasDetermination',
-    'DateOfDecreeOfExtensificationOfSpecificAreasDetermination', *_L11A_COSTS, 'TotalAmountofCosts')
-_L11A_CAPTIONS = ('Alamat Lokasi', 'Nomor Surat Keputusan Penetapan Daerah Tertentu',
-    'Tanggal Surat Keputusan Penetapan Daerah Tertentu',
-    'Nomor Surat Keputusan Perpanjangan Penetapan Daerah Tertentu',
-    'Tanggal Surat Keputusan Perpanjangan Penetapan Daerah Tertentu',
-    'Biaya yang dikeluarkan untuk tempat tinggal, termasuk perumahan untuk pegawai dan keluarganya',
-    'Biaya yang dikeluarkan untuk pelayanan kesehatan',
-    'Biaya yang dikeluarkan untuk pendidikan bagi pegawai dan keluarganya',
-    'Biaya yang dikeluarkan untuk peribadatan',
-    'Biaya yang dikeluarkan untuk pengangkutan bagi pegawai dan keluarganya',
-    'Biaya yang dikeluarkan untuk olahraga bagi pegawai dan keluarganya, tidak termasuk golf, '
-    'power boating, pacuan kuda, dan terbang layang', 'Jumlah Biaya yang dikeluarkan')
-_L11A_GROUP = ('IV.B RINCIAN PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN '
-               'YANG DIBERIKAN BERKENAAN DENGAN PELAKSANAAN PEKERJAAN DI DAERAH TERTENTU')
-_L11A_FIELDS = [
-    ('Index', 'RecipientIdentityNumber', 'RecipientName', 'RecipientAddress', 'RecipientDate',
-     'RecipientFormAndTypeOfPromotionCost', 'RecipientAmountOfPromotionCost', 'RecipientDescription',
-     'IncomeTax', 'WithholdingSlipNumber'),
-    ('EntertainmentDate', 'EntertainmentPlace', 'EntertainmentAddress', 'EntertainmentType',
-     'EntertainmentAmount', 'PartnerName', 'PartnerPosition', 'PartnerCompanyName', 'PartnerTypeOfBusiness', 'Description'),
-    ('Index', 'IdentityNumber', 'Name', 'Address', 'DebtCeiling', 'UncollectibleDebt', 'DeductionMethod', 'TypeOfFulfillment'),
-    ('TypeOfTangibleAssets', 'YearOfAcquisition', 'AcquisitionValue', 'UpToPreviousYear', 'CurrentYear', 'UpToCurrentYear'),
-    ('Index', 'IdentityNumber', 'Name', 'Address', 'AmountBeginning', 'AmountEnd', 'AmountInterestCurrentYear', 'Category')]
-_L11A_HEADERS = [
-    ['No.', 'NOMOR IDENTITAS PENERIMA', 'NAMA PENERIMA', 'ALAMAT PENERIMA', 'TANGGAL', 'JENIS BIAYA',
-     'NILAI (Rp.)', 'KETERANGAN', 'PPh YANG DIPOTONG/DIPUNGUT (Rp.)Rp.)', 'NOMOR BUKTI POTONG'],
-    ['TANGGAL PEMBERIAN ENTERTAINMENT', 'TEMPAT PEMBERIAN ENTERTAINMENT', 'ALAMAT PEMBERIAN ENTERTAINMENT',
-     'JENIS PEMBERIAN ENTERTAINMENT', 'NILAI PEMBERIAN ENTERTAINMENTRp.)', 'NAMA RELASI USAHA',
-     'JABATAN RELASI USAHA', 'NAMA PERUSAHAAN RELASI USAHA', 'JENIS USAHA RELASI USAHA', 'DESKRIPSI'],
-    ['No.', 'NOMOR IDENTITAS', 'NAMA DEBITUR', 'ALAMAT', 'PLAFON PIUTANG',
-     'PIUTANG YANG NYATA-NYATA TIDAK DAPAT DITAGIH', 'METODE PEMBEBANAN',
-     'JENIS DOKUMEN PEMBUKTIAN PEMENUHAN PERSYARATAN'],
-    ['NO.', 'JENIS HARTA BERWUJUD', 'TAHUN PEROLEHAN', 'NILAI PEROLEHAN', 'PENYUSUTAN / S.D. TAHUN LALU',
-     'PENYUSUTAN / PENYUSUTAN TAHUN INI', 'PENYUSUTAN / S.D. TAHUN INI'],
-    ['No.', 'NOMOR IDENTITAS', 'NAMA DEBITUR', 'ALAMAT', 'NILAI KREDIT KURANG LANCAR AWAL TAHUN BUKU',
-     'NILAI KREDIT KURANG LANCAR AKHIR TAHUN BUKU', 'JUMLAH BUNGA PADA TAHUN BUKU (AKRUAL)', 'KATEGORI']]
-_L11A_LABELS = {'RecipientFormAndTypeOfPromotionCost': 'TYPE_OF_PROMOTION_COST',
-    'TypeOfTangibleAssets': 'TANGIBLE_ASSET_INCLUDING_BUILDINGS', 'Category': 'NON_PERFORMING_LOAN_CATEGORY',
-    'DeductionMethod': 'DEDUCTION_METHOD', 'TypeOfFulfillment': 'TYPE_OF_FULFILLMENT'}
-_L11A_MONEY = {'RecipientAmountOfPromotionCost', 'IncomeTax', 'EntertainmentAmount', 'DebtCeiling',
-    'UncollectibleDebt', 'AcquisitionValue', 'UpToPreviousYear', 'CurrentYear', 'UpToCurrentYear',
-    'AmountBeginning', 'AmountEnd', 'AmountInterestCurrentYear'}
-_L11A_ENDPOINTS = {index: f'l11a-table-{index + 1}-grid' for index in (0, 1, 2, 4)}
-_L11A_OWNERS = ('rshshr-citr-l11a-grid1', 'rshshr-citr-l11a-grid2', 'rshshr-citr-l11a-grid3',
-                'rsh-citr-l11a-grid4', 'rshshr-citr-l11a-grid5')
-_L11A_GROUPS = [
-    ['I. DAFTAR NOMINATIF BIAYA PROMOSI DAN PENJUALAN, SERTA PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN'],
-    ['II. DAFTAR NOMINATIF BIAYA ENTERTAINMENT'],
-    ['III. DAFTAR PIUTANG YANG NYATA-NYATA TIDAK DAPAT DITAGIH'],
-    ['IV. RINCIAN BAGI WAJIB PAJAK PEMBERI NATURA DAN/ATAU KENIKMATAN',
-     'IV.A DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA'],
-    ['V. DAFTAR DEBITUR NON-PERFORMING LOAN']]
+
 
 
 
@@ -861,7 +803,13 @@ _SLICE_EXPORTS = {
     },
     'coretax_corporate_projection_l11a': {
         '_apply_l11a', '_l11a_integer', '_l11a_source_contract', 'l11a_projection_complete',
-        'project_l11a'
+        'project_l11a',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level l11a table/label imports work.
+        '_L11A_CAPTIONS', '_L11A_COSTS', '_L11A_ENDPOINTS', '_L11A_ENTERTAINMENT_ONLY',
+        '_L11A_FIELDS', '_L11A_GROUP', '_L11A_GROUPS', '_L11A_HEADERS', '_L11A_LABELS',
+        '_L11A_MONEY', '_L11A_OWNERS', '_L11A_RECAP', '_L11A_ROOT',
     },
     'coretax_corporate_projection_l1a': {
         '_apply_l1a', '_l1a_money', 'l1a_projection_complete', 'l1a_source_structure', 'project_l1a',
