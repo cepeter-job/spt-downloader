@@ -472,7 +472,7 @@ def test_duplicate_positions_are_refused_on_save_and_load(tmp_path):
         load_draft(duplicate_path)
 
 
-def test_duplicate_positions_are_refused_as_caption_and_code_aliases(tmp_path):
+def test_duplicate_positions_are_refused_as_caption_and_code_aliases():
     """The duplicate key is the canonical return-type code, so the same row
     entered once as a caption and once as its code is one duplicate for draft
     and template validation alike."""

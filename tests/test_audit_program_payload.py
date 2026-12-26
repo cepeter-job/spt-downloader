@@ -438,6 +438,29 @@ def test_loader_maps_loaded_form_record_back_to_editable_draft():
     )
 
 
+def test_loader_tolerates_duplicate_live_rows_for_repair():
+    """A live form that already contains duplicate rows loads into the editor
+    flagged for repair; the strict refusal stays at posting time."""
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    plan_row = {'ReturnSheetType2Normal': 'ICT_RCITR',
+                'TaxReturnsAccounts2Normal': 'EWS_ICT_CI_GTS_TOT01_ACC01'}
+    uraian_row = {'ReturnSheetType2A': 'ICT_RCITR',
+                  'TaxReturnsAccounts2A': 'EWS_ICT_CI_GTS_TOT01_ACC01',
+                  'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount2A': None,
+                  'AuditMethods2A': None, 'AuditTechnique2As': [],
+                  'AuditProcedures2A': None, 'PersonInCharge2A': None}
+    loaded['Data']['IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] = [
+        plan_row, dict(plan_row)]
+    loaded['Data']['UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] = [
+        uraian_row, dict(uraian_row)]
+    result = draft_from_view_payload(loaded, CASE_URL)
+    assert len(result.positions) == 2
+    assert all(position.position == 'EWS_ICT_CI_GTS_TOT01_ACC01'
+               for position in result.positions)
+
+
 @pytest.mark.parametrize('value', [
     None,
     {'document': 'Synthetic book', 'remark': ''},

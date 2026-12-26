@@ -537,7 +537,7 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_mismatch=False, documents=None,
                      readback_document_mismatch=False, readback_taxpayer=None,
                      readback_tin=None, readback_protected=False, close_error=None,
-                     view_drift=None, consent_drift=None):
+                     view_drift=None, consent_drift=None, reply_draft=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
@@ -591,7 +591,8 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     ConfiguredApi.view_drift = staticmethod(view_drift) if view_drift is not None else None
     ConfiguredApi.consent_drift = (
         staticmethod(consent_drift) if consent_drift is not None else None)
-    reply_payload = {'confirm': True, 'draft': record} if confirm else {'confirm': False}
+    reply_payload = {'confirm': True, 'draft': reply_draft if reply_draft is not None else record} \
+        if confirm else {'confirm': False}
 
     def no_cancel():
         pass
@@ -633,6 +634,33 @@ def test_worker_post_saves_confirms_and_reads_back(tmp_path, monkeypatch):
     assert events[-1]['percent'] == 100
     assert events[-1]['message'] == 'Program Pemeriksaan berhasil diposting ke Coretax.'
     assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_post_refuses_duplicate_draft_until_repaired(tmp_path, monkeypatch):
+    """A duplicate consent draft is refused with a clear reason before any
+    write; after the operator removes the duplicate, the same posting
+    succeeds."""
+    import shutil
+
+    from test_audit_program_payload import draft as payload_draft
+    from spt_desktop.audit_program import draft_to_record
+
+    record = draft_to_record(payload_draft())
+    duplicate = {**record, 'positions': record['positions'] * 2}
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, reply_draft=duplicate)
+    assert code == 3 and closed == [True]
+    assert saved == [] and len(views) == 1
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'BLOCKED'
+    assert 'pos ganda' in events[-1]['message']
+
+    shutil.rmtree(tmp_path / 'requests', ignore_errors=True)
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, reply_draft=record)
+    assert code == 0 and closed == [True]
+    assert len(saved) == 1
+    assert events[-1]['status'] == 'COMPLETE'
 
 
 def test_worker_post_overlays_borrow_documents_and_verifies_readback(tmp_path, monkeypatch):

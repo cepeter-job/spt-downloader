@@ -534,5 +534,9 @@ def draft_from_view_payload(view_payload, case_url, catalog=None):
         documents_to_borrow=_decode_documents(
             data['NamaBukuCatatanDanDokumenYangDipinjams']),
     )
-    validate_draft(draft, require_positions=False, require_papers=False, catalog=catalog)
+    # Tolerant read-side mapping: a live form that already contains duplicate
+    # rows must load into the editor for repair, so the strict duplicate
+    # refusal stays at draft save, template save and posting time.
+    validate_draft(draft, require_positions=False, require_papers=False, catalog=catalog,
+                   allow_duplicates=True)
     return draft

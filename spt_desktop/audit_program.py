@@ -223,7 +223,11 @@ def _catalog_values(catalog, section, error):
 
 
 def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
-                   require_papers: bool = True, catalog=None) -> None:
+                   require_papers: bool = True, catalog=None,
+                   allow_duplicates: bool = False) -> None:
+    """Validate one draft; ``allow_duplicates`` keeps the tolerant read-side
+    mapping used by live load, where existing duplicate rows must stay
+    repairable in the editor instead of refusing the whole load."""
     if not _has_valid_text(draft, exclude=('working_papers', 'positions', 'documents_to_borrow')):
         raise AuditDraftError('text')
     _validate_documents(draft.documents_to_borrow)
@@ -247,7 +251,8 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
         raise AuditDraftError('position')
     for position in draft.positions:
         validate_position(position, draft.working_papers, catalog)
-    _refuse_duplicate_positions(draft.positions, catalog)
+    if not allow_duplicates:
+        _refuse_duplicate_positions(draft.positions, catalog)
 
 
 def validate_template(draft: AuditDraft, *, catalog=None) -> None:
@@ -363,10 +368,11 @@ def reconcile_draft_catalog(draft, old_catalog, new_catalog):
 
 
 def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
-                    require_papers: bool = True, catalog=None) -> dict:
+                    require_papers: bool = True, catalog=None,
+                    allow_duplicates: bool = False) -> dict:
     """Return a JSON-safe draft record for private worker/GUI delivery."""
     validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
-                   catalog=catalog)
+                   catalog=catalog, allow_duplicates=allow_duplicates)
     record = asdict(draft)
     record['working_papers'] = list(draft.working_papers)
     record['positions'] = [asdict(position) for position in draft.positions]
@@ -418,16 +424,22 @@ def _record_to_draft(record):
 
 
 def draft_from_record(record, *, require_positions: bool = True,
-                      require_papers: bool = True, catalog=None) -> AuditDraft:
+                      require_papers: bool = True, catalog=None,
+                      allow_duplicates: bool = False) -> AuditDraft:
     """Validate one draft record without accepting substitute types or unknown fields."""
     draft = _record_to_draft(record)
     validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
-                   catalog=catalog)
+                   catalog=catalog, allow_duplicates=allow_duplicates)
     return draft
 
 
 def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
-    """Validate the private live-load packet and return its draft."""
+    """Validate the private live-load packet and return its draft.
+
+    The read side stays tolerant: a live form that already contains duplicate
+    rows loads into the editor flagged for repair instead of refusing the
+    whole load; posting still refuses until the duplicates are removed.
+    """
     if (not isinstance(packet, dict)
             or not {'step', 'draft'} <= frozenset(packet) <= {'step', 'draft', 'digest', 'overlay'}
             or packet.get('step') != 'loaded'):
@@ -443,7 +455,7 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
             or not isinstance(overlay, dict)):
         raise AuditDraftError('file')
     return draft_from_record(packet['draft'], require_positions=False, require_papers=False,
-                             catalog=catalog)
+                             catalog=catalog, allow_duplicates=True)
 
 
 def catalog_digest(entries) -> str:

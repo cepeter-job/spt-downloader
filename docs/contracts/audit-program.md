@@ -182,8 +182,12 @@ the loaded `CaseAggregateIdentifier`. Draft validation refuses
 duplicate positions — the same working paper, resolved return-type code and
 position code twice, so a caption and its code cannot alias into two rows —
 with the fixed `duplicate` code; one shared canonical-key validator enforces it
-for draft saves, template saves and posting confirmation, while the
-live loader still tolerates duplicate loaded rows when pairing plan and
+for draft saves, template saves and posting confirmation. The read side stays
+tolerant: the live view mapping, the loaded-draft serialization and the packet
+parse accept duplicate rows so the editor can repair them, while the worker
+refuses a duplicate consent draft with the fixed `duplicate` reason and a
+dedicated blocked message before any write. The live loader still tolerates
+duplicate loaded rows when pairing plan and
 uraian rows. The live loader maps the loaded
 borrow-document collection back to editable rows and refuses malformed rows or
 blank document names; it additionally refuses a non-empty Normal plan or uraian

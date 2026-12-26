@@ -171,7 +171,10 @@ The first tab holds the case link and case metadata.
   cancellation or accepted Stop preserves the previous draft. A late Stop refused
   after the worker has exited does not discard the acknowledged stage; the matching
   COMPLETE can still commit it. If local commit is refused, the status reports that
-  refusal rather than claiming worker success applied the draft.
+  refusal rather than claiming worker success applied the draft. A live form that
+  already contains duplicate position rows still loads into the editor so the
+  operator can remove or repair them; posting refuses the draft with a dedicated
+  message until the duplicates are gone.
 - **Sync Data Coretax**: validates the case link, then starts the
   `audit_program` worker in `sync_catalog` mode with the same browser/background
   settings as live load. The worker calls only the reviewed reference read
