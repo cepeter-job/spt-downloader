@@ -3034,10 +3034,12 @@ def _audit_editor_with_positions(root, app):
     root.update()
     editor = app._audit_program_window
     paper = WORKING_PAPERS[0]
+    # Strict #610 stores and validates catalog-mapped return types, so the
+    # fixture rows use real bundled catalog captions for the first paper.
     editor.positions[:] = [
-        AuditPosition(paper, 'SPT satu', 'EWS_SDT_SD_TOT01_ACC01'),
-        AuditPosition(paper, 'SPT dua', 'EWS_SDT_SD_TOT02_ACC02'),
-        AuditPosition(paper, 'SPT tiga', 'EWS_SDT_SD_TOT03_ACC03'),
+        AuditPosition(paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01'),
+        AuditPosition(paper, 'SPT Pajak Penghasilan Badan Dolar', 'EWS_SDT_SD_TOT02_ACC02'),
+        AuditPosition(paper, 'SPT Masa PPh Pasal 21/26', 'EWS_SDT_SD_TOT03_ACC03'),
     ]
     editor._show_positions()
     return editor
@@ -3079,7 +3081,8 @@ def test_audit_program_bulk_apply_updates_only_selected_rows(window):
     assert [item.assignee for item in editor.positions] == [
         'PIC sintetis', '', 'PIC sintetis']
     assert [item.return_type for item in editor.positions] == [
-        'SPT satu', 'SPT dua', 'SPT tiga']
+        'SPT PPh Badan Rupiah', 'SPT Pajak Penghasilan Badan Dolar',
+        'SPT Masa PPh Pasal 21/26']
     assert editor._position_dialog is None
 
 
@@ -3130,7 +3133,8 @@ def test_audit_program_duplicate_skips_copies_of_loaded_duplicate_rows(window):
     paper = WORKING_PAPERS[0]
     # A tolerant live load can stage duplicate rows for repair; duplicating
     # them must not add more unsavable copies.
-    editor.positions.append(AuditPosition(paper, 'SPT satu', 'EWS_SDT_SD_TOT01_ACC01'))
+    editor.positions.append(AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                          'EWS_SDT_SD_TOT01_ACC01'))
     editor._show_positions()
     editor.position_table.selection_set('0', '3')
     root.update()
@@ -3151,7 +3155,7 @@ def test_audit_program_csv_import_shows_dry_run_report_then_applies_valid_rows(
     path = tmp_path / 'positions.csv'
     path.write_text('\n'.join((
         'working_paper,return_type,position,objective,method,technique,procedure,PIC',
-        f'{paper},SPT impor,EWS_SDT_SD_TOT04_ACC04,Tujuan,,,,PIC impor',
+        f'{paper},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT04_ACC04,Tujuan,,,,PIC impor',
         f'{paper},,EWS_SDT_SD_TOT05_ACC05,,,,,',
         'Kertas Kerja Tidak Dipilih,SPT,EWS_SDT_SD_TOT01_ACC01,,,,,',
     )) + '\n', encoding='utf-8')
@@ -3165,16 +3169,17 @@ def test_audit_program_csv_import_shows_dry_run_report_then_applies_valid_rows(
     table = next(child for child in report.winfo_children()
                  for child in (child, *child.winfo_children())
                  if child.winfo_class() == 'Treeview')
-    assert len(table.get_children()) == 3
-    assert table.set('1', 'status') == copy_text('audit_program.import.valid')
-    assert table.set('2', 'status') == copy_text('audit_program.import.invalid')
-    assert table.set('3', 'status') == copy_text('audit_program.import.invalid')
+    rows = table.get_children()
+    assert len(rows) == 3
+    assert table.set(rows[0], 'status') == copy_text('audit_program.import.valid')
+    assert table.set(rows[1], 'status') == copy_text('audit_program.import.invalid')
+    assert table.set(rows[2], 'status') == copy_text('audit_program.import.invalid')
     assert editor.positions[3:] == []
     _dialog_buttons(report)[copy_text('audit_program.import.apply')].invoke()
     root.update()
     assert len(editor.positions) == 4
     assert editor.positions[3] == AuditPosition(
-        paper, 'SPT impor', 'EWS_SDT_SD_TOT04_ACC04',
+        paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT04_ACC04',
         objective='Tujuan', assignee='PIC impor')
     assert editor.status.get() == copy_text('audit_program.import.applied')
 
@@ -3206,9 +3211,9 @@ def test_audit_program_csv_report_is_tracked_and_marks_duplicate_rows(
     path = tmp_path / 'positions.csv'
     path.write_text('\n'.join((
         'working_paper,return_type,position,objective,method,technique,procedure,PIC',
-        f'{paper},SPT satu,EWS_SDT_SD_TOT01_ACC01,Tujuan,,,,',
-        f'{paper},SPT impor,EWS_SDT_SD_TOT04_ACC04,,,,,',
-        f'{paper},SPT impor,EWS_SDT_SD_TOT04_ACC04,,,,,',
+        f'{paper},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT01_ACC01,Tujuan,,,,',
+        f'{paper},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT04_ACC04,,,,,',
+        f'{paper},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT04_ACC04,,,,,',
     )) + '\n', encoding='utf-8')
     monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename',
                         lambda **_: str(path))
@@ -3217,23 +3222,25 @@ def test_audit_program_csv_report_is_tracked_and_marks_duplicate_rows(
     report = editor._import_dialog
     assert report is not None
     assert report.title() == copy_text('audit_program.import.report')
-    # The APG-16 state machine knows the report is open: row actions are
-    # refused and no second section dialog can open while it is up.
-    assert editor._state.dialog_open
+    # The report itself only sets the tracked reference; the APG-16 state
+    # machine synchronizes on the next guarded action, which then refuses row
+    # actions and blocks a second section dialog while the report is up.
     editor.add_button.invoke()
     editor.duplicate_button.invoke()
     root.update()
+    assert editor._state.dialog_open
     assert editor._position_dialog is None
     assert len(editor.positions) == 3
     table = next(child for child in report.winfo_children()
                  for child in (child, *child.winfo_children())
                  if child.winfo_class() == 'Treeview')
-    assert len(table.get_children()) == 3
+    rows = table.get_children()
+    assert len(rows) == 3
     # Duplicates of an existing table row or of a previous CSV row are shown
     # in the dry-run report, never silently dropped or applied.
-    assert table.set('1', 'reason') == copy_text('audit_program.error.duplicate')
-    assert table.set('2', 'status') == copy_text('audit_program.import.valid')
-    assert table.set('3', 'reason') == copy_text('audit_program.error.duplicate')
+    assert table.set(rows[0], 'reason') == copy_text('audit_program.error.duplicate')
+    assert table.set(rows[1], 'status') == copy_text('audit_program.import.valid')
+    assert table.set(rows[2], 'reason') == copy_text('audit_program.error.duplicate')
     # Closing the main window is refused while the report dialog is open, so
     # the dialog is never orphaned.
     editor._close_requested()
@@ -3243,8 +3250,65 @@ def test_audit_program_csv_report_is_tracked_and_marks_duplicate_rows(
     root.update()
     assert editor._import_dialog is None
     assert len(editor.positions) == 4
+    # The applied row is the accepted TOT04 row; the refused TOT01 duplicate
+    # never reaches the table, so its Tujuan text is not applied either.
     assert editor.positions[3] == AuditPosition(
-        paper, 'SPT impor', 'EWS_SDT_SD_TOT04_ACC04', objective='Tujuan')
+        paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT04_ACC04')
+
+
+def test_audit_program_csv_apply_rechecks_the_editor_scope(
+        window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import WORKING_PAPERS
+
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    paper = WORKING_PAPERS[0]
+    path = tmp_path / 'positions.csv'
+    path.write_text('\n'.join((
+        'working_paper,return_type,position,objective,method,technique,procedure,PIC',
+        f'{paper},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT04_ACC04,Tujuan,,,,',
+    )) + '\n', encoding='utf-8')
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename',
+                        lambda **_: str(path))
+    editor.import_button.invoke()
+    root.update()
+    report = editor._import_dialog
+    assert report is not None
+    apply_button = _dialog_buttons(report)[copy_text('audit_program.import.apply')]
+    original_url = editor.fields['case_url'].get()
+    original_papers = editor.paper_list.curselection()
+    # Changing the case link between preview and Apply invalidates the scope:
+    # the apply is refused, nothing is appended and the report stays open for
+    # re-import.
+    editor.fields['case_url'].set('https://coretax.intranet.pajak.go.id/'
+                                  'case-management/id-ID/case-routing/'
+                                  'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
+    root.update()
+    apply_button.invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.import.scope_changed')
+    assert len(editor.positions) == 3
+    assert editor._import_dialog is not None
+    # Changing the selected working papers refuses the apply the same way.
+    editor.fields['case_url'].set(original_url)
+    editor.paper_list.selection_clear(0, 'end')
+    root.update()
+    apply_button.invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.import.scope_changed')
+    assert len(editor.positions) == 3
+    assert editor._import_dialog is not None
+    # With the scope restored, the same captured rows apply unchanged.
+    for index in original_papers:
+        editor.paper_list.selection_set(index)
+    root.update()
+    apply_button.invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.import.applied')
+    assert len(editor.positions) == 4
+    assert editor.positions[3].position == 'EWS_SDT_SD_TOT04_ACC04'
+    assert editor._import_dialog is None
 
 
 def test_audit_program_position_picker_suggests_the_next_free_code(window):
