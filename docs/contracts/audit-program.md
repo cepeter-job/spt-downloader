@@ -70,7 +70,11 @@ Captured reference catalogs include all 14 `WORKING_PAPER_TYPE` codes, 21
 codes, `VERSIONING` and `AUDIT_PURPOSE`. Captured `PERIOD` codes repeat the
 month twice before the year: `2025-01` is `01012025` and `2025-12` is
 `12122025`. The catalog contains the 12-by-12 month pairs for each year; for
-example `31122025` is absent.
+example `31122025` is absent. Only the captured `RETURN_SHEET_TYPE` codes
+whose captions are literally recorded in this repository are bundled
+(`ICT_RCITR`, `ICT_DCITR`, `ICT_WITR`, `ICT_WTR`, `VAT_VATR`); the remaining
+captured codes are not guessed and stay available through **Sync Data
+Coretax** until their captions are recorded.
 
 ## Payload boundary
 
@@ -140,7 +144,11 @@ Rencana Peminjaman tab presents **Rencana Buku, Catatan, dan Dokumen yang Akan
 Dipinjam** as a multi-row table with add/edit/delete actions and a validated
 row dialog for document and remark; local drafts and templates store the rows
 as objects with `document` and `remark` keys, while legacy text values load as
-one row. The desktop editor
+one row. Saved drafts and templates use schema version 2: every catalog-bound
+value is stored as a `{code, caption}` pair with the stable code authoritative
+plus a catalog digest, so renamed or reordered catalog entries keep loading by
+code; schema version 1 files (display captions only) still load and migrate to
+version 2 on the next save. The desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating
 partial template
@@ -269,11 +277,21 @@ replacement; a failed, rejected or stopped load keeps the previous draft and
 recovery state. Caption reconciliation refuses any value not identified by the
 bound old catalog, even when that text appears in the new catalog under another
 code. The normal document-version default is selected by the `Normal` code and
-the purpose default by the `COMPLIANCE` code, not by server order.
+the purpose default by the `COMPLIANCE` code, not by server order. Catalog
+expiry is compared timezone-aware: a `ValidTo` ending in `Z` is UTC, an
+explicit offset is kept, and a naive stamp is read as Coretax server-local
+WIB. One expired, duplicated or invalid-label entry is skipped with a
+per-section warning diagnostic carrying the section name and skipped count
+(never entry content); a section left without live entries still refuses the
+whole sync with the fixed `catalog` reason and names the section in the
+diagnostic.
 
 The bundled `resources/audit-program-catalog-default.json` supplies the
 reviewed default captions. Catalog-aware validation and payload mapping use the
-active catalog captions while retaining the structural code maps. The exact
+active catalog captions while retaining the structural code maps. A live-load
+or posting refusal for an unmapped reference code reports that the local
+catalog is behind and tells the operator to run **Sync Data Coretax** first.
+The exact
 live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 `AUDIT_TECHNIQUES_*` are recorded.
