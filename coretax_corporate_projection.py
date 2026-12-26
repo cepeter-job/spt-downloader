@@ -1,5 +1,5 @@
 """Source-bound corporate presentation with separately proved form branches."""
-from coretax_contract_literals import PPH_UNDER_OVERPAYMENT_SECTION, TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
+from coretax_contract_literals import PPH_UNDER_OVERPAYMENT_SECTION, TAXPAYER_AGGREGATE_FIELD
 from copy import deepcopy  # noqa: F401 - re-exported for moved form slices.
 from datetime import datetime, timedelta, timezone  # noqa: F401
 from decimal import Decimal, DecimalException, localcontext  # noqa: F401
@@ -56,38 +56,10 @@ L8_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 L11B_HYDRATED_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 L10B_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 INDUK_ROOT = 'MainFormData'
-# The reviewed identity slots, spelled exactly as
-# coretax_badan_template._INDUK_IDENTITY declares them. A caption is never a
-# binding: every slot below also names the payload control it is read from.
-INDUK_IDENTITY_FIELDS = (
-    ('HEADER', 'TaxYear', TAX_YEAR_OR_PART_LABEL),
-    ('HEADER', 'Status', 'Status'),
-    ('HEADER', 'AccountingPeriodStart', 'Periode Pembukuan'),
-    ('HEADER', 'AccountingPeriodEnd', 'Periode Pembukuan'),
-    ('A. IDENTITAS WAJIB PAJAK', 'Tin', '1. NPWP'),
-    ('A. IDENTITAS WAJIB PAJAK', 'Name', '2. Nama'),
-    ('B. INFORMASI LAPORAN KEUANGAN', 'TinAccountant', '2.b. NPWP Kantor Akuntan Publik'),
-    ('B. INFORMASI LAPORAN KEUANGAN', 'NameAccountant', '2.c. Nama Kantor Akuntan Publik'),
-    ('A. IDENTITAS WAJIB PAJAK', 'EmailAddress', '3. Alamat Email'),
-    ('A. IDENTITAS WAJIB PAJAK', 'PhoneNumber', '4. Nomor Telepon'),
-)
-INDUK_UNPROJECTED_REASON = 'unprojected_induk_captions'
 
 
 L9_DETAIL_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 INDUK_SUBMITTED_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
-# Caption-only template slots bind the actual amount input, NOT the radio
-# control whose question shares its label. See the pinned submitted proof.
-INDUK_SUBMITTED_FIELDS = (
-    ('D. PENGHITUNGAN PPh', 'NetIncomeBeforeTax', '4. Penghasilan Neto Fiskal sebelum Fasilitas Pajak'),
-    ('D. PENGHITUNGAN PPh', 'IncomeTaxInAYear', '12. PPh Terutang'),
-    ('E. PENGURANG PPh TERUTANG', 'TotalIncomeTaxOverseas', '13. Apakah terdapat kredit pajak yang dibayarkan di luar negeri dan/atau dipotong/pungut oleh pihak lain? / Tidak / Ya'),
-    ('E. PENGURANG PPh TERUTANG', 'InstallmentOfIncome', '14. Angsuran PPh Pasal 25'),
-    ('E. PENGURANG PPh TERUTANG', 'NoticeOfCollection', '15. Surat Tagihan Pajak PPh Pasal 25 (hanya pokok pajak)'),
-    (PPH_UNDER_OVERPAYMENT_SECTION, 'UnderpaymentIncomeTax', '17.a. PPh yang Kurang/Lebih Bayar'),
-    (PPH_UNDER_OVERPAYMENT_SECTION, 'TotalApprovalInstallment', '17.b. Apakah terdapat Surat Keputusan Persetujuan Pengangsuran atau Penundaan Pembayaran Pajak? / Tidak / Ya'),
-    (PPH_UNDER_OVERPAYMENT_SECTION, 'IncomeTaxMustPaid', '17.c. PPh yang masih harus dibayar atau lebih dibayar'),
-)
 # Original fixed-point no-activity submitted profile. These three inputs
 # are predicates, never aliases for the blank-name amount caption controls.
 INDUK_INACTIVE_SELECTORS = ('IsIncomeSubject', 'IsIncomeExcluded', 'IsIncomeTaxDeduction')
@@ -640,7 +612,19 @@ _SLICE_EXPORTS = {
         '_induk_fiscal_operands', '_induk_inactive_profile', '_induk_missing_solely_allowed',
         '_induk_rate_catalog', '_induk_rate_source_valid', '_induk_replacement_mode',
         '_induk_solely_evidence', '_induk_source_contract', '_induk_submitted',
-        'induk_projection_complete', 'induk_rate_reviewed', 'project_induk'
+        'induk_projection_complete', 'induk_rate_reviewed', 'project_induk',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> is slice.<name> and adapter/
+        # test function-level imports of the moved induk tables keep working.
+        # INDUK_ROOT stays core: the inline Induk branch of the core
+        # apply_projections dispatcher consumes the canonical core definition,
+        # and the induk slice bridges _core.INDUK_ROOT. INDUK_INACTIVE_FIELDS
+        # stays core because the core-resident INDUK_AMENDMENT_FIELDS table
+        # reuses INDUK_INACTIVE_FIELDS[-1] at module scope; the cohesive
+        # INDUK_INACTIVE_SELECTORS inactive profile stays with it. L7_ROOT,
+        # _integer, _l8_integer and the remaining _INDUK_*/L4_*/_presence_evidence
+        # residents stay core bridges until the endgame wrapper/export removal.
+        'INDUK_IDENTITY_FIELDS', 'INDUK_SUBMITTED_FIELDS', 'INDUK_UNPROJECTED_REASON',
     },
     'coretax_corporate_projection_l10a': {
         '_apply_l10a', '_apply_l10a_populated', '_l10a_grid_binding', '_l10a_number',

@@ -1,26 +1,62 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
-from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
+import re
+from copy import deepcopy
+from decimal import DecimalException
+
+from coretax_contract_literals import (
+    PPH_UNDER_OVERPAYMENT_SECTION,
+    TAXPAYER_AGGREGATE_FIELD,
+    TAX_YEAR_OR_PART_LABEL,
+)
 import coretax_corporate_projection as _core
-CORPORATE_INDUK_REFERENCE_URLS = _core.CORPORATE_INDUK_REFERENCE_URLS
-CORPORATE_L4_FOOTER_URL = _core.CORPORATE_L4_FOOTER_URL
-DecimalException = _core.DecimalException
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _corporate_contract_digest,
+    _l3_stream_digest,
+)
+from coretax_json import (
+    CORPORATE_INDUK_REFERENCE_URLS,
+    CORPORATE_L4_FOOTER_URL,
+    INDUK_RATE_CATALOG_MAX_BYTES,
+    ORIGIN,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_rows,
+    _corporate_table,
+)
+from coretax_masa_bindings import _decimal, _evidence, _number
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins pin/url verification (the observer/pin tests
+# monkeypatch projection._current_urls and projection._corporate_pins), for the
+# bind_corporate_reference_catalogs CIT rate-catalog call (the observer test
+# patches projection.bind_corporate_reference_catalogs), for the inline lazy
+# _core.project_induk(...) self-calls and _core.INDUK_RATE_BUILDS reads, all of
+# which stay on the core wrapper until the endgame dispatcher/export removal.
+# Several canonical definitions also remain core-resident and are bridged
+# below: L7_ROOT is shared with the core apply_projections dispatcher and l7;
+# _integer and _l8_integer are core-defined numeric helpers shared with l7/l8;
+# INDUK_ROOT is consumed by the core dispatcher Induk branch as well as this
+# slice; INDUK_INACTIVE_FIELDS is reused at core module scope by
+# INDUK_AMENDMENT_FIELDS, with INDUK_INACTIVE_SELECTORS kept on the same
+# cohesive inactive profile; and the remaining INDUK_AMENDMENT_*, _INDUK_*,
+# L4_* and _presence_evidence names are core/other-slice residents. The three
+# induk-only field tables (INDUK_IDENTITY_FIELDS, INDUK_SUBMITTED_FIELDS and
+# INDUK_UNPROJECTED_REASON) move verbatim into this slice; lazy core
+# __getattr__ resolves core.<name> to these definitions so core.<name> is
+# slice.<name> and adapter/test function-level imports keep working. The
+# endgame removes the remaining _core seams together with the wrappers.
 INDUK_AMENDMENT_CONTROLS = _core.INDUK_AMENDMENT_CONTROLS
 INDUK_AMENDMENT_FIELDS = _core.INDUK_AMENDMENT_FIELDS
 INDUK_AMENDMENT_KIND = _core.INDUK_AMENDMENT_KIND
 INDUK_FISCAL_FIELDS = _core.INDUK_FISCAL_FIELDS
-INDUK_IDENTITY_FIELDS = _core.INDUK_IDENTITY_FIELDS
 INDUK_INACTIVE_FIELDS = _core.INDUK_INACTIVE_FIELDS
 INDUK_INACTIVE_SELECTORS = _core.INDUK_INACTIVE_SELECTORS
 INDUK_LIVE_KIND = _core.INDUK_LIVE_KIND
-INDUK_RATE_CATALOG_MAX_BYTES = _core.INDUK_RATE_CATALOG_MAX_BYTES
 INDUK_ROOT = _core.INDUK_ROOT
-INDUK_SUBMITTED_FIELDS = _core.INDUK_SUBMITTED_FIELDS
-INDUK_UNPROJECTED_REASON = _core.INDUK_UNPROJECTED_REASON
 L4_REACQUIRED_KIND = _core.L4_REACQUIRED_KIND
 L4_ROOT = _core.L4_ROOT
 L7_ROOT = _core.L7_ROOT
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
 _INDUK_BASE_IDENTITY = _core._INDUK_BASE_IDENTITY
 _INDUK_CONTRACT_KINDS = _core._INDUK_CONTRACT_KINDS
 _INDUK_DEPENDENT_KINDS = _core._INDUK_DEPENDENT_KINDS
@@ -32,20 +68,39 @@ _INDUK_RATE_FIELD = _core._INDUK_RATE_FIELD
 _INDUK_RATE_KINDS = _core._INDUK_RATE_KINDS
 _INDUK_REVIEWED_KINDS = _core._INDUK_REVIEWED_KINDS
 _INDUK_ROTATED_BUILDS = _core._INDUK_ROTATED_BUILDS
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_corporate_contract_digest = _core._corporate_contract_digest
-_corporate_rows = _core._corporate_rows
-_corporate_table = _core._corporate_table
-_decimal = _core._decimal
-_evidence = _core._evidence
 _integer = _core._integer
-_l3_stream_digest = _core._l3_stream_digest
 _l8_integer = _core._l8_integer
-_number = _core._number
 _presence_evidence = _core._presence_evidence
-deepcopy = _core.deepcopy
-re = _core.re
+
+# The reviewed identity slots, spelled exactly as
+# coretax_badan_template._INDUK_IDENTITY declares them. A caption is never a
+# binding: every slot below also names the payload control it is read from.
+INDUK_IDENTITY_FIELDS = (
+    ('HEADER', 'TaxYear', TAX_YEAR_OR_PART_LABEL),
+    ('HEADER', 'Status', 'Status'),
+    ('HEADER', 'AccountingPeriodStart', 'Periode Pembukuan'),
+    ('HEADER', 'AccountingPeriodEnd', 'Periode Pembukuan'),
+    ('A. IDENTITAS WAJIB PAJAK', 'Tin', '1. NPWP'),
+    ('A. IDENTITAS WAJIB PAJAK', 'Name', '2. Nama'),
+    ('B. INFORMASI LAPORAN KEUANGAN', 'TinAccountant', '2.b. NPWP Kantor Akuntan Publik'),
+    ('B. INFORMASI LAPORAN KEUANGAN', 'NameAccountant', '2.c. Nama Kantor Akuntan Publik'),
+    ('A. IDENTITAS WAJIB PAJAK', 'EmailAddress', '3. Alamat Email'),
+    ('A. IDENTITAS WAJIB PAJAK', 'PhoneNumber', '4. Nomor Telepon'),
+)
+INDUK_UNPROJECTED_REASON = 'unprojected_induk_captions'
+
+# Caption-only template slots bind the actual amount input, NOT the radio
+# control whose question shares its label. See the pinned submitted proof.
+INDUK_SUBMITTED_FIELDS = (
+    ('D. PENGHITUNGAN PPh', 'NetIncomeBeforeTax', '4. Penghasilan Neto Fiskal sebelum Fasilitas Pajak'),
+    ('D. PENGHITUNGAN PPh', 'IncomeTaxInAYear', '12. PPh Terutang'),
+    ('E. PENGURANG PPh TERUTANG', 'TotalIncomeTaxOverseas', '13. Apakah terdapat kredit pajak yang dibayarkan di luar negeri dan/atau dipotong/pungut oleh pihak lain? / Tidak / Ya'),
+    ('E. PENGURANG PPh TERUTANG', 'InstallmentOfIncome', '14. Angsuran PPh Pasal 25'),
+    ('E. PENGURANG PPh TERUTANG', 'NoticeOfCollection', '15. Surat Tagihan Pajak PPh Pasal 25 (hanya pokok pajak)'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'UnderpaymentIncomeTax', '17.a. PPh yang Kurang/Lebih Bayar'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'TotalApprovalInstallment', '17.b. Apakah terdapat Surat Keputusan Persetujuan Pengangsuran atau Penundaan Pembayaran Pajak? / Tidak / Ya'),
+    (PPH_UNDER_OVERPAYMENT_SECTION, 'IncomeTaxMustPaid', '17.c. PPh yang masih harus dibayar atau lebih dibayar'),
+)
 
 
 def _apply_induk(binding, section, observed_forms, *, root, payload, record, event,
