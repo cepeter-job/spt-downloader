@@ -36,6 +36,8 @@ The window has seven section tabs in Coretax form order:
 **Detail Kasus Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**,
 **Pos-pos SPT yang Akan Diperiksa**, **General and amendment items**,
 **Program Uraian Pemeriksaan**, **Rencana Peminjaman**, and **Lampiran**.
+Sections are listed as a vertical navigator on the left; the active section
+uses the same blue selected highlight as the KKP selector.
 
 ### Detail Kasus Pemeriksaan tab
 

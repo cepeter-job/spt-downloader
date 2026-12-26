@@ -279,11 +279,19 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     )
     assert [editor.notebook.tab(index, 'text') for index in range(editor.notebook.index('end'))] == list(expected_tabs)
     assert editor.notebook.tab(0, 'text') == copy_text('audit_program.tab.case') == expected_tabs[0]
-    import tkinter.ttk as ttk
     assert editor.notebook.cget('style') == 'SPT.Audit.TNotebook'
-    style = ttk.Style(editor)
-    assert style.lookup('SPT.Audit.TNotebook.Tab', 'background', ('selected',)) == '#dbeafe'
-    assert style.lookup('SPT.Audit.TNotebook.Tab', 'foreground', ('selected',)) == '#1d4ed8'
+    assert [button.cget('text') for button in editor._section_buttons] == list(expected_tabs)
+    root.update()
+    assert editor._section_sidebar.winfo_x() < editor.notebook.winfo_x()
+    assert editor._section_buttons[0].cget('background') == '#dbeafe'
+    assert editor._section_buttons[0].cget('foreground') == '#1d4ed8'
+    editor.notebook.select(5)
+    root.update()
+    assert editor._section_buttons[5].cget('background') == '#dbeafe'
+    assert editor._section_buttons[5].cget('foreground') == '#1d4ed8'
+    assert editor._section_buttons[0].cget('background') != '#dbeafe'
+    editor.notebook.select(0)
+    root.update()
     attachments_tab = editor.nametowidget(editor.notebook.tabs()[6])
     assert copy_text('audit_program.section.attachments_note') in [
         widget.cget('text') for widget in attachments_tab.winfo_children()

@@ -154,7 +154,7 @@ class _AuditProgramCatalog:
 
 
 class _AuditProgramLayout:
-    """Build the notebook, form fields and shared editor widgets."""
+    """Build the section navigator, form fields and shared editor widgets."""
 
     def _px(self, dip):
         return dip_to_px(dip, self.scale)
@@ -163,6 +163,37 @@ class _AuditProgramLayout:
         panel = ttk.Frame(notebook, padding=self._px(12), style='SPT.Card.TFrame')
         notebook.add(panel, text=copy_text(key))
         return panel
+
+    def _make_section_nav(self, parent):
+        sidebar = ttk.Frame(parent, style='SPT.Card.TFrame',
+                            padding=(0, 0, self._px(12), 0))
+        sidebar.pack(side='left', fill='y')
+        self._section_sidebar = sidebar
+        self._section_buttons = []
+        for index in range(self.notebook.index('end')):
+            label = self.notebook.tab(index, 'text')
+            button = tk.Button(
+                sidebar, text=label, anchor='w', justify='left', font='SPTBody',
+                relief='flat', borderwidth=0, highlightthickness=0,
+                background='SystemWindow', foreground='SystemWindowText',
+                activebackground='#eff6ff', activeforeground='#1d4ed8',
+                padx=self._px(10), pady=self._px(7), wraplength=self._px(220),
+                cursor='hand2', command=lambda index=index: self.notebook.select(index))
+            button.pack(fill='x', pady=(0, self._px(4)))
+            self._section_buttons.append(button)
+        self.notebook.bind('<<NotebookTabChanged>>', self._update_section_nav, add='+')
+        self._update_section_nav()
+
+    def _update_section_nav(self, _event=None):
+        selected = self.notebook.select()
+        for index, button in enumerate(self._section_buttons):
+            chosen = self.notebook.tabs()[index] == selected
+            button.configure(
+                background='#dbeafe' if chosen else 'SystemWindow',
+                foreground='#1d4ed8' if chosen else 'SystemWindowText',
+                activebackground='#dbeafe' if chosen else '#eff6ff',
+                activeforeground='#1d4ed8' if chosen else 'SystemWindowText',
+                font='SPTLabel' if chosen else 'SPTBody')
 
     def _button(self, parent, key, action, *, primary=False):
         style = 'SPT.Tools.Primary.TButton' if primary else 'SPT.Tools.TButton'
@@ -277,6 +308,8 @@ class _AuditProgramLayout:
         for widget in self._case_inputs:
             widget.state(state)
         self.notebook.state(state)
+        for button in self._section_buttons:
+            button.configure(state='disabled' if active else 'normal')
         self.paper_list.configure(state='disabled')
         self.position_table.state(state)
         self.uraian_table.state(state)
@@ -1156,12 +1189,12 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.post_button.pack(side='right', padx=(0, self._px(8)))
 
         style = ttk.Style(self)
-        style.configure('SPT.Audit.TNotebook.Tab', font='SPTBody')
-        style.map('SPT.Audit.TNotebook.Tab',
-                  foreground=[('selected', '#1d4ed8')], background=[('selected', '#dbeafe')],
-                  font=[('selected', 'SPTLabel')])
-        self.notebook = ttk.Notebook(shell, style='SPT.Audit.TNotebook')
-        self.notebook.pack(fill='both', expand=True, pady=(self._px(10), 0))
+        # The seven sections live in a left-side navigator. Keep the notebook
+        # as the page container/API but remove its native top tab row.
+        style.layout('SPT.Audit.TNotebook', [('Notebook.client', {'sticky': 'nswe'})])
+        content = ttk.Frame(shell, style='SPT.Card.TFrame')
+        content.pack(fill='both', expand=True, pady=(self._px(10), 0))
+        self.notebook = ttk.Notebook(content, style='SPT.Audit.TNotebook')
         self._make_case_tab(self._tab(self.notebook, 'audit_program.tab.case'))
         self._make_business_tab(self._tab(self.notebook, 'audit_program.tab.business_process'))
         self._make_positions_tab(self._tab(self.notebook, 'audit_program.tab.positions'))
@@ -1169,6 +1202,8 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._make_uraian_tab(self._tab(self.notebook, 'audit_program.tab.uraian'))
         self._make_borrow_tab(self._tab(self.notebook, 'audit_program.tab.borrow'))
         self._make_attachments_tab(self._tab(self.notebook, 'audit_program.tab.attachments'))
+        self._make_section_nav(content)
+        self.notebook.pack(side='left', fill='both', expand=True)
         self.notebook.enable_traversal()
         self._case_trace = self.fields['case_url'].trace_add('write', self._case_changed)
         self.bind('<Destroy>', self._release_case_trace, add='+')

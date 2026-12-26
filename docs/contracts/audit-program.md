@@ -154,8 +154,9 @@ transport for `view`/`routing` and the write transport for `save`.
 The editor is divided into seven Coretax form section tabs: **Detail Kasus
 Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**, **Pos-pos SPT yang Akan
 Diperiksa**, **General and amendment items**, **Program Uraian Pemeriksaan**,
-**Rencana Peminjaman**, and **Lampiran**. The active tab uses the same blue
-selected-tab highlight as the KKP selector. The Pos-pos tab edits working-paper
+**Rencana Peminjaman**, and **Lampiran**. Sections are listed vertically on the
+left of the content panel; the active section uses the same blue selected
+highlight as the KKP selector. The Pos-pos tab edits working-paper
 selection and plan rows (working paper, SPT type, SPT position). The Program
 Uraian tab edits each plan row's description and presents Audit Technique as a
 multi-select catalog list, matching the live form's list-valued
