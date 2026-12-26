@@ -24,7 +24,8 @@ def draft():
         period_start='2025-01',
         period_end='2025-12',
         working_papers=(paper,),
-        positions=(AuditPosition(paper, 'SPT sintetis', 'Pos sintetis', procedure='Baris 1\nBaris 2'),),
+        positions=(AuditPosition(paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01',
+                                 procedure='Baris 1\nBaris 2'),),
         business_process='Catatan sintetis',
         documents_to_borrow=(
             AuditDocument('Buku besar sintetis', 'Salinan sintetis'),
@@ -47,7 +48,7 @@ def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
     assert record['document_version'] == {'code': 'Normal', 'caption': 'Normal'}
     assert record['working_papers'] == [
         {'code': 'WP_SDT_SD', 'caption': 'Kertas Kerja Bea Meterai'}]
-    assert record['positions'][0]['return_type'] == {'code': None, 'caption': 'SPT sintetis'}
+    assert record['positions'][0]['return_type'] == {'code': 'ICT_RCITR', 'caption': 'SPT PPh Badan Rupiah'}
     assert isinstance(record['catalog_digest'], str) and len(record['catalog_digest']) == 64
     assert record['documents_to_borrow'] == [
         {'document': 'Buku besar sintetis', 'remark': 'Salinan sintetis'},
@@ -225,6 +226,43 @@ def test_position_requires_its_selected_working_paper(tmp_path):
     position = replace(original.positions[0], working_paper=WORKING_PAPERS[1])
     with pytest.raises(AuditDraftError, match='position'):
         save_draft(tmp_path / 'draft.json', replace(original, positions=(position,)))
+
+
+def test_shared_position_code_rule_accepts_only_the_working_paper_prefix():
+    from spt_desktop.audit_program import AuditDraftError, WORKING_PAPERS, validate_position_code
+
+    paper = WORKING_PAPERS[0]
+    assert validate_position_code('EWS_SDT_SD_TOT01_ACC01', paper) == 'EWS_SDT_SD_TOT01_ACC01'
+    for invalid in ('EWS_ICT_CI_GTS_TOT01_ACC01', 'EWS_SDT_SD_TOT1_ACC01',
+                    'EWS_SDT_SD_TOT01_ACC01 ', ' EWS_SDT_SD_TOT01_ACC01', 'Pos sintetis'):
+        with pytest.raises(AuditDraftError, match='position_format'):
+            validate_position_code(invalid, paper)
+
+
+def test_shared_return_type_rule_accepts_captions_and_codes_only():
+    from spt_desktop.audit_program import AuditDraftError, WORKING_PAPERS, validate_return_type
+
+    paper = WORKING_PAPERS[0]
+    assert validate_return_type('SPT PPh Badan Rupiah', paper) == 'SPT PPh Badan Rupiah'
+    assert validate_return_type('ICT_RCITR', paper) == 'ICT_RCITR'
+    with pytest.raises(AuditDraftError, match='mapping'):
+        validate_return_type('SPT sintetis', paper)
+    with pytest.raises(AuditDraftError, match='mapping'):
+        validate_return_type('  ', paper)
+
+
+def test_validate_position_enforces_the_shared_rules():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDraftError, WORKING_PAPERS, draft, validate_position
+
+    paper = WORKING_PAPERS[0]
+    base = draft().positions[0]
+    validate_position(base, (paper,))
+    with pytest.raises(AuditDraftError, match='position_format'):
+        validate_position(replace(base, position='Pos sintetis'), (paper,))
+    with pytest.raises(AuditDraftError, match='mapping'):
+        validate_position(replace(base, return_type='SPT sintetis'), (paper,))
 
 
 @pytest.mark.parametrize('malformed', ('bad json', '{"schema_version":true}', '[]', '{"schema_version":1}'))

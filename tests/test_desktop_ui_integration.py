@@ -309,7 +309,8 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
            '00000000-0000-4000-8000-000000000001')
     paper = WORKING_PAPERS[0]
     draft = AuditDraft(url, 'Normal', 'Tujuan sintetis', '2025-01', '2025-12',
-                       (paper,), (AuditPosition(paper, 'SPT sintetis', 'Pos sintetis'),))
+                       (paper,), (AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                                'EWS_SDT_SD_TOT01_ACC01'),))
     destination = tmp_path / 'audit-program.json'
     template = tmp_path / 'audit-program-template.json'
     app.show_audit_program()
@@ -865,7 +866,7 @@ def _audit_draft_with_catalog(url, catalog):
         working_papers=(paper,),
         positions=(AuditPosition(
             paper, next(iter(catalog['return_sheet_types'].values())),
-            'EWS_SYNTHETIC_001',
+            'EWS_SDT_SD_TOT01_ACC01',
             method=next(iter(catalog['methods'].values())),
             technique=next(iter(catalog['techniques'].values())),
         ),),
@@ -1428,12 +1429,12 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
     position = next(w for w in body.winfo_children()
                     if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 5)
-    return_type.set('SPT sintetis')
-    position.insert(0, 'Pos sintetis')
+    return_type.set('SPT PPh Badan Rupiah')
+    position.insert(0, 'EWS_SDT_SD_TOT01_ACC01')
     tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
     assert editor._snapshot().positions == (AuditPosition(
-        WORKING_PAPERS[0], 'SPT sintetis', 'Pos sintetis'),)
+        WORKING_PAPERS[0], 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01'),)
     assert editor.position_table.selection() == ('0',)
 
     tool_buttons(editor)[copy_text('audit_program.edit_position')].invoke()
@@ -1457,12 +1458,12 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     old_position.delete(0, 'end')
     tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     assert editor._position_dialog is dialog
-    old_position.insert(0, 'Pos pengganti')
+    old_position.insert(0, 'EWS_SDT_SD_TOT01_ACC02')
     tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
     assert editor._position_dialog is None
     assert editor._snapshot().positions == (AuditPosition(
-        WORKING_PAPERS[0], 'SPT sintetis', 'Pos pengganti'),)
+        WORKING_PAPERS[0], 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC02'),)
 
     tool_buttons(editor)[copy_text('audit_program.remove_position')].invoke()
     assert editor._snapshot().positions == ()

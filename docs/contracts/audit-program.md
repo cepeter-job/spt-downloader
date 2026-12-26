@@ -104,7 +104,14 @@ other rows and revision collections stay as returned by Coretax; the validator
 still refuses a non-empty revision collection because this flow is Normal-only.
 The local draft never replaces the whole `Data` object, and the builder refuses
 unknown working-paper, return-type, position, method or technique mappings
-instead of guessing codes. The draft's exact case-routing link must also match
+instead of guessing codes. The `EWS_<prefix>_TOTnn_ACCnn` position rule and the
+catalog return-type rule live once in `spt_desktop/audit_program.py` as shared
+validators (`validate_position_code`, `validate_return_type`, both backed by the
+frozen `WorkingPaperSpec` registry); the position dialog applies them on
+**Terapkan**, draft and template validation apply them on every save and load,
+and the payload builder applies the same rules while keeping its fixed refusal
+codes (`position` for a malformed position code, `mapping` for an unknown or
+unmapped return type). The draft's exact case-routing link must also match
 the loaded `CaseAggregateIdentifier`. The live loader maps the loaded
 borrow-document collection back to editable rows and refuses malformed rows or
 blank document names; it additionally refuses a non-empty Normal plan or uraian

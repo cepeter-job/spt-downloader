@@ -28,6 +28,8 @@ _ERRORS = {
     'papers': 'audit_program.error.papers',
     'position': 'audit_program.error.position',
     'code': 'audit_program.error.code',
+    'position_format': 'audit_program.error.position_format',
+    'mapping': 'audit_program.error.mapping',
     'document': 'audit_program.error.document',
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
@@ -598,8 +600,8 @@ class _AuditProgramPositions:
         values = {name: tk.StringVar(dialog, value=getattr(item, name)) for name in _PLAN}
         paper = self._entry(body, 'working_paper', values['working_paper'], 0, 0,
                             choices=papers, readonly=True)
-        self._entry(body, 'return_type', values['return_type'], 2, 0,
-                    choices=self._return_types())
+        return_entry = self._entry(body, 'return_type', values['return_type'], 2, 0,
+                                   choices=self._return_types(), readonly=True)
         self._entry(body, 'position', values['position'], 4, 0)
         error = tk.StringVar(dialog)
         ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
@@ -613,9 +615,9 @@ class _AuditProgramPositions:
                 position=values['position'].get(),
             )
             try:
-                validate_position(position, self._selected_papers())
-            except AuditDraftError:
-                error.set(copy_text('audit_program.error.position'))
+                validate_position(position, self._selected_papers(), catalog=self._catalog)
+            except AuditDraftError as failed:
+                error.set(copy_text(_ERRORS.get(str(failed), 'audit_program.error.position')))
                 return
             if index is None:
                 self.positions.append(position)
@@ -746,7 +748,7 @@ class _AuditProgramUraian:
                 assignee=values['assignee'].get(),
             )
             try:
-                validate_position(updated, self._selected_papers())
+                validate_position(updated, self._selected_papers(), catalog=self._catalog)
             except AuditDraftError:
                 error.set(copy_text('audit_program.error.uraian'))
                 return
