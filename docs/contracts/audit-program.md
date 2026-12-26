@@ -196,7 +196,12 @@ posting." before any confirmation or write, so rows a colleague added in
 Coretax can never be silently deleted by the overlay. The confirmation request
 also carries an added/removed/changed row-count diff between the loaded
 overlay-relevant `Data` fields and the fresh record (counts only, never raw
-values), and the confirmation dialog shows that diff line. Only an affirmative
+values), and the confirmation dialog shows that diff line. The dialog also
+shows a non-blocking pre-post checklist of counts only — positions without
+method/procedure/PIC, selected working papers without positions, and an empty
+borrow list — plus a line noting that the business-process and attachment
+notes are local-only and never posted; neither line changes the
+confirm/cancel contract or the packet. Only an affirmative
 confirmation carrying the
 validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
 complete payload built from the loaded record and that draft. Because the

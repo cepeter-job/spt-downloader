@@ -60,8 +60,9 @@ The first tab holds the case link and case metadata.
 ### Pemahaman Proses Bisnis Wajib Pajak tab
 
 - The **Taxpayer Business Process Understanding** text area is a local draft
-  note. The payload builder does not send it; original Coretax rows are
-  preserved when the payload is built. Live load does not fill this text area.
+  note and is labelled **Catatan lokal – tidak dikirim ke Coretax**. The
+  payload builder does not send it; original Coretax rows are preserved when
+  the payload is built. Live load does not fill this text area.
 
 ### Pos-pos SPT yang Akan Diperiksa tab
 
@@ -121,9 +122,10 @@ The first tab holds the case link and case metadata.
 
 ### Lampiran tab
 
-- **Attachment Notes** is a local draft note. The payload builder does not send
-  it; original Coretax rows are preserved when the payload is built. Live load
-  does not fill this text area.
+- **Attachment Notes** is a local draft note and is labelled **Catatan lokal –
+  tidak dikirim ke Coretax**. The payload builder does not send it; original
+  Coretax rows are preserved when the payload is built. Live load does not
+  fill this text area.
 
 ### Bottom buttons
 
@@ -207,11 +209,14 @@ The first tab holds the case link and case metadata.
   posting.** when Coretax changed any of those fields after the load, so newer
   rows from a colleague can never be silently deleted. The confirmation dialog
   also shows how many rows Coretax added, removed, or changed since the load
-  (counts only, never row contents). Because the dialog can stay open for up
-  to a minute, the worker re-reads the form and re-verifies the digest
-  immediately after affirmative confirmation and refuses with the same message
-  before any write when Coretax changed during the dialog; it never retries.
-  On confirmation the worker
+  (counts only, never row contents), a non-blocking checklist of counts —
+  positions without method/procedure/PIC, selected working papers without
+  positions, and an empty borrow list — and a line noting that the
+  business-process and attachment notes are local-only and are not posted.
+  Because the dialog can stay open for up to a minute, the worker re-reads the
+  form and re-verifies the digest immediately after affirmative confirmation
+  and refuses with the same message before any write when Coretax changed
+  during the dialog; it never retries. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
   to verify the reviewed fields including borrow-document rows, the confirmed
   taxpayer/TIN identity, and preserved non-overlay fields. Only a matching

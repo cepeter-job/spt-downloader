@@ -458,6 +458,55 @@ def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkey
         controller.active = False
 
 
+def test_audit_program_post_confirmation_shows_checklist_and_local_note(
+        window, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    paper, other = WORKING_PAPERS[0], WORKING_PAPERS[12]
+    draft = AuditDraft(
+        document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12',
+        working_papers=(paper, other),
+        positions=(AuditPosition(paper, 'SPT PPh Badan Rupiah',
+                                 'EWS_SDT_SD_TOT01_ACC01'),),
+    )
+    editor._post_draft = draft
+    editor._post_active = True
+    captured = {}
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda title, body, **kwargs:
+                        captured.update(title=title, body=body) or False)
+    assert editor._confirm_save(
+        {'diff': {'added': 0, 'removed': 0, 'changed': 0}}) == {'confirm': False}
+    assert editor._post_confirmed is False
+    assert copy_text('audit_program.post_confirm_checklist',
+                     incomplete_positions=1, empty_papers=1, empty_borrow=1) in captured['body']
+    assert copy_text('audit_program.post_confirm_local') in captured['body']
+
+
+def test_audit_program_local_note_tabs_are_labelled_local_only(window):
+    import tkinter as tk
+    import tkinter.ttk as ttk
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    note = copy_text('audit_program.section.local_note')
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    marked = [widget for widget in descendants(editor.notebook)
+              if isinstance(widget, ttk.Label) and str(widget.cget('text')) == note]
+    assert len(marked) == 2
+
+
 def test_audit_program_post_partial_requires_fresh_live_load(window, tmp_path):
     root, app, _, _ = window
     url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'

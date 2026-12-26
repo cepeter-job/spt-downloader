@@ -334,7 +334,10 @@ class _AuditProgramSections:
 
     def _make_business_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        self.notes['business_process'] = self._text_area(panel, 'business_process', 0)
+        ttk.Label(panel, text=copy_text('audit_program.section.local_note'),
+                  style='SPT.TLabel', wraplength=self._px(640)).grid(
+            row=0, column=0, sticky='nw')
+        self.notes['business_process'] = self._text_area(panel, 'business_process', 1)
 
     def _make_general_tab(self, panel):
         panel.columnconfigure(0, weight=1)
@@ -344,7 +347,10 @@ class _AuditProgramSections:
 
     def _make_attachments_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        self.notes['attachments'] = self._text_area(panel, 'attachments', 0)
+        ttk.Label(panel, text=copy_text('audit_program.section.local_note'),
+                  style='SPT.TLabel', wraplength=self._px(640)).grid(
+            row=0, column=0, sticky='nw')
+        self.notes['attachments'] = self._text_area(panel, 'attachments', 1)
 
 
 class _AuditProgramDocuments:
@@ -1133,6 +1139,20 @@ class _AuditProgramPosting:
         body += '\n\n' + copy_text('audit_program.post_confirm_drift',
                                    added=diff['added'], removed=diff['removed'],
                                    changed=diff['changed'])
+        # Non-blocking pre-post checklist: counts only, never raw values, and
+        # the confirm/cancel contract stays unchanged.
+        body += '\n\n' + copy_text(
+            'audit_program.post_confirm_checklist',
+            incomplete_positions=sum(
+                1 for position in draft.positions
+                if not (position.method.strip() and position.procedure.strip()
+                        and position.assignee.strip())),
+            empty_papers=sum(
+                1 for paper in draft.working_papers
+                if not any(position.working_paper == paper
+                           for position in draft.positions)),
+            empty_borrow=0 if draft.documents_to_borrow else 1)
+        body += '\n\n' + copy_text('audit_program.post_confirm_local')
         if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
                                    parent=self, default='no'):
             return {'confirm': False}

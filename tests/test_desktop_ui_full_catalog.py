@@ -193,3 +193,15 @@ def test_pr313_catalog_keys_are_preserved_without_frozen_values(key):
     """PR #313 IDs remain stable while wording can be revised by developers."""
     assert key in COPY
     assert copy_text(key) == load_strings()[key]
+
+
+def test_audit_program_checklist_and_local_note_copy_keys_exist():
+    keys = {'audit_program.post_confirm_checklist', 'audit_program.post_confirm_local',
+            'audit_program.section.local_note'}
+    assert keys <= COPY.keys()
+    source = load_strings()
+    assert all(COPY[key] == source[key] for key in keys)
+    assert copy_text('audit_program.post_confirm_checklist', incomplete_positions=1,
+                     empty_papers=0, empty_borrow=1) == source[
+        'audit_program.post_confirm_checklist'].format(
+        incomplete_positions=1, empty_papers=0, empty_borrow=1)
