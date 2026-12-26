@@ -115,7 +115,7 @@ def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypa
         controller.start_audit_program(CASE_URL, 'msedge', True, sync_catalog=True, save=True)
 
 
-def _run_worker_load(monkeypatch, tmp_path, reply):
+def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None):
     from contextlib import contextmanager
     from spt_desktop import audit_program_load as load
     from spt_desktop.audit_program import draft_to_record
@@ -139,6 +139,8 @@ def _run_worker_load(monkeypatch, tmp_path, reply):
         return _FakeContext(closed), object()
 
     def fake_draft(payload, url, catalog=None):
+        if draft_error is not None:
+            raise draft_error
         return original
 
     def fake_record(*args, **kwargs):
@@ -192,6 +194,22 @@ def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatc
     assert events[-1]['type'] == 'terminal'
     assert events[-1]['status'] == 'CANCELLED'
     assert events[-1]['percent'] == 5
+
+
+def test_worker_load_mapping_refusal_points_operator_at_sync(tmp_path, monkeypatch):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    code, events, requests_seen, closed, _ = _run_worker_load(
+        monkeypatch, tmp_path, lambda packet: {'received': True, 'digest': 'x'},
+        draft_error=AuditProgramRefused('mapping'))
+    assert code == 3
+    assert closed == [True]
+    assert requests_seen == []
+    assert events[-1]['type'] == 'terminal'
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Jenis SPT atau pilihan referensi tidak dikenal. '
+        'Jalankan Sync Data Coretax untuk memperbarui daftar referensi.')
 
 
 def test_controller_refuses_packet_for_another_case(tmp_path):

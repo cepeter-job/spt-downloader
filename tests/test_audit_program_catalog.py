@@ -73,6 +73,26 @@ def test_bundled_catalog_matches_reviewed_defaults():
     assert entries['techniques']['AUDIT_TECHNIQUES_14'] == 'Wawancara'
 
 
+def test_bundled_return_type_codes_decode():
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+    from spt_desktop.audit_program_payload import _decode_return_type, _return_code
+
+    # Only the captured codes with literal in-repo evidence are bundled; the
+    # remaining captured RETURN_SHEET_TYPE codes stay sync-only until their
+    # captions are recorded, and every bundled code must decode both ways.
+    entries = load_bundled_catalog()['return_sheet_types']
+    assert entries == {
+        'ICT_RCITR': 'SPT PPh Badan Rupiah',
+        'ICT_DCITR': 'SPT Pajak Penghasilan Badan Dolar',
+        'ICT_WITR': 'SPT Masa PPh Pasal 21/26',
+        'ICT_WTR': 'SPT Masa PPh Unifikasi',
+        'VAT_VATR': 'SPT Masa PPN',
+    }
+    for code, caption in entries.items():
+        assert _decode_return_type(code) == caption
+        assert _return_code(caption) == code
+
+
 def test_parse_reference_and_catalog_entries_round_trip():
     from spt_desktop.audit_program_catalog import (
         catalog_entries, load_bundled_catalog, parse_reference,
