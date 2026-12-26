@@ -172,19 +172,40 @@ class _AuditProgramLayout:
         inner.pack(fill='both', expand=True, padx=self._px(8), pady=self._px(8))
         self._section_sidebar = sidebar
         self._section_buttons = []
+        self._section_accents = []
         for index in range(self.notebook.index('end')):
             label = self.notebook.tab(index, 'text')
+            row = tk.Frame(inner, bg='SystemWindow', highlightthickness=0, bd=0)
+            row.pack(fill='x', pady=(0, self._px(4)))
+            accent = tk.Frame(row, bg='SystemWindow', width=self._px(4),
+                              highlightthickness=0, bd=0)
+            accent.pack(side='left', fill='y')
+            accent.pack_propagate(False)
             button = tk.Button(
-                inner, text=label, anchor='w', justify='left', font='SPTBody',
-                relief='flat', borderwidth=0, highlightthickness=0,
+                row, text=label, anchor='w', justify='left', font='SPTBody',
+                relief='groove', borderwidth=1, highlightthickness=0,
                 background='SystemWindow', foreground='SystemWindowText',
                 activebackground='#eff6ff', activeforeground='#1d4ed8',
+                disabledforeground='#6b7280',
                 padx=self._px(10), pady=self._px(7), wraplength=self._px(220),
                 cursor='hand2', command=lambda index=index: self.notebook.select(index))
-            button.pack(fill='x', pady=(0, self._px(4)))
+            button.pack(side='left', fill='x', expand=True)
+            button.bind('<Up>', lambda _e, i=index: self._focus_section_nav(i - 1))
+            button.bind('<Down>', lambda _e, i=index: self._focus_section_nav(i + 1))
             self._section_buttons.append(button)
+            self._section_accents.append(accent)
         self.notebook.bind('<<NotebookTabChanged>>', self._update_section_nav, add='+')
         self._update_section_nav()
+
+    def _focus_section_nav(self, index):
+        buttons = self._section_buttons
+        if not buttons:
+            return 'break'
+        index = max(0, min(index, len(buttons) - 1))
+        target = buttons[index]
+        if str(target.cget('state')) != 'disabled':
+            target.focus_set()
+        return 'break'
 
     def _update_section_nav(self, _event=None):
         selected = self.notebook.select()
@@ -195,7 +216,14 @@ class _AuditProgramLayout:
                 foreground='#1d4ed8' if chosen else 'SystemWindowText',
                 activebackground='#dbeafe' if chosen else '#eff6ff',
                 activeforeground='#1d4ed8' if chosen else 'SystemWindowText',
-                font='SPTLabel' if chosen else 'SPTBody')
+                font='SPTLabel' if chosen else 'SPTBody',
+                relief='sunken' if chosen else 'groove')
+            accent = self._section_accents[index]
+            disabled = str(button.cget('state')) == 'disabled'
+            if disabled:
+                accent.configure(background='#93c5fd' if chosen else '#e5e7eb')
+            else:
+                accent.configure(background='#1d4ed8' if chosen else '#d1d5db')
 
     def _button(self, parent, key, action, *, primary=False):
         style = 'SPT.Tools.Primary.TButton' if primary else 'SPT.Tools.TButton'
@@ -312,6 +340,8 @@ class _AuditProgramLayout:
         self.notebook.state(state)
         for button in self._section_buttons:
             button.configure(state='disabled' if active else 'normal')
+        if hasattr(self, '_section_accents'):
+            self._update_section_nav()
         self.paper_list.configure(state='disabled')
         self.position_table.state(state)
         self.uraian_table.state(state)
