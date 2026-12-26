@@ -181,7 +181,21 @@ The first tab holds the case link and case metadata.
 - **Posting KKP ke Coretax**: active after **Muat Data Live Coretax** has
   loaded data for the same case link. It validates the complete draft, starts
   an owned worker, re-reads the case form and asks for explicit confirmation
-  showing the verified NPWP/WP name and draft scope. On confirmation the worker
+  showing the verified NPWP/WP name and draft scope. The live load records a
+  canonical digest of every record field the posting overwrites: the period
+  range, the working-paper selections, the plan, description, and
+  borrow-document rows, the revision collections, and the taxpayer identity.
+  Before asking for confirmation the worker recomputes that digest from the
+  fresh form record and refuses with
+  **Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum
+  posting.** when Coretax changed any of those fields after the load, so newer
+  rows from a colleague can never be silently deleted. The confirmation dialog
+  also shows how many rows Coretax added, removed, or changed since the load
+  (counts only, never row contents). Because the dialog can stay open for up
+  to a minute, the worker re-reads the form and re-verifies the digest
+  immediately after affirmative confirmation and refuses with the same message
+  before any write when Coretax changed during the dialog; it never retries.
+  On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
   to verify the reviewed fields including borrow-document rows, the confirmed
   taxpayer/TIN identity, and preserved non-overlay fields. Only a matching
@@ -209,7 +223,13 @@ borrow-document collection, is also refused so mapping does not silently lose
 rows. General position rows, change rows, taxpayer identity, attachments, and
 the business-process/attachment local notes are not changed by this mapping.
 The Coretax **Simpan** payload is built only from the loaded record and overlays
-the reviewed draft fields, including borrow-document rows. The
+the reviewed draft fields, including borrow-document rows. Before dispatch, the
+worker compares a canonical digest of every loaded field the posting overwrites
+(period range, working-paper selections, plan, description, borrow-document,
+revision, and taxpayer-identity fields) against the fresh form record, both
+before the confirmation dialog and again immediately after it, and refuses a
+changed record as BLOCKED; the confirmation dialog reports
+added/removed/changed row counts for the overlay fields. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
 **Simpan** call, exposed through **Posting KKP ke Coretax** with explicit
 confirmation, one dispatch, and read-back verification.

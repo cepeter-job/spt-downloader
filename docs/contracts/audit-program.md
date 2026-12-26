@@ -159,6 +159,19 @@ blank document names; it additionally refuses a non-empty Normal plan or uraian
 collection for an unselected working paper, or a malformed reviewed collection,
 instead of silently projecting a partial record as complete.
 
+The same module owns the stale-write guard helpers. `overlay_digest` returns the
+canonical sha256 digest (sorted-key JSON, ASCII) of the loaded record's guarded
+scope: every `Data` field the Simpan payload overwrites — the period scalars,
+the working-paper selection collections, the 14 plan collections, the 14
+uraian collections, and the borrow-document collection — plus the revision
+collections and the preserved `Taxpayer`/`Tin` identity. Preserved non-identity
+fields stay outside the digest because the overlay never replaces them.
+`overlay_snapshot` returns a detached copy of the overlay-relevant
+`Data` fields, and `overlay_diff` compares two snapshots into added/removed/
+changed row counts keyed by stable row identity (return type and position code
+for plan and uraian rows, document name for borrow rows) without ever exposing
+raw row values.
+
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
 page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It
 compares the frame's `subProcessId` and `componentId` with the reviewed routing
@@ -196,11 +209,31 @@ template invalidates live-loaded provenance and keeps **Simpan Draft Lokal**
 disabled until the next successful live load.
 **Posting KKP ke Coretax** is enabled after a successful live load for the same
 case link. It validates the complete draft, starts the owned `audit_program`
-worker in `mode: "save"`, and the worker re-reads the case form and requests
-explicit confirmation through the private `audit_program_save` interaction with
-the verified `Taxpayer` and `Tin`. Only an affirmative confirmation carrying the
+worker in `mode: "save"` with the live-load stale-write baseline, and the worker
+re-reads the case form, compares the fresh record's guarded-scope digest with
+the baseline, and requests explicit confirmation through the private
+`audit_program_save` interaction with the verified `Taxpayer` and `Tin`. A
+digest mismatch means Coretax changed the guarded scope after the operator
+loaded the form; the worker refuses with `BLOCKED` and the message
+"Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum
+posting." before any confirmation or write, so rows a colleague added in
+Coretax can never be silently deleted by the overlay. The confirmation request
+also carries an added/removed/changed row-count diff between the loaded
+overlay-relevant `Data` fields and the fresh record (counts only, never raw
+values), and the confirmation dialog shows that diff line. Only an affirmative
+confirmation carrying the
 validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
-complete payload built from the loaded record and that draft. The worker does
+complete payload built from the loaded record and that draft. Because the
+consent dialog can stay open for up to a minute, the worker re-reads the bound
+record immediately after affirmative confirmation, re-verifies the guarded-scope
+digest against the baseline, and refuses with the same `BLOCKED` stale-write
+message before building or dispatching anything when Coretax changed during
+confirmation; it never retries. The captured Coretax API offers no reviewed
+server-side version or precondition (no ETag/`If-Match`/optimistic-concurrency
+field on the Simpan route), so the residual window between this post-consent
+re-read and the server applying the write cannot be closed client-side and is
+accepted as a documented race; the read-back verification and provenance
+invalidation below are the compensating controls. The worker does
 not retry and sends no write when confirmation is declined. On an `ok` outcome
 it reads the form back through the reviewed form-load route and compares the
 reviewed period, working-paper, position, and borrow-document fields against
@@ -240,7 +273,12 @@ writes the current editor values to a local JSON template, and **Load Template**
 beside it reads a local JSON template back into the editor after validation and
 discard confirmation. Business-process and attachment text notes are not loaded
 from Coretax and are not part of the payload overlay; borrow-document rows are
-loaded from Coretax and are part of the payload overlay.
+loaded from Coretax and are part of the payload overlay. Each successful live
+load also records a stale-write baseline with the staged draft: the canonical
+sha256 digest of the loaded record's guarded scope (see [Payload
+boundary](#payload-boundary)) and a detached copy of the overlay-relevant `Data`
+fields. The editor keeps that baseline only while the loaded provenance is
+valid and refuses to start a posting without one.
 
 The validated packet is staged privately and applied only after the controller
 accepts the matching receipt and the worker reports terminal `COMPLETE` without
@@ -336,5 +374,11 @@ non-overlay fields, browser binding and transport, payload validation,
 pre-dispatch refusal paths, confirmation cancellation, post-confirmation
 Stop/lost-terminal controller and editor regressions, response classification,
 read-back matching, and editor state after COMPLETE, PARTIAL, BLOCKED, and
-CANCELLED outcomes. They do not certify live acceptance or persistence. Run them on GitHub runners and bind results to
+CANCELLED outcomes. Stale-write coverage includes digest stability and
+sensitivity over the guarded scope (including the period and working-paper
+selection fields), overlay diff counts, the worker refusing a changed Coretax
+record with `BLOCKED` before any confirmation or write, and the worker
+re-checking the record after affirmative confirmation and refusing drift
+during the consent window with `BLOCKED` and no dispatch. They do not
+certify live acceptance or persistence. Run them on GitHub runners and bind results to
 the exact head.

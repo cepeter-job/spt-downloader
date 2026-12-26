@@ -906,8 +906,8 @@ class _AuditProgramLoadControl:
                 self.status.set(message)
 
 
-class _AuditProgramLoad:
-    """Stage, verify and commit one live-loaded draft."""
+class _AuditProgramTemplates:
+    """Save and load local JSON templates for the Audit Program editor."""
 
     def _save_template(self):
         if self._load_active or self._catalog_recovery or self._editor_dialog_open():
@@ -961,9 +961,15 @@ class _AuditProgramLoad:
         self.discard_staged()
         self.status.set(copy_text('audit_program.template_loaded'))
 
+
+class _AuditProgramLoad:
+    """Stage, verify and commit one live-loaded draft."""
+
     def _invalidate_loaded(self):
         self._live_loaded = False
         self._loaded_case_url = None
+        self._loaded_digest = None
+        self._loaded_overlay = None
         self.save_button.state(['disabled'])
         self.post_button.state(['disabled'])
 
@@ -1062,6 +1068,8 @@ class _AuditProgramLoad:
     def discard_staged(self):
         self._staged_draft = None
         self._staged_accepted = False
+        self._staged_digest = None
+        self._staged_overlay = None
         self._load_start_snapshot = None
 
     def stage_loaded(self, packet):
@@ -1071,6 +1079,8 @@ class _AuditProgramLoad:
             self.status.set(copy_text('audit_program.error.load'))
             return False
         self._staged_draft = draft
+        self._staged_digest = packet.get('digest')
+        self._staged_overlay = packet.get('overlay')
         self._staged_accepted = False
         return True
 
@@ -1089,11 +1099,15 @@ class _AuditProgramLoad:
             return False
         self._live_loaded = False
         self._loaded_case_url = None
+        self._loaded_digest = None
+        self._loaded_overlay = None
         self._catalog_recovery = False
         self._draft_catalog = self._catalog
         self._populate(draft)
         self._live_loaded = True
         self._loaded_case_url = draft.case_url
+        self._loaded_digest = self._staged_digest
+        self._loaded_overlay = self._staged_overlay
         self.discard_staged()
         if not self._load_active:
             self.save_button.state(['!disabled'])
@@ -1113,6 +1127,11 @@ class _AuditProgramPosting:
         if draft.case_url != self._loaded_case_url:
             self._invalidate_loaded()
             return
+        if self._loaded_digest is None or self._loaded_overlay is None:
+            # Without the live-load stale-write baseline the post cannot prove
+            # it would not delete newer Coretax rows; fail closed.
+            self._invalidate_loaded()
+            return
         try:
             validate_draft(draft, catalog=self._catalog)
         except AuditDraftError as error:
@@ -1123,7 +1142,8 @@ class _AuditProgramPosting:
             return
         self.status.set(copy_text('audit_program.post_loading'))
         try:
-            started = self._start_save(draft.case_url)
+            started = self._start_save(draft.case_url, self._loaded_digest,
+                                       self._loaded_overlay)
         except (OSError, RuntimeError, ValueError):
             started = False
         if not started:
@@ -1139,6 +1159,7 @@ class _AuditProgramPosting:
         if not self._post_active or self._post_draft is None:
             return {'confirm': False}
         draft = self._post_draft
+        diff = packet['diff']
         body = format_text('audit_program.post_confirm_body',
                            case_url=draft.case_url, tin=packet['tin'],
                            taxpayer=packet['taxpayer'],
@@ -1146,6 +1167,9 @@ class _AuditProgramPosting:
                            period_end=draft.period_end,
                            papers='; '.join(draft.working_papers),
                            positions=len(draft.positions))
+        body += '\n\n' + copy_text('audit_program.post_confirm_drift',
+                                   added=diff['added'], removed=diff['removed'],
+                                   changed=diff['changed'])
         if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
                                    parent=self, default='no'):
             return {'confirm': False}
@@ -1164,7 +1188,8 @@ class _AuditProgramPosting:
 
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSectionNav, _AuditProgramSections,
                          _AuditProgramDocuments, _AuditProgramPositions, _AuditProgramUraian,
-                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramLoad,
+                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramTemplates,
+                         _AuditProgramLoad,
                          tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  start_save=None, catalog=None, catalog_loader=None, year=None):
@@ -1187,8 +1212,12 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._live_loaded = False
         self._catalog_recovery = False
         self._loaded_case_url = None
+        self._loaded_digest = None
+        self._loaded_overlay = None
         self._staged_draft = None
         self._staged_accepted = False
+        self._staged_digest = None
+        self._staged_overlay = None
         self._load_start_snapshot = None
         self.protocol('WM_DELETE_WINDOW', self._close_requested)
         self.status = tk.StringVar(self)

@@ -391,8 +391,9 @@ def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkey
     controller._audit_program_save = True
     starts = []
 
-    def start(target, browser, headless, *, account='', sync_catalog=False, save=False):
-        starts.append((target, browser, headless, account, sync_catalog, save))
+    def start(target, browser, headless, *, account='', sync_catalog=False, save=False,
+              digest=None, overlay=None):
+        starts.append((target, browser, headless, account, sync_catalog, save, digest, overlay))
         controller.active = True
         controller.operation = 'audit_program'
         controller.job_id = 'synthetic-post'
@@ -404,13 +405,14 @@ def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkey
         editor = app._audit_program_window
         app.controller = controller
         editor.fields['case_url'].set(url)
-        assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+        assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
+                                    'digest': 'a' * 64, 'overlay': {}})
         editor.mark_staged_accepted()
         assert editor.commit_loaded()
         assert editor.post_button.instate(['!disabled'])
         assert editor.post_button.cget('text') == 'Posting KKP ke Coretax'
         editor.post_button.invoke()
-        assert starts == [(url, 'msedge', True, '', False, True)]
+        assert starts == [(url, 'msedge', True, '', False, True, 'a' * 64, {})]
         assert editor._load_active and editor._post_active
         assert editor.post_button.instate(['disabled'])
         assert app.status.get() == copy_text('audit_program.post_loading')
@@ -424,7 +426,8 @@ def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkey
         monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', confirm)
         request_id = 'f' * 32
         packet = {'step': 'confirm_save', 'case_url': url,
-                  'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000'}
+                  'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+                  'diff': {'added': 0, 'removed': 0, 'changed': 0}}
         _write_message(tmp_path / 'jobs' / controller.job_id, controller.job_id,
                        request_id, packet)
         controller._pending_request = (controller.job_id, 'audit_program_save', request_id)
@@ -562,7 +565,8 @@ def _commit_loaded_audit_draft(app, url):
     editor = app._audit_program_window
     editor.fields['case_url'].set(url)
     draft = _audit_draft_from_catalog(url)
-    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft)})
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
+                                'digest': 'a' * 64, 'overlay': {}})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     return editor, draft
@@ -579,7 +583,7 @@ def _begin_audit_post(app, editor, tmp_path, url, job_id):
     controller = JobController(tmp_path, lambda event: app._on_audit_program_event(event))
     app.controller = controller
 
-    def start_save(case_url):
+    def start_save(case_url, digest, overlay):
         controller.active = True
         controller.operation = 'audit_program'
         controller.job_id = job_id
@@ -606,7 +610,8 @@ def _confirm_audit_post(app, editor, controller, tmp_path, url, request_id, stdi
     from spt_desktop.interaction import _write_message
 
     packet = {'step': 'confirm_save', 'case_url': url,
-              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000'}
+              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+              'diff': {'added': 0, 'removed': 0, 'changed': 0}}
     _write_message(tmp_path / 'jobs' / controller.job_id, controller.job_id,
                    request_id, packet)
     controller._pending_request = (controller.job_id, 'audit_program_save', request_id)

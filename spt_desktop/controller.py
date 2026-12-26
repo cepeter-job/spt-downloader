@@ -31,6 +31,9 @@ from .job_maintenance import record_terminal_status
 from coretax_detail_source import validate_detail_source
 
 
+_AUDIT_PROGRAM_DIGEST = re.compile(r'[0-9a-f]{64}')
+
+
 def validate_job_scope(npwp,year):
     # Keep this small GUI-side contract independent of openpyxl/Playwright imports.
     if not isinstance(npwp,str) or not re.fullmatch(r'[0-9]{16}',npwp):
@@ -48,6 +51,45 @@ def _audit_program_case(operation, start_payload):
     if not isinstance(url, str):
         return None
     return (url, url.rsplit('/', 1)[-1].lower())
+
+
+def _audit_program_mode_error(sync_catalog, save, digest, overlay):
+    if type(sync_catalog) is not bool:
+        raise ValueError('Mode sinkronisasi tidak valid.')
+    if type(save) is not bool:
+        raise ValueError('Mode posting tidak valid.')
+    if sync_catalog and save:
+        raise ValueError('Mode audit program tidak valid.')
+    if (digest is not None or overlay is not None) and not save:
+        raise ValueError('Mode audit program tidak valid.')
+
+
+def _audit_program_save_guard(digest, overlay):
+    if (not isinstance(digest, str) or _AUDIT_PROGRAM_DIGEST.fullmatch(digest) is None
+            or not isinstance(overlay, dict)):
+        raise ValueError('Basis posting Program Pemeriksaan tidak valid.')
+
+
+def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
+                                 digest, overlay):
+    try:
+        validate_case_url(url)
+    except AuditDraftError as error:
+        raise ValueError('Tautan Alur Kasus Coretax tidak valid.') from error
+    if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+        raise ValueError('Akun login tidak valid.')
+    if type(headless) is not bool:
+        raise ValueError('Mode browser tidak valid.')
+    _audit_program_mode_error(sync_catalog, save, digest, overlay)
+    payload = {'url': url, 'account': account}
+    if sync_catalog:
+        payload['mode'] = 'sync_catalog'
+    elif save:
+        _audit_program_save_guard(digest, overlay)
+        payload['mode'] = 'save'
+        payload['digest'] = digest
+        payload['overlay'] = overlay
+    return payload
 
 
 def _valid_attachment_event(event, operation, kind):
@@ -306,28 +348,12 @@ class _JobLaunchMixin:
                                   start_payload={'url': url, 'account': account, 'folder': folder})
 
     def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
-                            sync_catalog=False, save=False):
+                            sync_catalog=False, save=False, digest=None, overlay=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
-        try:
-            validate_case_url(url)
-        except AuditDraftError as error:
-            raise ValueError('Tautan Alur Kasus Coretax tidak valid.') from error
-        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
-            raise ValueError('Akun login tidak valid.')
-        if type(headless) is not bool:
-            raise ValueError('Mode browser tidak valid.')
-        if type(sync_catalog) is not bool:
-            raise ValueError('Mode sinkronisasi tidak valid.')
-        if type(save) is not bool:
-            raise ValueError('Mode posting tidak valid.')
-        if sync_catalog and save:
-            raise ValueError('Mode audit program tidak valid.')
-        payload = {'url': url, 'account': account}
-        if sync_catalog:
-            payload['mode'] = 'sync_catalog'
-        elif save:
-            payload['mode'] = 'save'
+        payload = _audit_program_start_payload(
+            url, account, headless=headless, sync_catalog=sync_catalog, save=save,
+            digest=digest, overlay=overlay)
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
 
@@ -457,6 +483,12 @@ def _kkp_reply_count(request, payload, inventory_only):
     return 0
 
 
+def _valid_audit_program_diff(diff):
+    return (isinstance(diff, dict) and set(diff) == {'added', 'removed', 'changed'}
+            and all(type(diff[key]) is int and diff[key] >= 0
+                    for key in ('added', 'removed', 'changed')))
+
+
 def _validate_audit_program_reply(payload, request):
     if payload == {'received': False}:
         return
@@ -546,12 +578,13 @@ class _JobConsentMixin:
         elif kind == 'audit_program_save':
             expected = self._audit_program_case
             if (not self._audit_program_save or not isinstance(packet, dict)
-                    or set(packet) != {'step', 'case_url', 'taxpayer', 'tin'}
+                    or set(packet) != {'step', 'case_url', 'taxpayer', 'tin', 'diff'}
                     or packet.get('step') != 'confirm_save'
                     or expected is None or packet.get('case_url') != expected[0]
                     or any(not isinstance(packet[key], str) or not packet[key].strip()
                            or len(packet[key]) > 512 or '\0' in packet[key]
-                           for key in ('taxpayer', 'tin'))):
+                           for key in ('taxpayer', 'tin'))
+                    or not _valid_audit_program_diff(packet.get('diff'))):
                 raise ValueError('Audit program save request is invalid')
         return packet
 
