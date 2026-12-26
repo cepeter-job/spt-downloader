@@ -178,9 +178,11 @@ against the catalog `audit_purposes` section with the fixed `purpose` code
 (templates may leave it empty), and the editor offers only the `Normal`
 document version until amendment profiles exist. The draft's exact
 case-routing link must also match
-the loaded `CaseAggregateIdentifier`. Draft validation refuses duplicate
-positions — the same working paper, return type and position code twice — with
-the fixed `duplicate` code on save, load and posting confirmation, while the
+the loaded `CaseAggregateIdentifier`. Draft validation refuses
+duplicate positions — the same working paper, resolved return-type code and
+position code twice, so a caption and its code cannot alias into two rows —
+with the fixed `duplicate` code; one shared canonical-key validator enforces it
+for draft saves, template saves and posting confirmation, while the
 live loader still tolerates duplicate loaded rows when pairing plan and
 uraian rows. The live loader maps the loaded
 borrow-document collection back to editable rows and refuses malformed rows or

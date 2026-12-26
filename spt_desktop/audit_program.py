@@ -177,6 +177,27 @@ def validate_position_code(value, working_paper, catalog=None):
     return value
 
 
+def duplicate_position_key(position, catalog=None):
+    """Canonical duplicate identity for one position (APG-07).
+
+    The return type resolves to its stable catalog code, so a caption and its
+    code can never alias into two different keys; the position code is already
+    normalized by the shared position rule. Run the shared validators before
+    comparing keys so every return type resolves.
+    """
+    entries = load_bundled_catalog() if catalog is None else catalog
+    returns = entries.get('return_sheet_types') if isinstance(entries, dict) else None
+    code = _code_for(position.return_type, returns) if isinstance(returns, dict) else None
+    return (position.working_paper, code, position.position)
+
+
+def _refuse_duplicate_positions(positions, catalog=None):
+    """One strict duplicate rule shared by draft and template validation."""
+    keys = [duplicate_position_key(position, catalog) for position in positions]
+    if len(set(keys)) != len(keys):
+        raise AuditDraftError('duplicate')
+
+
 def validate_position(position: AuditPosition, working_papers: tuple[str, ...],
                       catalog=None) -> None:
     if not isinstance(position, AuditPosition) or not _has_valid_text(position):
@@ -226,10 +247,7 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
         raise AuditDraftError('position')
     for position in draft.positions:
         validate_position(position, draft.working_papers, catalog)
-    keys = [(position.working_paper, position.return_type, position.position)
-            for position in draft.positions]
-    if len(set(keys)) != len(keys):
-        raise AuditDraftError('duplicate')
+    _refuse_duplicate_positions(draft.positions, catalog)
 
 
 def validate_template(draft: AuditDraft, *, catalog=None) -> None:
@@ -260,6 +278,8 @@ def validate_template(draft: AuditDraft, *, catalog=None) -> None:
         raise AuditDraftError('position')
     for position in draft.positions:
         validate_position(position, draft.working_papers, catalog)
+    # Templates enforce the same canonical uniqueness as drafts.
+    _refuse_duplicate_positions(draft.positions, catalog)
 
 
 def _catalog_labels(catalog, section):

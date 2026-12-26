@@ -11,9 +11,9 @@ import tkinter.ttk as ttk
 
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, draft_to_record,
-    load_packet_draft, load_template, reconcile_draft_catalog, save_draft, save_template,
-    validate_case_url, validate_document, validate_draft, validate_position, validate_template,
-    working_paper_spec,
+    duplicate_position_key, load_packet_draft, load_template, reconcile_draft_catalog,
+    save_draft, save_template, validate_case_url, validate_document, validate_draft,
+    validate_position, validate_return_type, validate_template, working_paper_spec,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .ui_copy import copy_text, format_text
@@ -739,9 +739,9 @@ class _AuditProgramPositions:
                 position,
                 return_type=validate_return_type(
                     position.return_type, position.working_paper, catalog=self._catalog))
-            key = (position.working_paper, position.return_type, position.position)
+            key = duplicate_position_key(position, self._catalog)
             if any(other_index != index
-                   and (other.working_paper, other.return_type, other.position) == key
+                   and duplicate_position_key(other, self._catalog) == key
                    for other_index, other in enumerate(self.positions)):
                 error.set(copy_text('audit_program.error.duplicate'))
                 return

@@ -472,6 +472,25 @@ def test_duplicate_positions_are_refused_on_save_and_load(tmp_path):
         load_draft(duplicate_path)
 
 
+def test_duplicate_positions_are_refused_as_caption_and_code_aliases(tmp_path):
+    """The duplicate key is the canonical return-type code, so the same row
+    entered once as a caption and once as its code is one duplicate for draft
+    and template validation alike."""
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, WORKING_PAPERS, draft, validate_draft, validate_template,
+    )
+
+    original = draft()
+    alias = replace(original.positions[0], return_type='ICT_RCITR')
+    combined = replace(original, positions=original.positions + (alias,))
+    with pytest.raises(AuditDraftError, match='duplicate'):
+        validate_draft(combined)
+    with pytest.raises(AuditDraftError, match='duplicate'):
+        validate_template(combined)
+
+
 def test_distinct_positions_on_the_same_working_paper_are_accepted(tmp_path):
     from dataclasses import replace
 
