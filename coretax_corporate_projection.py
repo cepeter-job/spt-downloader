@@ -6,7 +6,6 @@ from decimal import Decimal, DecimalException, localcontext  # noqa: F401
 from fractions import Fraction  # noqa: F401
 from hashlib import sha256  # noqa: F401
 from itertools import islice  # noqa: F401
-import json  # noqa: F401 - re-exported for moved form slices.
 import math  # noqa: F401 - re-exported for moved form slices.
 import re
 
@@ -28,13 +27,13 @@ from coretax_masa_bindings import _decimal, _number, _evidence  # noqa: F401
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url  # noqa: F401
 from coretax_corporate_projection_base import (  # noqa: F401 - re-exported for moved form slices.
     _MAX_INTEGER,
-    _closed_form_complete,
-    _closed_form_expectation,
-    _corporate_contract_digest,
+    _closed_form_complete as _closed_form_complete,
+    _closed_form_expectation as _closed_form_expectation,
+    _corporate_contract_digest as _corporate_contract_digest,
     _corporate_pins,
     _current_urls,
-    _l3_digest_add,
-    _l3_stream_digest,
+    _l3_digest_add as _l3_digest_add,
+    _l3_stream_digest as _l3_stream_digest,
 )
 
 # Resolved through the role so a rotation that renames a chunk is followed
