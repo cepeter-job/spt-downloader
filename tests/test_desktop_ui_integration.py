@@ -3101,7 +3101,16 @@ def test_audit_program_bulk_apply_rejects_invalid_results_without_changes(window
     fields[0].insert(0, 'PIC sintetis')
     _dialog_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
-    assert editor.status.get() == copy_text('audit_program.error.position')
+    labels = []
+
+    def collect_labels(widget):
+        for child in widget.winfo_children():
+            if child.winfo_class() == 'TLabel':
+                labels.append(str(child.cget('text')))
+            collect_labels(child)
+
+    collect_labels(dialog)
+    assert copy_text('audit_program.error.position') in labels
     assert [item.assignee for item in editor.positions] == ['', '', '']
     assert editor._position_dialog is not None
     dialog.destroy()
