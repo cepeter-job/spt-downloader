@@ -118,6 +118,115 @@ def test_catalog_entries_filters_expired_reference_rows():
     assert result['methods'] == {'AUDIT_METHODS_02': 'Tidak langsung'}
 
 
+@pytest.mark.parametrize('valid_to', [
+    '2020-01-01T00:00:00Z',
+    '2020-01-01T00:00:00+07:00',
+    '2020-01-01T00:00:00-05:30',
+    '2020-01-01T00:00:00',
+])
+def test_catalog_expiry_compares_timezone_aware_stamps(valid_to):
+    from spt_desktop.audit_program_catalog import (
+        REFERENCE_TYPES, catalog_entries, load_bundled_catalog, parse_reference,
+    )
+
+    entries = load_bundled_catalog()
+    payload = reference_payload(entries)
+    for group in payload:
+        if group['ReferenceDataType'] == REFERENCE_TYPES['methods']:
+            group['Details'][0]['ValidTo'] = valid_to
+    groups = parse_reference(payload)
+    result = catalog_entries(groups, now=datetime(2026, 1, 1))
+    assert result['methods'] == {'AUDIT_METHODS_02': 'Tidak langsung'}
+
+
+def test_catalog_future_utc_stamp_stays_live():
+    from spt_desktop.audit_program_catalog import (
+        catalog_entries, load_bundled_catalog, parse_reference,
+    )
+
+    groups = parse_reference(reference_payload(load_bundled_catalog()))
+    result = catalog_entries(groups, now=datetime(2026, 1, 1))
+    assert result['methods'] == load_bundled_catalog()['methods']
+
+
+def test_catalog_sync_skips_invalid_entry_with_section_diagnostic(monkeypatch):
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import (
+        REFERENCE_TYPES, catalog_entries, load_bundled_catalog, parse_reference,
+    )
+
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    payload = reference_payload(load_bundled_catalog())
+    for group in payload:
+        if group['ReferenceDataType'] == REFERENCE_TYPES['techniques']:
+            group['Details'][0]['CodeDescription'] = 'x' * 351
+    result = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    assert 'AUDIT_TECHNIQUES_01' not in result['techniques']
+    assert len(result['techniques']) == 16
+    assert records == [(
+        'audit_program.catalog_entry_skipped',
+        {'level': 'WARNING', 'audit_program_catalog_section': 'techniques',
+         'audit_program_catalog_skipped': 1},
+    )]
+
+
+def test_catalog_sync_skips_duplicate_normalized_caption(monkeypatch):
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import (
+        REFERENCE_TYPES, catalog_entries, load_bundled_catalog, parse_reference,
+    )
+
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    payload = reference_payload(load_bundled_catalog())
+    for group in payload:
+        if group['ReferenceDataType'] == REFERENCE_TYPES['techniques']:
+            group['Details'][0]['CodeDescription'] = 'Wawancara'
+    result = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    assert 'AUDIT_TECHNIQUES_01' not in result['techniques']
+    assert result['techniques']['AUDIT_TECHNIQUES_14'] == 'Wawancara'
+    assert len(result['techniques']) == 16
+    assert records[0][0] == 'audit_program.catalog_entry_skipped'
+    assert records[0][1]['audit_program_catalog_section'] == 'techniques'
+    assert records[0][1]['audit_program_catalog_skipped'] == 1
+
+
+def test_catalog_section_without_live_entries_refuses_with_section(monkeypatch):
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import (
+        REFERENCE_TYPES, AuditCatalogError, catalog_entries, load_bundled_catalog,
+        parse_reference,
+    )
+
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    payload = reference_payload(load_bundled_catalog())
+    for group in payload:
+        if group['ReferenceDataType'] == REFERENCE_TYPES['methods']:
+            for detail in group['Details']:
+                detail['ValidTo'] = '2020-01-01T00:00:00Z'
+    with pytest.raises(AuditCatalogError, match='catalog') as caught:
+        catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    assert caught.value.section == 'methods'
+    assert records[-1] == (
+        'audit_program.catalog_section_failed',
+        {'level': 'ERROR', 'audit_program_catalog_section': 'methods',
+         'audit_program_catalog_skipped': 2},
+    )
+
+
+def test_catalog_error_without_section_keeps_fixed_reason():
+    from spt_desktop.audit_program_catalog import AuditCatalogError
+
+    error = AuditCatalogError('catalog')
+    assert error.reason == 'catalog'
+    assert error.section is None
+
+
 @pytest.mark.parametrize('payload', [
     None,
     [],
