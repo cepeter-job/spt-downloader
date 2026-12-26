@@ -75,7 +75,9 @@ The first tab holds the case link and case metadata.
   Jenis SPT, or a missing field is reported on the dialog error label before
   the row is accepted. The Jenis SPT choices follow the working paper's frozen
   spec: no captured per-working-paper restriction exists yet, so every working
-  paper currently offers the full catalog. **Tutup** or `Escape` cancels
+  paper currently offers the full catalog. **Terapkan** also refuses a
+  duplicate row — the same working paper, Jenis SPT, and Pos SPT already in the
+  table — with its own error message. **Tutup** or `Escape` cancels
   without changing the list. Editing a plan row preserves its description
   fields.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes

@@ -218,6 +218,10 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
         raise AuditDraftError('position')
     for position in draft.positions:
         validate_position(position, draft.working_papers, catalog)
+    keys = [(position.working_paper, position.return_type, position.position)
+            for position in draft.positions]
+    if len(set(keys)) != len(keys):
+        raise AuditDraftError('duplicate')
 
 
 def validate_template(draft: AuditDraft, *, catalog=None) -> None:

@@ -127,6 +127,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="audit_program.error.position">Tambahkan pos. Setiap pos memerlukan kertas kerja yang dipilih, Jenis SPT, dan Pos SPT.</string>
   <string id="audit_program.error.position_format">Pos SPT harus berformat EWS_prefiks_TOTnn_ACCnn sesuai kertas kerja yang dipilih.</string>
   <string id="audit_program.error.mapping">Jenis SPT tidak dikenal pada daftar referensi. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.</string>
+  <string id="audit_program.error.duplicate">Pos yang sama sudah ada untuk kertas kerja dan Jenis SPT tersebut.</string>
   <string id="audit_program.error.document">Setiap baris Rencana Buku memerlukan nama dokumen.</string>
   <string id="audit_program.error.uraian">Uraian pos tidak valid. Periksa kembali isian uraian.</string>
   <string id="audit_program.error.size">Isi draf melebihi batas 2 MB.</string>

@@ -117,7 +117,11 @@ and refuses disallowed codes in drafts and payloads; no captured WP→return-typ
 map exists in this repository, so every bundled spec stays `None`
 (unrestricted) until a reviewed capture records the per-working-paper
 restriction. The draft's exact case-routing link must also match
-the loaded `CaseAggregateIdentifier`. The live loader maps the loaded
+the loaded `CaseAggregateIdentifier`. Draft validation refuses duplicate
+positions — the same working paper, return type and position code twice — with
+the fixed `duplicate` code on save, load and posting confirmation, while the
+live loader still tolerates duplicate loaded rows when pairing plan and
+uraian rows. The live loader maps the loaded
 borrow-document collection back to editable rows and refuses malformed rows or
 blank document names; it additionally refuses a non-empty Normal plan or uraian
 collection for an unselected working paper, or a malformed reviewed collection,

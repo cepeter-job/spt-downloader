@@ -228,6 +228,44 @@ def test_position_requires_its_selected_working_paper(tmp_path):
         save_draft(tmp_path / 'draft.json', replace(original, positions=(position,)))
 
 
+def test_duplicate_positions_are_refused_on_save_and_load(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, draft, draft_to_record, load_draft, save_draft, validate_draft,
+    )
+
+    original = draft()
+    duplicate = replace(original, positions=original.positions + original.positions)
+    with pytest.raises(AuditDraftError, match='duplicate'):
+        validate_draft(duplicate)
+    path = tmp_path / 'draft.json'
+    path.write_text('existing file', encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='duplicate'):
+        save_draft(path, duplicate)
+    assert path.read_text(encoding='utf-8') == 'existing file'
+
+    record = draft_to_record(original)
+    record['positions'] = record['positions'] * 2
+    duplicate_path = tmp_path / 'duplicate.json'
+    duplicate_path.write_text(json.dumps({'schema_version': 1, **record}), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='duplicate'):
+        load_draft(duplicate_path)
+
+
+def test_distinct_positions_on_the_same_working_paper_are_accepted(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import draft, load_draft, save_draft
+
+    original = draft()
+    second = replace(original.positions[0], position='EWS_SDT_SD_TOT01_ACC02')
+    combined = replace(original, positions=original.positions + (second,))
+    path = tmp_path / 'draft.json'
+    save_draft(path, combined)
+    assert load_draft(path) == combined
+
+
 def test_shared_position_code_rule_accepts_only_the_working_paper_prefix():
     from spt_desktop.audit_program import AuditDraftError, WORKING_PAPERS, validate_position_code
 

@@ -1408,6 +1408,58 @@ def test_audit_program_case_change_invalidates_loaded_draft(window, tmp_path, mo
     assert not called
 
 
+def test_audit_program_position_dialog_refuses_duplicate_rows(window):
+    from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
+                    if w.winfo_class() == 'TNotebook')
+    notebook.select(2)
+    root.update_idletasks()
+
+    tool_buttons(editor)[copy_text('audit_program.add_position')].invoke()
+    dialog = editor._position_dialog
+    body = dialog.winfo_children()[0]
+    paper_choice = next(w for w in body.winfo_children()
+                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 1)
+    return_choice = next(w for w in body.winfo_children()
+                         if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
+    position = next(w for w in body.winfo_children()
+                    if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 5)
+    paper_choice.set(WORKING_PAPERS[0])
+    return_choice.set('SPT PPh Badan Rupiah')
+    position.insert(0, 'EWS_SDT_SD_TOT01_ACC01')
+    tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    assert editor._position_dialog is None
+    assert len(editor.positions) == 1
+
+    tool_buttons(editor)[copy_text('audit_program.add_position')].invoke()
+    dialog = editor._position_dialog
+    body = dialog.winfo_children()[0]
+    paper_choice = next(w for w in body.winfo_children()
+                        if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 1)
+    return_choice = next(w for w in body.winfo_children()
+                         if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
+    position = next(w for w in body.winfo_children()
+                    if w.winfo_class() == 'TEntry' and int(w.grid_info()['row']) == 5)
+    paper_choice.set(WORKING_PAPERS[0])
+    return_choice.set('SPT PPh Badan Rupiah')
+    position.insert(0, 'EWS_SDT_SD_TOT01_ACC01')
+    tool_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    assert editor._position_dialog is dialog
+    assert len(editor.positions) == 1
+    error_label = next(w for w in body.winfo_children()
+                       if w.winfo_class() == 'TLabel'
+                       and str(w.cget('style')) == 'SPT.Error.TLabel')
+    assert root.getvar(error_label.cget('textvariable')) == copy_text(
+        'audit_program.error.duplicate')
+    dialog.destroy()
+
+
 def test_audit_program_position_dialog_filters_return_types_by_working_paper(
         window, monkeypatch):
     from dataclasses import replace

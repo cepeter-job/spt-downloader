@@ -31,6 +31,7 @@ _ERRORS = {
     'code': 'audit_program.error.code',
     'position_format': 'audit_program.error.position_format',
     'mapping': 'audit_program.error.mapping',
+    'duplicate': 'audit_program.error.duplicate',
     'document': 'audit_program.error.document',
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
@@ -641,6 +642,12 @@ class _AuditProgramPositions:
                 validate_position(position, self._selected_papers(), catalog=self._catalog)
             except AuditDraftError as failed:
                 error.set(copy_text(_ERRORS.get(str(failed), 'audit_program.error.position')))
+                return
+            key = (position.working_paper, position.return_type, position.position)
+            if any(other_index != index
+                   and (other.working_paper, other.return_type, other.position) == key
+                   for other_index, other in enumerate(self.positions)):
+                error.set(copy_text('audit_program.error.duplicate'))
                 return
             if index is None:
                 self.positions.append(position)
