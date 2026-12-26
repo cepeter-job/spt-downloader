@@ -153,16 +153,8 @@ class _AuditProgramCatalog:
         return False
 
 
-class _AuditProgramLayout:
-    """Build the section navigator, form fields and shared editor widgets."""
-
-    def _px(self, dip):
-        return dip_to_px(dip, self.scale)
-
-    def _tab(self, notebook, key):
-        panel = ttk.Frame(notebook, padding=self._px(12), style='SPT.Card.TFrame')
-        notebook.add(panel, text=copy_text(key))
-        return panel
+class _AuditProgramSectionNav:
+    """Left-side section navigator for the Audit Program notebook."""
 
     def _make_section_nav(self, parent):
         sidebar = tk.Frame(parent, bg='SystemWindow', bd=1, relief='solid',
@@ -224,6 +216,18 @@ class _AuditProgramLayout:
                 accent.configure(background='#93c5fd' if chosen else '#e5e7eb')
             else:
                 accent.configure(background='#1d4ed8' if chosen else '#d1d5db')
+
+
+class _AuditProgramLayout:
+    """Build the section navigator, form fields and shared editor widgets."""
+
+    def _px(self, dip):
+        return dip_to_px(dip, self.scale)
+
+    def _tab(self, notebook, key):
+        panel = ttk.Frame(notebook, padding=self._px(12), style='SPT.Card.TFrame')
+        notebook.add(panel, text=copy_text(key))
+        return panel
 
     def _button(self, parent, key, action, *, primary=False):
         style = 'SPT.Tools.Primary.TButton' if primary else 'SPT.Tools.TButton'
@@ -1157,7 +1161,7 @@ class _AuditProgramPosting:
         return {'confirm': True, 'draft': record}
 
 
-class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSections,
+class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSectionNav, _AuditProgramSections,
                          _AuditProgramDocuments, _AuditProgramPositions, _AuditProgramUraian,
                          _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramLoad,
                          tk.Toplevel):
