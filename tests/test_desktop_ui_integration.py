@@ -3140,7 +3140,7 @@ def test_audit_program_duplicate_opens_a_prefilled_dialog_with_the_next_free_cod
     assert len(editor.positions) == 4
     assert editor.positions[3].position == 'EWS_SDT_SD_TOT04_ACC04'
     assert editor.positions[3].working_paper == editor.positions[0].working_paper
-    assert editor.positions[3].return_type == 'SPT PPh Badan Rupiah'
+    assert editor.positions[3].return_type == 'ICT_RCITR'
     assert editor._position_dialog is None
 
 
