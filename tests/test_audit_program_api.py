@@ -9,6 +9,84 @@ COMPONENT_ID = '00000000-0000-4000-8000-000000000003'
 WORKFLOW_STEP_ID = '00000000-0000-4000-8000-000000000004'
 
 
+# The literal captured values; the derived tables must stay equal to these.
+_CAPTURED_PLAN_ROW_SUFFIXES = {
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas': '1',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': '2',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas': '3',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas': '4',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas': '5',
+    'IdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas': '6',
+    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas': '7',
+    'IdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas': '8',
+    'IdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas': '9',
+    'IdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas': '10',
+    'IdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas': '11',
+    'IdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas': '12',
+    'IdentifikasiMasalahDanPosSptPPnBmYangDiperiksas': '13',
+    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas': '14',
+}
+_CAPTURED_WORKING_PAPER_SUFFIX = {
+    'WP_ICT_CI_CB': '1', 'WP_ICT_CI_GTS': '2', 'WP_ICT_CI_MAN': '3',
+    'WP_ICT_CI_PFI': '4', 'WP_ICT_CI_PI': '5', 'WP_ICT_CI_SB': '6',
+    'WP_ICT_CI_SF': '7', 'WP_ICT_PI': '8', 'WP_ICT_WH': '9',
+    'WP_LBT_LB': '10', 'WP_OGT_OG': '11', 'WP_SDT_SD': '12',
+    'WP_VAT_STLG': '13', 'WP_VAT_VAT': '14',
+}
+_CAPTURED_WORKING_PAPER_ACCOUNT_PREFIX = {
+    'WP_ICT_CI_CB': 'ICT_CI_CB', 'WP_ICT_CI_GTS': 'ICT_CI_GTS',
+    'WP_ICT_CI_MAN': 'ICT_CI_MAN', 'WP_ICT_CI_PFI': 'ICT_CI_PFI',
+    'WP_ICT_CI_PI': 'ICT_CI_PI', 'WP_ICT_CI_SB': 'ICT_CI_SB',
+    'WP_ICT_CI_SF': 'ICT_CI_SF', 'WP_ICT_PI': 'ICT_PI', 'WP_ICT_WH': 'ICT_WH',
+    'WP_LBT_LB': 'LBT_LB', 'WP_OGT_OG': 'OGT_OG', 'WP_SDT_SD': 'SDT_SD',
+    'WP_VAT_STLG': 'VAT_STLG', 'WP_VAT_VAT': 'VAT_VAT',
+}
+
+
+def test_working_paper_spec_registry_matches_captured_tables():
+    from spt_desktop import audit_program_api, audit_program_payload
+
+    specs = audit_program_api.WORKING_PAPER_SPECS
+    assert len(specs) == 14
+    assert len({spec.code for spec in specs}) == 14
+    assert [spec.suffix for spec in specs] == [str(n) for n in range(1, 15)]
+    assert audit_program_api.KNOWN_WORKING_PAPER_CODES == {
+        spec.code for spec in specs}
+    assert audit_program_api._PLAN_ROW_SUFFIXES == _CAPTURED_PLAN_ROW_SUFFIXES
+    assert audit_program_api._URAIAN_ROW_SUFFIXES == {
+        'Uraian' + key: suffix for key, suffix in _CAPTURED_PLAN_ROW_SUFFIXES.items()}
+    assert audit_program_payload._WORKING_PAPER_SUFFIX == _CAPTURED_WORKING_PAPER_SUFFIX
+    assert (audit_program_payload._WORKING_PAPER_ACCOUNT_PREFIX
+            == _CAPTURED_WORKING_PAPER_ACCOUNT_PREFIX)
+    assert audit_program_payload._PLAN_COLLECTIONS == {
+        spec.code: spec.plan_collection for spec in specs}
+    assert audit_program_payload._URAIAN_COLLECTIONS == {
+        spec.code: spec.uraian_collection for spec in specs}
+    for spec in specs:
+        assert spec.plan_collection in audit_program_api.DATA_KEYS
+        assert spec.uraian_collection in audit_program_api.DATA_KEYS
+        assert spec.allowed_return_types is None
+
+
+def test_data_shape_drift_records_added_and_removed_key_names(monkeypatch):
+    from spt_desktop import audit_program_api
+    from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
+
+    records = []
+    monkeypatch.setattr(audit_program_api.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    envelope = payload()
+    envelope['Data']['SyntheticAddedKey'] = []
+    del envelope['Data']['Lampirans']
+    with pytest.raises(AuditProgramRefused, match='data'):
+        validate_save_payload(envelope)
+    assert records == [(
+        'audit_program.data_shape_drift',
+        {'level': 'WARNING',
+         'audit_program_data_added_keys': 'SyntheticAddedKey',
+         'audit_program_data_removed_keys': 'Lampirans'},
+    )]
+
 def payload():
     from spt_desktop.audit_program_api import DATA_KEYS
 

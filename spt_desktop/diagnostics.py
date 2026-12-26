@@ -67,7 +67,9 @@ EVENTS = frozenset({
     'kkp_ews_upload.file_failed', 'kkp_ews_upload.inventory', 'kkp_ews_upload.boundary',
     'audit_program.load_timing', 'audit_program.api_call', 'audit_program.view_call',
     'audit_program.routing_call', 'audit_program.reference_call',
-    'audit_program.catalog_read_failed',
+    'audit_program.catalog_read_failed', 'audit_program.catalog_entry_skipped',
+    'audit_program.catalog_section_failed', 'audit_program.data_shape_drift',
+    'audit_program.draft_catalog_mismatch',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -470,6 +472,10 @@ ENUMS = {
         'mapping', 'text', 'input', 'receipt', 'reference', 'catalog', 'consent',
         'stale', 'overlay'}),
     'audit_program_catalog_source': frozenset({'bundled', 'local'}),
+    'audit_program_catalog_section': frozenset({
+        'working_papers', 'return_sheet_types', 'methods', 'techniques',
+        'document_versions', 'audit_purposes',
+    }),
     'audit_program_catalog_read_reason': frozenset({
         'oversized', 'schema', 'missing', 'unreadable', 'invalid_json', 'invalid_entries',
     }),
@@ -579,7 +585,7 @@ COUNTERS = frozenset({
     'masa_direct_reacquired_endpoints', 'masa_direct_total',
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
     'kkp_grid_pages', 'kkp_grid_read_timeouts', 'kkp_api_status',
-    'audit_program_api_status',
+    'audit_program_api_status', 'audit_program_catalog_skipped',
     'faktur_header_rows', 'faktur_header_count', 'faktur_header_index', 'faktur_header_colspan',
     'faktur_header_rowspan', 'faktur_header_descendants', 'faktur_header_attributes',
     'faktur_result_month', 'faktur_result_cells', 'faktur_result_cell', 'faktur_result_colspan',
@@ -738,6 +744,15 @@ def _safe_fields(fields):
                 and len(set(tokens)) == len(tokens)
                 and all(token in _CORPORATE_FORM_NAMES for token in tokens)):
             result['corporate_missing_forms'] = ','.join(tokens)
+    # Comma-joined captured ``Data`` key names only; never a field value.
+    for name in ('audit_program_data_added_keys', 'audit_program_data_removed_keys'):
+        joined = fields.get(name)
+        if type(joined) is not str:
+            continue
+        tokens = [token for token in joined.split(',') if token]
+        if (tokens and len(tokens) <= 64 and len(set(tokens)) == len(tokens)
+                and all(token.isalnum() and len(token) <= 120 for token in tokens)):
+            result[name] = ','.join(tokens)
     readiness_budget = fields.get('mpn_readiness_budget_ms')
     if type(readiness_budget) in (int, float) and 0 <= readiness_budget <= 5000:
         result['mpn_readiness_budget_ms'] = round(readiness_budget, 2)

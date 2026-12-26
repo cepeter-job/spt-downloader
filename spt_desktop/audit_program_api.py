@@ -6,6 +6,7 @@ Only the captured ``POST /casemanagement/api/generichandler/save`` route is a
 write. The caller must supply a complete reviewed envelope; this module never
 builds a partial ``Data`` object from a local draft.
 """
+from dataclasses import dataclass
 import re
 import time
 
@@ -91,50 +92,98 @@ DATA_KEYS = frozenset({
     'NamaBukuCatatanDanDokumenYangDipinjams', 'Lampirans',
 })
 
-KNOWN_WORKING_PAPER_CODES = frozenset({
-    'WP_ICT_CI_GTS', 'WP_VAT_VAT', 'WP_ICT_WH',
-    'WP_ICT_CI_SB', 'WP_ICT_CI_PI', 'WP_ICT_PI', 'WP_LBT_LB', 'WP_ICT_CI_SF',
-    'WP_ICT_CI_CB', 'WP_VAT_STLG', 'WP_ICT_CI_PFI', 'WP_SDT_SD',
-    'WP_ICT_CI_MAN', 'WP_OGT_OG',
-})
+@dataclass(frozen=True)
+class WorkingPaperSpec:
+    """One reviewed working-paper row family shared by the API and payload builder.
+
+    ``suffix`` is the Coretax form row-number suffix, ``account_prefix`` the
+    ``EWS_<prefix>_TOTnn_ACCnn`` position prefix, and the two collection names
+    are the exact ``Data`` keys of the plan and uraian tables for this working
+    paper. ``allowed_return_types`` stays ``None`` until Coretax evidence
+    captures a per-working-paper return-type restriction; ``None`` keeps every
+    reviewed return type allowed.
+    """
+
+    code: str
+    suffix: str
+    account_prefix: str
+    plan_collection: str
+    uraian_collection: str
+    allowed_return_types: frozenset | None = None
+
+
+# One frozen registry in captured suffix order; every working-paper table in
+# this module and in audit_program_payload is derived from it.
+WORKING_PAPER_SPECS = (
+    WorkingPaperSpec(
+        'WP_ICT_CI_CB', '1', 'ICT_CI_CB',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_GTS', '2', 'ICT_CI_GTS',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_MAN', '3', 'ICT_CI_MAN',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_PFI', '4', 'ICT_CI_PFI',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_PI', '5', 'ICT_CI_PI',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_SB', '6', 'ICT_CI_SB',
+        'IdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas',
+        'UraianIdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_SF', '7', 'ICT_CI_SF',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_PI', '8', 'ICT_PI',
+        'IdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_WH', '9', 'ICT_WH',
+        'IdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_LBT_LB', '10', 'LBT_LB',
+        'IdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_OGT_OG', '11', 'OGT_OG',
+        'IdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_SDT_SD', '12', 'SDT_SD',
+        'IdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_VAT_STLG', '13', 'VAT_STLG',
+        'IdentifikasiMasalahDanPosSptPPnBmYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPPnBmYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_VAT_VAT', '14', 'VAT_VAT',
+        'IdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas'),
+)
+
+KNOWN_WORKING_PAPER_CODES = frozenset(spec.code for spec in WORKING_PAPER_SPECS)
 _REVISION_COLLECTIONS = frozenset(
     key for key in DATA_KEYS if 'Perubahan' in key
 ) | frozenset({'WorkingPaperTypeSelectionReviseds'})
 
 # Reviewed Normal row shapes from the live form component. Revision and
-# other collections keep the generic scalar guard below.
-_PLAN_ROW_SUFFIXES = {
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas': '1',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': '2',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas': '3',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas': '4',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas': '5',
-    'IdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas': '6',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas': '7',
-    'IdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas': '8',
-    'IdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas': '9',
-    'IdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas': '10',
-    'IdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas': '11',
-    'IdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas': '12',
-    'IdentifikasiMasalahDanPosSptPPnBmYangDiperiksas': '13',
-    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas': '14',
-}
-_URAIAN_ROW_SUFFIXES = {
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas': '1',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': '2',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas': '3',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas': '4',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas': '5',
-    'UraianIdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas': '6',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas': '7',
-    'UraianIdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas': '8',
-    'UraianIdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas': '9',
-    'UraianIdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas': '10',
-    'UraianIdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas': '11',
-    'UraianIdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas': '12',
-    'UraianIdentifikasiMasalahDanPosSptPPnBmYangDiperiksas': '13',
-    'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas': '14',
-}
+# other collections keep the generic scalar guard below. Both suffix tables
+# are derived from WORKING_PAPER_SPECS and must stay equal to the captured
+# collection-to-suffix mapping.
+_PLAN_ROW_SUFFIXES = {spec.plan_collection: spec.suffix for spec in WORKING_PAPER_SPECS}
+_URAIAN_ROW_SUFFIXES = {spec.uraian_collection: spec.suffix for spec in WORKING_PAPER_SPECS}
 _PLAN_ROW_KEYS = {
     key: frozenset({f'ReturnSheetType{suffix}Normal', f'TaxReturnsAccounts{suffix}Normal'})
     for key, suffix in _PLAN_ROW_SUFFIXES.items()
@@ -192,6 +241,17 @@ def _is_text(value):
 
 def _is_code(value):
     return isinstance(value, str) and _CODE.fullmatch(value) is not None
+
+
+def _record_data_drift(data):
+    """Record added/removed ``Data`` key names (never values) for maintainers."""
+    keys = frozenset(data) if type(data) is dict else frozenset()
+    added = sorted(keys - DATA_KEYS)
+    removed = sorted(DATA_KEYS - keys)
+    if added or removed:
+        diagnostics.record('audit_program.data_shape_drift', level='WARNING',
+                           audit_program_data_added_keys=','.join(added),
+                           audit_program_data_removed_keys=','.join(removed))
 
 
 def _same_guid(value, expected):
@@ -304,6 +364,7 @@ def _validate_profile(data):
 
 def _validate_data(data):
     if type(data) is not dict or frozenset(data) != DATA_KEYS:
+        _record_data_drift(data)
         raise AuditProgramRefused('data')
     _validate_profile(data)
     for key in DATA_KEYS:
@@ -445,6 +506,8 @@ class AuditProgramApi:
                 or payload.get('Portal') is not False
                 or type(payload.get('Data')) is not dict
                 or frozenset(payload['Data']) != DATA_KEYS):
+            if isinstance(payload, dict) and type(payload.get('Data')) is dict:
+                _record_data_drift(payload['Data'])
             raise AuditProgramRefused('view_shape')
         validate_loaded_profile(payload['Data'])
         self._view = {
