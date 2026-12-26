@@ -12,8 +12,12 @@ When the window opens, the editor fills these defaults:
 - **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the app's last
   validated SPT scope year (initialized to the current year), not from an
   editable main-form field. Both fields cannot be changed.
-- **Working Papers**: all 14 working papers are selected by default and the
-  selection cannot be changed.
+- **Working Papers**: all 14 working papers are selected by default. The
+  selection is editable: the operator can narrow it to a subset or clear it
+  entirely. An empty selection is a new blank program; saving a draft or
+  posting still requires at least one selected working paper and one position,
+  and a chosen working paper without positions surfaces through the pre-post
+  validation instead of a hard block.
 - **Positions**, **description rows**, local notes, and the borrow-document
   table: empty.
 
@@ -22,6 +26,14 @@ app-provided scope year, or the current year). The Audit Program tool is
 independent of the SPT download scope and case-bound by the Coretax Case Flow
 link. Defaults only fill the local draft; the operator can still change other
 fields before saving.
+
+Live-acceptance caveat for blank cases: the code now accepts a loaded Coretax
+record whose two working-paper selection lists are both empty (a blank form)
+and treats it as a new program. Whether Coretax itself accepts a first
+**Simpan** on such a blank case is NOT proven by the captured evidence. The
+change is fail-safe: the editor still refuses to save or post a draft without
+working papers and positions, so the worst case is a Coretax refusal reported
+as BLOCKED or PARTIAL — never a silent overwrite of existing rows.
 
 ## Interface functions
 
@@ -62,9 +74,10 @@ The first tab holds the case link and case metadata.
 ### Pos-pos SPT yang Akan Diperiksa tab
 
 - **Working Papers**: multi-select list of 14 working papers. All choices are
-  selected by default and cannot be changed. The selection determines which
-  working papers each position may use. Selection order is preserved when a
-  draft is saved and opened again.
+  selected by default and the operator can change the selection; an empty
+  selection is a new blank program (see the caveat under Defaults). The
+  selection determines which working papers each position may use. Selection
+  order is preserved when a draft is saved and opened again.
 - **Position table** shows Working Paper, SPT Type, and SPT Position columns.
 - **Tambah Pos** opens the position dialog for a selected working paper, SPT
   Type, and SPT Position. **Terapkan** validates and then adds or replaces the

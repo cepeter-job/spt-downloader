@@ -81,9 +81,19 @@ Coretax** until their captions are recorded.
 `spt_desktop/audit_program_api.py` accepts only a complete reviewed payload. It
 validates the exact envelope keys, UUID identifiers, `FormId`
 `FC I.02.1_FORM002`, `RequestingAction` `Save`, the three form flags, the exact
-57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the non-empty unique
+57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the unique
 working-paper selection, the eight-digit repeated-month period codes with
-start no later than end, and the typed row shapes. The form-load path also
+start no later than end, and the typed row shapes. An empty selection is
+accepted only when `WorkingPaperTypeSelectionNormals` and
+`WorkingPaperTypeSelection001s` are both empty: that shape is a blank Coretax
+form, i.e. a new program that has never been saved. Every other strictness is
+kept (list types, exact equality between the two lists, known codes,
+uniqueness). Live acceptance caveat: whether Coretax accepts a first Simpan
+on a blank case is NOT proven. The change is fail-safe — the payload builder
+refuses a draft without working papers and positions, so a blank form can only
+be filled and posted like any other draft; the worst case is a server refusal
+reported as `BLOCKED` or `PARTIAL`, never a silent overwrite. The form-load
+path also
 requires the loaded record to have the supported `Normal`/`COMPLIANCE` profile
 and empty revision collections, sharing the same loaded-profile check as the
 builder. Technique fields are the only list-valued row fields; other scalar
@@ -205,8 +215,11 @@ packet whose draft case does not match before the editor stages it. The editor
 asks before discarding unsaved changes and disables individual case, plan,
 description, borrow-document and note inputs while the load is active. Loaded
 positions may be empty; local draft save still requires at least one position. The editor
-prefills the period range and all 14 working papers and keeps both fields
-locked. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
+prefills the period range and all 14 working papers. The period fields stay
+locked; the working-paper selection is editable, so the operator may narrow it
+or clear it entirely — an empty selection is a new blank program, and a chosen
+working paper without positions surfaces through the pre-post validation
+instead of a hard block. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
 while **Simpan Template** replaces the former **Buka Draf Lokal** action and
 writes the current editor values to a local JSON template, and **Load Template**
 beside it reads a local JSON template back into the editor after validation and

@@ -240,12 +240,6 @@ def test_profile_refuses_unknown_working_paper_and_revision_data():
     with pytest.raises(AuditProgramRefused, match='profile'):
         validate_save_payload(unknown)
 
-    empty = payload()
-    empty['Data']['WorkingPaperTypeSelectionNormals'] = []
-    empty['Data']['WorkingPaperTypeSelection001s'] = []
-    with pytest.raises(AuditProgramRefused, match='profile'):
-        validate_save_payload(empty)
-
     revision = payload()
     revision['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
     with pytest.raises(AuditProgramRefused, match='profile'):
@@ -255,6 +249,34 @@ def test_profile_refuses_unknown_working_paper_and_revision_data():
     changed['Data']['DocumentVersioning'] = 'Perubahan'
     with pytest.raises(AuditProgramRefused, match='profile'):
         validate_save_payload(changed)
+
+
+def test_blank_form_selection_is_accepted_only_when_both_lists_are_empty():
+    from spt_desktop.audit_program_api import (
+        AuditProgramRefused, validate_loaded_profile, validate_save_payload,
+    )
+
+    blank = payload()
+    blank['Data']['WorkingPaperTypeSelectionNormals'] = []
+    blank['Data']['WorkingPaperTypeSelection001s'] = []
+    validate_loaded_profile(blank['Data'])
+    validate_save_payload(blank)
+
+    normals_empty = payload()
+    normals_empty['Data']['WorkingPaperTypeSelectionNormals'] = []
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        validate_save_payload(normals_empty)
+
+    zeroes_empty = payload()
+    zeroes_empty['Data']['WorkingPaperTypeSelection001s'] = []
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        validate_save_payload(zeroes_empty)
+
+    duplicated = payload()
+    duplicated['Data']['WorkingPaperTypeSelectionNormals'] = ['WP_VAT_VAT', 'WP_VAT_VAT']
+    duplicated['Data']['WorkingPaperTypeSelection001s'] = ['WP_VAT_VAT', 'WP_VAT_VAT']
+    with pytest.raises(AuditProgramRefused, match='profile'):
+        validate_save_payload(duplicated)
 
 
 @pytest.mark.parametrize(('start', 'end'), [
