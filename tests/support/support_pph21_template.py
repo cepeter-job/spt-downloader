@@ -1,7 +1,7 @@
 """Support-owned PPh21 template constants and synthetic row builder."""
 from pathlib import Path
 
-REFERENCE = Path(__file__).parent / 'fixtures' / 'pph21_format.xlsx'
+REFERENCE = Path(__file__).parent.parent / 'fixtures' / 'pph21_format.xlsx'
 INDUK_HEADERS = ['NO.', 'URAIAN', 'KAP-KJS', 'JUMLAH (Rp)']
 
 
