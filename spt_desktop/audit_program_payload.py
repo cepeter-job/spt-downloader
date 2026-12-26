@@ -8,14 +8,17 @@ and the borrow-document rows. Revision collections, identity, attachments and
 other loaded rows stay as returned by Coretax.
 """
 import copy
+import json
 import re
+from collections import Counter, defaultdict
+from hashlib import sha256
 
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
 )
 from .audit_program_api import (
-    _BORROW_ROW_KEYS, AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS,
-    validate_loaded_profile, validate_save_payload,
+    _BORROW_ROW_KEYS, _REVISION_COLLECTIONS, AuditProgramRefused, DATA_KEYS, FORM_ID,
+    VIEW_PAYLOAD_KEYS, validate_loaded_profile, validate_save_payload,
 )
 from .audit_program_catalog import load_bundled_catalog
 
@@ -86,6 +89,14 @@ _OVERLAY_KEYS = frozenset({
     'NamaBukuCatatanDanDokumenYangDipinjams',
     *_PLAN_COLLECTIONS.values(), *_URAIAN_COLLECTIONS.values(),
 })
+_BORROW_COLLECTION = 'NamaBukuCatatanDanDokumenYangDipinjams'
+_OVERLAY_SCALARS = frozenset({'StartTaxablePeriod', 'EndTaxablePeriod'})
+# The stale-write digest covers every collection the Simpan overlay empties and
+# rebuilds (plan, uraian, borrow) plus the revision collections and the
+# preserved identity fields. Preserved non-identity fields stay outside the
+# scope because the overlay never replaces them.
+_DIGEST_KEYS = (frozenset(_PLAN_COLLECTIONS.values()) | frozenset(_URAIAN_COLLECTIONS.values())
+                | {_BORROW_COLLECTION} | _REVISION_COLLECTIONS | {'Taxpayer', 'Tin'})
 _GUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 def _text(value):
     return isinstance(value, str) and '\x00' not in value and not re.search(r'[\ud800-\udfff]', value)
@@ -198,6 +209,83 @@ def preserved_data_fields(view_payload):
     _validate_view_payload(view_payload)
     data = view_payload['Data']
     return {key: copy.deepcopy(data[key]) for key in DATA_KEYS if key not in _OVERLAY_KEYS}
+
+
+def _canonical_json(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+
+
+def overlay_digest(view_payload):
+    """Return the canonical sha256 digest of one loaded record's stale-write scope."""
+    _validate_view_payload(view_payload)
+    data = view_payload['Data']
+    covered = {key: data[key] for key in _DIGEST_KEYS}
+    return sha256(_canonical_json(covered).encode('ascii')).hexdigest()
+
+
+def overlay_snapshot(view_payload):
+    """Return a detached copy of the overlay-relevant Data fields for drift comparison."""
+    _validate_view_payload(view_payload)
+    data = view_payload['Data']
+    return {key: copy.deepcopy(data[key]) for key in sorted(_OVERLAY_KEYS)}
+
+
+def _row_identity(collection, row):
+    """Return the drift-comparison key of one row; never any raw row value."""
+    if type(row) is not dict:
+        return _canonical_json(row)
+    if collection == _BORROW_COLLECTION:
+        fields = ('DocumentRequiredBasedOnAuditProgram',)
+    else:
+        fields = tuple(sorted(
+            name for name in row
+            if isinstance(name, str)
+            and name.startswith(('ReturnSheetType', 'TaxReturnsAccounts'))))
+    if not fields:
+        return _canonical_json(row)
+    return _canonical_json({name: row.get(name) for name in fields})
+
+
+def _collection_diff(collection, base_rows, fresh_rows):
+    base = defaultdict(Counter)
+    fresh = defaultdict(Counter)
+    for row in base_rows:
+        base[_row_identity(collection, row)][_canonical_json(row)] += 1
+    for row in fresh_rows:
+        fresh[_row_identity(collection, row)][_canonical_json(row)] += 1
+    added = removed = changed = 0
+    for identity in set(base) | set(fresh):
+        base_variants = base.get(identity, Counter())
+        fresh_variants = fresh.get(identity, Counter())
+        base_count = sum(base_variants.values())
+        fresh_count = sum(fresh_variants.values())
+        added += max(0, fresh_count - base_count)
+        removed += max(0, base_count - fresh_count)
+        changed += min(base_count, fresh_count) - sum(
+            (base_variants & fresh_variants).values())
+    return added, removed, changed
+
+
+def overlay_diff(baseline, fresh):
+    """Compare two overlay snapshots; returns row counts only, never raw values."""
+    if (not isinstance(baseline, dict) or not isinstance(fresh, dict)
+            or frozenset(baseline) != _OVERLAY_KEYS
+            or frozenset(fresh) != _OVERLAY_KEYS):
+        raise AuditProgramRefused('overlay')
+    added = removed = changed = 0
+    for key in sorted(_OVERLAY_KEYS):
+        base_value, fresh_value = baseline[key], fresh[key]
+        if key in _OVERLAY_SCALARS:
+            if base_value != fresh_value:
+                changed += 1
+            continue
+        base_rows = base_value if type(base_value) is list else [base_value]
+        fresh_rows = fresh_value if type(fresh_value) is list else [fresh_value]
+        key_added, key_removed, key_changed = _collection_diff(key, base_rows, fresh_rows)
+        added += key_added
+        removed += key_removed
+        changed += key_changed
+    return {'added': added, 'removed': removed, 'changed': changed}
 
 
 def _validate_draft_binding(view_payload, draft, catalog=None):
