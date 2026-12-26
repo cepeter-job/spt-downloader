@@ -161,46 +161,6 @@ INDUK_INACTIVE_FIELDS = (
 
 
 
-L11B_ROOT = 'L11BFormData'
-# Only the first four literal controls have a stable submitted/manual branch.
-# EBITDA, its quarter and conditional Part II remain explicit omissions.
-L11B_FIELDS = (
-    ('CommercialNettIncome', '1. PENGHASILAN NETO KOMERSIAL'),
-    ('DepreciationAndAmortizationExpenses', '2. BEBAN PENYUSUTAN DAN AMORTISASI'),
-    ('IncomeTaxExpense', '3. BEBAN PAJAK PENGHASILAN'),
-    ('BorrowingCostExpense', '4. BEBAN BIAYA PINJAMAN'),
-)
-L11B_COST_ROW = ('Name', 'AverageDebtBalances', 'BorrowingCostAmount',
-                 'BorrowingCostThatCanBeDeducted', 'BorrowingCostThatAreNotDeductible')
-L11B_COST_HEADERS = ['PEMBERI PINJAMAN', 'Saldo Rata-Rata Utang', 'Biaya Pinjaman (Bunga)',
-    'Biaya Pinjaman Yang Dapat Diperhitungkan', 'Biaya Pinjaman Yang Tidak Dapat Diperhitungkan']
-L11B_PART_II_GROUP = 'II. PERBANDINGAN ANTARA UTANG DAN MODAL (DEBT TO EQUITY RATIO)'
-L11B_GROUPS = ('A. PENGHITUNGAN RATA-RATA SALDO UTANG',
-              'B. PENGHITUNGAN SALDO RATA-RATA MODAL', 'III. PENGHITUNGAN BIAYA PINJAMAN')
-L11B_MONTH_HEADERS = (
-    ['PEMBERI PINJAMAN / ' + label for label in ('Nomor Identitas', 'Nama', 'Hubungan')]
-    + ['SALDO UTANG TIAP AKHIR BULAN (Rp) / ' + label for label in
-       [*[f'Bulan - {month}' for month in range(1, 13)], 'RATA-RATA']],
-    ['RINCIAN MODAL'] + ['SALDO MODAL TIAP AKHIR BULAN (Rp) / ' + label for label in
-       [*[f'Bulan - {month}' for month in range(1, 13)], 'RATA-RATA']],
-)
-
-
-def l11b_tables(part_ii):
-    indices = (0, 1, 2) if part_ii else (2,)
-    return [{'component': f'rsh-citr-l11b-form-grid{index + 1}',
-             'headers': list((*L11B_MONTH_HEADERS, L11B_COST_HEADERS)[index]),
-             'source_structure': {'form': 'L11-B', 'component': f'rsh-citr-l11b-form-grid{index + 1}',
-                                  'groups': ([L11B_PART_II_GROUP] if index < 2 else []) + [L11B_GROUPS[index]]},
-             'footer_spans': [[3, *([1] * 13)]] if index == 0 else [[1] * (14 if index == 1 else 5)]}
-            for index in indices]
-# getFormData reads n.TotalBorrowingCosts, which is not a FormGroup control:
-# undefined is omitted by JSON. A present alias (even null) is unreviewed.
-L11B_KEYS = frozenset({
-    *(name for name, _ in L11B_FIELDS), 'Ebitda', 'Ebitda25',
-    'DebtBalanceAverage', 'TotalDebtBalanceAverage', 'EquityBalanceAverage',
-    'TotalEquityBalanceAverage', 'DebtToEquityRatio', 'BorrowingCosts',
-    'TotalBorrowingCosts', 'IsDocumentListForm', 'IsEbitdaManuallyEdited'})
 L7_ROOT = 'CalculationOfFiscalLossCompensation'
 L7_BODY = 'FiscalNetProfitAndLossCompensation'
 L7_SUFFIXES = ('YearMinus4', 'YearMinus3', 'YearMinus2', 'YearMinus1', 'YearCurrent', 'YearNext')
@@ -1063,6 +1023,11 @@ _L11B_EXPORTS = {
     '_l11b_average', '_l11b_add', 'project_l11b_hydrated', 'l11b_controls_reviewed',
     '_l11b_der_receipt', '_l11b_control_fields', '_l11b_source_contract',
     'l11b_projection_complete', '_apply_l11b',
+    # Data constants and table metadata moved out of the compatibility core;
+    # lazy __getattr__ resolves them to this slice so core.<name> stays the
+    # same object and the adapter's function-level l11b_tables import works.
+    'L11B_ROOT', 'L11B_FIELDS', 'L11B_KEYS', 'L11B_COST_ROW', 'L11B_COST_HEADERS',
+    'L11B_MONTH_HEADERS', 'L11B_PART_II_GROUP', 'L11B_GROUPS', 'l11b_tables',
 }
 _SLICE_EXPORTS = {
     'coretax_corporate_projection_induk': {
