@@ -2838,3 +2838,185 @@ def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
     root.update()
     assert replies == [('upload', request_id, {'upload': True})]
     assert app._interaction is None
+
+
+def _audit_editor_with_positions(root, app):
+    from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
+
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    paper = WORKING_PAPERS[0]
+    editor.positions[:] = [
+        AuditPosition(paper, 'SPT satu', 'EWS_SDT_SD_TOT01_ACC01'),
+        AuditPosition(paper, 'SPT dua', 'EWS_SDT_SD_TOT02_ACC02'),
+        AuditPosition(paper, 'SPT tiga', 'EWS_SDT_SD_TOT03_ACC03'),
+    ]
+    editor._show_positions()
+    return editor
+
+
+def _dialog_buttons(dialog):
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    return {widget.cget('text'): widget for widget in descendants(dialog)
+            if widget.winfo_class() == 'TButton'}
+
+
+def test_audit_program_bulk_apply_updates_only_selected_rows(window):
+    from spt_desktop.audit_program import WORKING_PAPERS
+
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    editor.position_table.selection_set('0', '2')
+    root.update()
+    editor.bulk_button.invoke()
+    root.update()
+    dialog = editor._position_dialog
+    assert dialog is not None and dialog.title() == copy_text('audit_program.bulk_apply')
+    fields = [widget for widget in dialog.winfo_children()
+              for widget in (widget, *widget.winfo_children())
+              if widget.winfo_class() in ('TEntry', 'TCombobox')]
+    method_field = next(widget for widget in fields if widget.winfo_class() == 'TCombobox')
+    assignee_field = next(widget for widget in fields if widget.winfo_class() == 'TEntry')
+    method_field.set('Metode sintetis')
+    assignee_field.insert(0, 'PIC sintetis')
+    _dialog_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    paper = WORKING_PAPERS[0]
+    assert [item.method for item in editor.positions] == [
+        'Metode sintetis', '', 'Metode sintetis']
+    assert [item.assignee for item in editor.positions] == [
+        'PIC sintetis', '', 'PIC sintetis']
+    assert [item.return_type for item in editor.positions] == [
+        'SPT satu', 'SPT dua', 'SPT tiga']
+    assert editor._position_dialog is None
+
+
+def test_audit_program_bulk_apply_rejects_invalid_results_without_changes(window):
+    from spt_desktop.audit_program import WORKING_PAPERS
+
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    editor.paper_list.selection_clear(0, 'end')
+    editor.position_table.selection_set('0')
+    root.update()
+    editor.bulk_button.invoke()
+    root.update()
+    dialog = editor._position_dialog
+    fields = [widget for widget in dialog.winfo_children()
+              for widget in (widget, *widget.winfo_children())
+              if widget.winfo_class() == 'TEntry']
+    fields[0].insert(0, 'PIC sintetis')
+    _dialog_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.error.position')
+    assert [item.assignee for item in editor.positions] == ['', '', '']
+    assert editor._position_dialog is not None
+    dialog.destroy()
+    root.update()
+
+
+def test_audit_program_duplicate_copies_each_selected_row(window):
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    editor.position_table.selection_set('0', '2')
+    root.update()
+    editor.duplicate_button.invoke()
+    root.update()
+    assert len(editor.positions) == 6
+    assert editor.positions[1] == editor.positions[2]
+    assert editor.positions[4] == editor.positions[5]
+    assert editor.positions[0] != editor.positions[3]
+
+
+def test_audit_program_csv_import_shows_dry_run_report_then_applies_valid_rows(
+        window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import WORKING_PAPERS
+
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    paper = WORKING_PAPERS[0]
+    path = tmp_path / 'positions.csv'
+    path.write_text('\n'.join((
+        'working_paper,return_type,position,objective,method,technique,procedure,PIC',
+        f'{paper},SPT impor,EWS_SDT_SD_TOT04_ACC04,Tujuan,,,,PIC impor',
+        f'{paper},,EWS_SDT_SD_TOT05_ACC05,,,,,',
+        'Kertas Kerja Tidak Dipilih,SPT,EWS_SDT_SD_TOT01_ACC01,,,,,',
+    )) + '\n', encoding='utf-8')
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename',
+                        lambda **_: str(path))
+    editor.import_button.invoke()
+    root.update()
+    report = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    assert report.title() == copy_text('audit_program.import.report')
+    table = next(child for child in report.winfo_children()
+                 for child in (child, *child.winfo_children())
+                 if child.winfo_class() == 'Treeview')
+    assert len(table.get_children()) == 3
+    assert table.set('1', 'status') == copy_text('audit_program.import.valid')
+    assert table.set('2', 'status') == copy_text('audit_program.import.invalid')
+    assert table.set('3', 'status') == copy_text('audit_program.import.invalid')
+    assert editor.positions[3:] == []
+    _dialog_buttons(report)[copy_text('audit_program.import.apply')].invoke()
+    root.update()
+    assert len(editor.positions) == 4
+    assert editor.positions[3] == AuditPosition(
+        paper, 'SPT impor', 'EWS_SDT_SD_TOT04_ACC04',
+        objective='Tujuan', assignee='PIC impor')
+    assert editor.status.get() == copy_text('audit_program.import.applied')
+
+
+def test_audit_program_csv_import_without_valid_rows_disables_apply(
+        window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    path = tmp_path / 'invalid.csv'
+    path.write_text('kolom,salah\nsatu,dua\n', encoding='utf-8')
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename',
+                        lambda **_: str(path))
+    editor.import_button.invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.import.header')
+    assert len(editor.positions) == 3
+
+
+def test_audit_program_position_picker_suggests_the_next_free_code(window):
+    from spt_desktop.audit_program import WORKING_PAPERS
+
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    editor.add_button.invoke()
+    root.update()
+    dialog = editor._position_dialog
+    paper_field = next(child for child in dialog.winfo_children()
+                       for child in (child, *child.winfo_children())
+                       if child.winfo_class() == 'TCombobox')
+    paper_field.set(WORKING_PAPERS[0])
+    pick_button = _dialog_buttons(dialog)[copy_text('audit_program.pick_position')]
+    pick_button.invoke()
+    root.update()
+    picker = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel'
+                  and child.title() == copy_text('audit_program.pick_position'))
+    listbox = next(child for child in picker.winfo_children()
+                   for child in (child, *child.winfo_children())
+                   if child.winfo_class() == 'Listbox')
+    assert listbox.get(0) == 'EWS_SDT_SD_TOT04_ACC04'
+    listbox.selection_set(0)
+    _dialog_buttons(picker)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    entry = next(child for child in dialog.winfo_children()
+                 for child in (child, *child.winfo_children())
+                 if child.winfo_class() == 'TEntry')
+    assert entry.get() == 'EWS_SDT_SD_TOT04_ACC04'
+    dialog.destroy()
+    picker.destroy()
+    root.update()

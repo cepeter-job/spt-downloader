@@ -78,14 +78,30 @@ The first tab holds the case link and case metadata.
   selection is a new blank program (see the caveat under Defaults). The
   selection determines which working papers each position may use. Selection
   order is preserved when a draft is saved and opened again.
-- **Position table** shows Working Paper, SPT Type, and SPT Position columns.
+- **Position table** shows Working Paper, SPT Type, and SPT Position columns
+  with extended multi-row selection.
 - **Tambah Pos** opens the position dialog for a selected working paper, SPT
   Type, and SPT Position. **Terapkan** validates and then adds or replaces the
   row; **Tutup** or `Escape` cancels without changing the list. Editing a plan
   row preserves its description fields.
-- **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
-  the selected row. Both are disabled while a section dialog is open or a live
-  load is running.
+- **Pilih Pos** (inside the position dialog) suggests free
+  `EWS_<prefix>_TOTnn_ACCnn` codes for the chosen working paper, next free
+  number first, based on the frozen spec registry, the active catalog, and the
+  rows already present. Choosing one fills the Pos SPT field.
+- **Terapkan ke Pos Terpilih** opens a bulk dialog for the selected rows:
+  method, technique, and person-in-charge. Fields left empty do not change the
+  rows; filled fields are applied to every selected row after each resulting
+  row passes the shared position validator. An invalid result changes nothing.
+- **Duplikat Pos** copies each selected row directly after it.
+- **Impor CSV** reads a CSV with the header
+  `working_paper,return_type,position,objective,method,technique,procedure,PIC`
+  and always shows a dry-run validation report first: one row per CSV line
+  with valid/invalid and the validator's reason. Nothing changes until the
+  operator clicks **Terapkan Baris Valid**, which appends the valid rows in
+  file order. Excel import is out of scope.
+- **Ubah Pos** is active only when rows are selected. **Hapus Pos** removes
+  the selected rows. All row actions are disabled while a section dialog is
+  open, a live load is running, or catalog recovery is active.
 
 ### General and amendment items tab
 

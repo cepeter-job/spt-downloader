@@ -15,6 +15,7 @@ from .audit_program import (
     validate_case_url, validate_document, validate_draft, validate_position, validate_template,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
+from .audit_program_bulk import parse_positions_csv, suggest_positions
 from .audit_program_state import AuditProgramEditorState, Phase
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
@@ -31,6 +32,10 @@ _ERRORS = {
     'document': 'audit_program.error.document',
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
+}
+_IMPORT_ERRORS = {
+    'header': 'audit_program.import.header',
+    'columns': 'audit_program.import.columns',
 }
 
 
@@ -262,16 +267,23 @@ class _AuditProgramLayout:
     def _apply_editor_state(self):
         """Apply every control state owned by the Tk-free state machine."""
         state = self._state
-        for widget, control in (
-                (self.load_button, 'load'),
-                (self.sync_button, 'sync'),
-                (self.template_button, 'template'),
-                (self.load_template_button, 'load_template'),
-                (self.save_button, 'save'),
-                (self.post_button, 'post'),
-                (self.add_button, 'add_position'),
-                (self.document_add_button, 'add_document')):
-            widget.state(['!disabled'] if state.control_enabled(control) else ['disabled'])
+        position_selected = bool(self.position_table.selection())
+        document_selected = bool(self.document_table.selection())
+        for widget, control, selected in (
+                (self.load_button, 'load', False),
+                (self.sync_button, 'sync', False),
+                (self.template_button, 'template', False),
+                (self.load_template_button, 'load_template', False),
+                (self.save_button, 'save', False),
+                (self.post_button, 'post', False),
+                (self.add_button, 'add_position', False),
+                (self.bulk_button, 'bulk_position', position_selected),
+                (self.duplicate_button, 'duplicate_position', position_selected),
+                (self.import_button, 'import_csv', False),
+                (self.document_add_button, 'add_document', False)):
+            widget.state(
+                ['!disabled'] if state.control_enabled(control, selected=selected)
+                else ['disabled'])
         self.stop_button.state(
             ['!disabled'] if state.control_enabled('stop') else ['disabled'])
         if state.busy:
@@ -485,7 +497,7 @@ class _AuditProgramPositions:
         panel.rowconfigure(2, weight=2)
         names = _PLAN
         self.position_table = ttk.Treeview(
-            table_frame, columns=names, show='headings', selectmode='browse',
+            table_frame, columns=names, show='headings', selectmode='extended',
             style='SPT.Dialog.Treeview')
         for name, width in zip(names, (340, 180, 300), strict=True):
             self.position_table.heading(name, text=copy_text(f'audit_program.field.{name}'))
@@ -508,13 +520,27 @@ class _AuditProgramPositions:
         self.remove_button = self._button(row, 'audit_program.remove_position',
                                           self._remove_selected)
         self.remove_button.pack(side='left')
+        self.bulk_button = self._button(row, 'audit_program.bulk_apply',
+                                        self._apply_bulk_positions)
+        self.bulk_button.pack(side='left', padx=(self._px(16), 0))
+        self.duplicate_button = self._button(row, 'audit_program.duplicate_position',
+                                             self._duplicate_selected)
+        self.duplicate_button.pack(side='left', padx=self._px(8))
+        self.import_button = self._button(row, 'audit_program.import_csv',
+                                          self._import_positions_csv)
+        self.import_button.pack(side='left')
 
         def update_selection(_event=None):
-            enabled = self._state.control_enabled(
-                'edit_position', selected=bool(self.position_table.selection()))
+            selected = bool(self.position_table.selection())
+            enabled = self._state.control_enabled('edit_position', selected=selected)
             state = ['!disabled'] if enabled else ['disabled']
             self.edit_button.state(state)
             self.remove_button.state(state)
+            for button, control in ((self.bulk_button, 'bulk_position'),
+                                    (self.duplicate_button, 'duplicate_position')):
+                button.state(
+                    ['!disabled'] if self._state.control_enabled(control, selected=selected)
+                    else ['disabled'])
 
         self._update_position_selection = update_selection
         self.position_table.bind('<<TreeviewSelect>>', update_selection)
@@ -601,6 +627,9 @@ class _AuditProgramPositions:
         error = tk.StringVar(dialog)
         ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
                   wraplength=self._px(460)).grid(row=6, column=0, sticky='w')
+        pick_button = self._button(body, 'audit_program.pick_position',
+                                   lambda: self._pick_position(values, error))
+        pick_button.grid(row=5, column=1, sticky='w', padx=(self._px(8), 0))
 
         def apply():
             position = replace(
@@ -629,6 +658,196 @@ class _AuditProgramPositions:
                      primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
         paper.focus_set()
+
+    def _apply_bulk_positions(self):
+        if not self._allowed('bulk_position'):
+            return
+        selected = sorted(int(item) for item in self.position_table.selection())
+        if not selected:
+            return
+        self.status.set('')
+        dialog = tk.Toplevel(self)
+        self._position_dialog = dialog
+
+        def release_editor(event):
+            if event.widget is dialog:
+                self._position_dialog = None
+
+        dialog.bind('<Destroy>', release_editor)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.bulk_apply'))
+        configure_dialog(dialog, self, size_dip=(620, 380))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, minsize=self._px(12))
+        body.columnconfigure(2, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.bulk.note'), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=0, column=0, columnspan=3, sticky='w')
+        values = {name: tk.StringVar(dialog, value='') for name in ('method', 'assignee')}
+        self._entry(body, 'method', values['method'], 2, 0, choices=self._methods())
+        self._entry(body, 'assignee', values['assignee'], 2, 2)
+        technique_choice = self._multi_select(
+            body, 'audit_program.field.technique', self._techniques(), (), 4, 0)
+        error = tk.StringVar(dialog)
+        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                  wraplength=self._px(460)).grid(row=6, column=0, columnspan=3, sticky='w')
+
+        def apply():
+            method = values['method'].get()
+            assignee = values['assignee'].get()
+            technique = '; '.join(
+                technique_choice.get(position) for position in technique_choice.curselection())
+            updated = []
+            for index in selected:
+                item = self.positions[index]
+                updated.append(replace(
+                    item,
+                    method=item.method if method == '' else method,
+                    technique=item.technique if technique == '' else technique,
+                    assignee=item.assignee if assignee == '' else assignee,
+                ))
+            try:
+                for item in updated:
+                    validate_position(item, self._selected_papers())
+            except AuditDraftError:
+                error.set(copy_text('audit_program.error.position'))
+                return
+            for index, item in zip(selected, updated, strict=True):
+                self.positions[index] = item
+            self._show_positions(selected[-1])
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=7, column=0, columnspan=3, sticky='e', pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.apply_position', apply,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+
+    def _duplicate_selected(self):
+        if not self._allowed('duplicate_position'):
+            return
+        selected = sorted(int(item) for item in self.position_table.selection())
+        if not selected:
+            return
+        self.status.set('')
+        for offset, index in enumerate(selected, start=1):
+            self.positions.insert(index + offset, self.positions[index + offset - 1])
+        self._show_positions(selected[-1] + len(selected))
+
+    def _import_positions_csv(self):
+        if not self._allowed('import_csv'):
+            return
+        papers = self._selected_papers()
+        if not papers:
+            self._set_error('papers')
+            return
+        path = filedialog.askopenfilename(
+            parent=self, title=copy_text('audit_program.import_csv'),
+            filetypes=((copy_text('audit_program.import.filetype'), '*.csv'),))
+        if not path:
+            return
+        try:
+            text = Path(path).read_text(encoding='utf-8-sig')
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.import.error'))
+            return
+        try:
+            report = parse_positions_csv(text, working_papers=papers)
+        except AuditDraftError as error:
+            code = str(error)
+            if code in _ERRORS:
+                self._set_error(code)
+            else:
+                self.status.set(copy_text('audit_program.import.header'))
+            return
+        self._show_import_report(report)
+
+    def _show_import_report(self, report):
+        valid = [entry for entry in report if entry.error is None]
+        dialog = tk.Toplevel(self)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.import.report'))
+        configure_dialog(dialog, self, size_dip=(680, 420))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        table = ttk.Treeview(body, columns=('line', 'status', 'reason'), show='headings',
+                             selectmode='none', style='SPT.Dialog.Treeview')
+        for name, width in (('line', 80), ('status', 120), ('reason', 380)):
+            table.heading(name, text=copy_text(f'audit_program.import.{name}'))
+            table.column(name, width=self._px(width), minwidth=self._px(60))
+        scroll = ttk.Scrollbar(body, command=table.yview)
+        table.configure(yscrollcommand=scroll.set)
+        table.grid(row=0, column=0, sticky='nsew')
+        scroll.grid(row=0, column=1, sticky='ns')
+        for entry in report:
+            key = _ERRORS.get(entry.error) or _IMPORT_ERRORS.get(entry.error)
+            table.insert('', 'end', values=(
+                entry.line,
+                copy_text('audit_program.import.valid' if entry.error is None
+                          else 'audit_program.import.invalid'),
+                '' if entry.error is None else copy_text(key),
+            ))
+        controls = ttk.Frame(dialog, style='SPT.Card.TFrame')
+        controls.grid(row=1, column=0, columnspan=2, sticky='e', pady=(self._px(8), 0))
+
+        def apply_valid():
+            for entry in valid:
+                self.positions.append(entry.position)
+            self._show_positions(len(self.positions) - 1)
+            self.status.set(copy_text('audit_program.import.applied'))
+            dialog.destroy()
+
+        apply_button = self._button(controls, 'audit_program.import.apply', apply_valid,
+                                    primary=True)
+        if not valid:
+            apply_button.state(['disabled'])
+        apply_button.pack(side='left', padx=(0, self._px(8)))
+        self._button(controls, 'tools.close', dialog.destroy).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+
+    def _pick_position(self, values, error):
+        paper = values['working_paper'].get()
+        if not paper:
+            error.set(copy_text('audit_program.pick.need_paper'))
+            return
+        suggestions = suggest_positions(paper, self.positions, catalog=self._catalog)
+        if not suggestions:
+            error.set(copy_text('audit_program.pick.none'))
+            return
+        dialog = tk.Toplevel(self)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.pick_position'))
+        configure_dialog(dialog, self, size_dip=(420, 320))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.pick.note'), style='SPT.TLabel').grid(
+            row=0, column=0, sticky='w')
+        listbox = tk.Listbox(body, width=1, height=6, selectmode='browse',
+                             exportselection=False, font='SPTBody')
+        listbox.insert('end', *suggestions)
+        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
+
+        def apply_pick():
+            selected = listbox.curselection()
+            if selected:
+                values['position'].set(suggestions[selected[0]])
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.apply_position', apply_pick,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+        listbox.focus_set()
 
 
 class _AuditProgramUraian:

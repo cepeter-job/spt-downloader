@@ -145,7 +145,17 @@ The editor is divided into seven Coretax form section tabs: **Detail Kasus
 Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**, **Pos-pos SPT yang Akan
 Diperiksa**, **General and amendment items**, **Program Uraian Pemeriksaan**,
 **Rencana Peminjaman**, and **Lampiran**. The Pos-pos tab edits working-paper
-selection and plan rows (working paper, SPT type, SPT position). The Program
+selection and plan rows (working paper, SPT type, SPT position) with extended
+multi-row selection: **Terapkan ke Pos Terpilih** applies method, technique
+and/or person-in-charge to every selected row (empty fields leave a row
+unchanged, and every resulting row is validated before anything changes),
+**Duplikat Pos** copies each selected row, and **Impor CSV** validates a CSV
+of the eight position columns in a dry-run report dialog (row-by-row
+valid/invalid with the shared validator reasons) before the operator applies
+the valid rows; Excel import is out of scope. The position dialog offers
+**Pilih Pos**, which suggests free `EWS_<prefix>_TOTnn_ACCnn` codes for the
+chosen working paper from the frozen spec registry and the active catalog,
+next free number first. The Program
 Uraian tab edits each plan row's description and presents Audit Technique as a
 multi-select catalog list, matching the live form's list-valued
 `AuditTechnique*s` fields; selected captions are stored as semicolon-separated
