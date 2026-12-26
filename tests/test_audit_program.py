@@ -479,7 +479,7 @@ def test_duplicate_positions_are_refused_as_caption_and_code_aliases():
     from dataclasses import replace
 
     from spt_desktop.audit_program import (
-        AuditDraftError, draft, validate_draft, validate_template,
+        AuditDraftError, validate_draft, validate_template,
     )
 
     original = draft()
