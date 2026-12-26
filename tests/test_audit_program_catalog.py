@@ -172,7 +172,7 @@ def test_catalog_sync_skips_invalid_entry_with_section_diagnostic(monkeypatch):
     )]
 
 
-def test_catalog_sync_skips_duplicate_normalized_caption(monkeypatch):
+def test_catalog_sync_quarantines_stale_caption_reuse(monkeypatch):
     from spt_desktop import audit_program_catalog as catalog_module
     from spt_desktop.audit_program_catalog import (
         REFERENCE_TYPES, catalog_entries, load_bundled_catalog, parse_reference,
@@ -186,10 +186,67 @@ def test_catalog_sync_skips_duplicate_normalized_caption(monkeypatch):
         if group['ReferenceDataType'] == REFERENCE_TYPES['techniques']:
             group['Details'][0]['CodeDescription'] = 'Wawancara'
     result = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
-    assert result['techniques']['AUDIT_TECHNIQUES_01'] == 'Wawancara'
+    # 'Wawancara' is now claimed by two distinct codes: the whole ambiguous
+    # mapping is quarantined instead of keeping the first claim.
+    assert 'AUDIT_TECHNIQUES_01' not in result['techniques']
     assert 'AUDIT_TECHNIQUES_14' not in result['techniques']
-    assert len(result['techniques']) == 16
+    assert len(result['techniques']) == 15
     assert records[0][0] == 'audit_program.catalog_entry_skipped'
+    assert records[0][1]['audit_program_catalog_section'] == 'techniques'
+    assert records[0][1]['audit_program_catalog_skipped'] == 2
+
+
+def test_catalog_sync_quarantine_is_order_independent(monkeypatch):
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import (
+        REFERENCE_TYPES, catalog_entries, load_bundled_catalog, parse_reference,
+    )
+
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    payload = reference_payload(load_bundled_catalog())
+    for group in payload:
+        if group['ReferenceDataType'] == REFERENCE_TYPES['techniques']:
+            # One caption reused under a second code, and one code claiming a
+            # second caption: both conflicts must quarantine identically
+            # regardless of the response order.
+            group['Details'][0]['CodeDescription'] = 'Wawancara'
+            group['Details'].append({'Code': 'AUDIT_TECHNIQUES_13',
+                                     'CodeDescription': 'Teknik tambahan sintetis',
+                                     'ValidTo': None, 'ParameterData': None})
+    forward = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    forward_records = list(records)
+    records.clear()
+    for group in payload:
+        group['Details'].reverse()
+    backward = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    backward_records = list(records)
+    assert forward == backward
+    assert sorted(forward['techniques'].items()) == sorted(backward['techniques'].items())
+    assert 'AUDIT_TECHNIQUES_01' not in forward['techniques']
+    assert 'AUDIT_TECHNIQUES_13' not in forward['techniques']
+    assert 'AUDIT_TECHNIQUES_14' not in forward['techniques']
+    assert len(forward['techniques']) == 14
+    assert forward_records == backward_records
+    assert forward_records[0][1]['audit_program_catalog_skipped'] == 4
+
+
+def test_catalog_sync_exact_duplicates_collapse(monkeypatch):
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import (
+        REFERENCE_TYPES, catalog_entries, load_bundled_catalog, parse_reference,
+    )
+
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    payload = reference_payload(load_bundled_catalog())
+    for group in payload:
+        if group['ReferenceDataType'] == REFERENCE_TYPES['techniques']:
+            group['Details'].append(copy.deepcopy(group['Details'][0]))
+    result = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    assert result['techniques'] == load_bundled_catalog()['techniques']
     assert records[0][1]['audit_program_catalog_section'] == 'techniques'
     assert records[0][1]['audit_program_catalog_skipped'] == 1
 
