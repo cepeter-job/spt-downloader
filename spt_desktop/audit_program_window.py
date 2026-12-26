@@ -1039,7 +1039,7 @@ class _AuditProgramPositionBulkImport:
         # Like every tracked section dialog, the report sets an initial focus
         # so the state machine's lift-and-focus re-entry keeps working.
         table.focus_set()
-        controls = ttk.Frame(dialog, style='SPT.Card.TFrame')
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
         controls.grid(row=1, column=0, columnspan=2, sticky='e', pady=(self._px(8), 0))
 
         def apply_valid():
