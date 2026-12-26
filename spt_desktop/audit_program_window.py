@@ -931,6 +931,17 @@ class _AuditProgramPositions:
 
     def _show_import_report(self, report):
         valid = [entry for entry in report if entry.error is None]
+        # The report stays open while the case inputs and the paper list remain
+        # live, so Terapkan re-verifies the captured rows against the CURRENT
+        # editor scope before appending anything: the same case link, the same
+        # selected working papers, the same catalog object the rest of the
+        # editor validates against, an idle phase, and a fresh canonical
+        # duplicate check against the current table rows and within the batch.
+        # Any drift refuses the apply and keeps the report open for re-import,
+        # so a captured row can never outlive the scope it was validated in.
+        scope_case = self.fields['case_url'].get()
+        scope_papers = self._selected_papers()
+        scope_catalog = self._catalog
         dialog = tk.Toplevel(self)
         self._import_dialog = dialog
 
@@ -970,7 +981,19 @@ class _AuditProgramPositions:
         controls.grid(row=1, column=0, columnspan=2, sticky='e', pady=(self._px(8), 0))
 
         def apply_valid():
-            for entry in valid:
+            if (self._state.busy
+                    or self.fields['case_url'].get() != scope_case
+                    or self._selected_papers() != scope_papers
+                    or self._catalog is not scope_catalog):
+                self.status.set(copy_text('audit_program.import.scope_changed'))
+                return
+            fresh = mark_duplicate_csv_rows(
+                (entry for entry in report if entry.error is None),
+                self.positions, catalog=self._catalog)
+            if any(entry.error is not None for entry in fresh):
+                self.status.set(copy_text('audit_program.import.scope_changed'))
+                return
+            for entry in fresh:
                 self.positions.append(entry.position)
             self._show_positions(len(self.positions) - 1)
             self.status.set(copy_text('audit_program.import.applied'))

@@ -106,6 +106,7 @@
   <string id="audit_program.import.columns">Jumlah kolom baris CSV tidak sesuai dengan header.</string>
   <string id="audit_program.import.error">Berkas CSV tidak dapat dibaca.</string>
   <string id="audit_program.import.applied">Baris CSV yang valid diterapkan ke daftar pos.</string>
+  <string id="audit_program.import.scope_changed">Lingkup editor berubah sejak laporan impor dibuka. Perbaiki lingkup atau tutup laporan lalu impor ulang berkas CSV.</string>
   <string id="audit_program.import.apply">Terapkan Baris Valid</string>
   <string id="audit_program.pick_position">Pilih Pos</string>
   <string id="audit_program.pick.note">Pilih salah satu kode pos kosong berikutnya untuk kertas kerja ini.</string>
