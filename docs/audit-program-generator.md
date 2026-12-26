@@ -120,16 +120,22 @@ The first tab holds the case link and case metadata.
   method, technique, and person-in-charge. Fields left empty do not change the
   rows; filled fields are applied to every selected row after each resulting
   row passes the shared position validator. An invalid result changes nothing.
-- **Duplikat Pos** copies each selected row directly after it, skipping any
-  copy whose canonical duplicate key (working paper, resolved Jenis SPT code,
-  Pos SPT) already exists — an exact copy always shares its source row's key —
-  or that would repeat another copy in the same batch; the skipped count is
-  reported on the status line instead of silently creating rows the strict
-  validator refuses at draft save and posting.
+- **Duplikat Pos** opens the position dialog as a template for the selected
+  row: the source row's working paper, Jenis SPT and description fields
+  pre-fill the dialog with the NEXT FREE position code from the same Pilih
+  Pos suggestion logic (frozen spec registry, active catalog, rows already
+  present). An exact copy would share its source row's canonical duplicate
+  key (working paper, resolved Jenis SPT code, Pos SPT) and the strict
+  validator refuses it at draft save and posting, so the operator edits the
+  suggested code before **Terapkan** inserts a genuinely new row — which the
+  shared validators and duplicate rule check like any manually edited row.
 - **Impor CSV** reads a CSV with the header
   `working_paper,return_type,position,objective,method,technique,procedure,PIC`
   and always shows a dry-run validation report first: one row per CSV line
-  with valid/invalid and the validator's reason. The report dialog registers
+  with valid/invalid and the validator's reason. Rows are validated against
+  the editor's active catalog — the same instance the position dialog uses —
+  so a synced catalog's new codes are accepted and removed codes are refused
+  exactly like a manually edited row. The report dialog registers
   with the editor state machine like every other section dialog: while it is
   open, row actions are refused, no second section dialog can open, and
   closing the main window is refused until the report is closed. CSV rows that
@@ -138,7 +144,13 @@ The first tab holds the case link and case metadata.
   row — are shown in the report with the duplicate reason and **Terapkan
   Baris Valid** excludes them from the applied set; the first occurrence stays
   valid. Nothing changes until the operator clicks **Terapkan Baris Valid**,
-  which appends the remaining valid rows in file order. Excel import is out of
+  which first re-verifies the captured rows against the current editor scope —
+  the same case link, the same selected working papers, the same catalog
+  object, an idle phase, and a fresh canonical duplicate check against the
+  current table rows and within the batch. Any drift refuses the apply with a
+  status message and keeps the report open for re-import, so a captured row
+  can never outlive the scope it was validated in; with the scope unchanged
+  the remaining valid rows are appended in file order. Excel import is out of
   scope.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
   the selected rows. All row actions are disabled while a section dialog is

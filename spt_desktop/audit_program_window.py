@@ -710,7 +710,7 @@ class _AuditProgramPositions:
         self._state.set_dialog_open(open_dialog)
         return open_dialog
 
-    def _edit_position(self, index):
+    def _edit_position(self, index, template=None):
         if not self._allowed('add_position' if index is None else 'edit_position'):
             return
         papers = self._selected_papers()
@@ -718,8 +718,12 @@ class _AuditProgramPositions:
             self._set_error('papers')
             return
         self.status.set('')
-        item = (AuditPosition(papers[0] if len(papers) == 1 else '', '', '')
-                if index is None else self.positions[index])
+        if template is not None:
+            item = template
+        elif index is None:
+            item = AuditPosition(papers[0] if len(papers) == 1 else '', '', '')
+        else:
+            item = self.positions[index]
         dialog = tk.Toplevel(self)
         self._position_dialog = dialog
 
@@ -729,8 +733,10 @@ class _AuditProgramPositions:
 
         dialog.bind('<Destroy>', release_editor)
         dialog.transient(self)
-        dialog.title(copy_text('audit_program.add_position' if index is None
-                               else 'audit_program.edit_position'))
+        dialog.title(copy_text(
+            'audit_program.duplicate_position' if template is not None
+            else 'audit_program.add_position' if index is None
+            else 'audit_program.edit_position'))
         configure_dialog(dialog, self, size_dip=(620, 330))
         body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
@@ -868,32 +874,24 @@ class _AuditProgramPositions:
     def _duplicate_selected(self):
         if not self._allowed('duplicate_position'):
             return
-        selected = sorted(int(item) for item in self.position_table.selection())
+        selected = self.position_table.selection()
         if not selected:
             return
         self.status.set('')
-        # The strict validator refuses canonical duplicates at draft save and
-        # posting, so the editor must not produce them silently: a copy that
-        # would repeat an existing row (its own source included — an exact
-        # copy shares the source's canonical key) or another copy in this
-        # batch is skipped and counted instead of inserted.
-        keys = [duplicate_position_key(item, self._catalog) for item in self.positions]
-        inserted = skipped = 0
-        last = None
-        for index in selected:
-            source = self.positions[index + inserted]
-            key = duplicate_position_key(source, self._catalog)
-            if key in keys:
-                skipped += 1
-                continue
-            self.positions.insert(index + inserted + 1, source)
-            keys.append(key)
-            last = index + inserted + 1
-            inserted += 1
-        if skipped:
-            self.status.set(copy_text('audit_program.duplicate.skipped', count=skipped))
-        if inserted:
-            self._show_positions(last)
+        # An exact copy would share its source row's canonical duplicate key
+        # (working paper, resolved Jenis SPT code, Pos SPT) and the strict
+        # validator refuses it at draft save and posting, so duplicating opens
+        # the position dialog as a template instead: the source row's values
+        # pre-fill the dialog with the NEXT FREE position code from the same
+        # Pilih Pos suggestion logic, and Terapkan inserts a genuinely new row
+        # only after the shared validators and duplicate rule accept it.
+        source = self.positions[int(selected[0])]
+        suggestions = suggest_positions(
+            source.working_paper, self.positions, catalog=self._catalog)
+        if not suggestions:
+            self.status.set(copy_text('audit_program.pick.none'))
+            return
+        self._edit_position(None, template=replace(source, position=suggestions[0]))
 
     def _import_positions_csv(self):
         if not self._allowed('import_csv'):

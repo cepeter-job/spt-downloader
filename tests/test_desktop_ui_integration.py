@@ -3110,38 +3110,65 @@ def test_audit_program_bulk_apply_rejects_invalid_results_without_changes(window
     root.update()
 
 
-def test_audit_program_duplicate_skips_canonical_duplicates_and_reports_them(window):
+def test_audit_program_duplicate_opens_a_prefilled_dialog_with_the_next_free_code(window):
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
-    editor.position_table.selection_set('0', '2')
+    editor.position_table.selection_set('0')
     root.update()
     editor.duplicate_button.invoke()
     root.update()
-    # An exact copy shares the canonical duplicate key with its own source
-    # row, so every copy of a distinct row is skipped instead of silently
-    # creating rows the strict validator refuses at draft save and posting.
-    assert [item.position for item in editor.positions] == [
-        'EWS_SDT_SD_TOT01_ACC01', 'EWS_SDT_SD_TOT02_ACC02', 'EWS_SDT_SD_TOT03_ACC03']
-    assert editor.status.get() == copy_text('audit_program.duplicate.skipped', count=2)
-
-
-def test_audit_program_duplicate_skips_copies_of_loaded_duplicate_rows(window):
-    from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
-
-    root, app, _controller, _messages = window
-    editor = _audit_editor_with_positions(root, app)
-    paper = WORKING_PAPERS[0]
-    # A tolerant live load can stage duplicate rows for repair; duplicating
-    # them must not add more unsavable copies.
-    editor.positions.append(AuditPosition(paper, 'SPT PPh Badan Rupiah',
-                                          'EWS_SDT_SD_TOT01_ACC01'))
-    editor._show_positions()
-    editor.position_table.selection_set('0', '3')
-    root.update()
-    editor.duplicate_button.invoke()
+    dialog = editor._position_dialog
+    assert dialog is not None
+    assert dialog.title() == copy_text('audit_program.duplicate_position')
+    # An exact copy would share its source row's canonical duplicate key, so
+    # Duplikat Pos opens the position dialog as a template instead: the source
+    # row's values pre-fill it with the NEXT FREE position code, and Terapkan
+    # inserts a genuinely new row.
+    entry = next(child for child in dialog.winfo_children()
+                 for child in (child, *child.winfo_children())
+                 if child.winfo_class() == 'TEntry')
+    assert entry.get() == 'EWS_SDT_SD_TOT04_ACC04'
+    _dialog_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
     assert len(editor.positions) == 4
-    assert editor.status.get() == copy_text('audit_program.duplicate.skipped', count=2)
+    assert editor.positions[3].position == 'EWS_SDT_SD_TOT04_ACC04'
+    assert editor.positions[3].working_paper == editor.positions[0].working_paper
+    assert editor.positions[3].return_type == 'SPT PPh Badan Rupiah'
+    assert editor._position_dialog is None
+
+
+def test_audit_program_duplicate_template_still_refuses_the_source_code(window):
+    root, app, _controller, _messages = window
+    editor = _audit_editor_with_positions(root, app)
+    editor.position_table.selection_set('0')
+    root.update()
+    editor.duplicate_button.invoke()
+    root.update()
+    dialog = editor._position_dialog
+    entry = next(child for child in dialog.winfo_children()
+                 for child in (child, *child.winfo_children())
+                 if child.winfo_class() == 'TEntry')
+    # Typing the source row's own code back in reproduces the canonical
+    # duplicate the strict validator refuses; the dialog stays open and the
+    # table keeps exactly three rows.
+    entry.delete(0, 'end')
+    entry.insert(0, 'EWS_SDT_SD_TOT01_ACC01')
+    _dialog_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
+    root.update()
+    labels = []
+
+    def collect_labels(widget):
+        for child in widget.winfo_children():
+            if child.winfo_class() == 'TLabel':
+                labels.append(str(child.cget('text')))
+            collect_labels(child)
+
+    collect_labels(dialog)
+    assert copy_text('audit_program.error.duplicate') in labels
+    assert len(editor.positions) == 3
+    assert editor._position_dialog is not None
+    dialog.destroy()
+    root.update()
 
 
 def test_audit_program_csv_import_shows_dry_run_report_then_applies_valid_rows(

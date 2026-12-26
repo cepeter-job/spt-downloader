@@ -17,7 +17,6 @@ COUNT_PARAMETERS = {
     'worker.progress.mpn': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.faktur': frozenset({'processed', 'total'}),
     'audit_program.post_confirm_drift': frozenset({'added', 'removed', 'changed'}),
-    'audit_program.duplicate.skipped': frozenset({'count'}),
     'audit_program.post_confirm_checklist': frozenset(
         {'incomplete_positions', 'empty_papers', 'empty_borrow'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),

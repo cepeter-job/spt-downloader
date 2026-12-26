@@ -240,20 +240,30 @@ highlight as the KKP selector. The Pos-pos tab edits working-paper
 selection and plan rows (working paper, SPT type, SPT position) with extended
 multi-row selection: **Terapkan ke Pos Terpilih** applies method, technique
 and/or person-in-charge to every selected row (empty fields leave a row
-unchanged, and every resulting row is validated before anything changes),
-**Duplikat Pos** copies each selected row, and **Impor CSV** validates a CSV
+unchanged, and every resulting row is validated against the active catalog
+before anything changes),
+**Duplikat Pos** opens the position dialog as a template for the selected row
+pre-filled with the next free position code, and **Impor CSV** validates a CSV
 of the eight position columns in a dry-run report dialog (row-by-row
 valid/invalid with the shared validator reasons) before the operator applies
-the valid rows; Excel import is out of scope. Both batch paths enforce the one
-shared canonical duplicate key (working paper, resolved return-type code,
-position code) so the editor can never silently produce rows the strict
-validator refuses at draft save and posting: **Duplikat Pos** skips a copy
-whose key already exists — an exact copy always shares its source row's key —
-or another copy in the same batch, and reports the skipped count on the status
-label instead of inserting; the CSV dry-run report marks rows that repeat an
+the valid rows; Excel import is out of scope. Both batch paths validate
+against the editor's active catalog — the same instance the position dialog
+uses — and enforce the one shared canonical duplicate key (working paper,
+resolved return-type code, position code) so the editor can never silently
+produce rows the strict validator refuses at draft save and posting: an exact
+**Duplikat Pos** copy would share its source row's key, so duplicating opens
+the pre-filled template dialog with the next free code instead and Terapkan
+inserts a genuinely new row only after the shared validators accept it; the
+CSV dry-run report marks rows that repeat an
 existing table row or a previous CSV row with the fixed `duplicate` reason and
 **Terapkan Baris Valid** excludes them from the applied set (the first
-occurrence stays valid). The report dialog registers with the editor state
+occurrence stays valid). Because the report stays open while the case inputs
+and paper list remain live, **Terapkan Baris Valid** re-verifies the captured
+rows against the current editor scope before appending — same case link, same
+selected working papers, same catalog object, idle phase, and a fresh
+canonical duplicate check against the current rows and within the batch — and
+refuses with a status message, keeping the report open for re-import, when
+anything drifted. The report dialog registers with the editor state
 machine like every other section dialog: while it is open, row actions are
 refused, no second section dialog can open, and closing the main window is
 refused until the operator closes the report. The position dialog offers
