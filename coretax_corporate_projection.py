@@ -178,30 +178,6 @@ def _year(value):
 
 
 
-L8_ROOT = 'CalculationFacilitiesIncomeTaxRateReduction'
-L8_HEADERS = ['NO.', 'DESKRIPSI', 'AMOUNT (Rupiah)']
-_L8_GROUP = ('PERHITUNGAN FASILITAS PENGURANGAN TARIF PPh BAGI WAJIB PAJAK BADAN DALAM NEGERI '
-             'BERDASARKAN PASAL 31E AYAT (1) UNDANG-UNDANG PPh')
-_L8_KEYS = (
-    'GrossTurnOver',
-    'TaxableIncomeShareOfGrossCirculationGrantedFacility',
-    'TaxableIncomeShareOfGrossCirculationNotGrantedFacility',
-    'IncomeTaxPayableFromTaxableIncomeShareOfGrossCirculationGrantedFacility',
-    'IncomeTaxPayableFromTaxableIncomeShareOfGrossCirculationNotGrantedFacility',
-    'TotalIncomeTax',
-)
-_L8_CAPTIONS = (
-    'Jumlah Peredaran Bruto',
-    'Penghasilan Kena Pajak',
-    'Penghasilan Kena Pajak dari bagian peredaran bruto yang memperoleh fasilitas',
-    'Penghasilan Kena Pajak dari bagian peredaran bruto yang tidak memperoleh fasilitas',
-    'Pajak Terutang',
-    'PPh Terutang atas Penghasilan Kena Pajak dari bagian peredararan bruto yang memperoleh fasilitas',
-    'PPh Terutang atas Penghasilan Kena Pajak dari bagian peredararan bruto yang tidak memperoleh fasilitas',
-)
-_L8_SPANS = ((1, 2), (1, 1, 1), (1, 2), (1, 1, 1), (1, 1, 1), (1, 2), (1, 1, 1), (1, 1, 1))
-
-
 def _l8_integer(value):
     if type(value) is not _CorporateNumber:
         raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_type')
@@ -805,7 +781,14 @@ _SLICE_EXPORTS = {
         'L7_BODY', 'L7_OWNER_CHAIN', 'L7_SUFFIXES',
     },
     'coretax_corporate_projection_l8': {
-        '_apply_l8', '_l8_source_contract', 'l8_projection_complete', 'project_l8'
+        '_apply_l8', '_l8_source_contract', 'l8_projection_complete', 'project_l8',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> is slice.<name> and adapter/
+        # test function-level imports of the moved L8 constants keep working.
+        # _l8_integer stays core-resident: the induk slice shares the same
+        # core-defined helper (induk aliases _core._l8_integer for underpayment
+        # and L7 carry checks), so it is not moved or exported here yet.
+        'L8_ROOT', 'L8_HEADERS', '_L8_GROUP', '_L8_KEYS', '_L8_CAPTIONS', '_L8_SPANS',
     },
     'coretax_corporate_projection_l9': {
         '_apply_l9', '_apply_l9_details', '_l9_amount', '_l9_fraction', '_l9_grid_number',
