@@ -164,25 +164,7 @@ INDUK_INACTIVE_FIELDS = (
 L7_ROOT = 'CalculationOfFiscalLossCompensation'
 L7_BODY = 'FiscalNetProfitAndLossCompensation'
 L7_SUFFIXES = ('YearMinus4', 'YearMinus3', 'YearMinus2', 'YearMinus1', 'YearCurrent', 'YearNext')
-L2_ROOT, L2_AFFILIATES = 'ListOfOwnership', 'InvestmentList'
-L2_SHAREHOLDERS = 'ListOfShareholders'
-L2_TOTALS = ('TotalPaidInCapital', 'TotalPaidInCapitalPercentage', 'TotalDividend',
-             'TotalDebt', 'TotalReceivable')
-L2_UNPROJECTED_REASON = 'unprojected_l2_owner_rendering'
 L2_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
-L2_SHAREHOLDER_HEADERS = ['NO.', 'NAMA', 'ALAMAT', 'NEGARA', 'NPWP/NIK', 'Jabatan',
-    'Modal Disetor / NILAI (Rp)', 'Modal Disetor / %', 'DIVIDEN/PEMBAGIAN LABA(Rp)']
-L2_SHAREHOLDER_SPANS = [[1, 5, 1, 1, 1]]
-L2_COMPONENTS = ('rsh-citr-l2-form-grid1', 'rsh-citr-l2-form-grid2')
-L2_GROUPS = (
-    'A. DAFTAR PEMEGANG SAHAM/PEMILIK MODAL DAN JUMLAH DIVIDEN/PEMBAGIAN LABA YANG DIBAGIKAN SERTA DAFTAR SUSUNAN PENGURUS DAN KOMISARIS',
-    'B. DAFTAR PENYERTAAN MODAL, UTANG, DAN/ATAU PIUTANG PADA PERUSAHAAN AFILIASI')
-# Block B's approved Rupiah template headers.
-L2_AFFILIATE_HEADERS = ['NO.', 'NAMA', 'NEGARA', 'NPWP/NIK',
-    'PENYERTAAN MODAL / NILAI (Rp)', 'PENYERTAAN MODAL / %',
-    'UTANG / NILAI (Rp)', 'UTANG / TAHUN', 'UTANG / BUNGA UTANG/TAHUN',
-    'PIUTANG / NILAI (Rp)', 'PIUTANG / TAHUN', 'PIUTANG / BUNGA UTANG/TAHUN']
-L2_AFFILIATE_SPANS = [[1, 5, 1, 2, 1, 2]]
 # L9 recap amounts are stored verbatim by the owner while the twelve reduction
 # operands are whole-rupiah `Math.round` results, so a recap total may carry at
 # most cents and may differ from its operand sum by a strictly sub-rupiah
@@ -928,7 +910,13 @@ _SLICE_EXPORTS = {
     },
     'coretax_corporate_projection_l2': {
         '_apply_l2', '_apply_l2_owner', '_l2_exact', '_l2_format', '_l2_owner_source_contract',
-        '_l2_reduce', 'l2_projection_complete', 'project_l2', 'project_l2_owner'
+        '_l2_reduce', 'l2_projection_complete', 'project_l2', 'project_l2_owner',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level L2_COMPONENTS/L2_GROUPS/... import works.
+        'L2_AFFILIATES', 'L2_AFFILIATE_HEADERS', 'L2_AFFILIATE_SPANS', 'L2_COMPONENTS',
+        'L2_GROUPS', 'L2_ROOT', 'L2_SHAREHOLDERS', 'L2_SHAREHOLDER_HEADERS',
+        'L2_SHAREHOLDER_SPANS', 'L2_TOTALS', 'L2_UNPROJECTED_REASON',
     },
     'coretax_corporate_projection_l3': {
         '_apply_l3', '_l3_date', '_l3_initialization_partition', '_l3_initialization_receipts',

@@ -1,33 +1,50 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+from copy import deepcopy
+from decimal import Decimal
+from fractions import Fraction
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
 import coretax_corporate_projection as _core
-CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
-Decimal = _core.Decimal
-Fraction = _core.Fraction
-JsonSafetyError = _core.JsonSafetyError
-L2_AFFILIATES = _core.L2_AFFILIATES
-L2_AFFILIATE_HEADERS = _core.L2_AFFILIATE_HEADERS
-L2_AFFILIATE_SPANS = _core.L2_AFFILIATE_SPANS
-L2_COMPONENTS = _core.L2_COMPONENTS
-L2_GROUPS = _core.L2_GROUPS
-L2_ROOT = _core.L2_ROOT
-L2_SHAREHOLDERS = _core.L2_SHAREHOLDERS
-L2_SHAREHOLDER_HEADERS = _core.L2_SHAREHOLDER_HEADERS
-L2_SHAREHOLDER_SPANS = _core.L2_SHAREHOLDER_SPANS
-L2_TOTALS = _core.L2_TOTALS
-L2_UNPROJECTED_REASON = _core.L2_UNPROJECTED_REASON
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_closed_form_complete = _core._closed_form_complete
-_closed_form_expectation = _core._closed_form_expectation
-_corporate_json = _core._corporate_json
-_evidence = _core._evidence
-_number = _core._number
-_project_corporate_catalog = _core._project_corporate_catalog
-deepcopy = _core.deepcopy
-re = _core.re
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _closed_form_complete,
+    _closed_form_expectation,
+)
+from coretax_corporate_projection_l11c import _project_corporate_catalog
+from coretax_json import (
+    CORPORATE_REFERENCE_REQUESTS,
+    ORIGIN,
+    JsonSafetyError,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_json,
+)
+from coretax_masa_bindings import _evidence, _number
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins calls in _apply_l2/_apply_l2_owner; the core
+# back-edge and compat layer are removed in the endgame vertical once the
+# pin/url seams repoint to pin_override/load_build_pins.
+
+L2_ROOT, L2_AFFILIATES = 'ListOfOwnership', 'InvestmentList'
+L2_SHAREHOLDERS = 'ListOfShareholders'
+L2_TOTALS = ('TotalPaidInCapital', 'TotalPaidInCapitalPercentage', 'TotalDividend',
+             'TotalDebt', 'TotalReceivable')
+L2_UNPROJECTED_REASON = 'unprojected_l2_owner_rendering'
+L2_SHAREHOLDER_HEADERS = ['NO.', 'NAMA', 'ALAMAT', 'NEGARA', 'NPWP/NIK', 'Jabatan',
+    'Modal Disetor / NILAI (Rp)', 'Modal Disetor / %', 'DIVIDEN/PEMBAGIAN LABA(Rp)']
+L2_SHAREHOLDER_SPANS = [[1, 5, 1, 1, 1]]
+L2_COMPONENTS = ('rsh-citr-l2-form-grid1', 'rsh-citr-l2-form-grid2')
+L2_GROUPS = (
+    'A. DAFTAR PEMEGANG SAHAM/PEMILIK MODAL DAN JUMLAH DIVIDEN/PEMBAGIAN LABA YANG DIBAGIKAN SERTA DAFTAR SUSUNAN PENGURUS DAN KOMISARIS',
+    'B. DAFTAR PENYERTAAN MODAL, UTANG, DAN/ATAU PIUTANG PADA PERUSAHAAN AFILIASI')
+# Block B's approved Rupiah template headers.
+L2_AFFILIATE_HEADERS = ['NO.', 'NAMA', 'NEGARA', 'NPWP/NIK',
+    'PENYERTAAN MODAL / NILAI (Rp)', 'PENYERTAAN MODAL / %',
+    'UTANG / NILAI (Rp)', 'UTANG / TAHUN', 'UTANG / BUNGA UTANG/TAHUN',
+    'PIUTANG / NILAI (Rp)', 'PIUTANG / TAHUN', 'PIUTANG / BUNGA UTANG/TAHUN']
+L2_AFFILIATE_SPANS = [[1, 5, 1, 2, 1, 2]]
 
 
 def _apply_l2(binding, section, observed_forms, *, root, payload, record, event, reference_packets=None, contracts=None):
