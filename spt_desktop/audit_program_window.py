@@ -710,6 +710,44 @@ class _AuditProgramPositions:
         self._state.set_dialog_open(open_dialog)
         return open_dialog
 
+
+def _position_entry_item(index, template, papers, positions):
+    """Resolve the dialog's pre-filled position: the duplicate template, a
+    new empty row, or the edited table row."""
+    if template is not None:
+        return template
+    if index is None:
+        return AuditPosition(papers[0] if len(papers) == 1 else '', '', '')
+    return positions[index]
+
+
+def _resolve_position_entry(position, index, positions, papers, catalog):
+    """Validate one dialog entry; return (stored position, error copy).
+
+    The stored position carries the canonical catalog return-type code, or
+    ``None`` when the entry must stay in the dialog with the error shown.
+    """
+    try:
+        validate_position(position, papers, catalog=catalog)
+    except AuditDraftError as failed:
+        return None, copy_text(_ERRORS.get(str(failed), 'audit_program.error.position'))
+    # Store the canonical catalog code, never the displayed caption;
+    # the tables map the code back to its caption for display.
+    position = replace(
+        position,
+        return_type=validate_return_type(
+            position.return_type, position.working_paper, catalog=catalog))
+    key = duplicate_position_key(position, catalog)
+    if any(other_index != index
+           and duplicate_position_key(other, catalog) == key
+           for other_index, other in enumerate(positions)):
+        return None, copy_text('audit_program.error.duplicate')
+    return position, None
+
+
+class _AuditProgramPositionDialogs:
+    """Open the add/edit, duplicate and pick dialogs for Pos-pos SPT rows."""
+
     def _edit_position(self, index, template=None):
         if not self._allowed('add_position' if index is None else 'edit_position'):
             return
@@ -718,12 +756,7 @@ class _AuditProgramPositions:
             self._set_error('papers')
             return
         self.status.set('')
-        if template is not None:
-            item = template
-        elif index is None:
-            item = AuditPosition(papers[0] if len(papers) == 1 else '', '', '')
-        else:
-            item = self.positions[index]
+        item = _position_entry_item(index, template, papers, self.positions)
         dialog = tk.Toplevel(self)
         self._position_dialog = dialog
 
@@ -770,22 +803,10 @@ class _AuditProgramPositions:
                 return_type=values['return_type'].get(),
                 position=values['position'].get(),
             )
-            try:
-                validate_position(position, self._selected_papers(), catalog=self._catalog)
-            except AuditDraftError as failed:
-                error.set(copy_text(_ERRORS.get(str(failed), 'audit_program.error.position')))
-                return
-            # Store the canonical catalog code, never the displayed caption;
-            # the tables map the code back to its caption for display.
-            position = replace(
-                position,
-                return_type=validate_return_type(
-                    position.return_type, position.working_paper, catalog=self._catalog))
-            key = duplicate_position_key(position, self._catalog)
-            if any(other_index != index
-                   and duplicate_position_key(other, self._catalog) == key
-                   for other_index, other in enumerate(self.positions)):
-                error.set(copy_text('audit_program.error.duplicate'))
+            position, failure = _resolve_position_entry(
+                position, index, self.positions, self._selected_papers(), self._catalog)
+            if failure is not None:
+                error.set(failure)
                 return
             if index is None:
                 self.positions.append(position)
@@ -802,6 +823,71 @@ class _AuditProgramPositions:
                      primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
         paper.focus_set()
+
+    def _duplicate_selected(self):
+        if not self._allowed('duplicate_position'):
+            return
+        selected = self.position_table.selection()
+        if not selected:
+            return
+        self.status.set('')
+        # An exact copy would share its source row's canonical duplicate key
+        # (working paper, resolved Jenis SPT code, Pos SPT) and the strict
+        # validator refuses it at draft save and posting, so duplicating opens
+        # the position dialog as a template instead: the source row's values
+        # pre-fill the dialog with the NEXT FREE position code from the same
+        # Pilih Pos suggestion logic, and Terapkan inserts a genuinely new row
+        # only after the shared validators and duplicate rule accept it.
+        source = self.positions[int(selected[0])]
+        suggestions = suggest_positions(
+            source.working_paper, self.positions, catalog=self._catalog)
+        if not suggestions:
+            self.status.set(copy_text('audit_program.pick.none'))
+            return
+        self._edit_position(None, template=replace(source, position=suggestions[0]))
+
+    def _pick_position(self, values, error):
+        paper = values['working_paper'].get()
+        if not paper:
+            error.set(copy_text('audit_program.pick.need_paper'))
+            return
+        suggestions = suggest_positions(paper, self.positions, catalog=self._catalog)
+        if not suggestions:
+            error.set(copy_text('audit_program.pick.none'))
+            return
+        dialog = tk.Toplevel(self)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.pick_position'))
+        configure_dialog(dialog, self, size_dip=(420, 320))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.pick.note'), style='SPT.TLabel').grid(
+            row=0, column=0, sticky='w')
+        listbox = tk.Listbox(body, width=1, height=6, selectmode='browse',
+                             exportselection=False, font='SPTBody')
+        listbox.insert('end', *suggestions)
+        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
+
+        def apply_pick():
+            selected = listbox.curselection()
+            if selected:
+                values['position'].set(suggestions[selected[0]])
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.apply_position', apply_pick,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+        listbox.focus_set()
+
+
+class _AuditProgramPositionBulkImport:
+    """Apply bulk edits and import Pos-pos SPT rows from a CSV report."""
 
     def _apply_bulk_positions(self):
         if not self._allowed('bulk_position'):
@@ -870,28 +956,6 @@ class _AuditProgramPositions:
         self._button(controls, 'audit_program.apply_position', apply,
                      primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
-
-    def _duplicate_selected(self):
-        if not self._allowed('duplicate_position'):
-            return
-        selected = self.position_table.selection()
-        if not selected:
-            return
-        self.status.set('')
-        # An exact copy would share its source row's canonical duplicate key
-        # (working paper, resolved Jenis SPT code, Pos SPT) and the strict
-        # validator refuses it at draft save and posting, so duplicating opens
-        # the position dialog as a template instead: the source row's values
-        # pre-fill the dialog with the NEXT FREE position code from the same
-        # Pilih Pos suggestion logic, and Terapkan inserts a genuinely new row
-        # only after the shared validators and duplicate rule accept it.
-        source = self.positions[int(selected[0])]
-        suggestions = suggest_positions(
-            source.working_paper, self.positions, catalog=self._catalog)
-        if not suggestions:
-            self.status.set(copy_text('audit_program.pick.none'))
-            return
-        self._edit_position(None, template=replace(source, position=suggestions[0]))
 
     def _import_positions_csv(self):
         if not self._allowed('import_csv'):
@@ -1004,45 +1068,6 @@ class _AuditProgramPositions:
         apply_button.pack(side='left', padx=(0, self._px(8)))
         self._button(controls, 'tools.close', dialog.destroy).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
-
-    def _pick_position(self, values, error):
-        paper = values['working_paper'].get()
-        if not paper:
-            error.set(copy_text('audit_program.pick.need_paper'))
-            return
-        suggestions = suggest_positions(paper, self.positions, catalog=self._catalog)
-        if not suggestions:
-            error.set(copy_text('audit_program.pick.none'))
-            return
-        dialog = tk.Toplevel(self)
-        dialog.transient(self)
-        dialog.title(copy_text('audit_program.pick_position'))
-        configure_dialog(dialog, self, size_dip=(420, 320))
-        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
-        body.pack(fill='both', expand=True)
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(1, weight=1)
-        ttk.Label(body, text=copy_text('audit_program.pick.note'), style='SPT.TLabel').grid(
-            row=0, column=0, sticky='w')
-        listbox = tk.Listbox(body, width=1, height=6, selectmode='browse',
-                             exportselection=False, font='SPTBody')
-        listbox.insert('end', *suggestions)
-        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
-
-        def apply_pick():
-            selected = listbox.curselection()
-            if selected:
-                values['position'].set(suggestions[selected[0]])
-            dialog.destroy()
-
-        controls = ttk.Frame(body, style='SPT.Card.TFrame')
-        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
-        self._button(controls, 'tools.close', dialog.destroy).pack(
-            side='left', padx=(0, self._px(8)))
-        self._button(controls, 'audit_program.apply_position', apply_pick,
-                     primary=True).pack(side='left')
-        dialog.bind('<Escape>', lambda _event: dialog.destroy())
-        listbox.focus_set()
 
 
 class _AuditProgramUraian:
@@ -1301,6 +1326,81 @@ class _AuditProgramTemplates:
         self.status.set(copy_text('audit_program.template_loaded'))
 
 
+class _AuditProgramSuggestions:
+    """Suggest Pos-pos SPT rows from the captured resume data."""
+
+    def _suggest_from_data(self):
+        if not self._allowed('suggest'):
+            return
+        if self._resume_reader is None:
+            self.status.set(copy_text('audit_program.suggest_unavailable'))
+            return
+        self.status.set('')
+        try:
+            rows = self._resume_reader()
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.suggest.error'))
+            return
+        suggestions = suggest_from_resume(rows, catalog=self._catalog)
+        if not suggestions:
+            self.status.set(copy_text('audit_program.suggest.none'))
+            return
+        self._show_suggestions(suggestions)
+
+    def _suggestion_note(self, suggestion):
+        parts = []
+        if not suggestion.present:
+            parts.append(copy_text('audit_program.suggest.note.missing'))
+        if suggestion.return_type:
+            parts.append(format_text('audit_program.suggest.note.return',
+                                     return_type=suggestion.return_type))
+        if suggestion.amendments:
+            parts.append(copy_text('audit_program.suggest.note.amendments'))
+        if suggestion.gaps:
+            parts.append(copy_text('audit_program.suggest.note.gaps'))
+        return '; '.join(parts)
+
+    def _show_suggestions(self, suggestions):
+        dialog = tk.Toplevel(self)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.suggest.title'))
+        configure_dialog(dialog, self, size_dip=(620, 380))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
+        listbox = tk.Listbox(body, width=1, height=6, selectmode='multiple',
+                             exportselection=False, font='SPTBody')
+        for suggestion in suggestions:
+            listbox.insert('end', format_text(
+                'audit_program.suggest.row', tax=suggestion.tax,
+                paper=suggestion.working_paper,
+                note=self._suggestion_note(suggestion)))
+        for index in range(len(suggestions)):
+            listbox.selection_set(index)
+        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
+
+        def apply():
+            papers = tuple(self.paper_list.get(index)
+                           for index in range(self.paper_list.size()))
+            for index in listbox.curselection():
+                suggestion = suggestions[index]
+                if suggestion.working_paper in papers:
+                    self.paper_list.selection_set(papers.index(suggestion.working_paper))
+            self.status.set(copy_text('audit_program.suggest.applied'))
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.suggest.apply', apply,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+
+
 class _AuditProgramLoad:
     """Stage, verify and commit one live-loaded draft."""
 
@@ -1402,77 +1502,6 @@ class _AuditProgramLoad:
             return
         self._state.begin_sync()
         self._set_loading(True)
-
-    def _suggest_from_data(self):
-        if not self._allowed('suggest'):
-            return
-        if self._resume_reader is None:
-            self.status.set(copy_text('audit_program.suggest_unavailable'))
-            return
-        self.status.set('')
-        try:
-            rows = self._resume_reader()
-        except (OSError, ValueError):
-            self.status.set(copy_text('audit_program.suggest.error'))
-            return
-        suggestions = suggest_from_resume(rows, catalog=self._catalog)
-        if not suggestions:
-            self.status.set(copy_text('audit_program.suggest.none'))
-            return
-        self._show_suggestions(suggestions)
-
-    def _suggestion_note(self, suggestion):
-        parts = []
-        if not suggestion.present:
-            parts.append(copy_text('audit_program.suggest.note.missing'))
-        if suggestion.return_type:
-            parts.append(format_text('audit_program.suggest.note.return',
-                                     return_type=suggestion.return_type))
-        if suggestion.amendments:
-            parts.append(copy_text('audit_program.suggest.note.amendments'))
-        if suggestion.gaps:
-            parts.append(copy_text('audit_program.suggest.note.gaps'))
-        return '; '.join(parts)
-
-    def _show_suggestions(self, suggestions):
-        dialog = tk.Toplevel(self)
-        dialog.transient(self)
-        dialog.title(copy_text('audit_program.suggest.title'))
-        configure_dialog(dialog, self, size_dip=(620, 380))
-        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
-        body.pack(fill='both', expand=True)
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(1, weight=1)
-        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
-                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
-        listbox = tk.Listbox(body, width=1, height=6, selectmode='multiple',
-                             exportselection=False, font='SPTBody')
-        for suggestion in suggestions:
-            listbox.insert('end', format_text(
-                'audit_program.suggest.row', tax=suggestion.tax,
-                paper=suggestion.working_paper,
-                note=self._suggestion_note(suggestion)))
-        for index in range(len(suggestions)):
-            listbox.selection_set(index)
-        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
-
-        def apply():
-            papers = tuple(self.paper_list.get(index)
-                           for index in range(self.paper_list.size()))
-            for index in listbox.curselection():
-                suggestion = suggestions[index]
-                if suggestion.working_paper in papers:
-                    self.paper_list.selection_set(papers.index(suggestion.working_paper))
-            self.status.set(copy_text('audit_program.suggest.applied'))
-            dialog.destroy()
-
-        controls = ttk.Frame(body, style='SPT.Card.TFrame')
-        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
-        self._button(controls, 'tools.close', dialog.destroy).pack(
-            side='left', padx=(0, self._px(8)))
-        self._button(controls, 'audit_program.suggest.apply', apply,
-                     primary=True).pack(side='left')
-        dialog.bind('<Escape>', lambda _event: dialog.destroy())
 
     def discard_staged(self):
         self._staged_draft = None
@@ -1608,9 +1637,10 @@ class _AuditProgramPosting:
 
 
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSectionNav, _AuditProgramSections,
-                         _AuditProgramDocuments, _AuditProgramPositions, _AuditProgramUraian,
+                         _AuditProgramDocuments, _AuditProgramPositions, _AuditProgramPositionDialogs,
+                         _AuditProgramPositionBulkImport, _AuditProgramUraian,
                          _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramTemplates,
-                         _AuditProgramLoad,
+                         _AuditProgramSuggestions, _AuditProgramLoad,
                          tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  start_save=None, catalog=None, catalog_loader=None, year=None,
