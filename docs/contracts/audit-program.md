@@ -109,12 +109,12 @@ instead of silently projecting a partial record as complete.
 
 The same module owns the stale-write guard helpers. `overlay_digest` returns the
 canonical sha256 digest (sorted-key JSON, ASCII) of the loaded record's guarded
-scope: the 14 plan collections, the 14 uraian collections, the
-borrow-document collection, the revision collections, and the preserved
-`Taxpayer`/`Tin` identity. Preserved non-identity fields and the period and
-working-paper selection fields stay outside the digest because the overlay
-never deletes them; the confirmation diff still reports drift in those overlay
-fields. `overlay_snapshot` returns a detached copy of the overlay-relevant
+scope: every `Data` field the Simpan payload overwrites — the period scalars,
+the working-paper selection collections, the 14 plan collections, the 14
+uraian collections, and the borrow-document collection — plus the revision
+collections and the preserved `Taxpayer`/`Tin` identity. Preserved non-identity
+fields stay outside the digest because the overlay never replaces them.
+`overlay_snapshot` returns a detached copy of the overlay-relevant
 `Data` fields, and `overlay_diff` compares two snapshots into added/removed/
 changed row counts keyed by stable row identity (return type and position code
 for plan and uraian rows, document name for borrow rows) without ever exposing

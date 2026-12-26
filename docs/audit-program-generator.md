@@ -167,9 +167,11 @@ The first tab holds the case link and case metadata.
   loaded data for the same case link. It validates the complete draft, starts
   an owned worker, re-reads the case form and asks for explicit confirmation
   showing the verified NPWP/WP name and draft scope. The live load records a
-  canonical digest of the record's plan, description, borrow-document,
-  revision, and taxpayer-identity fields; before asking for confirmation the
-  worker recomputes that digest from the fresh form record and refuses with
+  canonical digest of every record field the posting overwrites: the period
+  range, the working-paper selections, the plan, description, and
+  borrow-document rows, the revision collections, and the taxpayer identity.
+  Before asking for confirmation the worker recomputes that digest from the
+  fresh form record and refuses with
   **Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum
   posting.** when Coretax changed any of those fields after the load, so newer
   rows from a colleague can never be silently deleted. The confirmation dialog
@@ -203,9 +205,10 @@ rows. General position rows, change rows, taxpayer identity, attachments, and
 the business-process/attachment local notes are not changed by this mapping.
 The Coretax **Simpan** payload is built only from the loaded record and overlays
 the reviewed draft fields, including borrow-document rows. Before dispatch, the
-worker compares a canonical digest of the loaded plan, description,
-borrow-document, revision, and taxpayer-identity fields against the fresh form
-record and refuses a changed record as BLOCKED; the confirmation dialog reports
+worker compares a canonical digest of every loaded field the posting overwrites
+(period range, working-paper selections, plan, description, borrow-document,
+revision, and taxpayer-identity fields) against the fresh form record and
+refuses a changed record as BLOCKED; the confirmation dialog reports
 added/removed/changed row counts for the overlay fields. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
 **Simpan** call, exposed through **Posting KKP ke Coretax** with explicit

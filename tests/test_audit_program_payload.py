@@ -110,19 +110,20 @@ def test_overlay_digest_is_deterministic_and_key_order_independent():
     assert overlay_digest(first) == overlay_digest(second)
 
 
-def test_overlay_digest_covers_only_row_collections_and_identity():
+def test_overlay_digest_ignores_preserved_fields_outside_guarded_scope():
     from spt_desktop.audit_program_payload import overlay_digest
 
     loaded = view_payload()
     baseline = overlay_digest(loaded)
     loaded['Data']['Lampirans'] = []
     loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] = []
-    loaded['Data']['StartTaxablePeriod'] = '01012024'
+    loaded['Data']['IdentifikasiMasalahDanPosYangDiperiksas'] = []
     assert overlay_digest(loaded) == baseline
 
 
 @pytest.mark.parametrize('change', [
     'plan_row', 'uraian_row', 'borrow_row', 'revision_row', 'taxpayer', 'tin',
+    'period', 'selection',
 ])
 def test_overlay_digest_detects_drift_in_guarded_scope(change):
     from spt_desktop.audit_program_payload import overlay_digest
@@ -145,8 +146,12 @@ def test_overlay_digest_detects_drift_in_guarded_scope(change):
         loaded['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
     elif change == 'taxpayer':
         loaded['Data']['Taxpayer'] = 'Synthetic changed taxpayer'
-    else:
+    elif change == 'tin':
         loaded['Data']['Tin'] = '0000000000000001'
+    elif change == 'period':
+        loaded['Data']['StartTaxablePeriod'] = '01012024'
+    else:
+        loaded['Data']['WorkingPaperTypeSelectionNormals'] = ['WP_VAT_VAT']
     assert overlay_digest(loaded) != baseline
 
 

@@ -686,6 +686,7 @@ def _period_drift(payload):
 
 @pytest.mark.parametrize('view_drift', [
     _plan_row_drift, _uraian_row_drift, _borrow_row_drift, _taxpayer_drift,
+    _period_drift,
 ])
 def test_worker_post_refuses_stale_coretax_view_without_write(
         tmp_path, monkeypatch, view_drift):
@@ -697,15 +698,6 @@ def test_worker_post_refuses_stale_coretax_view_without_write(
     assert events[-1]['status'] == 'BLOCKED'
     assert events[-1]['message'] == (
         'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
-
-
-def test_worker_post_reports_coretax_drift_counts_for_confirmation(tmp_path, monkeypatch):
-    code, events, requests_seen, saved, views, closed = _run_worker_save(
-        monkeypatch, tmp_path, view_drift=_period_drift)
-    assert code == 0 and closed == [True]
-    assert len(saved) == 1 and len(views) == 2
-    assert requests_seen[0][1]['diff'] == {'added': 0, 'removed': 0, 'changed': 1}
-    assert events[-1]['status'] == 'COMPLETE'
 
 
 def test_worker_post_uncertain_or_mismatched_is_partial(tmp_path, monkeypatch):

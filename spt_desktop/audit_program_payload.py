@@ -91,12 +91,13 @@ _OVERLAY_KEYS = frozenset({
 })
 _BORROW_COLLECTION = 'NamaBukuCatatanDanDokumenYangDipinjams'
 _OVERLAY_SCALARS = frozenset({'StartTaxablePeriod', 'EndTaxablePeriod'})
-# The stale-write digest covers every collection the Simpan overlay empties and
-# rebuilds (plan, uraian, borrow) plus the revision collections and the
-# preserved identity fields. Preserved non-identity fields stay outside the
-# scope because the overlay never replaces them.
-_DIGEST_KEYS = (frozenset(_PLAN_COLLECTIONS.values()) | frozenset(_URAIAN_COLLECTIONS.values())
-                | {_BORROW_COLLECTION} | _REVISION_COLLECTIONS | {'Taxpayer', 'Tin'})
+# The stale-write digest covers every Data field the Simpan payload
+# overwrites: the period scalars, the working-paper selection collections,
+# and the plan, uraian, and borrow collections the overlay empties and
+# rebuilds, plus the revision collections and the preserved identity fields.
+# Preserved non-identity fields stay outside the scope because the overlay
+# never replaces them.
+_DIGEST_KEYS = _OVERLAY_KEYS | _REVISION_COLLECTIONS | {'Taxpayer', 'Tin'}
 _GUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 def _text(value):
     return isinstance(value, str) and '\x00' not in value and not re.search(r'[\ud800-\udfff]', value)
