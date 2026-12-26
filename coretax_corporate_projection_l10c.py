@@ -1,30 +1,39 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+from copy import deepcopy
+from decimal import Decimal, DecimalException
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
-import coretax_corporate_projection as _core
-CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
-Decimal = _core.Decimal
-DecimalException = _core.DecimalException
-L10C_BODY = _core.L10C_BODY
-L10C_CONTROL_BUILDS = _core.L10C_CONTROL_BUILDS
-L10C_CONTROL_KIND = _core.L10C_CONTROL_KIND
-L10C_HEADERS = _core.L10C_HEADERS
-L10C_ROOT = _core.L10C_ROOT
-L10C_UNPROJECTED_REASON = _core.L10C_UNPROJECTED_REASON
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_L10C_COLUMNS = _core._L10C_COLUMNS
-_L10C_QUESTION = _core._L10C_QUESTION
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_closed_form_complete = _core._closed_form_complete
-_closed_form_expectation = _core._closed_form_expectation
-_current_induk_visibility = _core._current_induk_visibility
-_decimal = _core._decimal
-_evidence = _core._evidence
-_number = _core._number
-_project_corporate_catalog = _core._project_corporate_catalog
-deepcopy = _core.deepcopy
-re = _core.re
+from coretax_corporate_projection_base import (
+    L10C_CONTROL_BUILDS,
+    _MAX_INTEGER,
+    _closed_form_complete,
+    _closed_form_expectation,
+    _corporate_pins,
+    _current_induk_visibility,
+    _current_urls,
+)
+from coretax_corporate_projection_l11c import _project_corporate_catalog
+from coretax_json import (
+    CORPORATE_REFERENCE_REQUESTS,
+    ORIGIN,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+)
+from coretax_masa_bindings import _decimal, _evidence, _number
+
+L10C_ROOT = 'L10cFormData'
+L10C_BODY = 'ListTaxHavenCountry'
+L10C_HEADERS = ['NO.', 'NAMA MITRA TRANSAKSI', 'Jenis Transaksi', 'NEGARA',
+                'NILAI TRANSAKSI (RUPIAH)']
+_L10C_COLUMNS = ('NameOfTransactionPartner', 'TypeOfTransaction', 'CountryCode', 'TransactionValue')
+L10C_UNPROJECTED_REASON = 'unprojected_l10c_controls'
+_L10C_QUESTION = ('II. PENENTUAN HARGA TRANSAKSI DI ATAS, DITENTUKAN DENGAN MENGGUNAKAN '
+                  'PRINSIP KEWAJARAN DAN KELAZIMAN USAHA')
+
+# Exact decoded public provider bytes reviewed on 2026-12-07. A rotated
+# custody pin alone does not authorize this additional renderer.
+L10C_CONTROL_KIND = 'corporate-l10c-controls-v2'
 
 
 def l10c_controls_reviewed(builds):
@@ -258,14 +267,14 @@ def _apply_l10c(binding, section, observed_forms, *, root, payload, record, even
     """Consume shared original catalogs; caller labels can never be permission."""
     proof = binding['projection']
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references', 'visibility_binding'}
-    current_urls = _core._current_urls()
+    current_urls = _current_urls()
     if (not isinstance(proof, dict) or set(proof) != keys
             or proof['kind'] not in ('corporate-l10c-v1', L10C_CONTROL_KIND)
             or (proof['kind'] == L10C_CONTROL_KIND and not l10c_controls_reviewed(proof['builds']))
-            or proof['builds'] != _core._corporate_pins(current_urls)
-            or set(_core._corporate_pins(current_urls)) != set(current_urls)
+            or proof['builds'] != _corporate_pins(current_urls)
+            or set(_corporate_pins(current_urls)) != set(current_urls)
             or any(type(value) is not str or not re.fullmatch(r'[a-f0-9]{64}', value)
-                   for value in _core._corporate_pins(current_urls).values())
+                   for value in _corporate_pins(current_urls).values())
             or proof['locale'] != 'id-ID' or proof['timezone'] != 'Asia/Jakarta'
             or proof['visibility_binding'] != 'current-induk-enabled-v1'
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[L10C_ROOT]]

@@ -26,6 +26,7 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
 from coretax_masa_bindings import _decimal, _number, _evidence  # noqa: F401
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url  # noqa: F401
 from coretax_corporate_projection_base import (  # noqa: F401 - re-exported for moved form slices.
+    L10C_CONTROL_BUILDS,
     _MAX_INTEGER,
     _closed_form_complete as _closed_form_complete,
     _closed_form_expectation as _closed_form_expectation,
@@ -294,20 +295,7 @@ def _l8_integer(value):
 
 
 
-L10C_ROOT = 'L10cFormData'
-L10C_BODY = 'ListTaxHavenCountry'
-L10C_HEADERS = ['NO.', 'NAMA MITRA TRANSAKSI', 'Jenis Transaksi', 'NEGARA',
-                'NILAI TRANSAKSI (RUPIAH)']
-_L10C_COLUMNS = ('NameOfTransactionPartner', 'TypeOfTransaction', 'CountryCode', 'TransactionValue')
-L10C_UNPROJECTED_REASON = 'unprojected_l10c_controls'
-_L10C_QUESTION = ('II. PENENTUAN HARGA TRANSAKSI DI ATAS, DITENTUKAN DENGAN MENGGUNAKAN '
-                  'PRINSIP KEWAJARAN DAN KELAZIMAN USAHA')
 
-
-# Exact decoded public provider bytes reviewed on 2026-12-07. A rotated
-# custody pin alone does not authorize this additional renderer.
-L10C_CONTROL_KIND = 'corporate-l10c-controls-v2'
-L10C_CONTROL_BUILDS = dict(DECEMBER_7_CORPORATE_BUILDS)
 
 
 
@@ -1064,6 +1052,8 @@ _L11C_EXPORTS = {
     'l11c_projection_complete', '_apply_l11c',
 }
 _L10C_EXPORTS = {
+    'L10C_BODY', 'L10C_CONTROL_KIND', 'L10C_HEADERS', 'L10C_ROOT',
+    'L10C_UNPROJECTED_REASON', '_L10C_COLUMNS', '_L10C_QUESTION',
     'l10c_controls_reviewed', '_l10c_control_fields', '_l10c_number', 'project_l10c',
     '_l10c_source_contract', 'l10c_projection_complete', '_apply_l10c',
 }

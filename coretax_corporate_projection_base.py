@@ -13,6 +13,7 @@ registries and lazy re-export wrappers still exist and are retired separately.
 import json
 from hashlib import sha256
 
+from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS
 from coretax_json import _CorporateNumber, _UnsupportedMetadata
 from coretax_masa_bindings import _decimal
 
@@ -70,6 +71,12 @@ def coerce_text(value, *, code):
     if type(value) is not str:
         raise _UnsupportedMetadata(code)
     return value
+
+
+# Reviewed December 7, 2026 control builds shared by l10c, l11b and Induk.
+# The static expectation stays separate from the overlay-aware runtime pins
+# in _corporate_pins/load_build_pins, which follow mid-run and test overrides.
+L10C_CONTROL_BUILDS = dict(DECEMBER_7_CORPORATE_BUILDS)
 
 
 def _corporate_pins(urls):
