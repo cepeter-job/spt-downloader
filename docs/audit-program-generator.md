@@ -170,6 +170,11 @@ The first tab holds the case link and case metadata.
   to Coretax. Drafts and templates are saved as schema version 2: every
   catalog-bound value is stored as a stable code with its readable caption plus
   a catalog digest, so a later catalog refresh keeps the file loadable by code.
+  Loading refuses with a fixed error when a stored non-null code is missing
+  from the active catalog, or when a stored free-text caption now matches a
+  catalog caption; the editor asks the operator to re-select the value or run
+  **Sync Data Coretax** first, so a refreshed catalog can never silently
+  remap a saved choice to a replacement code.
   Older schema version 1 files (captions only) still load and are rewritten in
   version 2 on the next save.
 - **Posting KKP ke Coretax**: active after **Muat Data Live Coretax** has

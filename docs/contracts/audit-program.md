@@ -148,7 +148,14 @@ one row. Saved drafts and templates use schema version 2: every catalog-bound
 value is stored as a `{code, caption}` pair with the stable code authoritative
 plus a catalog digest, so renamed or reordered catalog entries keep loading by
 code; schema version 1 files (display captions only) still load and migrate to
-version 2 on the next save. The desktop editor
+version 2 on the next save. Loading a version 2 file refuses with the fixed
+`code` error when a stored non-null code (purpose, method, technique, or any
+other coded field) is absent from the active catalog, and when a stored
+null-code caption now matches a catalog caption, instead of falling back to
+caption matching that a refreshed catalog could silently remap to a
+replacement code; the editor message tells the operator to re-select the value
+or run **Sync Data Coretax** first. Version 1 files carry no digest and keep
+their caption resolution unchanged. The desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating
 partial template

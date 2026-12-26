@@ -2,8 +2,11 @@
 
 Saved drafts and templates use schema version 2: every catalog-bound value is
 stored as a ``{code, caption}`` pair plus a catalog digest, with the stable
-code authoritative on load. Schema version 1 files (display captions only)
-still load and migrate to version 2 on the next save.
+code authoritative on load. A stored non-null code missing from the active
+catalog, or a null-code caption that now matches a catalog caption, refuses
+the load with the fixed ``code`` error instead of falling back to captions.
+Schema version 1 files (display captions only) still load and migrate to
+version 2 on the next save.
 """
 
 from dataclasses import asdict, dataclass, fields
@@ -444,6 +447,21 @@ def _caption_for(pair, values):
     return values.get(code)
 
 
+def _resolved_caption(pair, values):
+    """Resolve one stored pair by its authoritative code, refusing substitutes.
+
+    A stored non-null code that left the active catalog refuses the load
+    instead of falling back to the stored caption, and a null-code caption
+    that now matches a catalog caption refuses instead of being silently
+    promoted to whichever code currently owns that text; the operator must
+    re-select the value (or run Sync Data Coretax) explicitly.
+    """
+    caption = _caption_for(pair, values)
+    if caption is None or (pair['code'] is None and caption in values.values()):
+        raise AuditDraftError('code')
+    return caption
+
+
 def _v2_position_record(row, papers, returns, methods, techniques):
     if not isinstance(row, dict) or row.keys() != _V2_POSITION_KEYS:
         raise AuditDraftError('file')
@@ -463,14 +481,13 @@ def _v2_position_record(row, papers, returns, methods, techniques):
         raise AuditDraftError('file')
     tokens = []
     for pair in row['technique']:
-        caption = _caption_for(pair, techniques)
-        tokens.append(pair['caption'] if caption is None else caption)
+        tokens.append(_resolved_caption(pair, techniques))
     return {
         'working_paper': papers[row['working_paper']['code']],
-        'return_type': _caption_for(row['return_type'], returns),
+        'return_type': _resolved_caption(row['return_type'], returns),
         'position': row['position'],
         'objective': row['objective'],
-        'method': _caption_for(row['method'], methods),
+        'method': _resolved_caption(row['method'], methods),
         'technique': '; '.join(tokens),
         'procedure': row['procedure'],
         'assignee': row['assignee'],
@@ -498,11 +515,7 @@ def _v2_to_record(record, entries):
         raise AuditDraftError('version')
     if not _valid_pair(record['purpose']):
         raise AuditDraftError('file')
-    purpose = _caption_for(record['purpose'], purposes)
-    if purpose is None:
-        # Free-text purpose: the stored caption stays readable even when the
-        # recorded code left the catalog.
-        purpose = record['purpose']['caption']
+    purpose = _resolved_caption(record['purpose'], purposes)
     if not isinstance(record['working_papers'], list):
         raise AuditDraftError('file')
     paper_captions = []

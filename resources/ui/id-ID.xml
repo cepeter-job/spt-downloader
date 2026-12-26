@@ -129,6 +129,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="audit_program.error.uraian">Uraian pos tidak valid. Periksa kembali isian uraian.</string>
   <string id="audit_program.error.size">Isi draf melebihi batas 2 MB.</string>
   <string id="audit_program.error.text">Isi draf memuat karakter teks yang tidak didukung.</string>
+  <string id="audit_program.error.code">Pilihan referensi tidak dikenal pada daftar referensi saat ini. Pilih ulang nilai yang bersangkutan, atau jalankan Sync Data Coretax terlebih dahulu.</string>
   <string id="audit_program.error.save">Berkas draf tidak dapat disimpan. Periksa folder dan akses berkas.</string>
   <string id="audit_program.error.template_load">Template Program Pemeriksaan tidak dapat dibaca.</string>
   <string id="audit_program.error.start">Pemuatan data Program Pemeriksaan belum dapat dimulai.</string>
