@@ -165,15 +165,17 @@ class _AuditProgramLayout:
         return panel
 
     def _make_section_nav(self, parent):
-        sidebar = ttk.Frame(parent, style='SPT.Card.TFrame',
-                            padding=(0, 0, self._px(12), 0))
-        sidebar.pack(side='left', fill='y')
+        sidebar = tk.Frame(parent, bg='SystemWindow', bd=1, relief='solid',
+                           highlightthickness=0)
+        sidebar.pack(side='left', fill='y', padx=(0, self._px(10)))
+        inner = tk.Frame(sidebar, bg='SystemWindow', highlightthickness=0, bd=0)
+        inner.pack(fill='both', expand=True, padx=self._px(8), pady=self._px(8))
         self._section_sidebar = sidebar
         self._section_buttons = []
         for index in range(self.notebook.index('end')):
             label = self.notebook.tab(index, 'text')
             button = tk.Button(
-                sidebar, text=label, anchor='w', justify='left', font='SPTBody',
+                inner, text=label, anchor='w', justify='left', font='SPTBody',
                 relief='flat', borderwidth=0, highlightthickness=0,
                 background='SystemWindow', foreground='SystemWindowText',
                 activebackground='#eff6ff', activeforeground='#1d4ed8',
@@ -1191,7 +1193,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         style = ttk.Style(self)
         # The seven sections live in a left-side navigator. Keep the notebook
         # as the page container/API but remove its native top tab row.
+        style.layout('SPT.Audit.TNotebook.Tab', [])
         style.layout('SPT.Audit.TNotebook', [('Notebook.client', {'sticky': 'nswe'})])
+        style.configure('SPT.Audit.TNotebook', tabmargins=0)
         content = ttk.Frame(shell, style='SPT.Card.TFrame')
         content.pack(fill='both', expand=True, pady=(self._px(10), 0))
         self.notebook = ttk.Notebook(content, style='SPT.Audit.TNotebook')
