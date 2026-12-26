@@ -160,24 +160,6 @@ INDUK_INACTIVE_FIELDS = (
 
 
 
-L11C_ROOT, L11C_BODY = 'L11CFormData', 'ForeignPrivateDebtReports'
-L11C_AMOUNTS = ('DebtPrincipalBeginningOfYear', 'AdditionOfDebtPrincipal',
-    'SubstractionOfDebtPrincipal', 'DebtPrincipalEndOfYear', 'AmountOfInterest',
-    'BorrowingCostOtherThanInterest')
-L11C_TOTALS = ('TotalDebtPrincipalBeginningOfYear', 'TotalAdditionOfDebtPrincipal',
-    'TotalSubstractionOfDebtPrincipal', 'TotalDebtPrincipalEndOfYear', 'TotalInterest',
-    'TotalBorrowingCostOtherThanInterest')
-L11C_COLUMNS = ('NameOfCreditor', 'AddressOfCreditor', 'CountryOfCreditor', 'Currency',
-    'EndOfYearRate', *L11C_AMOUNTS[:4], 'LoanStartDate', 'LoanDueDate', 'InterestRate',
-    *L11C_AMOUNTS[4:], 'LoanAllocation')
-L11C_HEADERS = ['NO.', 'PEMBERI PINJAMAN / NAMA', 'PEMBERI PINJAMAN / ALAMAT',
-    'PEMBERI PINJAMAN / NEGARA/YURISDIKSI', 'MATA UANG / KODE', 'MATA UANG / KURS AKHIR TAHUN',
-    'POKOK UTANG (Rp) / AWAL TAHUN', 'POKOK UTANG (Rp) / MUTASI / PENAMBAHAN',
-    'POKOK UTANG (Rp) / MUTASI / PENGURANGAN', 'POKOK UTANG (Rp) / AKHIR TAHUN',
-    'JANGKA WAKTU PINJAMAN / Tanggal Mulai', 'JANGKA WAKTU PINJAMAN / Tanggal Jatuh Tempo',
-    'BUNGA / TINGKAT (%)', 'BUNGA / JUMLAH (Rp)',
-    'BIAYA TERKAIT PEROLEHAN PINJAMAN SELAIN BUNGA (Rp)', 'PERUNTUKAN PINJAMAN']
-L11C_SPANS = [[1, 5, *([1] * 10)]]
 L11B_ROOT = 'L11BFormData'
 # Only the first four literal controls have a stable submitted/manual branch.
 # EBITDA, its quarter and conditional Part II remain explicit omissions.
@@ -1075,6 +1057,8 @@ _L11A_GROUPS = [
 # module, so these re-exports resolve lazily. That keeps a clean process able to
 # import any slice first without entering a partially initialized module.
 _L11C_EXPORTS = {
+    'L11C_AMOUNTS', 'L11C_BODY', 'L11C_COLUMNS', 'L11C_HEADERS', 'L11C_ROOT',
+    'L11C_SPANS', 'L11C_TOTALS',
     '_l11c_integer', '_l11c_date', 'project_countries', '_project_corporate_catalog',
     'bind_corporate_reference_catalogs', 'project_l11c', '_l11c_source_contract',
     'l11c_projection_complete', '_apply_l11c',
