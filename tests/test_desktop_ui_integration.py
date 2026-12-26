@@ -279,6 +279,23 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     )
     assert [editor.notebook.tab(index, 'text') for index in range(editor.notebook.index('end'))] == list(expected_tabs)
     assert editor.notebook.tab(0, 'text') == copy_text('audit_program.tab.case') == expected_tabs[0]
+    assert editor.notebook.cget('style') == 'SPT.Audit.TNotebook'
+    assert [button.cget('text') for button in editor._section_buttons] == list(expected_tabs)
+    root.update()
+    assert editor._section_sidebar.winfo_x() < editor.notebook.winfo_x()
+    assert editor._section_buttons[0].cget('background') == '#dbeafe'
+    assert editor._section_buttons[0].cget('foreground') == '#1d4ed8'
+    editor.notebook.select(5)
+    root.update()
+    assert editor._section_buttons[5].cget('background') == '#dbeafe'
+    assert editor._section_buttons[5].cget('foreground') == '#1d4ed8'
+    assert editor._section_buttons[0].cget('background') != '#dbeafe'
+    editor.notebook.select(0)
+    root.update()
+    attachments_tab = editor.nametowidget(editor.notebook.tabs()[6])
+    assert copy_text('audit_program.section.attachments_note') in [
+        widget.cget('text') for widget in attachments_tab.winfo_children()
+        if widget.winfo_class() == 'TLabel']
     xs = [button.winfo_x() for button in (
         editor.load_button, editor.template_button, editor.load_template_button, editor.sync_button)]
     assert len(set(xs)) == 4 and xs == sorted(xs)
@@ -1405,8 +1422,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkey
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
-                    if w.winfo_class() == 'TNotebook')
+    notebook = editor.notebook
     notebook.select(2)
     root.update_idletasks()
 
@@ -1536,8 +1552,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_document(window, monkey
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
-                    if w.winfo_class() == 'TNotebook')
+    notebook = editor.notebook
     notebook.select(5)
     root.update_idletasks()
 

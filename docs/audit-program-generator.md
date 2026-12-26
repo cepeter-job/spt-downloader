@@ -36,6 +36,8 @@ The window has seven section tabs in Coretax form order:
 **Detail Kasus Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**,
 **Pos-pos SPT yang Akan Diperiksa**, **General and amendment items**,
 **Program Uraian Pemeriksaan**, **Rencana Peminjaman**, and **Lampiran**.
+Sections are listed as a vertical navigator on the left; the active section
+uses the same blue selected highlight as the KKP selector.
 
 ### Detail Kasus Pemeriksaan tab
 
@@ -96,7 +98,10 @@ The first tab holds the case link and case metadata.
 
 - **Plan for Books, Notes, and Documents to Borrow** is a multi-row table with
   **Dokumen yang Dipinjam** and **Keterangan** columns, matching the Coretax
-  `NamaBukuCatatanDanDokumenYangDipinjams` collection. **Tambah Dokumen** opens
+  `NamaBukuCatatanDanDokumenYangDipinjams` collection. **Dokumen yang Dipinjam**
+  is currently a free-text field because no reviewed Coretax reference catalog
+  for borrow-document choices has been captured; the dialog does not invent a
+  dropdown list. **Tambah Dokumen** opens
   the row dialog; **Terapkan** requires a non-empty document name and then adds
   or replaces the row; **Tutup** or `Escape` cancels without changing the list.
   **Ubah Dokumen** is active only when one row is selected, and **Hapus Dokumen**
@@ -107,9 +112,19 @@ The first tab holds the case link and case metadata.
 
 ### Lampiran tab
 
-- **Attachment Notes** is a local draft note. The payload builder does not send
-  it; original Coretax rows are preserved when the payload is built. Live load
-  does not fill this text area.
+- The tab is the entry point for operator-confirmed Lampiran upload allowed by
+  the [Audit Program contract](contracts/audit-program.md#lampiran-upload-boundary).
+  The upload workflow is not yet implemented; the current build shows that
+  upload is not yet available, and existing Coretax attachment rows are
+  preserved when posting.
+- Implementation requires authorized live capture of the Coretax Lampiran
+  upload control and request, then focused worker/confirmation/read-back tests.
+  Read-back must uniquely correlate the new `Lampirans` row and preserve
+  pre-existing rows/protected fields; filename or response alone is not proof.
+  No upload endpoint is guessed.
+- **Attachment Notes** is still a local draft note. The payload builder does not
+  send it; original Coretax rows are preserved when the payload is built. Live
+  load does not fill this text area.
 
 ### Bottom buttons
 
