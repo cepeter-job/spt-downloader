@@ -93,6 +93,7 @@
   <string id="audit_program.bulk_apply">Terapkan ke Pos Terpilih</string>
   <string id="audit_program.bulk.note">Isian yang dibiarkan kosong tidak mengubah baris terpilih. Perubahan diterapkan ke semua baris yang dipilih pada tabel Pos.</string>
   <string id="audit_program.duplicate_position">Duplikat Pos</string>
+  <string id="audit_program.duplicate.skipped">Pos duplikat dilewati: {count}.</string>
   <string id="audit_program.import_csv">Impor CSV</string>
   <string id="audit_program.import.filetype">Berkas CSV Pos</string>
   <string id="audit_program.import.report">Laporan Validasi Impor CSV</string>

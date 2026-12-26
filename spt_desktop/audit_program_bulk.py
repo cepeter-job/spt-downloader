@@ -11,7 +11,9 @@ import csv
 import io
 import re
 
-from .audit_program import AuditDraftError, AuditPosition, validate_position
+from .audit_program import (
+    AuditDraftError, AuditPosition, duplicate_position_key, validate_position,
+)
 from .audit_program_api import WORKING_PAPER_SPECS
 from .audit_program_catalog import load_bundled_catalog
 
@@ -75,6 +77,31 @@ def parse_positions_csv(text, *, working_papers):
             continue
         report.append(CsvRowReport(number, position, None))
     return tuple(report)
+
+
+def mark_duplicate_csv_rows(report, existing, *, catalog=None):
+    """Mark dry-run rows whose canonical key already exists or repeats.
+
+    Uses the one shared ``duplicate_position_key`` identity from
+    ``audit_program``: a CSV row that repeats a row already in the table, or a
+    previous row of the same import, keeps its line in the report but is
+    refused with the fixed ``duplicate`` code instead of being applied or
+    silently dropped. The first occurrence stays valid; only later repeats are
+    marked, in file order.
+    """
+    seen = {duplicate_position_key(item, catalog) for item in existing}
+    marked = []
+    for entry in report:
+        if entry.error is not None or entry.position is None:
+            marked.append(entry)
+            continue
+        key = duplicate_position_key(entry.position, catalog)
+        if key in seen:
+            marked.append(CsvRowReport(entry.line, entry.position, 'duplicate'))
+            continue
+        seen.add(key)
+        marked.append(entry)
+    return tuple(marked)
 
 
 def suggest_positions(working_paper, existing, *, catalog=None,

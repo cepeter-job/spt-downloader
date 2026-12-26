@@ -16,7 +16,7 @@ from .audit_program import (
     validate_position, validate_return_type, validate_template, working_paper_spec,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
-from .audit_program_bulk import parse_positions_csv, suggest_positions
+from .audit_program_bulk import mark_duplicate_csv_rows, parse_positions_csv, suggest_positions
 from .audit_program_state import AuditProgramEditorState, Phase
 from .audit_program_suggest import suggest_from_resume
 from .ui_copy import copy_text, format_text
@@ -862,9 +862,28 @@ class _AuditProgramPositions:
         if not selected:
             return
         self.status.set('')
-        for offset, index in enumerate(selected, start=1):
-            self.positions.insert(index + offset, self.positions[index + offset - 1])
-        self._show_positions(selected[-1] + len(selected))
+        # The strict validator refuses canonical duplicates at draft save and
+        # posting, so the editor must not produce them silently: a copy that
+        # would repeat an existing row (its own source included — an exact
+        # copy shares the source's canonical key) or another copy in this
+        # batch is skipped and counted instead of inserted.
+        keys = [duplicate_position_key(item, self._catalog) for item in self.positions]
+        inserted = skipped = 0
+        last = None
+        for index in selected:
+            source = self.positions[index + inserted]
+            key = duplicate_position_key(source, self._catalog)
+            if key in keys:
+                skipped += 1
+                continue
+            self.positions.insert(index + inserted + 1, source)
+            keys.append(key)
+            last = index + inserted + 1
+            inserted += 1
+        if skipped:
+            self.status.set(copy_text('audit_program.duplicate.skipped', count=skipped))
+        if inserted:
+            self._show_positions(last)
 
     def _import_positions_csv(self):
         if not self._allowed('import_csv'):
@@ -892,11 +911,23 @@ class _AuditProgramPositions:
             else:
                 self.status.set(copy_text('audit_program.import.header'))
             return
+        # The strict validator refuses canonical duplicates at draft save and
+        # posting, so rows repeating an existing table row or a previous CSV
+        # row are marked in the dry-run report with the shared canonical key
+        # and excluded from the applied set instead of being appended.
+        report = mark_duplicate_csv_rows(report, self.positions, catalog=self._catalog)
         self._show_import_report(report)
 
     def _show_import_report(self, report):
         valid = [entry for entry in report if entry.error is None]
         dialog = tk.Toplevel(self)
+        self._import_dialog = dialog
+
+        def release_editor(event):
+            if event.widget is dialog:
+                self._import_dialog = None
+
+        dialog.bind('<Destroy>', release_editor)
         dialog.transient(self)
         dialog.title(copy_text('audit_program.import.report'))
         configure_dialog(dialog, self, size_dip=(680, 420))

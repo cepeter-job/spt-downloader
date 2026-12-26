@@ -64,6 +64,40 @@ def test_parse_positions_csv_refuses_oversized_text():
         parse_positions_csv('x' * (2 * 1024 * 1024 + 1), working_papers=PAPERS)
 
 
+def test_mark_duplicate_csv_rows_excludes_table_and_batch_duplicates():
+    from spt_desktop.audit_program import validate_return_type
+    from spt_desktop.audit_program_bulk import mark_duplicate_csv_rows, parse_positions_csv
+
+    # The table row stores the canonical code; the CSV row uses the caption.
+    # The shared canonical key must treat both as the same row.
+    code = validate_return_type('SPT PPh Badan Rupiah', PAPER)
+    existing = (AuditPosition(PAPER, code, 'EWS_SDT_SD_TOT01_ACC01'),)
+    report = parse_positions_csv(csv_text(
+        f'{PAPER},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT01_ACC01,Tujuan,,,,',
+        f'{PAPER},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT02_ACC02,,,,,',
+        f'{PAPER},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT02_ACC02,,,,,',
+    ), working_papers=PAPERS)
+    marked = mark_duplicate_csv_rows(report, existing)
+    assert [entry.error for entry in marked] == ['duplicate', None, 'duplicate']
+    assert [entry.line for entry in marked] == [2, 3, 4]
+    # The first occurrence stays valid and keeps its parsed position for the
+    # applied set; repeats are marked, never silently dropped.
+    assert marked[1].position == AuditPosition(
+        PAPER, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT02_ACC02')
+    assert marked[0].position == AuditPosition(
+        PAPER, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01', objective='Tujuan')
+
+
+def test_mark_duplicate_csv_rows_keeps_rows_without_a_table():
+    from spt_desktop.audit_program_bulk import mark_duplicate_csv_rows, parse_positions_csv
+
+    report = parse_positions_csv(csv_text(
+        f'{PAPER},SPT PPh Badan Rupiah,EWS_SDT_SD_TOT01_ACC01,,,,,',
+    ), working_papers=PAPERS)
+    marked = mark_duplicate_csv_rows(report, ())
+    assert [entry.error for entry in marked] == [None]
+
+
 def test_suggest_positions_returns_the_next_free_codes():
     from spt_desktop.audit_program_bulk import suggest_positions
 
