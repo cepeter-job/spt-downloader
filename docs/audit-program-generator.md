@@ -73,8 +73,11 @@ The first tab holds the case link and case metadata.
   SPT, and a Pos SPT matching `EWS_<prefiks>_TOTnn_ACCnn` for that working
   paper — and then adds or replaces the row; a malformed Pos SPT, an unknown
   Jenis SPT, or a missing field is reported on the dialog error label before
-  the row is accepted. **Tutup** or `Escape` cancels without changing the list.
-  Editing a plan row preserves its description fields.
+  the row is accepted. The Jenis SPT choices follow the working paper's frozen
+  spec: no captured per-working-paper restriction exists yet, so every working
+  paper currently offers the full catalog. **Tutup** or `Escape` cancels
+  without changing the list. Editing a plan row preserves its description
+  fields.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
   the selected row. Both are disabled while a section dialog is open or a live
   load is running.

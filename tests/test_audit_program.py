@@ -265,6 +265,32 @@ def test_validate_position_enforces_the_shared_rules():
         validate_position(replace(base, return_type='SPT sintetis'), (paper,))
 
 
+def test_return_type_restriction_follows_the_working_paper_spec(monkeypatch):
+    """A restricted spec allows only its codes; an unrestricted spec allows all."""
+    from dataclasses import replace
+
+    from spt_desktop import audit_program
+    from spt_desktop.audit_program import (
+        AuditDraftError, WORKING_PAPERS, validate_return_type, working_paper_spec,
+    )
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
+
+    paper = WORKING_PAPERS[0]
+    assert working_paper_spec(paper).allowed_return_types is None
+    assert validate_return_type('SPT Masa PPN', paper) == 'SPT Masa PPN'
+
+    restricted = {
+        spec.code: (replace(spec, allowed_return_types=frozenset({'VAT_VATR'}))
+                    if spec.code == 'WP_SDT_SD' else spec)
+        for spec in WORKING_PAPER_SPECS
+    }
+    monkeypatch.setattr(audit_program, '_SPECS_BY_CODE', restricted)
+    assert working_paper_spec(paper).allowed_return_types == frozenset({'VAT_VATR'})
+    assert validate_return_type('SPT Masa PPN', paper) == 'SPT Masa PPN'
+    with pytest.raises(AuditDraftError, match='mapping'):
+        validate_return_type('SPT PPh Badan Rupiah', paper)
+
+
 @pytest.mark.parametrize('malformed', ('bad json', '{"schema_version":true}', '[]', '{"schema_version":1}'))
 def test_malformed_draft_is_refused(tmp_path, malformed):
     from spt_desktop.audit_program import AuditDraftError, load_draft

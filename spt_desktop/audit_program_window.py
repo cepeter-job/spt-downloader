@@ -13,6 +13,7 @@ from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, draft_to_record,
     load_packet_draft, load_template, reconcile_draft_catalog, save_draft, save_template,
     validate_case_url, validate_document, validate_draft, validate_position, validate_template,
+    working_paper_spec,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .ui_copy import copy_text, format_text
@@ -55,6 +56,22 @@ class _AuditProgramCatalog:
 
     def _return_types(self):
         return tuple(self._catalog['return_sheet_types'].values())
+
+    def _return_types_for(self, paper):
+        """Return the return-type captions the working paper's spec allows.
+
+        An unrestricted spec (``allowed_return_types is None``) keeps every
+        catalog return type; a restricted spec keeps only its allowed codes.
+        """
+        returns = self._catalog['return_sheet_types']
+        try:
+            spec = working_paper_spec(paper, self._catalog)
+        except AuditDraftError:
+            return tuple(returns.values())
+        allowed = spec.allowed_return_types
+        if allowed is None:
+            return tuple(returns.values())
+        return tuple(caption for code, caption in returns.items() if code in allowed)
 
     def _methods(self):
         return tuple(self._catalog['methods'].values())
@@ -601,7 +618,13 @@ class _AuditProgramPositions:
         paper = self._entry(body, 'working_paper', values['working_paper'], 0, 0,
                             choices=papers, readonly=True)
         return_entry = self._entry(body, 'return_type', values['return_type'], 2, 0,
-                                   choices=self._return_types(), readonly=True)
+                                   choices=self._return_types_for(values['working_paper'].get()),
+                                   readonly=True)
+
+        def update_return_types(_event=None):
+            return_entry.configure(values=self._return_types_for(values['working_paper'].get()))
+
+        paper.bind('<<ComboboxSelected>>', update_return_types)
         self._entry(body, 'position', values['position'], 4, 0)
         error = tk.StringVar(dialog)
         ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',

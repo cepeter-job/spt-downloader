@@ -1408,6 +1408,61 @@ def test_audit_program_case_change_invalidates_loaded_draft(window, tmp_path, mo
     assert not called
 
 
+def test_audit_program_position_dialog_filters_return_types_by_working_paper(
+        window, monkeypatch):
+    from dataclasses import replace
+
+    from spt_desktop import audit_program as draft_module
+    from spt_desktop.audit_program import WORKING_PAPERS
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
+                    if w.winfo_class() == 'TNotebook')
+    notebook.select(2)
+    root.update_idletasks()
+
+    catalog = load_bundled_catalog()
+    all_returns = tuple(catalog['return_sheet_types'].values())
+
+    def open_dialog():
+        tool_buttons(editor)[copy_text('audit_program.add_position')].invoke()
+        dialog = editor._position_dialog
+        body = dialog.winfo_children()[0]
+        paper_choice = next(w for w in body.winfo_children()
+                            if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 1)
+        return_choice = next(w for w in body.winfo_children()
+                             if w.winfo_class() == 'TCombobox' and int(w.grid_info()['row']) == 3)
+        return dialog, paper_choice, return_choice
+
+    # Unrestricted spec: every catalog return type stays selectable.
+    dialog, paper_choice, return_choice = open_dialog()
+    assert str(return_choice.cget('state')) == 'readonly'
+    assert return_choice.cget('values') == all_returns
+    paper_choice.set(WORKING_PAPERS[1])
+    paper_choice.event_generate('<<ComboboxSelected>>')
+    root.update()
+    assert return_choice.cget('values') == all_returns
+    dialog.destroy()
+
+    restricted = {
+        spec.code: (replace(spec, allowed_return_types=frozenset({'VAT_VATR'}))
+                    if spec.code == 'WP_SDT_SD' else spec)
+        for spec in WORKING_PAPER_SPECS
+    }
+    monkeypatch.setattr(draft_module, '_SPECS_BY_CODE', restricted)
+    dialog, paper_choice, return_choice = open_dialog()
+    assert return_choice.cget('values') == all_returns
+    paper_choice.set(WORKING_PAPERS[0])
+    paper_choice.event_generate('<<ComboboxSelected>>')
+    root.update()
+    assert return_choice.cget('values') == ('SPT Masa PPN',)
+    dialog.destroy()
+
+
 def test_audit_program_adds_edits_and_removes_a_selected_position(window, monkeypatch):
     from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
 

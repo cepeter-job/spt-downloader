@@ -111,7 +111,12 @@ frozen `WorkingPaperSpec` registry); the position dialog applies them on
 **Terapkan**, draft and template validation apply them on every save and load,
 and the payload builder applies the same rules while keeping its fixed refusal
 codes (`position` for a malformed position code, `mapping` for an unknown or
-unmapped return type). The draft's exact case-routing link must also match
+unmapped return type). When a working paper's frozen spec carries
+`allowed_return_types`, the same rule restricts the dialog's Jenis SPT choices
+and refuses disallowed codes in drafts and payloads; no captured WP→return-type
+map exists in this repository, so every bundled spec stays `None`
+(unrestricted) until a reviewed capture records the per-working-paper
+restriction. The draft's exact case-routing link must also match
 the loaded `CaseAggregateIdentifier`. The live loader maps the loaded
 borrow-document collection back to editable rows and refuses malformed rows or
 blank document names; it additionally refuses a non-empty Normal plan or uraian
