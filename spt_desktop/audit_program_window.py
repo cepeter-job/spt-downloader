@@ -69,7 +69,7 @@ class _AuditProgramCatalog:
             return tuple(returns.values())
         allowed = spec.allowed_return_types
         if allowed is None:
-            return tuple(returns.values())
+            return self._return_types()
         return tuple(caption for code, caption in returns.items() if code in allowed)
 
     def _methods(self):
