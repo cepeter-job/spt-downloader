@@ -309,6 +309,23 @@ live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 `AUDIT_TECHNIQUES_*` are recorded.
 
+## Draft suggestions
+
+The editor button **Saran dari Data** proposes working papers and return
+types from data the application already downloaded, as advisory prefill only.
+It never starts a worker and never posts: the operator accepts or ignores
+each suggestion row in a dialog, and accepting only preselects working papers
+in the local draft. The suggestion logic (`spt_desktop/audit_program_suggest`)
+is Tk-free and reads no workbook itself: the GUI process is stdlib/Tk-only and
+must not import openpyxl, and resume.xlsx verification lives in the owned
+worker, so the window takes an injectable `resume_reader` callable that
+returns already-parsed resume index rows. Until a worker mode supplies a real
+reader, the action reports that suggestions are unavailable on this
+installation; synthetic tests cover the scaffold with a fake reader. The
+tax-type to working-paper mapping is a reviewed heuristic, not Coretax
+evidence, and covers PPh Badan, PPh 21-26, PPN and Unifikasi present or
+missing, flagging masa with amendments or gaps between observed periods.
+
 ## Transport and response
 
 The call reuses `CORETAX_BROWSER_REQUEST` and Coretax's `X-DGT-CODE` checksum

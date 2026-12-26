@@ -3020,3 +3020,66 @@ def test_audit_program_position_picker_suggests_the_next_free_code(window):
     dialog.destroy()
     picker.destroy()
     root.update()
+
+
+def test_audit_program_suggestions_report_unavailable_without_a_reader(window):
+    root, app, controller, _messages = window
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor.suggest_button.invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest_unavailable')
+    assert not controller.audit_starts
+    assert not [child for child in editor.winfo_children()
+                if child.winfo_class() == 'Toplevel']
+
+
+def test_audit_program_suggestion_reader_errors_keep_the_draft(window):
+    root, app, controller, _messages = window
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    def broken_reader():
+        raise ValueError('synthetic reader failure')
+    editor._resume_reader = broken_reader
+    before = editor._snapshot()
+    editor.suggest_button.invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.error')
+    assert editor._snapshot() == before
+    assert not controller.audit_starts
+
+
+def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(window):
+    root, app, controller, _messages = window
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor._resume_reader = lambda: [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'},
+        {'tax': 'SPT Masa PPN', 'period': '2025-02', 'amendment': True},
+        {'tax': 'SPT Masa PPN', 'period': '2025-04'},
+    ]
+    editor.paper_list.selection_clear(0, 'end')
+    root.update()
+    editor.suggest_button.invoke()
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    assert dialog.title() == copy_text('audit_program.suggest.title')
+    listbox = next(child for child in dialog.winfo_children()
+                   for child in (child, *child.winfo_children())
+                   if child.winfo_class() == 'Listbox')
+    assert listbox.size() == 4
+    assert 'SPT Masa PPN' in listbox.get(2)
+    assert copy_text('audit_program.suggest.note.missing') in listbox.get(0)
+    listbox.selection_clear(0, 'end')
+    listbox.selection_set(2)
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+    selected = tuple(editor.paper_list.get(index)
+                     for index in editor.paper_list.curselection())
+    assert selected == ('Kertas Kerja Pajak Pertambahan Nilai',)
+    assert editor.status.get() == copy_text('audit_program.suggest.applied')
+    assert not controller.audit_starts

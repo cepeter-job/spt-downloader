@@ -17,6 +17,7 @@ from .audit_program import (
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .audit_program_bulk import parse_positions_csv, suggest_positions
 from .audit_program_state import AuditProgramEditorState, Phase
+from .audit_program_suggest import suggest_from_resume
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
 
@@ -272,6 +273,7 @@ class _AuditProgramLayout:
         for widget, control, selected in (
                 (self.load_button, 'load', False),
                 (self.sync_button, 'sync', False),
+                (self.suggest_button, 'suggest', False),
                 (self.template_button, 'template', False),
                 (self.load_template_button, 'load_template', False),
                 (self.save_button, 'save', False),
@@ -1203,6 +1205,77 @@ class _AuditProgramLoad:
         self._state.begin_sync()
         self._set_loading(True)
 
+    def _suggest_from_data(self):
+        if not self._allowed('suggest'):
+            return
+        if self._resume_reader is None:
+            self.status.set(copy_text('audit_program.suggest_unavailable'))
+            return
+        self.status.set('')
+        try:
+            rows = self._resume_reader()
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.suggest.error'))
+            return
+        suggestions = suggest_from_resume(rows, catalog=self._catalog)
+        if not suggestions:
+            self.status.set(copy_text('audit_program.suggest.none'))
+            return
+        self._show_suggestions(suggestions)
+
+    def _suggestion_note(self, suggestion):
+        parts = []
+        if not suggestion.present:
+            parts.append(copy_text('audit_program.suggest.note.missing'))
+        if suggestion.return_type:
+            parts.append(format_text('audit_program.suggest.note.return',
+                                     return_type=suggestion.return_type))
+        if suggestion.amendments:
+            parts.append(copy_text('audit_program.suggest.note.amendments'))
+        if suggestion.gaps:
+            parts.append(copy_text('audit_program.suggest.note.gaps'))
+        return '; '.join(parts)
+
+    def _show_suggestions(self, suggestions):
+        dialog = tk.Toplevel(self)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.suggest.title'))
+        configure_dialog(dialog, self, size_dip=(620, 380))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
+        listbox = tk.Listbox(body, width=1, height=6, selectmode='multiple',
+                             exportselection=False, font='SPTBody')
+        for suggestion in suggestions:
+            listbox.insert('end', format_text(
+                'audit_program.suggest.row', tax=suggestion.tax,
+                paper=suggestion.working_paper,
+                note=self._suggestion_note(suggestion)))
+        for index in range(len(suggestions)):
+            listbox.selection_set(index)
+        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
+
+        def apply():
+            papers = tuple(self.paper_list.get(index)
+                           for index in range(self.paper_list.size()))
+            for index in listbox.curselection():
+                suggestion = suggestions[index]
+                if suggestion.working_paper in papers:
+                    self.paper_list.selection_set(papers.index(suggestion.working_paper))
+            self.status.set(copy_text('audit_program.suggest.applied'))
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.suggest.apply', apply,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+
     def discard_staged(self):
         self._staged_draft = None
         self._staged_accepted = False
@@ -1327,7 +1400,8 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
                          _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramLoad,
                          tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
-                 start_save=None, catalog=None, catalog_loader=None, year=None):
+                 start_save=None, catalog=None, catalog_loader=None, year=None,
+                 resume_reader=None):
         super().__init__(root)
         self.title(copy_text('tools.audit_program'))
         self.scale = configure_dialog(self, root, size_dip=(990, 650))
@@ -1339,6 +1413,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._catalog = catalog or load_bundled_catalog()
         self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader
+        self._resume_reader = resume_reader
         self._state = AuditProgramEditorState()
         self._post_draft = None
         self._post_confirmed = False
@@ -1377,6 +1452,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.load_template_button.pack(side='left', padx=(0, self._px(8)))
         self.sync_button = self._button(buttons, 'audit_program.sync_catalog', self._sync_catalog)
         self.sync_button.pack(side='left')
+        self.suggest_button = self._button(buttons, 'audit_program.suggest',
+                                           self._suggest_from_data)
+        self.suggest_button.pack(side='left', padx=(self._px(8), 0))
         self.stop_button = self._button(buttons, 'action.stop', self._stop_loading)
         self.save_button = self._button(buttons, 'audit_program.save', self._save, primary=True)
         self.save_button.state(['disabled'])
