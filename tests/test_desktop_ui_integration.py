@@ -498,7 +498,8 @@ def test_audit_program_post_confirmation_shows_checklist_and_local_note(
                         lambda title, body, **kwargs:
                         captured.update(title=title, body=body) or False)
     assert editor._confirm_save(
-        {'diff': {'added': 0, 'removed': 0, 'changed': 0}}) == {'confirm': False}
+        {'diff': {'added': 0, 'removed': 0, 'changed': 0},
+         'tin': '01.234.567.8-999.000', 'taxpayer': 'PT Uji'}) == {'confirm': False}
     assert editor._post_confirmed is False
     assert copy_text('audit_program.post_confirm_checklist',
                      incomplete_positions=1, empty_papers=1, empty_borrow=1) in captured['body']
