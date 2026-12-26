@@ -6,7 +6,6 @@ from decimal import Decimal, DecimalException, localcontext  # noqa: F401
 from fractions import Fraction  # noqa: F401
 from hashlib import sha256  # noqa: F401
 from itertools import islice  # noqa: F401
-import json
 import math  # noqa: F401 - re-exported for moved form slices.
 import re
 
@@ -26,7 +25,17 @@ from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyErr
                           _select_reference_version, _reference_consumer_order, _reference_locale)  # noqa: F401
 from coretax_masa_bindings import _decimal, _number, _evidence  # noqa: F401
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url  # noqa: F401
-from coretax_corporate_projection_base import _MAX_INTEGER, _corporate_pins, _current_urls  # noqa: F401 - re-exported for moved form slices.
+from coretax_corporate_projection_base import (  # noqa: F401 - re-exported for moved form slices.
+    L10C_CONTROL_BUILDS,
+    _MAX_INTEGER,
+    _closed_form_complete as _closed_form_complete,
+    _closed_form_expectation as _closed_form_expectation,
+    _corporate_contract_digest as _corporate_contract_digest,
+    _corporate_pins,
+    _current_urls,
+    _l3_digest_add as _l3_digest_add,
+    _l3_stream_digest as _l3_stream_digest,
+)
 
 # Resolved through the role so a rotation that renames a chunk is followed
 # without a release; the reviewed default applies until the overlay records
@@ -65,20 +74,6 @@ INDUK_IDENTITY_FIELDS = (
     ('A. IDENTITAS WAJIB PAJAK', 'PhoneNumber', '4. Nomor Telepon'),
 )
 INDUK_UNPROJECTED_REASON = 'unprojected_induk_captions'
-L10A_ROOT = 'DeclarationTransactionRelatedParties'
-L10A_GRID_ENDPOINT = CORPORATE_L10A_GRID_URL
-L10A_GRID_NAME = 'L10-A/l10a-grid'
-L10A_REACQUIRED_KIND = 'corporate-l10a-reacquired-v1'
-# The pinned L10-A panel owns no scalar body control: it remembers the declared
-# root but only re-reads PeriodYear/CollectorTin from outer baseFormData.
-# All worksheet body data belongs to the independent l10a-grid response.
-# Columns and captions are read from that owner's initColumn()/ngOnChanges.
-L10A_COLUMNS = ('Name', 'TIN', 'Country', 'RelationshipCode', 'BusinessActivity',
-                'TypeOfTransaction', 'TransactionValue', 'PricingMethod', 'ReasonPricingMethod')
-# Row 2 of the approved L10-A sheet, in the reviewed grid order.
-L10A_HEADERS = ['Nama', 'NPWP/TIN', 'Negara', 'BENTUK HUBUNGAN', 'Kegiatan Usaha',
-                'Jenis Transaksi', 'NILAI TRANSAKSI (Rupiah)',
-                'METODE PENENTUAN HARGA TRANSFER YANG DIGUNAKAN', 'ALASAN PENGGUNAAN METODE']
 
 
 L9_ROOT = 'RecapitulationFiscalDepreciationAmortization'
@@ -152,86 +147,10 @@ INDUK_INACTIVE_FIELDS = (
 
 
 
-L11C_ROOT, L11C_BODY = 'L11CFormData', 'ForeignPrivateDebtReports'
-L11C_AMOUNTS = ('DebtPrincipalBeginningOfYear', 'AdditionOfDebtPrincipal',
-    'SubstractionOfDebtPrincipal', 'DebtPrincipalEndOfYear', 'AmountOfInterest',
-    'BorrowingCostOtherThanInterest')
-L11C_TOTALS = ('TotalDebtPrincipalBeginningOfYear', 'TotalAdditionOfDebtPrincipal',
-    'TotalSubstractionOfDebtPrincipal', 'TotalDebtPrincipalEndOfYear', 'TotalInterest',
-    'TotalBorrowingCostOtherThanInterest')
-L11C_COLUMNS = ('NameOfCreditor', 'AddressOfCreditor', 'CountryOfCreditor', 'Currency',
-    'EndOfYearRate', *L11C_AMOUNTS[:4], 'LoanStartDate', 'LoanDueDate', 'InterestRate',
-    *L11C_AMOUNTS[4:], 'LoanAllocation')
-L11C_HEADERS = ['NO.', 'PEMBERI PINJAMAN / NAMA', 'PEMBERI PINJAMAN / ALAMAT',
-    'PEMBERI PINJAMAN / NEGARA/YURISDIKSI', 'MATA UANG / KODE', 'MATA UANG / KURS AKHIR TAHUN',
-    'POKOK UTANG (Rp) / AWAL TAHUN', 'POKOK UTANG (Rp) / MUTASI / PENAMBAHAN',
-    'POKOK UTANG (Rp) / MUTASI / PENGURANGAN', 'POKOK UTANG (Rp) / AKHIR TAHUN',
-    'JANGKA WAKTU PINJAMAN / Tanggal Mulai', 'JANGKA WAKTU PINJAMAN / Tanggal Jatuh Tempo',
-    'BUNGA / TINGKAT (%)', 'BUNGA / JUMLAH (Rp)',
-    'BIAYA TERKAIT PEROLEHAN PINJAMAN SELAIN BUNGA (Rp)', 'PERUNTUKAN PINJAMAN']
-L11C_SPANS = [[1, 5, *([1] * 10)]]
-L11B_ROOT = 'L11BFormData'
-# Only the first four literal controls have a stable submitted/manual branch.
-# EBITDA, its quarter and conditional Part II remain explicit omissions.
-L11B_FIELDS = (
-    ('CommercialNettIncome', '1. PENGHASILAN NETO KOMERSIAL'),
-    ('DepreciationAndAmortizationExpenses', '2. BEBAN PENYUSUTAN DAN AMORTISASI'),
-    ('IncomeTaxExpense', '3. BEBAN PAJAK PENGHASILAN'),
-    ('BorrowingCostExpense', '4. BEBAN BIAYA PINJAMAN'),
-)
-L11B_COST_ROW = ('Name', 'AverageDebtBalances', 'BorrowingCostAmount',
-                 'BorrowingCostThatCanBeDeducted', 'BorrowingCostThatAreNotDeductible')
-L11B_COST_HEADERS = ['PEMBERI PINJAMAN', 'Saldo Rata-Rata Utang', 'Biaya Pinjaman (Bunga)',
-    'Biaya Pinjaman Yang Dapat Diperhitungkan', 'Biaya Pinjaman Yang Tidak Dapat Diperhitungkan']
-L11B_PART_II_GROUP = 'II. PERBANDINGAN ANTARA UTANG DAN MODAL (DEBT TO EQUITY RATIO)'
-L11B_GROUPS = ('A. PENGHITUNGAN RATA-RATA SALDO UTANG',
-              'B. PENGHITUNGAN SALDO RATA-RATA MODAL', 'III. PENGHITUNGAN BIAYA PINJAMAN')
-L11B_MONTH_HEADERS = (
-    ['PEMBERI PINJAMAN / ' + label for label in ('Nomor Identitas', 'Nama', 'Hubungan')]
-    + ['SALDO UTANG TIAP AKHIR BULAN (Rp) / ' + label for label in
-       [*[f'Bulan - {month}' for month in range(1, 13)], 'RATA-RATA']],
-    ['RINCIAN MODAL'] + ['SALDO MODAL TIAP AKHIR BULAN (Rp) / ' + label for label in
-       [*[f'Bulan - {month}' for month in range(1, 13)], 'RATA-RATA']],
-)
-
-
-def l11b_tables(part_ii):
-    indices = (0, 1, 2) if part_ii else (2,)
-    return [{'component': f'rsh-citr-l11b-form-grid{index + 1}',
-             'headers': list((*L11B_MONTH_HEADERS, L11B_COST_HEADERS)[index]),
-             'source_structure': {'form': 'L11-B', 'component': f'rsh-citr-l11b-form-grid{index + 1}',
-                                  'groups': ([L11B_PART_II_GROUP] if index < 2 else []) + [L11B_GROUPS[index]]},
-             'footer_spans': [[3, *([1] * 13)]] if index == 0 else [[1] * (14 if index == 1 else 5)]}
-            for index in indices]
-# getFormData reads n.TotalBorrowingCosts, which is not a FormGroup control:
-# undefined is omitted by JSON. A present alias (even null) is unreviewed.
-L11B_KEYS = frozenset({
-    *(name for name, _ in L11B_FIELDS), 'Ebitda', 'Ebitda25',
-    'DebtBalanceAverage', 'TotalDebtBalanceAverage', 'EquityBalanceAverage',
-    'TotalEquityBalanceAverage', 'DebtToEquityRatio', 'BorrowingCosts',
-    'TotalBorrowingCosts', 'IsDocumentListForm', 'IsEbitdaManuallyEdited'})
 L7_ROOT = 'CalculationOfFiscalLossCompensation'
 L7_BODY = 'FiscalNetProfitAndLossCompensation'
 L7_SUFFIXES = ('YearMinus4', 'YearMinus3', 'YearMinus2', 'YearMinus1', 'YearCurrent', 'YearNext')
-L2_ROOT, L2_AFFILIATES = 'ListOfOwnership', 'InvestmentList'
-L2_SHAREHOLDERS = 'ListOfShareholders'
-L2_TOTALS = ('TotalPaidInCapital', 'TotalPaidInCapitalPercentage', 'TotalDividend',
-             'TotalDebt', 'TotalReceivable')
-L2_UNPROJECTED_REASON = 'unprojected_l2_owner_rendering'
 L2_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
-L2_SHAREHOLDER_HEADERS = ['NO.', 'NAMA', 'ALAMAT', 'NEGARA', 'NPWP/NIK', 'Jabatan',
-    'Modal Disetor / NILAI (Rp)', 'Modal Disetor / %', 'DIVIDEN/PEMBAGIAN LABA(Rp)']
-L2_SHAREHOLDER_SPANS = [[1, 5, 1, 1, 1]]
-L2_COMPONENTS = ('rsh-citr-l2-form-grid1', 'rsh-citr-l2-form-grid2')
-L2_GROUPS = (
-    'A. DAFTAR PEMEGANG SAHAM/PEMILIK MODAL DAN JUMLAH DIVIDEN/PEMBAGIAN LABA YANG DIBAGIKAN SERTA DAFTAR SUSUNAN PENGURUS DAN KOMISARIS',
-    'B. DAFTAR PENYERTAAN MODAL, UTANG, DAN/ATAU PIUTANG PADA PERUSAHAAN AFILIASI')
-# Block B's approved Rupiah template headers.
-L2_AFFILIATE_HEADERS = ['NO.', 'NAMA', 'NEGARA', 'NPWP/NIK',
-    'PENYERTAAN MODAL / NILAI (Rp)', 'PENYERTAAN MODAL / %',
-    'UTANG / NILAI (Rp)', 'UTANG / TAHUN', 'UTANG / BUNGA UTANG/TAHUN',
-    'PIUTANG / NILAI (Rp)', 'PIUTANG / TAHUN', 'PIUTANG / BUNGA UTANG/TAHUN']
-L2_AFFILIATE_SPANS = [[1, 5, 1, 2, 1, 2]]
 # L9 recap amounts are stored verbatim by the owner while the twelve reduction
 # operands are whole-rupiah `Math.round` results, so a recap total may carry at
 # most cents and may differ from its operand sum by a strictly sub-rupiah
@@ -304,20 +223,6 @@ def _l8_integer(value):
 
 
 
-L10C_ROOT = 'L10cFormData'
-L10C_BODY = 'ListTaxHavenCountry'
-L10C_HEADERS = ['NO.', 'NAMA MITRA TRANSAKSI', 'Jenis Transaksi', 'NEGARA',
-                'NILAI TRANSAKSI (RUPIAH)']
-_L10C_COLUMNS = ('NameOfTransactionPartner', 'TypeOfTransaction', 'CountryCode', 'TransactionValue')
-L10C_UNPROJECTED_REASON = 'unprojected_l10c_controls'
-_L10C_QUESTION = ('II. PENENTUAN HARGA TRANSAKSI DI ATAS, DITENTUKAN DENGAN MENGGUNAKAN '
-                  'PRINSIP KEWAJARAN DAN KELAZIMAN USAHA')
-
-
-# Exact decoded public provider bytes reviewed on 2026-12-07. A rotated
-# custody pin alone does not authorize this additional renderer.
-L10C_CONTROL_KIND = 'corporate-l10c-controls-v2'
-L10C_CONTROL_BUILDS = dict(DECEMBER_7_CORPORATE_BUILDS)
 
 
 
@@ -332,74 +237,8 @@ L10C_CONTROL_BUILDS = dict(DECEMBER_7_CORPORATE_BUILDS)
 
 
 
-# Closed primary-source form contracts. Expected rows and evidence are
-# enumerated from admitted original operands, not from projector results.
-def _closed_form_expectation(kind, event, *, tables, fields, values, section_facts=None, report_facts=None):
-    table_contracts = []
-    for table in tables:
-        table_contracts.append({
-            'name': table['name'], 'rows': len(table['rows']),
-            'metadata_digest': _corporate_contract_digest({k: v for k, v in table.items() if k != 'rows'}),
-            'rows_digest': _l3_stream_digest(table['rows'])})
-    return {'version': 1, 'kind': kind, 'primary_sequence': event['sequence'],
-            'tables': table_contracts, 'fields_count': len(fields),
-            'fields_digest': _corporate_contract_digest(fields),
-            'ledger_count': len(values), 'ledger_digest': _l3_stream_digest(values),
-            'section_facts': section_facts or {}, 'report_facts': report_facts or {}}
 
 
-def _closed_form_complete(section, report, contract, coverage, events, binding, *, primary_sequence, kinds):
-    if (not isinstance(section, dict) or not isinstance(report, dict)
-            or section.get('name') != report.get('form') or report.get('kind') not in kinds
-            or not isinstance(contract, dict) or type(contract.get('version')) is not int or contract['version'] != 1
-            or contract.get('kind') != report['kind'] or type(primary_sequence) is not int or primary_sequence <= 0
-            or type(contract.get('primary_sequence')) is not int or contract['primary_sequence'] != primary_sequence
-            or not isinstance(coverage, dict) or coverage.get('complete') is not True
-            or not isinstance(events, list) or not isinstance(binding, dict)):
-        return False
-    try:
-        proof = (binding['raw_negative_projection'] if report['kind'] == 'corporate-l7-stable-negative-v1'
-                 else binding['projection'])
-        if any(report.get(k) != proof.get(k) for k in ('kind', 'builds', 'route')):
-            return False
-        event_map = {}
-        for item in events:
-            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
-                return False
-            event_map[item['sequence']] = item
-        if primary_sequence not in event_map:
-            return False
-        tables, expected, fields, values = section['tables'], contract['tables'], section['fields'], report['values']
-        if (not isinstance(tables, list) or not isinstance(expected, list) or len(tables) != len(expected)
-                or not isinstance(fields, list) or not isinstance(values, list)
-                or type(contract.get('fields_count')) is not int or contract['fields_count'] != len(fields)
-                or type(contract.get('ledger_count')) is not int or contract['ledger_count'] != len(values)
-                or _corporate_contract_digest(fields) != contract.get('fields_digest')):
-            return False
-        for table, spec in zip(tables, expected, strict=True):
-            if (not isinstance(table, dict) or not isinstance(spec, dict)
-                    or table.get('name') != spec.get('name') or not isinstance(table.get('rows'), list)
-                    or type(spec.get('rows')) is not int or len(table['rows']) != spec['rows']
-                    or _corporate_contract_digest({k: v for k, v in table.items() if k != 'rows'}) != spec.get('metadata_digest')
-                    or _l3_stream_digest(table['rows']) != spec.get('rows_digest')):
-                return False
-        # Optional profile facts are exact, not merely truthy. Unknown or
-        # newly introduced facts cannot silently change the reviewed report.
-        report_facts = {k: v for k, v in report.items() if k not in ('form', 'kind', 'builds', 'route', 'values')}
-        section_facts = {k: section[k] for k in ('projection_complete', 'projection_reason',
-                          'projection_unresolved_fields', 'l11b_der_display') if k in section}
-        if (_corporate_contract_digest(report_facts) != _corporate_contract_digest(contract['report_facts'])
-                or _corporate_contract_digest(section_facts) != _corporate_contract_digest(contract['section_facts'])):
-            return False
-        for entry in values:
-            seq = entry['response_sequence']
-            if type(seq) is not int or seq not in event_map:
-                return False
-            if entry.get('container') == ['Payload', 'CurrentFormData'] and seq != primary_sequence:
-                return False
-        return _l3_stream_digest(values) == contract.get('ledger_digest')
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
-        return False
 
 
 
@@ -560,23 +399,6 @@ _INDUK_BASE_IDENTITY = ('PeriodYear', 'PeriodMonthStart', 'PeriodMonthEnd', 'Ret
 
 
 
-L10A_LABELS = {'Country': 'COUNTRY_CODE',
-               'TypeOfTransaction': 'TRANSACTION_TYPE', 'PricingMethod': 'PRICING_METHOD'}
-# The relationship code is not exposed as a live reference request; the portal
-# resolves it from its own reviewed enum. Pinned from the portal's
-# RELATIONSHIP_TYPE catalog (Pasal 18 ayat (4) huruf a-c, Pasal 9 ayat (1)).
-L10A_RELATIONSHIP_LABELS = {
-    'CIT_RT_01': 'Hubungan istimewa karena kepemilikan saham/ penyertaan sebagaimana '
-                 'diatur oleh Pasal 18 ayat (4) huruf a UU Pajak Penghasilan',
-    'CIT_RT_02': 'Hubungan istimewa karena penguasaan sebagaimana diatur oleh '
-                 'Pasal 18 ayat (4) huruf b UU Pajak Penghasilan',
-    'CIT_RT_03': 'Hubungan istimewa karena hubungan keluarga sebagaimana diatur oleh '
-                 'Pasal 18 ayat (4) huruf c UU Pajak Penghasilan',
-    'CIT_RT_04': 'Hubungan istimewa karena pengendalian sebagaimana diatur oleh '
-                 'Pasal 9 ayat (1) Perjanjian Penghindaran Pajak Berganda (tax treaty) '
-                 'antara Indonesia dengan negara domisili pihak yang mempunyai '
-                 'hubungan istimewa dengan wajib pajak',
-}
 L10A_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 
 
@@ -612,11 +434,7 @@ _L4_REVIEWED_GRID_SIZES = (10, 25, 50, 100, 250, 500)
 
 
 
-def _corporate_contract_digest(value):
-    # Only already-validated JSON DTOs. Type-sensitive canonical bytes also
-    # distinguish bool from int and preserve the order of duplicate rows.
-    return sha256(json.dumps(value, ensure_ascii=True, sort_keys=True,
-                             separators=(',', ':'), allow_nan=False).encode('ascii')).hexdigest()
+
 
 
 
@@ -832,193 +650,7 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
     return projected
 
 
-# Static captions/control ownership from the pinned L1-D source; no source defaults.
-_L1D_BALANCE_ROWS = [[('group', 'body', None, 'Aset Lancar', None),
-  ('amount', 'body', '1101', 'Kas dan Setara Kas', 'AC1101'),
-  ('amount', 'body', '1122', 'Piutang Usaha - Pihak Ketiga', 'AC1122'),
-  ('amount', 'body', '1123', 'Piutang Usaha - Pihak yang Mempunyai Hubungan Istimewa', 'AC1123'),
-  ('amount', 'body', '1124', 'Piutang Lainnya - Pihak Ketiga', 'AC1124'),
-  ('amount', 'body', '1125', 'Piutang Lainnya - Pihak yang Mempunyai Hubungan Istimewa', 'AC1125'),
-  ('amount', 'body', '1131', 'Cadangan Kerugian Penurunan Nilai - Aset Lancar', 'AC1131'),
-  ('amount', 'body', '1181', 'Aset Kontrak', 'AC1181'),
-  ('amount', 'body', '1200', 'Investasi', 'AC1200'),
-  ('amount', 'body', '1401', 'Persediaan', 'AC1401'),
-  ('amount', 'body', '1421', 'Beban Dibayar di Muka', 'AC1421'),
-  ('amount', 'body', '1422', 'Uang Muka', 'AC1422'),
-  ('amount', 'body', '1423', 'Pajak Dibayar di Muka', 'AC1423'),
-  ('amount', 'body', '1499', 'Aset lancar lainnya', 'AC1499'),
-  ('group', 'body', None, 'Aset Tidak Lancar', None),
-  ('amount', 'body', '1501', 'Piutang Jangka Panjang', 'AC1501'),
-  ('amount', 'body', '1521', 'Aset tetap dan inventaris', 'AC1521'),
-  ('amount', 'body', '1522', 'Dikurangi: Akumulasi penyusutan aset tetap dan inventaris', 'AC1522'),
-  ('amount',
-   'body',
-   '1551',
-   'Investasi pada Perusahaan Asosiasi, Ventura Bersama dan Anak Perusahaan',
-   'AC1551'),
-  ('amount', 'body', '1599', 'Investasi Jangka Panjang Lainnya', 'AC1599'),
-  ('amount', 'body', '1600', 'Aset Tak Berwujud', 'AC1600'),
-  ('amount', 'body', '1601', 'Dikurangi : Akumulasi Amortisasi-Aset Tak Berwujud', 'AC1601'),
-  ('amount', 'body', '1611', 'Aktiva Pajak Tangguhan', 'AC1611'),
-  ('amount', 'body', '1651', 'Klaim atas pengembalian pajak', 'AC1651'),
-  ('amount', 'body', '1658', 'Cadangan Kerugian Penurunan Nilai - Aset Tidak Lancar', 'AC1658'),
-  ('amount', 'body', '1698', 'Aset Tidak Lancar Lainnya', 'AC1698'),
-  ('footer_total', 'footer', '1700', 'Jumlah Aset', 'AC1700')],
- [('group', 'body', None, 'Liabilitas Jangka Pendek', None),
-  ('amount', 'body', '2102', 'Utang Usaha - Pihak Ketiga', 'AC2102'),
-  ('amount', 'body', '2103', 'Utang Usaha - Pihak yang Mempunyai Hubungan Istimewa', 'AC2103'),
-  ('amount', 'body', '2111', 'Utang Bunga', 'AC2111'),
-  ('amount', 'body', '2186', 'Liabilitas Kontrak', 'AC2186'),
-  ('amount', 'body', '2187', 'Liabilitas Sewa Jangka Pendek', 'AC2187'),
-  ('amount', 'body', '2191', 'Utang Pajak', 'AC2191'),
-  ('amount', 'body', '2192', 'Utang Dividen', 'AC2192'),
-  ('amount', 'body', '2195', 'Beban yang Masih Harus Dibayar', 'AC2195'),
-  ('amount', 'body', '2201', 'Utang Bank Jangka Pendek', 'AC2201'),
-  ('amount', 'body', '2202', 'Utang Jangka Panjang yang Jatuh Tempo dalam Satu Tahun', 'AC2202'),
-  ('amount', 'body', '2203', 'Pendapatan Diterima di Muka', 'AC2203'),
-  ('amount', 'body', '2228', 'Liabilitas Jangka Pendek Lainnya', 'AC2228'),
-  ('group', 'body', None, 'Liabilitas Jangka Panjang', None),
-  ('amount', 'body', '2301', 'Utang Bank Jangka Panjang', 'AC2301'),
-  ('amount', 'body', '2303', 'Utang Jangka Panjang-Pihak Ketiga', 'AC2303'),
-  ('amount',
-   'body',
-   '2304',
-   'Utang Jangka Panjang - Pihak yang Mempunyai Hubungan Istimewa',
-   'AC2304'),
-  ('amount', 'body', '2312', 'Liabilitas Sewa Jangka Panjang', 'AC2312'),
-  ('amount', 'body', '2321', 'Liabilitas Pajak Tangguhan', 'AC2321'),
-  ('amount', 'body', '2322', 'Liabilitas Imbalan Kerja', 'AC2322'),
-  ('amount', 'body', '2998', 'Liabilitas Jangka Panjang Lainnya', 'AC2998'),
-  ('body_total', 'body', '2999', 'Jumlah Liabilitas', 'AC2999'),
-  ('group', 'body', None, 'Ekuitas', None),
-  ('amount', 'body', '3102', 'Modal Saham', 'AC3102'),
-  ('amount', 'body', '3120', 'Tambahan Modal Disetor', 'AC3120'),
-  ('amount', 'body', '3200', 'Laba Ditahan', 'AC3200'),
-  ('amount', 'body', '3297', 'Pendapatan Komprehensif Lainnya', 'AC3297'),
-  ('amount', 'body', '3298', 'Ekuitas Lainnya', 'AC3298'),
-  ('body_total', 'body', '3299', 'Jumlah Ekuitas', 'AC3299'),
-  ('footer_total', 'footer', '3300', 'Jumlah Liabilitas dan Ekuitas', 'AC3300')]]
 
-_L1D_FIELDS = ('Amount', 'NonTaxableObject', 'SubjectToFinalTax', 'NonFinal',
-               'PositiveFiscalCorrection', 'NegativeFiscalCorrection', 'FinalAmount')
-L1D_OMISSION_LAYOUT = 'absent-5322-34x10-v1'
-_L1D_ORDER = ['Pendapatan:', '4021', '4013', '5020', '4300', '4199', 'Beban Usaha',
-    *[str(code) for code in range(5311, 5323)], '5399', '5400', '4500',
-    'Pendapatan Non Usaha', '4501', '4503', '4511', '4599', '4600',
-    'Beban Non Usaha', '5405', '5409', '5421', '5499', '5500', '4700']
-_L1D_HEADERS = [['KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL', 'TIDAK TERMASUK OBJEK PAJAK',
-    'DIKENAKAN PPh BERSIFAT FINAL', 'OBJEK PAJAK TIDAK FINAL', 'PENYESUAIAN FISKAL POSITIF',
-    'PENYESUAIAN FISKAL NEGATIF', 'KODE PENYESUAIAN FISKAL', 'NILAI FISKAL'],
-    ['KODE AKUN', 'NAMA AKUN', 'NILAI'], ['KODE AKUN', 'NAMA AKUN', 'NILAI']]
-_L1D_ASSET_CALC = ['1101', '1122', '1123', '1124', '1125', '-1131', '1181', '1200', '1401',
-    '1421', '1423', '1422', '1499', '1501', '1521', '-1522', '1551', '1599',
-    '1600', '-1601', '1611', '1651', '-1658', '1698']
-_L1D_DEBT_CALC = ['2102', '2103', '2111', '2186', '2187', '2191', '2192', '2195',
-    '2201', '2202', '2203', '2228', '2301', '2303', '2304', '2312', '2322', '2321', '2998']
-_L1D_EQUITY_CALC = ['3102', '3120', '3200', '3297', '3298']
-_L1D_UNCHANGED = {'4021', '4199', '4501', '4503', '4511', '4599'}
-_L1D_SUBTOTALS = {'4300', '5400', '4500', '4600', '5500', '4700'}
-_L1D_MASKS = {'NonTaxableObject', 'SubjectToFinalTax',
-              'PositiveFiscalCorrection', 'NegativeFiscalCorrection'}
-
-
-
-
-
-
-
-
-
-# Submitted BC01 L1-A layout, independently observed on the owned Coretax panel.
-L1A_KIND = 'corporate-l1a-submitted-v1'
-L1A_ROOT = 'L1aFormData'
-L1A_WIDTHS = (10, 3, 3)
-L1A_COUNTS = (47, 33, 29)
-_L1A_ORDER = ('Penjualan', 4002, 4003, 4004, 'Dikurangi :', 4011, 4012, 4013, 4020,
-    'Harga Pokok Penjualan (HPP)', 5001, 5003, 5007, 5008, 5009, 5020, 4300, 4199,
-    'Beban Usaha', *range(5311, 5323), 5399, 5400, 4500, 'Pendapatan Non Usaha',
-    4501, 4503, 4511, 4599, 4600, 'Beban Non Usaha', 5405, 5409, 5421, 5499, 5500, 4700)
-_L1A_SUBTOTALS = {4004, 4020, 5020, 4300, 5400, 4500, 4600, 5500, 4700}
-_L1A_BALANCES = (
-    (('Aset Lancar', (1101, 1122, 1123, 1124, 1125, 1131, 1181, 1200, 1401, 1421, 1423, 1405, 1422, 1499)),
-     ('Aset Tidak Lancar', (1501, 1520, 1523, 1524, 1529, 1530, 1531, 1533, 1534, 1551, 1599,
-                           1600, 1601, 1611, 1651, 1658, 1698))),
-    (('Liabilitas Jangka Pendek', (2102, 2103, 2111, 2186, 2187, 2191, 2192, 2195, 2201, 2202, 2203, 2228)),
-     ('Liabilitas Jangka Panjang', (2301, 2303, 2304, 2312, 2322, 2321, 2998, 2999)),
-     ('Ekuitas', (3102, 3120, 3200, 3297, 3298, 3299))),
-)
-_L1A_BALANCE_CAPTIONS = {
-    1131: 'Cadangan Kerugian Penurunan Nilai - Aset Tidak Lancar',
-    1421: 'Biaya Dibayar di Muka',
-    1405: 'Aset yang Dimiliki Untuk Dijual',
-    1422: 'Pendapatan Diterima di Muka',
-    1520: 'Properti Investasi',
-    1523: 'Tanah dan Bangunan',
-    1524: 'Dikurangi : Akumulasi Penyusutan-Tanah dan Bangunan',
-    1529: 'Aset Tetap Lainnya',
-    1530: 'Dikurangi : Akumulasi Penyusutan-Aset Tetap Lainnya',
-    1531: 'Aset Biologis',
-    1533: 'Aset Hak Guna',
-    1534: 'Dikurangi: Akumulasi Penyusutan - Aset Hak Guna',
-    2312: 'Liabilitas Sewa Jangka Pendek',
-}
-_L1A_SIGN_REVERSED_ASSETS = {1131, 1524, 1530, 1534, 1601, 1658}
-_L1A_TREE_FIELDS = (*_L1D_FIELDS[:6], 'CorrectionCode', _L1D_FIELDS[-1])
-
-
-
-
-
-
-
-
-
-
-
-
-_L3_ROOT = 'ListIncomeTaxWithheldByOtherParties'
-_L3_OWNERS = ('rsh-citr-l3-grid1', 'rshshr-citr-l3-grid2')
-_L3_GROUPS = ('A. PENGHASILAN DARI LUAR NEGERI', 'B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN')
-_L3_HEADERS = [['NO.', 'PEMOTONG PAJAK / NAMA', 'PEMOTONG PAJAK / NEGARA',
-    'TANGGAL TRANSAKSI/PEMBAYARAN PPh', 'JENIS PENGHASILAN', 'PENGHASILAN NETO (RUPIAH)',
-    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / NILAI (Rp)',
-    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / MATA UANG',
-    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / NILAI DALAM MATA UANG ASING',
-    'JUMLAH KREDIT PAJAK YANG DAPAT DIPERHITUNGKAN (Rp)'],
-    ['NO.', 'NAMA PEMOTONG/PEMUNGUT', 'NPWPW PEMOTONG/PEMUNGUT', 'Jenis Pajak',
-     'DASAR PENGENAAN PAJAK (Rupiah)', 'PPH YANG DIPOTONG/DIPUNGUT (Rupiah)',
-     'BUKTI POTONG/SSP/SSPCP - NOMOR', 'BUKTI POTONG/SSP/SSPCP - TANGGAL']]
-_L3_FOOTER_SPANS = [[[1, 4, 1, 1, 2, 1]], [[4, 1, 1, 2] for _ in range(3)]]
-_L3_SCALARS = ('OverseasTotalNetIncome', 'OverseasTotalTaxPayable', 'OverseasTotalTaxCredit',
-    'OverseasRefundPreviousYear', 'OverseasTotalCalculatedCurrentYear', 'OtherPartiesTotalTaxBase',
-    'OtherPartiesIncomeTaxWithheld', 'OtherPartiesIncomeTaxWithheldUsd',
-    'OtherPartiesOverseasIncomeTax', 'OtherPartiesTotalCredit', 'OtherPartiesTotalCreditUsd')
-_L3_A_FIELDS = ('Name', 'CountryCode', 'DateOfTransaction', 'IncomeCode', 'NetIncome',
-    'PayableRupiah', 'PayableCurrency', 'AmountForeignCurrency', 'CreditCalculated')
-_L3_B_FIELDS = ('Name', 'TIN', 'TaxType', 'TaxBase', 'IncomeTax',
-    'WithholdingSlipsNumber', 'WithholdingSlipsDate')
-_L3_B_METADATA = ('IncomeTaxUsd', 'IsManually', 'TableSource', 'Index', 'Action')
-# The pinned L3-B grid emits rows from these two source grids (plus manual rows
-# with a null TableSource). Any other TableSource is unproved and refuses.
-_L3_B_TABLE_SOURCES = frozenset((None, 'EBUPOTBPU_GRID', 'TAXPAYER_ACCOUNTING'))
-# The two pinned source grids a non-manual (grid-sourced) row may name.
-_L3_B_GRID_SOURCES = frozenset(('EBUPOTBPU_GRID', 'TAXPAYER_ACCOUNTING'))
-_L3_B_ROW_FIELDS = frozenset(('RecordId', *_L3_B_FIELDS))
-_L3_B_EXTENDED_FIELDS = _L3_B_ROW_FIELDS | frozenset(_L3_B_METADATA)
-_L3_LABELS = ('COUNTRY_CODE', 'CURRENCY', 'FOREIGN_INCOME_TYPE_CIT', 'TAX_TYPE_BY_OTHER_PARTIES')
-# The pinned L3-B grid emits these two bare aliases as well as catalog codes.
-# The resolved code must still bind through the observed catalog.
-_L3_B_TAX_TYPE_BARE_LABELS = {'Pasal 22': 'ARTICLE22', 'Pasal 23': 'ARTICLE23'}
-_L3_CAPTIONS = (
-    'PENGEMBALIAN/PENGURANGAN PAJAK PENGHASILAN LUAR NEGERI (PASAL 24) YANG TELAH DIKREDITKAN UNTUK TAHUN SEBELUMNYA',
-    'JUMLAH PAJAK PENGHASILAN YANG DIBAYAR DI LUAR NEGERI YANG DAPAT DIPERHITUNGKAN DALAM TAHUN BERJALAN')
-# The portal renamed these two header-only controls to English in the reviewed
-# redeploy. The worksheet labels stay the approved Indonesian template text; only
-# the structural layout proof accepts either exact source pair.
-_L3_LAYOUT_CAPTIONS = (
-    _L3_CAPTIONS,
-    ('REFUND/DEDUCTION OF CREDITED OVERSEAS INCOME TAXES(ARTICLE 24) THAT HAS BEEN CREDITED FOR PREVIOUS YEAR',
-     'TOTAL INCOME TAX PAID IN OVERSEAS THAT CAN BE CALCULATED IN CURRENT YEAR'))
 
 
 
@@ -1050,18 +682,6 @@ def _unused_grid_index(source, event, form):
              'destination': {'table': form, 'metadata': 'Index'}}]
 
 
-def _l3_digest_add(digest, item):
-    """Hash one canonical JSON item; newline cannot occur unescaped in JSON."""
-    digest.update(json.dumps(item, ensure_ascii=True, sort_keys=True,
-                             separators=(',', ':'), allow_nan=False).encode('ascii'))
-    digest.update(b'\n')
-
-
-def _l3_stream_digest(items):
-    digest = sha256()
-    for item in items:
-        _l3_digest_add(digest, item)
-    return digest.hexdigest()
 
 
 
@@ -1074,65 +694,8 @@ def _l3_stream_digest(items):
 
 
 
-# Active L11-A consumers in the pinned corporate build; no taxpayer defaults.
-_L11A_ROOT = 'L11AFormData'
-_L11A_ENTERTAINMENT_ONLY = 'corporate-l11a-entertainment-only-v1'
-_L11A_COSTS = ('ResidencyCost', 'HealthServiceCost', 'EducationCost', 'WorshipCost',
-               'TransportationCost', 'SportsCost')
-_L11A_RECAP = ('LocationAddress', 'NumberOfDecreeOfSpecificAreasDetermination',
-    'DateOfDecreeOfSpecificAreasDetermination', 'NumberOfDecreeOfExtensificationOfSpecificAreasDetermination',
-    'DateOfDecreeOfExtensificationOfSpecificAreasDetermination', *_L11A_COSTS, 'TotalAmountofCosts')
-_L11A_CAPTIONS = ('Alamat Lokasi', 'Nomor Surat Keputusan Penetapan Daerah Tertentu',
-    'Tanggal Surat Keputusan Penetapan Daerah Tertentu',
-    'Nomor Surat Keputusan Perpanjangan Penetapan Daerah Tertentu',
-    'Tanggal Surat Keputusan Perpanjangan Penetapan Daerah Tertentu',
-    'Biaya yang dikeluarkan untuk tempat tinggal, termasuk perumahan untuk pegawai dan keluarganya',
-    'Biaya yang dikeluarkan untuk pelayanan kesehatan',
-    'Biaya yang dikeluarkan untuk pendidikan bagi pegawai dan keluarganya',
-    'Biaya yang dikeluarkan untuk peribadatan',
-    'Biaya yang dikeluarkan untuk pengangkutan bagi pegawai dan keluarganya',
-    'Biaya yang dikeluarkan untuk olahraga bagi pegawai dan keluarganya, tidak termasuk golf, '
-    'power boating, pacuan kuda, dan terbang layang', 'Jumlah Biaya yang dikeluarkan')
-_L11A_GROUP = ('IV.B RINCIAN PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN '
-               'YANG DIBERIKAN BERKENAAN DENGAN PELAKSANAAN PEKERJAAN DI DAERAH TERTENTU')
-_L11A_FIELDS = [
-    ('Index', 'RecipientIdentityNumber', 'RecipientName', 'RecipientAddress', 'RecipientDate',
-     'RecipientFormAndTypeOfPromotionCost', 'RecipientAmountOfPromotionCost', 'RecipientDescription',
-     'IncomeTax', 'WithholdingSlipNumber'),
-    ('EntertainmentDate', 'EntertainmentPlace', 'EntertainmentAddress', 'EntertainmentType',
-     'EntertainmentAmount', 'PartnerName', 'PartnerPosition', 'PartnerCompanyName', 'PartnerTypeOfBusiness', 'Description'),
-    ('Index', 'IdentityNumber', 'Name', 'Address', 'DebtCeiling', 'UncollectibleDebt', 'DeductionMethod', 'TypeOfFulfillment'),
-    ('TypeOfTangibleAssets', 'YearOfAcquisition', 'AcquisitionValue', 'UpToPreviousYear', 'CurrentYear', 'UpToCurrentYear'),
-    ('Index', 'IdentityNumber', 'Name', 'Address', 'AmountBeginning', 'AmountEnd', 'AmountInterestCurrentYear', 'Category')]
-_L11A_HEADERS = [
-    ['No.', 'NOMOR IDENTITAS PENERIMA', 'NAMA PENERIMA', 'ALAMAT PENERIMA', 'TANGGAL', 'JENIS BIAYA',
-     'NILAI (Rp.)', 'KETERANGAN', 'PPh YANG DIPOTONG/DIPUNGUT (Rp.)Rp.)', 'NOMOR BUKTI POTONG'],
-    ['TANGGAL PEMBERIAN ENTERTAINMENT', 'TEMPAT PEMBERIAN ENTERTAINMENT', 'ALAMAT PEMBERIAN ENTERTAINMENT',
-     'JENIS PEMBERIAN ENTERTAINMENT', 'NILAI PEMBERIAN ENTERTAINMENTRp.)', 'NAMA RELASI USAHA',
-     'JABATAN RELASI USAHA', 'NAMA PERUSAHAAN RELASI USAHA', 'JENIS USAHA RELASI USAHA', 'DESKRIPSI'],
-    ['No.', 'NOMOR IDENTITAS', 'NAMA DEBITUR', 'ALAMAT', 'PLAFON PIUTANG',
-     'PIUTANG YANG NYATA-NYATA TIDAK DAPAT DITAGIH', 'METODE PEMBEBANAN',
-     'JENIS DOKUMEN PEMBUKTIAN PEMENUHAN PERSYARATAN'],
-    ['NO.', 'JENIS HARTA BERWUJUD', 'TAHUN PEROLEHAN', 'NILAI PEROLEHAN', 'PENYUSUTAN / S.D. TAHUN LALU',
-     'PENYUSUTAN / PENYUSUTAN TAHUN INI', 'PENYUSUTAN / S.D. TAHUN INI'],
-    ['No.', 'NOMOR IDENTITAS', 'NAMA DEBITUR', 'ALAMAT', 'NILAI KREDIT KURANG LANCAR AWAL TAHUN BUKU',
-     'NILAI KREDIT KURANG LANCAR AKHIR TAHUN BUKU', 'JUMLAH BUNGA PADA TAHUN BUKU (AKRUAL)', 'KATEGORI']]
-_L11A_LABELS = {'RecipientFormAndTypeOfPromotionCost': 'TYPE_OF_PROMOTION_COST',
-    'TypeOfTangibleAssets': 'TANGIBLE_ASSET_INCLUDING_BUILDINGS', 'Category': 'NON_PERFORMING_LOAN_CATEGORY',
-    'DeductionMethod': 'DEDUCTION_METHOD', 'TypeOfFulfillment': 'TYPE_OF_FULFILLMENT'}
-_L11A_MONEY = {'RecipientAmountOfPromotionCost', 'IncomeTax', 'EntertainmentAmount', 'DebtCeiling',
-    'UncollectibleDebt', 'AcquisitionValue', 'UpToPreviousYear', 'CurrentYear', 'UpToCurrentYear',
-    'AmountBeginning', 'AmountEnd', 'AmountInterestCurrentYear'}
-_L11A_ENDPOINTS = {index: f'l11a-table-{index + 1}-grid' for index in (0, 1, 2, 4)}
-_L11A_OWNERS = ('rshshr-citr-l11a-grid1', 'rshshr-citr-l11a-grid2', 'rshshr-citr-l11a-grid3',
-                'rsh-citr-l11a-grid4', 'rshshr-citr-l11a-grid5')
-_L11A_GROUPS = [
-    ['I. DAFTAR NOMINATIF BIAYA PROMOSI DAN PENJUALAN, SERTA PENGGANTIAN ATAU IMBALAN DALAM BENTUK NATURA DAN/ATAU KENIKMATAN'],
-    ['II. DAFTAR NOMINATIF BIAYA ENTERTAINMENT'],
-    ['III. DAFTAR PIUTANG YANG NYATA-NYATA TIDAK DAPAT DITAGIH'],
-    ['IV. RINCIAN BAGI WAJIB PAJAK PEMBERI NATURA DAN/ATAU KENIKMATAN',
-     'IV.A DAFTAR SARANA DAN FASILITAS SERTA PENYUSUTANNYA'],
-    ['V. DAFTAR DEBITUR NON-PERFORMING LOAN']]
+
+
 
 
 
@@ -1149,11 +712,15 @@ _L11A_GROUPS = [
 # module, so these re-exports resolve lazily. That keeps a clean process able to
 # import any slice first without entering a partially initialized module.
 _L11C_EXPORTS = {
+    'L11C_AMOUNTS', 'L11C_BODY', 'L11C_COLUMNS', 'L11C_HEADERS', 'L11C_ROOT',
+    'L11C_SPANS', 'L11C_TOTALS',
     '_l11c_integer', '_l11c_date', 'project_countries', '_project_corporate_catalog',
     'bind_corporate_reference_catalogs', 'project_l11c', '_l11c_source_contract',
     'l11c_projection_complete', '_apply_l11c',
 }
 _L10C_EXPORTS = {
+    'L10C_BODY', 'L10C_CONTROL_KIND', 'L10C_HEADERS', 'L10C_ROOT',
+    'L10C_UNPROJECTED_REASON', '_L10C_COLUMNS', '_L10C_QUESTION',
     'l10c_controls_reviewed', '_l10c_control_fields', '_l10c_number', 'project_l10c',
     '_l10c_source_contract', 'l10c_projection_complete', '_apply_l10c',
 }
@@ -1163,6 +730,11 @@ _L11B_EXPORTS = {
     '_l11b_average', '_l11b_add', 'project_l11b_hydrated', 'l11b_controls_reviewed',
     '_l11b_der_receipt', '_l11b_control_fields', '_l11b_source_contract',
     'l11b_projection_complete', '_apply_l11b',
+    # Data constants and table metadata moved out of the compatibility core;
+    # lazy __getattr__ resolves them to this slice so core.<name> stays the
+    # same object and the adapter's function-level l11b_tables import works.
+    'L11B_ROOT', 'L11B_FIELDS', 'L11B_KEYS', 'L11B_COST_ROW', 'L11B_COST_HEADERS',
+    'L11B_MONTH_HEADERS', 'L11B_PART_II_GROUP', 'L11B_GROUPS', 'l11b_tables',
 }
 _SLICE_EXPORTS = {
     'coretax_corporate_projection_induk': {
@@ -1176,7 +748,12 @@ _SLICE_EXPORTS = {
     'coretax_corporate_projection_l10a': {
         '_apply_l10a', '_apply_l10a_populated', '_l10a_grid_binding', '_l10a_number',
         '_l10a_page_source', '_l10a_reviewed_query', '_l10a_source_contract', '_l10a_source_page',
-        'l10a_projection_complete', 'project_l10a', 'project_l10a_populated'
+        'l10a_projection_complete', 'project_l10a', 'project_l10a_populated',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level L10A_HEADERS/L10A_LABELS/... import works.
+        'L10A_COLUMNS', 'L10A_GRID_ENDPOINT', 'L10A_GRID_NAME', 'L10A_HEADERS',
+        'L10A_LABELS', 'L10A_REACQUIRED_KIND', 'L10A_RELATIONSHIP_LABELS', 'L10A_ROOT',
     },
     'coretax_corporate_projection_l10b': {
         '_apply_l10b', '_l10b_pins', 'l10b_nondisplay_covered',
@@ -1184,23 +761,55 @@ _SLICE_EXPORTS = {
     },
     'coretax_corporate_projection_l11a': {
         '_apply_l11a', '_l11a_integer', '_l11a_source_contract', 'l11a_projection_complete',
-        'project_l11a'
+        'project_l11a',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level l11a table/label imports work.
+        '_L11A_CAPTIONS', '_L11A_COSTS', '_L11A_ENDPOINTS', '_L11A_ENTERTAINMENT_ONLY',
+        '_L11A_FIELDS', '_L11A_GROUP', '_L11A_GROUPS', '_L11A_HEADERS', '_L11A_LABELS',
+        '_L11A_MONEY', '_L11A_OWNERS', '_L11A_RECAP', '_L11A_ROOT',
     },
     'coretax_corporate_projection_l1a': {
-        '_apply_l1a', '_l1a_money', 'l1a_projection_complete', 'l1a_source_structure', 'project_l1a'
+        '_apply_l1a', '_l1a_money', 'l1a_projection_complete', 'l1a_source_structure', 'project_l1a',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level L1A_COUNTS/L1A_WIDTHS/L1A_KIND import works.
+        'L1A_COUNTS', 'L1A_KIND', 'L1A_ROOT', 'L1A_WIDTHS', '_L1A_BALANCES',
+        '_L1A_BALANCE_CAPTIONS', '_L1A_ORDER', '_L1A_SIGN_REVERSED_ASSETS',
+        '_L1A_SUBTOTALS', '_L1A_TREE_FIELDS',
     },
     'coretax_corporate_projection_l1d': {
         '_apply_l1d', '_l1d_integer', '_l1d_source_contract', '_l1d_sum',
-        'l1d_projection_complete', 'project_l1d'
+        'l1d_projection_complete', 'project_l1d',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level L1D_OMISSION_LAYOUT import works.
+        'L1D_OMISSION_LAYOUT', '_L1D_ASSET_CALC', '_L1D_BALANCE_ROWS', '_L1D_DEBT_CALC',
+        '_L1D_EQUITY_CALC', '_L1D_FIELDS', '_L1D_HEADERS', '_L1D_MASKS', '_L1D_ORDER',
+        '_L1D_SUBTOTALS', '_L1D_UNCHANGED',
     },
     'coretax_corporate_projection_l2': {
         '_apply_l2', '_apply_l2_owner', '_l2_exact', '_l2_format', '_l2_owner_source_contract',
-        '_l2_reduce', 'l2_projection_complete', 'project_l2', 'project_l2_owner'
+        '_l2_reduce', 'l2_projection_complete', 'project_l2', 'project_l2_owner',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter's function-level L2_COMPONENTS/L2_GROUPS/... import works.
+        'L2_AFFILIATES', 'L2_AFFILIATE_HEADERS', 'L2_AFFILIATE_SPANS', 'L2_COMPONENTS',
+        'L2_GROUPS', 'L2_ROOT', 'L2_SHAREHOLDERS', 'L2_SHAREHOLDER_HEADERS',
+        'L2_SHAREHOLDER_SPANS', 'L2_TOTALS', 'L2_UNPROJECTED_REASON',
     },
     'coretax_corporate_projection_l3': {
         '_apply_l3', '_l3_date', '_l3_initialization_partition', '_l3_initialization_receipts',
         '_l3_integer', '_l3_source_contract', '_l3_sum', '_l3_usd', '_l3_usd_exact',
-        'l3_projection_complete', 'project_l3', 'project_l3_domestic_row'
+        'l3_projection_complete', 'project_l3', 'project_l3_domestic_row',
+        # Data constants moved out of the compatibility core; lazy __getattr__
+        # resolves them to this slice so core.<name> stays the same object and
+        # the adapter/test function-level _L3_CAPTIONS/_L3_LAYOUT_CAPTIONS imports work.
+        '_L3_A_FIELDS', '_L3_B_EXTENDED_FIELDS', '_L3_B_FIELDS', '_L3_B_GRID_SOURCES',
+        '_L3_B_METADATA', '_L3_B_ROW_FIELDS', '_L3_B_TABLE_SOURCES',
+        '_L3_B_TAX_TYPE_BARE_LABELS', '_L3_CAPTIONS', '_L3_FOOTER_SPANS', '_L3_GROUPS',
+        '_L3_HEADERS', '_L3_LABELS', '_L3_LAYOUT_CAPTIONS', '_L3_OWNERS', '_L3_ROOT',
+        '_L3_SCALARS',
     },
     'coretax_corporate_projection_l4': {
         '_apply_l4', '_l4_label', '_l4_metadata', '_l4_numeric', '_l4_reviewed_query',

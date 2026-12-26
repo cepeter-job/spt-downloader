@@ -2,7 +2,7 @@
   "schema": 2,
   "metric": "Ruff C901 McCabe complexity violations (threshold 10) over the whole tree, measured with ruff 0.17.8 --isolated --select C901 --ignore-noqa and explicit lint.mccabe.max-complexity=10. Baseline keys are file::qualified-name with occurrence count and maximum observed complexity.",
   "policy": "Qualified file::qualified-name keys (lexical AST scope) with baseline multiplicity count (number of over-threshold definitions sharing that qualified name) and maximum observed complexity. A candidate fails tests/test_complexity_ratchet.py when a key has more over-threshold definitions than count or a higher maximum complexity than max_complexity; same-named definitions in different classes or enclosing functions have separate ceilings. Source length growth inside an existing definition is allowed only while its complexity stays at or below max_complexity. Fewer current definitions than count are stale (shrunk under threshold, renamed/removed, or fewer duplicates remain); stale keys are not failures. Regenerate this baseline only from committed bytes with reviewed approval using the pinned Ruff version; never hand-edit it to admit a new violation. This baseline reconciles the qualified-key split and the reviewed main growth in coretax.py::_main (65), coretax_browser.py::collect_details (34) and spt_desktop/worker.py::run_job (33) from merged run.json bound changes.",
-  "baseline_revision": "e49d86f65932e87295bcb796929e5d81f25c3fa9",
+  "baseline_revision": "5187bf06a075cb5e35e456441b3efe97157ff57f",
   "threshold_complexity": 10,
   "ruff_version": "0.17.8",
   "violation_count": 416,
@@ -175,13 +175,13 @@
       "count": 1,
       "max_complexity": 34
     },
-    "coretax_corporate_projection.py::_closed_form_complete": {
-      "count": 1,
-      "max_complexity": 14
-    },
     "coretax_corporate_projection.py::apply_projections": {
       "count": 1,
       "max_complexity": 34
+    },
+    "coretax_corporate_projection_base.py::_closed_form_complete": {
+      "count": 1,
+      "max_complexity": 14
     },
     "coretax_corporate_projection_induk.py::_apply_induk": {
       "count": 1,
