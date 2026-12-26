@@ -61,7 +61,7 @@
   <string id="audit_program.tab.borrow">Rencana Peminjaman</string>
   <string id="audit_program.tab.attachments">Lampiran</string>
   <string id="audit_program.section.general_note">Editor lokal saat ini hanya mengedit profil Normal. Section General and amendment items belum dapat diedit; data yang tersedia dari rekaman Coretax tetap dipertahankan saat posting.</string>
-  <string id="audit_program.section.attachments_note">Tab ini hanya menyimpan catatan lampiran lokal. Unggah dokumen belum didukung; baris Lampiran yang sudah ada dari rekaman Coretax tetap dipertahankan saat posting.</string>
+  <string id="audit_program.section.attachments_note">Tab ini belum dapat mengunggah dokumen. Untuk sementara, isi hanya catatan lampiran lokal; baris Lampiran yang sudah ada dari rekaman Coretax tetap dipertahankan saat posting.</string>
   <string id="audit_program.field.case_url">Tautan Alur Kasus Coretax</string>
   <string id="audit_program.field.document_version">Versi Dokumen</string>
   <string id="audit_program.field.purpose">Tujuan Pemeriksaan</string>

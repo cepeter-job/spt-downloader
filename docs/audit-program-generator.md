@@ -110,11 +110,17 @@ The first tab holds the case link and case metadata.
 
 ### Lampiran tab
 
-- The tab shows an explicit local-note notice: document upload is not supported,
-  and existing Coretax attachment rows are preserved when posting.
-- **Attachment Notes** is a local draft note. The payload builder does not send
-  it; original Coretax rows are preserved when the payload is built. Live load
-  does not fill this text area.
+- The tab is the entry point for operator-confirmed Lampiran upload allowed by
+  the [Audit Program contract](contracts/audit-program.md#lampiran-upload-boundary).
+  The upload workflow is not yet implemented; the current build shows that
+  upload is not yet available, and existing Coretax attachment rows are
+  preserved when posting.
+- Implementation requires authorized live capture of the Coretax Lampiran
+  upload control and request, then focused worker/confirmation/read-back tests.
+  No upload endpoint is guessed.
+- **Attachment Notes** is still a local draft note. The payload builder does not
+  send it; original Coretax rows are preserved when the payload is built. Live
+  load does not fill this text area.
 
 ### Bottom buttons
 

@@ -2,16 +2,25 @@
 
 [Contract index](README.md) · [Repository rules](../../AGENTS.md)
 
-## Authorized Simpan workflow
+## Authorized Simpan and Lampiran upload workflow
 
 Since the owner-approved change of 21 Dec 2026, the Audit Program Generator has
 one narrow Coretax write exception in addition to the [KKP workflow](kkp.md).
-It permits only the captured Audit Program **Simpan** call:
+Since the owner-approved change of 26 Dec 2026, that exception also permits
+operator-confirmed Audit Program **Lampiran** attachment file uploads. It
+permits only:
 
-- `POST https://coretax.intranet.pajak.go.id/casemanagement/api/generichandler/save`
-- from the bound `case-components/id-ID/form-render/{case}` iframe of the exact
-  operator-provided `case-management/id-ID/case-routing/{case}` page
-- with the reviewed complete envelope and `RequestingAction: "Save"`.
+- the captured Audit Program **Simpan** call:
+  - `POST https://coretax.intranet.pajak.go.id/casemanagement/api/generichandler/save`
+  - from the bound `case-components/id-ID/form-render/{case}` iframe of the exact
+    operator-provided `case-management/id-ID/case-routing/{case}` page
+  - with the reviewed complete envelope and `RequestingAction: "Save"`.
+- operator-confirmed attachment file upload through the reviewed Coretax
+  **Lampiran** upload control inside the same bound form iframe, using the exact
+  endpoint, method, request body or multipart shape, field names and response
+  criteria captured from authorized live inspection. An upload route is not
+  authorized until that live request evidence exists and the implementation pins
+  it; never guess an endpoint or reuse an unrelated upload API.
 
 The same owned, authenticated form iframe may call three reviewed read routes:
 
@@ -28,8 +37,36 @@ The same owned, authenticated form iframe may call three reviewed read routes:
   the Audit Program caption catalog.
 
 The exception does not authorize any other Coretax write, document generation,
-signature, attachment upload, workflow advance or submitted-return change. The
-local draft save remains a separate local-file action.
+signature, workflow advance or submitted-return change. The local draft save
+remains a separate local-file action.
+
+## Lampiran upload boundary
+
+- Upload requires a prior successful live load of the exact case link with
+  verified `Taxpayer`/`Tin`; the worker re-reads and binds the same case and
+  form iframe before dispatch.
+- The operator explicitly selects each local file and receives private
+  confirmation showing the verified case, taxpayer, filename, size, SHA-256 and
+  upload action. Templates, drafts and folder scans never trigger automatic
+  upload.
+- Before dispatch, verify the selected file is a regular non-reparse file with
+  unchanged bytes and filesystem identity and within the live-verified type and
+  size limits. Unsupported types, changed files or unbounded/ambiguous controls
+  are refused before any request. Local paths and file bytes never enter logs,
+  GUI events or repository evidence.
+- Use only the application-owned worker, authenticated session and bound form
+  iframe. Session tokens stay in the page; file bytes do not leave the owned
+  worker process. No credentials or session material reach the GUI or logs.
+- Honor Stop before dispatch; send at most one request per file and never
+  automatically retry. Only the reviewed explicit success response is an
+  acknowledgement. Explicit refusal blocks that file; malformed, empty,
+  transport-loss or post-dispatch uncertain outcomes are `PARTIAL` with a
+  do-not-reupload-until-reconciled caution.
+- After an acknowledged upload, read the form back and verify the added
+  `Lampirans` row (`DocumentNumber` and `SupportingDocumentName`) against the
+  confirmed scope and selected file. A missing or mismatched read-back is
+  `PARTIAL`. The Simpan payload builder continues to preserve loaded
+  `Lampirans` rows; it does not overlay unverified local attachments.
 
 ## Captured evidence
 
@@ -129,9 +166,11 @@ Dipinjam** as a multi-row table with add/edit/delete actions and a validated
 row dialog for document and remark; the document name stays free text because
 no reviewed Coretax borrow-document reference catalog exists. Local drafts and
 templates store the rows as objects with `document` and `remark` keys, while
-legacy text values load as one row. The Lampiran tab states that upload is not
-supported and that existing Coretax attachment rows are preserved; attachment
-upload remains outside the Simpan exception. The desktop editor
+legacy text values load as one row. The Lampiran tab is the entry point for the
+separately authorized upload workflow. Until that workflow is implemented, the
+tab states that upload is not yet available and keeps **Attachment Notes** as a
+local draft note; existing Coretax attachment rows are preserved when building
+the Simpan payload. The desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating
 partial template
