@@ -35,6 +35,7 @@ from coretax_corporate_projection_base import (  # noqa: F401 - re-exported for 
     _current_urls,
     _l3_digest_add as _l3_digest_add,
     _l3_stream_digest as _l3_stream_digest,
+    bind_form_codes,
 )
 
 # Resolved through the role so a rotation that renames a chunk is followed
@@ -83,16 +84,14 @@ L7_ROOT = 'CalculationOfFiscalLossCompensation'
 L2_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 
 
+_L7_FORM_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l7_numeric_type',
+    integer_precision='unsupported_corporate_l7_numeric_precision',
+    decimal_exception_code='unsupported_corporate_l7_numeric_precision')
+
+
 def _integer(value):
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_type')
-    try:
-        number = _decimal(value)
-        if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
-            raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_precision')
-        return int(number)
-    except DecimalException:
-        raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_precision') from None
+    return _L7_FORM_CODES.integer(value)
 
 
 def _year(value):
@@ -106,19 +105,16 @@ def _year(value):
 
 
 
+_L8_FORM_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l8_numeric_type',
+    integer_precision='unsupported_corporate_l8_numeric_precision',
+    decimal_exception_code='unsupported_corporate_l8_numeric_precision')
+
+
 def _l8_integer(value):
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_type')
-    try:
-        number = _decimal(value)
-    except DecimalException:
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_precision') from None
     # Exact integral tokens only: no fractional truncation, no signed zero,
     # no overflow. Negative integers are legitimate (loss-making returns).
-    if (abs(number) > _MAX_INTEGER or number != number.to_integral_value()
-            or number.is_zero() and number.is_signed()):
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_precision')
-    return int(number)
+    return _L8_FORM_CODES.integer(value, refuse_signed_zero=True)
 
 
 
