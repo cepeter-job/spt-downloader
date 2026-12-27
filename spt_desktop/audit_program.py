@@ -7,7 +7,9 @@ catalog, or a null-code caption that now matches a catalog caption or a raw
 catalog key, refuses the load with the fixed ``code`` error instead of
 falling back to captions.
 Schema version 1 files (display captions only) still load and migrate to
-version 2 on the next save.
+version 2 on the next save. The position dialog stores the resolved
+return-type code; drafts tolerate either the caption or the code in memory
+and every stored pair keeps the code authoritative.
 """
 
 from dataclasses import asdict, dataclass, fields
@@ -19,6 +21,7 @@ import re
 from tempfile import NamedTemporaryFile
 
 from . import diagnostics
+from .audit_program_api import WORKING_PAPER_SPECS
 from .audit_program_catalog import (
     SECTIONS, AuditCatalogError, load_bundled_catalog,
 )
@@ -56,6 +59,25 @@ WORKING_PAPERS = (
 
 class AuditDraftError(ValueError):
     """A fixed UI error code for an invalid draft or case link."""
+
+
+# The frozen APG-11 registry is the single source of the per-working-paper
+# position prefix and return-type restriction; the draft model, the position
+# dialog and the payload builder all validate against it.
+_SPECS_BY_CODE = {spec.code: spec for spec in WORKING_PAPER_SPECS}
+
+
+def working_paper_spec(value, catalog=None):
+    """Return the frozen WorkingPaperSpec for one working-paper caption or code."""
+    entries = load_bundled_catalog() if catalog is None else catalog
+    papers = entries.get('working_papers') if isinstance(entries, dict) else None
+    if isinstance(papers, dict) and papers:
+        code = _code_for(value, papers)
+        if code is not None:
+            spec = _SPECS_BY_CODE.get(code)
+            if spec is not None:
+                return spec
+    raise AuditDraftError('papers')
 
 
 @dataclass(frozen=True)
@@ -121,12 +143,70 @@ def _validate_documents(documents) -> None:
         validate_document(document)
 
 
-def validate_position(position: AuditPosition, working_papers: tuple[str, ...]) -> None:
+def validate_return_type(value, working_paper, catalog=None):
+    """Shared catalog return-type rule for the dialog, drafts and payloads.
+
+    Accepts a catalog caption or its stable code and, when the working paper's
+    frozen spec restricts ``allowed_return_types``, requires the code to be in
+    that set. Returns the canonical API code (for example ``VAT_VATR``), never
+    the typed caption, so stored positions and payload fields always carry the
+    code. Raises ``AuditDraftError('mapping')`` for an unknown or disallowed
+    return type.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise AuditDraftError('mapping')
+    spec = working_paper_spec(working_paper, catalog)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    returns = entries.get('return_sheet_types') if isinstance(entries, dict) else None
+    if not isinstance(returns, dict) or not returns:
+        raise AuditDraftError('mapping')
+    code = _code_for(value, returns)
+    if code is None or (spec.allowed_return_types is not None
+                        and code not in spec.allowed_return_types):
+        raise AuditDraftError('mapping')
+    return code
+
+
+def validate_position_code(value, working_paper, catalog=None):
+    """Shared ``EWS_<prefix>_TOTnn_ACCnn`` position rule for every entry path."""
+    spec = working_paper_spec(working_paper, catalog)
+    if (not isinstance(value, str) or value != value.strip()
+            or re.fullmatch(r'EWS_' + spec.account_prefix + r'_TOT[0-9]{2}_ACC[0-9]{2}',
+                            value) is None):
+        raise AuditDraftError('position_format')
+    return value
+
+
+def duplicate_position_key(position, catalog=None):
+    """Canonical duplicate identity for one position (APG-07).
+
+    The return type resolves to its stable catalog code, so a caption and its
+    code can never alias into two different keys; the position code is already
+    normalized by the shared position rule. Run the shared validators before
+    comparing keys so every return type resolves.
+    """
+    entries = load_bundled_catalog() if catalog is None else catalog
+    returns = entries.get('return_sheet_types') if isinstance(entries, dict) else None
+    code = _code_for(position.return_type, returns) if isinstance(returns, dict) else None
+    return (position.working_paper, code, position.position)
+
+
+def _refuse_duplicate_positions(positions, catalog=None):
+    """One strict duplicate rule shared by draft and template validation."""
+    keys = [duplicate_position_key(position, catalog) for position in positions]
+    if len(set(keys)) != len(keys):
+        raise AuditDraftError('duplicate')
+
+
+def validate_position(position: AuditPosition, working_papers: tuple[str, ...],
+                      catalog=None) -> None:
     if not isinstance(position, AuditPosition) or not _has_valid_text(position):
         raise AuditDraftError('text')
     if (position.working_paper not in working_papers
             or not position.return_type.strip() or not position.position.strip()):
         raise AuditDraftError('position')
+    validate_return_type(position.return_type, position.working_paper, catalog)
+    validate_position_code(position.position, position.working_paper, catalog)
 
 
 def _has_valid_text(record, *, exclude=()) -> bool:
@@ -143,7 +223,11 @@ def _catalog_values(catalog, section, error):
 
 
 def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
-                   require_papers: bool = True, catalog=None) -> None:
+                   require_papers: bool = True, catalog=None,
+                   allow_duplicates: bool = False) -> None:
+    """Validate one draft; ``allow_duplicates`` keeps the tolerant read-side
+    mapping used by live load, where existing duplicate rows must stay
+    repairable in the editor instead of refusing the whole load."""
     if not _has_valid_text(draft, exclude=('working_papers', 'positions', 'documents_to_borrow')):
         raise AuditDraftError('text')
     _validate_documents(draft.documents_to_borrow)
@@ -151,6 +235,9 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
     versions = _catalog_values(catalog, 'document_versions', 'version')
     if draft.document_version not in versions.values():
         raise AuditDraftError('version')
+    purposes = _catalog_values(catalog, 'audit_purposes', 'purpose')
+    if draft.purpose not in purposes.values():
+        raise AuditDraftError('purpose')
     if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
             or draft.period_start > draft.period_end):
         raise AuditDraftError('period')
@@ -163,7 +250,9 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
     if not isinstance(draft.positions, tuple) or (require_positions and not draft.positions):
         raise AuditDraftError('position')
     for position in draft.positions:
-        validate_position(position, draft.working_papers)
+        validate_position(position, draft.working_papers, catalog)
+    if not allow_duplicates:
+        _refuse_duplicate_positions(draft.positions, catalog)
 
 
 def validate_template(draft: AuditDraft, *, catalog=None) -> None:
@@ -176,6 +265,11 @@ def validate_template(draft: AuditDraft, *, catalog=None) -> None:
     versions = _catalog_values(catalog, 'document_versions', 'version')
     if draft.document_version not in versions.values():
         raise AuditDraftError('version')
+    purposes = _catalog_values(catalog, 'audit_purposes', 'purpose')
+    # Templates keep partial editor values: an empty purpose stays allowed,
+    # a filled purpose must still be a catalog entry.
+    if draft.purpose and draft.purpose not in purposes.values():
+        raise AuditDraftError('purpose')
     if draft.period_start or draft.period_end:
         if (not _PERIOD.fullmatch(draft.period_start) or not _PERIOD.fullmatch(draft.period_end)
                 or draft.period_start > draft.period_end):
@@ -188,7 +282,9 @@ def validate_template(draft: AuditDraft, *, catalog=None) -> None:
     if not isinstance(draft.positions, tuple):
         raise AuditDraftError('position')
     for position in draft.positions:
-        validate_position(position, draft.working_papers)
+        validate_position(position, draft.working_papers, catalog)
+    # Templates enforce the same canonical uniqueness as drafts.
+    _refuse_duplicate_positions(draft.positions, catalog)
 
 
 def _catalog_labels(catalog, section):
@@ -272,10 +368,11 @@ def reconcile_draft_catalog(draft, old_catalog, new_catalog):
 
 
 def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
-                    require_papers: bool = True, catalog=None) -> dict:
+                    require_papers: bool = True, catalog=None,
+                    allow_duplicates: bool = False) -> dict:
     """Return a JSON-safe draft record for private worker/GUI delivery."""
     validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
-                   catalog=catalog)
+                   catalog=catalog, allow_duplicates=allow_duplicates)
     record = asdict(draft)
     record['working_papers'] = list(draft.working_papers)
     record['positions'] = [asdict(position) for position in draft.positions]
@@ -327,16 +424,22 @@ def _record_to_draft(record):
 
 
 def draft_from_record(record, *, require_positions: bool = True,
-                      require_papers: bool = True, catalog=None) -> AuditDraft:
+                      require_papers: bool = True, catalog=None,
+                      allow_duplicates: bool = False) -> AuditDraft:
     """Validate one draft record without accepting substitute types or unknown fields."""
     draft = _record_to_draft(record)
     validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
-                   catalog=catalog)
+                   catalog=catalog, allow_duplicates=allow_duplicates)
     return draft
 
 
 def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
-    """Validate the private live-load packet and return its draft."""
+    """Validate the private live-load packet and return its draft.
+
+    The read side stays tolerant: a live form that already contains duplicate
+    rows loads into the editor flagged for repair instead of refusing the
+    whole load; posting still refuses until the duplicates are removed.
+    """
     if (not isinstance(packet, dict)
             or not {'step', 'draft'} <= frozenset(packet) <= {'step', 'draft', 'digest', 'overlay'}
             or packet.get('step') != 'loaded'):
@@ -352,7 +455,7 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
             or not isinstance(overlay, dict)):
         raise AuditDraftError('file')
     return draft_from_record(packet['draft'], require_positions=False, require_papers=False,
-                             catalog=catalog)
+                             catalog=catalog, allow_duplicates=True)
 
 
 def catalog_digest(entries) -> str:
@@ -397,7 +500,10 @@ def _technique_pairs(value, values):
 def _v2_position(position, papers, returns, methods, techniques):
     return {
         'working_paper': _required_pair(position.working_paper, papers, 'papers'),
-        'return_type': _pair_for(position.return_type, returns),
+        # The draft may hold the caption or the canonical code; validation has
+        # already resolved it, so the stored pair always carries the code plus
+        # its catalog caption.
+        'return_type': _required_pair(position.return_type, returns, 'position'),
         'position': position.position,
         'objective': position.objective,
         'method': _pair_for(position.method, methods),

@@ -11,8 +11,9 @@ import tkinter.ttk as ttk
 
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, draft_to_record,
-    load_packet_draft, load_template, reconcile_draft_catalog, save_draft, save_template,
-    validate_case_url, validate_document, validate_draft, validate_position, validate_template,
+    duplicate_position_key, load_packet_draft, load_template, reconcile_draft_catalog,
+    save_draft, save_template, validate_case_url, validate_document, validate_draft,
+    validate_position, validate_return_type, validate_template, working_paper_spec,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .ui_copy import copy_text, format_text
@@ -24,10 +25,14 @@ _PLAN = ('working_paper', 'return_type', 'position')
 _ERRORS = {
     'case': 'audit_program.error.case',
     'version': 'audit_program.error.version',
+    'purpose': 'audit_program.error.purpose',
     'period': 'audit_program.error.period',
     'papers': 'audit_program.error.papers',
     'position': 'audit_program.error.position',
     'code': 'audit_program.error.code',
+    'position_format': 'audit_program.error.position_format',
+    'mapping': 'audit_program.error.mapping',
+    'duplicate': 'audit_program.error.duplicate',
     'document': 'audit_program.error.document',
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
@@ -40,9 +45,6 @@ class _AuditProgramCatalog:
     def _working_papers(self):
         return tuple(self._catalog['working_papers'].values())
 
-    def _document_versions(self):
-        return tuple(self._catalog['document_versions'].values())
-
     def _normal_version_caption(self):
         versions = self._catalog['document_versions']
         return versions['Normal'] if 'Normal' in versions else next(iter(versions.values()))
@@ -53,6 +55,28 @@ class _AuditProgramCatalog:
 
     def _return_types(self):
         return tuple(self._catalog['return_sheet_types'].values())
+
+    def _return_type_caption(self, value):
+        """Display one stored return type: a canonical code maps back to its
+        catalog caption, an already-stored caption stays unchanged."""
+        returns = self._catalog['return_sheet_types']
+        return returns.get(value, value)
+
+    def _return_types_for(self, paper):
+        """Return the return-type captions the working paper's spec allows.
+
+        An unrestricted spec (``allowed_return_types is None``) keeps every
+        catalog return type; a restricted spec keeps only its allowed codes.
+        """
+        returns = self._catalog['return_sheet_types']
+        try:
+            spec = working_paper_spec(paper, self._catalog)
+        except AuditDraftError:
+            return tuple(returns.values())
+        allowed = spec.allowed_return_types
+        if allowed is None:
+            return self._return_types()
+        return tuple(caption for code, caption in returns.items() if code in allowed)
 
     def _methods(self):
         return tuple(self._catalog['methods'].values())
@@ -72,8 +96,13 @@ class _AuditProgramCatalog:
                 selected.add(token)
         return selected
 
+    def _supported_versions(self):
+        # Until amendment profiles exist, only the Normal version is offered;
+        # every live path already refuses Perubahan/Perubahan Selanjutnya.
+        return (self._normal_version_caption(),)
+
     def _configure_catalog_choices(self):
-        self.version_entry.configure(values=self._document_versions())
+        self.version_entry.configure(values=self._supported_versions())
         self.purpose_entry.configure(values=(self._purpose_caption(),))
 
     def _lock_catalog_recovery_controls(self):
@@ -277,7 +306,7 @@ class _AuditProgramLayout:
         url = self._entry(panel, 'case_url', self.fields['case_url'], 0, 0)
         url.grid(columnspan=3)
         self.version_entry = self._entry(panel, 'document_version', self.fields['document_version'], 2, 0,
-                                         choices=self._document_versions(), readonly=True)
+                                         choices=self._supported_versions(), readonly=True)
         self.purpose_entry = self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
                                          choices=(self._purpose_caption(),))
         self.period_start_entry = self._entry(panel, 'period_start', self.fields['period_start'], 4, 0,
@@ -381,7 +410,10 @@ class _AuditProgramSections:
 
     def _make_business_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        self.notes['business_process'] = self._text_area(panel, 'business_process', 0)
+        ttk.Label(panel, text=copy_text('audit_program.section.local_note'),
+                  style='SPT.TLabel', wraplength=self._px(640)).grid(
+            row=0, column=0, sticky='nw')
+        self.notes['business_process'] = self._text_area(panel, 'business_process', 1)
 
     def _make_general_tab(self, panel):
         panel.columnconfigure(0, weight=1)
@@ -605,8 +637,10 @@ class _AuditProgramPositions:
     def _show_positions(self, select=None):
         self.position_table.delete(*self.position_table.get_children())
         for index, item in enumerate(self.positions):
-            self.position_table.insert('', 'end', iid=str(index),
-                                       values=(item.working_paper, item.return_type, item.position))
+            self.position_table.insert(
+                '', 'end', iid=str(index),
+                values=(item.working_paper, self._return_type_caption(item.return_type),
+                        item.position))
         if select is not None:
             self.position_table.selection_set(str(select))
             self.position_table.see(str(select))
@@ -669,10 +703,19 @@ class _AuditProgramPositions:
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
         values = {name: tk.StringVar(dialog, value=getattr(item, name)) for name in _PLAN}
+        # A stored return-type code displays as its catalog caption; Terapkan
+        # resolves the choice back to the canonical code before storing it.
+        values['return_type'].set(self._return_type_caption(item.return_type))
         paper = self._entry(body, 'working_paper', values['working_paper'], 0, 0,
                             choices=papers, readonly=True)
-        self._entry(body, 'return_type', values['return_type'], 2, 0,
-                    choices=self._return_types())
+        return_entry = self._entry(body, 'return_type', values['return_type'], 2, 0,
+                                   choices=self._return_types_for(values['working_paper'].get()),
+                                   readonly=True)
+
+        def update_return_types(_event=None):
+            return_entry.configure(values=self._return_types_for(values['working_paper'].get()))
+
+        paper.bind('<<ComboboxSelected>>', update_return_types)
         self._entry(body, 'position', values['position'], 4, 0)
         error = tk.StringVar(dialog)
         ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
@@ -686,9 +729,21 @@ class _AuditProgramPositions:
                 position=values['position'].get(),
             )
             try:
-                validate_position(position, self._selected_papers())
-            except AuditDraftError:
-                error.set(copy_text('audit_program.error.position'))
+                validate_position(position, self._selected_papers(), catalog=self._catalog)
+            except AuditDraftError as failed:
+                error.set(copy_text(_ERRORS.get(str(failed), 'audit_program.error.position')))
+                return
+            # Store the canonical catalog code, never the displayed caption;
+            # the tables map the code back to its caption for display.
+            position = replace(
+                position,
+                return_type=validate_return_type(
+                    position.return_type, position.working_paper, catalog=self._catalog))
+            key = duplicate_position_key(position, self._catalog)
+            if any(other_index != index
+                   and duplicate_position_key(other, self._catalog) == key
+                   for other_index, other in enumerate(self.positions)):
+                error.set(copy_text('audit_program.error.duplicate'))
                 return
             if index is None:
                 self.positions.append(position)
@@ -753,7 +808,8 @@ class _AuditProgramUraian:
     def _show_uraian(self, select=None):
         self.uraian_table.delete(*self.uraian_table.get_children())
         for index, item in enumerate(self.positions):
-            values = (item.working_paper, item.return_type, item.position, item.objective,
+            values = (item.working_paper, self._return_type_caption(item.return_type),
+                      item.position, item.objective,
                       item.method, item.technique, item.procedure, item.assignee)
             self.uraian_table.insert('', 'end', iid=str(index), values=values)
         if select is not None:
@@ -819,7 +875,7 @@ class _AuditProgramUraian:
                 assignee=values['assignee'].get(),
             )
             try:
-                validate_position(updated, self._selected_papers())
+                validate_position(updated, self._selected_papers(), catalog=self._catalog)
             except AuditDraftError:
                 error.set(copy_text('audit_program.error.uraian'))
                 return
@@ -1171,6 +1227,20 @@ class _AuditProgramPosting:
         body += '\n\n' + copy_text('audit_program.post_confirm_drift',
                                    added=diff['added'], removed=diff['removed'],
                                    changed=diff['changed'])
+        # Non-blocking pre-post checklist: counts only, never raw values, and
+        # the confirm/cancel contract stays unchanged.
+        body += '\n\n' + copy_text(
+            'audit_program.post_confirm_checklist',
+            incomplete_positions=sum(
+                1 for position in draft.positions
+                if not (position.method.strip() and position.procedure.strip()
+                        and position.assignee.strip())),
+            empty_papers=sum(
+                1 for paper in draft.working_papers
+                if not any(position.working_paper == paper
+                           for position in draft.positions)),
+            empty_borrow=0 if draft.documents_to_borrow else 1)
+        body += '\n\n' + copy_text('audit_program.post_confirm_local')
         if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
                                    parent=self, default='no'):
             return {'confirm': False}

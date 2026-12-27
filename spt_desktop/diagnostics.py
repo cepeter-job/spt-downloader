@@ -470,7 +470,7 @@ ENUMS = {
         'frame_binding', 'view_binding', 'sub_process_binding', 'step_binding',
         'component_binding', 'already_dispatched', 'period', 'papers', 'position',
         'mapping', 'text', 'input', 'receipt', 'reference', 'catalog', 'consent',
-        'stale', 'overlay'}),
+        'stale', 'overlay', 'duplicate'}),
     'audit_program_catalog_source': frozenset({'bundled', 'local'}),
     'audit_program_catalog_section': frozenset({
         'working_papers', 'return_sheet_types', 'methods', 'techniques',

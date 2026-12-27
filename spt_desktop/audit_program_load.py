@@ -84,9 +84,12 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             view_payload = api.view(sub_process_id, workflow_step_id)
             catalog = load_catalog(root)
             draft = draft_from_view_payload(view_payload, url, catalog=catalog)
+            # Tolerant read-side serialization: duplicate live rows travel to
+            # the editor flagged for repair; posting refuses them separately.
             packet = {'step': 'loaded',
                       'draft': draft_to_record(draft, require_positions=False,
-                                               require_papers=False, catalog=catalog),
+                                               require_papers=False, catalog=catalog,
+                                               allow_duplicates=True),
                       'digest': overlay_digest(view_payload),
                       'overlay': overlay_snapshot(view_payload)}
             reply = requests.request('audit_program', packet, 5)
@@ -165,6 +168,7 @@ def _messages(sync, save=False):
             'partial': 'Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.',
             'blocked': 'Posting Program Pemeriksaan belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.',
             'stale': 'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.',
+            'duplicate_blocked': 'Posting berisi pos yang sama untuk kertas kerja, Jenis SPT, dan Pos SPT yang sama. Hapus atau perbaiki pos ganda di editor sebelum posting.',
             'mapping_blocked': 'Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.',
             'cancelled': 'Posting Program Pemeriksaan dihentikan.',
             'error': 'Posting Program Pemeriksaan gagal.',
@@ -288,7 +292,11 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             try:
                 draft = draft_from_record(reply, catalog=catalog)
             except AuditDraftError as error:
-                raise AuditProgramRefused('consent') from error
+                # A duplicate consent draft never reaches Coretax; name the
+                # reason so the operator is told to repair the rows instead of
+                # seeing the generic consent refusal.
+                raise AuditProgramRefused(
+                    'duplicate' if str(error) == 'duplicate' else 'consent') from error
             # The consent dialog can stay open for up to a minute while
             # another writer edits Coretax. Re-read the bound record and
             # re-verify the stale-write digest immediately before building
@@ -328,6 +336,8 @@ def _refused_message(save, error, messages):
     # generic blocked copy.
     if save and error.reason == 'stale':
         return messages['stale']
+    if save and error.reason == 'duplicate':
+        return messages['duplicate_blocked']
     if error.reason == 'mapping':
         return messages.get('mapping_blocked', messages['blocked'])
     return messages['blocked']

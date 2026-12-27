@@ -156,8 +156,39 @@ other rows and revision collections stay as returned by Coretax; the validator
 still refuses a non-empty revision collection because this flow is Normal-only.
 The local draft never replaces the whole `Data` object, and the builder refuses
 unknown working-paper, return-type, position, method or technique mappings
-instead of guessing codes. The draft's exact case-routing link must also match
-the loaded `CaseAggregateIdentifier`. The live loader maps the loaded
+instead of guessing codes. The `EWS_<prefix>_TOTnn_ACCnn` position rule and the
+catalog return-type rule live once in `spt_desktop/audit_program.py` as shared
+validators (`validate_position_code`, `validate_return_type`, both backed by the
+frozen `WorkingPaperSpec` registry); the position dialog applies them on
+**Terapkan**, draft and template validation apply them on every save and load,
+and the payload builder applies the same rules while keeping its fixed refusal
+codes (`position` for a malformed position code, `mapping` for an unknown or
+unmapped return type). `validate_return_type` accepts a catalog caption or its
+stable code as input but always returns the canonical API code (for example
+`VAT_VATR`): the dialog stores that code in the draft position (tables map it
+back to the caption for display), and the payload builder forwards codes, never
+raw captions, into the `ReturnSheetType*` fields. When a working paper's frozen
+spec carries
+`allowed_return_types`, the same rule restricts the dialog's Jenis SPT choices
+and refuses disallowed codes in drafts and payloads; no captured WP→return-type
+map exists in this repository, so every bundled spec stays `None`
+(unrestricted) until a reviewed capture records the per-working-paper
+restriction. Draft and template validation also check the audit purpose
+against the catalog `audit_purposes` section with the fixed `purpose` code
+(templates may leave it empty), and the editor offers only the `Normal`
+document version until amendment profiles exist. The draft's exact
+case-routing link must also match
+the loaded `CaseAggregateIdentifier`. Draft validation refuses
+duplicate positions — the same working paper, resolved return-type code and
+position code twice, so a caption and its code cannot alias into two rows —
+with the fixed `duplicate` code; one shared canonical-key validator enforces it
+for draft saves, template saves and posting confirmation. The read side stays
+tolerant: the live view mapping, the loaded-draft serialization and the packet
+parse accept duplicate rows so the editor can repair them, while the worker
+refuses a duplicate consent draft with the fixed `duplicate` reason and a
+dedicated blocked message before any write. The live loader still tolerates
+duplicate loaded rows when pairing plan and
+uraian rows. The live loader maps the loaded
 borrow-document collection back to editable rows and refuses malformed rows or
 blank document names; it additionally refuses a non-empty Normal plan or uraian
 collection for an unselected working paper, or a malformed reviewed collection,
@@ -238,7 +269,12 @@ posting." before any confirmation or write, so rows a colleague added in
 Coretax can never be silently deleted by the overlay. The confirmation request
 also carries an added/removed/changed row-count diff between the loaded
 overlay-relevant `Data` fields and the fresh record (counts only, never raw
-values), and the confirmation dialog shows that diff line. Only an affirmative
+values), and the confirmation dialog shows that diff line. The dialog also
+shows a non-blocking pre-post checklist of counts only — positions without
+method/procedure/PIC, selected working papers without positions, and an empty
+borrow list — plus a line noting that the business-process and attachment
+notes are local-only and never posted; neither line changes the
+confirm/cancel contract or the packet. Only an affirmative
 confirmation carrying the
 validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
 complete payload built from the loaded record and that draft. Because the
