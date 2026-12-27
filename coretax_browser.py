@@ -937,6 +937,7 @@ class _InitialLoadingDiagnostics:
             # Always preserve the original timeout/Stop/capture outcome.
             return None
 
+
     def close(self):
         for event, handler in reversed(self.listeners):
             try:
@@ -3271,8 +3272,9 @@ class _ListObserverStateMixin:
             raise RuntimeError('Coretax reported an unsuccessful return-list request')
         return {**result, 'after_sequence': after}
 
-class _ListObserverDirectMixin:
-    """Replay direct page requests outside the owned grid observer."""
+class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
+                    _ListObserverStateMixin):
+    """Keep one response buffer, freshness marker and bounded document custody."""
 
     def _fetch_direct_page(self, request):
         """Read directly from the original submitted document."""
@@ -3350,9 +3352,6 @@ class _ListObserverDirectMixin:
         with self.direct_requests() as (fetch, _):
             return compare_direct_pagination(pages, taxpayer_id, fetch)
 
-class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
-                    _ListObserverStateMixin, _ListObserverDirectMixin):
-    """Keep one response buffer, freshness marker and bounded document custody."""
 
     def close(self):
         self._navigation_attempt = None
@@ -3678,7 +3677,8 @@ def _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency, check
             yield first, fetch(query_of(first))
 
 
-def _stage_verified_direct_page(observer, expected, first, reply, *, size, total, taxpayer_id,
+def _stage_verified_direct_page(check_cancel, sequence_base, expected, first, reply, *,
+                                size, total, taxpayer_id,
                                 first_context, timezone, binding, query, staged, staged_bytes):
     """Validate one fetched tail page exactly as the sequential loop did.
 
@@ -3696,9 +3696,9 @@ def _stage_verified_direct_page(observer, expected, first, reply, *, size, total
     actual, rows, identifiers, unsupported = read_inventory_page(body, query, taxpayer_id)
     if unsupported or actual != total or identifiers != [row.get('record_id') for row in expected]:
         return 0, 'page_identity_mismatch'
-    _validate_inventory_families(rows, observer.check_cancel)
+    _validate_inventory_families(rows, check_cancel)
     page_number = first // size + 1
-    sequence = observer.sequence + len(staged) + 1
+    sequence = sequence_base + len(staged) + 1
     context = {**first_context, 'request': query, 'http_status': reply['status'],
                'sequence': sequence, 'after_sequence': sequence - 1,
                'page': page_number, 'timezone': timezone}
@@ -3706,7 +3706,7 @@ def _stage_verified_direct_page(observer, expected, first, reply, *, size, total
     if any(not all(isinstance(caption.get(key), str)
                    for key in (*LOOKUP_HEADERS.values(), 'Model SPT')) for caption in captions):
         return 0, 'caption_unverified'
-    labels, unsupported = _inventory_reference_rows(rows, captions, observer.check_cancel)
+    labels, unsupported = _inventory_reference_rows(rows, captions, check_cancel)
     if unsupported:
         return 0, 'reference_unverified'
     projected = _render_inventory_metadata(body, context, labels, captions, '',
@@ -3720,49 +3720,93 @@ def _stage_verified_direct_page(observer, expected, first, reply, *, size, total
     return len(body), None
 
 
-def _verified_direct_tail(observer, response, adapted, scope, source, saved, max_pages, fetch,
-                          fetch_many=None, concurrency=1):
-    """Return staged pages and a fixed, non-sensitive decision reason."""
-    request = response.get('direct_request')
-    if not saved:
-        return None, 'baseline_unavailable'
-    if not request or response['first'] != 0:
-        return None, 'unsupported_request'
-    if not adapted['eligible']:
-        return None, ('unsupported_date_rendering' if adapted.get('reason') == 'unsupported_date_rendering'
-                      else 'page_one_ineligible')
-    size, records = saved
-    total = response['total']
-    if total != len(records) or request['Rows'] != size or total <= size or total > max_pages * size:
-        return None, 'page_shape_mismatch'
-    head = adapted['rows']
-    if len(head) != size or _verified_head_matches(head, records, size):
-        return None, 'page_one_mismatch'
-    npwp, year, basis, taxpayer_id = scope
-    first_context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, 1)
-    timezone = head[0]['source_identity']['rendering']['timezone']
-    if timezone != 'Asia/Jakarta':
-        return None, 'unsupported_date_rendering'
+class _ObserverReplyTransport:
+    """Portal adapter: fetch direct replies through the owned document observer."""
 
-    staged = []
-    staged_bytes = 0
-    binding = response['binding']
+    def __init__(self, observer):
+        self._observer = observer
 
-    def query_of(first):
-        return {**request, 'First': first}
+    def fetch_one(self, query):
+        return self._observer._fetch_direct_page(query)
 
-    firsts = list(range(size, total, size))
-    replies = _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency,
-                                   observer.check_cancel)
-    for first, reply in replies:
-        added, reason = _stage_verified_direct_page(
-            observer, records[first:first + size], first, reply, size=size, total=total,
-            taxpayer_id=taxpayer_id, first_context=first_context, timezone=timezone,
-            binding=binding, query=query_of(first), staged=staged, staged_bytes=staged_bytes)
-        if reason is not None:
-            return None, reason
-        staged_bytes += added
-    return staged, 'exact_match'
+    def fetch_many(self, queries):
+        return self._observer._fetch_direct_pages(queries)
+
+
+class DirectTailVerification:
+    """Verify one direct tail behind the reply-transport seam.
+
+    Callers supply scope, a concurrency bound and the Stop callback; the
+    transport varies only in how replies are fetched. Gate order, batching,
+    Stop placement, malformed degradation and staged-byte accounting are
+    owned here, so every adapter shares one verification policy. A
+    synthetic transport in tests serves canned replies through the same
+    seam instead of a browser page.
+    """
+
+    def __init__(self, transport, *, scope, concurrency_bound, check_cancel):
+        self._transport = transport
+        self._scope = scope
+        self._concurrency = max(1, min(4, int(concurrency_bound)))
+        self._check_cancel = check_cancel
+
+    def verify(self, response, adapted, saved, source, max_pages, sequence_base):
+        """Return staged pages and a fixed, non-sensitive decision reason."""
+        request = response.get('direct_request')
+        if not saved:
+            return None, 'baseline_unavailable'
+        if not request or response['first'] != 0:
+            return None, 'unsupported_request'
+        if not adapted['eligible']:
+            return None, ('unsupported_date_rendering' if adapted.get('reason') == 'unsupported_date_rendering'
+                          else 'page_one_ineligible')
+        size, records = saved
+        total = response['total']
+        if total != len(records) or request['Rows'] != size or total <= size or total > max_pages * size:
+            return None, 'page_shape_mismatch'
+        head = adapted['rows']
+        if len(head) != size or _verified_head_matches(head, records, size):
+            return None, 'page_one_mismatch'
+        npwp, year, basis, taxpayer_id = self._scope
+        first_context = _inventory_context(response, source, taxpayer_id, npwp, year, basis, 1)
+        timezone = head[0]['source_identity']['rendering']['timezone']
+        if timezone != 'Asia/Jakarta':
+            return None, 'unsupported_date_rendering'
+
+        binding = response['binding']
+
+        def query_of(first):
+            return {**request, 'First': first}
+
+        firsts = list(range(size, total, size))
+        replies = _direct_tail_replies(firsts, query_of, self._transport.fetch_one,
+                                       self._transport.fetch_many, self._concurrency,
+                                       self._check_cancel)
+        return self._stage_pages(
+            replies, records=records, size=size, total=total, taxpayer_id=taxpayer_id,
+            first_context=first_context, timezone=timezone, binding=binding,
+            query_of=query_of, sequence_base=sequence_base)
+
+    def _stage_pages(self, replies, *, records, size, total, taxpayer_id, first_context,
+                     timezone, binding, query_of, sequence_base):
+        """Stage verified tail pages; any defect discards the whole tail."""
+        staged = []
+        staged_bytes = 0
+        for first, reply in replies:
+            try:
+                added, reason = _stage_verified_direct_page(
+                    self._check_cancel, sequence_base, records[first:first + size], first, reply,
+                    size=size, total=total, taxpayer_id=taxpayer_id,
+                    first_context=first_context, timezone=timezone, binding=binding,
+                    query=query_of(first), staged=staged, staged_bytes=staged_bytes)
+            except (JsonSafetyError, UnicodeError):
+                # A malformed reply is a fixed degradation for every adapter.
+                # Cancellation and ownership failures are not malformed replies.
+                return None, 'invalid_response'
+            if reason is not None:
+                return None, reason
+            staged_bytes += added
+        return staged, 'exact_match'
 
 
 SEARCH_RESULT_TIMEOUT_MS = 45000
@@ -4234,11 +4278,15 @@ def _stage_inventory_direct_tail(observer, response, adapted, npwp, year, basis,
     observer.request_filter = None
     source_routes.close()
     try:
-        with observer.direct_requests() as (fetch, fetch_many):
-            staged, reason = _verified_direct_tail(
-                observer, response, adapted, (npwp, year, basis, taxpayer_id),
-                source, saved_partition, max_pages, fetch, fetch_many,
-                getattr(observer, 'direct_concurrency', 1))
+        verifier = DirectTailVerification(
+            _ObserverReplyTransport(observer),
+            scope=(npwp, year, basis, taxpayer_id),
+            concurrency_bound=getattr(observer, 'direct_concurrency', 1),
+            check_cancel=observer.check_cancel)
+        with observer.direct_requests():
+            staged, reason = verifier.verify(
+                response, adapted, saved_partition, source, max_pages,
+                observer.sequence)
     except (JsonSafetyError, UnicodeError):
         # Unverified direct data never reaches the browser inventory.
         staged, reason = None, 'invalid_response'
