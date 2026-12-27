@@ -95,19 +95,19 @@ def resolve_resume_path(npwp, year):
     return path
 
 
-def _verify_workbook_bounds(path):
+def _verify_workbook_bounds(source):
     """Refuse a workbook whose expanded ZIP members exceed fixed bounds.
 
-    Applied before openpyxl opens the archive: declared dimensions and the
-    administrative layout alone do not bound expansion, so every member's
-    declared expanded size and the archive total are checked first (the
-    reviewed kkp_ews monitor pattern).
+    Runs on the same locked stream the parse uses, before openpyxl opens
+    the archive: declared dimensions and the administrative layout alone do
+    not bound expansion, so every member's declared expanded size and the
+    archive total are checked first (the reviewed kkp_ews monitor pattern).
     """
     from zipfile import BadZipFile, ZipFile
     from zlib import error as ZlibError
 
     try:
-        with ZipFile(path) as archive:
+        with ZipFile(source) as archive:
             expanded = 0
             for info in archive.infolist():
                 if not 0 < info.file_size <= _MAX_MEMBER_BYTES:
@@ -124,16 +124,23 @@ def _resume_rows(workbook, record_count):
 
     Row columns follow the approved layout: row[1] Jenis Pajak, row[3] Masa
     Pajak, row[4] Model SPT. Iteration is bounded by the verified record
-    count, rows without usable bounded tax text are skipped, and the parsed
-    row count is enforced against the same cap as the declared count. The
-    declared record count is also verified against the physical rows actually
-    present: read-only iteration trusts the declared dimension, so a row
-    range that is empty in the archive refuses instead of parsing short.
+    count plus one overflow row, rows without usable bounded tax text are
+    skipped, and the parsed row count is enforced against the same cap as
+    the declared count. The declared record count is also verified against
+    the physical rows actually present, and one row past the declared
+    extent must be empty, so a sheet with more data than declared refuses
+    instead of being silently truncated by the bounded range.
     """
     rows = []
     physical = 0
-    for row in workbook['Daftar SPT'].iter_rows(min_row=5, max_row=4 + record_count,
-                                                max_col=11):
+    for offset, row in enumerate(workbook['Daftar SPT'].iter_rows(
+            min_row=5, max_row=5 + record_count, max_col=11)):
+        if offset == record_count:
+            # One row past the declared extent: any physical content here
+            # means the sheet holds more data than declared.
+            if any(cell.value is not None for cell in row):
+                raise ValueError('Jumlah baris resume.xlsx melebihi jumlah yang dideklarasikan.')
+            break
         if any(cell.value is not None for cell in row):
             physical += 1
         tax = row[1].value
@@ -157,8 +164,10 @@ def _resume_rows(workbook, record_count):
 def _read_verified_rows(npwp, year):
     """Prove the workbook scope, then parse its bounded index rows."""
     path = resolve_resume_path(npwp, year)
-    _verify_workbook_bounds(path)
     with locked_file(path) as stream:
+        # The ZIP preflight runs on the same locked stream the parse uses,
+        # so a concurrent replacement cannot slip between the two opens.
+        _verify_workbook_bounds(stream)
         workbook = load_workbook(stream, read_only=True)
         try:
             scope = summary_scope(workbook)

@@ -243,7 +243,8 @@ def test_resume_reader_honours_cancellation_between_chunks(downloads):
 def test_verify_workbook_bounds_accept_a_real_workbook(downloads):
     from spt_desktop.audit_program_resume import _verify_workbook_bounds
 
-    _verify_workbook_bounds(write_resume(downloads, [index_row(1)]))
+    with write_resume(downloads, [index_row(1)]).open('rb') as stream:
+        _verify_workbook_bounds(stream)
 
 
 def test_verify_workbook_bounds_refuse_oversized_members(tmp_path, monkeypatch):
@@ -252,7 +253,10 @@ def test_verify_workbook_bounds_refuse_oversized_members(tmp_path, monkeypatch):
     from spt_desktop import audit_program_resume as reader
 
     path = tmp_path / 'synthetic.xlsx'
-    path.write_bytes(b'PK\x03\x04')
+    # A real minimal archive: the preflight must open the locked stream as a
+    # zip before the patched member list is consulted.
+    with ZipFile(path, 'w') as archive:
+        archive.writestr('a.txt', 'x')
     real_infolist = ZipFile.infolist
 
     def inflated(self):
@@ -261,8 +265,9 @@ def test_verify_workbook_bounds_refuse_oversized_members(tmp_path, monkeypatch):
         return [*real_infolist(self), info]
 
     monkeypatch.setattr(ZipFile, 'infolist', inflated)
-    with pytest.raises(ValueError, match='batas ukuran'):
-        reader._verify_workbook_bounds(path)
+    with path.open('rb') as stream:
+        with pytest.raises(ValueError, match='batas ukuran'):
+            reader._verify_workbook_bounds(stream)
 
 
 def test_verify_workbook_bounds_refuse_an_oversized_expansion_total(tmp_path, monkeypatch):
@@ -271,7 +276,8 @@ def test_verify_workbook_bounds_refuse_an_oversized_expansion_total(tmp_path, mo
     from spt_desktop import audit_program_resume as reader
 
     path = tmp_path / 'synthetic.xlsx'
-    path.write_bytes(b'PK\x03\x04')
+    with ZipFile(path, 'w') as archive:
+        archive.writestr('a.txt', 'x')
     real_infolist = ZipFile.infolist
     member = reader._MAX_MEMBER_BYTES // 2
 
@@ -284,8 +290,9 @@ def test_verify_workbook_bounds_refuse_an_oversized_expansion_total(tmp_path, mo
         return [*real_infolist(self), *infos]
 
     monkeypatch.setattr(ZipFile, 'infolist', inflated)
-    with pytest.raises(ValueError, match='batas ukuran'):
-        reader._verify_workbook_bounds(path)
+    with path.open('rb') as stream:
+        with pytest.raises(ValueError, match='batas ukuran'):
+            reader._verify_workbook_bounds(stream)
 
 
 def test_resume_rows_refuse_declared_counts_without_physical_rows():
@@ -302,12 +309,57 @@ def test_resume_rows_refuse_declared_counts_without_physical_rows():
         def iter_rows(self, min_row, max_row, max_col):
             return iter(self._rows)
 
+    class _Workbook:
+        def __init__(self, sheet):
+            self.sheet = sheet
+
+        def __getitem__(self, name):
+            assert name == 'Daftar SPT'
+            return self.sheet
+
     present = [_Cell(value) for value in
                (1, 'PPN', 'Normal', 'Januari 2025', 'Normal')]
     # Read-only iteration trusts the declared dimension: a declared data row
     # that is empty in the archive refuses instead of parsing short.
     missing = [_Cell(None) for _ in range(11)]
     with pytest.raises(ValueError, match='dideklarasikan'):
-        _resume_rows(_Sheet([present, missing]), 2)
-    assert _resume_rows(_Sheet([present, present]), 2) == [
+        _resume_rows(_Workbook(_Sheet([present, missing])), 2)
+    assert _resume_rows(_Workbook(_Sheet([present, present])), 2) == [
         {'tax': 'PPN', 'period': '2025-01'}, {'tax': 'PPN', 'period': '2025-01'}]
+
+
+def test_resume_rows_refuse_extra_data_past_the_declared_extent():
+    from spt_desktop.audit_program_resume import _resume_rows
+
+    class _Cell:
+        def __init__(self, value):
+            self.value = value
+
+    class _Sheet:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def iter_rows(self, min_row, max_row, max_col):
+            return iter(self._rows)
+
+    class _Workbook:
+        def __init__(self, sheet):
+            self.sheet = sheet
+
+        def __getitem__(self, name):
+            assert name == 'Daftar SPT'
+            return self.sheet
+
+    present = [_Cell(value) for value in
+               (1, 'PPN', 'Normal', 'Januari 2025', 'Normal')]
+    expected = [{'tax': 'PPN', 'period': '2025-01'},
+                {'tax': 'PPN', 'period': '2025-01'}]
+    # One row past the declared extent must be empty: physical data there
+    # means the sheet holds more rows than declared, so it refuses instead
+    # of being silently truncated by the bounded range.
+    extra = [_Cell('PPN') for _ in range(11)]
+    with pytest.raises(ValueError, match='melebihi jumlah yang dideklarasikan'):
+        _resume_rows(_Workbook(_Sheet([present, present, extra])), 2)
+    # A single empty row past the extent is the expected end of data.
+    empty = [_Cell(None) for _ in range(11)]
+    assert _resume_rows(_Workbook(_Sheet([present, present, empty])), 2) == expected
