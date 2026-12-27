@@ -644,49 +644,118 @@ class _JobConsentMixin:
         return True
 
 
-class _TerminalOutcomeMixin:
-    def _validated_terminal_output(self, event):
-        if not event.get('output'):
-            return event
-        try:
-            path = Path(event['output'])
-            output = path if self.operation == 'kkp_ews' else path.resolve()
-            downloads = downloads_folder().resolve()
-            if self.operation == 'faktur':
-                valid = (_valid_faktur_output(output, downloads, self.job_id, self._faktur_scope)
-                         and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
-            elif self.operation == 'kkp_ews':
-                valid = valid_kkp_ews_output(output, downloads, self.job_id)
-            elif self.operation == 'kkp_ews_upload':
-                valid = (getattr(self, '_kkp_ews_folder', None) is not None
-                         and output.is_dir() and output.resolve() == self._kkp_ews_folder)
-            else:
-                valid = (output.is_dir() and output.is_relative_to(downloads)
-                         and (output/'resume.xlsx').is_file())
-        except (OSError, ValueError):
-            valid = False
-        if not valid:
-            return annotate_message({**event,'status':'ERROR','percent':min(99,self._percent),'output':None,
-                   'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, self.operation, local=True)
+def _validated_terminal_output(controller, event):
+    if not event.get('output'):
         return event
+    try:
+        path = Path(event['output'])
+        output = path if controller.operation == 'kkp_ews' else path.resolve()
+        downloads = downloads_folder().resolve()
+        if controller.operation == 'faktur':
+            valid = (_valid_faktur_output(output, downloads, controller.job_id, controller._faktur_scope)
+                     and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
+        elif controller.operation == 'kkp_ews':
+            valid = valid_kkp_ews_output(output, downloads, controller.job_id)
+        elif controller.operation == 'kkp_ews_upload':
+            valid = (getattr(controller, '_kkp_ews_folder', None) is not None
+                     and output.is_dir() and output.resolve() == controller._kkp_ews_folder)
+        else:
+            valid = (output.is_dir() and output.is_relative_to(downloads)
+                     and (output/'resume.xlsx').is_file())
+    except (OSError, ValueError):
+        valid = False
+    if not valid:
+        return annotate_message({**event,'status':'ERROR','percent':min(99,controller._percent),'output':None,
+               'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, controller.operation, local=True)
+    return event
 
-    def _publish_audit_catalog(self, event):
-        if self.operation != 'audit_program' or not self._audit_program_sync:
-            return event
-        if event.get('status') != 'COMPLETE' or self._cancel.is_set():
-            discard_staged_catalog(self.root, self.job_id)
-            return event
-        try:
-            commit_staged_catalog(self.root, self.job_id)
-        except (OSError, AuditCatalogError):
-            discard_staged_catalog(self.root, self.job_id)
-            return annotate_message({
-                'job_id': self.job_id, 'type': 'terminal', 'stage': 'audit_program',
-                'status': 'ERROR', 'percent': self._percent, 'output': None,
-                'message': ('Worker berhenti tanpa hasil pembaruan daftar referensi '
-                            'Program Pemeriksaan terverifikasi.'),
-            }, self.operation, local=True)
+
+def _publish_audit_catalog(controller, event):
+    if controller.operation != 'audit_program' or not controller._audit_program_sync:
         return event
+    if event.get('status') != 'COMPLETE' or controller._cancel.is_set():
+        discard_staged_catalog(controller.root, controller.job_id)
+        return event
+    try:
+        commit_staged_catalog(controller.root, controller.job_id)
+    except (OSError, AuditCatalogError):
+        discard_staged_catalog(controller.root, controller.job_id)
+        return annotate_message({
+            'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+            'status': 'ERROR', 'percent': controller._percent, 'output': None,
+            'message': ('Worker berhenti tanpa hasil pembaruan daftar referensi '
+                        'Program Pemeriksaan terverifikasi.'),
+        }, controller.operation, local=True)
+    return event
+
+def _cancel_message(controller):
+    if controller.operation == 'audit_program':
+        if controller._audit_program_save:
+            return 'Posting Program Pemeriksaan dihentikan.'
+        if controller._audit_program_sync:
+            return 'Pembaruan daftar referensi Program Pemeriksaan dihentikan.'
+        return 'Pemuatan data Program Pemeriksaan dihentikan.'
+    return {
+        'kkp': 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.',
+        'kkp_ews': 'Unduhan KKP EWS dihentikan.',
+        'kkp_ews_upload': 'Unggahan KKP EWS dihentikan.',
+    }.get(controller.operation, 'Dihentikan. Checkpoint lokal dipertahankan.')
+
+
+def _worker_error_message(controller):
+    if controller.operation == 'audit_program':
+        if controller._audit_program_save:
+            return 'Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.'
+        if controller._audit_program_sync:
+            return ('Worker berhenti tanpa hasil pembaruan daftar referensi '
+                    'Program Pemeriksaan terverifikasi.')
+        return 'Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.'
+    return {
+        'kkp': 'Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.',
+        'kkp_ews': 'Worker berakhir tanpa hasil KKP EWS terverifikasi.',
+        'kkp_ews_upload': 'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.',
+    }.get(controller.operation,
+          'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.')
+
+
+def _decide_terminal(controller, event, exit_code):
+    """Decide the terminal event for one finished job.
+
+    Status must match the operation/exit-code contract; exit 0 alone does
+    not prove success. Cancelled and unverified-worker outcomes are built
+    here, preserved upload and audit-save outcomes keep their acknowledged
+    results, and validated output / audit catalog publication run last.
+    Sequencing (drain, process close, state reset) stays with the caller.
+    """
+    expected = {'COMPLETE': 0, 'PARTIAL': 2, 'BLOCKED': 3, 'CANCELLED': 4, 'ERROR': 1}
+    exit_mismatch = (
+        event is not None
+        and controller.process is not None
+        and expected.get(event.get('status')) != exit_code
+    )
+    event, preserve_upload, forced_upload_uncertain = _preserved_upload_terminal(
+        controller, event, exit_mismatch)
+    event, preserve_audit_save, forced_audit_uncertain = _preserved_audit_save_terminal(
+        controller, event, exit_mismatch)
+    if controller._cancel.is_set() and not preserve_upload and not preserve_audit_save:
+        event = annotate_message(
+            {'job_id': controller.job_id, 'type': 'terminal', 'status': 'CANCELLED',
+             'percent': controller._percent, 'output': None,
+             'message': _cancel_message(controller)}, controller.operation, local=True)
+        if controller._kkp_create_row:
+            event['kkp_create_row'] = controller._kkp_create_row
+    elif ((event is None or (controller.process is not None
+                             and expected.get(event['status']) != exit_code))
+          and not forced_upload_uncertain and not forced_audit_uncertain):
+        event = annotate_message(
+            {'job_id': controller.job_id, 'type': 'terminal', 'status': 'ERROR',
+             'percent': controller._percent, 'output': None,
+             'message': _worker_error_message(controller)}, controller.operation, local=True)
+        if controller._kkp_create_row:
+            event['kkp_create_row'] = controller._kkp_create_row
+    event = _validated_terminal_output(controller, event)
+    event = _publish_audit_catalog(controller, event)
+    return event
 
 
 class _JobLifecycleMixin:
@@ -760,53 +829,7 @@ class _JobLifecycleMixin:
                 if stream:
                     try:stream.close()
                     except OSError:pass
-        event=self._terminal
-        # Status harus cocok dengan kontrak operasi dan exit code;
-        # exit 0 sendiri belum membuktikan keberhasilan.
-        expected={'COMPLETE':0,'PARTIAL':2,'BLOCKED':3,'CANCELLED':4,'ERROR':1}
-        exit_mismatch = (
-            event is not None
-            and self.process is not None
-            and expected.get(event.get('status')) != exit_code
-        )
-        event, preserve_upload, forced_upload_uncertain = _preserved_upload_terminal(
-            self, event, exit_mismatch)
-        event, preserve_audit_save, forced_audit_uncertain = _preserved_audit_save_terminal(
-            self, event, exit_mismatch)
-        if self._cancel.is_set() and not preserve_upload and not preserve_audit_save:
-            event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'CANCELLED','percent':self._percent,
-                   'output':None,'message':('Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.'
-                                            if self.operation == 'kkp' else 'Unduhan KKP EWS dihentikan.'
-                                            if self.operation == 'kkp_ews' else 'Unggahan KKP EWS dihentikan.'
-                                            if self.operation == 'kkp_ews_upload' else
-                                            'Posting Program Pemeriksaan dihentikan.'
-                                            if self.operation == 'audit_program' and self._audit_program_save else
-                                            'Pembaruan daftar referensi Program Pemeriksaan dihentikan.'
-                                            if self.operation == 'audit_program' and self._audit_program_sync else
-                                            'Pemuatan data Program Pemeriksaan dihentikan.'
-                                            if self.operation == 'audit_program' else
-                                            'Dihentikan. Checkpoint lokal dipertahankan.')}, self.operation, local=True)
-            if self._kkp_create_row:
-                event['kkp_create_row']=self._kkp_create_row
-        elif ((event is None or (self.process is not None and expected.get(event['status'])!=exit_code))
-              and not forced_upload_uncertain and not forced_audit_uncertain):
-            event=annotate_message({'job_id':self.job_id,'type':'terminal','status':'ERROR','percent':self._percent,
-                   'output':None,'message':('Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.'
-                                            if self.operation == 'kkp' else 'Worker berakhir tanpa hasil KKP EWS terverifikasi.'
-                                            if self.operation == 'kkp_ews' else 'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.'
-                                            if self.operation == 'kkp_ews_upload' else
-                                            'Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.'
-                                            if self.operation == 'audit_program' and self._audit_program_save else
-                                            'Worker berhenti tanpa hasil pembaruan daftar referensi Program Pemeriksaan terverifikasi.'
-                                            if self.operation == 'audit_program' and self._audit_program_sync else
-                                            'Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.'
-                                            if self.operation == 'audit_program' else
-                                            'Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.')},
-                                   self.operation, local=True)
-            if self._kkp_create_row:
-                event['kkp_create_row']=self._kkp_create_row
-        event = self._validated_terminal_output(event)
-        event = self._publish_audit_catalog(event)
+        event = _decide_terminal(self, self._terminal, exit_code)
         self.process=None
         self._terminal=None
         self._kkp_create_row=0
@@ -873,7 +896,7 @@ class _JobLifecycleMixin:
             self._job=None
 
 
-class JobController(_JobLaunchMixin, _JobConsentMixin, _TerminalOutcomeMixin, _JobLifecycleMixin):
+class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
     def __init__(self,root,on_event):
         self.root=Path(root)
         self.on_event=on_event
