@@ -255,17 +255,18 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
 
 def test_builder_maps_all_reviewed_working_papers_and_clears_other_normal_rows():
     from spt_desktop.audit_program import AuditPosition
-    from spt_desktop.audit_program_api import validate_save_payload
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS, validate_save_payload
     from spt_desktop.audit_program_payload import (
-        _PLAN_COLLECTIONS, _URAIAN_COLLECTIONS, _WORKING_PAPER_ACCOUNT_PREFIX,
+        _PLAN_COLLECTIONS, _URAIAN_COLLECTIONS,
         _WORKING_PAPER_CODES, _WORKING_PAPER_SUFFIX, build_save_payload,
     )
 
+    account_prefixes = {spec.code: spec.account_prefix for spec in WORKING_PAPER_SPECS}
     assert set(_WORKING_PAPER_CODES.values()) == set(_PLAN_COLLECTIONS) == set(_URAIAN_COLLECTIONS)
     for label, code in _WORKING_PAPER_CODES.items():
         loaded = view_payload()
         position = AuditPosition(
-            label, 'ICT_RCITR', f'EWS_{_WORKING_PAPER_ACCOUNT_PREFIX[code]}_TOT01_ACC01',
+            label, 'ICT_RCITR', f'EWS_{account_prefixes[code]}_TOT01_ACC01',
         )
         envelope = build_save_payload(
             loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(working_papers=(label,), positions=(position,)),
