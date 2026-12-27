@@ -356,6 +356,9 @@ def test_raw_return_code_round_trips_through_draft_load_and_post(tmp_path):
     from spt_desktop.audit_program_payload import _return_code
 
     catalog = synthetic_sections()
+    # The stricter #610 schema resolves working papers through the frozen
+    # registry, so the synthetic catalog must expose a registered code.
+    catalog['working_papers'] = {'WP_ICT_CI_GTS': 'Kertas Kerja Sintetis'}
     paper = 'Kertas Kerja Sintetis'
     original = AuditDraft(
         case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
@@ -364,13 +367,14 @@ def test_raw_return_code_round_trips_through_draft_load_and_post(tmp_path):
     )
     save_draft(tmp_path / 'draft.json', original, catalog=catalog)
     record = json.loads((tmp_path / 'draft.json').read_text(encoding='utf-8'))
-    # The raw code is stored as the pair's stable code, not as a caption.
-    assert record['positions'][0]['return_type'] == {'code': 'TYPE_A', 'caption': 'TYPE_A'}
+    # The raw code is stored as the pair's stable code with the catalog
+    # caption, not as a self-caption.
+    assert record['positions'][0]['return_type'] == {'code': 'TYPE_A', 'caption': 'Caption A'}
     loaded = load_draft(tmp_path / 'draft.json', catalog=catalog)
     assert loaded.positions[0].return_type == 'Caption A'
     # Posting resolves the loaded caption back to the raw code, never to a
     # different key, because the catalog refuses cross-namespace collisions.
-    assert _return_code(loaded.positions[0].return_type, catalog) == 'TYPE_A'
+    assert _return_code(loaded.positions[0].return_type, paper, catalog) == 'TYPE_A'
 
 
 def test_self_code_caption_stays_supported_end_to_end(tmp_path):
@@ -385,6 +389,9 @@ def test_self_code_caption_stays_supported_end_to_end(tmp_path):
     assert result['techniques'] == {'TYPE_A': 'TYPE_A'}
 
     catalog = synthetic_sections()
+    # The stricter #610 schema resolves working papers through the frozen
+    # registry, so the synthetic catalog must expose a registered code.
+    catalog['working_papers'] = {'WP_ICT_CI_GTS': 'Kertas Kerja Sintetis'}
     catalog['return_sheet_types'] = {'TYPE_A': 'TYPE_A'}
     paper = 'Kertas Kerja Sintetis'
     original = AuditDraft(
