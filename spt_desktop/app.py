@@ -33,6 +33,7 @@ from .kkp_plan import preview_digest
 from .kkp_window import KkpWindow
 from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .audit_program_window import AuditProgramWindow
+from .app_resume_reader import _ResumeReadMixin
 from . import update_notice
 
 # Maintainer-approved personal OneDrive within the organizational Microsoft 365
@@ -994,59 +995,6 @@ def _handle_audit_program_event(app, event):
 
 
 class _KkpWindowsMixin:
-    def _start_resume_read(self, receive):
-        """Start one bounded read-only resume read off the Tk thread.
-
-        Validates the operator scope synchronously, then runs the owned
-        worker on a daemon thread and delivers exactly one outcome to
-        ``receive`` on the Tk thread: ``(npwp, year, rows, year_basis)`` on
-        success or ``(None, None, None, None)`` after any failure. Returns
-        ``(npwp, year)`` when started; raises ValueError for an invalid
-        scope or a busy controller. A newer read or disposal cancels and
-        reaps the previous one, and its outcome is discarded as stale.
-        """
-        npwp = self.npwp.get().strip()
-        year = self.year.get().strip()
-        if not re.fullmatch(r'[0-9]{16}', npwp) or not re.fullmatch(r'[0-9]{4}', year):
-            raise ValueError('NPWP atau tahun pajak belum lengkap untuk membaca resume.')
-        if self.controller.active:
-            raise ValueError('Saran dari data belum dapat dijalankan sekarang.')
-        previous = self._resume_read_cancel
-        if previous is not None:
-            previous.set()
-        cancelled = threading.Event()
-        self._resume_read_cancel = cancelled
-        work = queue.Queue(maxsize=1)
-
-        def read():
-            try:
-                rows, year_basis = self.controller.read_resume_rows(
-                    npwp, year, cancelled=cancelled.is_set)
-                work.put((npwp, year, rows, year_basis))
-            except (OSError, ValueError, RuntimeError):
-                work.put((None, None, None, None))
-
-        def poll():
-            if self._disposed or self._resume_read_cancel is not cancelled:
-                return  # Superseded by a newer read or disposed: discard.
-            try:
-                outcome = work.get_nowait()
-            except queue.Empty:
-                self.root.after(100, poll)
-                return
-            self._resume_read_cancel = None
-            if cancelled.is_set():
-                return  # Cancelled after completion; the result is stale.
-            receive(*outcome)
-
-        threading.Thread(target=read, name='spt-resume-reader', daemon=True).start()
-        self.root.after(100, poll)
-        return npwp, year
-
-    def _resume_scope(self):
-        """Return the main-window operator scope for suggestion binding."""
-        return self.npwp.get().strip(), self.year.get().strip()
-
     def show_audit_program(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
                 or self._tool_scope_dialog is not None):
@@ -1110,6 +1058,8 @@ class _KkpWindowsMixin:
         return True
 
     def _close_audit_program(self):
+        # Closing the editor cancels and reaps an in-flight resume read.
+        self._cancel_resume_read()
         editor = self._audit_program_window
         if (editor is not None and self.controller.active
                 and getattr(self.controller, 'operation', '') == 'audit_program'
@@ -1556,6 +1506,10 @@ class _JobControlMixin:
         self.stop_button.focus_set()
 
     def stop(self):
+        # The editor's Stop reaches the controller through this path; an
+        # in-flight resume read is not a controller job, so it is cancelled
+        # and reaped here explicitly.
+        self._cancel_resume_read()
         job_id = getattr(self.controller, 'job_id', None)
         if not self.controller.active:
             self._close_interaction()
@@ -1696,11 +1650,9 @@ class _LifecycleMixin:
         if self._disposed:
             return
         self._disposed = True
-        if self._resume_read_cancel is not None:
-            # Cancel and reap an in-flight resume read; its pending outcome
-            # is discarded by the poll callback through _disposed.
-            self._resume_read_cancel.set()
-            self._resume_read_cancel = None
+        # Cancel and reap an in-flight resume read; its pending outcome
+        # is discarded by the poll callback through _disposed.
+        self._cancel_resume_read()
         self._close_tool_scope_dialog()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
@@ -1739,6 +1691,10 @@ class _LifecycleMixin:
                 # Root teardown may already have removed the pending callback.
                 pass
             self._update_after = None
+        self._dispose_update_dialog()
+        self.view.dispose()
+
+    def _dispose_update_dialog(self):
         if self._update_dialog is not None:
             try:
                 self._update_dialog.destroy()
@@ -1746,7 +1702,6 @@ class _LifecycleMixin:
                 # Root teardown may already have destroyed this widget.
                 pass
             self._update_dialog = None
-        self.view.dispose()
 
     def request_close(self):
         if self._disposed or self._manual_prune_busy:
@@ -2727,6 +2682,7 @@ class App(
         _IncompleteCleanupMixin,
         _ToolWindowsMixin,
         _KkpWindowsMixin,
+        _ResumeReadMixin,
         _KkpEwsMixin,
         _KkpEwsUploadMixin,
         _KkpEwsUploadConfirmMixin,
