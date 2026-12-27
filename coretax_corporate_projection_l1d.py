@@ -194,7 +194,10 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
             **({'visibility_binding': proof['visibility_binding']} if 'visibility_binding' in proof else {})}
 
 
-_l1d_integer = _CODES.integer
+def _l1d_integer(value, *, nullish=False):
+    # Reviewed external interface: only the nullish switch is admitted; the
+    # bound helper's refuse_signed_zero knob stays internal to the leaf.
+    return _CODES.integer(value, nullish=nullish)
 
 
 def _l1d_source_contract(root, payload, event, proof):

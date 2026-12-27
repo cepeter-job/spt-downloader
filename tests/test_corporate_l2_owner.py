@@ -6,13 +6,13 @@ from copy import deepcopy
 
 import pytest
 
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l2 as l2_slice
 from coretax_json import _CorporateNumber as N, _UnsupportedMetadata
 from test_corporate_l2_projection import affiliate, form, shareholder
 
 
 def owner(value, **overrides):
-    helper = getattr(projection, 'project_l2_owner', None)
+    helper = getattr(l2_slice, 'project_l2_owner', None)
     assert callable(helper), 'Missing whole-owner L2 renderer'
     kwargs = {'tax_type': 'ICT_RCIT', 'locale': 'id-ID',
               'country_labels': {'ID': 'SYNTHETIC INDONESIA', 'SG': 'SYNTHETIC SINGAPORE'},
@@ -54,7 +54,7 @@ def test_populated_whole_owner_keeps_both_blocks_labels_duplicates_and_number_ty
     expected_paths = {('ListOfOwnership', body, index, key)
         for body in ('ListOfShareholders', 'InvestmentList')
         for index, row in enumerate(value[body]) for key in row}
-    expected_paths.update(('ListOfOwnership', key) for key in projection.L2_TOTALS)
+    expected_paths.update(('ListOfOwnership', key) for key in l2_slice.L2_TOTALS)
     assert {tuple(e['path']) for e in result['provenance']} == expected_paths
     assert len(result['provenance']) == len(expected_paths)
     assert any(e['path'][-1] == 'TotalPaidInCapitalPercentage'
@@ -158,7 +158,7 @@ def test_affiliate_fractional_rate_is_not_refused_for_binary_inexactness(token, 
 
 def test_displayed_totals_are_ordered_model_getters_not_stale_saved_aliases():
     value = populated()
-    for key in projection.L2_TOTALS:
+    for key in l2_slice.L2_TOTALS:
         value[key] = N('999')
     result = owner(value)
     a, b = result['tables']

@@ -80,7 +80,10 @@ L11B_KEYS = frozenset({
     'TotalBorrowingCosts', 'IsDocumentListForm', 'IsEbitdaManuallyEdited'})
 
 
-_l11b_amount = _CODES.integer
+def _l11b_amount(value):
+    # Reviewed one-argument interface: neither nullish nor refuse_signed_zero
+    # is admitted; None raises the reviewed L11-B type code.
+    return _CODES.integer(value)
 
 
 def project_l11b(form, *, tax_type, locale, null_defaults=False):

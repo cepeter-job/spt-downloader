@@ -7,13 +7,14 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11b as l11b_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_l11b_hydrated import bindings, packet, populated, selected_hydrated
 
 
 def inputs(monkeypatch, *, choice=True, part_ii=True, exact=True, legacy=False, rotated=False):
-    builds = dict(projection.L11B_CONTROL_BUILDS)
+    builds = dict(l11b_slice.L11B_CONTROL_BUILDS)
     if rotated:
         builds[next(iter(builds))] = 'a' * 64
     monkeypatch.setattr(projection, '_current_urls', lambda: tuple(builds))
@@ -25,7 +26,7 @@ def inputs(monkeypatch, *, choice=True, part_ii=True, exact=True, legacy=False, 
     cit = next(iter(builds))
     forms[0]['projection']['builds'] = {cit: builds[cit]}
     forms[-1]['projection'].update(builds=deepcopy(builds),
-        kind='corporate-l11b-hydrated-v2' if legacy else projection.L11B_CONTROL_KIND)
+        kind='corporate-l11b-hydrated-v2' if legacy else l11b_slice.L11B_CONTROL_KIND)
     number = adapter._CorporateNumber
     value = populated(IsDocumentListForm=choice, BorrowingCostExpense=number('400000' if part_ii else '1'))
     if not exact:
@@ -50,7 +51,7 @@ def decode(raw, record, forms):
 def test_v3_controls_extend_only_the_hydrated_contract(monkeypatch, choice, part_ii, exact):
     raw, record, forms = inputs(monkeypatch, choice=choice, part_ii=part_ii, exact=exact)
     result, section, report = decode(raw, record, forms)
-    assert report['kind'] == projection.L11B_CONTROL_KIND
+    assert report['kind'] == l11b_slice.L11B_CONTROL_KIND
     legacy_forms = deepcopy(forms)
     legacy_forms[-1]['projection']['kind'] = 'corporate-l11b-hydrated-v2'
     _, old_section, old_report = decode(raw, record, legacy_forms)

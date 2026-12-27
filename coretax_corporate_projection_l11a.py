@@ -233,7 +233,7 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
         raise _UnsupportedMetadata('unbound_corporate_l11a_catalog')
     if not entertainment_only and set(catalogs) != set(CORPORATE_L11A_REFERENCE_URLS):
         raise _UnsupportedMetadata('missing_corporate_l11a_catalogs')
-    result = _core.project_l11a(root.get(_L11A_ROOT), previous=previous_form, pages=pages,
+    result = project_l11a(root.get(_L11A_ROOT), previous=previous_form, pages=pages,
         headers=[t['headers'] for t in tables], footer_spans=[t['footer_spans'] for t in tables],
         tax_type=fields.get('TaxTypeCode'), locale=proof['locale'], timezone_name=proof['timezone'],
         labels={kind: catalog['lookups'] for kind, catalog in catalogs.items()}, entertainment_only=entertainment_only)
@@ -263,7 +263,10 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
             **({'visibility_binding': proof['visibility_binding']} if 'visibility_binding' in proof else {})}
 
 
-_l11a_integer = _CODES.integer
+def _l11a_integer(value, *, nullish=False):
+    # Reviewed external interface: only the nullish switch is admitted; the
+    # bound helper's refuse_signed_zero knob stays internal to the leaf.
+    return _CODES.integer(value, nullish=nullish)
 
 
 def _l11a_source_contract(form, *, pages, page_sources, index_present, event, catalogs,

@@ -4,7 +4,7 @@ from copy import deepcopy
 import pytest
 
 import coretax_browser as driver
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_induk as induk_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_induk_submitted import adapt, bindings, packet, source
@@ -111,7 +111,7 @@ def test_induk_optional_identity_state_is_original(state):
 
 @pytest.mark.parametrize('profile', ['identity', 'submitted'])
 def test_induk_contract_catches_projector_omission(monkeypatch, profile):
-    original = projection.project_induk
+    original = induk_slice.project_induk
 
     def omit(*args, **kwargs):
         result = original(*args, **kwargs)
@@ -119,7 +119,7 @@ def test_induk_contract_catches_projector_omission(monkeypatch, profile):
         result['provenance'].pop()
         return result
 
-    monkeypatch.setattr(projection, 'project_induk', omit)
+    monkeypatch.setattr(induk_slice, 'project_induk', omit)
     if profile == 'identity':
         forms = corpus.observed()
         result = adapter.adapt_corporate_detail(iter([corpus.primary()]), corpus.selected_record(),

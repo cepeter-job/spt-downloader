@@ -5,6 +5,7 @@ import json
 import pytest
 
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l4 as l4_slice
 from coretax_json import (_UnsupportedMetadata, _corporate_json, _corporate_request_key,
                           adapt_corporate_detail, has_audit_dump_tables)
 import support_json_corpus as corpus
@@ -13,7 +14,7 @@ from support_templates import section, source_run
 
 GRID = projection.CORPORATE_L4_GRID_URL
 FOOTER = projection.CORPORATE_L4_FOOTER_URL
-ROOT = projection.L4_ROOT
+ROOT = l4_slice.L4_ROOT
 A_HEADERS = ['NPWP PEMOTONG/PEMUNGUT', 'NAMA PEMOTONG/PEMUNGUT', 'KODE OBJEK PAJAK',
              'OBJEK PAJAK', 'DASAR PENGENAAN PAJAK (Rupiah)', 'TINGKAT (%)',
              'PPH FINAL TERUTANG (Rupiah)']
@@ -36,7 +37,7 @@ def footer(**overrides):
 
 
 def project(form=None, *, rows=None, footer_value=None, **options):
-    return projection.project_l4(_corporate_json(json.dumps(root() if form is None else form)),
+    return l4_slice.project_l4(_corporate_json(json.dumps(root() if form is None else form)),
         footer=_corporate_json(json.dumps(footer() if footer_value is None else footer_value)),
         pages=[{'offset': 0, 'rows': 10, 'total': len(rows or []),
                 'data': _corporate_json(json.dumps(rows or []))}],
@@ -103,7 +104,7 @@ def apply(binding=None, *, form=None, auxiliary=None):
         'JSON path', 'JSON type', 'Source value'], 'rows': [['/SYNTHETIC', 'null', '']]}]}
     before = deepcopy(value)
     try:
-        result = projection._apply_l4(binding, value, [binding],
+        result = l4_slice._apply_l4(binding, value, [binding],
             root={ROOT: _corporate_json(json.dumps(root() if form is None else form))},
             payload={'ReturnSheetStatusCode': 'SUBMITTED', 'ReturnSheetModel': 'NORMAL'},
             record=corpus.selected_record(), event={'frame_url': corpus.FRAME_URL, 'sequence': 1},
@@ -177,7 +178,7 @@ def test_unreviewed_currency_or_locale_refuses(options):
 def test_empty_grid_shape_stays_closed(changes):
     page = {'offset': 0, 'rows': 10, 'total': 0, 'data': [], **changes}
     with pytest.raises(_UnsupportedMetadata, match='incomplete_corporate_l4_pages'):
-        projection.project_l4(_corporate_json(json.dumps(root())),
+        l4_slice.project_l4(_corporate_json(json.dumps(root())),
             footer=_corporate_json(json.dumps(footer())), pages=[page],
             tax_type='ICT_RCIT', locale='id-ID')
 
@@ -191,12 +192,12 @@ def test_unknown_or_missing_root_contract_stays_unsupported(changes):
 def test_zero_lexemes_are_retained_and_signed_zero_refuses():
     form = _corporate_json(json.dumps(root()))
     form['TotalTaxBase'] = _corporate_json('0.000e+2')
-    result = projection.project_l4(form, footer=_corporate_json(json.dumps(footer())),
+    result = l4_slice.project_l4(form, footer=_corporate_json(json.dumps(footer())),
         pages=[{'offset': 0, 'rows': 10, 'total': 0, 'data': []}], tax_type='ICT_RCIT', locale='id-ID')
     assert next(e for e in result['provenance'] if e['path'] == [ROOT, 'TotalTaxBase'])['value'] == '0.000e+2'
     form['TotalTaxBase'] = _corporate_json('-0')
     with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l4_empty_total'):
-        projection.project_l4(form, footer=_corporate_json(json.dumps(footer())),
+        l4_slice.project_l4(form, footer=_corporate_json(json.dumps(footer())),
             pages=[{'offset': 0, 'rows': 10, 'total': 0, 'data': []}], tax_type='ICT_RCIT', locale='id-ID')
 
 

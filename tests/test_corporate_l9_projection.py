@@ -8,6 +8,7 @@ transports, so no proven cell value exists for them.
 
 GitHub-runner execution only: this module needs the browser-free corpus helpers.
 """
+import coretax_corporate_projection_l9 as l9_slice
 import importlib
 
 import pytest
@@ -43,7 +44,7 @@ def module_or(name):
 
 def form(**overrides):
     """Synthetic payload root; totals match the owner's own reductions."""
-    value = {name: _CorporateNumber('0') for name in module().L9_TABLE_TOTALS}
+    value = {name: _CorporateNumber('0') for name in l9_slice.L9_TABLE_TOTALS}
     value.update({
         'TotalTable1': _CorporateNumber('10000000'),
         'TotalTable2': _CorporateNumber('20000000'),
@@ -61,7 +62,7 @@ def form(**overrides):
 
 
 def project(payload=None, **overrides):
-    helper = getattr(module(), 'project_l9', None)
+    helper = getattr(l9_slice, 'project_l9', None)
     assert callable(helper), 'Missing reviewed L9 projection'
     options = {'tax_type': 'ICT_RCIT', 'locale': 'id-ID', 'migrated': False}
     options.update(overrides)
@@ -70,7 +71,7 @@ def project(payload=None, **overrides):
 
 def grid_declarations():
     declarations = []
-    for name, endpoint in module().L9_GRIDS:
+    for name, endpoint in l9_slice.L9_GRIDS:
         request = {'ReturnSheetRecordId': corpus.RECORD_ID, 'GroupType': name.rsplit('/', 1)[1],
                    'First': 0, 'Rows': 10, 'SortField': '', 'SortOrder': 1,
                    'Filters': {}, 'LanguageId': 'id-ID'}
@@ -137,7 +138,7 @@ def adapt(forms=None, payload=None, record=None):
 
 
 def test_every_template_caption_comes_from_one_proven_payload_control():
-    fields = module_or('L9_FIELDS')
+    fields = l9_slice.L9_FIELDS
     assert [name for name, _ in fields] == [
         'TotalFiscalDepreciationTangible', 'TotalCommercialDepreciationTangible',
         'DiferencesDepreciationTangible', 'TotalFiscalAmortization',
@@ -197,7 +198,7 @@ def live_form(**overrides):
     `TotalTable1..12`, so the fiscal tangible total carries a 0.21 residual
     against its whole-rupiah operand sum.
     """
-    value = {name: _CorporateNumber('0.0') for name in module().L9_TABLE_TOTALS}
+    value = {name: _CorporateNumber('0.0') for name in l9_slice.L9_TABLE_TOTALS}
     value.update({
         'TotalTable1': _CorporateNumber('264166766.0'),
         'TotalTable2': _CorporateNumber('73587500.0'),
@@ -217,7 +218,7 @@ def test_live_cent_level_recap_projects_natively_instead_of_falling_back():
     assert [field['value'] for field in result['fields']] == [
         '337.754.266,21', '559.277.996', '-221.523.729,79', '0', '0', '0']
     rules = [entry['rule'] for entry in result['provenance']
-             if entry['path'][-1] in dict(module().L9_FIELDS)]
+             if entry['path'][-1] in dict(l9_slice.L9_FIELDS)]
     assert rules == ['nonmigrated-reconciled-recap/angular-cents-id',
                      'nonmigrated-reconciled-recap/angular-integer-id',
                      'nonmigrated-reconciled-recap/angular-cents-id',
@@ -466,9 +467,9 @@ def test_projected_l9_keeps_all_custody_tables_and_reports_partial():
     assert result['eligible'] and result['coverage']['complete'], result['reason']
     section, = [item for item in result['sections'] if item['name'] == 'L9']
     assert len(section['tables']) == 13
-    assert [t['name'] for t in section['tables'][1:]] == [name for name, _ in module().L9_GRIDS]
+    assert [t['name'] for t in section['tables'][1:]] == [name for name, _ in l9_slice.L9_GRIDS]
     assert [field['field'] for field in section['fields']] == [
-        name for name, _ in module_or('L9_FIELDS')]
+        name for name, _ in l9_slice.L9_FIELDS]
     assert section['projection_complete'] is False
     assert section['projection_reason'] == 'unprojected_l9_grid_rows'
     assert has_audit_dump_tables(result['sections']) is True

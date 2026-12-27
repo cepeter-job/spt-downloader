@@ -13,8 +13,6 @@ code). Product execution is GitHub-runner-only; these are synthetic leaf
 checks with no browser, capture or workbook.
 """
 from decimal import Decimal
-import importlib
-import inspect
 
 import pytest
 
@@ -22,6 +20,7 @@ from coretax_json import _CorporateNumber, _UnsupportedMetadata
 import coretax_corporate_projection as projection
 import coretax_corporate_projection_base as base
 import coretax_corporate_projection_l11a as l11a_slice
+import coretax_corporate_projection_l11b as l11b_slice
 import coretax_corporate_projection_l11c as l11c_slice
 import coretax_corporate_projection_l1d as l1d_slice
 import coretax_corporate_projection_l3 as l3_slice
@@ -149,6 +148,42 @@ def test_l11c_integer_wrapper_keeps_external_nullish_and_reviewed_codes():
         l11c_slice._l11c_integer(_CorporateNumber('1000000000000000'))  # over the 15-digit bound
 
 
+@pytest.mark.parametrize('wrapper,type_code', [
+    (l3_slice._l3_integer, 'unsupported_corporate_l3_number_type'),
+    (l1d_slice._l1d_integer, 'unsupported_corporate_l1d_numeric_type'),
+    (l11a_slice._l11a_integer, 'unsupported_corporate_l11a_number_type'),
+], ids=['l3', 'l1d', 'l11a'])
+def test_nullish_integer_wrappers_keep_reviewed_interface(wrapper, type_code):
+    # L3/L1-D/L11-A expose exactly the original (value, *, nullish=False)
+    # interface: the nullish switch keeps its reviewed None-becomes-zero
+    # behavior, while the bound helper's refuse_signed_zero knob stays
+    # internal to the leaf and must not leak to callers.
+    assert wrapper(_CorporateNumber('123')) == 123
+    assert wrapper(None, nullish=True) == 0
+
+    with pytest.raises(_UnsupportedMetadata, match='^' + type_code + '$'):
+        wrapper(None)  # nullish defaults to False: None is not zero unless requested
+
+    with pytest.raises(TypeError):
+        wrapper(_CorporateNumber('123'), refuse_signed_zero=True)
+
+
+def test_l11b_amount_wrapper_keeps_one_argument_interface():
+    # The original L11-B helper took only the value: neither nullish nor
+    # refuse_signed_zero is admitted, and None raises the reviewed type code.
+    assert l11b_slice._l11b_amount(_CorporateNumber('123')) == 123
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsupported_corporate_l11b_amount_type$'):
+        l11b_slice._l11b_amount(None)
+
+    with pytest.raises(TypeError):
+        l11b_slice._l11b_amount(_CorporateNumber('123'), nullish=True)
+
+    with pytest.raises(TypeError):
+        l11b_slice._l11b_amount(_CorporateNumber('123'), refuse_signed_zero=True)
+
+
 def test_ordered_sum_raises_at_first_crossing_before_later_cancellation():
     # The bound is checked after every addition, not against the final total.
     # [MAX, +1, -1] ends exactly at MAX, but the +1 crosses after the second add
@@ -201,28 +236,3 @@ def test_extreme_exponent_tokens_use_the_reviewed_precision_refusal(coerce, code
     with pytest.raises(_UnsupportedMetadata, match='^' + code + '$'):
         coerce(_CorporateNumber(token))
 
-
-def test_every_dispatch_row_resolves_to_an_entry_accepting_dispatcher_kwargs():
-    # The dispatcher passes binding/section/observed_forms positionally and
-    # root/payload/record/event plus the row's packet kwargs and contracts by
-    # keyword. Bind against each real entry signature so a row can never drift
-    # to a wrong module, wrong entry name or wrong kwarg name.
-    for label, row in projection._DISPATCH.items():
-        module_name, entry_name, packet_keys, pass_contracts = row
-        module = importlib.import_module(module_name)
-        entry = getattr(module, entry_name)
-        signature = inspect.signature(entry)
-        params = signature.parameters
-
-        assert list(params)[:3] == ['binding', 'section', 'observed_forms'], label
-        for name in ('binding', 'section', 'observed_forms'):
-            assert params[name].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD, (label, name)
-        for name in ('root', 'payload', 'record', 'event'):
-            assert name in params, (label, name)
-            assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, (label, name)
-
-        kwargs = {name: None for name in packet_keys}
-        if pass_contracts:
-            kwargs['contracts'] = None
-        signature.bind(None, None, None, root=None, payload=None, record=None,
-                       event=None, **kwargs)

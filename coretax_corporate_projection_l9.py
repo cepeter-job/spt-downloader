@@ -32,21 +32,23 @@ _CODES = bind_form_codes(
     decimal_error_code='unsupported_corporate_l9_amount_precision',
     decimal_exception_code='unsupported_corporate_l9_amount_precision')
 
-# The compatibility core stays as _core only for the late-bound
-# _current_urls/_corporate_pins pin/url verification in _apply_l9 (the
-# observer/pin tests monkeypatch projection._current_urls and
-# projection._corporate_pins) and for the inline lazy
-# _core.project_l9_grid(...) self-call in _apply_l9_details, which stays on the
-# core wrapper until the endgame dispatcher/export removal. Unlike l8 there is
-# no core-resident shared integer helper: l9 uses _corporate_integer, _decimal,
-# _number and _MAX_INTEGER directly, so no `= _core.<helper>` bridge aliases
-# remain. _project_corporate_catalog is direct-imported from its l11c leaf
-# owner; l9 has no bind_corporate_reference_catalogs call (the observer test
-# patches projection.bind_corporate_reference_catalogs for the L3 path only),
-# so no late-bound bind seam is needed. The core apply_projections dispatcher
-# reaches _apply_l9 through the core wrapper; project_l9 and the grid/contract
-# helpers are local same-module calls. The endgame removes the remaining _core
-# pin/url/grid seams together with the wrapper/export bridge.
+# Endgame ownership: the project_l9_grid self-call in _apply_l9_details is a
+# bare same-module call, so the grid/consumer tests patch this l9 module;
+# _project_corporate_catalog is direct-imported from its l11c leaf owner; and
+# the core apply_projections dispatcher imports _apply_l9 from this slice at
+# call time instead of going through a lazy core wrapper. l9 has no
+# bind_corporate_reference_catalogs call (the observer test patches the l11c
+# owner for the L3 path only), so no late-bound bind seam is needed. Unlike l8
+# there is no core-resident shared integer helper: l9 uses
+# _corporate_integer, _decimal, _number and _MAX_INTEGER directly, so no
+# `= _core.<helper>` bridge aliases remain.
+#
+# The compatibility core stays as _core only for the deferred shared-helper /
+# dispatcher endgame: the late-bound _current_urls/_corporate_pins pin/url
+# verification in _apply_l9. Those are canonical coretax_corporate_projection_base
+# names eagerly re-exported on the core module (not part of the removed lazy
+# bridge), and the observer/pin tests monkeypatch projection._current_urls and
+# projection._corporate_pins, so the _core. access preserves that patch seam.
 
 L9_ROOT = 'RecapitulationFiscalDepreciationAmortization'
 # Approved L9 recap totals: template sheet rows 226..228 and 259..261 hold these
@@ -307,7 +309,7 @@ def _apply_l9_details(binding, section, evidence, *, root, record, event,
     semantic, unresolved, reasons = [], [], {}
     for index, (name, _) in enumerate(L9_GRIDS):
         try:
-            result = _core.project_l9_grid(index=index, pages=pages[index], total=root[L9_ROOT][L9_TABLE_TOTALS[index]],
+            result = project_l9_grid(index=index, pages=pages[index], total=root[L9_ROOT][L9_TABLE_TOTALS[index]],
                 headers=tables[index]['headers'], footer_spans=tables[index]['footer_spans'],
                 tax_type=record['source_fields'].get('TaxTypeCode'), locale=proof['locale'],
                 timezone_name=proof['timezone'], labels=labels,
