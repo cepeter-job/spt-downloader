@@ -1331,11 +1331,17 @@ class _AuditProgramSuggestions:
 
     The reader runs off the Tk thread: ``_resume_reader(receive)`` starts
     one bounded read and later delivers ``receive(npwp, year, rows,
-    year_basis)`` exactly once on the Tk thread. The pending read and the
-    opened dialog are bound to the editor provenance captured at suggest
-    time (main-window NPWP/year via the scope probe, loaded case link and
-    the catalog object); stale arrivals and stale Apply refuse instead of
-    touching a draft that moved on.
+    year_basis)`` exactly once on the Tk thread — ``(npwp, year, rows,
+    year_basis)`` on success or ``(npwp, year, None, None)`` as an explicit
+    failure outcome that is reported as the suggest error. The pending read
+    and the opened dialog are bound to the editor provenance captured at
+    suggest time: the operator NPWP/year actually read (via the scope
+    probe), the loaded case link with the actual case_url and period field
+    values, and the catalog object. The case URL alone never proves the
+    taxpayer — a changed operator scope, an edited case link or period, or
+    a different catalog refuse; a fresh successful load of the same case
+    repopulates the same values and re-validates Apply. Stale arrivals and
+    stale Apply refuse instead of touching a draft that moved on.
     """
 
     def _suggest_from_data(self):
@@ -1350,8 +1356,19 @@ class _AuditProgramSuggestions:
         except (OSError, ValueError):
             self.status.set(copy_text('audit_program.suggest.error'))
             return
-        self._suggest_scope = (scope[0], scope[1], self._loaded_case_url,
+        self._suggest_scope = (scope[0], scope[1], self._case_provenance(),
                                self._catalog)
+
+    def _case_provenance(self):
+        """Return the case identity the suggestions were produced for.
+
+        The loaded case link alone does not prove the taxpayer: the actual
+        case_url and period field values are bound too, so editing either
+        after the read refuses, while a fresh successful load of the same
+        case repopulates the same values and re-validates Apply.
+        """
+        return (self._loaded_case_url, self.fields['case_url'].get(),
+                self.fields['period_start'].get(), self.fields['period_end'].get())
 
     def _suggest_scope_current(self):
         """Return whether the scope bound at suggest time still matches."""
@@ -1360,18 +1377,20 @@ class _AuditProgramSuggestions:
             return False
         if self._resume_scope is not None and self._resume_scope() != scope[:2]:
             return False
-        return scope[2] == self._loaded_case_url and scope[3] is self._catalog
+        return scope[2] == self._case_provenance() and scope[3] is self._catalog
 
     def _receive_suggestions(self, npwp, year, rows, year_basis):
         try:
             alive = self.winfo_exists()
         except tk.TclError:
             return
-        if not alive or npwp is None or self._state.busy or not self._suggest_scope_current():
-            # Stale result: the editor closed, the scope moved, another
-            # phase started, or the read failed after scope drift.
+        if not alive or self._state.busy or not self._suggest_scope_current():
+            # Stale result: the editor closed, the scope moved, or another
+            # phase started.
             return
         if rows is None:
+            # Explicit failure outcome from the reader: report the error
+            # instead of silently treating it as a stale arrival.
             self.status.set(copy_text('audit_program.suggest.error'))
             return
         suggestions = suggest_from_resume(rows, catalog=self._catalog,
@@ -1397,10 +1416,18 @@ class _AuditProgramSuggestions:
     def _show_suggestions(self, suggestions):
         dialog = tk.Toplevel(self)
         self._suggestion_dialog = dialog
+        # Like every tracked dialog, creation and destruction synchronize the
+        # state machine's dialog flag so action_allowed assertions hold.
+        self._editor_dialog_open()
 
         def release_editor(event):
             if event.widget is dialog:
                 self._suggestion_dialog = None
+                try:
+                    self._editor_dialog_open()
+                except tk.TclError:
+                    # Root teardown may already have destroyed the editor.
+                    pass
 
         dialog.bind('<Destroy>', release_editor)
         dialog.transient(self)
