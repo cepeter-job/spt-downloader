@@ -17,12 +17,15 @@ from decimal import Decimal
 import pytest
 
 from coretax_json import _CorporateNumber, _UnsupportedMetadata
+import coretax_corporate_projection as projection
 import coretax_corporate_projection_base as base
 import coretax_corporate_projection_l11a as l11a_slice
+import coretax_corporate_projection_l11b as l11b_slice
 import coretax_corporate_projection_l11c as l11c_slice
 import coretax_corporate_projection_l1d as l1d_slice
 import coretax_corporate_projection_l3 as l3_slice
 import coretax_corporate_projection_l4 as l4_slice
+import coretax_corporate_projection_l9 as l9_slice
 
 
 @pytest.mark.parametrize('coerce,type_code,precision_code', [
@@ -117,6 +120,11 @@ def test_l11c_integer_wrapper_keeps_external_nullish_and_reviewed_codes():
     assert l11c_slice._l11c_integer(_CorporateNumber('999999999999999')) == 999999999999999
     assert l11c_slice._l11c_integer(_CorporateNumber('-999999999999999')) == -999999999999999
 
+    with pytest.raises(TypeError):
+        # The one-argument wrapper must not leak the bound helper's optional
+        # nullish keyword to callers.
+        l11c_slice._l11c_integer(_CorporateNumber('123'), nullish=True)
+
     with pytest.raises(_UnsupportedMetadata,
                        match='^unsupported_corporate_l11c_number_type$'):
         l11c_slice._l11c_integer(123)  # a plain int is not the native JSON token type
@@ -138,6 +146,42 @@ def test_l11c_integer_wrapper_keeps_external_nullish_and_reviewed_codes():
     with pytest.raises(_UnsupportedMetadata,
                        match='^unsupported_corporate_l11c_number_precision$'):
         l11c_slice._l11c_integer(_CorporateNumber('1000000000000000'))  # over the 15-digit bound
+
+
+@pytest.mark.parametrize('wrapper,type_code', [
+    (l3_slice._l3_integer, 'unsupported_corporate_l3_number_type'),
+    (l1d_slice._l1d_integer, 'unsupported_corporate_l1d_numeric_type'),
+    (l11a_slice._l11a_integer, 'unsupported_corporate_l11a_number_type'),
+], ids=['l3', 'l1d', 'l11a'])
+def test_nullish_integer_wrappers_keep_reviewed_interface(wrapper, type_code):
+    # L3/L1-D/L11-A expose exactly the original (value, *, nullish=False)
+    # interface: the nullish switch keeps its reviewed None-becomes-zero
+    # behavior, while the bound helper's refuse_signed_zero knob stays
+    # internal to the leaf and must not leak to callers.
+    assert wrapper(_CorporateNumber('123')) == 123
+    assert wrapper(None, nullish=True) == 0
+
+    with pytest.raises(_UnsupportedMetadata, match='^' + type_code + '$'):
+        wrapper(None)  # nullish defaults to False: None is not zero unless requested
+
+    with pytest.raises(TypeError):
+        wrapper(_CorporateNumber('123'), refuse_signed_zero=True)
+
+
+def test_l11b_amount_wrapper_keeps_one_argument_interface():
+    # The original L11-B helper took only the value: neither nullish nor
+    # refuse_signed_zero is admitted, and None raises the reviewed type code.
+    assert l11b_slice._l11b_amount(_CorporateNumber('123')) == 123
+
+    with pytest.raises(_UnsupportedMetadata,
+                       match='^unsupported_corporate_l11b_amount_type$'):
+        l11b_slice._l11b_amount(None)
+
+    with pytest.raises(TypeError):
+        l11b_slice._l11b_amount(_CorporateNumber('123'), nullish=True)
+
+    with pytest.raises(TypeError):
+        l11b_slice._l11b_amount(_CorporateNumber('123'), refuse_signed_zero=True)
 
 
 def test_ordered_sum_raises_at_first_crossing_before_later_cancellation():
@@ -177,3 +221,18 @@ def test_ordered_sum_preserves_decimal_accumulation_without_int_cast():
     with pytest.raises(_UnsupportedMetadata, match='^sentinel_decimal_sum$'):
         base.coerce_ordered_sum(
             [Decimal('999999999999999'), Decimal('1')], code='sentinel_decimal_sum')
+
+
+@pytest.mark.parametrize('coerce,code', [
+    (projection._integer, 'unsupported_corporate_l7_numeric_precision'),
+    (projection._l8_integer, 'unsupported_corporate_l8_numeric_precision'),
+    (l9_slice._l9_amount, 'unsupported_corporate_l9_amount_precision'),
+], ids=['l7', 'l8', 'l9'])
+@pytest.mark.parametrize('token', ['1e1000000', '-1e1000000'])
+def test_extreme_exponent_tokens_use_the_reviewed_precision_refusal(coerce, code, token):
+    # Decimal('1e1000000') is finite, but abs() overflows the default context
+    # (Emax 999999). L7/L8/L9 historically mapped that DecimalException to
+    # their reviewed precision code; the bound helpers keep that mapping.
+    with pytest.raises(_UnsupportedMetadata, match='^' + code + '$'):
+        coerce(_CorporateNumber(token))
+
