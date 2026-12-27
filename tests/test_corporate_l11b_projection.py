@@ -1,4 +1,5 @@
 """Conservative L11-B projection. GitHub-runner execution only."""
+import coretax_corporate_projection_l11b as l11b_slice
 from copy import deepcopy
 import importlib
 from pathlib import Path
@@ -36,7 +37,7 @@ def form(**overrides):
 
 
 def project(value=None, **overrides):
-    return module().project_l11b(form() if value is None else value,
+    return l11b_slice.project_l11b(form() if value is None else value,
                                 **{'tax_type': 'ICT_RCIT', 'locale': 'id-ID', **overrides})
 
 
@@ -110,7 +111,7 @@ def test_only_unconditional_grid_uses_the_exact_template_header():
         book.close()
     while headers and headers[-1] is None:
         headers.pop()
-    assert table['headers'] == headers == module().L11B_COST_HEADERS
+    assert table['headers'] == headers == l11b_slice.L11B_COST_HEADERS
     assert table['rows'] == [['SYNTHETIC LENDER', '1.000', '80', '50', '30'],
                              ['JUMLAH', '1.000', '80', '50', '30']]
     assert table['footer'] == [table['rows'][-1]]
@@ -250,7 +251,7 @@ def test_proof_requires_exact_pins_route_and_shape(defect):
     else:
         binding['grids'] = [1]
     with pytest.raises(_UnsupportedMetadata, match='^unverified_corporate_l11b_binding$'):
-        module()._apply_l11b(binding, {}, forms, root={}, payload={}, record=selected(),
+        l11b_slice._apply_l11b(binding, {}, forms, root={}, payload={}, record=selected(),
                             event={'frame_url': route(), 'sequence': 1})
 
 

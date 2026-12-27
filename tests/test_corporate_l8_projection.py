@@ -6,7 +6,7 @@ import pytest
 from openpyxl import load_workbook
 
 import coretax
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l8 as l8_slice
 from coretax_json import _UnsupportedMetadata, _corporate_json
 from support_json_corpus import Number, wire
 from support_templates import section, source_run
@@ -53,7 +53,7 @@ def inputs(*, turnover=100000, taxable=12345, year=2025):
 
 
 def project(form, main_form, *, period_year=2025, **overrides):
-    function = getattr(projection, 'project_l8', None)
+    function = getattr(l8_slice, 'project_l8', None)
     assert callable(function), 'L8 pure source projector is not implemented'
     options = {'headers': deepcopy(HEADERS), 'footer_spans': [[1, 1, 1]],
                'tax_type': 'ICT_RCIT', 'locale': 'id-ID'}

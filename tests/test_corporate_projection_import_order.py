@@ -28,11 +28,18 @@ SLICES = {
 
 @pytest.mark.parametrize('module,name', SLICES.items())
 def test_slice_imports_first_without_partial_compatibility_cycle(module, name):
+    # Endgame: the lazy core bridge (registries, wrappers, module __getattr__)
+    # is removed. Importing any slice first must still load cleanly: slices
+    # back-edge to core only for resident helpers, and core never imports a
+    # form slice at module top level (the apply_projections dispatcher resolves
+    # slices at call time). The entrypoint is the slice's own callable and core
+    # finishes initializing with its residents/dispatcher, no partial cycle.
     code = (
         f'import {module} as slice_module\n'
         'import coretax_corporate_projection as core\n'
-        f'assert core.{name} is slice_module.{name}\n'
-        f'assert callable(getattr(core, {name!r}))\n'
+        f'assert callable(getattr(slice_module, {name!r}))\n'
+        'assert callable(core.apply_projections)\n'
+        'assert core.BUILD_DIGESTS\n'
     )
     result = subprocess.run([sys.executable, '-c', code], cwd=ROOT,
                             capture_output=True, text=True, timeout=120)
@@ -40,12 +47,19 @@ def test_slice_imports_first_without_partial_compatibility_cycle(module, name):
 
 
 def test_compatibility_module_imports_slices_in_any_order():
+    # Core first, then every form slice in one fresh process: no import-order
+    # failure, core residents/dispatcher are present, and each slice entrypoint
+    # is callable on its owning slice module (no lazy core re-export).
     code = (
         'import coretax_corporate_projection as core\n'
-        'assert core.project_l10c and core.project_l11b and core.project_l11c\n'
-        'assert core.project_induk and core.project_l3 and core.project_l11a\n'
-        'assert core.L11B_CONTROL_KIND\n'
-        + ''.join(f'import {module}\n' for module in SLICES)
+        'import importlib\n'
+        'assert callable(core.apply_projections)\n'
+        'assert core.BUILD_DIGESTS\n'
+        + ''.join(
+            f'mod = importlib.import_module({module!r})\n'
+            f'assert callable(getattr(mod, {name!r}))\n'
+            for module, name in SLICES.items()
+        )
     )
     result = subprocess.run([sys.executable, '-c', code], cwd=ROOT,
                             capture_output=True, text=True, timeout=120)

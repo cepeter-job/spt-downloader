@@ -755,7 +755,7 @@ def has_audit_dump_tables(sections, *, provenance=None):
         if section.get('unprojected_grids'):
             return True
         if section.get('name') == 'L10-B':
-            from coretax_corporate_projection import l10b_nondisplay_covered
+            from coretax_corporate_projection_l10b import l10b_nondisplay_covered
             if not l10b_nondisplay_covered(section, provenance):
                 return True
             continue

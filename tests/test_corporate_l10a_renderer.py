@@ -81,7 +81,7 @@ def test_nullish_zero_inside_pipe_is_not_nullish_zero_in_the_active_grid(browser
 
 
 def test_decimal_and_precision_threshold_inventory_matches_independent_pinned_framework(browser):
-    from coretax_corporate_projection import _l10a_number
+    from coretax_corporate_projection_l10a import _l10a_number
     from coretax_json import _CorporateNumber
 
     wires = [sign + integer + '.' + fraction

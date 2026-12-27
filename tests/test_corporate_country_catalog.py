@@ -9,7 +9,7 @@ from test_corporate_l11c_native import catalog
 
 
 def project(payload=None, **options):
-    helper = getattr(importlib.import_module('coretax_corporate_projection'), 'project_countries', None)
+    helper = getattr(importlib.import_module('coretax_corporate_projection_l11c'), 'project_countries', None)
     assert callable(helper), 'Missing source-bound corporate country catalog projection'
     return helper(catalog() if payload is None else payload, **options)
 

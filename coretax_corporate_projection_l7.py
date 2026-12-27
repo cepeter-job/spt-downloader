@@ -3,12 +3,14 @@ import re
 
 import coretax_corporate_projection as _core
 from coretax_corporate_projection_base import (
-    _MAX_INTEGER,
     _closed_form_complete,
     _closed_form_expectation,
+    bind_form_codes,
 )
 from coretax_json import _CorporateNumber, _UnsupportedMetadata
 from coretax_masa_bindings import _evidence, _number
+
+_CODES = bind_form_codes(sum_code='unsafe_corporate_l7_ordered_total')
 
 # The compatibility core stays as _core for the late-bound
 # _current_urls/_corporate_pins pin/url calls in _l7_negative_profile (the
@@ -177,9 +179,7 @@ def project_l7(form, *, main_form, period_year, headers, footer_spans, tax_type,
     for index, source in enumerate(form[L7_BODY]):
         values = [_integer(source[key]) for key in row_keys[1:]]
         for column, value in enumerate(values[1:]):
-            totals[column] += value
-            if abs(totals[column]) > _MAX_INTEGER:
-                raise _UnsupportedMetadata('unsafe_corporate_l7_ordered_total')
+            totals[column] = _CODES.add(totals[column], value)
         profit = main_value if index == first_current and values[0] == 0 else source['FiscalNetProfitIncome']
         rendered = [str(index + 1), str(source['TaxYear']),
                     _number(profit, 0, locale=locale),

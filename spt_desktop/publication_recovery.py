@@ -5,7 +5,6 @@ filesystem moves into one atomic transaction or guarantee storage hardware.
 """
 from contextlib import ExitStack
 import errno
-import json
 import os
 from pathlib import Path
 import re
@@ -15,8 +14,7 @@ import uuid
 
 from .output_windows import DirectoryGuard, delete_verified, locked_file
 from .paths import SPT_EXPORT_FOLDER, unified_year_folder
-from coretax_run_json import (RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE, RunJsonTooLarge,
-                              decode_run_json)
+from coretax_run_json import RUN_JSON_MAX_BYTES, read_json_checkpoint
 
 
 _MAX_MANIFEST = 64 * 1024 * 1024
@@ -33,13 +31,9 @@ def _write(path, value):
 
 def _read(path, *, max_bytes=_MAX_MANIFEST):
     with locked_file(path) as stream:
-        raw = stream.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        if Path(path).name == 'run.json':
-            raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
-        raise ValueError('Publication recovery manifest is too large')
-    # run.json keeps the strict UTF-8 contract; journals retain their parser.
-    value = decode_run_json(raw) if Path(path).name == 'run.json' else json.loads(raw)
+        value, _raw = read_json_checkpoint(
+            stream, filename=Path(path).name, max_bytes=max_bytes,
+            other_too_large='Publication recovery manifest is too large')
     if not isinstance(value, dict):
         raise ValueError('Invalid publication recovery manifest')
     return value

@@ -3,6 +3,7 @@
 Every displayed amount maps to one literal payload control of the pinned L6
 owner, and the two subtractions that owner performs are re-checked exactly.
 """
+import coretax_corporate_projection_l6 as l6_slice
 import importlib
 
 import pytest
@@ -33,7 +34,7 @@ def form(**overrides):
 
 
 def project(payload=None, **overrides):
-    helper = getattr(module(), 'project_l6', None)
+    helper = getattr(l6_slice, 'project_l6', None)
     assert callable(helper), 'Missing reviewed L6 projection'
     options = {'tax_type': 'ICT_RCIT', 'locale': 'id-ID'}
     options.update(overrides)
@@ -58,7 +59,7 @@ def observed():
 def payload_form(l6=None):
     """Same amounts, but wired as raw JSON number tokens for the adapter."""
     value = dict(form() if l6 is None else l6)
-    for name, _ in module().L6_FIELDS:
+    for name, _ in l6_slice.L6_FIELDS:
         value[name] = corpus.Number(str(value[name]))
     return value
 
@@ -76,7 +77,7 @@ def adapt(forms=None, payload=None, record=None):
 
 
 def test_every_template_caption_comes_from_one_proven_payload_control():
-    fields = getattr(module(), 'L6_FIELDS', None)
+    fields = getattr(l6_slice, 'L6_FIELDS', None)
     assert fields is not None, 'Missing reviewed L6 caption map'
     result = project()
     assert [field['field'] for field in result['fields']] == [name for name, _ in fields]
@@ -110,7 +111,7 @@ def test_all_edit_flags_keep_typed_source_provenance():
     result = project(form(IncomeAsTheBasisOfInstallmentEdited=True))
     flags = {entry['path'][-1]: entry for entry in result['provenance']
              if entry['type'] == 'boolean'}
-    assert set(flags) == set(module().L6_EDIT_FLAGS)
+    assert set(flags) == set(l6_slice.L6_EDIT_FLAGS)
     assert flags['IncomeAsTheBasisOfInstallmentEdited']['value'] is True
     assert flags['IncomeTaxPayableEdited']['value'] is False
     assert all(entry['path'][0] == 'FiscalYearIncomeTax' for entry in flags.values())
@@ -212,10 +213,10 @@ def test_projected_l6_section_replaces_the_dump_and_reports_complete():
     assert result['eligible'] and result['coverage']['complete'], result['reason']
     section, = [item for item in result['sections'] if item['name'] == 'L6']
     assert section['tables'] == []
-    assert [field['field'] for field in section['fields']] == [name for name, _ in module().L6_FIELDS]
+    assert [field['field'] for field in section['fields']] == [name for name, _ in l6_slice.L6_FIELDS]
     projected, = [item for item in result['provenance']['projections'] if item['form'] == 'L6']
     assert projected['kind'] == 'corporate-l6-v1'
-    assert len(projected['values']) == len(module().L6_FIELDS) + len(module().L6_EDIT_FLAGS)
+    assert len(projected['values']) == len(l6_slice.L6_FIELDS) + len(l6_slice.L6_EDIT_FLAGS)
     assert {tuple(entry['path']) for entry in projected['values']} == {
         ('FiscalYearIncomeTax', key) for key in form()}
 

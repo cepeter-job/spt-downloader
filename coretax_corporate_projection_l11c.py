@@ -10,7 +10,7 @@ from coretax_corporate_projection_base import (
     _closed_form_expectation,
     _corporate_pins,
     _current_urls,
-    coerce_integer,
+    bind_form_codes,
 )
 from coretax_json import (
     CORPORATE_COUNTRY_REFERENCE_URL,
@@ -32,6 +32,11 @@ from coretax_json import (
     _select_reference_version,
 )
 from coretax_masa_bindings import _decimal, _evidence, _number
+
+_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l11c_number_type',
+    integer_precision='unsupported_corporate_l11c_number_precision',
+    sum_code='unsafe_corporate_l11c_ordered_total')
 
 L11C_ROOT, L11C_BODY = 'L11CFormData', 'ForeignPrivateDebtReports'
 L11C_AMOUNTS = ('DebtPrincipalBeginningOfYear', 'AdditionOfDebtPrincipal',
@@ -57,10 +62,7 @@ def _l11c_integer(value):
     # No nullish kwarg: body/render sites normalize None externally, while the
     # unguarded total-reconciliation site lets None raise the type code; the
     # base default (nullish=False) preserves both reviewed paths.
-    return coerce_integer(
-        value,
-        type_code='unsupported_corporate_l11c_number_type',
-        precision_code='unsupported_corporate_l11c_number_precision')
+    return _CODES.integer(value)
 
 
 def _l11c_date(value):
@@ -237,9 +239,7 @@ def project_l11c(form, *, headers, footer_spans, tax_type, locale, timezone_name
             if key in L11C_AMOUNTS:
                 number = 0 if value is None else _l11c_integer(value)
                 position = L11C_AMOUNTS.index(key)
-                sums[position] += number
-                if abs(sums[position]) > _MAX_INTEGER:
-                    raise _UnsupportedMetadata('unsafe_corporate_l11c_ordered_total')
+                sums[position] = _CODES.add(sums[position], number)
                 digits = 2 if key == 'DebtPrincipalEndOfYear' else 0
                 text = _number(str(number), digits, locale=locale)
                 entry['rule'] = 'nullish-zero/angular-number-id' if value is None else 'angular-number-id'

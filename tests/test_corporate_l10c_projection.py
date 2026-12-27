@@ -30,7 +30,7 @@ def source():
 
 
 def project(form=None, **overrides):
-    helper = getattr(importlib.import_module('coretax_corporate_projection'), 'project_l10c', None)
+    helper = getattr(importlib.import_module('coretax_corporate_projection_l10c'), 'project_l10c', None)
     assert callable(helper), 'Missing populated L10-C candidate renderer'
     options = {'headers': list(HEADERS), 'footer_spans': [], 'tax_type': 'ICT_RCIT',
                'locale': 'id-ID', 'labels': {
@@ -133,7 +133,7 @@ def test_candidate_closed_shape_never_drops_unknown_original_content(defect):
     elif defect == 'null-total': form['TotalTransactionValue'] = None
     elif defect == 'question-object': form['DeterminationOfTransactionQuestion'] = {}
     else: form[BODY] = [deepcopy(form[BODY][0]) for _ in range(10001)]
-    helper = getattr(importlib.import_module('coretax_corporate_projection'), 'project_l10c')
+    helper = getattr(importlib.import_module('coretax_corporate_projection_l10c'), 'project_l10c')
     # Call directly for literal None; project() reserves None for its default.
     with pytest.raises(_UnsupportedMetadata):
         helper(form, headers=HEADERS, footer_spans=[], tax_type='ICT_RCIT', locale='id-ID',

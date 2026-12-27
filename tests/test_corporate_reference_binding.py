@@ -4,7 +4,7 @@ from copy import deepcopy
 import pytest
 
 import coretax_corporate as observer
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11c as l11c_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_l11c_native import L11C_PINS
@@ -41,7 +41,7 @@ def case(*, kinds=KINDS):
 
 
 def bind(event, packets, refs):
-    method = getattr(projection, 'bind_corporate_reference_catalogs', None)
+    method = getattr(l11c_slice, 'bind_corporate_reference_catalogs', None)
     assert callable(method), 'Source-only RED: shared original-packet binder absent'
     return method(refs, packets, kinds=KINDS, event=event, builds=L11C_PINS)
 

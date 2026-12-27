@@ -8,6 +8,8 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_induk as induk_slice
+import coretax_corporate_projection_l7 as l7_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_induk_dependent import inputs as dependent_inputs, original_value, decode, update_primary
@@ -45,7 +47,7 @@ def inputs(monkeypatch, original=None, *, active_l7=False):
         current = json.loads(original['Payload']['CurrentFormData'],
                              parse_int=corpus.Number, parse_float=corpus.Number)
         l7 = raw_source()
-        l7[projection.L7_BODY][1]['FiscalNetProfitIncome'] = current['MainFormData']['NetIncomeBeforeTax']
+        l7[l7_slice.L7_BODY][1]['FiscalNetProfitIncome'] = current['MainFormData']['NetIncomeBeforeTax']
         current[projection.L7_ROOT] = l7
         current['MainFormData'].update(IsCarriedForward=corpus.Number('1'),
             TotalCarriedForward=l7['TotalFiscalLossCompensationYearCurrent'])
@@ -138,7 +140,7 @@ def test_original_attachment_and_lifecycle_predicates_are_closed(defect):
         if defect == 'l7-no-owner':
             forms = []
     before = deepcopy((root, payload, forms))
-    result = projection._induk_fiscal_operands(root, payload, event, forms)
+    result = induk_slice._induk_fiscal_operands(root, payload, event, forms)
     assert list(result) == (['FiscalNetIncomeAfterTax'] if defect.startswith('l7-') else [])
     assert (root, payload, forms) == before
 

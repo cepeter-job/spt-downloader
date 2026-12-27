@@ -35,6 +35,7 @@ from coretax_corporate_projection_base import (  # noqa: F401 - re-exported for 
     _current_urls,
     _l3_digest_add as _l3_digest_add,
     _l3_stream_digest as _l3_stream_digest,
+    bind_form_codes,
 )
 
 # Resolved through the role so a rotation that renames a chunk is followed
@@ -83,16 +84,14 @@ L7_ROOT = 'CalculationOfFiscalLossCompensation'
 L2_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 
 
+_L7_FORM_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l7_numeric_type',
+    integer_precision='unsupported_corporate_l7_numeric_precision',
+    decimal_exception_code='unsupported_corporate_l7_numeric_precision')
+
+
 def _integer(value):
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_type')
-    try:
-        number = _decimal(value)
-        if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
-            raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_precision')
-        return int(number)
-    except DecimalException:
-        raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_precision') from None
+    return _L7_FORM_CODES.integer(value)
 
 
 def _year(value):
@@ -106,19 +105,16 @@ def _year(value):
 
 
 
+_L8_FORM_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l8_numeric_type',
+    integer_precision='unsupported_corporate_l8_numeric_precision',
+    decimal_exception_code='unsupported_corporate_l8_numeric_precision')
+
+
 def _l8_integer(value):
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_type')
-    try:
-        number = _decimal(value)
-    except DecimalException:
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_precision') from None
     # Exact integral tokens only: no fractional truncation, no signed zero,
     # no overflow. Negative integers are legitimate (loss-making returns).
-    if (abs(number) > _MAX_INTEGER or number != number.to_integral_value()
-            or number.is_zero() and number.is_signed()):
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_precision')
-    return int(number)
+    return _L8_FORM_CODES.integer(value, refuse_signed_zero=True)
 
 
 
@@ -369,6 +365,29 @@ def _reviewed_unfiltered_grid_query(query, record_id, offset, *, size=None, reas
 def apply_projections(sections, observed_forms, *, root, payload, record, event, country_packets=None,
                       reference_packets=None, auxiliary_packets=None, grid_packets=None, contracts=None):
     """Replace only explicitly declared semantic sections after packet safety."""
+    # Endgame: the lazy core wrappers are removed. Resolve each form slice at
+    # call time (not module top level) so core never imports a slice during its
+    # own initialization: slices back-edge to core for the deferred resident
+    # helpers, and a top-level core->slice import would close a cycle. These
+    # call-time from-imports are the direct owners and stay monkeypatchable on
+    # the owning slice module (the observer/project tests patch that owner).
+    from coretax_corporate_projection_induk import _apply_induk
+    from coretax_corporate_projection_l10a import _apply_l10a
+    from coretax_corporate_projection_l10b import _apply_l10b
+    from coretax_corporate_projection_l10c import _apply_l10c
+    from coretax_corporate_projection_l11a import _apply_l11a
+    from coretax_corporate_projection_l11b import _apply_l11b
+    from coretax_corporate_projection_l11c import _apply_l11c
+    from coretax_corporate_projection_l1a import _apply_l1a
+    from coretax_corporate_projection_l1d import _apply_l1d
+    from coretax_corporate_projection_l2 import _apply_l2
+    from coretax_corporate_projection_l3 import _apply_l3
+    from coretax_corporate_projection_l4 import _apply_l4
+    from coretax_corporate_projection_l6 import _apply_l6
+    from coretax_corporate_projection_l7 import (
+        _l7_negative_profile, _l7_source_contract, project_l7)
+    from coretax_corporate_projection_l8 import _apply_l8
+    from coretax_corporate_projection_l9 import _apply_l9
     projected = []
     for binding, section in zip(observed_forms, sections):
         if 'projection' not in binding:
@@ -549,318 +568,3 @@ def _unused_grid_index(source, event, form):
     return [{**_evidence(None, ['Index']), 'response_sequence': event['sequence'],
              'container': ['Payload'], 'rule': 'unused-null-envelope-index',
              'destination': {'table': form, 'metadata': 'Index'}}]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# Form slices moved verbatim; keep the original module as the compatibility
-# re-export and dispatcher owner. Slices import shared base helpers from this
-# module, so these re-exports resolve lazily. That keeps a clean process able to
-# import any slice first without entering a partially initialized module.
-_L11C_EXPORTS = {
-    'L11C_AMOUNTS', 'L11C_BODY', 'L11C_COLUMNS', 'L11C_HEADERS', 'L11C_ROOT',
-    'L11C_SPANS', 'L11C_TOTALS',
-    '_l11c_integer', '_l11c_date', 'project_countries', '_project_corporate_catalog',
-    'bind_corporate_reference_catalogs', 'project_l11c', '_l11c_source_contract',
-    'l11c_projection_complete', '_apply_l11c',
-}
-_L10C_EXPORTS = {
-    'L10C_BODY', 'L10C_CONTROL_KIND', 'L10C_HEADERS', 'L10C_ROOT',
-    'L10C_UNPROJECTED_REASON', '_L10C_COLUMNS', '_L10C_QUESTION',
-    'l10c_controls_reviewed', '_l10c_control_fields', '_l10c_number', 'project_l10c',
-    '_l10c_source_contract', 'l10c_projection_complete', '_apply_l10c',
-}
-_L11B_EXPORTS = {
-    'L11B_CONTROL_KIND', 'L11B_DER_KIND', '_L11B_CONTROL_KINDS', 'L11B_CONTROL_BUILDS',
-    'L11B_CONTROL_QUESTION', '_l11b_amount', 'project_l11b', '_l11b_exact', '_l11b_quarter',
-    '_l11b_average', '_l11b_add', 'project_l11b_hydrated', 'l11b_controls_reviewed',
-    '_l11b_der_receipt', '_l11b_control_fields', '_l11b_source_contract',
-    'l11b_projection_complete', '_apply_l11b',
-    # Data constants and table metadata moved out of the compatibility core;
-    # lazy __getattr__ resolves them to this slice so core.<name> stays the
-    # same object and the adapter's function-level l11b_tables import works.
-    'L11B_ROOT', 'L11B_FIELDS', 'L11B_KEYS', 'L11B_COST_ROW', 'L11B_COST_HEADERS',
-    'L11B_MONTH_HEADERS', 'L11B_PART_II_GROUP', 'L11B_GROUPS', 'l11b_tables',
-}
-_SLICE_EXPORTS = {
-    'coretax_corporate_projection_induk': {
-        '_apply_induk', '_induk_amendment_operands', '_induk_capabilities',
-        '_induk_dependent_amount', '_induk_dependent_operands', '_induk_expected_controls',
-        '_induk_fiscal_operands', '_induk_inactive_profile', '_induk_missing_solely_allowed',
-        '_induk_rate_catalog', '_induk_rate_source_valid', '_induk_replacement_mode',
-        '_induk_solely_evidence', '_induk_source_contract', '_induk_submitted',
-        'induk_projection_complete', 'induk_rate_reviewed', 'project_induk',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> is slice.<name> and adapter/
-        # test function-level imports of the moved induk tables keep working.
-        # INDUK_ROOT stays core: the inline Induk branch of the core
-        # apply_projections dispatcher consumes the canonical core definition,
-        # and the induk slice bridges _core.INDUK_ROOT. INDUK_INACTIVE_FIELDS
-        # stays core because the core-resident INDUK_AMENDMENT_FIELDS table
-        # reuses INDUK_INACTIVE_FIELDS[-1] at module scope; the cohesive
-        # INDUK_INACTIVE_SELECTORS inactive profile stays with it. L7_ROOT,
-        # _integer, _l8_integer and the remaining _INDUK_*/L4_*/_presence_evidence
-        # residents stay core bridges until the endgame wrapper/export removal.
-        'INDUK_IDENTITY_FIELDS', 'INDUK_SUBMITTED_FIELDS', 'INDUK_UNPROJECTED_REASON',
-    },
-    'coretax_corporate_projection_l10a': {
-        '_apply_l10a', '_apply_l10a_populated', '_l10a_grid_binding', '_l10a_number',
-        '_l10a_page_source', '_l10a_reviewed_query', '_l10a_source_contract', '_l10a_source_page',
-        'l10a_projection_complete', 'project_l10a', 'project_l10a_populated',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> stays the same object and
-        # the adapter's function-level L10A_HEADERS/L10A_LABELS/... import works.
-        'L10A_COLUMNS', 'L10A_GRID_ENDPOINT', 'L10A_GRID_NAME', 'L10A_HEADERS',
-        'L10A_LABELS', 'L10A_REACQUIRED_KIND', 'L10A_RELATIONSHIP_LABELS', 'L10A_ROOT',
-    },
-    'coretax_corporate_projection_l10b': {
-        '_apply_l10b', '_l10b_pins', 'l10b_nondisplay_covered',
-        'L10B_KEYS', 'L10B_KIND', 'L10B_ROOT', '_current_induk_visibility'
-    },
-    'coretax_corporate_projection_l11a': {
-        '_apply_l11a', '_l11a_integer', '_l11a_source_contract', 'l11a_projection_complete',
-        'project_l11a',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> stays the same object and
-        # the adapter's function-level l11a table/label imports work.
-        '_L11A_CAPTIONS', '_L11A_COSTS', '_L11A_ENDPOINTS', '_L11A_ENTERTAINMENT_ONLY',
-        '_L11A_FIELDS', '_L11A_GROUP', '_L11A_GROUPS', '_L11A_HEADERS', '_L11A_LABELS',
-        '_L11A_MONEY', '_L11A_OWNERS', '_L11A_RECAP', '_L11A_ROOT',
-    },
-    'coretax_corporate_projection_l1a': {
-        '_apply_l1a', '_l1a_money', 'l1a_projection_complete', 'l1a_source_structure', 'project_l1a',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> stays the same object and
-        # the adapter's function-level L1A_COUNTS/L1A_WIDTHS/L1A_KIND import works.
-        'L1A_COUNTS', 'L1A_KIND', 'L1A_ROOT', 'L1A_WIDTHS', '_L1A_BALANCES',
-        '_L1A_BALANCE_CAPTIONS', '_L1A_ORDER', '_L1A_SIGN_REVERSED_ASSETS',
-        '_L1A_SUBTOTALS', '_L1A_TREE_FIELDS',
-    },
-    'coretax_corporate_projection_l1d': {
-        '_apply_l1d', '_l1d_integer', '_l1d_source_contract', '_l1d_sum',
-        'l1d_projection_complete', 'project_l1d',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> stays the same object and
-        # the adapter's function-level L1D_OMISSION_LAYOUT import works.
-        'L1D_OMISSION_LAYOUT', '_L1D_ASSET_CALC', '_L1D_BALANCE_ROWS', '_L1D_DEBT_CALC',
-        '_L1D_EQUITY_CALC', '_L1D_FIELDS', '_L1D_HEADERS', '_L1D_MASKS', '_L1D_ORDER',
-        '_L1D_SUBTOTALS', '_L1D_UNCHANGED',
-    },
-    'coretax_corporate_projection_l2': {
-        '_apply_l2', '_apply_l2_owner', '_l2_exact', '_l2_format', '_l2_owner_source_contract',
-        '_l2_reduce', 'l2_projection_complete', 'project_l2', 'project_l2_owner',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> stays the same object and
-        # the adapter's function-level L2_COMPONENTS/L2_GROUPS/... import works.
-        'L2_AFFILIATES', 'L2_AFFILIATE_HEADERS', 'L2_AFFILIATE_SPANS', 'L2_COMPONENTS',
-        'L2_GROUPS', 'L2_ROOT', 'L2_SHAREHOLDERS', 'L2_SHAREHOLDER_HEADERS',
-        'L2_SHAREHOLDER_SPANS', 'L2_TOTALS', 'L2_UNPROJECTED_REASON',
-    },
-    'coretax_corporate_projection_l3': {
-        '_apply_l3', '_l3_date', '_l3_initialization_partition', '_l3_initialization_receipts',
-        '_l3_integer', '_l3_source_contract', '_l3_sum', '_l3_usd', '_l3_usd_exact',
-        'l3_projection_complete', 'project_l3', 'project_l3_domestic_row',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> stays the same object and
-        # the adapter/test function-level _L3_CAPTIONS/_L3_LAYOUT_CAPTIONS imports work.
-        '_L3_A_FIELDS', '_L3_B_EXTENDED_FIELDS', '_L3_B_FIELDS', '_L3_B_GRID_SOURCES',
-        '_L3_B_METADATA', '_L3_B_ROW_FIELDS', '_L3_B_TABLE_SOURCES',
-        '_L3_B_TAX_TYPE_BARE_LABELS', '_L3_CAPTIONS', '_L3_FOOTER_SPANS', '_L3_GROUPS',
-        '_L3_HEADERS', '_L3_LABELS', '_L3_LAYOUT_CAPTIONS', '_L3_OWNERS', '_L3_ROOT',
-        '_L3_SCALARS',
-    },
-    'coretax_corporate_projection_l4': {
-        '_apply_l4', '_l4_label', '_l4_metadata', '_l4_numeric', '_l4_reviewed_query',
-        '_l4_source_contract', '_l4_text', '_l4_usd', '_l4_zero', '_project_l4_populated',
-        'l4_projection_complete', 'l4_tables', 'project_l4',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> stays the same object and
-        # adapter/test function-level imports of the moved L4 constants work.
-        'L4_A_HEADERS', 'L4_A_SPANS', 'L4_B_HEADERS', 'L4_B_SPANS', 'L4_CATALOG_KINDS',
-        'L4_EXCLUDED_TABLE', 'L4_FINAL_TABLE', 'L4_FOOTER_FIELDS', 'L4_GRID_NAME',
-        'L4_REACQUIRED_KIND', 'L4_ROOT', 'L4_ROOT_FIELDS', '_L4_A_COLUMNS',
-        '_L4_A_EXTRA_METADATA', '_L4_A_METADATA', '_L4_B_COLUMNS',
-        '_L4_REVIEWED_GRID_SIZES', '_L4_USD_DECIMALS',
-    },
-    'coretax_corporate_projection_l6': {
-        '_apply_l6', 'l6_projection_complete', 'project_l6',
-        'L6_EDIT_FLAGS', 'L6_FIELDS', 'L6_ROOT', '_presence_evidence'
-    },
-    'coretax_corporate_projection_l7': {
-        '_l7_negative_profile', '_l7_source_contract', 'l7_headers', 'l7_projection_complete',
-        'project_l7',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> stays the same object and
-        # adapter/test function-level imports of the moved L7 constants work.
-        # L7_ROOT is intentionally not moved: the inline L7 branch of the core
-        # apply_projections dispatcher and the induk slice still consume the
-        # canonical core definition.
-        'L7_BODY', 'L7_OWNER_CHAIN', 'L7_SUFFIXES',
-    },
-    'coretax_corporate_projection_l8': {
-        '_apply_l8', '_l8_source_contract', 'l8_projection_complete', 'project_l8',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> is slice.<name> and adapter/
-        # test function-level imports of the moved L8 constants keep working.
-        # _l8_integer stays core-resident: the induk slice shares the same
-        # core-defined helper (induk aliases _core._l8_integer for underpayment
-        # and L7 carry checks), so it is not moved or exported here yet.
-        'L8_ROOT', 'L8_HEADERS', '_L8_GROUP', '_L8_KEYS', '_L8_CAPTIONS', '_L8_SPANS',
-    },
-    'coretax_corporate_projection_l9': {
-        '_apply_l9', '_apply_l9_details', '_l9_amount', '_l9_fraction', '_l9_grid_number',
-        '_l9_month', '_l9_source_contract', 'l9_grid_structure', 'l9_projection_complete',
-        'project_l9', 'project_l9_grid',
-        # Data constants moved out of the compatibility core; lazy __getattr__
-        # resolves them to this slice so core.<name> is slice.<name> and adapter/
-        # test function-level imports of the moved L9 constants keep working.
-        # Unlike L7_ROOT, all fourteen L9 constants move: the core dispatcher L9
-        # branch only calls the _apply_l9 wrapper (no bare core constant use),
-        # induk consumes none of them, and L9_CENTS/L9_SUB_UNIT are l9-only.
-        # No core-resident l9 integer helper is bridged; l9 uses
-        # _corporate_integer/_decimal/_number/_MAX_INTEGER directly. The pinned
-        # L9_DETAIL_BUILD_DIGESTS stays core with the other build digests.
-        'L9_ROOT', 'L9_FIELDS', 'L9_TABLE_TOTALS', 'L9_KEYS', 'L9_SIGNED',
-        'L9_UNPROJECTED_REASON', 'L9_GRIDS', 'L9_GRID_HEADERS', 'L9_GRID_SPANS',
-        'L9_GRID_COLUMNS', 'L9_ROW_METADATA', 'L9_REFERENCE_KINDS', 'L9_CENTS',
-        'L9_SUB_UNIT',
-    },
-}
-
-
-def _slice(name):
-    import importlib
-    return importlib.import_module(name)
-
-
-def bind_corporate_reference_catalogs(references, reference_packets, *, kinds, event, builds):
-    return _slice('coretax_corporate_projection_l11c').bind_corporate_reference_catalogs(
-        references, reference_packets, kinds=kinds, event=event, builds=builds)
-
-
-def _project_corporate_catalog(payload, *, kind, clock_interval=None, requested_types=None):
-    return _slice('coretax_corporate_projection_l11c')._project_corporate_catalog(
-        payload, kind=kind, clock_interval=clock_interval, requested_types=requested_types)
-
-
-def _apply_l11c(binding, section, observed_forms, *, root, payload, record, event,
-                country_packets, contracts=None):
-    return _slice('coretax_corporate_projection_l11c')._apply_l11c(
-        binding, section, observed_forms, root=root, payload=payload, record=record,
-        event=event, country_packets=country_packets, contracts=contracts)
-
-
-def _apply_l10c(binding, section, observed_forms, *, root, payload, record, event,
-                reference_packets, contracts=None):
-    return _slice('coretax_corporate_projection_l10c')._apply_l10c(
-        binding, section, observed_forms, root=root, payload=payload, record=record,
-        event=event, reference_packets=reference_packets, contracts=contracts)
-
-
-def _apply_l11b(binding, section, observed_forms, *, root, payload, record, event,
-                contracts=None):
-    return _slice('coretax_corporate_projection_l11b')._apply_l11b(
-        binding, section, observed_forms, root=root, payload=payload, record=record,
-        event=event, contracts=contracts)
-
-
-def _apply_induk(*args, **kwargs):
-    return _slice('coretax_corporate_projection_induk')._apply_induk(*args, **kwargs)
-
-
-def _apply_l10a(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l10a')._apply_l10a(*args, **kwargs)
-
-
-def _apply_l10b(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l10b')._apply_l10b(*args, **kwargs)
-
-
-def _apply_l1a(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l1a')._apply_l1a(*args, **kwargs)
-
-
-def _apply_l1d(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l1d')._apply_l1d(*args, **kwargs)
-
-
-def _apply_l2(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l2')._apply_l2(*args, **kwargs)
-
-
-def _apply_l3(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l3')._apply_l3(*args, **kwargs)
-
-
-def _apply_l4(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l4')._apply_l4(*args, **kwargs)
-
-
-def _apply_l6(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l6')._apply_l6(*args, **kwargs)
-
-
-def _apply_l8(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l8')._apply_l8(*args, **kwargs)
-
-
-def _apply_l9(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l9')._apply_l9(*args, **kwargs)
-
-
-def _apply_l11a(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l11a')._apply_l11a(*args, **kwargs)
-
-
-def _l7_negative_profile(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l7')._l7_negative_profile(*args, **kwargs)
-
-
-def project_l7(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l7').project_l7(*args, **kwargs)
-
-
-def _l7_source_contract(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l7')._l7_source_contract(*args, **kwargs)
-
-
-def __getattr__(name):
-    if name in _L11C_EXPORTS:
-        module = _slice('coretax_corporate_projection_l11c')
-    elif name in _L10C_EXPORTS:
-        module = _slice('coretax_corporate_projection_l10c')
-    elif name in _L11B_EXPORTS:
-        module = _slice('coretax_corporate_projection_l11b')
-    else:
-        for slice_module, names in _SLICE_EXPORTS.items():
-            if name in names:
-                module = _slice(slice_module)
-                break
-        else:
-            raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
-    value = getattr(module, name)
-    globals()[name] = value
-    return value

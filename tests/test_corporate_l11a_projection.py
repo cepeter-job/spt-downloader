@@ -6,7 +6,7 @@ import pytest
 from openpyxl import load_workbook
 
 import coretax
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11a as l11a_slice
 from coretax_json import _UnsupportedMetadata, _corporate_json
 from support_templates import section, source_run
 
@@ -85,7 +85,7 @@ def inputs():
 
 
 def project(form, pages, *, form_wire=None, **overrides):
-    function = getattr(projection, 'project_l11a', None)
+    function = getattr(l11a_slice, 'project_l11a', None)
     assert callable(function), 'L11-A pure source projector is not implemented'
     options = {'previous': None, 'headers': deepcopy(HEADERS), 'footer_spans': [[], [], [], [], []],
         'tax_type': 'ICT_RCIT', 'locale': 'id-ID', 'timezone_name': 'Asia/Jakarta', 'labels': deepcopy(LABELS)}

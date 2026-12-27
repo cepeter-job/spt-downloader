@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_induk as induk_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_induk_fiscal import inputs as fiscal_inputs, value
@@ -136,7 +137,7 @@ def test_lifecycle_seam_refuses_unproved_slot(defect):
                     UnderpaymentIncomeDueAmended=adapter._CorporateNumber('1999999999999998'))
         payload['ReturnSheetModel'] = 'AMENDMENT'
         expected.remove(NAMES[2])
-    assert set(projection._induk_amendment_operands(main, payload, inactive=False)) == expected
+    assert set(induk_slice._induk_amendment_operands(main, payload, inactive=False)) == expected
 
 
 def test_v6_replay_unchanged_and_saved_amendment_workbook(tmp_path, monkeypatch):

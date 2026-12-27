@@ -9,7 +9,7 @@ from playwright.sync_api import Locator, ElementHandle
 
 import coretax_browser as driver
 import coretax_corporate as corporate
-from coretax_corporate_projection import _L3_CAPTIONS, _L3_LAYOUT_CAPTIONS
+from coretax_corporate_projection_l3 import _L3_CAPTIONS, _L3_LAYOUT_CAPTIONS
 from coretax_json import adapt_corporate_detail
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from coretax_mpn_browser import collect_mpn

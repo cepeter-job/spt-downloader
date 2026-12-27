@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11c as l11c_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
@@ -48,7 +48,7 @@ def test_natural_singleton_retains_original_bytes_and_legacy_adapter_compatibili
     assert result['eligible'] and result['coverage']['complete'], result['reason']
     assert any(event.get('reference_catalog') == kind for event in result['provenance']['events'])
     parsed = adapter._corporate_json(raw)['Payload']
-    projected = projection._project_corporate_catalog(parsed, kind=kind)
+    projected = l11c_slice._project_corporate_catalog(parsed, kind=kind)
     assert projected['lookups'] == {'SYN_CODE': 'A SYNTHETIC FIRST'}
     assert projected['selected']['SYN_CODE']['path'] == [0, 'Details', 1, 'CodeDescription']
     assert projected['requires_vendor']
@@ -110,20 +110,20 @@ def test_new_ordinary_catalogs_reuse_display_index_and_original_attempt_clock(ki
     details = value[0]['Details']
     details[0]['ParameterData'] = '{"DisplayIndex":1}'
     details[1]['ParameterData'] = '{"DisplayIndex":2}'
-    assert projection._project_corporate_catalog(value, kind=kind)['lookups']['SYN_CODE'] == 'Z SYNTHETIC LATER'
+    assert l11c_slice._project_corporate_catalog(value, kind=kind)['lookups']['SYN_CODE'] == 'Z SYNTHETIC LATER'
     for row, until in zip(details, ('2027-01-01', '2028-01-01')):
         row['ValidTo'] = until
         row['ValidFrom'] = '2025-01-01'
     clock = {'attempt': 'a' * 32, 'start_ms': 1794873600000,
              'end_ms': 1794873601000, 'timezone': 'Asia/Jakarta'}
-    bound = projection._project_corporate_catalog(value, kind=kind, clock_interval=clock)
+    bound = l11c_slice._project_corporate_catalog(value, kind=kind, clock_interval=clock)
     assert bound['lookups']['SYN_CODE'] == 'Z SYNTHETIC LATER'
     assert bound['selected']['SYN_CODE']['clock_interval'] == clock
     with pytest.raises(adapter._UnsupportedMetadata):
-        projection._project_corporate_catalog(value, kind=kind)
+        l11c_slice._project_corporate_catalog(value, kind=kind)
     clock['end_ms'] = 1830000000000
     with pytest.raises(adapter._UnsupportedMetadata, match='unstable'):
-        projection._project_corporate_catalog(value, kind=kind, clock_interval=clock)
+        l11c_slice._project_corporate_catalog(value, kind=kind, clock_interval=clock)
 
 
 def test_only_reviewed_singleton_types_extend_the_existing_catalog_registry():
@@ -131,5 +131,5 @@ def test_only_reviewed_singleton_types_extend_the_existing_catalog_registry():
     assert urls == {kind: BASE + kind for kind in KINDS}
     assert all(adapter.CORPORATE_REFERENCE_REQUESTS[url] == (kind,) for kind, url in urls.items())
     before = deepcopy(catalog('TRANSACTION_TYPE'))
-    projection._project_corporate_catalog(before, kind='TRANSACTION_TYPE')
+    l11c_slice._project_corporate_catalog(before, kind='TRANSACTION_TYPE')
     assert before == catalog('TRANSACTION_TYPE')

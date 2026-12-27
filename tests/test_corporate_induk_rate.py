@@ -8,6 +8,8 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_induk as induk_slice
+import coretax_corporate_projection_l10c as l10c_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_induk_inactive import inactive_binding, inactive_source
@@ -333,7 +335,7 @@ def test_rotated_providers_are_reviewed_for_induk_only():
         prefix + 'vendor.090ea4e2199d5b65.js':
             'dc8528623b2fc4b6ce3503734f1f2c45a2ac0015985f034101c6157e923cae50',
     }
-    assert projection.induk_rate_reviewed(providers)
-    assert not projection.induk_rate_reviewed(providers, kind=projection.INDUK_INDEPENDENT_KIND)
-    assert not projection.l10c_controls_reviewed(providers)
-    assert not projection.induk_rate_reviewed({**providers, prefix + 'vendor.090ea4e2199d5b65.js': 'a' * 64})
+    assert induk_slice.induk_rate_reviewed(providers)
+    assert not induk_slice.induk_rate_reviewed(providers, kind=projection.INDUK_INDEPENDENT_KIND)
+    assert not l10c_slice.l10c_controls_reviewed(providers)
+    assert not induk_slice.induk_rate_reviewed({**providers, prefix + 'vendor.090ea4e2199d5b65.js': 'a' * 64})
