@@ -53,6 +53,13 @@ def test_independently_reviewed_diagnostic_registries_match_sources():
     }
 
 
+def test_resume_reader_chunk_limit_matches_the_worker_envelope():
+    from spt_desktop import audit_program_resume
+    from spt_desktop.controller import _RESUME_CHUNK_LIMIT
+
+    assert audit_program_resume.CHUNK_ROWS == _RESUME_CHUNK_LIMIT
+
+
 def test_presentation_vocabularies_stay_aligned():
     from coretax_badan_template import _L10C_CONTROL_HEADERS
     from coretax_browser import _INVENTORY_MONTHS

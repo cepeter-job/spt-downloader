@@ -702,11 +702,10 @@ class _AuditProgramPositions:
     def _editor_dialog_open(self):
         open_dialog = (self._position_editor_open() or self._uraian_editor_open()
                        or self._import_editor_open())
-        if not open_dialog:
-            dialog = self._document_dialog
-            if dialog is not None:
-                dialog.lift()
-                dialog.focus_lastfor().focus_set()
+        for tracked in (self._document_dialog, self._suggestion_dialog):
+            if not open_dialog and tracked is not None:
+                tracked.lift()
+                tracked.focus_lastfor().focus_set()
                 open_dialog = True
         self._state.set_dialog_open(open_dialog)
         return open_dialog
@@ -1328,7 +1327,16 @@ class _AuditProgramTemplates:
 
 
 class _AuditProgramSuggestions:
-    """Suggest Pos-pos SPT rows from the captured resume data."""
+    """Suggest Pos-pos SPT rows from the captured resume data.
+
+    The reader runs off the Tk thread: ``_resume_reader(receive)`` starts
+    one bounded read and later delivers ``receive(npwp, year, rows,
+    year_basis)`` exactly once on the Tk thread. The pending read and the
+    opened dialog are bound to the editor provenance captured at suggest
+    time (main-window NPWP/year via the scope probe, loaded case link and
+    the catalog object); stale arrivals and stale Apply refuse instead of
+    touching a draft that moved on.
+    """
 
     def _suggest_from_data(self):
         if not self._allowed('suggest'):
@@ -1338,11 +1346,36 @@ class _AuditProgramSuggestions:
             return
         self.status.set('')
         try:
-            rows = self._resume_reader()
+            scope = self._resume_reader(self._receive_suggestions)
         except (OSError, ValueError):
             self.status.set(copy_text('audit_program.suggest.error'))
             return
-        suggestions = suggest_from_resume(rows, catalog=self._catalog)
+        self._suggest_scope = (scope[0], scope[1], self._loaded_case_url,
+                               self._catalog)
+
+    def _suggest_scope_current(self):
+        """Return whether the scope bound at suggest time still matches."""
+        scope = self._suggest_scope
+        if scope is None:
+            return False
+        if self._resume_scope is not None and self._resume_scope() != scope[:2]:
+            return False
+        return scope[2] == self._loaded_case_url and scope[3] is self._catalog
+
+    def _receive_suggestions(self, npwp, year, rows, year_basis):
+        try:
+            alive = self.winfo_exists()
+        except tk.TclError:
+            return
+        if not alive or npwp is None or self._state.busy or not self._suggest_scope_current():
+            # Stale result: the editor closed, the scope moved, another
+            # phase started, or the read failed after scope drift.
+            return
+        if rows is None:
+            self.status.set(copy_text('audit_program.suggest.error'))
+            return
+        suggestions = suggest_from_resume(rows, catalog=self._catalog,
+                                          year_basis=year_basis)
         if not suggestions:
             self.status.set(copy_text('audit_program.suggest.none'))
             return
@@ -1363,6 +1396,13 @@ class _AuditProgramSuggestions:
 
     def _show_suggestions(self, suggestions):
         dialog = tk.Toplevel(self)
+        self._suggestion_dialog = dialog
+
+        def release_editor(event):
+            if event.widget is dialog:
+                self._suggestion_dialog = None
+
+        dialog.bind('<Destroy>', release_editor)
         dialog.transient(self)
         dialog.title(copy_text('audit_program.suggest.title'))
         configure_dialog(dialog, self, size_dip=(620, 380))
@@ -1384,6 +1424,16 @@ class _AuditProgramSuggestions:
         listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
 
         def apply():
+            # Like every tracked dialog, Apply re-verifies the captured
+            # scope against the CURRENT editor state: the same main-window
+            # NPWP/year, the same loaded case link, the same catalog object
+            # and an idle phase. Any drift refuses the apply and closes the
+            # dialog, so a suggestion can never preselect papers in a draft
+            # it was not produced for.
+            if self._state.busy or not self._suggest_scope_current():
+                self.status.set(copy_text('audit_program.suggest.stale'))
+                dialog.destroy()
+                return
             papers = tuple(self.paper_list.get(index)
                            for index in range(self.paper_list.size()))
             for index in listbox.curselection():
@@ -1645,7 +1695,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
                          tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  start_save=None, catalog=None, catalog_loader=None, year=None,
-                 resume_reader=None):
+                 resume_reader=None, resume_scope=None):
         super().__init__(root)
         self.title(copy_text('tools.audit_program'))
         self.scale = configure_dialog(self, root, size_dip=(990, 650))
@@ -1658,6 +1708,8 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader
         self._resume_reader = resume_reader
+        self._resume_scope = resume_scope
+        self._suggest_scope = None
         self._state = AuditProgramEditorState()
         self._post_draft = None
         self._post_confirmed = False
@@ -1679,6 +1731,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._uraian_dialog = None
         self._document_dialog = None
         self._import_dialog = None
+        self._suggestion_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
