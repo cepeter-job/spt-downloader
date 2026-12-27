@@ -69,6 +69,7 @@ WORKER_FILES = (
     'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
     'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
     'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
+    'spt_desktop/audit_program_resume.py',
     'resources/audit-program-catalog-default.json',
 )
 
