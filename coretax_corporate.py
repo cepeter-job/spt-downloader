@@ -674,7 +674,7 @@ def _observe_l10c_history(form, tab, panel, capture, check_cancel):
 def _observe_l10c_projection(page, form, tab, panel, capture, check_cancel):
     """Offer only shared passive catalogs and positively loaded exact providers."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L10C_HEADERS, L10C_CONTROL_KIND, l10c_controls_reviewed
+    from coretax_corporate_projection_l10c import L10C_HEADERS, L10C_CONTROL_KIND, l10c_controls_reviewed
     from coretax_json import CORPORATE_REFERENCE_REQUESTS
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH
     from spt_desktop import diagnostics
@@ -739,7 +739,7 @@ def _observe_l7_negative(page, form, grid, tab, panel, capture, legacy, check_ca
     """Additive value-free capability; v1 survives unavailable optional proof."""
     from spt_desktop import diagnostics
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L7_OWNER_CHAIN
+    from coretax_corporate_projection_l7 import L7_OWNER_CHAIN
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH
 
     def gate(name):
@@ -814,7 +814,7 @@ def _observe_l7_negative(page, form, grid, tab, panel, capture, legacy, check_ca
 def _observe_l2(page, form, tab, capture, digest, check_cancel):
     """Only exact offline owners/providers; references stay passively produced."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import (L2_COMPONENTS, L2_GROUPS,
+    from coretax_corporate_projection_l2 import (L2_COMPONENTS, L2_GROUPS,
         L2_SHAREHOLDER_HEADERS, L2_SHAREHOLDER_SPANS, L2_AFFILIATE_HEADERS,
         L2_AFFILIATE_SPANS)
     from coretax_json import CORPORATE_REFERENCE_REQUESTS
@@ -905,7 +905,7 @@ def _observe_l2(page, form, tab, capture, digest, check_cancel):
 def _observe_l11b_hydrated(page, form, tab, capture, digest, main_digest, check_cancel):
     """Optional eager-child submitted profile; structure only, no business reads."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import l11b_tables, L11B_DER_KIND, l11b_controls_reviewed
+    from coretax_corporate_projection_l11b import l11b_tables, L11B_DER_KIND, l11b_controls_reviewed
     from coretax_masa_observer import TABLE, _REFERENCE_ORDER_BUILD_HASH
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -1000,7 +1000,8 @@ _L1A_BODY_SHAPE = '''(table, [count, width]) => {
 def _observe_l1_financial(page, form, capture, digest, check_cancel, *, name):
     """Inspect only owned structure, loaded providers and fresh lifetime."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import L1D_OMISSION_LAYOUT, L1A_COUNTS, L1A_WIDTHS, L1A_KIND
+    from coretax_corporate_projection_l1d import L1D_OMISSION_LAYOUT
+    from coretax_corporate_projection_l1a import L1A_COUNTS, L1A_WIDTHS, L1A_KIND
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -1088,7 +1089,7 @@ def _observe_l1_financial(page, form, capture, digest, check_cancel, *, name):
 def _observe_l8(page, form, capture, digest, check_cancel):
     """Bind the single L8 structure without reading amounts or business controls."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L8_HEADERS, _L8_GROUP
+    from coretax_corporate_projection_l8 import L8_HEADERS, _L8_GROUP
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -1198,7 +1199,7 @@ def _l3_visible_extra_owner(form):
 
 def _l3_standalone_layout(form):
     """Prove the pinned header-only overseas controls, never their values."""
-    from coretax_corporate_projection import _L3_LAYOUT_CAPTIONS
+    from coretax_corporate_projection_l3 import _L3_LAYOUT_CAPTIONS
     return form.evaluate(r'''(form, caption_sets) => {
       const a=[...form.querySelectorAll('rsh-citr-l3-grid1')];
       const b=[...form.querySelectorAll('rshshr-citr-l3-grid2')];
@@ -1526,7 +1527,7 @@ def corporate_reference_bindings(capture, kinds, *, check_cancel=None):
 def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, *, reason_out=None):
     """Five structural owners and four owned paginators; no DOM business reads."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import (_L11A_OWNERS, _L11A_GROUPS, _L11A_ENTERTAINMENT_ONLY)
+    from coretax_corporate_projection_l11a import (_L11A_OWNERS, _L11A_GROUPS, _L11A_ENTERTAINMENT_ONLY)
     from coretax_json import (CORPORATE_L11A_GRID_URLS, CORPORATE_L11A_REFERENCE_URLS,
                               CORPORATE_REFERENCE_REQUESTS)
     from coretax_masa_observer import TABLE, _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
@@ -1653,7 +1654,7 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
 
 def _l4_tables(form):
     """Bind both rendered L4 owners without reading body/footer values."""
-    from coretax_corporate_projection import l4_tables
+    from coretax_corporate_projection_l4 import l4_tables
     from coretax_masa_observer import TABLE
     expected = l4_tables()
     if form.locator('table').count() != 2:
@@ -1684,7 +1685,7 @@ def _l4_tables(form):
 def _l4_populated_projection(page, form, capture, digest, tables, record, scope, check_cancel):
     """Offer a catalog-backed proof only for the verified L4 form."""
     from coretax_browser import _check_cancel, _check_corporate_request_identities
-    from coretax_corporate_projection import L4_CATALOG_KINDS, L4_REACQUIRED_KIND
+    from coretax_corporate_projection_l4 import L4_CATALOG_KINDS, L4_REACQUIRED_KIND
     from coretax_json import CORPORATE_L4_REFERENCE_URLS
     urls, pins = _current_pins()
     cit_url, main_url, vendor_url = urls
@@ -1765,7 +1766,7 @@ def _l10a_table(form, tab):
     if not _enabled_form_binding(form, tab, 'L10-A') or form.evaluate(_L10A_STRUCTURE) is not True:
         return None
     metadata = form.locator('rshshr-citr-l10a-form-grid1 table').evaluate(TABLE.replace('GROUP', '()=>""'))
-    from coretax_corporate_projection import L10A_HEADERS
+    from coretax_corporate_projection_l10a import L10A_HEADERS
     if metadata['headers'] != L10A_HEADERS or metadata['footer_spans'] != []:
         return None
     return {'component': 'rshshr-citr-l10a-form-grid1', 'headers': metadata['headers'],
@@ -1776,7 +1777,7 @@ def _l10a_table(form, tab):
 
 def _observe_l10a_populated(page, form, tab, capture, before, record, scope, check_cancel):
     from coretax_browser import _check_cancel, _check_corporate_request_identities
-    from coretax_corporate_projection import L10A_LABELS, L10A_REACQUIRED_KIND
+    from coretax_corporate_projection_l10a import L10A_LABELS, L10A_REACQUIRED_KIND
     from coretax_json import CORPORATE_L10A_ACQUISITION_URLS, CORPORATE_L10_REFERENCE_URLS
     _check_cancel(check_cancel)
     if before is None or not callable(getattr(capture, 'observe_corporate_reference_providers', None)):
@@ -1869,7 +1870,7 @@ def _l4_footer_requests(observations, *, record_id, period):
 def _l9_tables(form, check_cancel):
     """Read only the exact twelve owners, captions, headers and footer spans."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
-    from coretax_corporate_projection import l9_grid_structure, L9_GRID_HEADERS, L9_GRID_SPANS
+    from coretax_corporate_projection_l9 import l9_grid_structure, L9_GRID_HEADERS, L9_GRID_SPANS
     from coretax_masa_observer import TABLE
     if form.locator('table').count() != 12:
         return None
@@ -1915,7 +1916,7 @@ def _l9_tables(form, check_cancel):
 def _observe_l9(page, form, capture, digest, check_cancel):
     """Additive details proof; no transport registration or active catalog call."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import L9_REFERENCE_KINDS
+    from coretax_corporate_projection_l9 import L9_REFERENCE_KINDS
     from coretax_json import CORPORATE_REFERENCE_REQUESTS
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     from spt_desktop import diagnostics
@@ -2114,8 +2115,9 @@ def _admit_induk_amendment(form, independent, lifetime, check_cancel, gate):
 def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     """Optional amount capability: source/provider/structure only, never values."""
     from coretax_browser import _check_cancel
-    from coretax_corporate_projection import (INDUK_SUBMITTED_FIELDS,
-        INDUK_INACTIVE_FIELDS, INDUK_INACTIVE_SELECTORS, INDUK_LIVE_KIND,
+    from coretax_corporate_projection import (INDUK_INACTIVE_FIELDS,
+        INDUK_INACTIVE_SELECTORS, INDUK_LIVE_KIND)
+    from coretax_corporate_projection_induk import (INDUK_SUBMITTED_FIELDS,
         induk_rate_reviewed)
     from coretax_masa_observer import _PPN_MAIN_BUILD_HASH, _REFERENCE_ORDER_BUILD_HASH
     from spt_desktop import diagnostics

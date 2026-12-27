@@ -6,7 +6,7 @@ import pytest
 from openpyxl import load_workbook
 
 import coretax
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l3 as l3_slice
 from coretax_json import _UnsupportedMetadata, _corporate_json
 from support_templates import section, source_run
 
@@ -50,7 +50,7 @@ def inputs():
 
 
 def project(form, pages, footer, *, footer_wire=None, **overrides):
-    function = getattr(projection, 'project_l3', None)
+    function = getattr(l3_slice, 'project_l3', None)
     assert callable(function), 'L3 pure source projector is not implemented'
     options = {'headers': deepcopy(HEADERS), 'footer_spans': deepcopy(SPANS),
                'tax_type': 'ICT_RCIT', 'locale': 'id-ID', 'timezone_name': 'Asia/Jakarta',

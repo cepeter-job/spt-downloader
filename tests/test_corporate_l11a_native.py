@@ -594,7 +594,7 @@ def test_l11a_empty_page_without_index_cannot_rebind_to_duplicate_event():
 
 
 def test_l11a_original_expectations_detect_projector_omission(monkeypatch):
-    import coretax_corporate_projection as projection
+    import coretax_corporate_projection_l11a as projection
     original = projection.project_l11a
 
     def omit(*args, **kwargs):

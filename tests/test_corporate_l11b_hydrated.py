@@ -1,3 +1,4 @@
+import coretax_corporate_projection_l11b as l11b_slice
 from conftest import pin_override
 """Bounded submitted L11-B View, not the edit-dialog monthly mean (Actions only)."""
 from copy import deepcopy
@@ -49,7 +50,7 @@ def populated(**overrides):
 def tables(part_ii=True):
     labels = ([('rsh-citr-l11b-form-grid1', DEBT_HEADERS, [[3] + [1] * 13]),
                ('rsh-citr-l11b-form-grid2', EQUITY_HEADERS, [[1] * 14])] if part_ii else [])
-    labels.append(('rsh-citr-l11b-form-grid3', module().L11B_COST_HEADERS, [[1] * 5]))
+    labels.append(('rsh-citr-l11b-form-grid3', l11b_slice.L11B_COST_HEADERS, [[1] * 5]))
     groups = ([['II. PERBANDINGAN ANTARA UTANG DAN MODAL (DEBT TO EQUITY RATIO)', group]
         for group in ('A. PENGHITUNGAN RATA-RATA SALDO UTANG', 'B. PENGHITUNGAN SALDO RATA-RATA MODAL')]
         if part_ii else []) + [['III. PENGHITUNGAN BIAYA PINJAMAN']]
@@ -76,7 +77,7 @@ def packet(value=None):
 
 
 def project(value=None, part_ii=True):
-    helper = getattr(module(), 'project_l11b_hydrated', None)
+    helper = getattr(l11b_slice, 'project_l11b_hydrated', None)
     assert callable(helper), 'Missing submitted hydrated L11-B projection'
     return helper(populated() if value is None else value, tax_type='ICT_RCIT',
                   locale='id-ID', part_ii=part_ii)
@@ -578,7 +579,7 @@ def test_real_fractional_saved_averages_and_der_are_admitted_and_stay_partial():
     assert equity['footer'] == [['JUMLAH', *map(str, range(4, 49, 4)), '800']]
     # The exact saved mean is retained as typed custody evidence, not re-rounded.
     raw = [e for e in result['provenance']
-           if e['path'][:3] == [module().L11B_ROOT, 'DebtBalanceAverage', 0]
+           if e['path'][:3] == [l11b_slice.L11B_ROOT, 'DebtBalanceAverage', 0]
            and e['path'][-1] == 'Average']
     assert raw and raw[0]['type'] == 'number' and raw[0]['value'] == '1000.125'
 

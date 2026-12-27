@@ -3,6 +3,7 @@
 Populated owners are not native-equivalent. Keep all source evidence and the
 whole-record fallback gate even for the bounded empty-only candidate.
 """
+import coretax_corporate_projection_l2 as l2_slice
 import importlib
 from copy import deepcopy
 
@@ -64,7 +65,7 @@ def form(**overrides):
 
 
 def project(payload=None, **overrides):
-    helper = getattr(module(), 'project_l2', None)
+    helper = getattr(l2_slice, 'project_l2', None)
     assert callable(helper), 'Missing reviewed L2 projection'
     options = {'tax_type': 'ICT_RCIT', 'locale': 'id-ID'}
     options.update(overrides)
@@ -130,7 +131,7 @@ def template_captions(form='L2', header=12):
 
 def test_every_affiliate_caption_is_the_approved_template_header():
     table, = project()['tables']
-    assert table['headers'] == module().L2_AFFILIATE_HEADERS == template_captions()
+    assert table['headers'] == l2_slice.L2_AFFILIATE_HEADERS == template_captions()
     assert table['body_row_count'] == table['source_total'] == 0
     assert table['rows'] == table['footer'] == [['', 'JUMLAH', '0', '', '0', '']]
     assert table['footer_spans'] == [[1, 5, 1, 2, 1, 2]]
@@ -168,12 +169,12 @@ def test_empty_owner_requires_explicit_reviewed_numeric_zero_totals(field, value
 @pytest.mark.parametrize('lexeme', ['0', '0.0', '0.00'])
 def test_empty_owner_preserves_zero_lexemes_without_synthesizing_source(shareholders, affiliates, lexeme):
     value = form(ListOfShareholders=shareholders, InvestmentList=affiliates,
-                 **{key: _CorporateNumber(lexeme) for key in module().L2_TOTALS})
+                 **{key: _CorporateNumber(lexeme) for key in l2_slice.L2_TOTALS})
     before = deepcopy(value)
     projected = project(value)
     assert value == before
     assert [entry['path'] for entry in projected['provenance']] == [
-        ['ListOfOwnership', key] for key in module().L2_TOTALS]
+        ['ListOfOwnership', key] for key in l2_slice.L2_TOTALS]
     assert all(entry['type'] == 'number' and entry['value'] == lexeme
                and entry['rule'] == 'validated-empty-owner-zero'
                for entry in projected['provenance'])
@@ -188,7 +189,7 @@ def test_unreviewed_tax_or_locale_refuses(option, value):
 @pytest.mark.parametrize('value', [None, [], ''])
 def test_nonobject_root_refuses(value):
     with pytest.raises(_UnsupportedMetadata, match='unsupported_corporate_l2_structure'):
-        module().project_l2(value, tax_type='ICT_RCIT', locale='id-ID')
+        l2_slice.project_l2(value, tax_type='ICT_RCIT', locale='id-ID')
 
 
 @pytest.mark.parametrize('change', ['missing', 'extra'])
@@ -211,12 +212,12 @@ def test_empty_only_candidate_preserves_entire_dump_and_cannot_bypass_capture_ga
     assert table['body_row_count'] == 0
     assert dump['headers'] == ['JSON path', 'JSON type', 'Source value']
     assert {row[0] for row in dump['rows']} == {
-        '/ListOfOwnership/' + key for key in (*module().L2_TOTALS, 'ListOfShareholders', 'InvestmentList')}
+        '/ListOfOwnership/' + key for key in (*l2_slice.L2_TOTALS, 'ListOfShareholders', 'InvestmentList')}
     assert section['fields'] == [] and section['projection_complete'] is False
     assert section['projection_reason'] == 'unprojected_l2_owner_rendering'
     assert has_audit_dump_tables([section]) is True
     provenance, = [entry for entry in result['provenance']['projections'] if entry['form'] == 'L2']
-    assert len(provenance['values']) == len(module().L2_TOTALS)
+    assert len(provenance['values']) == len(l2_slice.L2_TOTALS)
     assert all(entry['container'] == ['Payload', 'CurrentFormData']
                and entry['response_sequence'] == 1 for entry in provenance['values'])
 
@@ -251,7 +252,7 @@ def test_a_l2_grid_binding_contradicts_the_payload_only_proof():
     binding['grids'] = [{'name': 'L2/synthetic', 'endpoint': corpus.PRIMARY_URL, 'pages': []}]
     section = {'name': 'L2', 'fields': [], 'tables': [], 'text': ''}
     with pytest.raises(_UnsupportedMetadata) as error:
-        module()._apply_l2(binding, section, observed(),
+        l2_slice._apply_l2(binding, section, observed(),
                            root={'ListOfOwnership': form()},
                            payload={'ReturnSheetStatusCode': 'SUBMITTED',
                                     'ReturnSheetModel': 'NORMAL'},
@@ -344,7 +345,7 @@ def test_empty_candidate_workbook_selects_block_b_footer_and_stays_visibly_parti
         # Both A and B contain JUMLAH: scope the footer by the approved B header.
         header = next(row for row in range(1, sheet.max_row + 1)
             if [sheet.cell(row, column).value for column in range(1, 13)]
-            == module().L2_AFFILIATE_HEADERS)
+            == l2_slice.L2_AFFILIATE_HEADERS)
         total = next(row for row in range(header + 1, sheet.max_row + 1)
                      if sheet.cell(row, 1).value == 'JUMLAH')
         assert sheet.cell(total, 7).value == sheet.cell(total, 10).value == 0

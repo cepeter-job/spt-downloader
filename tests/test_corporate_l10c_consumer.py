@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l10c as l10c_slice
 import coretax_json as adapter
 from test_corporate_l10c_candidate_export import envelope
 from test_corporate_l7_native import selected, packet, bindings as legacy_bindings
@@ -60,7 +61,7 @@ def inputs():
             'visibility_binding': 'current-induk-enabled-v1',
             'references': [{'endpoint': COUNTRY, 'method': 'GET', 'sequences': [2]},
                            {'endpoint': TRANSACTION, 'method': 'GET', 'sequences': [3]}],
-            'tables': [{'component': 'rsh-citr-l10c-grid1', 'headers': list(projection.L10C_HEADERS),
+            'tables': [{'component': 'rsh-citr-l10c-grid1', 'headers': list(l10c_slice.L10C_HEADERS),
                         'footer_spans': []}]}}]
     return packets, record, observed
 
@@ -157,7 +158,7 @@ def test_l10c_history_subreason_matrix(tmp_path, defect, expected):
                 return 0
             return 2 if self.selector.startswith('p-radiobutton') else 1
         def evaluate(self, script):
-            return {'headers': list(projection.L10C_HEADERS), 'footer_spans': []}
+            return {'headers': list(l10c_slice.L10C_HEADERS), 'footer_spans': []}
 
     class Page:
         url = ROUTE
@@ -211,7 +212,7 @@ def test_l10c_history_success_emits_no_gate(tmp_path, monkeypatch, reviewed_cont
         def locator(self, selector): return Node(selector)
         def count(self): return 2 if self.selector.startswith('p-radiobutton') else 1
         def evaluate(self, script):
-            return {'headers': list(projection.L10C_HEADERS), 'footer_spans': []}
+            return {'headers': list(l10c_slice.L10C_HEADERS), 'footer_spans': []}
 
     class Page:
         url = ROUTE
@@ -232,7 +233,7 @@ def test_l10c_history_success_emits_no_gate(tmp_path, monkeypatch, reviewed_cont
     with diagnostics.session(tmp_path, 'worker') as log:
         result = inspect(Page(), Node(), Node(), Node(), Capture(), None)
         assert log.flush()
-    assert result is not None and result['kind'] == (projection.L10C_CONTROL_KIND if reviewed_controls else 'corporate-l10c-v1')
+    assert result is not None and result['kind'] == (l10c_slice.L10C_CONTROL_KIND if reviewed_controls else 'corporate-l10c-v1')
     rows = [json.loads(line) for f in sorted((tmp_path / 'logs').glob('diag-*.jsonl'))
             for line in f.read_text(encoding='utf-8').splitlines()]
     assert not [r for r in rows if r.get('event') == 'corporate.l10c_detail_gate']
@@ -353,7 +354,7 @@ def test_l10c_history_routes_real_bind_reason_to_jsonl(tmp_path):
         def locator(self, selector): return Node(selector)
         def count(self): return 2 if self.selector.startswith('p-radiobutton') else 1
         def evaluate(self, script):
-            return {'headers': list(projection.L10C_HEADERS), 'footer_spans': []}
+            return {'headers': list(l10c_slice.L10C_HEADERS), 'footer_spans': []}
 
     class Page:
         url = ROUTE
@@ -437,7 +438,7 @@ def test_observer_descriptor_consumer_contract_without_claiming_loaded_portal_cu
         def evaluate(self, script):
             if defect == 'table':
                 return {'headers': ['WRONG'], 'footer_spans': []}
-            return {'headers': list(projection.L10C_HEADERS), 'footer_spans': []}
+            return {'headers': list(l10c_slice.L10C_HEADERS), 'footer_spans': []}
 
     class Page:
         url = ROUTE
@@ -508,11 +509,11 @@ def test_l10c_empty_body_retains_exact_source_presence(consumer_contract, state)
     raw, record, forms = inputs()
     value = json.loads(raw[0]['body'])
     current = json.loads(value['Payload']['CurrentFormData'])
-    source = current[projection.L10C_ROOT]
+    source = current[l10c_slice.L10C_ROOT]
     if state == 'missing':
-        source.pop(projection.L10C_BODY)
+        source.pop(l10c_slice.L10C_BODY)
     else:
-        source[projection.L10C_BODY] = None if state == 'null' else []
+        source[l10c_slice.L10C_BODY] = None if state == 'null' else []
     value['Payload']['CurrentFormData'] = corpus.wire(current)
     original = raw[0]['context']
     raw[0] = packet(value)
@@ -522,7 +523,7 @@ def test_l10c_empty_body_retains_exact_source_presence(consumer_contract, state)
     assert result['eligible'] and result['coverage']['complete'], result['reason']
     assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
     report, = [p for p in result['provenance']['projections'] if p['form'] == 'L10-C']
-    entry, = [e for e in report['values'] if e['path'] == [projection.L10C_ROOT, projection.L10C_BODY]]
+    entry, = [e for e in report['values'] if e['path'] == [l10c_slice.L10C_ROOT, l10c_slice.L10C_BODY]]
     assert entry['type'] == state and entry['value'] == ('[]' if state == 'array' else None)
     section, = [s for s in result['sections'] if s['name'] == 'L10-C']
     assert section['tables'][0]['rows'] == section['tables'][0]['footer'] == []

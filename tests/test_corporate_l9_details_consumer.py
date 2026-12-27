@@ -13,6 +13,7 @@ import pytest
 
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l9 as l9_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_l9_grids import asset, LABELS, HEADERS
@@ -38,7 +39,7 @@ def clock():
 
 
 def recap():
-    values = {name: corpus.Number('51') for name in projection.L9_TABLE_TOTALS}
+    values = {name: corpus.Number('51') for name in l9_slice.L9_TABLE_TOTALS}
     values.update(TotalFiscalDepreciationTangible=corpus.Number('357'),
         TotalCommercialDepreciationTangible=corpus.Number('300'),
         DiferencesDepreciationTangible=corpus.Number('57'),
@@ -62,21 +63,21 @@ def bindings(urls):
     result[1]['grids'] = grids
     tables = []
     for index in range(12):
-        structure = projection.l9_grid_structure(index)
+        structure = l9_slice.l9_grid_structure(index)
         tables.append({'component': structure['component'], 'source_structure': structure,
                        'headers': list(HEADERS), 'footer_spans': [[7, 1, 1]]})
     result[1]['projection'] = {'kind': 'corporate-l9-details-v1',
         'builds': dict(projection.L9_DETAIL_BUILD_DIGESTS), 'route': ROUTE,
         'locale': 'id-ID', 'timezone': 'Asia/Jakarta', 'tables': tables,
         'references': [{'endpoint': urls[kind], 'method': 'GET', 'sequences': [index + 14]}
-                       for index, kind in enumerate(projection.L9_REFERENCE_KINDS)]}
+                       for index, kind in enumerate(l9_slice.L9_REFERENCE_KINDS)]}
     return result
 
 
 def packets(urls, mutate=None):
     form = corpus.current_form()
     form['MainFormData']['IsMigrated'] = False
-    form[projection.L9_ROOT] = payload_form(recap())
+    form[l9_slice.L9_ROOT] = payload_form(recap())
     if mutate is not None:
         mutate(form)
     body = [corpus.primary(form)]
@@ -84,7 +85,7 @@ def packets(urls, mutate=None):
         body.append(corpus.packet({'IsSuccessful': True, 'Payload': {'TotalRecords': 2,
             'Data': [wire_asset(index), wire_asset(index)], 'Index': None}}, index + 2,
             endpoint=grid['endpoint'], request=grid['pages'][0]['request_json']))
-    for index, kind in enumerate(projection.L9_REFERENCE_KINDS):
+    for index, kind in enumerate(l9_slice.L9_REFERENCE_KINDS):
         catalog = [{'ReferenceDataType': kind, 'language': 'id-ID',
             'Details': [{'Code': code, 'CodeDescription': label, 'ValidFrom': None, 'ValidTo': None,
                          'ParameterData': None} for code, label in LABELS[kind].items()]}]
@@ -125,7 +126,7 @@ def test_all_populated_grids_use_original_packets_and_reopen_all_template_cells(
     assert (raw, forms) == before
     proof, = [p for p in result['provenance']['projections'] if p['form'] == 'L9']
     for index in range(12):
-        values = [v for v in proof['values'] if v['destination'].get('table') == projection.L9_GRIDS[index][0]
+        values = [v for v in proof['values'] if v['destination'].get('table') == l9_slice.L9_GRIDS[index][0]
                   and v.get('source') == 'grid']
         assert values and {v['response_sequence'] for v in values} == {index + 2}
         assert all(v['container'] == ['Payload'] for v in values)
@@ -166,7 +167,7 @@ def test_unproved_one_grid_keeps_exact_marker_custody_and_whole_record_gate(shar
     result = adapt(urls, raw=raw)
     assert result['eligible'], result['reason']
     section = result['sections'][1]
-    assert section['unprojected_grids'] == [projection.L9_GRIDS[7][0]]
+    assert section['unprojected_grids'] == [l9_slice.L9_GRIDS[7][0]]
     assert section['projection_complete'] is False and len(section['custody_tables']) == 13
     assert adapter.has_audit_dump_tables(result['sections'])
     assert section['projection_reason'] == 'unprojected_l9_detail_grids'
@@ -412,7 +413,7 @@ def test_l9_positive_empty_groups(shared_catalog_contract, data, defect):
 
 
 def test_l9_independent_contract_detects_projector_omission(shared_catalog_contract, monkeypatch):
-    original = projection.project_l9_grid
+    original = l9_slice.project_l9_grid
 
     def omit(*args, **kwargs):
         result = original(*args, **kwargs)
@@ -422,7 +423,7 @@ def test_l9_independent_contract_detects_projector_omission(shared_catalog_contr
                 if e.get('destination', {}).get('column') == 7))
         return result
 
-    monkeypatch.setattr(projection, 'project_l9_grid', omit)
+    monkeypatch.setattr(l9_slice, 'project_l9_grid', omit)
     forms = bindings(shared_catalog_contract)
     result = adapt(shared_catalog_contract, forms=forms)
     assert result['eligible'] and result['coverage']['complete']

@@ -2,7 +2,7 @@
 import pytest
 
 from coretax_badan_template import _INDUK_IDENTITY
-from coretax_corporate_projection import INDUK_IDENTITY_FIELDS
+from coretax_corporate_projection_induk import INDUK_IDENTITY_FIELDS
 
 
 def identity_parity(projection, worksheet):

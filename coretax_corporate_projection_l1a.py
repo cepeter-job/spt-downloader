@@ -4,10 +4,9 @@ import re
 from coretax_contract_literals import BALANCE_SHEET_SECTION, TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 from coretax_corporate_projection_base import (
-    _MAX_INTEGER,
     _closed_form_complete,
     _closed_form_expectation,
-    coerce_ordered_sum,
+    bind_form_codes,
 )
 from coretax_corporate_projection_l1d import (
     _L1D_BALANCE_ROWS,
@@ -16,7 +15,12 @@ from coretax_corporate_projection_l1d import (
     _L1D_MASKS,
 )
 from coretax_json import ORIGIN, _CorporateNumber, _UnsupportedMetadata
-from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
+from coretax_masa_bindings import _evidence, _number, _presence_evidence
+
+_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l1a_number',
+    integer_precision='unsupported_corporate_l1a_precision',
+    sum_code='unsafe_corporate_l1a_ordered_sum')
 
 # The compatibility core stays as _core for the late-bound
 # _current_urls/_corporate_pins seam in _apply_l1a. The L1-D balance
@@ -120,12 +124,7 @@ def _apply_l1a(binding, section, observed_forms, *, root, payload, record, event
 def _l1a_money(value):
     if value is None:
         return None
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l1a_number')
-    number = _decimal(value)
-    if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
-        raise _UnsupportedMetadata('unsupported_corporate_l1a_precision')
-    return int(number)
+    return _CODES.integer(value)
 
 
 def l1a_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
@@ -153,7 +152,7 @@ def project_l1a(form):
         evidence.append({**item, 'destination': destination, 'rule': rule})
 
     def ordered_sum(values):
-        return coerce_ordered_sum(values, code='unsafe_corporate_l1a_ordered_sum')
+        return _CODES.ordered_sum(values)
 
     def verify_node(data, *, footer=False):
         # Submitted BC01 returns can carry canonical account identifiers as

@@ -11,6 +11,7 @@ from coretax_corporate_projection_base import (
     _MAX_INTEGER,
     _closed_form_complete,
     _closed_form_expectation,
+    bind_form_codes,
 )
 from coretax_json import (
     ORIGIN,
@@ -22,6 +23,12 @@ from coretax_json import (
     _corporate_table,
 )
 from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
+
+_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l11b_amount_type',
+    integer_precision='unsupported_corporate_l11b_amount_precision',
+    sum_code='unsafe_corporate_l11b_ordered_total',
+    decimal_error_code='unsupported_corporate_l11b_amount_type')
 
 # The compatibility core stays as _core for the late-bound
 # _current_urls/_corporate_pins calls in _apply_l11b (the l11b control tests
@@ -74,15 +81,9 @@ L11B_KEYS = frozenset({
 
 
 def _l11b_amount(value):
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l11b_amount_type')
-    try:
-        number = _decimal(value)
-    except _UnsupportedMetadata:
-        raise _UnsupportedMetadata('unsupported_corporate_l11b_amount_type') from None
-    if number != number.to_integral_value() or abs(number) > _MAX_INTEGER:
-        raise _UnsupportedMetadata('unsupported_corporate_l11b_amount_precision')
-    return int(number)
+    # Reviewed one-argument interface: neither nullish nor refuse_signed_zero
+    # is admitted; None raises the reviewed L11-B type code.
+    return _CODES.integer(value)
 
 
 def project_l11b(form, *, tax_type, locale, null_defaults=False):
@@ -231,11 +232,7 @@ def _l11b_average(value):
     return int(number) if number == number.to_integral_value() else number
 
 
-def _l11b_add(total, amount):
-    total = total + amount
-    if abs(total) > _MAX_INTEGER:
-        raise _UnsupportedMetadata('unsafe_corporate_l11b_ordered_total')
-    return total
+_l11b_add = _CODES.add
 
 
 def project_l11b_hydrated(form, *, tax_type, locale, part_ii, reviewed_der=False):

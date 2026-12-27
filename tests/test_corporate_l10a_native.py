@@ -12,6 +12,7 @@ import coretax
 import coretax_build_pins
 import coretax_corporate as observer
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l10a as l10a_slice
 import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l1d_observer_fixture import Fixture as BaseFixture, ASSET
@@ -24,7 +25,7 @@ from test_corporate_l3_observer import open_selected
 from test_json_hybrid_native import browser as browser
 from conftest import pin_override
 
-KINDS = tuple(projection.L10A_LABELS.values())
+KINDS = tuple(l10a_slice.L10A_LABELS.values())
 URLS = {kind: adapter.ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + kind for kind in KINDS}
 OWNER = 'rshshr-citr-l10a-form-grid1'
 CHAIN = ['rshshr-citr-l10a-form', OWNER, 'ui-grid', 'p-table', 'table']
@@ -50,7 +51,7 @@ def marker(pins=None):
         'locale': 'id-ID', 'timezone': 'Asia/Jakarta', 'references': [
             {'endpoint': URLS[kind], 'method': 'GET', 'sequences': [index]}
             for index, kind in enumerate(KINDS, 3)],
-        'tables': [{'component': OWNER, 'headers': list(projection.L10A_HEADERS),
+        'tables': [{'component': OWNER, 'headers': list(l10a_slice.L10A_HEADERS),
                     'footer_spans': [], 'source_structure': {'form': 'L10-A', 'owner_chain': CHAIN,
                                                           'header_controls': ['PeriodYear', 'CollectorTin']}}],
         'visibility_binding': 'current-induk-enabled-v1'}
@@ -303,7 +304,7 @@ class Fixture(BaseFixture):
         return super().route(route)
 
     def detail(self):
-        headers = ''.join('<th>' + html.escape(v) + '</th>' for v in projection.L10A_HEADERS)
+        headers = ''.join('<th>' + html.escape(v) + '</th>' for v in l10a_slice.L10A_HEADERS)
         body = '<tr>' + '<td>SYNTHETIC DOM BAIT<input value="SECRET BAIT"></td>' * 9 + '</tr>'
         form = ('<rshshr-citr-l10a-form><form><p-panel><label aria-label="Tax Year">Tahun Pajak</label>'
             '<input type="text" formcontrolname="PeriodYear" disabled>'
@@ -701,7 +702,7 @@ def test_l10a_final_contract_rejects_incomplete_populated_dto(defect):
     elif defect == 'consistent-short-total':
         table['rows'].pop()
         table['source_total'] = table['body_row_count'] = 10
-        grid = next(g for g in result['coverage']['grids'] if g['name'] == projection.L10A_GRID_NAME)
+        grid = next(g for g in result['coverage']['grids'] if g['name'] == l10a_slice.L10A_GRID_NAME)
         grid['total'] = grid['received'] = 10
     elif defect == 'missing-coverage':
         result['coverage']['grids'].clear()

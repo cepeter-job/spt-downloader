@@ -56,7 +56,7 @@ def test_independently_reviewed_diagnostic_registries_match_sources():
 def test_presentation_vocabularies_stay_aligned():
     from coretax_badan_template import _L10C_CONTROL_HEADERS
     from coretax_browser import _INVENTORY_MONTHS
-    from coretax_corporate_projection import L10C_HEADERS
+    from coretax_corporate_projection_l10c import L10C_HEADERS
     from coretax_masa_json import _MONTHS
     from spt_desktop.app import _SELECTION_MONTHS
     from spt_desktop.kkp_ews import _GROUP_ROUTES

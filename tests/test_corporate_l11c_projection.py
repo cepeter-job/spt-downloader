@@ -44,7 +44,7 @@ def source():
 
 
 def project(form=None, **overrides):
-    helper = getattr(importlib.import_module('coretax_corporate_projection'), 'project_l11c', None)
+    helper = getattr(importlib.import_module('coretax_corporate_projection_l11c'), 'project_l11c', None)
     assert callable(helper), 'Missing reviewed L11-C source projection'
     options = {'headers': list(HEADERS), 'footer_spans': deepcopy(SPANS), 'tax_type': 'ICT_RCIT',
                'locale': 'id-ID', 'timezone_name': 'Asia/Jakarta',
