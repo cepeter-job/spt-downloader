@@ -91,7 +91,9 @@ def test_multi_year_gaps_are_computed_per_year():
         {'tax': 'SPT Masa PPN', 'period': '2025-01'},
         {'tax': 'SPT Masa PPN', 'period': '2025-03'},
     ]))
-    assert found['PPN'].gaps == ('2024-12', '2025-02')
+    # Per-year gaps: only November was observed in 2024, so 2024-12 is not a
+    # gap; 2025 observed January and March, so 2025-02 is.
+    assert found['PPN'].gaps == ('2025-02',)
 
 
 def test_unknown_year_basis_is_refused():
