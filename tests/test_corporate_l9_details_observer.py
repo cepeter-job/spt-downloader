@@ -12,7 +12,7 @@ import pytest
 import coretax_browser as driver
 from conftest import pin_override
 import coretax_corporate as observer
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l9 as l9_slice
 import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 import support_json_corpus as corpus
@@ -33,7 +33,7 @@ class Fixture(RecapFixture):
         pin_override(monkeypatch, self.pins)
         current = corpus.current_form()
         current['MainFormData']['IsMigrated'] = defect == 'migrated'
-        current[projection.L9_ROOT] = payload_form(recap())
+        current[l9_slice.L9_ROOT] = payload_form(recap())
         if defect == 'unprojected-form':
             current['ListOfOwnership'] = {'SyntheticUntouched': 'SYNTHETIC OTHER FORM'}
         self.raw = corpus.primary(current)['body']
@@ -48,10 +48,10 @@ class Fixture(RecapFixture):
                  'ParameterData': None} for code, label in LABELS[kind].items()]}]
             return route.fulfill(content_type='application/json', body=corpus.wire({
                 'IsSuccessful': True, 'Payload': catalog}))
-        if route.request.url in {url for _, url in projection.L9_GRIDS}:
+        if route.request.url in {url for _, url in l9_slice.L9_GRIDS}:
             self.requests.append((route.request.url, route.request.method))
             request = route.request.post_data_json
-            index, = [i for i, (name, endpoint) in enumerate(projection.L9_GRIDS)
+            index, = [i for i, (name, endpoint) in enumerate(l9_slice.L9_GRIDS)
                       if endpoint == route.request.url and name.rsplit('/', 1)[1] == request['GroupType']]
             row = wire_asset(index)
             if self.detail_defect == 'one-grid-month' and index == 11:
@@ -62,8 +62,8 @@ class Fixture(RecapFixture):
 
     def detail(self):
         grids = []
-        for index, (name, endpoint) in enumerate(projection.L9_GRIDS):
-            structure = projection.l9_grid_structure(index)
+        for index, (name, endpoint) in enumerate(l9_slice.L9_GRIDS):
+            structure = l9_slice.l9_grid_structure(index)
             component = structure['component']
             headings = list(HEADERS)
             if self.detail_defect == 'header' and index == 2:
@@ -193,10 +193,10 @@ class SharedOffsetFixture(Fixture):
 
     def route(self, route):
         req = route.request
-        if req.url not in {url for _, url in projection.L9_GRIDS}:
+        if req.url not in {url for _, url in l9_slice.L9_GRIDS}:
             return super().route(route)
         q = req.post_data_json
-        index, = [i for i, (name, endpoint) in enumerate(projection.L9_GRIDS)
+        index, = [i for i, (name, endpoint) in enumerate(l9_slice.L9_GRIDS)
                   if endpoint == req.url and name.rsplit('/', 1)[1] == q['GroupType']]
         first, size = q['First'], q['Rows']
         assert size == (50 if index < 5 else 10)
@@ -308,7 +308,7 @@ def _fallback_result(totals, *, missing_group2=False):
     tables = []
     for i, total in enumerate(totals):
         n = 0 if i == 1 and missing_group2 else total
-        tables.append({'name': f'Tabel {i+1}', 'source_structure': projection.l9_grid_structure(i),
+        tables.append({'name': f'Tabel {i+1}', 'source_structure': l9_slice.l9_grid_structure(i),
                        'complete': True, 'source_total': n, 'body_row_count': n,
                        'rows': [['SYNTHETIC']] * n + [['TOTAL']], 'footer': [['TOTAL']]})
     return {'capture_complete': True, 'sections': [{'name': 'L9', 'tables': tables}],
@@ -318,7 +318,7 @@ def _fallback_result(totals, *, missing_group2=False):
 @pytest.mark.parametrize('defect', ['valid', 'stale', 'missing', 'duplicate', 'foreign', 'footer'])
 def test_l9_fallback_reconciles_owned_group_not_dom_zero_or_total_sum(defect):
     counts = SharedOffsetFixture.totals
-    expected = {name: count for (name, _), count in zip(projection.L9_GRIDS, counts, strict=True)}
+    expected = {name: count for (name, _), count in zip(l9_slice.L9_GRIDS, counts, strict=True)}
     result = _fallback_result(counts, missing_group2=defect == 'stale')
     tables = result['sections'][0]['tables']
     if defect == 'missing':
@@ -326,7 +326,7 @@ def test_l9_fallback_reconciles_owned_group_not_dom_zero_or_total_sum(defect):
     elif defect == 'duplicate':
         tables.append(deepcopy(tables[1]))
     elif defect == 'foreign':
-        tables[1]['source_structure'] = projection.l9_grid_structure(2)
+        tables[1]['source_structure'] = l9_slice.l9_grid_structure(2)
     elif defect == 'footer':
         tables[1]['rows'] = tables[1]['footer']
     # A different presentation order is not a different grid identity.
@@ -364,7 +364,7 @@ def test_actual_l9_stale_group_cannot_publish_complete_dom_fallback(
             assert result['detail_source']['capture']['complete']
             assert not result['capture_complete']
             assert result['sections'][0]['tables'][1]['complete'] is False
-            assert [e['object'] for e in result['errors']] == [projection.L9_GRIDS[1][0]]
+            assert [e['object'] for e in result['errors']] == [l9_slice.L9_GRIDS[1][0]]
             # Same originals also prove the contradiction on held replay.
             held_record = {**fixture.record, 'detail_url': ROUTE}
             held = checkpoint_bodies(tmp_path, result['detail_source']['capture'], held_record, corpus.SCOPE)
@@ -394,7 +394,7 @@ def test_owned_l9_dom_recovery_uses_only_inspected_read_controls(browser, mode):
             'function showSizes(){const ul=document.createElement("ul");ul.className="p-dropdown-items";'
             'const li=document.createElement("li");li.textContent="10";ul.append(li);document.body.append(ul);'
             'li.onclick=()=>{ul.remove();resetGroup();};}</script>')
-        structure = projection.l9_grid_structure(0 if mode == 'foreign' else 1)
+        structure = l9_slice.l9_grid_structure(0 if mode == 'foreign' else 1)
         assert driver._recover_l9_dom_table(page, page.locator('table'), structure, None) is (mode in ('first','size'))
         assert page.evaluate('window.resetCount') == (1 if mode in ('first','size') else 0)
     finally:
@@ -419,7 +419,7 @@ def test_l9_missing_dom_total_only_admitted_for_verified_empty_group(total,repor
 def test_l9_recovery_preserves_partial_evidence_and_stop(monkeypatch,mode):
     from types import SimpleNamespace
     from playwright.sync_api import Error
-    structure=projection.l9_grid_structure(1)
+    structure=l9_slice.l9_grid_structure(1)
     captured={'complete':True,'body_row_count':0,'source_total':0,'rows':[],'footer':[],
               'source_structure':structure}
     retry={**captured,'body_row_count':1,'source_total':1,'rows':[['SYNTHETIC']]}
@@ -454,7 +454,7 @@ def test_l9_recovery_preserves_partial_evidence_and_stop(monkeypatch,mode):
 def test_l9_original_total_contradiction_is_fatal_not_overwritten():
     from test_corporate_l9_projection import ROUTE
     from coretax_l9_pagination import QUERY_KEYS
-    name,url=projection.L9_GRIDS[1]
+    name,url=l9_slice.L9_GRIDS[1]
     query={'ReturnSheetRecordId':corpus.RECORD_ID,'First':0,'Rows':50,'GroupType':'Group 2',
            'SortField':'','SortOrder':1,'Filters':[],'LanguageId':'id-ID'}
     assert set(query)==QUERY_KEYS

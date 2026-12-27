@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11c as l11c_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
@@ -46,7 +46,7 @@ def test_l4_singleton_capture_and_shared_order_preserve_original_bytes(tmp_path,
     assert adapter.CORPORATE_REFERENCE_REQUESTS[BASE + kind] == (kind,)
     value = adapter._corporate_json(raw)['Payload']
     before = deepcopy(value)
-    projected = projection._project_corporate_catalog(value, kind=kind)
+    projected = l11c_slice._project_corporate_catalog(value, kind=kind)
     assert projected['lookups'] == {'SYN_CODE': 'A SYNTHETIC'}
     assert projected['selected']['SYN_CODE']['path'] == [0, 'Details', 1, 'CodeDescription']
     assert projected['requires_vendor'] and value == before

@@ -2,7 +2,7 @@
 import html
 import json
 
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l4 as l4_slice
 from l1d_observer_fixture import Fixture as BaseFixture, ASSET as ASSET
 from support_corporate_l4_native import GRID, FOOTER, REFS, request, original_packets
 from conftest import pin_override
@@ -59,7 +59,7 @@ class Fixture(BaseFixture):
 
     def detail(self):
         blocks = []
-        for index, item in enumerate(projection.l4_tables()):
+        for index, item in enumerate(l4_slice.l4_tables()):
             owner = item['component']
             if self.defect == 'owner' and index == 1: owner = 'synthetic-foreign-grid'
             host = 'ui-grid' if index == 0 else 'ui-grid-offline'

@@ -2397,11 +2397,21 @@ def _reviewed_corporate_field_contracts_complete(*, forms, decoded):
     provenance = decoded['provenance']
     if 'projections' not in provenance:
         return False
-    from coretax_corporate_projection import (
-        l6_projection_complete, l10a_projection_complete, l3_projection_complete,
-        l4_projection_complete, l9_projection_complete, l11a_projection_complete, induk_projection_complete,
-        l7_projection_complete, l8_projection_complete, l11c_projection_complete, l10c_projection_complete,
-        l2_projection_complete, l1a_projection_complete, l1d_projection_complete, l11b_projection_complete)
+    from coretax_corporate_projection_l6 import l6_projection_complete
+    from coretax_corporate_projection_l10a import l10a_projection_complete
+    from coretax_corporate_projection_l3 import l3_projection_complete
+    from coretax_corporate_projection_l4 import l4_projection_complete
+    from coretax_corporate_projection_l9 import l9_projection_complete
+    from coretax_corporate_projection_l11a import l11a_projection_complete
+    from coretax_corporate_projection_induk import induk_projection_complete
+    from coretax_corporate_projection_l7 import l7_projection_complete
+    from coretax_corporate_projection_l8 import l8_projection_complete
+    from coretax_corporate_projection_l11c import l11c_projection_complete
+    from coretax_corporate_projection_l10c import l10c_projection_complete
+    from coretax_corporate_projection_l2 import l2_projection_complete
+    from coretax_corporate_projection_l1a import l1a_projection_complete
+    from coretax_corporate_projection_l1d import l1d_projection_complete
+    from coretax_corporate_projection_l11b import l11b_projection_complete
     for name in set(enabled):
         sections = [section for section in decoded['sections'] if section.get('name') == name]
         reports = [report for report in provenance['projections'] if report.get('form') == name]
@@ -2452,7 +2462,7 @@ def _corporate_registry_complete(*, forms, decoded):
     source roots by the adapter.
     """
     from coretax_corporate import FORMS
-    from coretax_corporate_projection import l10b_nondisplay_covered
+    from coretax_corporate_projection_l10b import l10b_nondisplay_covered
     from coretax_corporate_l10d import KIND, FINAL_CUSTODY_BLOCKER
 
     if (not isinstance(forms, list) or not forms
@@ -2571,7 +2581,7 @@ def _detail_source_reason(*, eligible, corporate, masa, forms, manifest, decoded
 @diagnostics.traced('detail')
 def _l9_dom_role(structure):
     """Map the reviewed DOM owner and captions to an original request role."""
-    from coretax_corporate_projection import L9_GRIDS, l9_grid_structure
+    from coretax_corporate_projection_l9 import L9_GRIDS, l9_grid_structure
     for index, (name, _) in enumerate(L9_GRIDS):
         expected = l9_grid_structure(index)
         if structure == expected or (index in (4, 11) and structure == {
@@ -2597,7 +2607,7 @@ def _track_l9_original_totals(packets, record, scope, detail_url, totals):
     Unsupported metadata earns no authority. A contradictory admitted total
     is fatal, not an excuse to replace the original with a DOM count.
     """
-    from coretax_corporate_projection import L9_GRIDS
+    from coretax_corporate_projection_l9 import L9_GRIDS
     from coretax_l9_pagination import valid_query, page_shape
     from coretax_l3b_native import _payload
     from coretax_json import _UnsupportedMetadata

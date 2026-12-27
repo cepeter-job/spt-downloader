@@ -4,7 +4,7 @@ from copy import deepcopy
 import pytest
 
 import coretax_browser as driver
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l4 as l4_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_l4_populated_native import DETAIL, populated_bindings, adapt as adapt_populated
@@ -119,7 +119,7 @@ def test_l4_rejects_incomplete_populated_dto(defect):
     elif defect == 'wrong-event-status':
         next(e for e in result['provenance']['events'] if e['sequence'] == contract['pages'][0]['sequence'])['status'] = 400
     elif defect == 'wrong-coverage':
-        next(g for g in result['coverage']['grids'] if g['name'] == projection.L4_GRID_NAME)['received'] = 1
+        next(g for g in result['coverage']['grids'] if g['name'] == l4_slice.L4_GRID_NAME)['received'] = 1
     elif defect == 'missing-footer-binding':
         contract['footers'].clear()
     elif defect == 'wrong-footer-query':
@@ -181,16 +181,16 @@ def test_l4_refuses_rebinding_page_to_identical_request():
 
 
 def test_l4_original_contract_catches_projector_omission(monkeypatch):
-    original = projection.project_l4
+    original = l4_slice.project_l4
 
     def omit(*args, **kwargs):
         result = original(*args, **kwargs)
         result['tables'][1]['rows'][0][4] = ''
         result['provenance'].remove(next(e for e in result['provenance']
-            if e.get('destination') == {'table': projection.L4_EXCLUDED_TABLE, 'row': 0, 'column': 4}))
+            if e.get('destination') == {'table': l4_slice.L4_EXCLUDED_TABLE, 'row': 0, 'column': 4}))
         return result
 
-    monkeypatch.setattr(projection, 'project_l4', omit)
+    monkeypatch.setattr(l4_slice, 'project_l4', omit)
     forms = populated_bindings()
     forms[0]['projection'] = corpus.induk_projection(route=DETAIL)
     result = adapt_populated(forms=forms)

@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l4 as l4_slice
 from coretax_corporate import observe_forms
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
@@ -25,7 +26,7 @@ from support_corporate_l4_native import GRID, FOOTER, REFS, original_packets
 
 def populated_bindings():
     return [legacy_bindings()[0], {'name': 'L4', 'paths': [[ROOT]], 'grids': [{
-        'name': projection.L4_GRID_NAME, 'endpoint': GRID, 'pages': [
+        'name': l4_slice.L4_GRID_NAME, 'endpoint': GRID, 'pages': [
             {'offset': first, 'request_json': request(First=first)} for first in (0, 10)]}],
         'responses': [], 'dependencies': [{'endpoint': FOOTER, 'request_json': {
             'ReturnSheetRecordId': corpus.RECORD_ID, 'PeriodYear': '2025'}}],
@@ -92,7 +93,7 @@ def test_populated_amendment_binds_current_form_and_six_original_pages(defect):
     if defect == 'visibility':
         proof['visibility_binding'] = 'unverified'
     elif defect == 'catalog-reacquisition':
-        proof['kind'] = projection.L4_REACQUIRED_KIND
+        proof['kind'] = l4_slice.L4_REACQUIRED_KIND
 
     values = [retain_packet_custody(primary_packet(value), raw[0])]
     pages = []
@@ -219,7 +220,7 @@ def test_duplicate_catalog_codes_follow_original_cache_order_and_keep_selected_r
     assert section['tables'][1]['rows'][0][2] == 'SYNTHETIC ALPHA'
     proof = next(p for p in result['provenance']['projections'] if p['form'] == 'L4')
     assert any(e['path'] == [0, 'Details', 1, 'CodeDescription'] and e['response_sequence'] == 6
-        and e.get('destination') == {'table': projection.L4_EXCLUDED_TABLE, 'row': 0, 'column': 2}
+        and e.get('destination') == {'table': l4_slice.L4_EXCLUDED_TABLE, 'row': 0, 'column': 2}
         for e in proof['values'])
 
 

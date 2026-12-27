@@ -7,6 +7,7 @@ import pytest
 import coretax_browser as driver
 import coretax_corporate as observer
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_induk as induk_slice
 import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture
 from spt_desktop import diagnostics
@@ -25,7 +26,7 @@ def independent(forms, *, rate=False, fiscal=False, amendment=False):
     proof = forms[0]['projection']
     proof['kind'] = projection.INDUK_INDEPENDENT_KIND
     proof['controls'] = [name for _, name, _ in
-                         (*projection.INDUK_SUBMITTED_FIELDS, *projection.INDUK_INACTIVE_FIELDS)]
+                         (*induk_slice.INDUK_SUBMITTED_FIELDS, *projection.INDUK_INACTIVE_FIELDS)]
     if rate:
         proof['controls'].append('TaxRate')
     if fiscal:

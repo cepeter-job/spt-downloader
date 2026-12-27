@@ -11,6 +11,7 @@ import coretax_browser as driver
 from conftest import pin_override
 import coretax_corporate as observer
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l2 as l2_slice
 from coretax_json import JsonSafetyError, adapt_corporate_detail, has_audit_dump_tables
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l1d_observer_fixture import Fixture as SpaFixture, ASSET
@@ -178,7 +179,7 @@ class Fixture(SpaFixture):
         """The rshshr-citr-l2-form fragment the SPA renders for this return."""
         tables = []
         for index, (headers, spans) in enumerate(((A_HEADERS, [1, 5, 1, 1, 1]),
-                (projection.L2_AFFILIATE_HEADERS, [1, 5, 1, 2, 1, 2]))):
+                (l2_slice.L2_AFFILIATE_HEADERS, [1, 5, 1, 2, 1, 2]))):
             owner = f'rsh-citr-l2-form-grid{index + 1}'
             if self.defect == 'owner' and index == 0:
                 owner = 'synthetic-foreign-owner'
@@ -325,7 +326,7 @@ def test_populated_observer_capture_held_replay_and_both_saved_workbook_blocks(b
             sheet = book['L2']
             headers = [next(r for r in range(1, sheet.max_row + 1)
                 if [sheet.cell(r, c).value for c in range(1, len(labels) + 1)] == labels)
-                for labels in (A_HEADERS, projection.L2_AFFILIATE_HEADERS)]
+                for labels in (A_HEADERS, l2_slice.L2_AFFILIATE_HEADERS)]
             a, b = headers
             assert sheet.cell(a + 1, 2).value == sheet.cell(a + 2, 2).value == 'SYNTHETIC OWNER'
             assert sheet.cell(a + 1, 4).value == 'SYNTHETIC COUNTRY LABEL'
