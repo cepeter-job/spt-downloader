@@ -1,4 +1,5 @@
 """Populated L10-A consumer contracts. Execution belongs to hosted runners."""
+import coretax_corporate_projection_l10a as l10a_slice
 from copy import deepcopy
 import importlib
 
@@ -22,10 +23,10 @@ def labels():
 
 
 def project(rows, **overrides):
-    options = {'headers': list(module().L10A_HEADERS), 'tax_type': 'ICT_RCIT',
+    options = {'headers': list(l10a_slice.L10A_HEADERS), 'tax_type': 'ICT_RCIT',
                'locale': 'id-ID', 'labels': labels()}
     options.update(overrides)
-    return module().project_l10a_populated(rows, **options)
+    return l10a_slice.project_l10a_populated(rows, **options)
 
 
 def original_row(**overrides):
@@ -117,7 +118,7 @@ def test_malformed_and_time_shaped_amounts_do_not_acquire_a_number_interpretatio
 def test_null_and_unknown_codes_need_the_complete_original_catalog_but_render_blank(key):
     source = [original_row(), original_row()]
     source[0][key], source[1][key] = None, 'SYNTHETIC ABSENT CODE'
-    column = module().L10A_COLUMNS.index(key)
+    column = l10a_slice.L10A_COLUMNS.index(key)
     assert [r[column] for r in project(source)['rows']] == ['', '']
     missing = labels()
     del missing[KINDS[key]]
@@ -157,7 +158,7 @@ def test_populated_structure_has_no_usd_or_foreign_locale_shortcut(options):
 
 
 def test_usd_header_is_not_a_rupiah_grid_even_with_valid_reference_labels():
-    headers = list(module().L10A_HEADERS)
+    headers = list(l10a_slice.L10A_HEADERS)
     headers[6] = 'NILAI TRANSAKSI (USD)'
     with pytest.raises(_UnsupportedMetadata, match='unverified_corporate_l10a_structure'):
         project([original_row()], headers=headers)

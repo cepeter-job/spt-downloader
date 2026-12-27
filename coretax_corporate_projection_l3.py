@@ -207,11 +207,12 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
             clock_interval=source['event'].get('clock_interval'))
         sources[kind], labels[kind] = source['event'], catalogs[kind]['lookups']
     if 'corporate_reference_providers' in event:
-        catalogs = _core.bind_corporate_reference_catalogs(references, reference_packets,
+        from coretax_corporate_projection_l11c import bind_corporate_reference_catalogs
+        catalogs = bind_corporate_reference_catalogs(references, reference_packets,
             kinds=tuple(CORPORATE_L3_REFERENCE_URLS), event=event, builds=proof['builds'])
         sources = {kind: catalog['source'] for kind, catalog in catalogs.items()}
         labels = {kind: catalog['lookups'] for kind, catalog in catalogs.items()}
-    result = _core.project_l3(root.get(_L3_ROOT), pages=pages, footer_payload=footer['payload'],
+    result = project_l3(root.get(_L3_ROOT), pages=pages, footer_payload=footer['payload'],
         headers=[t['headers'] for t in tables], footer_spans=[t['footer_spans'] for t in tables],
         tax_type=fields.get('TaxTypeCode'), locale=proof['locale'], timezone_name=proof['timezone'], labels=labels)
     receipts = _l3_initialization_receipts(initialization, requests, pages, page_sources, auxiliary_packets)

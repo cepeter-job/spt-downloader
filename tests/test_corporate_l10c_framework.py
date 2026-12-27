@@ -36,7 +36,7 @@ def framework(browser):
     ('1.2345', '1,235'), ('-1.2345', '-1,235'), ('0.00049', '0'),
     ('0.0005', '0,001'), ('999999999999999', '999.999.999.999.999')])
 def test_l10c_number_matches_actual_default_decimal_pipe_not_integer(framework, token, expected):
-    import coretax_corporate_projection as projection
+    import coretax_corporate_projection_l10c as projection
     observed = framework.evaluate('token => window.l10cFramework.number(JSON.parse(token))', token)
     assert ('' if observed is None else observed) == expected
     assert projection._l10c_number(_corporate_json(token), 'id-ID') == expected

@@ -10,6 +10,7 @@ import coretax
 import coretax_browser as driver
 from conftest import pin_override
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11b as l11b_slice
 from coretax_corporate import observe_forms
 from coretax_json import adapt_corporate_detail, JsonSafetyError
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
@@ -31,7 +32,7 @@ class Fixture(BaseFixture):
         pin_override(monkeypatch, self.pins)
 
     def detail(self):
-        groups = [projection.L11B_GROUPS[i] for i in ((0, 1, 2) if self.part_ii else (2,))]
+        groups = [l11b_slice.L11B_GROUPS[i] for i in ((0, 1, 2) if self.part_ii else (2,))]
         grids = []
         for index, (metadata, group) in enumerate(zip(tables(self.part_ii), groups)):
             owner, headers, spans = metadata['component'], metadata['headers'], metadata['footer_spans'][0]
@@ -49,7 +50,7 @@ class Fixture(BaseFixture):
         # Part II's outer accordion is a real group in the source.
         if self.part_ii:
             grids[:2] = ['<p-accordiontab><div class="p-accordion-header"><a href="#" aria-expanded="true">'
-                '<span class="p-accordion-header-text">' + projection.L11B_PART_II_GROUP + '</span></a></div>'
+                '<span class="p-accordion-header-text">' + l11b_slice.L11B_PART_II_GROUP + '</span></a></div>'
                 '<div class="p-accordion-content">' + ''.join(grids[:2]) + '</div></p-accordiontab>']
         form = '<rshshr-citr-l11b-form><p-accordion>' + ''.join(grids) + '</p-accordion></rshshr-citr-l11b-form>'
         tabs = ''.join('<li><a role="tab" aria-controls="panel-' + str(i) + '" href="#" onclick="show('

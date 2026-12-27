@@ -14,6 +14,7 @@ from coretax_corporate_projection_base import (
     _corporate_contract_digest,
     _l3_stream_digest,
 )
+from coretax_corporate_projection_l4 import L4_REACQUIRED_KIND, L4_ROOT
 from coretax_json import (
     CORPORATE_INDUK_REFERENCE_URLS,
     CORPORATE_L4_FOOTER_URL,
@@ -24,28 +25,28 @@ from coretax_json import (
     _corporate_rows,
     _corporate_table,
 )
-from coretax_masa_bindings import _decimal, _evidence, _number
+from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
 
-# The compatibility core stays as _core for the late-bound
-# _current_urls/_corporate_pins pin/url verification (the observer/pin tests
-# monkeypatch projection._current_urls and projection._corporate_pins), for the
-# bind_corporate_reference_catalogs CIT rate-catalog call (the observer test
-# patches projection.bind_corporate_reference_catalogs), for the inline lazy
-# _core.project_induk(...) self-calls and _core.INDUK_RATE_BUILDS reads, all of
-# which stay on the core wrapper until the endgame dispatcher/export removal.
-# Several canonical definitions also remain core-resident and are bridged
-# below: L7_ROOT is shared with the core apply_projections dispatcher and l7;
-# _integer and _l8_integer are core-defined numeric helpers shared with l7/l8;
-# INDUK_ROOT is consumed by the core dispatcher Induk branch as well as this
-# slice; INDUK_INACTIVE_FIELDS is reused at core module scope by
-# INDUK_AMENDMENT_FIELDS, with INDUK_INACTIVE_SELECTORS kept on the same
-# cohesive inactive profile; and the remaining INDUK_AMENDMENT_*, _INDUK_*,
-# L4_* and _presence_evidence names are core/other-slice residents. The three
-# induk-only field tables (INDUK_IDENTITY_FIELDS, INDUK_SUBMITTED_FIELDS and
-# INDUK_UNPROJECTED_REASON) move verbatim into this slice; lazy core
-# __getattr__ resolves core.<name> to these definitions so core.<name> is
-# slice.<name> and adapter/test function-level imports keep working. The
-# endgame removes the remaining _core seams together with the wrappers.
+# Endgame ownership: bind_corporate_reference_catalogs is imported late from
+# the l11c owner at its call site, so the observer/reference tests patch
+# coretax_corporate_projection_l11c.bind_corporate_reference_catalogs; the
+# project_induk self-calls are bare same-module calls, so completeness/observer
+# tests patch this induk module; L4_ROOT/L4_REACQUIRED_KIND import from l4 and
+# _presence_evidence from coretax_masa_bindings, matching the other slices.
+#
+# The compatibility core stays as _core only for the deferred shared-helper /
+# dispatcher endgame: the late-bound _current_urls/_corporate_pins pin/url
+# verification (observer/pin tests monkeypatch projection._current_urls and
+# projection._corporate_pins, and core itself consumes the same base
+# re-exports), _core.INDUK_RATE_BUILDS reads, and the core-resident canonical
+# definitions bridged below: L7_ROOT (shared with the core apply_projections
+# dispatcher and l7), _integer and _l8_integer (core-defined numeric helpers
+# shared with l7/l8), INDUK_ROOT (consumed by the core dispatcher Induk branch
+# as well as this slice), INDUK_INACTIVE_FIELDS (reused at core module scope by
+# INDUK_AMENDMENT_FIELDS) with INDUK_INACTIVE_SELECTORS kept on the same
+# cohesive inactive profile, and the INDUK_AMENDMENT_*/_INDUK_* tables. The
+# induk-only field tables INDUK_IDENTITY_FIELDS, INDUK_SUBMITTED_FIELDS and
+# INDUK_UNPROJECTED_REASON are defined directly in this slice.
 INDUK_AMENDMENT_CONTROLS = _core.INDUK_AMENDMENT_CONTROLS
 INDUK_AMENDMENT_FIELDS = _core.INDUK_AMENDMENT_FIELDS
 INDUK_AMENDMENT_KIND = _core.INDUK_AMENDMENT_KIND
@@ -54,8 +55,6 @@ INDUK_INACTIVE_FIELDS = _core.INDUK_INACTIVE_FIELDS
 INDUK_INACTIVE_SELECTORS = _core.INDUK_INACTIVE_SELECTORS
 INDUK_LIVE_KIND = _core.INDUK_LIVE_KIND
 INDUK_ROOT = _core.INDUK_ROOT
-L4_REACQUIRED_KIND = _core.L4_REACQUIRED_KIND
-L4_ROOT = _core.L4_ROOT
 L7_ROOT = _core.L7_ROOT
 _INDUK_BASE_IDENTITY = _core._INDUK_BASE_IDENTITY
 _INDUK_CONTRACT_KINDS = _core._INDUK_CONTRACT_KINDS
@@ -70,7 +69,6 @@ _INDUK_REVIEWED_KINDS = _core._INDUK_REVIEWED_KINDS
 _INDUK_ROTATED_BUILDS = _core._INDUK_ROTATED_BUILDS
 _integer = _core._integer
 _l8_integer = _core._l8_integer
-_presence_evidence = _core._presence_evidence
 
 # The reviewed identity slots, spelled exactly as
 # coretax_badan_template._INDUK_IDENTITY declares them. A caption is never a
@@ -128,7 +126,7 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
                 or payload.get('ReturnSheetStatusCode') != 'SUBMITTED' or model is None
                 or payload.get('ReturnSheetModel') != model):
             raise _UnsupportedMetadata('unverified_corporate_induk_submitted_lifecycle')
-        result = _core.project_induk(root.get(INDUK_ROOT), tax_type=record.get('source_fields', {}).get('TaxTypeCode'))
+        result = project_induk(root.get(INDUK_ROOT), tax_type=record.get('source_fields', {}).get('TaxTypeCode'))
     if contracts is not None:
         contracts['Induk'] = _induk_source_contract(root, payload, event, proof['kind'],
                                                     proof=proof, reference_packets=reference_packets,
@@ -543,7 +541,8 @@ def _induk_rate_catalog(main, event, proof, packets):
         return None
     refs = [{'endpoint': endpoint, 'method': 'GET', 'sequences': sequences}]
     try:
-        catalog = _core.bind_corporate_reference_catalogs(refs, packets, kinds=('CIT_TAX_RATE',),
+        from coretax_corporate_projection_l11c import bind_corporate_reference_catalogs
+        catalog = bind_corporate_reference_catalogs(refs, packets, kinds=('CIT_TAX_RATE',),
             event=event, builds=proof['builds'])['CIT_TAX_RATE']
     except _UnsupportedMetadata:
         # Optional display permission only; transport/custody contradictions
@@ -843,7 +842,7 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
            or type(payload[outer]) is not type(main[inner]) or payload[outer] != main[inner]
            for outer, inner in identity):
         raise _UnsupportedMetadata('unsupported_corporate_induk_submitted_identity')
-    result = _core.project_induk(main, tax_type=fields['TaxTypeCode'])
+    result = project_induk(main, tax_type=fields['TaxTypeCode'])
     for group, name, caption in INDUK_SUBMITTED_FIELDS:
         if name not in main:
             raise _UnsupportedMetadata('unsupported_corporate_induk_submitted_presence')

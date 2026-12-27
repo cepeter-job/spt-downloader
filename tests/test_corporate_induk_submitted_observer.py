@@ -6,6 +6,7 @@ import pytest
 import coretax_browser as driver
 import coretax_corporate as observer
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_induk as induk_slice
 from conftest import pin_override
 
 
@@ -24,7 +25,7 @@ class Form:
 
     def evaluate(self, expression, controls):
         assert 'induk-submitted-controls' in expression
-        assert controls == [s[1] for s in projection.INDUK_SUBMITTED_FIELDS]
+        assert controls == [s[1] for s in induk_slice.INDUK_SUBMITTED_FIELDS]
         return self.valid
 
 

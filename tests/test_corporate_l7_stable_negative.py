@@ -1,7 +1,7 @@
 """One synthetic raw-negative kernel regression; execution is CI-only."""
 from copy import deepcopy
 
-from coretax_corporate_projection import project_l7
+from coretax_corporate_projection_l7 import project_l7
 from coretax_json import _corporate_json
 from support_json_corpus import Number, wire
 from test_corporate_l7_projection import BODY, ROOT, HEADERS, SPANS, raw_source

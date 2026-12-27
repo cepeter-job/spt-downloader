@@ -5,7 +5,8 @@ import json
 import pytest
 
 from coretax_json import _UnsupportedMetadata, _corporate_json
-from test_corporate_l3_projection import HEADERS, LABELS, SPANS, inputs, project, projection
+import coretax_corporate_projection_l3 as projection
+from test_corporate_l3_projection import HEADERS, LABELS, SPANS, inputs, project
 
 
 ROW_METADATA = {'IncomeTaxUsd': 0, 'IsManually': True, 'TableSource': None,

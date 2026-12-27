@@ -45,7 +45,7 @@ def source():
 
 
 def project(form):
-    from coretax_corporate_projection import project_l1a
+    from coretax_corporate_projection_l1a import project_l1a
 
     return project_l1a(_corporate_json(json.dumps(form)))
 
