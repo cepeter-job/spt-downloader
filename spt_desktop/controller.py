@@ -32,6 +32,9 @@ from coretax_detail_source import validate_detail_source
 
 
 _AUDIT_PROGRAM_DIGEST = re.compile(r'[0-9a-f]{64}')
+_RESUME_ROW_CAP = 5000
+_RESUME_TIMEOUT = 60.0
+_RESUME_TERMINAL = frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR'})
 
 
 def validate_job_scope(npwp,year):
@@ -42,6 +45,115 @@ def validate_job_scope(npwp,year):
     if not re.fullmatch(r'[0-9]{4}',text) or not 1900<=int(text)<=2100:
         raise ValueError('Tahun pajak harus 4 digit, antara 1900 dan 2100.')
     return npwp,int(text)
+
+
+def _resume_reader_event(line, job_id):
+    """Parse one bounded resume-reader protocol line; reject everything else."""
+    if len(line) > 16384:
+        return None
+    try:
+        event = json.loads(line)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(event, dict) or event.get('job_id') != job_id:
+        return None
+    kind = event.get('type')
+    if kind == 'resume_rows':
+        rows = event.get('rows')
+        if (event.get('stage') != 'audit_program' or not isinstance(rows, list)
+                or len(rows) > 100 or any(not isinstance(row, dict) for row in rows)):
+            return None
+        return event
+    if kind == 'terminal' and event.get('status') in _RESUME_TERMINAL:
+        return event
+    return None
+
+
+def _pump_resume_events(lines, job_id, rows, deadline):
+    """Collect resume_rows chunks until one terminal event arrives."""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError('Pembacaan resume melewati batas waktu.')
+        try:
+            line = lines.get(timeout=remaining)
+        except queue.Empty:
+            continue
+        if line is None:
+            return None
+        event = _resume_reader_event(line, job_id)
+        if event is None:
+            continue
+        if event['type'] != 'resume_rows':
+            return event
+        rows.extend(event['rows'])
+        if len(rows) > _RESUME_ROW_CAP:
+            raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
+
+
+def _verify_resume_terminal(process, terminal):
+    """Require one COMPLETE terminal and a matching clean worker exit."""
+    if terminal is None or terminal.get('status') != 'COMPLETE':
+        raise ValueError('resume.xlsx tidak dapat dibaca oleh worker.')
+    if process.poll() is None:
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            raise ValueError('Worker pembaca resume tidak berakhir setelah hasil terminal.') from None
+    if process.returncode != 0:
+        raise ValueError('Worker pembaca resume berakhir tanpa kode keluar yang terverifikasi.')
+
+
+def _collect_resume_rows(job, process, job_id, timeout):
+    """Authorize the worker, collect its row chunks, and close the owned tree."""
+    lines = queue.Queue()
+
+    def read_lines():
+        try:
+            for line in process.stdout:
+                lines.put(line)
+        except (OSError, ValueError):
+            pass
+        lines.put(None)
+
+    threading.Thread(target=read_lines, daemon=True).start()
+    rows = []
+    try:
+        process.stdin.write(json.dumps({'command': 'start', 'job_id': job_id}) + '\n')
+        process.stdin.flush()
+        terminal = _pump_resume_events(lines, job_id, rows, time.monotonic() + timeout)
+        _verify_resume_terminal(process, terminal)
+    finally:
+        try:
+            process.stdin.close()
+        except (OSError, ValueError):
+            pass
+        job.close()
+    diagnostics.record('operation.finished', job_id=job_id, operation='resume_reader',
+                       status='COMPLETE', processed=len(rows))
+    return rows
+
+
+def _run_resume_reader(root, npwp, year, timeout):
+    """Run one bounded read-only resume-reader worker and return its rows.
+
+    This synchronous helper never touches the main job lifecycle: it spawns
+    its own short-lived owned process (no browser, no Coretax access) and
+    enforces an overall row cap and deadline. Failures surface as
+    OSError/ValueError for the editor's existing error handling.
+    """
+    job_id = uuid.uuid4().hex
+    diagnostics.record('operation.started', job_id=job_id, operation='resume_reader')
+    python = ensure_runtime(root, lambda message: None, lambda: False)
+    arguments = [str(python), '-u', '-m', 'spt_desktop.worker', '--resume-reader',
+                 '--resume-npwp', npwp, '--resume-year', str(year),
+                 '--root', str(root), '--job-id', job_id, '--browser', 'msedge']
+    with ProcessJob() as job:
+        process = job.spawn(arguments, cwd=worker_source(root), env=worker_environment(),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
+                            errors='replace', bufsize=1)
+        return _collect_resume_rows(job, process, job_id, timeout)
 
 
 def _audit_program_case(operation, start_payload):
@@ -926,3 +1038,15 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_save_consent=False
+
+    def read_resume_rows(self, npwp, year):
+        """Run one bounded read-only resume-reader worker for the suggest action.
+
+        The suggest action is a synchronous Tk handler: this refuses while a
+        job is active, never sets self.active or touches the main job
+        lifecycle, and lets failures surface as OSError/ValueError.
+        """
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        npwp, year = validate_job_scope(npwp, year)
+        return _run_resume_reader(self.root, npwp, year, _RESUME_TIMEOUT)

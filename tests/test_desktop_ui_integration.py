@@ -19,6 +19,12 @@ class Controller:
         self.audit_starts = []
         self.stops = 0
         self.closes = 0
+        self.resume_rows = []
+        self.resume_reads = []
+
+    def read_resume_rows(self, npwp, year):
+        self.resume_reads.append((npwp, year))
+        return self.resume_rows
 
     def start(self, npwp, year, browser, headless, *, detail_source='dom', account='',
               mpn_only=False, mpn_scoped_only=False):
@@ -3395,17 +3401,43 @@ def test_audit_program_position_picker_suggests_the_next_free_code(window):
     root.update()
 
 
-def test_audit_program_suggestions_report_unavailable_without_a_reader(window):
+def test_audit_program_suggest_reports_error_without_a_resolvable_scope(window):
     root, app, controller, _messages = window
     app.show_audit_program()
     root.update()
     editor = app._audit_program_window
+    # The reader is wired in production; an empty operator scope refuses
+    # before any worker starts and keeps the unavailable path unreachable.
+    assert editor._resume_reader is not None
     editor.suggest_button.invoke()
     root.update()
-    assert editor.status.get() == copy_text('audit_program.suggest_unavailable')
+    assert editor.status.get() == copy_text('audit_program.suggest.error')
     assert not controller.audit_starts
     assert not [child for child in editor.winfo_children()
                 if child.winfo_class() == 'Toplevel']
+
+
+def test_audit_program_suggest_reads_rows_through_the_wired_reader(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    controller.resume_rows = [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'},
+        {'tax': 'SPT Masa PPN', 'period': '2025-02', 'amendment': True},
+    ]
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor.paper_list.selection_clear(0, 'end')
+    root.update()
+    editor.suggest_button.invoke()
+    root.update()
+    assert controller.resume_reads == [(NPWP, '2025')]
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    assert dialog.title() == copy_text('audit_program.suggest.title')
+    dialog.destroy()
+    root.update()
 
 
 def test_audit_program_suggestion_reader_errors_keep_the_draft(window):

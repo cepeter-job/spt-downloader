@@ -4,7 +4,8 @@ The GUI process is stdlib/Tk-only and must never import openpyxl (desktop
 boundary), and resume.xlsx verification lives in the owned worker, so this
 module never reads workbooks itself. The window injects a ``resume_reader``
 callable that returns already-parsed resume index rows; tests inject a fake.
-Production wiring of a real reader is a worker-mode follow-up.
+Production wiring runs the read-only ``--resume-reader`` worker mode through
+the controller and resolves rows from the operator's downloaded resume.xlsx.
 
 Every suggestion is advisory prefill only: the operator accepts or ignores
 each row in the dialog, nothing is applied automatically, and nothing is ever

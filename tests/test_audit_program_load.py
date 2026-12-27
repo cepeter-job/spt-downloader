@@ -915,3 +915,224 @@ def test_controller_transport_exception_after_save_signal_delivery_fences_termin
     assert terminal['status'] == 'PARTIAL'
     assert terminal['message_code'] == 'audit_program.post_controller.partial'
     assert controller._audit_program_save_consent is False
+
+
+def test_controller_read_resume_rows_refuses_busy_or_invalid_scope(tmp_path):
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, lambda _event: None)
+    controller.active = True
+    with pytest.raises(RuntimeError):
+        controller.read_resume_rows('0000000000000001', '2025')
+    controller.active = False
+    with pytest.raises(ValueError):
+        controller.read_resume_rows('000000000000001', '2025')
+    with pytest.raises(ValueError):
+        controller.read_resume_rows('0000000000000001', '2101')
+
+
+def test_controller_read_resume_rows_runs_the_bounded_worker(tmp_path, monkeypatch):
+    from spt_desktop import controller as module
+    from spt_desktop.controller import JobController
+
+    controller = JobController(tmp_path, lambda _event: None)
+    calls = []
+
+    def run_resume_reader(root, npwp, year, timeout):
+        calls.append((root, npwp, year, timeout))
+        return [{'tax': 'SPT Masa PPN'}]
+
+    monkeypatch.setattr(module, '_run_resume_reader', run_resume_reader)
+    rows = controller.read_resume_rows('0000000000000001', '2025')
+    assert rows == [{'tax': 'SPT Masa PPN'}]
+    assert calls == [(tmp_path, '0000000000000001', 2025, module._RESUME_TIMEOUT)]
+
+
+def test_resume_reader_event_parses_only_the_bounded_protocol():
+    import json
+
+    from spt_desktop.controller import _resume_reader_event
+
+    job_id = 'a' * 32
+    rows = {'job_id': job_id, 'type': 'resume_rows', 'stage': 'audit_program',
+            'rows': [{'tax': 'SPT Masa PPN'}]}
+    assert _resume_reader_event(json.dumps(rows), job_id) == rows
+    terminal = {'job_id': job_id, 'type': 'terminal', 'stage': 'audit_program',
+                'percent': 100, 'status': 'COMPLETE', 'output': None,
+                'message': 'Selesai'}
+    assert _resume_reader_event(json.dumps(terminal), job_id) == terminal
+    assert _resume_reader_event('x' * 16385, job_id) is None
+    assert _resume_reader_event('bukan json', job_id) is None
+    assert _resume_reader_event(json.dumps(rows), 'b' * 32) is None
+    assert _resume_reader_event(json.dumps({**rows, 'type': 'progress'}), job_id) is None
+    assert _resume_reader_event(json.dumps({**rows, 'stage': 'other'}), job_id) is None
+    assert _resume_reader_event(json.dumps({**rows, 'rows': {'tax': 'PPN'}}), job_id) is None
+    assert _resume_reader_event(json.dumps({**rows, 'rows': ['PPN']}), job_id) is None
+    assert _resume_reader_event(
+        json.dumps({**rows, 'rows': [{'tax': 'PPN'}] * 101}), job_id) is None
+    assert _resume_reader_event(
+        json.dumps({**terminal, 'status': 'UNKNOWN'}), job_id) is None
+
+
+def test_pump_resume_events_collects_chunks_until_terminal():
+    import json
+    import queue
+    import time
+
+    from spt_desktop.controller import _pump_resume_events
+
+    job_id = 'a' * 32
+    lines = queue.Queue()
+    for chunk in ([{'tax': 'PPN'}], [{'tax': 'PPh Badan'}]):
+        lines.put(json.dumps({'job_id': job_id, 'type': 'resume_rows',
+                              'stage': 'audit_program', 'rows': chunk}) + '\n')
+    lines.put(json.dumps({'job_id': job_id, 'type': 'terminal', 'status': 'COMPLETE',
+                          'percent': 100}) + '\n')
+    rows = []
+    deadline = time.monotonic() + 10
+    terminal = _pump_resume_events(lines, job_id, rows, deadline)
+    assert terminal['status'] == 'COMPLETE'
+    assert rows == [{'tax': 'PPN'}, {'tax': 'PPh Badan'}]
+
+
+def test_pump_resume_events_refuses_eof_cap_and_timeout(monkeypatch):
+    import json
+    import queue
+    import time
+
+    from spt_desktop import controller as module
+    from spt_desktop.controller import _pump_resume_events
+
+    job_id = 'a' * 32
+    eof = queue.Queue()
+    eof.put(None)
+    with pytest.raises(ValueError):
+        _pump_resume_events(eof, job_id, [], time.monotonic() + 10)
+    monkeypatch.setattr(module, '_RESUME_ROW_CAP', 150)
+    capped = queue.Queue()
+    for _ in range(2):
+        capped.put(json.dumps({'job_id': job_id, 'type': 'resume_rows',
+                               'stage': 'audit_program',
+                               'rows': [{'tax': 'PPN'}] * 100}) + '\n')
+    with pytest.raises(ValueError, match='batas'):
+        _pump_resume_events(capped, job_id, [], time.monotonic() + 10)
+    expired = queue.Queue()
+    with pytest.raises(ValueError, match='waktu'):
+        _pump_resume_events(expired, job_id, [], time.monotonic() - 1)
+
+
+class _FakeStdin:
+    def __init__(self):
+        self.lines = []
+        self.closed = False
+
+    def write(self, text):
+        self.lines.append(text)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeProcess:
+    def __init__(self, lines, returncode=0):
+        self.stdin = _FakeStdin()
+        self.stdout = iter(lines)
+        self._returncode = returncode
+
+    def poll(self):
+        return self._returncode
+
+    def wait(self, timeout=None):
+        return self._returncode
+
+    @property
+    def returncode(self):
+        return self._returncode
+
+
+class _FakeJob:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def _resume_lines(job_id, rows, status='COMPLETE', returncode=0):
+    import json
+
+    lines = [json.dumps({'job_id': job_id, 'type': 'resume_rows',
+                         'stage': 'audit_program', 'rows': rows}) + '\n']
+    if status is not None:
+        lines.append(json.dumps({'job_id': job_id, 'type': 'terminal',
+                                 'status': status, 'percent': 100}) + '\n')
+    return lines
+
+
+def test_collect_resume_rows_returns_rows_and_closes_the_owned_tree():
+    from spt_desktop.controller import _collect_resume_rows
+
+    job_id = 'a' * 32
+    job = _FakeJob()
+    process = _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
+    rows = _collect_resume_rows(job, process, job_id, 10)
+    assert rows == [{'tax': 'PPN'}]
+    assert job.closed and process.stdin.closed
+    import json
+
+    assert json.loads(process.stdin.lines[0]) == {'command': 'start', 'job_id': job_id}
+
+
+@pytest.mark.parametrize('status,returncode', [
+    ('BLOCKED', 3), ('ERROR', 1), (None, 0), ('COMPLETE', 2),
+])
+def test_collect_resume_rows_refuses_unverified_outcomes(status, returncode):
+    from spt_desktop.controller import _collect_resume_rows
+
+    job_id = 'a' * 32
+    job = _FakeJob()
+    process = _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}],
+                                         status=status, returncode=returncode),
+                           returncode=returncode)
+    with pytest.raises(ValueError):
+        _collect_resume_rows(job, process, job_id, 10)
+    assert job.closed
+
+
+def test_run_resume_reader_spawns_a_bounded_owned_worker(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from spt_desktop import controller as module
+
+    job_id = 'b' * 32
+    spawned = {}
+
+    class SpawnJob(_FakeJob):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def spawn(self, argv, **kwargs):
+            spawned['argv'] = argv
+            spawned['kwargs'] = kwargs
+            return _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
+
+    monkeypatch.setattr(module, 'ensure_runtime',
+                        lambda root, on_status, cancelled: Path('python.exe'))
+    monkeypatch.setattr(module, 'worker_source', lambda root: root)
+    monkeypatch.setattr(module, 'worker_environment', lambda: {})
+    monkeypatch.setattr(module, 'ProcessJob', SpawnJob)
+    monkeypatch.setattr(module.uuid, 'uuid4', lambda: type('U', (), {'hex': job_id})())
+    rows = module._run_resume_reader(tmp_path, '0000000000000001', 2025, 10)
+    assert rows == [{'tax': 'PPN'}]
+    assert spawned['argv'] == [
+        'python.exe', '-u', '-m', 'spt_desktop.worker', '--resume-reader',
+        '--resume-npwp', '0000000000000001', '--resume-year', '2025',
+        '--root', str(tmp_path), '--job-id', job_id, '--browser', 'msedge']
+    assert spawned['kwargs']['cwd'] == tmp_path
+    assert spawned['kwargs']['env'] == {}

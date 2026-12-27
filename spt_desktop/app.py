@@ -994,6 +994,23 @@ def _handle_audit_program_event(app, event):
 
 
 class _KkpWindowsMixin:
+    def _read_resume_rows(self):
+        """Resolve the operator scope and read the resume index via the worker.
+
+        Missing or malformed NPWP/year, an unresolvable resume.xlsx and any
+        worker failure raise ValueError so the editor shows its existing
+        suggest-error status; a busy controller is converted as well because
+        the suggest handler only catches OSError/ValueError.
+        """
+        npwp = self.npwp.get().strip()
+        year = self.year.get().strip()
+        if not re.fullmatch(r'[0-9]{16}', npwp) or not re.fullmatch(r'[0-9]{4}', year):
+            raise ValueError('NPWP atau tahun pajak belum lengkap untuk membaca resume.')
+        try:
+            return self.controller.read_resume_rows(npwp, year)
+        except RuntimeError as error:
+            raise ValueError('Saran dari data belum dapat dijalankan sekarang.') from error
+
     def show_audit_program(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
                 or self._tool_scope_dialog is not None):
@@ -1012,7 +1029,8 @@ class _KkpWindowsMixin:
             start_save=self._start_audit_program_save,
             catalog=load_audit_program_catalog(self.workspace),
             catalog_loader=lambda: load_audit_program_catalog(self.workspace),
-            year=self.year.get())
+            year=self.year.get(),
+            resume_reader=self._read_resume_rows)
 
     def _start_audit_program(self, url):
         return self._start_audit_program_job(url, sync_catalog=False)
