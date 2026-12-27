@@ -3,8 +3,9 @@
 Saved drafts and templates use schema version 2: every catalog-bound value is
 stored as a ``{code, caption}`` pair plus a catalog digest, with the stable
 code authoritative on load. A stored non-null code missing from the active
-catalog, or a null-code caption that now matches a catalog caption, refuses
-the load with the fixed ``code`` error instead of falling back to captions.
+catalog, or a null-code caption that now matches a catalog caption or a raw
+catalog key, refuses the load with the fixed ``code`` error instead of
+falling back to captions.
 Schema version 1 files (display captions only) still load and migrate to
 version 2 on the next save.
 """
@@ -451,13 +452,16 @@ def _resolved_caption(pair, values):
     """Resolve one stored pair by its authoritative code, refusing substitutes.
 
     A stored non-null code that left the active catalog refuses the load
-    instead of falling back to the stored caption, and a null-code caption
-    that now matches a catalog caption refuses instead of being silently
-    promoted to whichever code currently owns that text; the operator must
-    re-select the value (or run Sync Data Coretax) explicitly.
+    instead of falling back to the stored caption. A null-code value refuses
+    too when its caption now matches a catalog caption or the raw text
+    matches a catalog key (an API code string): either match would silently
+    promote the value to whichever code currently owns that text or key; the
+    operator must re-select the value (or run Sync Data Coretax) explicitly.
     """
     caption = _caption_for(pair, values)
-    if caption is None or (pair['code'] is None and caption in values.values()):
+    if caption is None or (pair['code'] is None
+                           and (caption in values.values()
+                                or pair['caption'] in values)):
         raise AuditDraftError('code')
     return caption
 

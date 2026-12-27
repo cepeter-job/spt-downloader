@@ -146,6 +146,79 @@ def test_v2_load_refuses_null_code_caption_matching_the_catalog(tmp_path):
         load_draft(path)
 
 
+def test_v2_load_refuses_null_code_purpose_matching_a_raw_catalog_key(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': None, 'caption': 'COMPLIANCE'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # A null-code value whose raw text equals a catalog key (an API code
+    # string) refuses too: a refreshed catalog that adds that key would
+    # otherwise map the posting without an explicit operator re-selection.
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_method_matching_a_raw_catalog_key(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['positions'][0]['method'] = {'code': None, 'caption': 'AUDIT_METHODS_01'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_technique_matching_a_raw_catalog_key(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['positions'][0]['technique'] = [
+        {'code': None, 'caption': 'AUDIT_TECHNIQUES_14'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_return_type_matching_a_raw_catalog_key(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['positions'][0]['return_type'] = {'code': None, 'caption': 'ICT_RCITR'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_keeps_null_code_free_text_matching_no_key_or_caption(tmp_path):
+    from spt_desktop.audit_program import load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    original = draft()
+    save_draft(path, original)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': None, 'caption': 'Tujuan sintetis'}
+    record['positions'][0]['return_type'] = {'code': None, 'caption': 'SPT sintetis'}
+    record['positions'][0]['method'] = {'code': None, 'caption': 'Langsung manual'}
+    record['positions'][0]['technique'] = [{'code': None, 'caption': 'Wawancara bebas'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # Free text that matches neither a catalog key nor a caption is not a
+    # mapping collision and keeps loading as the stored caption.
+    loaded = load_draft(path)
+    assert loaded.purpose == 'Tujuan sintetis'
+    assert loaded.positions[0].return_type == 'SPT sintetis'
+    assert loaded.positions[0].method == 'Langsung manual'
+    assert loaded.positions[0].technique == 'Wawancara bebas'
+
+
 def test_v2_catalog_digest_mismatch_still_loads_by_code(tmp_path, monkeypatch):
     from spt_desktop import audit_program as module
     from spt_desktop.audit_program import load_draft, save_draft

@@ -207,9 +207,10 @@ reordered catalog entries keep loading by code; schema version 1 files
 Loading a version 2 file refuses with the fixed
 `code` error when a stored non-null code (purpose, method, technique, or any
 other coded field) is absent from the active catalog, and when a stored
-null-code caption now matches a catalog caption, instead of falling back to
-caption matching that a refreshed catalog could silently remap to a
-replacement code; the editor message tells the operator to re-select the value
+null-code value matches a catalog caption or a raw catalog key (an API code
+string), instead of falling back to caption or key matching that a refreshed
+catalog could silently remap to a replacement code; the editor message tells
+the operator to re-select the value
 or run **Sync Data Coretax** first. Version 1 files carry no digest and keep
 their caption resolution unchanged.
 The Lampiran tab is the entry point for the
