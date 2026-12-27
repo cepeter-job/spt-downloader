@@ -16,16 +16,36 @@ import threading
 
 
 class _ResumeReadMixin:
+    def _reap_resume_reads(self):
+        """Reap completed resume-reader threads without blocking Tk."""
+        retiring = getattr(self, '_resume_read_threads', [])
+        alive = []
+        for thread in retiring:
+            thread.join(timeout=0)
+            if thread.is_alive():
+                alive.append(thread)
+        self._resume_read_threads = alive
+
     def _cancel_resume_read(self):
-        """Cancel and reap an in-flight resume read, if any.
+        """Cancel an in-flight resume read and track it for retirement.
 
         The owned worker tree is reaped by the controller's collector when
-        the read observes the event; the pending outcome is discarded by the
-        poll callback through the cleared identity check.
+        the read observes the event. The app background thread is tracked and
+        reaped non-blockingly; it exits after the collector retires the owned
+        worker and stdout reader thread.
         """
+        self._reap_resume_reads()
+        current = getattr(self, '_resume_read_thread', None)
         if self._resume_read_cancel is not None:
             self._resume_read_cancel.set()
             self._resume_read_cancel = None
+            if current is not None and current.is_alive():
+                retiring = getattr(self, '_resume_read_threads', None)
+                if retiring is None:
+                    retiring = []
+                    self._resume_read_threads = retiring
+                retiring.append(current)
+        self._resume_read_thread = None
 
     def _start_resume_read(self, receive):
         """Start one bounded read-only resume read off the Tk thread.
@@ -61,6 +81,7 @@ class _ResumeReadMixin:
                 work.put((npwp, year, None, None))
 
         def poll():
+            self._reap_resume_reads()
             if self._disposed or self._resume_read_cancel is not cancelled:
                 return  # Superseded by a newer read or disposed: discard.
             try:
@@ -69,11 +90,15 @@ class _ResumeReadMixin:
                 self.root.after(100, poll)
                 return
             self._resume_read_cancel = None
+            self._resume_read_thread = None
+            self._reap_resume_reads()
             if cancelled.is_set():
                 return  # Cancelled after completion; the result is stale.
             receive(*outcome)
 
-        threading.Thread(target=read, name='spt-resume-reader', daemon=True).start()
+        thread = threading.Thread(target=read, name='spt-resume-reader', daemon=True)
+        self._resume_read_thread = thread
+        thread.start()
         self.root.after(100, poll)
         return npwp, year
 

@@ -95,6 +95,132 @@ def resolve_resume_path(npwp, year):
     return path
 
 
+_WORKBOOK_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+_PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
+_OFFICE_DOCUMENT_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'
+
+
+def _zip_xml(archive, name, maximum):
+    """Read one bounded OOXML part, refusing declarations and malformed bytes."""
+    import xml.etree.ElementTree as ElementTree  # nosec B405 - bytes are declaration-screened below.
+
+    parts = [entry for entry in archive.infolist() if entry.filename == name]
+    if (len(parts) != 1 or not 0 < parts[0].file_size <= maximum
+            or parts[0].compress_type not in (0, 8)):
+        raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.')
+    data = archive.read(parts[0])
+    upper = data.upper()
+    if b'\x00' in data or b'<!DOCTYPE' in upper or b'<!ENTITY' in upper:
+        raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.')
+    try:
+        return ElementTree.fromstring(data.decode('utf-8'))  # nosec B314
+    except (ElementTree.ParseError, UnicodeError, RuntimeError) as error:
+        raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.') from error
+
+
+def _column_index(cell_ref):
+    column = 0
+    for character in cell_ref:
+        if not character.isalpha():
+            break
+        column = column * 26 + (ord(character.upper()) - 64)
+    return column
+
+
+def _row_index(cell_ref):
+    digits = ''.join(character for character in cell_ref if character.isdigit())
+    return int(digits) if digits else 0
+
+
+def _sheet_part_name(archive, sheet_name):
+    """Resolve one worksheet part name from the workbook relationships."""
+    book = _zip_xml(archive, 'xl/workbook.xml', 8 * 1024 * 1024)
+    relations = _zip_xml(archive, 'xl/_rels/workbook.xml.rels', 256 * 1024)
+    rels = {item.get('Id'): item.get('Target', '')
+            for item in relations.findall(_PACKAGE_REL_NS + 'Relationship')}
+    for sheet in book.findall(f'{_WORKBOOK_NS}sheets/{_WORKBOOK_NS}sheet'):
+        if sheet.get('name') != sheet_name:
+            continue
+        target = rels.get(sheet.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'), '')
+        if target.startswith('/'):
+            target = target.lstrip('/')
+        elif target.startswith('xl/'):
+            pass
+        elif target:
+            target = 'xl/' + target.lstrip('/')
+        if not target:
+            break
+        return target
+    raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.')
+
+
+def _local_name(tag):
+    return tag.rsplit('}', 1)[-1] if isinstance(tag, str) else ''
+
+
+def _load_sheet_xml(archive, sheet_name):
+    name = _sheet_part_name(archive, sheet_name)
+    return _zip_xml(archive, name, _MAX_MEMBER_BYTES)
+
+
+def _extent_row_number(row):
+    row_ref = row.get('r')
+    if row_ref and row_ref.isdigit() and int(row_ref) > 0:
+        return int(row_ref)
+    # A row without a valid index is not acceptable in this bounded scan.
+    if any(_local_name(child) == 'c' for child in row):
+        raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.')
+    return None
+
+
+def _verify_cell_extent(cell, row_number, last_row, max_column):
+    ref = cell.get('r', '')
+    column = _column_index(ref)
+    cell_row = _row_index(ref) or row_number
+    if cell_row <= 0 or column <= 0:
+        raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.')
+    if column > max_column or cell_row > last_row:
+        raise ValueError('Jumlah baris resume.xlsx melebihi jumlah yang dideklarasikan.')
+
+
+def _scan_sheet_extent(sheet, *, last_row, max_column):
+    for row in sheet.iter():
+        if _local_name(row.tag) != 'row':
+            continue
+        row_number = _extent_row_number(row)
+        if row_number is None:
+            continue
+        if row_number > last_row:
+            raise ValueError('Jumlah baris resume.xlsx melebihi jumlah yang dideklarasikan.')
+        for cell in row:
+            if _local_name(cell.tag) == 'c':
+                _verify_cell_extent(cell, row_number, last_row, max_column)
+
+
+def _verify_sheet_extent(source, record_count):
+    """Refuse data outside the declared administrative sheet extents.
+
+    Scans actual worksheet XML on the same locked stream; declared
+    dimensions and row iteration alone cannot prove there are no extra rows
+    after gaps or no cells outside the approved columns.
+    """
+    from zipfile import BadZipFile, ZipFile
+    from zlib import error as ZlibError
+
+    daftar_last = 4 + record_count
+    # Ringkasan layout: labels occupy rows 2-9 (v1) or 4-11 (legacy), fixed
+    # rows 1/11/13 are used, and counts+mapping occupy from row 14 onward.
+    ringkasan_last = max(13, 14 + record_count)
+    try:
+        with ZipFile(source) as archive:
+            daftar = _load_sheet_xml(archive, 'Daftar SPT')
+            ringkasan = _load_sheet_xml(archive, 'Ringkasan')
+    except (BadZipFile, ZlibError, OSError, KeyError) as error:
+        raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.') from error
+    _scan_sheet_extent(daftar, last_row=daftar_last, max_column=11)
+    _scan_sheet_extent(ringkasan, last_row=ringkasan_last, max_column=2)
+
+
 def _verify_workbook_bounds(source):
     """Refuse a workbook whose expanded ZIP members exceed fixed bounds.
 
@@ -168,6 +294,7 @@ def _read_verified_rows(npwp, year):
         # The ZIP preflight runs on the same locked stream the parse uses,
         # so a concurrent replacement cannot slip between the two opens.
         _verify_workbook_bounds(stream)
+        stream.seek(0)
         workbook = load_workbook(stream, read_only=True)
         try:
             scope = summary_scope(workbook)
@@ -175,9 +302,16 @@ def _read_verified_rows(npwp, year):
                 raise ValueError('Lingkup resume.xlsx tidak cocok dengan NPWP/tahun yang diminta.')
             if scope['record_count'] > MAX_ROWS:
                 raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
-            return _resume_rows(workbook, scope['record_count']), scope['year_basis']
+            rows = _resume_rows(workbook, scope['record_count'])
+            year_basis = scope['year_basis']
         finally:
             workbook.close()
+        # The XML extent scan proves no physical data exists outside the
+        # declared A-K / row range on the exact same locked bytes, including
+        # rows after gaps that row iteration would never visit.
+        stream.seek(0)
+        _verify_sheet_extent(stream, scope['record_count'])
+        return rows, year_basis
 
 
 def _terminal(emit, job_id, status, message):

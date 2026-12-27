@@ -1356,8 +1356,9 @@ class _AuditProgramSuggestions:
         except (OSError, ValueError):
             self.status.set(copy_text('audit_program.suggest.error'))
             return
+        # year_basis is added when the verified rows arrive (_receive_suggestions).
         self._suggest_scope = (scope[0], scope[1], self._case_provenance(),
-                               self._catalog)
+                               self._catalog, None)
 
     def _case_provenance(self):
         """Return the case identity the suggestions were produced for.
@@ -1393,6 +1394,9 @@ class _AuditProgramSuggestions:
             # instead of silently treating it as a stale arrival.
             self.status.set(copy_text('audit_program.suggest.error'))
             return
+        scope = self._suggest_scope
+        if scope is not None:
+            self._suggest_scope = (*scope[:4], year_basis)
         suggestions = suggest_from_resume(rows, catalog=self._catalog,
                                           year_basis=year_basis)
         if not suggestions:
@@ -1413,29 +1417,37 @@ class _AuditProgramSuggestions:
             parts.append(copy_text('audit_program.suggest.note.gaps'))
         return '; '.join(parts)
 
+    def _suggestion_scope_values(self):
+        """Return the visible source/target scope values for the dialog."""
+        scope = self._suggest_scope
+        if scope is None:
+            return None
+        npwp, year, provenance, _catalog, year_basis = scope
+        loaded_case_url, case_url, period_start, period_end = provenance
+        basis_key = 'audit_program.suggest.year_basis.' + (year_basis or 'period')
+        return {
+            'npwp': npwp,
+            'year': year,
+            'year_basis': copy_text(basis_key),
+            'period_start': period_start,
+            'period_end': period_end,
+            'case_url': case_url or loaded_case_url or '',
+        }
+
     def _suggestion_scope_line(self):
         """Return the visible source-scope confirmation for the dialog.
 
         Built from the scope recorded at suggest time: the operator NPWP/year
         the rows were read for, plus the loaded case link when one was bound.
         """
-        scope = self._suggest_scope
-        if scope is None:
+        values = self._suggestion_scope_values()
+        if values is None:
             return ''
-        npwp, year, provenance, _catalog = scope
-        case_url = provenance[0]
-        if case_url:
-            return format_text('audit_program.suggest.scope_case',
-                               npwp=npwp, year=year, case_url=case_url)
-        return format_text('audit_program.suggest.scope', npwp=npwp, year=year)
+        if values['case_url']:
+            return format_text('audit_program.suggest.scope_case', **values)
+        return format_text('audit_program.suggest.scope', **values)
 
-    def _show_suggestions(self, suggestions):
-        dialog = tk.Toplevel(self)
-        self._suggestion_dialog = dialog
-        # Like every tracked dialog, creation and destruction synchronize the
-        # state machine's dialog flag so action_allowed assertions hold.
-        self._editor_dialog_open()
-
+    def _bind_suggestion_dialog_close(self, dialog):
         def release_editor(event):
             if event.widget is dialog:
                 self._suggestion_dialog = None
@@ -1446,19 +1458,33 @@ class _AuditProgramSuggestions:
                     pass
 
         dialog.bind('<Destroy>', release_editor)
-        dialog.transient(self)
-        dialog.title(copy_text('audit_program.suggest.title'))
-        configure_dialog(dialog, self, size_dip=(620, 380))
-        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
-        body.pack(fill='both', expand=True)
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(2, weight=1)
-        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
-                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
-        # The operator sees the provenance the suggestions were produced for;
-        # Apply re-validates it against the current window state below.
-        ttk.Label(body, text=self._suggestion_scope_line(), style='SPT.TLabel',
-                  wraplength=self._px(460)).grid(row=1, column=0, sticky='w')
+
+    def _apply_suggestions(self, dialog, listbox, suggestions, confirmed):
+        # Like every tracked dialog, Apply re-verifies the captured scope
+        # against the CURRENT editor state: the same main-window NPWP/year,
+        # the same loaded case link, the same catalog object and an idle
+        # phase. Any drift refuses the apply and closes the dialog.
+        if self._state.busy or not self._suggest_scope_current():
+            self.status.set(copy_text('audit_program.suggest.stale'))
+            dialog.destroy()
+            return
+        # The source is the operator's local resume workbook (NPWP/year
+        # basis), not a Coretax-verified taxpayer identity. Applying is a
+        # local draft action only, but it still requires an explicit
+        # confirmation that the shown source and target period match.
+        if not confirmed.get():
+            self.status.set(copy_text('audit_program.suggest.confirm_required'))
+            return
+        papers = tuple(self.paper_list.get(index)
+                       for index in range(self.paper_list.size()))
+        for index in listbox.curselection():
+            suggestion = suggestions[index]
+            if suggestion.working_paper in papers:
+                self.paper_list.selection_set(papers.index(suggestion.working_paper))
+        self.status.set(copy_text('audit_program.suggest.applied'))
+        dialog.destroy()
+
+    def _suggestion_listbox(self, body, suggestions):
         listbox = tk.Listbox(body, width=1, height=6, selectmode='multiple',
                              exportselection=False, font='SPTBody')
         for suggestion in suggestions:
@@ -1469,32 +1495,52 @@ class _AuditProgramSuggestions:
         for index in range(len(suggestions)):
             listbox.selection_set(index)
         listbox.grid(row=2, column=0, sticky='nsew', pady=(self._px(6), 0))
+        return listbox
 
-        def apply():
-            # Like every tracked dialog, Apply re-verifies the captured
-            # scope against the CURRENT editor state: the same main-window
-            # NPWP/year, the same loaded case link, the same catalog object
-            # and an idle phase. Any drift refuses the apply and closes the
-            # dialog, so a suggestion can never preselect papers in a draft
-            # it was not produced for.
-            if self._state.busy or not self._suggest_scope_current():
-                self.status.set(copy_text('audit_program.suggest.stale'))
-                dialog.destroy()
-                return
-            papers = tuple(self.paper_list.get(index)
-                           for index in range(self.paper_list.size()))
-            for index in listbox.curselection():
-                suggestion = suggestions[index]
-                if suggestion.working_paper in papers:
-                    self.paper_list.selection_set(papers.index(suggestion.working_paper))
-            self.status.set(copy_text('audit_program.suggest.applied'))
-            dialog.destroy()
+    def _show_suggestions(self, suggestions):
+        dialog = tk.Toplevel(self)
+        self._suggestion_dialog = dialog
+        # Like every tracked dialog, creation and destruction synchronize the
+        # state machine's dialog flag so action_allowed assertions hold.
+        self._editor_dialog_open()
+        self._bind_suggestion_dialog_close(dialog)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.suggest.title'))
+        configure_dialog(dialog, self, size_dip=(620, 430))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(2, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
+        # The operator sees the provenance the suggestions were produced for;
+        # Apply re-validates it against the current window state below.
+        ttk.Label(body, text=self._suggestion_scope_line(), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=1, column=0, sticky='w')
+        listbox = self._suggestion_listbox(body, suggestions)
+        scope_values = self._suggestion_scope_values() or {}
+        confirmed = tk.BooleanVar(self, False)
+        confirm_key = ('audit_program.suggest.confirm_case'
+                       if scope_values.get('case_url')
+                       else 'audit_program.suggest.confirm')
+        ttk.Checkbutton(
+            body, variable=confirmed,
+            text=format_text(confirm_key,
+                             npwp=scope_values.get('npwp', ''),
+                             year=scope_values.get('year', ''),
+                             year_basis=scope_values.get('year_basis', ''),
+                             period_start=scope_values.get('period_start', ''),
+                             period_end=scope_values.get('period_end', ''),
+                             case_url=scope_values.get('case_url', '')),
+            style='SPT.TCheckbutton', wraplength=self._px(460),
+        ).grid(row=3, column=0, sticky='w', pady=(self._px(8), 0))
 
         controls = ttk.Frame(body, style='SPT.Card.TFrame')
-        controls.grid(row=3, column=0, sticky='e', pady=(self._px(8), 0))
+        controls.grid(row=4, column=0, sticky='e', pady=(self._px(8), 0))
         self._button(controls, 'tools.close', dialog.destroy).pack(
             side='left', padx=(0, self._px(8)))
-        self._button(controls, 'audit_program.suggest.apply', apply,
+        self._button(controls, 'audit_program.suggest.apply',
+                     lambda: self._apply_suggestions(dialog, listbox, suggestions, confirmed),
                      primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
 

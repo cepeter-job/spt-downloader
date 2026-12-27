@@ -522,12 +522,9 @@ dialog flag: while it is open every editor action is refused, and both the
 pending read and Apply are bound to the scope captured at suggest time
 (the operator NPWP/year actually read, the loaded case link with the actual
 case_url and period field values, and the catalog object) — the dialog
-visibly states that source scope (the NPWP/year the rows were read for,
+visibly states that source scope (local workbook NPWP, year basis, source year, target period,
 plus the loaded case link when one is bound) so the operator sees the
-association before applying. The case URL
-alone never proves the taxpayer, so a changed operator scope, an edited
-case link or period, or a different catalog refuse Apply with a fixed
-status message, while a fresh successful load of the same case repopulates
+association before applying. The source is the operator's local resume workbook, not a Coretax-verified taxpayer identity. Apply requires an explicit confirmation checkbox stating the source/target period match, then re-verifies the captured scope; a changed operator scope, edited case link/period, different catalog, or missing confirmation refuses Apply with a fixed status message. A fresh successful load of the same case repopulates
 the same values and re-validates Apply. The tax-type to working-paper
 mapping is a reviewed
 heuristic, not Coretax evidence, and covers PPh Badan, PPh 21-26, PPN and

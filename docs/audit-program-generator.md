@@ -298,17 +298,17 @@ The first tab holds the case link and case metadata.
   present no masa gaps, and the mapping is a reviewed heuristic, not Coretax
   evidence. The dialog is a tracked editor dialog whose lifecycle
   synchronizes the state machine's dialog flag: while it is open, other
-  editor actions are refused, the dialog visibly states the source scope
-  the rows were read for (the operator NPWP/year, plus the loaded case
-  link when one is bound), and Apply re-verifies the scope captured at
-  suggest time (the operator NPWP/year actually read, the loaded case link
-  with the actual case_url and period field values, and the catalog
-  object) — the case URL alone never proves the taxpayer, so a changed
-  scope, an edited case link or period, or a different catalog refuses
-  Apply with a fixed status message, while a fresh successful load of the
-  same case re-validates Apply. Accepting a
-  row only preselects that working paper in the local draft; ignoring
-  changes nothing.
+  editor actions are refused. The dialog visibly states the source scope
+  (local workbook NPWP, year basis, source year, target period, and loaded
+  case link when one is bound) and requires an explicit confirmation
+  checkbox before Apply; the source is the local resume workbook, not a
+  Coretax-verified taxpayer identity. Apply re-verifies the scope captured
+  at suggest time (the operator NPWP/year actually read, the loaded case
+  link with the actual case_url and period field values, and the catalog
+  object) and refuses a changed scope, edited case link/period, different
+  catalog, or missing confirmation with a fixed status message; a fresh
+  successful load of the same case re-validates Apply. Accepting a row only
+  preselects that working paper in the local draft; ignoring changes nothing.
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write

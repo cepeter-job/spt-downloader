@@ -229,6 +229,38 @@ def _verify_resume_terminal(process, terminal, deadline, cancelled):
         raise ValueError('Worker pembaca resume berakhir tanpa kode keluar yang terverifikasi.')
 
 
+def _retire_resume_process(job, process, reader, lines):
+    """Close the owned worker tree and confirm the reader thread retired.
+
+    ``job.close()`` initiates termination of the owned Job Object; this
+    then confirms the process actually exited and joins the stdout reader
+    thread with bounded waits. It runs on the background read thread (never
+    the Tk thread), so bounded waits do not block the UI. The bounded queue
+    is drained while joining so the reader cannot remain blocked on a final
+    put after the collector stopped consuming.
+    """
+    job.close()
+    if process.poll() is None:
+        try:
+            process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    deadline = time.monotonic() + 5
+    while reader.is_alive() and time.monotonic() < deadline:
+        try:
+            lines.get_nowait()
+        except queue.Empty:
+            reader.join(timeout=0.05)
+    reader.join(timeout=0.2)
+
+
 def _collect_resume_rows(job, process, job_id, deadline, cancelled):
     """Authorize the worker, collect its row chunks, and close the owned tree.
 
@@ -260,9 +292,11 @@ def _collect_resume_rows(job, process, job_id, deadline, cancelled):
                 except queue.Full:
                     continue
         except (OSError, ValueError):
+            # Best-effort reader: collector enforces terminal/EOF contract.
             pass
 
-    threading.Thread(target=read_lines, daemon=True).start()
+    reader = threading.Thread(target=read_lines, daemon=True)
+    reader.start()
     rows = []
     try:
         process.stdin.write(json.dumps({'command': 'start', 'job_id': job_id}) + '\n')
@@ -276,7 +310,7 @@ def _collect_resume_rows(job, process, job_id, deadline, cancelled):
             process.stdin.close()
         except (OSError, ValueError):
             pass
-        job.close()
+        _retire_resume_process(job, process, reader, lines)
     diagnostics.record('operation.finished', job_id=job_id, operation='resume_reader',
                        status='COMPLETE', processed=len(rows))
     return rows, year_basis

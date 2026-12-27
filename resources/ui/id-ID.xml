@@ -114,8 +114,13 @@
   <string id="audit_program.suggest">Saran dari Data</string>
   <string id="audit_program.suggest.title">Saran dari Data</string>
   <string id="audit_program.suggest.note">Saran berikut hanya mengisi pilihan kertas kerja pada draf lokal. Terima atau abaikan setiap baris; tidak ada data yang dikirim ke Coretax.</string>
-  <string id="audit_program.suggest.scope">Sumber data: NPWP {npwp}, tahun pajak {year}.</string>
-  <string id="audit_program.suggest.scope_case">Sumber data: NPWP {npwp}, tahun pajak {year}, tautan kasus {case_url}.</string>
+  <string id="audit_program.suggest.year_basis.period">Masa/Tahun Pajak</string>
+  <string id="audit_program.suggest.year_basis.submission">Tanggal Submit SPT</string>
+  <string id="audit_program.suggest.scope">Sumber data: NPWP {npwp}, tahun sumber ({year_basis}) {year}, periode target {period_start} s.d. {period_end}.</string>
+  <string id="audit_program.suggest.scope_case">Sumber data: NPWP {npwp}, tahun sumber ({year_basis}) {year}, periode target {period_start} s.d. {period_end}, kasus {case_url}.</string>
+  <string id="audit_program.suggest.confirm">Saya mengonfirmasi sumber workbook lokal NPWP {npwp}, tahun sumber ({year_basis}) {year} ini sesuai dengan periode target {period_start} s.d. {period_end} pada kasus yang sedang dimuat. Sumber ini bukan identitas wajib pajak terverifikasi Coretax.</string>
+  <string id="audit_program.suggest.confirm_case">Saya mengonfirmasi sumber workbook lokal NPWP {npwp}, tahun sumber ({year_basis}) {year} ini sesuai dengan periode target {period_start} s.d. {period_end} untuk kasus {case_url}. Sumber ini bukan identitas wajib pajak terverifikasi Coretax.</string>
+  <string id="audit_program.suggest.confirm_required">Konfirmasi kecocokan sumber dan periode target sebelum menerapkan saran.</string>
   <string id="audit_program.suggest.row">{tax}: {paper}. {note}</string>
   <string id="audit_program.suggest.note.return">Jenis SPT yang tercatat: {return_type}.</string>
   <string id="audit_program.suggest.note.missing">Jenis pajak ini tidak ditemukan pada resume.xlsx.</string>

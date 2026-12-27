@@ -279,11 +279,14 @@ def test_verify_workbook_bounds_refuse_an_oversized_expansion_total(tmp_path, mo
     with ZipFile(path, 'w') as archive:
         archive.writestr('a.txt', 'x')
     real_infolist = ZipFile.infolist
-    member = reader._MAX_MEMBER_BYTES // 2
+    # Four max-sized members plus the real 1-byte member = 33,554,433 bytes,
+    # which deterministically exceeds the 32 MiB total bound (exactly 32 MiB
+    # would not). Each member stays within the per-member limit.
+    member = reader._MAX_MEMBER_BYTES
 
     def inflated(self):
         infos = []
-        for number in range(3):
+        for number in range(4):
             info = ZipInfo(f'xl/part{number}.xml')
             info.file_size = member
             infos.append(info)
@@ -363,3 +366,68 @@ def test_resume_rows_refuse_extra_data_past_the_declared_extent():
     # A single empty row past the extent is the expected end of data.
     empty = [_Cell(None) for _ in range(11)]
     assert _resume_rows(_Workbook(_Sheet([present, present, empty])), 2) == expected
+
+
+def _mutate_sheet(path, mutate, *, sheet='xl/worksheets/sheet2.xml'):
+    import io
+    import zipfile
+
+    source = path.read_bytes()
+    buffer = io.BytesIO(source)
+    out = io.BytesIO()
+    # Daftar SPT is sheet2 in the synthetic resume workbook (sheet1 Ringkasan,
+    # sheet2 Daftar SPT, sheet3 Audit) and is the only sheet carrying row 5 data.
+    with zipfile.ZipFile(buffer) as archive, zipfile.ZipFile(out, 'w') as patched:
+        for item in archive.infolist():
+            data = archive.read(item.filename)
+            if item.filename == sheet:
+                data = mutate(data.decode('utf-8')).encode('utf-8')
+            patched.writestr(item, data)
+    path.write_bytes(out.getvalue())
+
+
+def test_read_verified_rows_refuses_a_mutated_row_after_a_gap(downloads):
+    from spt_desktop.audit_program_resume import _read_verified_rows
+
+    path = write_resume(downloads, [index_row(1)])
+    # record_count is 1 so the declared extent ends at row 5; row 8 after a
+    # gap proves extra physical data beyond the declared range.
+    _mutate_sheet(path, lambda xml: xml.replace(
+        '</sheetData>',
+        '<row r="8"><c r="B8" t="inlineStr"><is><t>X</t></is></c></row></sheetData>'))
+    with pytest.raises(ValueError, match='melebihi jumlah yang dideklarasikan'):
+        _read_verified_rows(NPWP, YEAR)
+
+
+def test_read_verified_rows_refuses_a_mutated_cell_outside_declared_columns(downloads):
+    from spt_desktop.audit_program_resume import _read_verified_rows
+
+    path = write_resume(downloads, [index_row(1)])
+    # Column L is outside the approved A-K extent even when the row is in range.
+    _mutate_sheet(path, lambda xml: xml.replace(
+        '<row r="5">', '<row r="5"><c r="L5" t="inlineStr"><is><t>X</t></is></c>', 1))
+    with pytest.raises(ValueError, match='melebihi jumlah yang dideklarasikan'):
+        _read_verified_rows(NPWP, YEAR)
+
+
+def test_read_verified_rows_refuses_a_mutated_ringkasan_row_after_gap(downloads):
+    from spt_desktop.audit_program_resume import _read_verified_rows
+
+    path = write_resume(downloads, [index_row(1)])
+    _mutate_sheet(path, lambda xml: xml.replace(
+        '</sheetData>',
+        '<row r="99"><c r="A99" t="inlineStr"><is><t>X</t></is></c></row></sheetData>'),
+        sheet='xl/worksheets/sheet1.xml')
+    with pytest.raises(ValueError, match='melebihi jumlah yang dideklarasikan'):
+        _read_verified_rows(NPWP, YEAR)
+
+
+def test_read_verified_rows_refuses_a_mutated_ringkasan_cell_outside_columns(downloads):
+    from spt_desktop.audit_program_resume import _read_verified_rows
+
+    path = write_resume(downloads, [index_row(1)])
+    _mutate_sheet(path, lambda xml: xml.replace(
+        '<row r="2">', '<row r="2"><c r="C2" t="inlineStr"><is><t>X</t></is></c>', 1),
+        sheet='xl/worksheets/sheet1.xml')
+    with pytest.raises(ValueError, match='melebihi jumlah yang dideklarasikan'):
+        _read_verified_rows(NPWP, YEAR)

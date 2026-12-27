@@ -3491,8 +3491,11 @@ def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(win
                   if child.winfo_class() == 'Toplevel')
     assert dialog.title() == copy_text('audit_program.suggest.title')
     # The dialog visibly states the source scope the rows were read for.
-    scope_line = format_text('audit_program.suggest.scope',
-                             npwp=NPWP, year='2025')
+    scope_line = format_text(
+        'audit_program.suggest.scope', npwp=NPWP, year='2025',
+        year_basis=copy_text('audit_program.suggest.year_basis.period'),
+        period_start=editor.fields['period_start'].get(),
+        period_end=editor.fields['period_end'].get())
     labels = [label for child in dialog.winfo_children()
               for label in (child, *child.winfo_children())
               if label.winfo_class() == 'TLabel']
@@ -3505,6 +3508,16 @@ def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(win
     assert copy_text('audit_program.suggest.note.missing') in listbox.get(0)
     listbox.selection_clear(0, 'end')
     listbox.selection_set(2)
+    # Apply is guarded by an explicit source/target confirmation.
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.confirm_required')
+    assert not editor.paper_list.curselection()
+    checkboxes = [w for child in dialog.winfo_children()
+                  for w in (child, *child.winfo_children())
+                  if w.winfo_class() == 'TCheckbutton']
+    assert len(checkboxes) == 1
+    checkboxes[0].invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     selected = tuple(editor.paper_list.get(index)
@@ -3561,6 +3574,10 @@ def test_audit_program_suggestion_apply_refuses_a_changed_scope(window):
     listbox.selection_set(0)
     app.npwp.set('0000000000000099')
     root.update()
+    checkbox = next(w for child in dialog.winfo_children()
+                    for w in (child, *child.winfo_children())
+                    if w.winfo_class() == 'TCheckbutton')
+    checkbox.invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.stale')
@@ -3656,6 +3673,10 @@ def test_audit_program_suggestion_apply_refuses_an_edited_case_link(window):
     # marker does not prove the taxpayer, so Apply refuses.
     editor.fields['case_url'].set('https://coretax.example/case/other')
     root.update()
+    checkbox = next(w for child in dialog.winfo_children()
+                    for w in (child, *child.winfo_children())
+                    if w.winfo_class() == 'TCheckbutton')
+    checkbox.invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.stale')
@@ -3692,6 +3713,10 @@ def test_audit_program_suggestion_same_case_reload_recovers_apply(window):
     editor.fields['case_url'].set(original)
     root.update()
     assert editor._suggest_scope_current() is True
+    checkbox = next(w for child in dialog.winfo_children()
+                    for w in (child, *child.winfo_children())
+                    if w.winfo_class() == 'TCheckbutton')
+    checkbox.invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.applied')

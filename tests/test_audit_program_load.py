@@ -1274,6 +1274,54 @@ def test_collect_resume_rows_returns_rows_and_closes_the_owned_tree():
     assert json.loads(process.stdin.lines[0]) == {'command': 'start', 'job_id': job_id}
 
 
+def test_retire_resume_process_confirms_exit_and_joins_reader_thread():
+    import queue
+    import threading
+
+    from spt_desktop.controller import _retire_resume_process
+
+    class _RunningProcess:
+        def __init__(self):
+            self.wait_calls = []
+            self.killed = False
+            self._polls = 0
+
+        def poll(self):
+            self._polls += 1
+            return None if self._polls < 2 else self.returncode
+
+        @property
+        def returncode(self):
+            return 0
+
+        def wait(self, timeout=None):
+            self.wait_calls.append(timeout)
+            return 0
+
+        def kill(self):
+            self.killed = True
+
+    job = _FakeJob()
+    process = _RunningProcess()
+    stop = threading.Event()
+    lines = queue.Queue()
+
+    def read_lines():
+        while not stop.is_set():
+            try:
+                lines.put('x', timeout=0.01)
+            except queue.Full:
+                pass
+
+    reader = threading.Thread(target=read_lines, daemon=True)
+    reader.start()
+    stop.set()
+    _retire_resume_process(job, process, reader, lines)
+    assert job.closed
+    assert process.wait_calls  # confirmed process exit
+    assert not reader.is_alive()
+
+
 @pytest.mark.parametrize('status,returncode', [
     ('BLOCKED', 3), ('ERROR', 1), (None, 0), ('COMPLETE', 2),
 ])
@@ -1304,6 +1352,55 @@ def test_collect_resume_rows_refuses_post_terminal_packets():
         _collect_resume_rows(job, _FakeProcess(lines), job_id,
                              __import__('time').monotonic() + 10, lambda: False)
     assert job.closed
+
+
+def test_collect_resume_rows_cancellation_during_terminal_wait_reaps_worker():
+    import threading
+    import time
+
+    from spt_desktop.controller import _collect_resume_rows
+
+    class _WaitProcess:
+        def __init__(self):
+            self.wait_calls = []
+            self.stdin = _FakeStdin()
+            self.stdout = None
+            self._returncode = None
+
+        def poll(self):
+            return self._returncode
+
+        def wait(self, timeout=None):
+            self.wait_calls.append(timeout)
+            if self._returncode is None:
+                raise __import__('subprocess').TimeoutExpired('worker', timeout)
+            return self._returncode
+
+        @property
+        def returncode(self):
+            return 0 if self._returncode is None else self._returncode
+
+    job_id = 'b' * 32
+    job = _FakeJob()
+    process = _WaitProcess()
+    # Complete chunk+terminal emitted, then worker never exits (EOF withheld).
+    process.stdout = _FakeStdout(_resume_lines(job_id, [{'tax': 'PPN'}], status='COMPLETE')[:-1])
+
+    cancelled = {'value': False}
+
+    def is_cancelled():
+        # Cancel once collection has entered post-terminal wait.
+        if process.wait_calls:
+            cancelled['value'] = True
+        return cancelled['value']
+
+    with pytest.raises(ValueError, match='dihentikan'):
+        _collect_resume_rows(job, process, job_id, time.monotonic() + 10, is_cancelled)
+    assert job.closed
+    assert process.wait_calls
+    deadline = time.monotonic() + 1
+    while threading.active_count() > 20 and time.monotonic() < deadline:
+        time.sleep(0.01)
 
 
 def test_collect_resume_rows_consumes_the_real_worker_emission(monkeypatch):
@@ -1383,7 +1480,10 @@ def test_run_resume_reader_spawns_a_bounded_owned_worker(tmp_path, monkeypatch):
     monkeypatch.setattr(module, 'worker_source', lambda root: root)
     monkeypatch.setattr(module, 'worker_environment', lambda: {})
     monkeypatch.setattr(module, 'ProcessJob', SpawnJob)
-    monkeypatch.setattr(module.uuid, 'uuid4', lambda: type('U', (), {'hex': job_id})())
+    class _Uuid:
+        hex = job_id
+
+    monkeypatch.setattr(module.uuid, 'uuid4', _Uuid)
     rows, basis = module._run_resume_reader(tmp_path, '0000000000000001', 2025,
                                             10, lambda: False)
     assert rows == [{'tax': 'PPN'}] and basis == 'period'
