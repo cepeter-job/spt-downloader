@@ -12,7 +12,7 @@ from coretax_corporate_projection_base import (
     _corporate_contract_digest,
     _l3_digest_add,
     _l3_stream_digest,
-    coerce_text,
+    bind_form_codes,
 )
 from coretax_json import (
     CORPORATE_L4_FOOTER_URL,
@@ -27,6 +27,8 @@ from coretax_json import (
     _corporate_request_key,
 )
 from coretax_masa_bindings import _decimal, _evidence, _number
+
+_CODES = bind_form_codes(text_code='unsupported_corporate_l4_text')
 
 # The compatibility core stays as _core for the late-bound
 # _current_urls/_corporate_pins pin/url calls in _apply_l4 (tests monkeypatch
@@ -419,8 +421,7 @@ def _l4_source_contract(form, *, pages, page_sources, footers, event, catalogs, 
             'ledger_count': count, 'ledger_digest': ledger.hexdigest()}
 
 
-def _l4_text(value):
-    return coerce_text(value, code='unsupported_corporate_l4_text')
+_l4_text = _CODES.text
 
 
 def _l4_usd(value):

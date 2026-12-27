@@ -9,14 +9,11 @@ from itertools import islice
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 from coretax_corporate_projection_base import (
-    _MAX_INTEGER,
     _corporate_contract_digest,
     _current_induk_visibility,
     _l3_digest_add,
     _l3_stream_digest,
-    coerce_integer,
-    coerce_ordered_sum,
-    coerce_text,
+    bind_form_codes,
 )
 from coretax_corporate_projection_l11c import _project_corporate_catalog
 from coretax_json import (
@@ -25,13 +22,18 @@ from coretax_json import (
     CORPORATE_L3_REFERENCE_URLS,
     ORIGIN,
     JsonSafetyError,
-    _CorporateNumber,
     _UnsupportedMetadata,
     _corporate_integer,
     _corporate_json,
     _corporate_request_key,
 )
-from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
+from coretax_masa_bindings import _evidence, _number, _presence_evidence
+
+_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l3_number_type',
+    integer_precision='unsupported_corporate_l3_number_precision',
+    sum_code='unsafe_corporate_l3_ordered_sum',
+    text_code='unsupported_corporate_l3_text')
 
 # The compatibility core stays as _core for the late-bound
 # _current_urls/_corporate_pins pin/url call in _apply_l3 (tests monkeypatch
@@ -317,11 +319,7 @@ def _l3_initialization_receipts(initialization, requests, pages, page_sources, a
     return receipts
 
 
-def _l3_integer(value, *, nullish=False):
-    return coerce_integer(
-        value, nullish=nullish,
-        type_code='unsupported_corporate_l3_number_type',
-        precision_code='unsupported_corporate_l3_number_precision')
+_l3_integer = _CODES.integer
 
 
 def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sources, labels):
@@ -466,21 +464,13 @@ def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sour
                        for count, digest in zip(counts, (base, references, inventory, indices), strict=True)]}
 
 
-def _l3_sum(values):
-    return coerce_ordered_sum(values, code='unsafe_corporate_l3_ordered_sum')
+_l3_sum = _CODES.ordered_sum
 
 
 def _l3_usd(value, *, nullish=False):
     # Foreign-currency (USD) amounts carry a 2-decimal fraction, unlike the
     # whole-rupiah controls. Never invent precision: reject beyond 2 decimals.
-    if value is None and nullish:
-        return Decimal(0)
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l3_number_type')
-    number = _decimal(value)
-    if abs(number) > _MAX_INTEGER or number != number.quantize(Decimal('0.01')):
-        raise _UnsupportedMetadata('unsupported_corporate_l3_number_precision')
-    return number
+    return _CODES.decimal(value, places=2, nullish=nullish, nullish_value=Decimal(0))
 
 
 def _l3_usd_exact(value, *, nullish=False):
@@ -489,14 +479,7 @@ def _l3_usd_exact(value, *, nullish=False):
     # contract is a bounded finite decimal (|value| <= _MAX_INTEGER) of any
     # scale, preserved exactly and never rounded. The 2-decimal scalar controls
     # stay on _l3_usd.
-    if value is None and nullish:
-        return Decimal(0)
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l3_number_type')
-    number = _decimal(value)
-    if not number.is_finite() or abs(number) > _MAX_INTEGER:
-        raise _UnsupportedMetadata('unsupported_corporate_l3_number_precision')
-    return number
+    return _CODES.decimal(value, places=None, nullish=nullish, nullish_value=Decimal(0))
 
 
 def l3_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
@@ -688,7 +671,7 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
         provenance.append(item)
 
     def text(value):
-        return coerce_text(value, code='unsupported_corporate_l3_text')
+        return _CODES.text(value)
 
     def label(value, kind, *, offline=False):
         if offline and (value is None or type(value) is str and value == ''):
@@ -813,7 +796,7 @@ def project_l3(form, *, pages, footer_payload, headers, footer_spans, tax_type, 
 def project_l3_domestic_row(row, ordinal, labels):
     """Render the reviewed L3-B row without granting capture or transport authority."""
     def text(value):
-        return coerce_text(value, code='unsupported_corporate_l3_text')
+        return _CODES.text(value)
 
     def number(value):
         _l3_integer(value)

@@ -35,6 +35,7 @@ from coretax_corporate_projection_base import (  # noqa: F401 - re-exported for 
     _current_urls,
     _l3_digest_add as _l3_digest_add,
     _l3_stream_digest as _l3_stream_digest,
+    bind_form_codes,
 )
 
 # Resolved through the role so a rotation that renames a chunk is followed
@@ -83,16 +84,14 @@ L7_ROOT = 'CalculationOfFiscalLossCompensation'
 L2_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 
 
+_L7_FORM_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l7_numeric_type',
+    integer_precision='unsupported_corporate_l7_numeric_precision',
+    decimal_exception_code='unsupported_corporate_l7_numeric_precision')
+
+
 def _integer(value):
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_type')
-    try:
-        number = _decimal(value)
-        if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
-            raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_precision')
-        return int(number)
-    except DecimalException:
-        raise _UnsupportedMetadata('unsupported_corporate_l7_numeric_precision') from None
+    return _L7_FORM_CODES.integer(value)
 
 
 def _year(value):
@@ -106,19 +105,16 @@ def _year(value):
 
 
 
+_L8_FORM_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l8_numeric_type',
+    integer_precision='unsupported_corporate_l8_numeric_precision',
+    decimal_exception_code='unsupported_corporate_l8_numeric_precision')
+
+
 def _l8_integer(value):
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_type')
-    try:
-        number = _decimal(value)
-    except DecimalException:
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_precision') from None
     # Exact integral tokens only: no fractional truncation, no signed zero,
     # no overflow. Negative integers are legitimate (loss-making returns).
-    if (abs(number) > _MAX_INTEGER or number != number.to_integral_value()
-            or number.is_zero() and number.is_signed()):
-        raise _UnsupportedMetadata('unsupported_corporate_l8_numeric_precision')
-    return int(number)
+    return _L8_FORM_CODES.integer(value, refuse_signed_zero=True)
 
 
 
@@ -366,9 +362,58 @@ def _reviewed_unfiltered_grid_query(query, record_id, offset, *, size=None, reas
 
 
 
+# name -> (slice module, entry, packet keys, pass contracts). Packet subsets
+# and contracts forwarding mirror the reviewed per-form calls exactly; slice
+# entry signatures are unchanged. Rows load lazily through _slice so a
+# slice-first import never enters a partially initialized dispatcher.
+_DISPATCH = {
+    'Induk': ('coretax_corporate_projection_induk', '_apply_induk',
+              frozenset({'reference_packets', 'auxiliary_packets'}), True),
+    'L10-A': ('coretax_corporate_projection_l10a', '_apply_l10a',
+              frozenset({'grid_packets', 'reference_packets'}), True),
+    'L6': ('coretax_corporate_projection_l6', '_apply_l6', frozenset(), False),
+    'L2': ('coretax_corporate_projection_l2', '_apply_l2',
+           frozenset({'reference_packets'}), True),
+    'L10-B': ('coretax_corporate_projection_l10b', '_apply_l10b', frozenset(), False),
+    'L11-A': ('coretax_corporate_projection_l11a', '_apply_l11a',
+              frozenset({'reference_packets', 'auxiliary_packets'}), True),
+    'L3': ('coretax_corporate_projection_l3', '_apply_l3',
+           frozenset({'reference_packets', 'auxiliary_packets'}), True),
+    'L1-A': ('coretax_corporate_projection_l1a', '_apply_l1a', frozenset(), True),
+    'L1-D': ('coretax_corporate_projection_l1d', '_apply_l1d', frozenset(), True),
+    'L8': ('coretax_corporate_projection_l8', '_apply_l8', frozenset(), True),
+    'L4': ('coretax_corporate_projection_l4', '_apply_l4',
+           frozenset({'auxiliary_packets', 'reference_packets'}), True),
+    'L9': ('coretax_corporate_projection_l9', '_apply_l9',
+           frozenset({'reference_packets', 'auxiliary_packets'}), True),
+    'L11-C': ('coretax_corporate_projection_l11c', '_apply_l11c',
+              frozenset({'country_packets'}), True),
+    'L11-B': ('coretax_corporate_projection_l11b', '_apply_l11b', frozenset(), True),
+    'L10-C': ('coretax_corporate_projection_l10c', '_apply_l10c',
+              frozenset({'reference_packets'}), True),
+}
+
+
+def _call_slice(row, binding, section, observed_forms, *, root, payload, record,
+                event, packets, contracts):
+    module_name, entry_name, packet_keys, pass_contracts = row
+    kwargs = {key: packets[key] for key in packet_keys}
+    if pass_contracts:
+        kwargs['contracts'] = contracts
+    return getattr(_slice(module_name), entry_name)(
+        binding, section, observed_forms, root=root, payload=payload,
+        record=record, event=event, **kwargs)
+
+
 def apply_projections(sections, observed_forms, *, root, payload, record, event, country_packets=None,
                       reference_packets=None, auxiliary_packets=None, grid_packets=None, contracts=None):
     """Replace only explicitly declared semantic sections after packet safety."""
+    packets = {
+        'country_packets': country_packets or {},
+        'reference_packets': reference_packets or {},
+        'auxiliary_packets': auxiliary_packets or {},
+        'grid_packets': grid_packets or {},
+    }
     projected = []
     for binding, section in zip(observed_forms, sections):
         if 'projection' not in binding:
@@ -377,70 +422,15 @@ def apply_projections(sections, observed_forms, *, root, payload, record, event,
         # plain evidence: only the reviewed single-root form is projected.
         if binding['name'] == 'Induk':
             if binding.get('paths') == [[INDUK_ROOT]]:
-                projected.append(_apply_induk(binding, section, observed_forms, root=root,
-                    payload=payload, record=record, event=event, reference_packets=reference_packets or {},
-                    auxiliary_packets=auxiliary_packets or {}, contracts=contracts))
+                projected.append(_call_slice(_DISPATCH['Induk'], binding, section,
+                    observed_forms, root=root, payload=payload, record=record,
+                    event=event, packets=packets, contracts=contracts))
             continue
-        if binding['name'] == 'L10-A':
-            projected.append(_apply_l10a(binding, section, observed_forms, root=root,
-                payload=payload, record=record, event=event, grid_packets=grid_packets or {},
-                reference_packets=reference_packets or {}, contracts=contracts))
-            continue
-        if binding['name'] == 'L6':
-            projected.append(_apply_l6(binding, section, observed_forms, root=root,
-                payload=payload, record=record, event=event))
-            continue
-        if binding['name'] == 'L2':
-            projected.append(_apply_l2(binding, section, observed_forms, root=root,
-                payload=payload, record=record, event=event, reference_packets=reference_packets or {}, contracts=contracts))
-            continue
-        if binding['name'] == 'L10-B':
-            projected.append(_apply_l10b(binding, section, observed_forms, root=root,
-                payload=payload, record=record, event=event))
-            continue
-        if binding['name'] == 'L11-A':
-            projected.append(_apply_l11a(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, reference_packets=reference_packets or {},
-                auxiliary_packets=auxiliary_packets or {}, contracts=contracts))
-            continue
-        if binding['name'] == 'L3':
-            projected.append(_apply_l3(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, reference_packets=reference_packets or {},
-                auxiliary_packets=auxiliary_packets or {}, contracts=contracts))
-            continue
-        if binding['name'] == 'L1-A':
-            projected.append(_apply_l1a(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, contracts=contracts))
-            continue
-        if binding['name'] == 'L1-D':
-            projected.append(_apply_l1d(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, contracts=contracts))
-            continue
-        if binding['name'] == 'L8':
-            projected.append(_apply_l8(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, contracts=contracts))
-            continue
-        if binding['name'] == 'L4':
-            projected.append(_apply_l4(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, auxiliary_packets=auxiliary_packets or {},
-                reference_packets=reference_packets or {}, contracts=contracts))
-            continue
-        if binding['name'] == 'L9':
-            projected.append(_apply_l9(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, reference_packets=reference_packets or {},
-                auxiliary_packets=auxiliary_packets or {}, contracts=contracts))
-            continue
-        if binding['name'] == 'L11-C':
-            projected.append(_apply_l11c(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, country_packets=country_packets or {}, contracts=contracts))
-            continue
-        if binding['name'] == 'L11-B':
-            projected.append(_apply_l11b(binding, section, observed_forms, root=root,
-                payload=payload, record=record, event=event, contracts=contracts))
-            continue
-        if binding['name'] == 'L10-C':
-            projected.append(_apply_l10c(binding, section, observed_forms, root=root, payload=payload,
-                record=record, event=event, reference_packets=reference_packets or {}, contracts=contracts))
+        row = _DISPATCH.get(binding['name'])
+        if row is not None:
+            projected.append(_call_slice(row, binding, section, observed_forms,
+                root=root, payload=payload, record=record, event=event,
+                packets=packets, contracts=contracts))
             continue
         proof = binding['projection']
         if (binding['name'] != 'L7' or not isinstance(proof, dict)
@@ -764,75 +754,6 @@ def bind_corporate_reference_catalogs(references, reference_packets, *, kinds, e
 def _project_corporate_catalog(payload, *, kind, clock_interval=None, requested_types=None):
     return _slice('coretax_corporate_projection_l11c')._project_corporate_catalog(
         payload, kind=kind, clock_interval=clock_interval, requested_types=requested_types)
-
-
-def _apply_l11c(binding, section, observed_forms, *, root, payload, record, event,
-                country_packets, contracts=None):
-    return _slice('coretax_corporate_projection_l11c')._apply_l11c(
-        binding, section, observed_forms, root=root, payload=payload, record=record,
-        event=event, country_packets=country_packets, contracts=contracts)
-
-
-def _apply_l10c(binding, section, observed_forms, *, root, payload, record, event,
-                reference_packets, contracts=None):
-    return _slice('coretax_corporate_projection_l10c')._apply_l10c(
-        binding, section, observed_forms, root=root, payload=payload, record=record,
-        event=event, reference_packets=reference_packets, contracts=contracts)
-
-
-def _apply_l11b(binding, section, observed_forms, *, root, payload, record, event,
-                contracts=None):
-    return _slice('coretax_corporate_projection_l11b')._apply_l11b(
-        binding, section, observed_forms, root=root, payload=payload, record=record,
-        event=event, contracts=contracts)
-
-
-def _apply_induk(*args, **kwargs):
-    return _slice('coretax_corporate_projection_induk')._apply_induk(*args, **kwargs)
-
-
-def _apply_l10a(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l10a')._apply_l10a(*args, **kwargs)
-
-
-def _apply_l10b(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l10b')._apply_l10b(*args, **kwargs)
-
-
-def _apply_l1a(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l1a')._apply_l1a(*args, **kwargs)
-
-
-def _apply_l1d(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l1d')._apply_l1d(*args, **kwargs)
-
-
-def _apply_l2(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l2')._apply_l2(*args, **kwargs)
-
-
-def _apply_l3(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l3')._apply_l3(*args, **kwargs)
-
-
-def _apply_l4(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l4')._apply_l4(*args, **kwargs)
-
-
-def _apply_l6(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l6')._apply_l6(*args, **kwargs)
-
-
-def _apply_l8(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l8')._apply_l8(*args, **kwargs)
-
-
-def _apply_l9(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l9')._apply_l9(*args, **kwargs)
-
-
-def _apply_l11a(*args, **kwargs):
-    return _slice('coretax_corporate_projection_l11a')._apply_l11a(*args, **kwargs)
 
 
 def _l7_negative_profile(*args, **kwargs):

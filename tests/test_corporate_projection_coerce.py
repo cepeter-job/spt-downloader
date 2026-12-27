@@ -13,16 +13,20 @@ code). Product execution is GitHub-runner-only; these are synthetic leaf
 checks with no browser, capture or workbook.
 """
 from decimal import Decimal
+import importlib
+import inspect
 
 import pytest
 
 from coretax_json import _CorporateNumber, _UnsupportedMetadata
+import coretax_corporate_projection as projection
 import coretax_corporate_projection_base as base
 import coretax_corporate_projection_l11a as l11a_slice
 import coretax_corporate_projection_l11c as l11c_slice
 import coretax_corporate_projection_l1d as l1d_slice
 import coretax_corporate_projection_l3 as l3_slice
 import coretax_corporate_projection_l4 as l4_slice
+import coretax_corporate_projection_l9 as l9_slice
 
 
 @pytest.mark.parametrize('coerce,type_code,precision_code', [
@@ -117,6 +121,11 @@ def test_l11c_integer_wrapper_keeps_external_nullish_and_reviewed_codes():
     assert l11c_slice._l11c_integer(_CorporateNumber('999999999999999')) == 999999999999999
     assert l11c_slice._l11c_integer(_CorporateNumber('-999999999999999')) == -999999999999999
 
+    with pytest.raises(TypeError):
+        # The one-argument wrapper must not leak the bound helper's optional
+        # nullish keyword to callers.
+        l11c_slice._l11c_integer(_CorporateNumber('123'), nullish=True)
+
     with pytest.raises(_UnsupportedMetadata,
                        match='^unsupported_corporate_l11c_number_type$'):
         l11c_slice._l11c_integer(123)  # a plain int is not the native JSON token type
@@ -177,3 +186,43 @@ def test_ordered_sum_preserves_decimal_accumulation_without_int_cast():
     with pytest.raises(_UnsupportedMetadata, match='^sentinel_decimal_sum$'):
         base.coerce_ordered_sum(
             [Decimal('999999999999999'), Decimal('1')], code='sentinel_decimal_sum')
+
+
+@pytest.mark.parametrize('coerce,code', [
+    (projection._integer, 'unsupported_corporate_l7_numeric_precision'),
+    (projection._l8_integer, 'unsupported_corporate_l8_numeric_precision'),
+    (l9_slice._l9_amount, 'unsupported_corporate_l9_amount_precision'),
+], ids=['l7', 'l8', 'l9'])
+@pytest.mark.parametrize('token', ['1e1000000', '-1e1000000'])
+def test_extreme_exponent_tokens_use_the_reviewed_precision_refusal(coerce, code, token):
+    # Decimal('1e1000000') is finite, but abs() overflows the default context
+    # (Emax 999999). L7/L8/L9 historically mapped that DecimalException to
+    # their reviewed precision code; the bound helpers keep that mapping.
+    with pytest.raises(_UnsupportedMetadata, match='^' + code + '$'):
+        coerce(_CorporateNumber(token))
+
+
+def test_every_dispatch_row_resolves_to_an_entry_accepting_dispatcher_kwargs():
+    # The dispatcher passes binding/section/observed_forms positionally and
+    # root/payload/record/event plus the row's packet kwargs and contracts by
+    # keyword. Bind against each real entry signature so a row can never drift
+    # to a wrong module, wrong entry name or wrong kwarg name.
+    for label, row in projection._DISPATCH.items():
+        module_name, entry_name, packet_keys, pass_contracts = row
+        module = importlib.import_module(module_name)
+        entry = getattr(module, entry_name)
+        signature = inspect.signature(entry)
+        params = signature.parameters
+
+        assert list(params)[:3] == ['binding', 'section', 'observed_forms'], label
+        for name in ('binding', 'section', 'observed_forms'):
+            assert params[name].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD, (label, name)
+        for name in ('root', 'payload', 'record', 'event'):
+            assert name in params, (label, name)
+            assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, (label, name)
+
+        kwargs = {name: None for name in packet_keys}
+        if pass_contracts:
+            kwargs['contracts'] = None
+        signature.bind(None, None, None, root=None, payload=None, record=None,
+                       event=None, **kwargs)

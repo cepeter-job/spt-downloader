@@ -5,12 +5,16 @@ The form slices originally aliased every shared name from the large
 helpers, canonical-JSON contract/digest and closed-form completeness
 predicates, the shared build-pin/URL resolution runtime and the current-Induk
 visibility predicate live here so slices can import them directly while each
-form keeps its own reviewed diagnostic codes. The compatibility core
-re-imports these shared helpers so its existing callers and lazy slice bridge
-are unchanged. This is part of the F1/F5 series: the slice alias blocks, export
-registries and lazy re-export wrappers still exist and are retired separately.
+form keeps its own reviewed diagnostic codes. ``bind_form_codes`` binds each
+slice's codes once so its plain integer, decimal, ordered-sum and text checks
+share this one implementation; exotic per-form numeric checks stay in their
+slice. The compatibility core re-imports these shared helpers so its existing
+callers and lazy slice bridge are unchanged. This is part of the F1/F5 series:
+the slice alias blocks, export registries and lazy re-export wrappers still
+exist and are retired separately.
 """
 import json
+from decimal import Decimal, DecimalException
 from hashlib import sha256
 
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS
@@ -20,7 +24,9 @@ from coretax_masa_bindings import _decimal
 _MAX_INTEGER = 999999999999999
 
 
-def coerce_integer(value, *, type_code, precision_code, nullish=False):
+def coerce_integer(value, *, type_code, precision_code, nullish=False,
+                   decimal_error_code=None, refuse_signed_zero=False,
+                   decimal_exception_code=None):
     """Validate a native corporate integer using the caller's exact codes.
 
     Shared by the L3, L1-D and L11-A form helpers, which were line-identical
@@ -29,13 +35,30 @@ def coerce_integer(value, *, type_code, precision_code, nullish=False):
     prefix: the forms do not share one stem (L1-D uses ``numeric_type`` and
     ``numeric_precision`` while L3/L11-A use ``number_*``), so derivation would
     change reviewed diagnostics.
+
+    ``decimal_error_code=None`` preserves the historical leak of the
+    ``_decimal`` refusal unchanged; a slice that already mapped that failure
+    to its own code (today only L11-B amount) passes its code explicitly.
+    ``decimal_exception_code=None`` preserves the leak of ``DecimalException``
+    (overflow from a huge exponent); L7 and L8 mapped it to their precision
+    code and pass it explicitly.
     """
     if value is None and nullish:
         return 0
     if type(value) is not _CorporateNumber:
         raise _UnsupportedMetadata(type_code)
-    number = _decimal(value)
-    if abs(number) > _MAX_INTEGER or number != number.to_integral_value():
+    try:
+        number = _decimal(value)
+    except DecimalException:
+        if decimal_exception_code is None:
+            raise
+        raise _UnsupportedMetadata(decimal_exception_code) from None
+    except _UnsupportedMetadata:
+        if decimal_error_code is None:
+            raise
+        raise _UnsupportedMetadata(decimal_error_code) from None
+    if (abs(number) > _MAX_INTEGER or number != number.to_integral_value()
+            or refuse_signed_zero and number.is_zero() and number.is_signed()):
         raise _UnsupportedMetadata(precision_code)
     return int(number)
 
@@ -199,3 +222,81 @@ def _closed_form_complete(section, report, contract, coverage, events, binding, 
         return _l3_stream_digest(values) == contract.get('ledger_digest')
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
         return False
+
+
+class _BoundFormCodes:
+    """One form's reviewed codes bound once, used by every plain check in it.
+
+    Slices bind their literals verbatim at module top; the shared bound,
+    integrality, scale and signed-zero policy lives only here. Exotic
+    per-form numeric checks (float round-trips, digit caps, fraction
+    reducers) stay in their slice module beside the form logic that owns
+    them — this interface deliberately accepts no knobs for them.
+    """
+
+    __slots__ = ('_integer_type', '_integer_precision', '_decimal_error',
+                 '_decimal_exception', '_sum_code', '_text_code')
+
+    def __init__(self, *, integer_type=None, integer_precision=None,
+                 sum_code=None, text_code=None, decimal_error_code=None,
+                 decimal_exception_code=None):
+        self._integer_type = integer_type
+        self._integer_precision = integer_precision
+        # None preserves the historical _decimal failure leak; a slice
+        # passes an explicit code only where it already mapped that failure.
+        self._decimal_error = decimal_error_code
+        self._decimal_exception = decimal_exception_code
+        self._sum_code = sum_code
+        self._text_code = text_code
+
+    def integer(self, value, *, nullish=False, refuse_signed_zero=False):
+        return coerce_integer(
+            value, nullish=nullish, refuse_signed_zero=refuse_signed_zero,
+            type_code=self._integer_type, precision_code=self._integer_precision,
+            decimal_error_code=self._decimal_error,
+            decimal_exception_code=self._decimal_exception)
+
+    def decimal(self, value, *, places=2, nullish=False, nullish_value=None,
+                refuse_signed_zero=False):
+        """Bounded finite decimal; ``places=None`` admits any exact scale."""
+        if value is None and nullish:
+            return Decimal(0) if nullish_value is None else nullish_value
+        if type(value) is not _CorporateNumber:
+            raise _UnsupportedMetadata(self._integer_type)
+        try:
+            number = _decimal(value)
+        except DecimalException:
+            if self._decimal_exception is None:
+                raise
+            raise _UnsupportedMetadata(self._decimal_exception) from None
+        except _UnsupportedMetadata:
+            if self._decimal_error is None:
+                raise
+            raise _UnsupportedMetadata(self._decimal_error) from None
+        if (not number.is_finite() or abs(number) > _MAX_INTEGER
+                or places is not None and number != number.quantize(Decimal(1).scaleb(-places))
+                or refuse_signed_zero and number.is_zero() and number.is_signed()):
+            raise _UnsupportedMetadata(self._integer_precision)
+        return number
+
+    def add(self, total, amount):
+        total = total + amount
+        if abs(total) > _MAX_INTEGER:
+            raise _UnsupportedMetadata(self._sum_code)
+        return total
+
+    def ordered_sum(self, values):
+        return coerce_ordered_sum(values, code=self._sum_code)
+
+    def text(self, value):
+        return coerce_text(value, code=self._text_code)
+
+
+def bind_form_codes(*, integer_type=None, integer_precision=None, sum_code=None,
+                    text_code=None, decimal_error_code=None, decimal_exception_code=None):
+    """Bind one slice's verbatim diagnostic codes for the shared checks."""
+    return _BoundFormCodes(
+        integer_type=integer_type, integer_precision=integer_precision,
+        sum_code=sum_code, text_code=text_code,
+        decimal_error_code=decimal_error_code,
+        decimal_exception_code=decimal_exception_code)

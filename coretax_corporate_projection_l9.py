@@ -12,6 +12,7 @@ from coretax_corporate_projection_base import (
     _corporate_contract_digest,
     _l3_digest_add,
     _l3_stream_digest,
+    bind_form_codes,
 )
 from coretax_corporate_projection_l11c import _project_corporate_catalog
 from coretax_json import (
@@ -24,6 +25,12 @@ from coretax_json import (
     _corporate_request_key,
 )
 from coretax_masa_bindings import _decimal, _evidence, _number
+
+_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l9_amount_type',
+    integer_precision='unsupported_corporate_l9_amount_precision',
+    decimal_error_code='unsupported_corporate_l9_amount_precision',
+    decimal_exception_code='unsupported_corporate_l9_amount_precision')
 
 # The compatibility core stays as _core only for the late-bound
 # _current_urls/_corporate_pins pin/url verification in _apply_l9 (the
@@ -356,17 +363,8 @@ def _l9_amount(value):
     approved template's own amount grammar accepts (`(?:,[0-9]{1,2})?`), so
     anything finer is refused rather than rounded.
     """
-    if type(value) is not _CorporateNumber:
-        raise _UnsupportedMetadata('unsupported_corporate_l9_amount_type')
-    try:
-        number = _decimal(value)
-    except (DecimalException, _UnsupportedMetadata):
-        raise _UnsupportedMetadata('unsupported_corporate_l9_amount_precision') from None
     # Signed-zero display has not been proved; never canonicalize it to 0.
-    if (abs(number) > _MAX_INTEGER or number.is_zero() and number.is_signed()
-            or number != number.quantize(L9_CENTS)):
-        raise _UnsupportedMetadata('unsupported_corporate_l9_amount_precision')
-    return number
+    return _CODES.decimal(value, places=2, refuse_signed_zero=True)
 
 
 def _l9_fraction(number):

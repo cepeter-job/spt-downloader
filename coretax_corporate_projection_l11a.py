@@ -7,13 +7,11 @@ from itertools import islice
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 from coretax_corporate_projection_base import (
-    _MAX_INTEGER,
     _corporate_contract_digest,
     _current_induk_visibility,
     _l3_digest_add,
     _l3_stream_digest,
-    coerce_integer,
-    coerce_text,
+    bind_form_codes,
 )
 from coretax_corporate_projection_l11c import _project_corporate_catalog
 from coretax_corporate_projection_l3 import _l3_date
@@ -30,6 +28,12 @@ from coretax_json import (
     _corporate_request_key,
 )
 from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
+
+_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l11a_number_type',
+    integer_precision='unsupported_corporate_l11a_number_precision',
+    sum_code='unsafe_corporate_l11a_ordered_cost_sum',
+    text_code='unsupported_corporate_l11a_text')
 
 # The compatibility core stays as _core for the late-bound
 # _current_urls/_corporate_pins call in _apply_l11a (the l11a control tests
@@ -259,11 +263,7 @@ def _apply_l11a(binding, section, observed_forms, *, root, payload, record, even
             **({'visibility_binding': proof['visibility_binding']} if 'visibility_binding' in proof else {})}
 
 
-def _l11a_integer(value, *, nullish=False):
-    return coerce_integer(
-        value, nullish=nullish,
-        type_code='unsupported_corporate_l11a_number_type',
-        precision_code='unsupported_corporate_l11a_number_precision')
+_l11a_integer = _CODES.integer
 
 
 def _l11a_source_contract(form, *, pages, page_sources, index_present, event, catalogs,
@@ -564,7 +564,7 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
         provenance.append(entry)
 
     def text(value):
-        return coerce_text(value, code='unsupported_corporate_l11a_text')
+        return _CODES.text(value)
 
     def number(value, fraction=0):
         if value is None:
@@ -658,9 +658,7 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
             original = _decimal(recap[key])
             if original.is_zero() and original.is_signed():
                 raise _UnsupportedMetadata('unproved_corporate_l11a_signed_zero_cost')
-        total += operand
-        if abs(total) > _MAX_INTEGER:
-            raise _UnsupportedMetadata('unsafe_corporate_l11a_ordered_cost_sum')
+        total = _CODES.add(total, operand)
     if not absent_total and _l11a_integer(recap['TotalAmountofCosts']) != max(0, total):
         raise _UnsupportedMetadata('unreconciled_corporate_l11a_total_costs')
     fields = []
