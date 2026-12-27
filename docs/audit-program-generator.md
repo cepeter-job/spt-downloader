@@ -12,8 +12,15 @@ When the window opens, the editor fills these defaults:
 - **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the app's last
   validated SPT scope year (initialized to the current year), not from an
   editable main-form field. Both fields cannot be changed.
-- **Working Papers**: all 14 working papers are selected by default and the
-  selection cannot be changed.
+- **Working Papers**: all 14 working papers are selected by default. The
+  selection is editable: the operator can narrow it to a subset or clear it
+  entirely. An empty selection is a new blank program; saving a draft or
+  posting still requires at least one selected working paper and one position,
+  and a chosen working paper without positions surfaces through the pre-post
+  validation instead of a hard block. The blank-form allowance is inbound
+  only: it permits loading and editing a Coretax form that has no rows, never
+  relaxing the outbound validation of a draft save, template save, payload
+  build, or post.
 - **Positions**, **description rows**, local notes, and the borrow-document
   table: empty.
 
@@ -22,6 +29,18 @@ app-provided scope year, or the current year). The Audit Program tool is
 independent of the SPT download scope and case-bound by the Coretax Case Flow
 link. Defaults only fill the local draft; the operator can still change other
 fields before saving.
+
+Live-acceptance caveat for blank cases: the code now accepts a loaded Coretax
+record whose two working-paper selection lists are both empty (a blank form)
+and treats it as a new program. The allowance is inbound only — loading the
+form and mapping it to an editable draft — while every outbound check (draft
+save, template save, payload build, posting) keeps requiring at least one
+selected working paper and at least one position. Whether Coretax itself
+accepts a first
+**Simpan** on such a blank case is NOT proven by the captured evidence. The
+change is fail-safe: the editor still refuses to save or post a draft without
+working papers and positions, so the worst case is a Coretax refusal reported
+as BLOCKED or PARTIAL — never a silent overwrite of existing rows.
 
 ## Interface functions
 
@@ -69,10 +88,12 @@ The first tab holds the case link and case metadata.
 ### Pos-pos SPT yang Akan Diperiksa tab
 
 - **Working Papers**: multi-select list of 14 working papers. All choices are
-  selected by default and cannot be changed. The selection determines which
-  working papers each position may use. Selection order is preserved when a
-  draft is saved and opened again.
-- **Position table** shows Working Paper, SPT Type, and SPT Position columns.
+  selected by default and the operator can change the selection; an empty
+  selection is a new blank program (see the caveat under Defaults). The
+  selection determines which working papers each position may use. Selection
+  order is preserved when a draft is saved and opened again.
+- **Position table** shows Working Paper, SPT Type, and SPT Position columns
+  with extended multi-row selection.
 - **Tambah Pos** opens the position dialog for a selected working paper, SPT
   Type, and SPT Position. **Jenis SPT** is a read-only choice filled from the
   active reference catalog. **Terapkan** validates the row with the same shared
@@ -91,9 +112,49 @@ The first tab holds the case link and case metadata.
   its own error message. **Tutup** or `Escape` cancels
   without changing the list. Editing a plan row preserves its description
   fields.
+- **Pilih Pos** (inside the position dialog) suggests free
+  `EWS_<prefix>_TOTnn_ACCnn` codes for the chosen working paper, next free
+  number first, based on the frozen spec registry, the active catalog, and the
+  rows already present. Choosing one fills the Pos SPT field.
+- **Terapkan ke Pos Terpilih** opens a bulk dialog for the selected rows:
+  method, technique, and person-in-charge. Fields left empty do not change the
+  rows; filled fields are applied to every selected row after each resulting
+  row passes the shared position validator. An invalid result changes nothing.
+- **Duplikat Pos** opens the position dialog as a template for the selected
+  row: the source row's working paper, Jenis SPT and description fields
+  pre-fill the dialog with the NEXT FREE position code from the same Pilih
+  Pos suggestion logic (frozen spec registry, active catalog, rows already
+  present). An exact copy would share its source row's canonical duplicate
+  key (working paper, resolved Jenis SPT code, Pos SPT) and the strict
+  validator refuses it at draft save and posting, so the operator edits the
+  suggested code before **Terapkan** inserts a genuinely new row — which the
+  shared validators and duplicate rule check like any manually edited row.
+- **Impor CSV** reads a CSV with the header
+  `working_paper,return_type,position,objective,method,technique,procedure,PIC`
+  and always shows a dry-run validation report first: one row per CSV line
+  with valid/invalid and the validator's reason. Rows are validated against
+  the editor's active catalog — the same instance the position dialog uses —
+  so a synced catalog's new codes are accepted and removed codes are refused
+  exactly like a manually edited row. The report dialog registers
+  with the editor state machine like every other section dialog: while it is
+  open, row actions are refused, no second section dialog can open, and
+  closing the main window is refused until the report is closed. CSV rows that
+  repeat an existing table row or a previous CSV row — compared with the one
+  shared canonical duplicate key, so a caption and its code count as the same
+  row — are shown in the report with the duplicate reason and **Terapkan
+  Baris Valid** excludes them from the applied set; the first occurrence stays
+  valid. Nothing changes until the operator clicks **Terapkan Baris Valid**,
+  which first re-verifies the captured rows against the current editor scope —
+  the same case link, the same selected working papers, the same catalog
+  object, an idle phase, and a fresh canonical duplicate check against the
+  current table rows and within the batch. Any drift refuses the apply with a
+  status message and keeps the report open for re-import, so a captured row
+  can never outlive the scope it was validated in; with the scope unchanged
+  the remaining valid rows are appended in file order. Excel import is out of
+  scope.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
-  the selected row. Both are disabled while a section dialog is open or a live
-  load is running.
+  the selected rows. All row actions are disabled while a section dialog is
+  open, a live load is running, or catalog recovery is active.
 
 ### General and amendment items tab
 
@@ -205,6 +266,19 @@ The first tab holds the case link and case metadata.
   order — and a live load or posting that meets an
   unknown SPT type reports that the local catalog is behind and asks the
   operator to run **Sync Data Coretax** first.
+- **Saran dari Data**: optional advisory suggestions from data the
+  application already downloaded. It never starts a worker and never posts.
+  The suggestion logic reads no workbook itself: the GUI process is
+  stdlib/Tk-only and must not import openpyxl, and resume.xlsx verification
+  lives in the owned worker, so the window takes an injectable
+  `resume_reader` callable returning already-parsed resume index rows. Until
+  a worker mode supplies a real reader, the action reports that suggestions
+  are unavailable on this installation. With a reader, the dialog lists one
+  suggestion per reviewed tax type (PPh Badan, PPh 21-26, PPN, Unifikasi),
+  present or missing, with the recorded return type and flags for masa with
+  amendments or gaps; the mapping is a reviewed heuristic, not Coretax
+  evidence. Accepting a row only preselects that working paper in the local
+  draft; ignoring changes nothing.
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write

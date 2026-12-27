@@ -511,6 +511,42 @@ def test_loader_allows_empty_positions_and_refuses_bad_bindings():
         draft_from_view_payload(bad_paper, CASE_URL)
 
 
+def test_loader_maps_blank_form_to_a_new_program_draft():
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    data = loaded['Data']
+    data['WorkingPaperTypeSelectionNormals'] = []
+    data['WorkingPaperTypeSelection001s'] = []
+    for key in data:
+        if key.startswith(('IdentifikasiMasalah', 'UraianIdentifikasi')):
+            data[key] = []
+    data['NamaBukuCatatanDanDokumenYangDipinjams'] = []
+    draft = draft_from_view_payload(loaded, CASE_URL)
+    assert draft.working_papers == () and draft.positions == ()
+    assert draft.documents_to_borrow == ()
+
+
+def test_blank_form_start_builds_a_payload_but_refuses_an_empty_draft():
+    from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    loaded = view_payload()
+    data = loaded['Data']
+    data['WorkingPaperTypeSelectionNormals'] = []
+    data['WorkingPaperTypeSelection001s'] = []
+    # Inbound blank start: once the draft has positions, the payload build
+    # overlays the reviewed selection and the outgoing envelope passes the
+    # strict outbound validation.
+    envelope = build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft())
+    validate_save_payload(envelope)
+    assert envelope['Data']['WorkingPaperTypeSelectionNormals'] == ['WP_ICT_CI_GTS']
+    # Outbound: a draft with zero positions is still refused at save/post as
+    # before APG-02.
+    with pytest.raises(AuditProgramRefused, match='position'):
+        build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(positions=()))
+
+
 def test_loader_refuses_contradictory_selection_lists():
     from spt_desktop.audit_program_api import AuditProgramRefused
     from spt_desktop.audit_program_payload import draft_from_view_payload

@@ -133,9 +133,26 @@ Coretax** until their captions are recorded.
 `spt_desktop/audit_program_api.py` accepts only a complete reviewed payload. It
 validates the exact envelope keys, UUID identifiers, `FormId`
 `FC I.02.1_FORM002`, `RequestingAction` `Save`, the three form flags, the exact
-57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the non-empty unique
+57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the unique
 working-paper selection, the eight-digit repeated-month period codes with
-start no later than end, and the typed row shapes. The form-load path also
+start no later than end, and the typed row shapes. A blank-form allowance
+exists only on the inbound side: an empty selection is accepted only when
+`WorkingPaperTypeSelectionNormals` and `WorkingPaperTypeSelection001s` are both
+empty — that shape is a blank Coretax form, i.e. a new program that has never
+been saved — and only for loading and editing (the live view load and the
+view-to-draft mapping; the payload builder keeps accepting such a loaded record
+as the overlay base because the built envelope is validated strictly
+afterwards). Outbound validation never receives the allowance:
+`validate_save_payload`, the payload build and posting keep requiring at least
+one selected working paper, and a draft with zero positions is still refused at
+save and post as before APG-02. Every other strictness is
+kept (list types, exact equality between the two lists, known codes,
+uniqueness). Live acceptance caveat: whether Coretax accepts a first Simpan
+on a blank case is NOT proven. The change is fail-safe — the payload builder
+refuses a draft without working papers and positions, so a blank form can only
+be filled and posted like any other draft; the worst case is a server refusal
+reported as `BLOCKED` or `PARTIAL`, never a silent overwrite. The form-load
+path also
 requires the loaded record to have the supported `Normal`/`COMPLIANCE` profile
 and empty revision collections, sharing the same loaded-profile check as the
 builder. Technique fields are the only list-valued row fields; other scalar
@@ -220,7 +237,39 @@ Diperiksa**, **General and amendment items**, **Program Uraian Pemeriksaan**,
 **Rencana Peminjaman**, and **Lampiran**. Sections are listed vertically on the
 left of the content panel; the active section uses the same blue selected
 highlight as the KKP selector. The Pos-pos tab edits working-paper
-selection and plan rows (working paper, SPT type, SPT position). The Program
+selection and plan rows (working paper, SPT type, SPT position) with extended
+multi-row selection: **Terapkan ke Pos Terpilih** applies method, technique
+and/or person-in-charge to every selected row (empty fields leave a row
+unchanged, and every resulting row is validated against the active catalog
+before anything changes),
+**Duplikat Pos** opens the position dialog as a template for the selected row
+pre-filled with the next free position code, and **Impor CSV** validates a CSV
+of the eight position columns in a dry-run report dialog (row-by-row
+valid/invalid with the shared validator reasons) before the operator applies
+the valid rows; Excel import is out of scope. Both batch paths validate
+against the editor's active catalog — the same instance the position dialog
+uses — and enforce the one shared canonical duplicate key (working paper,
+resolved return-type code, position code) so the editor can never silently
+produce rows the strict validator refuses at draft save and posting: an exact
+**Duplikat Pos** copy would share its source row's key, so duplicating opens
+the pre-filled template dialog with the next free code instead and Terapkan
+inserts a genuinely new row only after the shared validators accept it; the
+CSV dry-run report marks rows that repeat an
+existing table row or a previous CSV row with the fixed `duplicate` reason and
+**Terapkan Baris Valid** excludes them from the applied set (the first
+occurrence stays valid). Because the report stays open while the case inputs
+and paper list remain live, **Terapkan Baris Valid** re-verifies the captured
+rows against the current editor scope before appending — same case link, same
+selected working papers, same catalog object, idle phase, and a fresh
+canonical duplicate check against the current rows and within the batch — and
+refuses with a status message, keeping the report open for re-import, when
+anything drifted. The report dialog registers with the editor state
+machine like every other section dialog: while it is open, row actions are
+refused, no second section dialog can open, and closing the main window is
+refused until the operator closes the report. The position dialog offers
+**Pilih Pos**, which suggests free `EWS_<prefix>_TOTnn_ACCnn` codes for the
+chosen working paper from the frozen spec registry and the active catalog,
+next free number first. The Program
 Uraian tab edits each plan row's description and presents Audit Technique as a
 multi-select catalog list, matching the live form's list-valued
 `AuditTechnique*s` fields; selected captions are stored as semicolon-separated
@@ -320,8 +369,11 @@ packet whose draft case does not match before the editor stages it. The editor
 asks before discarding unsaved changes and disables individual case, plan,
 description, borrow-document and note inputs while the load is active. Loaded
 positions may be empty; local draft save still requires at least one position. The editor
-prefills the period range and all 14 working papers and keeps both fields
-locked. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
+prefills the period range and all 14 working papers. The period fields stay
+locked; the working-paper selection is editable, so the operator may narrow it
+or clear it entirely — an empty selection is a new blank program, and a chosen
+working paper without positions surfaces through the pre-post validation
+instead of a hard block. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
 while **Simpan Template** replaces the former **Buka Draf Lokal** action and
 writes the current editor values to a local JSON template, and **Load Template**
 beside it reads a local JSON template back into the editor after validation and
@@ -409,6 +461,23 @@ The exact
 live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 `AUDIT_TECHNIQUES_*` are recorded.
+
+## Draft suggestions
+
+The editor button **Saran dari Data** proposes working papers and return
+types from data the application already downloaded, as advisory prefill only.
+It never starts a worker and never posts: the operator accepts or ignores
+each suggestion row in a dialog, and accepting only preselects working papers
+in the local draft. The suggestion logic (`spt_desktop/audit_program_suggest`)
+is Tk-free and reads no workbook itself: the GUI process is stdlib/Tk-only and
+must not import openpyxl, and resume.xlsx verification lives in the owned
+worker, so the window takes an injectable `resume_reader` callable that
+returns already-parsed resume index rows. Until a worker mode supplies a real
+reader, the action reports that suggestions are unavailable on this
+installation; synthetic tests cover the scaffold with a fake reader. The
+tax-type to working-paper mapping is a reviewed heuristic, not Coretax
+evidence, and covers PPh Badan, PPh 21-26, PPN and Unifikasi present or
+missing, flagging masa with amendments or gaps between observed periods.
 
 ## Transport and response
 

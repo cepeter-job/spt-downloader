@@ -327,21 +327,34 @@ def _validate_envelope(payload):
         raise AuditProgramRefused('flags')
 
 
-def _valid_selection(data):
+def _valid_selection(data, *, allow_blank=False):
+    # An empty selection equal on both lists is a blank Coretax form: a new
+    # program starts with nothing selected. The blank allowance is inbound
+    # only: it may permit LOADING and EDITING a form that has no rows, never
+    # relaxing validation on the way OUT (draft save, template save, payload
+    # build, or post), so outbound callers keep the pre-APG-02 minimum of at
+    # least one selected working paper. Every other strictness is kept: list
+    # types, exact equality with the zeroes list, known codes and uniqueness.
     normals = data.get('WorkingPaperTypeSelectionNormals')
     zeroes = data.get('WorkingPaperTypeSelection001s')
     return (type(normals) is list and type(zeroes) is list and normals == zeroes
-            and bool(normals)
+            and (bool(normals) or allow_blank)
             and all(_is_code(code) and code in KNOWN_WORKING_PAPER_CODES for code in normals)
             and len(set(normals)) == len(normals))
 
 
-def validate_loaded_profile(data):
-    """Require the loaded record to be the supported Normal/COMPLIANCE profile."""
+def validate_loaded_profile(data, *, allow_blank=False):
+    """Require the loaded record to be the supported Normal/COMPLIANCE profile.
+
+    ``allow_blank`` accepts the blank-form selection (both lists empty) and is
+    reserved for the inbound mapping: the live view load and the view-to-draft
+    mapping. Outbound validation (save payload, payload build, posting) never
+    passes it, so a save payload must still select at least one working paper.
+    """
     if (type(data) is not dict
             or data.get('DocumentVersioning') != 'Normal'
             or data.get('AuditPurpose') != 'COMPLIANCE'
-            or not _valid_selection(data)):
+            or not _valid_selection(data, allow_blank=allow_blank)):
         raise AuditProgramRefused('profile')
     for key in _REVISION_COLLECTIONS:
         if data.get(key):
@@ -496,7 +509,9 @@ class _AuditProgramReads:
             if isinstance(payload, dict) and type(payload.get('Data')) is dict:
                 _record_data_drift(payload['Data'])
             raise AuditProgramRefused('view_shape')
-        validate_loaded_profile(payload['Data'])
+        # Inbound load: a blank Coretax form is a new program (APG-02). The
+        # outbound save path never receives this allowance.
+        validate_loaded_profile(payload['Data'], allow_blank=True)
         self._view = {
             'sub_process_id': main_sub_process_id.lower(),
             'workflow_step_id': workflow_step_id.lower(),
