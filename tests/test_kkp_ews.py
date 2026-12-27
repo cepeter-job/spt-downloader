@@ -21,7 +21,7 @@ def _monitor(path):
     return nullcontext(openpyxl.load_workbook(path))
 
 from support_isolated_browser import browser as browser, context as context
-from spt_desktop import kkp_ews
+from spt_desktop import kkp_ews, kkp_monitor
 from spt_desktop.auth import AuthBlocked
 from spt_desktop.paths import KKP_EWS_FOLDERS, kkp_ews_output, kkp_ews_scope, valid_kkp_ews_output
 from spt_desktop.kkp_ews import (
@@ -369,19 +369,15 @@ def test_existing_output_is_never_replaced(tmp_path, monkeypatch):
 
 
 def _write_monitor_workbook(path, rows):
-    book = openpyxl.Workbook()
-    sheet = book.active
-    sheet.title = 'Monitor'
-    sheet.append(kkp_ews._MONITOR_HEADERS)
-    for index, row in enumerate(rows, 1):
-        sheet.append((index, *row))
-    book.save(path)
+    # Happy-path fixtures go through the production writer so writer/reader
+    # drift is test-visible; defect fixtures below build raw workbooks.
+    files = [SimpleNamespace(filename=name, tax=tax, period=period)
+             for name, tax, period in rows]
+    kkp_monitor.write_monitor(path, files, lambda: None)
 
 
 def _read_monitor(path, check_cancel=lambda: None):
-    from spt_desktop.output_windows import locked_file
-
-    return kkp_ews._read_monitor_xlsx(path, locked_file, check_cancel)
+    return kkp_monitor.read_monitor(path, check_cancel)
 
 
 def test_monitor_reader_accepts_literal_rows(tmp_path):
@@ -399,7 +395,7 @@ def test_monitor_reader_refuses_formula_cells(tmp_path):
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = 'Monitor'
-    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append(kkp_monitor._MONITOR_HEADERS)
     sheet.append((1, '=SUM(A1)', 'PPh Badan', 'Januari 2025'))
     book.save(monitor)
     with pytest.raises(EwsRefused, match='existing_output'):
@@ -411,7 +407,7 @@ def test_monitor_reader_keeps_literal_equal_prefixed_text(tmp_path):
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = 'Monitor'
-    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append(kkp_monitor._MONITOR_HEADERS)
     for column, value in enumerate((1, '=SUM(A1)', 'PPh Badan', '=literal period'), 1):
         cell = sheet.cell(2, column)
         cell.value = value
@@ -427,7 +423,7 @@ def test_monitor_reader_refuses_oversized_declared_dimension(tmp_path):
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = 'Monitor'
-    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append(kkp_monitor._MONITOR_HEADERS)
     sheet.append((1, 'a.xlsm', 'PPh Badan', 'Januari 2025'))
     payload = io.BytesIO()
     book.save(payload)
@@ -447,7 +443,7 @@ def _hostile_monitor(tmp_path, replacement):
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = 'Monitor'
-    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append(kkp_monitor._MONITOR_HEADERS)
     sheet.append((1, 'a.xlsm', 'PPh Badan', 'Januari 2025'))
     payload = io.BytesIO()
     book.save(payload)
@@ -488,7 +484,7 @@ def test_monitor_reader_refuses_oversized_expanded_members(tmp_path):
     monitor = tmp_path / 'monitor.xlsx'
     with ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:
         hostile.writestr('xl/worksheets/sheet1.xml',
-                         b'<' + b'0' * (kkp_ews._MAX_MONITOR_MEMBER_BYTES + 1))
+                         b'<' + b'0' * (kkp_monitor._MAX_MONITOR_MEMBER_BYTES + 1))
     with pytest.raises(EwsRefused, match='existing_output'):
         _read_monitor(monitor)
 
@@ -506,7 +502,7 @@ def test_monitor_reader_refuses_malformed_worksheet_xml(tmp_path):
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = 'Monitor'
-    sheet.append(kkp_ews._MONITOR_HEADERS)
+    sheet.append(kkp_monitor._MONITOR_HEADERS)
     sheet.append((1, 'a.xlsm', 'PPh Badan', 'Januari 2025'))
     payload = io.BytesIO()
     book.save(payload)
@@ -2248,7 +2244,7 @@ def test_ews_error_summary_preserves_allowlisted_frames_and_type(tmp_path, monke
     with pytest.raises(FileExistsError) as monitor_exists:
         kkp_ews._write_monitor(existing, [], lambda: None)
     monitor_summary = kkp_ews.diagnostics._error_summary(monitor_exists.value)
-    assert any(frame['file'] == 'spt_desktop/kkp_ews.py' and frame['function'] == '_write_monitor'
+    assert any(frame['file'] == 'spt_desktop/kkp_monitor.py' and frame['function'] == 'write_monitor'
                for frame in monitor_summary['frames'])
 
 
