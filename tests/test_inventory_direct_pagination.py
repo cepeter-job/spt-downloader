@@ -299,15 +299,12 @@ def test_direct_concurrency_honors_stop_before_the_next_batch(browser, monkeypat
 
 
 def test_direct_tail_stage_refuses_pages_beyond_the_staged_byte_budget():
-    from types import SimpleNamespace
-
     from coretax_browser import _stage_verified_direct_page
     from coretax_inventory import DIRECT_BASELINE_MAX_BYTES
 
-    observer = SimpleNamespace(check_cancel=lambda: None)
     reply = {'status': 200, 'raw': 'x' * (DIRECT_BASELINE_MAX_BYTES + 1)}
     added, reason = _stage_verified_direct_page(
-        observer, [], 2, reply, size=2, total=4, taxpayer_id='0000000000000001',
+        lambda: None, 0, [], 2, reply, size=2, total=4, taxpayer_id='0000000000000001',
         first_context={}, timezone='Asia/Jakarta', binding={}, query={'First': 2},
         staged=[], staged_bytes=0)
     # Per in-flight reply the page read is capped at 16 MiB (maxChars); the
@@ -406,3 +403,182 @@ def test_non_jakarta_timezone_retains_browser_pagination(browser, monkeypatch, t
     assert [r['record_id'] for r in fresh['records']] == [r['record_id'] for r in baseline['records']]
     assert metrics['pilot_requests'] == []
     assert [request['First'] for request in metrics['submitted_requests']] == [0, 2]
+
+
+class _CannedReplyTransport:
+    """Serve canned tail replies through the DirectTailVerification seam."""
+
+    def __init__(self, replies):
+        self.replies = replies
+        self.single_calls = []
+        self.batch_calls = []
+
+    def fetch_one(self, query):
+        self.single_calls.append(query['First'])
+        return self.replies.get(query['First'])
+
+    def fetch_many(self, queries):
+        self.batch_calls.append([query['First'] for query in queries])
+        return [self.replies.get(query['First']) for query in queries]
+
+
+def _canned_direct_tail(row_count=5, *, page_size=2, sequence_base=7):
+    """Build verified head, saved baseline and canned tail replies without a browser."""
+    from test_json_inventory import TAXPAYER, context, encode
+
+    from coretax_json import adapt_inventory_page
+
+    rows = [api_row(f'fixture-extra-{ordinal:03d}') for ordinal in range(row_count)]
+    request = {**context()['request'], 'Rows': page_size}
+    replies, records = {}, []
+    for first in range(0, row_count, page_size):
+        body = encode({'IsSuccessful': True, 'Payload': {
+            'Data': rows[first:first + page_size], 'TotalRecords': row_count}})
+        page = first // page_size + 1
+        page_context = {**context(), 'page': page, 'sequence': sequence_base + page,
+                        'after_sequence': sequence_base + page - 1,
+                        'request': {**request, 'First': first}}
+        adapted = adapt_inventory_page(body, page_context)
+        assert adapted['eligible'] is True
+        for row in adapted['rows']:
+            row['source_identity']['rendering'] = {
+                'date_format': 'dd-MM-yyyy', 'timezone': 'Asia/Jakarta',
+                'reference_source': 'bound-verified-browser-snapshot'}
+        records.extend(adapted['rows'])
+        if first:
+            replies[first] = {'status': 200, 'raw': body.decode('utf-8')}
+    response = {
+        'direct_request': request, 'first': 0, 'total': row_count,
+        'binding': {'response_url': context()['response_url'],
+                    'frame_url': context()['frame_url'], 'method': 'POST'},
+        'sequence': sequence_base, 'after_sequence': sequence_base - 1,
+    }
+    return {
+        'rows': rows, 'records': records, 'replies': replies, 'response': response,
+        'adapted': {'eligible': True, 'rows': [dict(row) for row in records[:page_size]]},
+        'saved': (page_size, records),
+        'source': {'url': context()['source_url'], 'label': 'SPT Dilaporkan'},
+        'scope': ('0000000000000001', 2024, 'period', TAXPAYER),
+        'sequence_base': sequence_base,
+    }
+
+
+def _verify_canned_tail(fixture, transport, *, concurrency_bound=1, check_cancel=lambda: None):
+    from coretax_browser import DirectTailVerification
+
+    verifier = DirectTailVerification(
+        transport, scope=fixture['scope'], concurrency_bound=concurrency_bound,
+        check_cancel=check_cancel)
+    return verifier.verify(fixture['response'], fixture['adapted'], fixture['saved'],
+                           fixture['source'], 100, fixture['sequence_base'])
+
+
+def test_direct_tail_verification_stages_canned_tail_with_sequence_parity():
+    fixture = _canned_direct_tail(row_count=5, page_size=2, sequence_base=7)
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged, reason = _verify_canned_tail(fixture, transport)
+    assert reason == 'exact_match'
+    assert [(page['first'], page['sequence']) for page, _ in staged] == [(2, 8), (4, 9)]
+    assert transport.single_calls == [2, 4]
+    assert transport.batch_calls == []
+    assert [row['record_id'] for page, projected in staged for row in projected['rows']] == [
+        'fixture-extra-002', 'fixture-extra-003', 'fixture-extra-004']
+    # Projected evidence carries the same sequence as its staged page.
+    for page, projected in staged:
+        assert all(row['source_identity']['sequence'] == page['sequence']
+                   for row in projected['rows'])
+
+
+def test_direct_tail_verification_degrades_malformed_reply_to_invalid_response():
+    from hashlib import sha256
+
+    fixture = _canned_direct_tail(row_count=5, page_size=2)
+    malformed = b'{"IsSuccessful": true, "Payload":'
+    # The baseline expected row carries the malformed body's digest, so the
+    # verifier reaches parsing and owns the fixed degradation.
+    for record in fixture['records'][2:4]:
+        record['source_identity']['body_sha256'] = sha256(malformed).hexdigest()
+    fixture['replies'][2]['raw'] = malformed.decode('utf-8')
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged, reason = _verify_canned_tail(fixture, transport)
+    assert (staged, reason) == (None, 'invalid_response')
+    assert transport.single_calls == [2]
+
+
+def test_direct_tail_verification_discards_whole_tail_on_one_bad_page():
+    from hashlib import sha256
+    from test_json_inventory import encode
+
+    fixture = _canned_direct_tail(row_count=5, page_size=2)
+    wrong = encode({'IsSuccessful': True, 'Payload': {
+        'Data': [api_row('fixture-wrong-004')], 'TotalRecords': 5}})
+    for record in fixture['records'][4:5]:
+        record['source_identity']['body_sha256'] = sha256(wrong).hexdigest()
+    fixture['replies'][4]['raw'] = wrong.decode('utf-8')
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged, reason = _verify_canned_tail(fixture, transport)
+    # The first tail page was already staged; one bad later page rejects all of it.
+    assert (staged, reason) == (None, 'page_identity_mismatch')
+    assert transport.single_calls == [2, 4]
+
+
+def test_direct_tail_verification_batches_tail_with_bounded_concurrency():
+    fixture = _canned_direct_tail(row_count=7, page_size=2)
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged, reason = _verify_canned_tail(fixture, transport, concurrency_bound=2)
+    assert reason == 'exact_match'
+    assert transport.batch_calls == [[2, 4], [6]]
+    assert transport.single_calls == []
+    assert [(page['first'], page['sequence']) for page, _ in staged] == [(2, 8), (4, 9), (6, 10)]
+
+
+def test_direct_tail_verification_clamps_concurrency_bound():
+    fixture = _canned_direct_tail(row_count=11, page_size=2)
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged, reason = _verify_canned_tail(fixture, transport, concurrency_bound=9)
+    assert reason == 'exact_match'
+    assert len(staged) == 5
+    assert transport.batch_calls == [[2, 4, 6, 8], [10]]
+
+
+def test_direct_tail_verification_honors_stop_before_next_batch(monkeypatch):
+    import coretax_browser
+    from coretax_browser import CaptureCancelled
+
+    fixture = _canned_direct_tail(row_count=7, page_size=2)
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged_pages = []
+    original = coretax_browser._stage_verified_direct_page
+
+    def stage_spy(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if result[1] is None:
+            staged_pages.append(True)
+        return result
+
+    monkeypatch.setattr(coretax_browser, '_stage_verified_direct_page', stage_spy)
+
+    def check_cancel():
+        if len(staged_pages) >= 2:
+            raise CaptureCancelled
+
+    with pytest.raises(CaptureCancelled):
+        _verify_canned_tail(fixture, transport, concurrency_bound=2, check_cancel=check_cancel)
+    assert transport.batch_calls == [[2, 4]]
+
+
+def test_direct_tail_verification_preserves_ownership_failures():
+    fixture = _canned_direct_tail(row_count=5, page_size=2)
+
+    class OwnershipChanged(RuntimeError):
+        pass
+
+    class _OwnershipTransport:
+        def fetch_one(self, query):
+            raise OwnershipChanged('Return-list document or request ownership changed; refusing capture')
+
+        def fetch_many(self, queries):
+            raise OwnershipChanged('Return-list document or request ownership changed; refusing capture')
+
+    with pytest.raises(OwnershipChanged):
+        _verify_canned_tail(fixture, _OwnershipTransport())
