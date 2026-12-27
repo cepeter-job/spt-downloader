@@ -274,19 +274,31 @@ The first tab holds the case link and case metadata.
   callable runs a local read-only resume-reader worker (no browser, no
   Coretax write) off the Tk thread: the worker derives the
   `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
-  scope with the shared safe directory checks, verifies its administrative
-  layout against the requested NPWP/year, and streams the parsed index rows
-  back in verified chunks that carry the workbook's year basis. Without a
+  scope with the shared safe directory checks, inspects the archive's
+  expanded ZIP member sizes before opening it, verifies its administrative
+  layout against the requested NPWP/year plus the declared record count
+  against the physical rows present, and streams the parsed index rows
+  back in verified chunks that carry the workbook's year basis; the
+  collector derives one consistent basis from the chunks (the terminal
+  carries none). The editor's Stop and close paths cancel and reap an
+  in-flight read, shared runtime preparation is serialized with normal
+  jobs, and one overall deadline bounds the whole read. Without a
   resolvable resume.xlsx, a scope mismatch, or any worker failure, the
-  action reports the suggest error as before. With rows, the dialog lists
+  action reports the suggest error as before (a failed read is an explicit
+  failure outcome, not a silent discard). With rows, the dialog lists
   one suggestion per reviewed tax type (PPh Badan, PPh 21-26, PPN,
   Unifikasi), present or missing, with the recorded return type and flags
   for masa with amendments or per-year gaps; submission-basis receipts
   present no masa gaps, and the mapping is a reviewed heuristic, not Coretax
-  evidence. The dialog is a tracked editor dialog: while it is open, other
+  evidence. The dialog is a tracked editor dialog whose lifecycle
+  synchronizes the state machine's dialog flag: while it is open, other
   editor actions are refused, and Apply re-verifies the scope captured at
-  suggest time (main-window NPWP/year, loaded case link, catalog object) —
-  a changed scope refuses Apply with a fixed status message. Accepting a
+  suggest time (the operator NPWP/year actually read, the loaded case link
+  with the actual case_url and period field values, and the catalog
+  object) — the case URL alone never proves the taxpayer, so a changed
+  scope, an edited case link or period, or a different catalog refuses
+  Apply with a fixed status message, while a fresh successful load of the
+  same case re-validates Apply. Accepting a
   row only preselects that working paper in the local draft; ignoring
   changes nothing.
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has

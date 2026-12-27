@@ -477,28 +477,47 @@ the scaffold with a fake reader. In production the callable runs the
 read-only `--resume-reader` worker mode (`spt_desktop/audit_program_resume`)
 off the Tk thread: the app validates the operator scope, spawns one
 short-lived owned worker on a daemon thread outside the main job lifecycle
-(refusing while a job is active, honoring cancellation from a newer read or
-disposal, and discarding stale outcomes), and the worker derives the
+(refusing while a job is active, honoring cancellation from a newer read,
+the editor's Stop/close paths or disposal, and discarding stale outcomes),
+and the worker derives the
 `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
 scope with the shared safe directory checks (never an arbitrary path,
-refusing missing or ambiguous folders), verifies the administrative layout
-with `summary_scope` against the requested NPWP/year, and streams parsed
+refusing missing or ambiguous folders), inspects the archive's expanded ZIP
+member sizes against fixed bounds before openpyxl opens it, verifies the
+administrative layout with `summary_scope` against the requested NPWP/year
+plus the declared record count against the physical rows actually present,
+and streams parsed
 `Daftar SPT` index rows in self-describing chunks — every chunk declares the
-total row count, chunk count, its own index and the year basis, and the
+total row count, chunk count, its own index and the year basis, each row
+must match the reviewed `{tax, period?, amendment?}` schema, and the
 controller fails closed on malformed, oversize, duplicate, out-of-order,
-missing or truncated chunks, accepts exactly one terminal after the final
-complete chunk, and refuses any post-terminal packet, all inside one overall
-deadline that covers runtime preparation, collection, the terminal wait and
-the exit. Masa text becomes a period only for unambiguous single-month
+missing or truncated chunks, a changed declaration or year basis between
+chunks, a total above the supported row cap, rows outside the schema, and
+any packet after the terminal (valid or malformed), accepting exactly one
+terminal after the final complete chunk. The terminal carries no year
+basis: the collector derives one consistent basis from the verified chunks
+only. Ingress is bounded twice — each pipe read takes at most one protocol
+line plus one character, and the hand-off queue is bounded — so a hostile
+worker cannot exhaust memory ahead of the consumer. Shared runtime
+preparation is serialized between normal jobs and resume readers, and the
+single overall deadline covers runtime preparation (its remaining budget is
+part of the runtime cancellation predicate, so startup can neither overrun
+nor launch after the deadline), collection, the terminal wait and the exit.
+Masa text becomes a period only for unambiguous single-month
 forms; ranges, annual years and multi-year text are omitted, and
-submission-basis receipts present no masa gaps. Without a resolvable
-resume.xlsx, a scope mismatch, or any worker failure, the action reports the
-existing suggest error as before. The suggestion dialog is a tracked editor
-dialog: while it is open every editor action is refused, and both the
+submission-basis receipts present no masa gaps. A failed read delivers an
+explicit failure outcome that is reported as the suggest error, not
+silently discarded. The suggestion dialog is a tracked editor
+dialog whose creation and destruction synchronize the state machine's
+dialog flag: while it is open every editor action is refused, and both the
 pending read and Apply are bound to the scope captured at suggest time
-(main-window NPWP/year, loaded case link, catalog object) — a changed scope
-refuses Apply with a fixed status message instead of touching a draft it was
-not produced for. The tax-type to working-paper mapping is a reviewed
+(the operator NPWP/year actually read, the loaded case link with the actual
+case_url and period field values, and the catalog object) — the case URL
+alone never proves the taxpayer, so a changed operator scope, an edited
+case link or period, or a different catalog refuse Apply with a fixed
+status message, while a fresh successful load of the same case repopulates
+the same values and re-validates Apply. The tax-type to working-paper
+mapping is a reviewed
 heuristic, not Coretax evidence, and covers PPh Badan, PPh 21-26, PPN and
 Unifikasi present or missing, aggregating every matching observed label and
 flagging masa with amendments or per-year gaps between observed periods.
