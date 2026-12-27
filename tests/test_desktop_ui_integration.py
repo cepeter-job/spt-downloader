@@ -1497,8 +1497,7 @@ def test_audit_program_position_dialog_refuses_duplicate_rows(window):
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
-                    if w.winfo_class() == 'TNotebook')
+    notebook = editor.notebook
     notebook.select(2)
     root.update_idletasks()
 
@@ -1555,8 +1554,7 @@ def test_audit_program_position_dialog_filters_return_types_by_working_paper(
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    notebook = next(w for w in editor.winfo_children()[0].winfo_children()
-                    if w.winfo_class() == 'TNotebook')
+    notebook = editor.notebook
     notebook.select(2)
     root.update_idletasks()
 
