@@ -56,7 +56,7 @@ def test_working_paper_spec_registry_matches_captured_tables():
     assert audit_program_api._URAIAN_ROW_SUFFIXES == {
         'Uraian' + key: suffix for key, suffix in _CAPTURED_PLAN_ROW_SUFFIXES.items()}
     assert audit_program_payload._WORKING_PAPER_SUFFIX == _CAPTURED_WORKING_PAPER_SUFFIX
-    assert (audit_program_payload._WORKING_PAPER_ACCOUNT_PREFIX
+    assert ({spec.code: spec.account_prefix for spec in specs}
             == _CAPTURED_WORKING_PAPER_ACCOUNT_PREFIX)
     assert audit_program_payload._PLAN_COLLECTIONS == {
         spec.code: spec.plan_collection for spec in specs}
