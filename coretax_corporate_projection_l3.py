@@ -1,53 +1,95 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from hashlib import sha256
+from itertools import islice
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-from coretax_corporate_projection_base import coerce_integer, coerce_ordered_sum, coerce_text
-CORPORATE_L3_FOOTER_URL = _core.CORPORATE_L3_FOOTER_URL
-CORPORATE_L3_GRID_URL = _core.CORPORATE_L3_GRID_URL
-CORPORATE_L3_REFERENCE_URLS = _core.CORPORATE_L3_REFERENCE_URLS
-Decimal = _core.Decimal
-JsonSafetyError = _core.JsonSafetyError
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_L3_A_FIELDS = _core._L3_A_FIELDS
-_L3_B_EXTENDED_FIELDS = _core._L3_B_EXTENDED_FIELDS
-_L3_B_FIELDS = _core._L3_B_FIELDS
-_L3_B_GRID_SOURCES = _core._L3_B_GRID_SOURCES
-_L3_B_METADATA = _core._L3_B_METADATA
-_L3_B_ROW_FIELDS = _core._L3_B_ROW_FIELDS
-_L3_B_TABLE_SOURCES = _core._L3_B_TABLE_SOURCES
-_L3_B_TAX_TYPE_BARE_LABELS = _core._L3_B_TAX_TYPE_BARE_LABELS
-_L3_CAPTIONS = _core._L3_CAPTIONS
-_L3_FOOTER_SPANS = _core._L3_FOOTER_SPANS
-_L3_GROUPS = _core._L3_GROUPS
-_L3_HEADERS = _core._L3_HEADERS
-_L3_LABELS = _core._L3_LABELS
-_L3_OWNERS = _core._L3_OWNERS
-_L3_ROOT = _core._L3_ROOT
-_L3_SCALARS = _core._L3_SCALARS
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _corporate_contract_digest,
+    _current_induk_visibility,
+    _l3_digest_add,
+    _l3_stream_digest,
+    coerce_integer,
+    coerce_ordered_sum,
+    coerce_text,
+)
+from coretax_corporate_projection_l11c import _project_corporate_catalog
+from coretax_json import (
+    CORPORATE_L3_FOOTER_URL,
+    CORPORATE_L3_GRID_URL,
+    CORPORATE_L3_REFERENCE_URLS,
+    ORIGIN,
+    JsonSafetyError,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_integer,
+    _corporate_json,
+    _corporate_request_key,
+)
+from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins pin/url call in _apply_l3 (tests monkeypatch
+# projection._current_urls/_corporate_pins), for the
+# bind_corporate_reference_catalogs observer seam in _apply_l3 (the passive
+# catalogs observer test monkeypatches projection.bind_corporate_reference_catalogs,
+# so this stays late-bound on _core instead of direct-importing like
+# _project_corporate_catalog), for the inline project_l3 lazy self-call, and for
+# the core-resident grid helpers _active_grid_payload and _unused_grid_index,
+# still defined in the compatibility core with no leaf home yet. The endgame
+# removes this bridge once the helpers find a shared/leaf home and the
+# observer/pin/self-call seams repoint.
 _active_grid_payload = _core._active_grid_payload
-_corporate_contract_digest = _core._corporate_contract_digest
-_corporate_integer = _core._corporate_integer
-_corporate_json = _core._corporate_json
-_corporate_request_key = _core._corporate_request_key
-_current_induk_visibility = _core._current_induk_visibility
-_decimal = _core._decimal
-_evidence = _core._evidence
-_l3_digest_add = _core._l3_digest_add
-_l3_stream_digest = _core._l3_stream_digest
-_number = _core._number
-_presence_evidence = _core._presence_evidence
-_project_corporate_catalog = _core._project_corporate_catalog
 _unused_grid_index = _core._unused_grid_index
-datetime = _core.datetime
-deepcopy = _core.deepcopy
-islice = _core.islice
-re = _core.re
-sha256 = _core.sha256
-timedelta = _core.timedelta
-timezone = _core.timezone
+
+_L3_ROOT = 'ListIncomeTaxWithheldByOtherParties'
+_L3_OWNERS = ('rsh-citr-l3-grid1', 'rshshr-citr-l3-grid2')
+_L3_GROUPS = ('A. PENGHASILAN DARI LUAR NEGERI', 'B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN')
+_L3_HEADERS = [['NO.', 'PEMOTONG PAJAK / NAMA', 'PEMOTONG PAJAK / NEGARA',
+    'TANGGAL TRANSAKSI/PEMBAYARAN PPh', 'JENIS PENGHASILAN', 'PENGHASILAN NETO (RUPIAH)',
+    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / NILAI (Rp)',
+    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / MATA UANG',
+    'PPh YANG DIBAYAR/DIPOTONG/TERUTANG DI LUAR NEGERI / NILAI DALAM MATA UANG ASING',
+    'JUMLAH KREDIT PAJAK YANG DAPAT DIPERHITUNGKAN (Rp)'],
+    ['NO.', 'NAMA PEMOTONG/PEMUNGUT', 'NPWPW PEMOTONG/PEMUNGUT', 'Jenis Pajak',
+     'DASAR PENGENAAN PAJAK (Rupiah)', 'PPH YANG DIPOTONG/DIPUNGUT (Rupiah)',
+     'BUKTI POTONG/SSP/SSPCP - NOMOR', 'BUKTI POTONG/SSP/SSPCP - TANGGAL']]
+_L3_FOOTER_SPANS = [[[1, 4, 1, 1, 2, 1]], [[4, 1, 1, 2] for _ in range(3)]]
+_L3_SCALARS = ('OverseasTotalNetIncome', 'OverseasTotalTaxPayable', 'OverseasTotalTaxCredit',
+    'OverseasRefundPreviousYear', 'OverseasTotalCalculatedCurrentYear', 'OtherPartiesTotalTaxBase',
+    'OtherPartiesIncomeTaxWithheld', 'OtherPartiesIncomeTaxWithheldUsd',
+    'OtherPartiesOverseasIncomeTax', 'OtherPartiesTotalCredit', 'OtherPartiesTotalCreditUsd')
+_L3_A_FIELDS = ('Name', 'CountryCode', 'DateOfTransaction', 'IncomeCode', 'NetIncome',
+    'PayableRupiah', 'PayableCurrency', 'AmountForeignCurrency', 'CreditCalculated')
+_L3_B_FIELDS = ('Name', 'TIN', 'TaxType', 'TaxBase', 'IncomeTax',
+    'WithholdingSlipsNumber', 'WithholdingSlipsDate')
+_L3_B_METADATA = ('IncomeTaxUsd', 'IsManually', 'TableSource', 'Index', 'Action')
+# The pinned L3-B grid emits rows from these two source grids (plus manual rows
+# with a null TableSource). Any other TableSource is unproved and refuses.
+_L3_B_TABLE_SOURCES = frozenset((None, 'EBUPOTBPU_GRID', 'TAXPAYER_ACCOUNTING'))
+# The two pinned source grids a non-manual (grid-sourced) row may name.
+_L3_B_GRID_SOURCES = frozenset(('EBUPOTBPU_GRID', 'TAXPAYER_ACCOUNTING'))
+_L3_B_ROW_FIELDS = frozenset(('RecordId', *_L3_B_FIELDS))
+_L3_B_EXTENDED_FIELDS = _L3_B_ROW_FIELDS | frozenset(_L3_B_METADATA)
+_L3_LABELS = ('COUNTRY_CODE', 'CURRENCY', 'FOREIGN_INCOME_TYPE_CIT', 'TAX_TYPE_BY_OTHER_PARTIES')
+# The pinned L3-B grid emits these two bare aliases as well as catalog codes.
+# The resolved code must still bind through the observed catalog.
+_L3_B_TAX_TYPE_BARE_LABELS = {'Pasal 22': 'ARTICLE22', 'Pasal 23': 'ARTICLE23'}
+_L3_CAPTIONS = (
+    'PENGEMBALIAN/PENGURANGAN PAJAK PENGHASILAN LUAR NEGERI (PASAL 24) YANG TELAH DIKREDITKAN UNTUK TAHUN SEBELUMNYA',
+    'JUMLAH PAJAK PENGHASILAN YANG DIBAYAR DI LUAR NEGERI YANG DAPAT DIPERHITUNGKAN DALAM TAHUN BERJALAN')
+# The portal renamed these two header-only controls to English in the reviewed
+# redeploy. The worksheet labels stay the approved Indonesian template text; only
+# the structural layout proof accepts either exact source pair.
+_L3_LAYOUT_CAPTIONS = (
+    _L3_CAPTIONS,
+    ('REFUND/DEDUCTION OF CREDITED OVERSEAS INCOME TAXES(ARTICLE 24) THAT HAS BEEN CREDITED FOR PREVIOUS YEAR',
+     'TOTAL INCOME TAX PAID IN OVERSEAS THAT CAN BE CALCULATED IN CURRENT YEAR'))
 
 
 def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,

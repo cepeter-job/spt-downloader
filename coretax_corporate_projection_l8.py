@@ -1,22 +1,53 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+from copy import deepcopy
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-L8_HEADERS = _core.L8_HEADERS
-L8_ROOT = _core.L8_ROOT
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_L8_CAPTIONS = _core._L8_CAPTIONS
-_L8_GROUP = _core._L8_GROUP
-_L8_KEYS = _core._L8_KEYS
-_L8_SPANS = _core._L8_SPANS
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_closed_form_complete = _core._closed_form_complete
-_closed_form_expectation = _core._closed_form_expectation
-_evidence = _core._evidence
+from coretax_corporate_projection_base import (
+    _closed_form_complete,
+    _closed_form_expectation,
+)
+from coretax_json import ORIGIN, _CorporateNumber, _UnsupportedMetadata
+from coretax_masa_bindings import _evidence, _number
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins pin/url verification in _apply_l8 (the
+# observer/pin tests monkeypatch projection._current_urls and
+# projection._corporate_pins), and for a core-resident shared helper:
+#   * _l8_integer is core-defined and shared by this slice and the induk
+#     slice (induk aliases _core._l8_integer for underpayment and L7 carry
+#     checks), so it stays a core bridge until the endgame shared-helper
+#     extraction.
+# The l8 apply already lives in this slice: the core apply_projections
+# dispatcher reaches _apply_l8 through the core wrapper, and project_l8 is a
+# local same-module call. l8 has no bind_corporate_reference_catalogs call and
+# no inline _core.project_l8 self-call. The endgame removes the _l8_integer
+# bridge once shared numeric helpers leave the compatibility core.
 _l8_integer = _core._l8_integer
-_number = _core._number
-deepcopy = _core.deepcopy
-re = _core.re
+
+L8_ROOT = 'CalculationFacilitiesIncomeTaxRateReduction'
+L8_HEADERS = ['NO.', 'DESKRIPSI', 'AMOUNT (Rupiah)']
+_L8_GROUP = ('PERHITUNGAN FASILITAS PENGURANGAN TARIF PPh BAGI WAJIB PAJAK BADAN DALAM NEGERI '
+             'BERDASARKAN PASAL 31E AYAT (1) UNDANG-UNDANG PPh')
+_L8_KEYS = (
+    'GrossTurnOver',
+    'TaxableIncomeShareOfGrossCirculationGrantedFacility',
+    'TaxableIncomeShareOfGrossCirculationNotGrantedFacility',
+    'IncomeTaxPayableFromTaxableIncomeShareOfGrossCirculationGrantedFacility',
+    'IncomeTaxPayableFromTaxableIncomeShareOfGrossCirculationNotGrantedFacility',
+    'TotalIncomeTax',
+)
+_L8_CAPTIONS = (
+    'Jumlah Peredaran Bruto',
+    'Penghasilan Kena Pajak',
+    'Penghasilan Kena Pajak dari bagian peredaran bruto yang memperoleh fasilitas',
+    'Penghasilan Kena Pajak dari bagian peredaran bruto yang tidak memperoleh fasilitas',
+    'Pajak Terutang',
+    'PPh Terutang atas Penghasilan Kena Pajak dari bagian peredararan bruto yang memperoleh fasilitas',
+    'PPh Terutang atas Penghasilan Kena Pajak dari bagian peredararan bruto yang tidak memperoleh fasilitas',
+)
+_L8_SPANS = ((1, 2), (1, 1, 1), (1, 2), (1, 1, 1), (1, 1, 1), (1, 2), (1, 1, 1), (1, 1, 1))
 
 
 def _apply_l8(binding, section, observed_forms, *, root, payload, record, event, contracts=None):

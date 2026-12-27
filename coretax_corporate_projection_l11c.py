@@ -1,42 +1,56 @@
-"""Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+"""Form-oriented slice of coretax_corporate_projection."""
+import re
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
-import coretax_corporate_projection as _core
-from coretax_corporate_projection_base import coerce_integer
-CORPORATE_COUNTRY_REFERENCE_URL = _core.CORPORATE_COUNTRY_REFERENCE_URL
-CORPORATE_INDUK_REFERENCE_URLS = _core.CORPORATE_INDUK_REFERENCE_URLS
-CORPORATE_L10_REFERENCE_URLS = _core.CORPORATE_L10_REFERENCE_URLS
-CORPORATE_L11A_REFERENCE_URLS = _core.CORPORATE_L11A_REFERENCE_URLS
-CORPORATE_L2_REFERENCE_URLS = _core.CORPORATE_L2_REFERENCE_URLS
-CORPORATE_L3_REFERENCE_URLS = _core.CORPORATE_L3_REFERENCE_URLS
-CORPORATE_L4_REFERENCE_URLS = _core.CORPORATE_L4_REFERENCE_URLS
-CORPORATE_L9_REFERENCE_URLS = _core.CORPORATE_L9_REFERENCE_URLS
-CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
-JsonSafetyError = _core.JsonSafetyError
-L11C_AMOUNTS = _core.L11C_AMOUNTS
-L11C_BODY = _core.L11C_BODY
-L11C_COLUMNS = _core.L11C_COLUMNS
-L11C_HEADERS = _core.L11C_HEADERS
-L11C_ROOT = _core.L11C_ROOT
-L11C_SPANS = _core.L11C_SPANS
-L11C_TOTALS = _core.L11C_TOTALS
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_closed_form_complete = _core._closed_form_complete
-_closed_form_expectation = _core._closed_form_expectation
-_corporate_json = _core._corporate_json
-_decimal = _core._decimal
-_evidence = _core._evidence
-_number = _core._number
-_reference_consumer_order = _core._reference_consumer_order
-_reference_locale = _core._reference_locale
-_select_reference_version = _core._select_reference_version
-datetime = _core.datetime
-deepcopy = _core.deepcopy
-re = _core.re
-timedelta = _core.timedelta
-timezone = _core.timezone
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _closed_form_complete,
+    _closed_form_expectation,
+    _corporate_pins,
+    _current_urls,
+    coerce_integer,
+)
+from coretax_json import (
+    CORPORATE_COUNTRY_REFERENCE_URL,
+    CORPORATE_INDUK_REFERENCE_URLS,
+    CORPORATE_L10_REFERENCE_URLS,
+    CORPORATE_L11A_REFERENCE_URLS,
+    CORPORATE_L2_REFERENCE_URLS,
+    CORPORATE_L3_REFERENCE_URLS,
+    CORPORATE_L4_REFERENCE_URLS,
+    CORPORATE_L9_REFERENCE_URLS,
+    CORPORATE_REFERENCE_REQUESTS,
+    JsonSafetyError,
+    ORIGIN,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_json,
+    _reference_consumer_order,
+    _reference_locale,
+    _select_reference_version,
+)
+from coretax_masa_bindings import _decimal, _evidence, _number
+
+L11C_ROOT, L11C_BODY = 'L11CFormData', 'ForeignPrivateDebtReports'
+L11C_AMOUNTS = ('DebtPrincipalBeginningOfYear', 'AdditionOfDebtPrincipal',
+    'SubstractionOfDebtPrincipal', 'DebtPrincipalEndOfYear', 'AmountOfInterest',
+    'BorrowingCostOtherThanInterest')
+L11C_TOTALS = ('TotalDebtPrincipalBeginningOfYear', 'TotalAdditionOfDebtPrincipal',
+    'TotalSubstractionOfDebtPrincipal', 'TotalDebtPrincipalEndOfYear', 'TotalInterest',
+    'TotalBorrowingCostOtherThanInterest')
+L11C_COLUMNS = ('NameOfCreditor', 'AddressOfCreditor', 'CountryOfCreditor', 'Currency',
+    'EndOfYearRate', *L11C_AMOUNTS[:4], 'LoanStartDate', 'LoanDueDate', 'InterestRate',
+    *L11C_AMOUNTS[4:], 'LoanAllocation')
+L11C_HEADERS = ['NO.', 'PEMBERI PINJAMAN / NAMA', 'PEMBERI PINJAMAN / ALAMAT',
+    'PEMBERI PINJAMAN / NEGARA/YURISDIKSI', 'MATA UANG / KODE', 'MATA UANG / KURS AKHIR TAHUN',
+    'POKOK UTANG (Rp) / AWAL TAHUN', 'POKOK UTANG (Rp) / MUTASI / PENAMBAHAN',
+    'POKOK UTANG (Rp) / MUTASI / PENGURANGAN', 'POKOK UTANG (Rp) / AKHIR TAHUN',
+    'JANGKA WAKTU PINJAMAN / Tanggal Mulai', 'JANGKA WAKTU PINJAMAN / Tanggal Jatuh Tempo',
+    'BUNGA / TINGKAT (%)', 'BUNGA / JUMLAH (Rp)',
+    'BIAYA TERKAIT PEROLEHAN PINJAMAN SELAIN BUNGA (Rp)', 'PERUNTUKAN PINJAMAN']
+L11C_SPANS = [[1, 5, *([1] * 10)]]
 
 
 def _l11c_integer(value):
@@ -348,7 +362,7 @@ def _apply_l11c(binding, section, observed_forms, *, root, payload, record, even
     proof = binding['projection']
     if (not isinstance(proof, dict) or set(proof) != {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
             or proof['kind'] != 'corporate-l11c-v1'
-            or proof['builds'] != _core._corporate_pins(_core._current_urls())
+            or proof['builds'] != _corporate_pins(_current_urls())
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[L11C_ROOT]]
             or binding.get('grids', []) or binding.get('responses', []) or binding.get('dependencies', [])):
         raise _UnsupportedMetadata('unsupported_corporate_l11c_semantic_binding')

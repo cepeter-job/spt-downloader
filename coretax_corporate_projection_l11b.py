@@ -1,32 +1,76 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import math
+import re
+from copy import deepcopy
+from decimal import Decimal
+from fractions import Fraction
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD, TAX_YEAR_OR_PART_LABEL
 import coretax_corporate_projection as _core
-Decimal = _core.Decimal
-Fraction = _core.Fraction
-JsonSafetyError = _core.JsonSafetyError
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _closed_form_complete,
+    _closed_form_expectation,
+)
+from coretax_json import (
+    ORIGIN,
+    JsonSafetyError,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_json,
+    _corporate_rows,
+    _corporate_table,
+)
+from coretax_masa_bindings import _decimal, _evidence, _number, _presence_evidence
+
+# The compatibility core stays as _core for the late-bound
+# _current_urls/_corporate_pins calls in _apply_l11b (the l11b control tests
+# monkeypatch projection._current_urls/_corporate_pins) and for the shared
+# L10C_CONTROL_BUILDS snapshot, whose canonical home is the base leaf; core
+# re-imports it and Induk copies it into INDUK_RATE_BUILDS. The endgame removes
+# this bridge once tests repoint to the pin_override/load_build_pins seam.
 L10C_CONTROL_BUILDS = _core.L10C_CONTROL_BUILDS
-L11B_COST_HEADERS = _core.L11B_COST_HEADERS
-L11B_COST_ROW = _core.L11B_COST_ROW
-L11B_FIELDS = _core.L11B_FIELDS
-L11B_KEYS = _core.L11B_KEYS
-L11B_ROOT = _core.L11B_ROOT
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_closed_form_complete = _core._closed_form_complete
-_closed_form_expectation = _core._closed_form_expectation
-_corporate_json = _core._corporate_json
-_corporate_rows = _core._corporate_rows
-_corporate_table = _core._corporate_table
-_decimal = _core._decimal
-_evidence = _core._evidence
-_number = _core._number
-_presence_evidence = _core._presence_evidence
-deepcopy = _core.deepcopy
-l11b_tables = _core.l11b_tables
-math = _core.math
-re = _core.re
+
+L11B_ROOT = 'L11BFormData'
+# Only the first four literal controls have a stable submitted/manual branch.
+# EBITDA, its quarter and conditional Part II remain explicit omissions.
+L11B_FIELDS = (
+    ('CommercialNettIncome', '1. PENGHASILAN NETO KOMERSIAL'),
+    ('DepreciationAndAmortizationExpenses', '2. BEBAN PENYUSUTAN DAN AMORTISASI'),
+    ('IncomeTaxExpense', '3. BEBAN PAJAK PENGHASILAN'),
+    ('BorrowingCostExpense', '4. BEBAN BIAYA PINJAMAN'),
+)
+L11B_COST_ROW = ('Name', 'AverageDebtBalances', 'BorrowingCostAmount',
+                 'BorrowingCostThatCanBeDeducted', 'BorrowingCostThatAreNotDeductible')
+L11B_COST_HEADERS = ['PEMBERI PINJAMAN', 'Saldo Rata-Rata Utang', 'Biaya Pinjaman (Bunga)',
+    'Biaya Pinjaman Yang Dapat Diperhitungkan', 'Biaya Pinjaman Yang Tidak Dapat Diperhitungkan']
+L11B_PART_II_GROUP = 'II. PERBANDINGAN ANTARA UTANG DAN MODAL (DEBT TO EQUITY RATIO)'
+L11B_GROUPS = ('A. PENGHITUNGAN RATA-RATA SALDO UTANG',
+              'B. PENGHITUNGAN SALDO RATA-RATA MODAL', 'III. PENGHITUNGAN BIAYA PINJAMAN')
+L11B_MONTH_HEADERS = (
+    ['PEMBERI PINJAMAN / ' + label for label in ('Nomor Identitas', 'Nama', 'Hubungan')]
+    + ['SALDO UTANG TIAP AKHIR BULAN (Rp) / ' + label for label in
+       [*[f'Bulan - {month}' for month in range(1, 13)], 'RATA-RATA']],
+    ['RINCIAN MODAL'] + ['SALDO MODAL TIAP AKHIR BULAN (Rp) / ' + label for label in
+       [*[f'Bulan - {month}' for month in range(1, 13)], 'RATA-RATA']],
+)
+
+
+def l11b_tables(part_ii):
+    indices = (0, 1, 2) if part_ii else (2,)
+    return [{'component': f'rsh-citr-l11b-form-grid{index + 1}',
+             'headers': list((*L11B_MONTH_HEADERS, L11B_COST_HEADERS)[index]),
+             'source_structure': {'form': 'L11-B', 'component': f'rsh-citr-l11b-form-grid{index + 1}',
+                                  'groups': ([L11B_PART_II_GROUP] if index < 2 else []) + [L11B_GROUPS[index]]},
+             'footer_spans': [[3, *([1] * 13)]] if index == 0 else [[1] * (14 if index == 1 else 5)]}
+            for index in indices]
+# getFormData reads n.TotalBorrowingCosts, which is not a FormGroup control:
+# undefined is omitted by JSON. A present alias (even null) is unreviewed.
+L11B_KEYS = frozenset({
+    *(name for name, _ in L11B_FIELDS), 'Ebitda', 'Ebitda25',
+    'DebtBalanceAverage', 'TotalDebtBalanceAverage', 'EquityBalanceAverage',
+    'TotalEquityBalanceAverage', 'DebtToEquityRatio', 'BorrowingCosts',
+    'TotalBorrowingCosts', 'IsDocumentListForm', 'IsEbitdaManuallyEdited'})
 
 
 def _l11b_amount(value):

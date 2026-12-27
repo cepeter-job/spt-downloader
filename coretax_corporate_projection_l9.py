@@ -1,42 +1,91 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import re
+from copy import deepcopy
+from datetime import datetime
+from decimal import Decimal, DecimalException, localcontext
+from hashlib import sha256
+
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
-CORPORATE_REFERENCE_REQUESTS = _core.CORPORATE_REFERENCE_REQUESTS
-Decimal = _core.Decimal
-DecimalException = _core.DecimalException
-JsonSafetyError = _core.JsonSafetyError
-L9_CENTS = _core.L9_CENTS
-L9_FIELDS = _core.L9_FIELDS
-L9_GRIDS = _core.L9_GRIDS
-L9_GRID_COLUMNS = _core.L9_GRID_COLUMNS
-L9_GRID_HEADERS = _core.L9_GRID_HEADERS
-L9_GRID_SPANS = _core.L9_GRID_SPANS
-L9_KEYS = _core.L9_KEYS
-L9_REFERENCE_KINDS = _core.L9_REFERENCE_KINDS
-L9_ROOT = _core.L9_ROOT
-L9_ROW_METADATA = _core.L9_ROW_METADATA
-L9_SIGNED = _core.L9_SIGNED
-L9_SUB_UNIT = _core.L9_SUB_UNIT
-L9_TABLE_TOTALS = _core.L9_TABLE_TOTALS
-L9_UNPROJECTED_REASON = _core.L9_UNPROJECTED_REASON
-ORIGIN = _core.ORIGIN
-_CorporateNumber = _core._CorporateNumber
-_MAX_INTEGER = _core._MAX_INTEGER
-_UnsupportedMetadata = _core._UnsupportedMetadata
-_corporate_contract_digest = _core._corporate_contract_digest
-_corporate_integer = _core._corporate_integer
-_corporate_request_key = _core._corporate_request_key
-_decimal = _core._decimal
-_evidence = _core._evidence
-_l3_digest_add = _core._l3_digest_add
-_l3_stream_digest = _core._l3_stream_digest
-_number = _core._number
-_project_corporate_catalog = _core._project_corporate_catalog
-datetime = _core.datetime
-deepcopy = _core.deepcopy
-localcontext = _core.localcontext
-re = _core.re
-sha256 = _core.sha256
+from coretax_corporate_projection_base import (
+    _MAX_INTEGER,
+    _corporate_contract_digest,
+    _l3_digest_add,
+    _l3_stream_digest,
+)
+from coretax_corporate_projection_l11c import _project_corporate_catalog
+from coretax_json import (
+    CORPORATE_REFERENCE_REQUESTS,
+    JsonSafetyError,
+    ORIGIN,
+    _CorporateNumber,
+    _UnsupportedMetadata,
+    _corporate_integer,
+    _corporate_request_key,
+)
+from coretax_masa_bindings import _decimal, _evidence, _number
+
+# The compatibility core stays as _core only for the late-bound
+# _current_urls/_corporate_pins pin/url verification in _apply_l9 (the
+# observer/pin tests monkeypatch projection._current_urls and
+# projection._corporate_pins) and for the inline lazy
+# _core.project_l9_grid(...) self-call in _apply_l9_details, which stays on the
+# core wrapper until the endgame dispatcher/export removal. Unlike l8 there is
+# no core-resident shared integer helper: l9 uses _corporate_integer, _decimal,
+# _number and _MAX_INTEGER directly, so no `= _core.<helper>` bridge aliases
+# remain. _project_corporate_catalog is direct-imported from its l11c leaf
+# owner; l9 has no bind_corporate_reference_catalogs call (the observer test
+# patches projection.bind_corporate_reference_catalogs for the L3 path only),
+# so no late-bound bind seam is needed. The core apply_projections dispatcher
+# reaches _apply_l9 through the core wrapper; project_l9 and the grid/contract
+# helpers are local same-module calls. The endgame removes the remaining _core
+# pin/url/grid seams together with the wrapper/export bridge.
+
+L9_ROOT = 'RecapitulationFiscalDepreciationAmortization'
+# Approved L9 recap totals: template sheet rows 226..228 and 259..261 hold these
+# six captions in column A and the amount in column H. Each one is the payload
+# control the pinned owner's `getFormData()` emits for that slot.
+L9_FIELDS = (
+    ('TotalFiscalDepreciationTangible', 'JUMLAH PENYUSUTAN FISKAL'),
+    ('TotalCommercialDepreciationTangible', 'JUMLAH PENYUSUTAN KOMERSIAL'),
+    ('DiferencesDepreciationTangible', 'SELISIH PENYUSUTAN'),
+    ('TotalFiscalAmortization', 'JUMLAH AMORTISASI FISKAL'),
+    ('TotalCommercialAmortization', 'JUMLAH AMORTISASI KOMERSIAL'),
+    ('DiferencesAmortization', 'SELISIH AMORTISASI'),
+)
+# The pinned owner's twelve per-group grid totals, in `TotalTable1..12` order:
+# tables 1..7 are the tangible groups, 8..12 the intangible ones.
+L9_TABLE_TOTALS = tuple('TotalTable' + str(index) for index in range(1, 13))
+L9_KEYS = frozenset([name for name, _ in L9_FIELDS] + list(L9_TABLE_TOTALS))
+# Only the two differences may be negative; every other control is a sum.
+L9_SIGNED = frozenset(('DiferencesDepreciationTangible', 'DiferencesAmortization'))
+L9_UNPROJECTED_REASON = 'unprojected_l9_grid_rows'
+# The twelve grid requests the observer declares, in the order it appends them.
+L9_GRIDS = tuple(
+    ('L9/' + suffix + '/' + group, ORIGIN + '/returnsheet/api/loadcit/' + suffix)
+    for suffix, groups in (
+        ('l9-table-1-grid', ('Group 1', 'Group 2', 'Group 3', 'Group 4', 'Other Group')),
+        ('l9-table-2-grid', ('Permanent', 'Non-permanent')),
+        ('l9-table-3-grid', ('Group 1', 'Group 2', 'Group 3', 'Group 4', 'Other Group')))
+    for group in groups)
+L9_GRID_HEADERS = ['KODE HARTA', 'KELOMPOK/JENIS HARTA', 'BULAN/TAHUN PEROLEHAN',
+    'BIAYA PEROLEHAN (Rp)', 'NILAI SISA BUKU FISKAL PADA AWAL TAHUN (Rp)',
+    'METODE PENYUSUTAN/AMORTISASI / KOMERSIAL', 'METODE PENYUSUTAN/AMORTISASI / FISKAL',
+    'PENYUSUTAN/AMORTISASI FISKAL TAHUN INI (Rp)', 'KETERANGAN']
+L9_GRID_SPANS = [[7, 1, 1]]
+L9_GRID_COLUMNS = ('GroupAssetType', 'GroupAssetType', 'MonthYearAcquisition',
+    'AcquisitionPrice', 'RemainingBeginningValue', 'MethodCommercial', 'MethodFiscal',
+    'FiscalYearValue', 'Notes')
+L9_ROW_METADATA = frozenset(('GroupType', 'CodeOfAsset', 'RecordId', 'Index', 'Action'))
+L9_REFERENCE_KINDS = ('TANGIBLE_ASSET', 'COMMERCIAL_METHOD', 'FISCAL_METHOD',
+                      'GROUP_OF_BUILDINGS', 'INTANGIBLE_ASSET')
+
+# L9 recap amounts are stored verbatim by the owner while the twelve reduction
+# operands are whole-rupiah `Math.round` results, so a recap total may carry at
+# most cents and may differ from its operand sum by a strictly sub-rupiah
+# fractional remainder. See `project_l9`.
+L9_CENTS = Decimal('0.01')
+L9_SUB_UNIT = Decimal(1)
 
 
 def _apply_l9(binding, section, observed_forms, *, root, payload, record, event,
