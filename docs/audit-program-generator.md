@@ -267,18 +267,21 @@ The first tab holds the case link and case metadata.
   unknown SPT type reports that the local catalog is behind and asks the
   operator to run **Sync Data Coretax** first.
 - **Saran dari Data**: optional advisory suggestions from data the
-  application already downloaded. It never starts a worker and never posts.
-  The suggestion logic reads no workbook itself: the GUI process is
-  stdlib/Tk-only and must not import openpyxl, and resume.xlsx verification
-  lives in the owned worker, so the window takes an injectable
-  `resume_reader` callable returning already-parsed resume index rows. Until
-  a worker mode supplies a real reader, the action reports that suggestions
-  are unavailable on this installation. With a reader, the dialog lists one
-  suggestion per reviewed tax type (PPh Badan, PPh 21-26, PPN, Unifikasi),
-  present or missing, with the recorded return type and flags for masa with
-  amendments or gaps; the mapping is a reviewed heuristic, not Coretax
-  evidence. Accepting a row only preselects that working paper in the local
-  draft; ignoring changes nothing.
+  application already downloaded. It never posts. The suggestion logic reads
+  no workbook itself: the GUI process is stdlib/Tk-only and must not import
+  openpyxl, so the window takes an injectable `resume_reader` callable
+  returning already-parsed resume index rows. In production the callable
+  runs a local read-only resume-reader worker (no browser, no Coretax
+  write): the worker derives the `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx`
+  location from the operator scope, verifies its administrative layout
+  against the requested NPWP/year, and streams the parsed index rows back.
+  Without a resolvable resume.xlsx, a scope mismatch, or any worker failure,
+  the action reports the suggest error as before. With rows, the dialog
+  lists one suggestion per reviewed tax type (PPh Badan, PPh 21-26, PPN,
+  Unifikasi), present or missing, with the recorded return type and flags
+  for masa with amendments or gaps; the mapping is a reviewed heuristic, not
+  Coretax evidence. Accepting a row only preselects that working paper in
+  the local draft; ignoring changes nothing.
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write

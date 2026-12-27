@@ -466,18 +466,26 @@ acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 
 The editor button **Saran dari Data** proposes working papers and return
 types from data the application already downloaded, as advisory prefill only.
-It never starts a worker and never posts: the operator accepts or ignores
-each suggestion row in a dialog, and accepting only preselects working papers
-in the local draft. The suggestion logic (`spt_desktop/audit_program_suggest`)
-is Tk-free and reads no workbook itself: the GUI process is stdlib/Tk-only and
-must not import openpyxl, and resume.xlsx verification lives in the owned
-worker, so the window takes an injectable `resume_reader` callable that
-returns already-parsed resume index rows. Until a worker mode supplies a real
-reader, the action reports that suggestions are unavailable on this
-installation; synthetic tests cover the scaffold with a fake reader. The
-tax-type to working-paper mapping is a reviewed heuristic, not Coretax
-evidence, and covers PPh Badan, PPh 21-26, PPN and Unifikasi present or
-missing, flagging masa with amendments or gaps between observed periods.
+It never posts: the operator accepts or ignores each suggestion row in a
+dialog, and accepting only preselects working papers in the local draft. The
+suggestion logic (`spt_desktop/audit_program_suggest`) is Tk-free and reads
+no workbook itself: the GUI process is stdlib/Tk-only and must not import
+openpyxl, so the window takes an injectable `resume_reader` callable that
+returns already-parsed resume index rows; synthetic tests cover the scaffold
+with a fake reader. In production the callable runs the read-only
+`--resume-reader` worker mode (`spt_desktop/audit_program_resume`): the
+controller spawns one short-lived owned worker outside the main job
+lifecycle (refusing while a job is active), the worker derives the
+`Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
+scope (never an arbitrary path, refusing missing or ambiguous folders),
+verifies the administrative layout with `summary_scope` against the
+requested NPWP/year, and streams parsed `Daftar SPT` index rows in bounded
+chunks before one terminal event. Without a resolvable resume.xlsx, a scope
+mismatch, or any worker failure, the action reports the existing suggest
+error as before. The tax-type to working-paper mapping is a reviewed
+heuristic, not Coretax evidence, and covers PPh Badan, PPh 21-26, PPN and
+Unifikasi present or missing, flagging masa with amendments or gaps between
+observed periods.
 
 ## Transport and response
 
