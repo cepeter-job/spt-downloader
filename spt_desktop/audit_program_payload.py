@@ -39,7 +39,6 @@ _WORKING_PAPER_CODES, _RETURN_TYPE_CODES, _METHOD_CODES, _TECHNIQUE_CODES = _bun
 # WORKING_PAPER_SPECS registry in audit_program_api; the names stay module
 # aliases because tests and helpers import them from this module.
 _WORKING_PAPER_SUFFIX = {spec.code: spec.suffix for spec in WORKING_PAPER_SPECS}
-_WORKING_PAPER_ACCOUNT_PREFIX = {spec.code: spec.account_prefix for spec in WORKING_PAPER_SPECS}
 _PLAN_COLLECTIONS = {spec.code: spec.plan_collection for spec in WORKING_PAPER_SPECS}
 _URAIAN_COLLECTIONS = {spec.code: spec.uraian_collection for spec in WORKING_PAPER_SPECS}
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
