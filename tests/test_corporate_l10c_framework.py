@@ -61,6 +61,6 @@ def test_exact_paginator_context_keeps_global_numbering_across_page_boundaries(f
 
 @pytest.mark.parametrize('token', ['true', '"4.38"', '-0', '1000000000000000', '0.1234567890123456'])
 def test_framework_proof_does_not_remove_typed_source_and_precision_guards(token):
-    import coretax_corporate_projection as projection
+    import coretax_corporate_projection_l10c as projection
     with pytest.raises(_UnsupportedMetadata):
         projection._l10c_number(_corporate_json(token), 'id-ID')
