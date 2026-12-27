@@ -59,13 +59,17 @@ _RUNTIME_PREPARE_LOCK = threading.Lock()
 def _acquire_runtime_prepare(cancelled):
     """Wait for the shared runtime lock, honoring cancellation.
 
-    Returns True when acquired; False when ``cancelled`` fired first, so
-    each caller raises its own failure shape (SetupCancelled for a job,
-    ValueError for a resume reader).
+    Returns True only when the lock is held AND ``cancelled`` still reports
+    no cancellation: a Stop that arrives while waiting or just before the
+    acquire completes refuses instead of succeeding, and the just-acquired
+    lock is released so a refused caller never leaks it.
     """
     while not _RUNTIME_PREPARE_LOCK.acquire(timeout=0.2):
         if cancelled():
             return False
+    if cancelled():
+        _RUNTIME_PREPARE_LOCK.release()
+        return False
     return True
 
 
@@ -183,13 +187,16 @@ def _pump_resume_events(lines, job_id, rows, deadline, cancelled):
         _verify_resume_chunk(event, rows, progress)
 
 
-def _drain_resume_tail(lines, deadline):
+def _drain_resume_tail(lines, deadline, cancelled):
     """Require EOF after the terminal; any later packet, valid or malformed,
-    refuses instead of being ignored."""
+    refuses instead of being ignored. Cancellation stops the drain instead
+    of blocking until EOF."""
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ValueError('Worker pembaca resume tidak berakhir setelah hasil terminal.')
+        if cancelled():
+            raise ValueError('Pembacaan resume dihentikan.')
         try:
             line = lines.get(timeout=min(remaining, _RESUME_POLL))
         except queue.Empty:
@@ -199,15 +206,25 @@ def _drain_resume_tail(lines, deadline):
         raise ValueError('Worker pembaca resume mengirim paket setelah hasil terminal.')
 
 
-def _verify_resume_terminal(process, terminal, deadline):
-    """Require one COMPLETE terminal and a matching clean worker exit."""
+def _verify_resume_terminal(process, terminal, deadline, cancelled):
+    """Require one COMPLETE terminal and a matching clean worker exit.
+
+    The wait is bounded by the shared deadline and observes cancellation:
+    a Stop during the wait refuses, and the collector's owned-tree close
+    reaps the worker instead of waiting for it.
+    """
     if terminal.get('status') != 'COMPLETE':
         raise ValueError('resume.xlsx tidak dapat dibaca oleh worker.')
-    if process.poll() is None:
+    while process.poll() is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError('Worker pembaca resume tidak berakhir setelah hasil terminal.')
+        if cancelled():
+            raise ValueError('Pembacaan resume dihentikan.')
         try:
-            process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            process.wait(timeout=min(remaining, _RESUME_POLL))
         except subprocess.TimeoutExpired:
-            raise ValueError('Worker pembaca resume tidak berakhir setelah hasil terminal.') from None
+            continue
     if process.returncode != 0:
         raise ValueError('Worker pembaca resume berakhir tanpa kode keluar yang terverifikasi.')
 
@@ -251,8 +268,8 @@ def _collect_resume_rows(job, process, job_id, deadline, cancelled):
         process.stdin.write(json.dumps({'command': 'start', 'job_id': job_id}) + '\n')
         process.stdin.flush()
         terminal, year_basis = _pump_resume_events(lines, job_id, rows, deadline, cancelled)
-        _verify_resume_terminal(process, terminal, deadline)
-        _drain_resume_tail(lines, deadline)
+        _verify_resume_terminal(process, terminal, deadline, cancelled)
+        _drain_resume_tail(lines, deadline, cancelled)
     finally:
         stop.set()
         try:
@@ -291,6 +308,12 @@ def _run_resume_reader(root, npwp, year, timeout, cancelled):
         python = ensure_runtime(root, lambda message: None, expired)
     finally:
         _RUNTIME_PREPARE_LOCK.release()
+    # Startup must neither overrun the deadline nor launch after a Stop:
+    # re-check the shared predicate before spawning the owned worker.
+    if cancelled():
+        raise ValueError('Pembacaan resume dihentikan.')
+    if time.monotonic() >= deadline:
+        raise ValueError('Pembacaan resume melewati batas waktu.')
     arguments = [str(python), '-u', '-m', 'spt_desktop.worker', '--resume-reader',
                  '--resume-npwp', npwp, '--resume-year', str(year),
                  '--root', str(root), '--job-id', job_id, '--browser', 'msedge']

@@ -1013,13 +1013,14 @@ def test_pump_resume_events_collects_verified_chunks_until_terminal():
 
     job_id = 'a' * 32
     lines = queue.Queue()
-    lines.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
+    lines.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2, basis='submission'))
     lines.put(_resume_chunk(job_id, 1, [{'tax': 'PPh Badan'}], 2, 2, basis='submission'))
     lines.put(_resume_terminal(job_id))
     rows = []
     terminal, basis = _pump_resume_events(lines, job_id, rows, time.monotonic() + 10,
                                           lambda: False)
-    # The terminal carries no year basis; the chunks are the only source.
+    # The terminal carries no year basis; the chunks are the only source and
+    # must agree across chunks.
     assert 'year_basis' not in terminal
     assert terminal['status'] == 'COMPLETE' and basis == 'submission'
     assert rows == [{'tax': 'PPN'}, {'tax': 'PPh Badan'}]
@@ -1124,18 +1125,70 @@ def test_drain_resume_tail_requires_eof_and_refuses_later_packets():
 
     eof = queue.Queue()
     eof.put(None)
-    _drain_resume_tail(eof, time.monotonic() + 10)
+    _drain_resume_tail(eof, time.monotonic() + 10, lambda: False)
     packet = queue.Queue()
     packet.put(_resume_terminal('a' * 32))
     with pytest.raises(ValueError, match='setelah hasil terminal'):
-        _drain_resume_tail(packet, time.monotonic() + 10)
+        _drain_resume_tail(packet, time.monotonic() + 10, lambda: False)
     malformed = queue.Queue()
     malformed.put('bukan json\n')
     with pytest.raises(ValueError, match='setelah hasil terminal'):
-        _drain_resume_tail(malformed, time.monotonic() + 10)
+        _drain_resume_tail(malformed, time.monotonic() + 10, lambda: False)
     expired = queue.Queue()
     with pytest.raises(ValueError, match='berakhir setelah'):
-        _drain_resume_tail(expired, time.monotonic() - 1)
+        _drain_resume_tail(expired, time.monotonic() - 1, lambda: False)
+    cancelled = queue.Queue()
+    with pytest.raises(ValueError, match='dihentikan'):
+        _drain_resume_tail(cancelled, time.monotonic() + 10, lambda: True)
+
+
+def test_acquire_runtime_prepare_refuses_when_cancelled():
+    """The shared runtime lock wait honors Stop without leaking the lock."""
+    from spt_desktop import controller
+
+    # A Stop before the acquire completes refuses even when the lock is free.
+    assert controller._acquire_runtime_prepare(lambda: True) is False
+    # A Stop that arrives while waiting for a held lock refuses too.
+    with controller._RUNTIME_PREPARE_LOCK:
+        assert controller._acquire_runtime_prepare(lambda: True) is False
+    # Without cancellation the lock is acquired and must be released.
+    assert controller._acquire_runtime_prepare(lambda: False) is True
+    controller._RUNTIME_PREPARE_LOCK.release()
+
+
+def test_verify_resume_terminal_observes_cancellation_and_deadline():
+    import subprocess
+    import time
+
+    from spt_desktop.controller import _verify_resume_terminal
+
+    class _Hanging:
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired('worker', timeout)
+
+    class _Done:
+        def poll(self):
+            return 0
+
+        @property
+        def returncode(self):
+            return 0
+
+    terminal = {'status': 'COMPLETE'}
+    # A Stop during the bounded wait refuses instead of blocking.
+    with pytest.raises(ValueError, match='dihentikan'):
+        _verify_resume_terminal(_Hanging(), terminal, time.monotonic() + 10,
+                                lambda: True)
+    # An expired deadline refuses before any unbounded wait.
+    with pytest.raises(ValueError, match='tidak berakhir'):
+        _verify_resume_terminal(_Hanging(), terminal, time.monotonic() - 1,
+                                lambda: False)
+    # A clean exit with a COMPLETE terminal verifies.
+    _verify_resume_terminal(_Done(), terminal, time.monotonic() + 10,
+                            lambda: False)
 
 
 class _FakeStdin:
@@ -1154,7 +1207,8 @@ class _FakeStdin:
 
 
 class _FakeStdout:
-    """Bounded readline semantics like a real text pipe."""
+    """Bounded readline semantics like a real text pipe; the None sentinel
+    in the scripted lines means EOF, like a real pipe closing."""
 
     def __init__(self, lines):
         self._lines = list(lines)
@@ -1165,6 +1219,8 @@ class _FakeStdout:
             return ''
         line = self._lines[self._index]
         self._index += 1
+        if line is None:
+            return ''
         return line[:limit]
 
 
@@ -1337,3 +1393,42 @@ def test_run_resume_reader_spawns_a_bounded_owned_worker(tmp_path, monkeypatch):
         '--root', str(tmp_path), '--job-id', job_id, '--browser', 'msedge']
     assert spawned['kwargs']['cwd'] == tmp_path
     assert spawned['kwargs']['env'] == {}
+
+
+def test_run_resume_reader_refuses_to_spawn_after_stop_or_deadline(tmp_path, monkeypatch):
+    """Startup re-checks Stop and the deadline after ensure_runtime."""
+    import time
+    from pathlib import Path
+
+    from spt_desktop import controller as module
+
+    monkeypatch.setattr(module, 'worker_source', lambda root: root)
+    monkeypatch.setattr(module, 'worker_environment', lambda: {})
+
+    class _NoSpawn:
+        def __init__(self, *args):
+            raise AssertionError('reader spawned after refusal')
+
+    monkeypatch.setattr(module, 'ProcessJob', _NoSpawn)
+
+    # A Stop that arrives during runtime preparation refuses before spawning.
+    state = {'cancelled': False}
+
+    def ensure_runtime_stop(root, on_status, cancelled):
+        state['cancelled'] = True
+        return Path('python.exe')
+
+    monkeypatch.setattr(module, 'ensure_runtime', ensure_runtime_stop)
+    with pytest.raises(ValueError, match='dihentikan'):
+        module._run_resume_reader(tmp_path, '0000000000000001', 2025,
+                                  10, lambda: state['cancelled'])
+
+    # A deadline overrun during runtime preparation refuses before spawning.
+    def ensure_runtime_slow(root, on_status, cancelled):
+        time.sleep(0.05)
+        return Path('python.exe')
+
+    monkeypatch.setattr(module, 'ensure_runtime', ensure_runtime_slow)
+    with pytest.raises(ValueError, match='melewati batas waktu'):
+        module._run_resume_reader(tmp_path, '0000000000000001', 2025,
+                                  0.01, lambda: False)
