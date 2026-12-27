@@ -483,10 +483,13 @@ and the worker derives the
 `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
 scope with the shared safe directory checks (never an arbitrary path,
 refusing missing or ambiguous folders), inspects the archive's expanded ZIP
-member sizes against fixed bounds before openpyxl opens it, verifies the
-administrative layout with `summary_scope` against the requested NPWP/year
-plus the declared record count against the physical rows actually present,
-and streams parsed
+member sizes against fixed bounds on the same locked file stream that
+openpyxl then parses — the preflight and the parse share one locked open, so
+a concurrent replacement cannot slip between them — verifies the
+administrative layout with `summary_scope` against the requested NPWP/year,
+the declared record count against the physical rows actually present, and
+one row past the declared extent (physical data there refuses instead of
+being silently truncated by the bounded range), and streams parsed
 `Daftar SPT` index rows in self-describing chunks — every chunk declares the
 total row count, chunk count, its own index and the year basis, each row
 must match the reviewed `{tax, period?, amendment?}` schema, and the
@@ -499,10 +502,16 @@ basis: the collector derives one consistent basis from the verified chunks
 only. Ingress is bounded twice — each pipe read takes at most one protocol
 line plus one character, and the hand-off queue is bounded — so a hostile
 worker cannot exhaust memory ahead of the consumer. Shared runtime
-preparation is serialized between normal jobs and resume readers, and the
-single overall deadline covers runtime preparation (its remaining budget is
-part of the runtime cancellation predicate, so startup can neither overrun
-nor launch after the deadline), collection, the terminal wait and the exit.
+preparation is serialized between normal jobs and resume readers through a
+cancel-aware lock wait that re-checks cancellation after acquiring (a Stop
+that arrives while waiting or just before the acquire completes refuses and
+releases the just-acquired lock), and the single overall deadline covers
+runtime preparation (its remaining budget is part of the runtime
+cancellation predicate; after `ensure_runtime` returns, the reader re-checks
+both Stop and the deadline and refuses before spawning), collection, the
+terminal wait (bounded and cancellation-aware: a Stop during the wait
+refuses instead of blocking), the post-terminal drain (which also observes
+cancellation) and the exit.
 Masa text becomes a period only for unambiguous single-month
 forms; ranges, annual years and multi-year text are omitted, and
 submission-basis receipts present no masa gaps. A failed read delivers an
@@ -512,7 +521,10 @@ dialog whose creation and destruction synchronize the state machine's
 dialog flag: while it is open every editor action is refused, and both the
 pending read and Apply are bound to the scope captured at suggest time
 (the operator NPWP/year actually read, the loaded case link with the actual
-case_url and period field values, and the catalog object) — the case URL
+case_url and period field values, and the catalog object) — the dialog
+visibly states that source scope (the NPWP/year the rows were read for,
+plus the loaded case link when one is bound) so the operator sees the
+association before applying. The case URL
 alone never proves the taxpayer, so a changed operator scope, an edited
 case link or period, or a different catalog refuse Apply with a fixed
 status message, while a fresh successful load of the same case repopulates

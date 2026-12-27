@@ -275,14 +275,20 @@ The first tab holds the case link and case metadata.
   Coretax write) off the Tk thread: the worker derives the
   `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
   scope with the shared safe directory checks, inspects the archive's
-  expanded ZIP member sizes before opening it, verifies its administrative
-  layout against the requested NPWP/year plus the declared record count
-  against the physical rows present, and streams the parsed index rows
+  expanded ZIP member sizes on the same locked file stream that openpyxl
+  then parses, verifies its administrative layout against the requested
+  NPWP/year plus the declared record count against the physical rows
+  present and one row past the declared extent (physical data there
+  refuses), and streams the parsed index rows
   back in verified chunks that carry the workbook's year basis; the
   collector derives one consistent basis from the chunks (the terminal
   carries none). The editor's Stop and close paths cancel and reap an
   in-flight read, shared runtime preparation is serialized with normal
-  jobs, and one overall deadline bounds the whole read. Without a
+  jobs through a cancel-aware lock wait that re-checks cancellation after
+  acquiring, the reader re-checks Stop and the deadline after runtime
+  preparation and before spawning, and one overall deadline bounds the
+  whole read including a cancellation-aware terminal wait and drain.
+  Without a
   resolvable resume.xlsx, a scope mismatch, or any worker failure, the
   action reports the suggest error as before (a failed read is an explicit
   failure outcome, not a silent discard). With rows, the dialog lists
@@ -292,7 +298,9 @@ The first tab holds the case link and case metadata.
   present no masa gaps, and the mapping is a reviewed heuristic, not Coretax
   evidence. The dialog is a tracked editor dialog whose lifecycle
   synchronizes the state machine's dialog flag: while it is open, other
-  editor actions are refused, and Apply re-verifies the scope captured at
+  editor actions are refused, the dialog visibly states the source scope
+  the rows were read for (the operator NPWP/year, plus the loaded case
+  link when one is bound), and Apply re-verifies the scope captured at
   suggest time (the operator NPWP/year actually read, the loaded case link
   with the actual case_url and period field values, and the catalog
   object) — the case URL alone never proves the taxpayer, so a changed
