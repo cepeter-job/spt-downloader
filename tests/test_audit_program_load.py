@@ -1,4 +1,4 @@
-﻿"""Synthetic coverage of Audit Program live-load packets and controller start."""
+"""Synthetic coverage of Audit Program live-load packets and controller start."""
 
 import copy
 
@@ -959,12 +959,16 @@ def test_controller_read_resume_rows_runs_the_bounded_worker(tmp_path, monkeypat
         calls.append((root, npwp, year, timeout, cancelled))
         return [{'tax': 'PPN'}], 'period'
 
+    def cancelled():
+        return True
+
     monkeypatch.setattr(module, '_run_resume_reader', run_resume_reader)
     rows, basis = controller.read_resume_rows('0000000000000001', '2025',
-                                              cancelled=lambda: True)
+                                              cancelled=cancelled)
     assert rows == [{'tax': 'PPN'}] and basis == 'period'
+    # One captured callable: two distinct lambda objects never compare equal.
     assert calls == [(tmp_path, '0000000000000001', 2025, module._RESUME_TIMEOUT,
-                      lambda: True)]
+                      cancelled)]
 
 
 def test_resume_reader_event_parses_only_the_bounded_protocol():
@@ -990,6 +994,15 @@ def test_resume_reader_event_parses_only_the_bounded_protocol():
             {'rows': [{'tax': 'PPN'}] * 21},
             {'total_rows': 'banyak'}, {'chunk_count': None}, {'index': 1.5}):
         assert _resume_reader_event(json.dumps({**chunk, **mutation}), job_id) is None
+    # Row schema: {tax, period?, amendment?} with strict types.
+    for row in ({}, {'tax': ''}, {'tax': 17}, {'tax': 'PPN', 'period': '2025-13'},
+                {'tax': 'PPN', 'period': 202501}, {'tax': 'PPN', 'amendment': 1},
+                {'tax': 'PPN', 'amendment': False}, {'tax': 'PPN', 'extra': True}):
+        assert _resume_reader_event(
+            json.dumps({**chunk, 'rows': [row]}), job_id) is None
+    assert _resume_reader_event(json.dumps(
+        {**chunk, 'rows': [{'tax': 'PPN', 'period': '2025-01', 'amendment': True}]}),
+        job_id) is not None
 
 
 def test_pump_resume_events_collects_verified_chunks_until_terminal():
@@ -1001,12 +1014,14 @@ def test_pump_resume_events_collects_verified_chunks_until_terminal():
     job_id = 'a' * 32
     lines = queue.Queue()
     lines.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
-    lines.put(_resume_chunk(job_id, 1, [{'tax': 'PPh Badan'}], 2, 2))
+    lines.put(_resume_chunk(job_id, 1, [{'tax': 'PPh Badan'}], 2, 2, basis='submission'))
     lines.put(_resume_terminal(job_id))
     rows = []
-    terminal = _pump_resume_events(lines, job_id, rows, time.monotonic() + 10,
-                                   lambda: False)
-    assert terminal['status'] == 'COMPLETE' and terminal['year_basis'] == 'period'
+    terminal, basis = _pump_resume_events(lines, job_id, rows, time.monotonic() + 10,
+                                          lambda: False)
+    # The terminal carries no year basis; the chunks are the only source.
+    assert 'year_basis' not in terminal
+    assert terminal['status'] == 'COMPLETE' and basis == 'submission'
     assert rows == [{'tax': 'PPN'}, {'tax': 'PPh Badan'}]
 
 
@@ -1051,8 +1066,18 @@ def test_pump_resume_events_fails_closed_on_protocol_gaps(monkeypatch):
     changed = queue.Queue()
     changed.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
     changed.put(_resume_chunk(job_id, 1, [{'tax': 'PPN'}], 3, 2))
-    with pytest.raises(ValueError, match='dideklarasikan'):
+    with pytest.raises(ValueError, match='deklarasi'):
         pump(changed)
+    basis_changed = queue.Queue()
+    basis_changed.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
+    basis_changed.put(_resume_chunk(job_id, 1, [{'tax': 'PPN'}], 2, 2,
+                                    basis='submission'))
+    with pytest.raises(ValueError, match='deklarasi'):
+        pump(basis_changed)
+    too_many = queue.Queue()
+    too_many.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 5001, 1))
+    with pytest.raises(ValueError, match='batas yang didukung'):
+        pump(too_many)
     truncated = queue.Queue()
     truncated.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 5, 1))
     truncated.put(_resume_terminal(job_id))
@@ -1071,9 +1096,9 @@ def test_pump_resume_events_accepts_one_declared_empty_chunk():
     lines.put(_resume_chunk(job_id, 0, [], 0, 1))
     lines.put(_resume_terminal(job_id))
     rows = []
-    terminal = _pump_resume_events(lines, job_id, rows, time.monotonic() + 10,
-                                   lambda: False)
-    assert terminal['status'] == 'COMPLETE' and rows == []
+    terminal, basis = _pump_resume_events(lines, job_id, rows, time.monotonic() + 10,
+                                          lambda: False)
+    assert terminal['status'] == 'COMPLETE' and rows == [] and basis == 'period'
 
 
 def test_pump_resume_events_refuses_timeout_and_cancellation():
@@ -1091,23 +1116,26 @@ def test_pump_resume_events_refuses_timeout_and_cancellation():
         _pump_resume_events(slow, job_id, [], time.monotonic() + 5, lambda: True)
 
 
-def test_drain_resume_tail_requires_eof_and_refuses_post_terminal_packets():
+def test_drain_resume_tail_requires_eof_and_refuses_later_packets():
     import queue
     import time
 
     from spt_desktop.controller import _drain_resume_tail
 
-    job_id = 'a' * 32
     eof = queue.Queue()
     eof.put(None)
-    _drain_resume_tail(eof, job_id, time.monotonic() + 10)
+    _drain_resume_tail(eof, time.monotonic() + 10)
     packet = queue.Queue()
-    packet.put(_resume_terminal(job_id))
+    packet.put(_resume_terminal('a' * 32))
     with pytest.raises(ValueError, match='setelah hasil terminal'):
-        _drain_resume_tail(packet, job_id, time.monotonic() + 10)
+        _drain_resume_tail(packet, time.monotonic() + 10)
+    malformed = queue.Queue()
+    malformed.put('bukan json\n')
+    with pytest.raises(ValueError, match='setelah hasil terminal'):
+        _drain_resume_tail(malformed, time.monotonic() + 10)
     expired = queue.Queue()
     with pytest.raises(ValueError, match='berakhir setelah'):
-        _drain_resume_tail(expired, job_id, time.monotonic() - 1)
+        _drain_resume_tail(expired, time.monotonic() - 1)
 
 
 class _FakeStdin:
@@ -1125,10 +1153,25 @@ class _FakeStdin:
         self.closed = True
 
 
+class _FakeStdout:
+    """Bounded readline semantics like a real text pipe."""
+
+    def __init__(self, lines):
+        self._lines = list(lines)
+        self._index = 0
+
+    def readline(self, limit):
+        if self._index >= len(self._lines):
+            return ''
+        line = self._lines[self._index]
+        self._index += 1
+        return line[:limit]
+
+
 class _FakeProcess:
     def __init__(self, lines, returncode=0):
         self.stdin = _FakeStdin()
-        self.stdout = iter(lines)
+        self.stdout = _FakeStdout(lines)
         self._returncode = returncode
 
     def poll(self):
@@ -1204,6 +1247,58 @@ def test_collect_resume_rows_refuses_post_terminal_packets():
     with pytest.raises(ValueError, match='setelah hasil terminal'):
         _collect_resume_rows(job, _FakeProcess(lines), job_id,
                              __import__('time').monotonic() + 10, lambda: False)
+    assert job.closed
+
+
+def test_collect_resume_rows_consumes_the_real_worker_emission(monkeypatch):
+    """Run the actual run_resume_reader emit sequence through the collector.
+
+    The worker's real chunk emitter and terminal writer produce the lines;
+    only the workbook read is stubbed, so the hosted test proves the real
+    published protocol (including the chunk boundary and the chunk-carried
+    year basis) is consumable without fabricated envelopes.
+    """
+    import json
+    import time
+
+    from spt_desktop import audit_program_resume as worker
+    from spt_desktop.controller import _collect_resume_rows
+
+    job_id = 'c' * 32
+    rows = [{'tax': 'SPT Masa PPN', 'period': '2025-01'},
+            {'tax': 'SPT Masa PPN', 'period': '2025-02', 'amendment': True}]
+    rows += [{'tax': 'SPT Tahunan PPh Badan', 'period': '2024-12'}
+             for _ in range(worker.CHUNK_ROWS + 3)]
+    monkeypatch.setattr(worker, '_read_verified_rows',
+                        lambda npwp, year: (rows, 'submission'))
+    events = []
+    code = worker.run_resume_reader('0000000000000001', '2025', job_id,
+                                    events.append, lambda: False)
+    assert code == 0
+    lines = [json.dumps(event) + '\n' for event in events]
+    lines.append(None)
+    job = _FakeJob()
+    process = _FakeProcess(lines)
+    collected, basis = _collect_resume_rows(job, process, job_id,
+                                            time.monotonic() + 10, lambda: False)
+    assert collected == rows and basis == 'submission'
+    assert job.closed and process.stdin.closed
+    assert json.loads(process.stdin.lines[0]) == {'command': 'start', 'job_id': job_id}
+
+
+def test_collect_resume_rows_refuses_an_oversize_line_as_fragments():
+    """Bounded ingress: an over-long line is read as fragments that fail
+    protocol validation instead of being consumed whole."""
+    import time
+
+    from spt_desktop.controller import _collect_resume_rows
+
+    job_id = 'a' * 32
+    job = _FakeJob()
+    lines = ['x' * 20000 + '\n', None]
+    with pytest.raises(ValueError, match='tidak valid'):
+        _collect_resume_rows(job, _FakeProcess(lines), job_id,
+                             time.monotonic() + 10, lambda: False)
     assert job.closed
 
 

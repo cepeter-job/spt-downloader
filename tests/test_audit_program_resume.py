@@ -238,3 +238,76 @@ def test_resume_reader_honours_cancellation_between_chunks(downloads):
     terminal = events[-1]
     assert terminal['type'] == 'terminal' and terminal['status'] == 'CANCELLED'
     assert [event for event in events if event['type'] == 'resume_rows'] == []
+
+
+def test_verify_workbook_bounds_accept_a_real_workbook(downloads):
+    from spt_desktop.audit_program_resume import _verify_workbook_bounds
+
+    _verify_workbook_bounds(write_resume(downloads, [index_row(1)]))
+
+
+def test_verify_workbook_bounds_refuse_oversized_members(tmp_path, monkeypatch):
+    from zipfile import ZipFile, ZipInfo
+
+    from spt_desktop import audit_program_resume as reader
+
+    path = tmp_path / 'synthetic.xlsx'
+    path.write_bytes(b'PK\x03\x04')
+    real_infolist = ZipFile.infolist
+
+    def inflated(self):
+        info = ZipInfo('xl/worksheets/sheet1.xml')
+        info.file_size = reader._MAX_MEMBER_BYTES + 1
+        return [*real_infolist(self), info]
+
+    monkeypatch.setattr(ZipFile, 'infolist', inflated)
+    with pytest.raises(ValueError, match='batas ukuran'):
+        reader._verify_workbook_bounds(path)
+
+
+def test_verify_workbook_bounds_refuse_an_oversized_expansion_total(tmp_path, monkeypatch):
+    from zipfile import ZipFile, ZipInfo
+
+    from spt_desktop import audit_program_resume as reader
+
+    path = tmp_path / 'synthetic.xlsx'
+    path.write_bytes(b'PK\x03\x04')
+    real_infolist = ZipFile.infolist
+    member = reader._MAX_MEMBER_BYTES // 2
+
+    def inflated(self):
+        infos = []
+        for number in range(3):
+            info = ZipInfo(f'xl/part{number}.xml')
+            info.file_size = member
+            infos.append(info)
+        return [*real_infolist(self), *infos]
+
+    monkeypatch.setattr(ZipFile, 'infolist', inflated)
+    with pytest.raises(ValueError, match='batas ukuran'):
+        reader._verify_workbook_bounds(path)
+
+
+def test_resume_rows_refuse_declared_counts_without_physical_rows():
+    from spt_desktop.audit_program_resume import _resume_rows
+
+    class _Cell:
+        def __init__(self, value):
+            self.value = value
+
+    class _Sheet:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def iter_rows(self, min_row, max_row, max_col):
+            return iter(self._rows)
+
+    present = [_Cell(value) for value in
+               (1, 'PPN', 'Normal', 'Januari 2025', 'Normal')]
+    # Read-only iteration trusts the declared dimension: a declared data row
+    # that is empty in the archive refuses instead of parsing short.
+    missing = [_Cell(None) for _ in range(11)]
+    with pytest.raises(ValueError, match='dideklarasikan'):
+        _resume_rows(_Sheet([present, missing]), 2)
+    assert _resume_rows(_Sheet([present, present]), 2) == [
+        {'tax': 'PPN', 'period': '2025-01'}, {'tax': 'PPN', 'period': '2025-01'}]

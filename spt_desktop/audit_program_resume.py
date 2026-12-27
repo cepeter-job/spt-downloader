@@ -27,6 +27,11 @@ MAX_ROWS = 5000
 # advisory layer could never map it, and unbounded text breaks the chunk
 # line budget. Such rows are skipped like rows without usable tax text.
 MAX_TAX_TEXT = 100
+# ZIP expansion bounds applied before openpyxl opens the workbook (the
+# reviewed kkp_ews monitor pattern): the administrative layout and declared
+# dimension alone do not bound expansion of a hostile archive.
+_MAX_MEMBER_BYTES = 8 * 1024 * 1024
+_MAX_EXPANDED_BYTES = 32 * 1024 * 1024
 _PERIOD = re.compile(r'([0-9]{4})-(0[1-9]|1[0-2])')
 # Reviewed masa text forms (coretax_exporter.in_scope): a single month is
 # '<Bulan> <YYYY>' or the migration 'MM-MM-YYYY' digits without separators
@@ -90,17 +95,47 @@ def resolve_resume_path(npwp, year):
     return path
 
 
+def _verify_workbook_bounds(path):
+    """Refuse a workbook whose expanded ZIP members exceed fixed bounds.
+
+    Applied before openpyxl opens the archive: declared dimensions and the
+    administrative layout alone do not bound expansion, so every member's
+    declared expanded size and the archive total are checked first (the
+    reviewed kkp_ews monitor pattern).
+    """
+    from zipfile import BadZipFile, ZipFile
+    from zlib import error as ZlibError
+
+    try:
+        with ZipFile(path) as archive:
+            expanded = 0
+            for info in archive.infolist():
+                if not 0 < info.file_size <= _MAX_MEMBER_BYTES:
+                    raise ValueError('resume.xlsx melebihi batas ukuran yang didukung.')
+                expanded += info.file_size
+                if expanded > _MAX_EXPANDED_BYTES:
+                    raise ValueError('resume.xlsx melebihi batas ukuran yang didukung.')
+    except (BadZipFile, ZlibError, OSError) as error:
+        raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.') from error
+
+
 def _resume_rows(workbook, record_count):
     """Parse verified 'Daftar SPT' index rows into advisory suggestion rows.
 
     Row columns follow the approved layout: row[1] Jenis Pajak, row[3] Masa
     Pajak, row[4] Model SPT. Iteration is bounded by the verified record
     count, rows without usable bounded tax text are skipped, and the parsed
-    row count is enforced against the same cap as the declared count.
+    row count is enforced against the same cap as the declared count. The
+    declared record count is also verified against the physical rows actually
+    present: read-only iteration trusts the declared dimension, so a row
+    range that is empty in the archive refuses instead of parsing short.
     """
     rows = []
+    physical = 0
     for row in workbook['Daftar SPT'].iter_rows(min_row=5, max_row=4 + record_count,
                                                 max_col=11):
+        if any(cell.value is not None for cell in row):
+            physical += 1
         tax = row[1].value
         if not isinstance(tax, str) or not tax.strip() or len(tax.strip()) > MAX_TAX_TEXT:
             continue
@@ -114,12 +149,15 @@ def _resume_rows(workbook, record_count):
         rows.append(entry)
         if len(rows) > MAX_ROWS:
             raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
+    if physical != record_count:
+        raise ValueError('Jumlah baris resume.xlsx tidak cocok dengan jumlah yang dideklarasikan.')
     return rows
 
 
 def _read_verified_rows(npwp, year):
     """Prove the workbook scope, then parse its bounded index rows."""
     path = resolve_resume_path(npwp, year)
+    _verify_workbook_bounds(path)
     with locked_file(path) as stream:
         workbook = load_workbook(stream, read_only=True)
         try:

@@ -40,8 +40,20 @@ _RESUME_POLL = 0.2
 # Must match the worker's audit_program_resume.CHUNK_ROWS envelope contract;
 # equality is locked by tests/test_shared_audit_contracts.py.
 _RESUME_CHUNK_LIMIT = 20
+# Must match the worker's audit_program_resume.MAX_ROWS cap; equality is
+# locked by tests/test_shared_audit_contracts.py.
+_RESUME_MAX_ROWS = 5000
+# One protocol line plus one character: an over-long line arrives as
+# fragments that fail protocol validation instead of being read whole.
+_RESUME_LINE_LIMIT = 16384
 _RESUME_TERMINAL = frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR'})
 _RESUME_YEAR_BASES = frozenset({'period', 'submission'})
+# Advisory row schema: {tax, period?, amendment?} with strict types.
+_RESUME_ROW_KEYS = frozenset({'tax', 'period', 'amendment'})
+_RESUME_PERIOD = re.compile(r'[0-9]{4}-(0[1-9]|1[0-2])')
+# ensure_runtime mutates the shared managed runtime directory; a normal job
+# and a resume reader (or two readers) must never prepare it concurrently.
+_RUNTIME_PREPARE_LOCK = threading.Lock()
 
 
 def validate_job_scope(npwp,year):
@@ -54,9 +66,24 @@ def validate_job_scope(npwp,year):
     return npwp,int(text)
 
 
+def _verify_resume_row(row):
+    """Validate one advisory row's actual schema: {tax, period?, amendment?}."""
+    if not isinstance(row, dict) or not row.keys() <= _RESUME_ROW_KEYS:
+        return False
+    tax = row.get('tax')
+    if not isinstance(tax, str) or not tax.strip():
+        return False
+    period = row.get('period')
+    if period is not None and (not isinstance(period, str)
+                               or _RESUME_PERIOD.fullmatch(period) is None):
+        return False
+    amendment = row.get('amendment')
+    return amendment is None or amendment is True
+
+
 def _resume_reader_event(line, job_id):
     """Parse one bounded resume-reader protocol line; reject everything else."""
-    if len(line) > 16384:
+    if len(line) > _RESUME_LINE_LIMIT:
         return None
     try:
         event = json.loads(line)
@@ -73,7 +100,7 @@ def _resume_reader_event(line, job_id):
                 or type(event.get('chunk_count')) is not int or event['chunk_count'] < 0
                 or type(event.get('index')) is not int or event['index'] < 0
                 or not isinstance(rows, list) or len(rows) > _RESUME_CHUNK_LIMIT
-                or any(not isinstance(row, dict) for row in rows)):
+                or any(not _verify_resume_row(row) for row in rows)):
             return None
         return event
     if kind == 'terminal' and event.get('status') in _RESUME_TERMINAL:
@@ -84,16 +111,21 @@ def _resume_reader_event(line, job_id):
 def _verify_resume_chunk(event, rows, progress):
     """Verify one chunk against the declared envelope; extend ``rows``.
 
-    The first chunk fixes the declared total and chunk count; every chunk
-    must carry the next expected index and stay inside the chunk limit, and
+    The first chunk fixes the declared total, chunk count and year basis;
+    every chunk must carry the next expected index, repeat the same
+    declaration, stay inside the chunk limit and the supported row cap, and
     the accumulated rows may never exceed the declared total.
     """
     if progress['chunk_count'] is None:
         progress['chunk_count'] = event['chunk_count']
         progress['total_rows'] = event['total_rows']
+        progress['year_basis'] = event['year_basis']
     elif (progress['chunk_count'] != event['chunk_count']
-            or progress['total_rows'] != event['total_rows']):
-        raise ValueError('Worker pembaca resume mengubah jumlah baris yang dideklarasikan.')
+            or progress['total_rows'] != event['total_rows']
+            or progress['year_basis'] != event['year_basis']):
+        raise ValueError('Worker pembaca resume mengubah deklarasi yang sudah dikirim.')
+    if progress['total_rows'] > _RESUME_MAX_ROWS:
+        raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
     if (event['index'] != progress['next_index']
             or progress['next_index'] >= progress['chunk_count']
             or len(rows) + len(event['rows']) > progress['total_rows']):
@@ -106,11 +138,15 @@ def _pump_resume_events(lines, job_id, rows, deadline, cancelled):
     """Collect verified resume_rows chunks until exactly one terminal event.
 
     Malformed, oversize, duplicate, out-of-order, missing or truncated
-    chunks, EOF without a terminal, the deadline and a cancellation request
-    all fail closed with ValueError; only a terminal after the final chunk
-    with the declared row count complete returns.
+    chunks, a changed declaration, EOF without a terminal, the deadline and
+    a cancellation request all fail closed with ValueError; only a terminal
+    after the final chunk with the declared row count complete returns.
+    Returns ``(terminal, year_basis)``: the terminal event plus the year
+    basis proven identical across every verified chunk (the terminal itself
+    carries no basis; the chunks are the only source).
     """
-    progress = {'chunk_count': None, 'total_rows': None, 'next_index': 0}
+    progress = {'chunk_count': None, 'total_rows': None, 'next_index': 0,
+                'year_basis': None}
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -130,12 +166,13 @@ def _pump_resume_events(lines, job_id, rows, deadline, cancelled):
             if (progress['next_index'] != progress['chunk_count']
                     or len(rows) != progress['total_rows']):
                 raise ValueError('Worker pembaca resume tidak mengirim seluruh baris resume.')
-            return event
+            return event, progress['year_basis']
         _verify_resume_chunk(event, rows, progress)
 
 
-def _drain_resume_tail(lines, job_id, deadline):
-    """Require EOF after the terminal and refuse any later protocol packet."""
+def _drain_resume_tail(lines, deadline):
+    """Require EOF after the terminal; any later packet, valid or malformed,
+    refuses instead of being ignored."""
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -146,8 +183,7 @@ def _drain_resume_tail(lines, job_id, deadline):
             continue
         if line is None:
             return
-        if _resume_reader_event(line, job_id) is not None:
-            raise ValueError('Worker pembaca resume mengirim paket setelah hasil terminal.')
+        raise ValueError('Worker pembaca resume mengirim paket setelah hasil terminal.')
 
 
 def _verify_resume_terminal(process, terminal, deadline):
@@ -164,26 +200,48 @@ def _verify_resume_terminal(process, terminal, deadline):
 
 
 def _collect_resume_rows(job, process, job_id, deadline, cancelled):
-    """Authorize the worker, collect its row chunks, and close the owned tree."""
-    lines = queue.Queue()
+    """Authorize the worker, collect its row chunks, and close the owned tree.
+
+    Ingress is bounded twice: each readline reads at most one protocol line
+    plus one character, so an over-long line only arrives as fragments that
+    fail protocol validation, and the hand-off queue is bounded so a hostile
+    worker cannot exhaust memory ahead of the consumer. ``stop`` releases
+    the reader thread when the collector fails closed.
+    """
+    lines = queue.Queue(maxsize=64)
+    stop = threading.Event()
 
     def read_lines():
         try:
-            for line in process.stdout:
-                lines.put(line)
+            while not stop.is_set():
+                line = process.stdout.readline(_RESUME_LINE_LIMIT + 1)
+                if not line:
+                    break
+                while not stop.is_set():
+                    try:
+                        lines.put(line, timeout=_RESUME_POLL)
+                        break
+                    except queue.Full:
+                        continue
+            while not stop.is_set():
+                try:
+                    lines.put(None, timeout=_RESUME_POLL)
+                    break
+                except queue.Full:
+                    continue
         except (OSError, ValueError):
             pass
-        lines.put(None)
 
     threading.Thread(target=read_lines, daemon=True).start()
     rows = []
     try:
         process.stdin.write(json.dumps({'command': 'start', 'job_id': job_id}) + '\n')
         process.stdin.flush()
-        terminal = _pump_resume_events(lines, job_id, rows, deadline, cancelled)
+        terminal, year_basis = _pump_resume_events(lines, job_id, rows, deadline, cancelled)
         _verify_resume_terminal(process, terminal, deadline)
-        _drain_resume_tail(lines, job_id, deadline)
+        _drain_resume_tail(lines, deadline)
     finally:
+        stop.set()
         try:
             process.stdin.close()
         except (OSError, ValueError):
@@ -191,7 +249,7 @@ def _collect_resume_rows(job, process, job_id, deadline, cancelled):
         job.close()
     diagnostics.record('operation.finished', job_id=job_id, operation='resume_reader',
                        status='COMPLETE', processed=len(rows))
-    return rows, terminal['year_basis']
+    return rows, year_basis
 
 
 def _run_resume_reader(root, npwp, year, timeout, cancelled):
@@ -200,13 +258,27 @@ def _run_resume_reader(root, npwp, year, timeout, cancelled):
     This helper never touches the main job lifecycle: it spawns its own
     short-lived owned process (no browser, no Coretax access). The single
     deadline covers runtime preparation, collection, the terminal wait and
-    the post-terminal exit; ``cancelled`` is honored across all of them.
-    Failures surface as OSError/ValueError for the editor's error handling.
+    the post-terminal exit; ``cancelled`` is honored across all of them and
+    the remaining budget is part of the runtime preparation's cancellation
+    predicate, so startup can neither overrun nor launch after the deadline.
+    Shared runtime preparation is serialized against normal jobs and
+    concurrent readers. Failures surface as OSError/ValueError for the
+    editor's error handling.
     """
     deadline = time.monotonic() + timeout
     job_id = uuid.uuid4().hex
     diagnostics.record('operation.started', job_id=job_id, operation='resume_reader')
-    python = ensure_runtime(root, lambda message: None, cancelled)
+
+    def expired():
+        return cancelled() or time.monotonic() >= deadline
+
+    while not _RUNTIME_PREPARE_LOCK.acquire(timeout=_RESUME_POLL):
+        if expired():
+            raise ValueError('Pembacaan resume melewati batas waktu.')
+    try:
+        python = ensure_runtime(root, lambda message: None, expired)
+    finally:
+        _RUNTIME_PREPARE_LOCK.release()
     arguments = [str(python), '-u', '-m', 'spt_desktop.worker', '--resume-reader',
                  '--resume-npwp', npwp, '--resume-year', str(year),
                  '--root', str(root), '--job-id', job_id, '--browser', 'msedge']
@@ -564,7 +636,13 @@ class _JobLaunchMixin:
             try:
                 with diagnostics.job_context(job_id):
                     reap_profiles(self.root)
-                    python=ensure_runtime(self.root,status,self._cancel.is_set)
+                    # Shared runtime preparation is serialized against the
+                    # resume reader; the wait honors Stop.
+                    while not _RUNTIME_PREPARE_LOCK.acquire(timeout=0.2):
+                        if self._cancel.is_set():raise SetupCancelled('Persiapan dibatalkan.')
+                    try:
+                        python=ensure_runtime(self.root,status,self._cancel.is_set)
+                    finally:_RUNTIME_PREPARE_LOCK.release()
                 if self._cancel.is_set():raise SetupCancelled('Persiapan dibatalkan.')
                 # The trusted GUI owns an explicit env allowlist; never let
                 # inherited Python/Node/Playwright startup hooks reach the worker.
