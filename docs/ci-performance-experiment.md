@@ -154,3 +154,23 @@ The new seed is the per-node median total phase duration across the runs that co
 | 51878264498 | 683 / 203 | 602 / 12 |
 
 The in-sample critical phase workload falls by 50–116s per run and spread collapses from 174–203s to 12–40s. Because the seed is the median across these same three runs, this replay evaluates the runs that trained the seed and is not a held-out result; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
+
+## Seed refresh from December 27 twelve-shard main runs
+
+The seed pinned to `ddb46af` (15,588 nodes) aged as the suite grew to 15,789 nodes, with 201 of them back on the explicit 750ms unknown-node fallback. The seed was refreshed from the `test-inventory.json` artifacts of three successful complete `main` workflows, each reconciling to one complete disjoint twelve-shard collection with exactly one passing setup/call/teardown per selected node:
+
+| Run | Commit | Nodes | Total phase time |
+|---|---|---:|---:|
+| [52057008743](https://github.com/cepeter-job/spt-downloader/actions/runs/52057008743) | `bb30ac6` | 15,789 | 7,291.1s |
+| [52061943496](https://github.com/cepeter-job/spt-downloader/actions/runs/52061943496) | `3da7b7e` | 15,789 | 7,270.5s |
+| [52067144617](https://github.com/cepeter-job/spt-downloader/actions/runs/52067144617) | `5eec776` | 15,789 | 7,136.8s |
+
+The new seed is the per-node median total phase duration across the runs that contain the node, rounded to integer milliseconds (minimum 1ms), keyed by SHA-256 node digest; `source_commit` is the latest run's merge commit. Every node of the latest collection has a measured weight; no node relies on the fallback. Replay assigns with the deterministic integer LPT over twelve bins and evaluates per-shard load from each run's measured phase durations:
+
+| Run | Previous seed max / spread (s) | Refreshed seed max / spread (s) |
+|---|---:|---:|
+| 52057008743 | 721 / 225 | 630 / 36 |
+| 52061943496 | 704 / 196 | 628 / 36 |
+| 52067144617 | 664 / 190 | 603 / 31 |
+
+The in-sample critical phase workload falls by 34–118s per run and spread collapses from 190–225s to 31–36s. Because the seed is the median across these same three runs, this replay evaluates the runs that trained the seed and is not a held-out result; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
