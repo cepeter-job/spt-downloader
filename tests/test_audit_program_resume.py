@@ -122,13 +122,16 @@ def test_resume_reader_streams_parsed_rows_in_chunks(downloads):
 def test_resume_reader_skips_rows_without_usable_tax_text(downloads):
     from spt_desktop.audit_program_resume import run_resume_reader
 
-    write_resume(downloads, [index_row(1, tax='   '), index_row(2), index_row(3)])
+    write_resume(downloads, [index_row(1, tax='   '), index_row(2)])
     events = []
     code = run_resume_reader(NPWP, YEAR, 'synthetic-job', events.append, lambda: False)
     assert code == 0
     parsed = [row for event in events if event['type'] == 'resume_rows'
               for row in event['rows']]
+    # Full-dict comparison including absent keys: a non-amendment row carries
+    # no 'amendment' key and a well-formed masa keeps 'period'.
     assert parsed == [{'tax': 'SPT Masa PPN', 'period': '2025-01'}]
+    assert all(set(row) == {'tax', 'period'} for row in parsed)
 
 
 def test_resume_reader_refuses_a_scope_mismatch_workbook(downloads):

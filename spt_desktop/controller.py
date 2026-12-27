@@ -70,7 +70,11 @@ def _resume_reader_event(line, job_id):
 
 
 def _pump_resume_events(lines, job_id, rows, deadline):
-    """Collect resume_rows chunks until one terminal event arrives."""
+    """Collect resume_rows chunks until one terminal event arrives.
+
+    EOF without a terminal, the row cap and the deadline all refuse with
+    ValueError; only a terminal event ends the pump normally.
+    """
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -80,7 +84,7 @@ def _pump_resume_events(lines, job_id, rows, deadline):
         except queue.Empty:
             continue
         if line is None:
-            return None
+            raise ValueError('Worker pembaca resume berakhir tanpa hasil terminal.')
         event = _resume_reader_event(line, job_id)
         if event is None:
             continue
