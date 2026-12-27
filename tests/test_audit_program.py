@@ -232,18 +232,46 @@ def test_v2_load_keeps_null_code_free_text_matching_no_key_or_caption(tmp_path):
     original = draft()
     save_draft(path, original)
     record = json.loads(path.read_text(encoding='utf-8'))
-    record['purpose'] = {'code': None, 'caption': 'Tujuan sintetis'}
-    record['positions'][0]['return_type'] = {'code': None, 'caption': 'SPT sintetis'}
     record['positions'][0]['method'] = {'code': None, 'caption': 'Langsung manual'}
     record['positions'][0]['technique'] = [{'code': None, 'caption': 'Wawancara bebas'}]
     path.write_text(json.dumps(record), encoding='utf-8')
     # Free text that matches neither a catalog key nor a caption is not a
-    # mapping collision and keeps loading as the stored caption.
+    # mapping collision and keeps loading as the stored caption. Purpose and
+    # return type stay strict (unknown values are refused below), so the
+    # fixture keeps their known catalog values.
     loaded = load_draft(path)
-    assert loaded.purpose == 'Tujuan sintetis'
-    assert loaded.positions[0].return_type == 'SPT sintetis'
+    assert loaded.purpose == 'Menguji Kepatuhan'
+    assert loaded.positions[0].return_type == 'SPT PPh Badan Rupiah'
     assert loaded.positions[0].method == 'Langsung manual'
     assert loaded.positions[0].technique == 'Wawancara bebas'
+
+
+def test_v2_load_refuses_unknown_purpose(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': None, 'caption': 'Tujuan sintetis'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # The free text matches no catalog entry, so the null-code guard passes
+    # it through and the strict purpose validation refuses the load.
+    with pytest.raises(AuditDraftError, match='purpose'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_unknown_return_type(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['positions'][0]['return_type'] = {'code': None, 'caption': 'SPT sintetis'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # The free text matches no catalog entry, so the null-code guard passes
+    # it through and validate_return_type refuses the unknown return.
+    with pytest.raises(AuditDraftError, match='mapping'):
+        load_draft(path)
 
 
 def test_v2_catalog_digest_mismatch_still_loads_by_code(tmp_path, monkeypatch):
