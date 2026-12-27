@@ -521,7 +521,12 @@ def test_audit_program_local_note_tabs_are_labelled_local_only(window):
 
     marked = [widget for widget in descendants(editor.notebook)
               if isinstance(widget, ttk.Label) and str(widget.cget('text')) == note]
-    assert len(marked) == 2
+    assert len(marked) == 1
+    attachment_note = copy_text('audit_program.section.attachments_note')
+    attachment_labels = [widget for widget in descendants(editor.notebook)
+                         if isinstance(widget, ttk.Label)
+                         and str(widget.cget('text')) == attachment_note]
+    assert len(attachment_labels) == 1
 
 
 def test_audit_program_post_partial_requires_fresh_live_load(window, tmp_path):
