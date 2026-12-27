@@ -7,6 +7,7 @@ import coretax_browser as driver
 from conftest import pin_override
 import coretax_corporate as observer
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l9 as l9_slice
 import coretax_build_pins as build_pins
 import coretax_json as adapter
 import support_json_corpus as corpus
@@ -102,10 +103,10 @@ class Table:
         if 'ui.contains(owner)' in script:
             return self.defect != 'chain'
         if arg == 'L9':
-            return None if self.defect == 'structure' else projection.l9_grid_structure(self.index)
+            return None if self.defect == 'structure' else l9_slice.l9_grid_structure(self.index)
         assert 'footer_spans' in script
-        return {'headers': [] if self.defect == 'headers' else list(projection.L9_GRID_HEADERS),
-            'footer_spans': [] if self.defect == 'spans' else deepcopy(projection.L9_GRID_SPANS)}
+        return {'headers': [] if self.defect == 'headers' else list(l9_slice.L9_GRID_HEADERS),
+            'footer_spans': [] if self.defect == 'spans' else deepcopy(l9_slice.L9_GRID_SPANS)}
 
 
 class Grid:

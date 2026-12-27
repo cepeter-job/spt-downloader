@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l4 as l4_slice
 from coretax_json import _UnsupportedMetadata, _corporate_json
 from test_corporate_l4_projection import A_HEADERS, ROW, B_ROW, root, footer
 
@@ -20,7 +20,7 @@ def populated(*, a=None, b=None, form_changes=None, footer_changes=None, labels=
                    'TotalGrossIncome': 1000, 'ListOfIncomeExcludedFromIncomeTax': b,
                    **(form_changes or {})})
     foot = footer(**{'TaxBase': 2000, 'IncomeTax': 40, **(footer_changes or {})})
-    return projection.project_l4(_corporate_json(json.dumps(form)),
+    return l4_slice.project_l4(_corporate_json(json.dumps(form)),
         footer=_corporate_json(json.dumps(foot)),
         pages=[{'offset': 0, 'rows': 10, 'total': len(a), 'data': _corporate_json(json.dumps(a))}],
         tax_type='ICT_RCIT', locale='id-ID', labels=deepcopy(LABELS if labels is None else labels))
@@ -40,13 +40,13 @@ def test_populated_both_blocks_keep_labels_original_values_duplicates_and_captur
     evidence = result['provenance']
     assert any(e['path'] == ['Data', 1, 'TaxObject'] and e['value'] == ROW['TaxObject']
                and e['source'] == 'grid' and e['rule'] == 'original-unused-row-metadata' for e in evidence)
-    assert any(e['path'] == [projection.L4_ROOT, 'ListOfIncomeExcludedFromIncomeTax', 1, 'GrossIncome']
+    assert any(e['path'] == [l4_slice.L4_ROOT, 'ListOfIncomeExcludedFromIncomeTax', 1, 'GrossIncome']
                and e['source'] == 'current' and e['value'] == '500' for e in evidence)
     assert any(e['path'] == ['TaxBase'] and e['source'] == 'footer' and e['value'] == '2000'
-               and e['destination'] == {'table': projection.L4_FINAL_TABLE, 'footer': 0, 'column': 4}
+               and e['destination'] == {'table': l4_slice.L4_FINAL_TABLE, 'footer': 0, 'column': 4}
                for e in evidence)
-    assert any(e['path'] == [projection.L4_ROOT, 'TotalGrossIncome'] and e['source'] == 'current'
-               and e['destination'] == {'table': projection.L4_EXCLUDED_TABLE, 'footer': 0, 'column': 4}
+    assert any(e['path'] == [l4_slice.L4_ROOT, 'TotalGrossIncome'] and e['source'] == 'current'
+               and e['destination'] == {'table': l4_slice.L4_EXCLUDED_TABLE, 'footer': 0, 'column': 4}
                for e in evidence)
 
 
@@ -130,7 +130,7 @@ def test_b_total_must_equal_exact_original_reduce_and_captured_stored_total():
 def test_multiple_pages_retain_every_duplicate_and_page_local_original_coordinate():
     form = _corporate_json(json.dumps(root()))
     rows = _corporate_json(json.dumps([ROW] * 12))
-    result = projection.project_l4(form, footer=_corporate_json(json.dumps(footer())),
+    result = l4_slice.project_l4(form, footer=_corporate_json(json.dumps(footer())),
         pages=[{'offset': 0, 'rows': 10, 'total': 12, 'data': rows[:10]},
                {'offset': 10, 'rows': 10, 'total': 12, 'data': rows[10:]}],
         tax_type='ICT_RCIT', locale='id-ID', labels=LABELS)
@@ -197,7 +197,7 @@ def test_fractional_usd_root_total_projects_and_keeps_original_lexemes(key):
     # reconciliation passes while the root lexeme keeps its full eight decimals.
     result = populated(form_changes={key: value}, footer_changes={footer_key: 12.42})
     entry = next(e for e in result['provenance']
-                 if e['path'] == [projection.L4_ROOT, key] and e['source'] == 'current')
+                 if e['path'] == [l4_slice.L4_ROOT, key] and e['source'] == 'current')
     assert entry['type'] == 'number' and entry['value'] == str(value)
     assert entry['rule'] == 'original-stored-total'
 
@@ -267,7 +267,7 @@ def test_populated_collection_schema_and_pagination_stay_closed(case):
     elif case == 'extra-footer': foot['Unknown'] = None
     else: form['ListOfIncomeExcludedFromIncomeTax'] = {}
     with pytest.raises(_UnsupportedMetadata):
-        projection.project_l4(_corporate_json(json.dumps(form)), footer=_corporate_json(json.dumps(foot)),
+        l4_slice.project_l4(_corporate_json(json.dumps(form)), footer=_corporate_json(json.dumps(foot)),
             pages=[{**p, 'data': _corporate_json(json.dumps(p['data']))} if 'data' in p else p for p in pages],
             tax_type='ICT_RCIT', locale='id-ID', labels=LABELS)
 
@@ -283,22 +283,22 @@ def test_original_number_lexemes_remain_exact_and_signed_zero_is_unproved():
     form = _corporate_json(json.dumps(root()))
     rows = _corporate_json(json.dumps([ROW]))
     rows[0]['TaxRate'] = _corporate_json('4.3800e0')
-    result = projection.project_l4(form, footer=_corporate_json(json.dumps(footer())),
+    result = l4_slice.project_l4(form, footer=_corporate_json(json.dumps(footer())),
         pages=[{'offset': 0, 'rows': 10, 'total': 1, 'data': rows}], tax_type='ICT_RCIT', locale='id-ID', labels=LABELS)
     assert result['tables'][0]['rows'][0][5] == '4,38'
     assert any(e['path'] == ['Data', 0, 'TaxRate'] and e['value'] == '4.3800e0' for e in result['provenance'])
     rows[0]['TaxBase'] = _corporate_json('-0')
     with pytest.raises(_UnsupportedMetadata):
-        projection.project_l4(form, footer=_corporate_json(json.dumps(footer())),
+        l4_slice.project_l4(form, footer=_corporate_json(json.dumps(footer())),
             pages=[{'offset': 0, 'rows': 10, 'total': 1, 'data': rows}], tax_type='ICT_RCIT', locale='id-ID', labels=LABELS)
 
 
 def test_optional_usd_root_absence_is_not_synthesized_as_an_original_zero():
     result = populated()
-    assert any(e['path'] == [projection.L4_ROOT, 'TotalTaxBaseUsd'] and e['type'] == 'missing'
+    assert any(e['path'] == [l4_slice.L4_ROOT, 'TotalTaxBaseUsd'] and e['type'] == 'missing'
                and e['value'] is None for e in result['provenance'])
     result = populated(form_changes={'TotalTaxBaseUsd': 0})
-    assert any(e['path'] == [projection.L4_ROOT, 'TotalTaxBaseUsd'] and e['type'] == 'number'
+    assert any(e['path'] == [l4_slice.L4_ROOT, 'TotalTaxBaseUsd'] and e['type'] == 'number'
                and e['value'] == '0' for e in result['provenance'])
     with pytest.raises(_UnsupportedMetadata):
         populated(form_changes={'TotalTaxBaseUsd': None})

@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l9 as l9_slice
 from coretax_json import _CorporateNumber as Number
 
 HEADERS = ['KODE HARTA', 'KELOMPOK/JENIS HARTA', 'BULAN/TAHUN PEROLEHAN',
@@ -23,7 +23,7 @@ def asset(index=0, **changes):
         'AcquisitionPrice': Number('1234.5'), 'RemainingBeginningValue': Number('987.25'),
         'MethodCommercial': 'SYNTHETIC-C', 'MethodFiscal': 'SYNTHETIC-F',
         'FiscalYearValue': Number('25.5'), 'Notes': 'SYNTHETIC literal note',
-        'GroupType': projection.L9_GRIDS[index][0].rsplit('/', 1)[1],
+        'GroupType': l9_slice.L9_GRIDS[index][0].rsplit('/', 1)[1],
         'CodeOfAsset': None, 'RecordId': '11111111-1111-4111-8111-111111111111',
         'Index': Number('0'), 'Action': None}
     row.update(changes)
@@ -37,7 +37,7 @@ def pages(index=0, rows=None):
 
 
 def project(index=0, **changes):
-    helper = getattr(projection, 'project_l9_grid', None)
+    helper = getattr(l9_slice, 'project_l9_grid', None)
     assert callable(helper), 'Missing source-proven populated L9 grid projector'
     source_index = index if type(index) is int and 0 <= index < 12 else 0
     options = {'index': index, 'pages': pages(source_index), 'total': Number('51'),
@@ -82,7 +82,7 @@ def test_both_building_groups_use_building_catalog_and_approved_owner(index):
     assert result['table']['source_structure'] == {'form': 'L9',
         'component': 'rshshr-citr-l9-form-grid2',
         'groups': ['BANGUNAN', 'PERMANEN' if index == 5 else 'TIDAK PERMANEN']}
-    assert result['provenance'][-1]['path'] == [projection.L9_ROOT, 'TotalTable' + str(index + 1)]
+    assert result['provenance'][-1]['path'] == [l9_slice.L9_ROOT, 'TotalTable' + str(index + 1)]
 
 
 @pytest.mark.parametrize('index', range(7, 12))
@@ -92,4 +92,4 @@ def test_all_intangible_groups_use_intangible_catalog_not_tangible_alias(index):
     assert result['table']['source_structure'] == {'form': 'L9',
         'component': 'rshshr-citr-l9-form-grid3', 'groups': ['HARTA TIDAK BERWUJUD',
             'KELOMPOK ' + str(index - 6) if index < 11 else 'KELOMPOK LAINNYA']}
-    assert result['provenance'][-1]['path'] == [projection.L9_ROOT, 'TotalTable' + str(index + 1)]
+    assert result['provenance'][-1]['path'] == [l9_slice.L9_ROOT, 'TotalTable' + str(index + 1)]

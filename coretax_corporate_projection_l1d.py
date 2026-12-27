@@ -7,11 +7,15 @@ import coretax_corporate_projection as _core
 from coretax_corporate_projection_base import (
     _closed_form_complete,
     _closed_form_expectation,
-    coerce_integer,
-    coerce_ordered_sum,
+    bind_form_codes,
 )
 from coretax_json import ORIGIN, _UnsupportedMetadata, _corporate_json
 from coretax_masa_bindings import _evidence, _number, _presence_evidence
+
+_CODES = bind_form_codes(
+    integer_type='unsupported_corporate_l1d_numeric_type',
+    integer_precision='unsupported_corporate_l1d_numeric_precision',
+    sum_code='unsafe_corporate_l1d_ordered_sum')
 
 # The compatibility core stays as _core for the late-bound
 # _current_urls/_corporate_pins calls in _apply_l1d. The l1d observer
@@ -191,10 +195,9 @@ def _apply_l1d(binding, section, observed_forms, *, root, payload, record, event
 
 
 def _l1d_integer(value, *, nullish=False):
-    return coerce_integer(
-        value, nullish=nullish,
-        type_code='unsupported_corporate_l1d_numeric_type',
-        precision_code='unsupported_corporate_l1d_numeric_precision')
+    # Reviewed external interface: only the nullish switch is admitted; the
+    # bound helper's refuse_signed_zero knob stays internal to the leaf.
+    return _CODES.integer(value, nullish=nullish)
 
 
 def _l1d_source_contract(root, payload, event, proof):
@@ -302,8 +305,7 @@ def _l1d_source_contract(root, payload, event, proof):
                                     report_facts=facts)
 
 
-def _l1d_sum(values):
-    return coerce_ordered_sum(values, code='unsafe_corporate_l1d_ordered_sum')
+_l1d_sum = _CODES.ordered_sum
 
 
 def l1d_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):

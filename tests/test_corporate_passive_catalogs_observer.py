@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 import coretax
 import coretax_build_pins
 import coretax_corporate as observer
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11c as l11c_slice
 import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from l3_observer_fixture import Fixture as L3Fixture, ASSET
@@ -62,12 +62,12 @@ def test_owned_passive_populated_catalogs_keep_native_held_replay_and_saved_desc
         browser, tmp_path, monkeypatch):
     fixture = Fixture(browser, monkeypatch)
     calls = []
-    original = getattr(projection, 'bind_corporate_reference_catalogs', None)
+    original = getattr(l11c_slice, 'bind_corporate_reference_catalogs', None)
     assert callable(original), 'Source-only RED: shared producer binding not implemented'
     def bound(*args, **kwargs):
         calls.append(tuple(kwargs['kinds']))
         return original(*args, **kwargs)
-    monkeypatch.setattr(projection, 'bind_corporate_reference_catalogs', bound)
+    monkeypatch.setattr(l11c_slice, 'bind_corporate_reference_catalogs', bound)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
             page = open_selected(fixture, capture)

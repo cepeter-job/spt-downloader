@@ -1,6 +1,5 @@
 """Bind desktop checkpoint ordinals to the exact approved inventory subset."""
 import hashlib
-import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -8,8 +7,7 @@ from coretax_browser import _atomic_checkpoint
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
 from coretax_pdf import _directories
-from coretax_run_json import (RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE, RunJsonTooLarge,
-                              decode_run_json)
+from coretax_run_json import RUN_JSON_MAX_BYTES, read_json_checkpoint
 from spt_desktop.interaction import select_records
 from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_replace
 
@@ -26,14 +24,9 @@ _SELECTION_OPTIONAL_KEYS = {'cli_detail_scope'}
 
 def _read(path):
     with locked_file(path) as stream:
-        raw = stream.read(_MAX_BYTES + 1)
-    if len(raw) > _MAX_BYTES:
-        if Path(path).name == 'run.json':
-            raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
-        raise ValueError('Resume inventory or selection exceeds the supported size')
-    # run.json keeps the strict UTF-8 contract; other resume manifests retain
-    # their historical parser behavior.
-    value = decode_run_json(raw) if Path(path).name == 'run.json' else json.loads(raw)
+        value, raw = read_json_checkpoint(
+            stream, filename=Path(path).name, max_bytes=_MAX_BYTES,
+            other_too_large='Resume inventory or selection exceeds the supported size')
     if not isinstance(value, dict):
         raise ValueError('Invalid resume inventory or selection')
     return value, hashlib.sha256(raw).hexdigest()

@@ -7,7 +7,7 @@ import pytest
 
 from coretax_json import JsonSafetyError, adapt_corporate_detail
 from coretax_masa_json import adapt_masa_detail
-from coretax_corporate_projection import project_countries
+from coretax_corporate_projection_l11c import project_countries
 from coretax_pph21_json_bindings import project_pph21_references
 from coretax_unifikasi_json import project_references
 from test_pph21_json_references import source, TYPES
