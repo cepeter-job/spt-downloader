@@ -56,6 +56,19 @@ _RESUME_PERIOD = re.compile(r'[0-9]{4}-(0[1-9]|1[0-2])')
 _RUNTIME_PREPARE_LOCK = threading.Lock()
 
 
+def _acquire_runtime_prepare(cancelled):
+    """Wait for the shared runtime lock, honoring cancellation.
+
+    Returns True when acquired; False when ``cancelled`` fired first, so
+    each caller raises its own failure shape (SetupCancelled for a job,
+    ValueError for a resume reader).
+    """
+    while not _RUNTIME_PREPARE_LOCK.acquire(timeout=0.2):
+        if cancelled():
+            return False
+    return True
+
+
 def validate_job_scope(npwp,year):
     # Keep this small GUI-side contract independent of openpyxl/Playwright imports.
     if not isinstance(npwp,str) or not re.fullmatch(r'[0-9]{16}',npwp):
@@ -272,9 +285,8 @@ def _run_resume_reader(root, npwp, year, timeout, cancelled):
     def expired():
         return cancelled() or time.monotonic() >= deadline
 
-    while not _RUNTIME_PREPARE_LOCK.acquire(timeout=_RESUME_POLL):
-        if expired():
-            raise ValueError('Pembacaan resume melewati batas waktu.')
+    if not _acquire_runtime_prepare(expired):
+        raise ValueError('Pembacaan resume melewati batas waktu.')
     try:
         python = ensure_runtime(root, lambda message: None, expired)
     finally:
@@ -523,6 +535,14 @@ def _valid_faktur_output(output, downloads, job_id, scope):
     return output.is_dir() and (output / FAKTUR_AUDIT_NAME).is_file()
 
 
+def _worker_argv(python, arguments, root, job_id, browser, headless):
+    """Build the owned worker command line; visible mode appends the flag."""
+    argv=[str(python),'-u','-m','spt_desktop.worker',*arguments,
+          '--root',str(root),'--job-id',job_id,'--browser',browser]
+    if not headless:argv.append('--visible')
+    return argv
+
+
 class _JobLaunchMixin:
     def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
               account='', mpn_only=False, mpn_scoped_only=False):
@@ -603,8 +623,8 @@ class _JobLaunchMixin:
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
 
-    def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
-        if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
+    def _prepare_operation_state(self, operation, start_payload):
+        """Reset the per-operation job state for one new worker launch."""
         self.operation=operation
         self._kkp_inventory_only = (operation == 'kkp' and start_payload is not None
                                     and start_payload['input'].get('list_existing') is True)
@@ -614,6 +634,10 @@ class _JobLaunchMixin:
         self._audit_program_save = (operation == 'audit_program' and isinstance(start_payload, dict)
                                     and start_payload.get('mode') == 'save')
         self._audit_program_save_consent = False
+
+    def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
+        if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
+        self._prepare_operation_state(operation, start_payload)
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -638,8 +662,8 @@ class _JobLaunchMixin:
                     reap_profiles(self.root)
                     # Shared runtime preparation is serialized against the
                     # resume reader; the wait honors Stop.
-                    while not _RUNTIME_PREPARE_LOCK.acquire(timeout=0.2):
-                        if self._cancel.is_set():raise SetupCancelled('Persiapan dibatalkan.')
+                    if not _acquire_runtime_prepare(self._cancel.is_set):
+                        raise SetupCancelled('Persiapan dibatalkan.')
                     try:
                         python=ensure_runtime(self.root,status,self._cancel.is_set)
                     finally:_RUNTIME_PREPARE_LOCK.release()
@@ -651,9 +675,7 @@ class _JobLaunchMixin:
                 gui_host_cpu_at_spawn = os.environ.get('SPT_DIAG_HOST_CPU') == '1'
                 environment=worker_environment()
                 worker_env_host_cpu = environment.get('SPT_DIAG_HOST_CPU') == '1'
-                argv=[str(python),'-u','-m','spt_desktop.worker',*arguments,
-                      '--root',str(self.root),'--job-id',job_id,'--browser',browser]
-                if not headless:argv.append('--visible')
+                argv=_worker_argv(python, arguments, self.root, job_id, browser, headless)
                 self._job=ProcessJob()
                 self.process=self._job.spawn(argv,cwd=worker_source(self.root),env=environment,
                     stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
