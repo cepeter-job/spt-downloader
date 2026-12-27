@@ -547,7 +547,7 @@ ENUMS = {
                        'publish', 'finished', 'login_check', 'selection', 'overwrite', 'upload', 'kkp',
                        'audit_program'}),
     'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp',
-                            'kkp_ews', 'kkp_ews_upload', 'audit_program'}),
+                            'kkp_ews', 'kkp_ews_upload', 'audit_program', 'resume_reader'}),
     'status': frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR',
                         'LOGIN_OK', 'LOGIN_UNVERIFIED', 'LOGIN_MANUAL', 'LOGIN_BLOCKED', 'LOGIN_ERROR'}),
     'kind': frozenset({'selection', 'overwrite', 'upload', 'start', 'stop', 'kkp', 'audit_program'}),

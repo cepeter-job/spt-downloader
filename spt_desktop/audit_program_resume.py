@@ -3,9 +3,10 @@
 The GUI process is stdlib/Tk-only and must never import openpyxl (desktop
 boundary), so the resume parsing lives in this worker-side module and runs
 only inside the owned worker process. The reader never accepts an arbitrary
-path: the workbook location is derived from the operator scope, its
-administrative layout must prove the requested NPWP/year, and the parsed
-index rows stream to the controller in bounded chunks. This mode is strictly
+path: the workbook location is derived from the operator scope and proven
+with the shared safe taxpayer/ancestor directory checks, its administrative
+layout must prove the requested NPWP/year, and the parsed index rows stream
+to the controller in bounded, self-describing chunks. This mode is strictly
 read-only: no browser, no Coretax access and no writes.
 """
 import re
@@ -15,11 +16,26 @@ from coretax_browser import CaptureCancelled
 from coretax_resume_layout import summary_scope
 from . import diagnostics
 from .output_windows import locked_file
-from .paths import downloads_folder
+from .paths import downloads_folder, kkp_ews_scope, kkp_ews_taxpayer
 
-CHUNK_ROWS = 100
+# 20 rows keep the worst-case chunk line (tax text capped at 100 characters,
+# JSON escaped to at most six characters per source character) safely below
+# the controller's 16384-character protocol line limit.
+CHUNK_ROWS = 20
 MAX_ROWS = 5000
+# A Jenis Pajak cell beyond this bound is not a usable tax-type label; the
+# advisory layer could never map it, and unbounded text breaks the chunk
+# line budget. Such rows are skipped like rows without usable tax text.
+MAX_TAX_TEXT = 100
 _PERIOD = re.compile(r'([0-9]{4})-(0[1-9]|1[0-2])')
+# Reviewed masa text forms (coretax_exporter.in_scope): a single month is
+# '<Bulan> <YYYY>' or the migration 'MM-MM-YYYY' digits without separators
+# when both months agree. Ranges, annual years and multi-year text never
+# become a period: inventing one month would fabricate false masa gaps.
+_MONTHS = ('Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+           'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember')
+_MONTH_TEXT = {name.lower(): number for number, name in enumerate(_MONTHS, 1)}
+_MIGRATION_MONTHS = re.compile(r'(0[1-9]|1[0-2])(0[1-9]|1[0-2])((?:19|20|21)[0-9]{2})')
 
 
 def _valid_scope(npwp, year):
@@ -28,44 +44,76 @@ def _valid_scope(npwp, year):
             and 1900 <= int(year) <= 2100)
 
 
+def _period_from_masa(value):
+    """Return one 'YYYY-MM' for an unambiguous single-month masa text.
+
+    Everything else (ranges, annual years, migration spans, unknown text)
+    returns None and is omitted from the advisory rows.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    literal = _PERIOD.fullmatch(text)
+    if literal:
+        return text
+    match = _MIGRATION_MONTHS.fullmatch(text)
+    if match and match[1] == match[2]:
+        return f'{match[3]}-{match[1]}'
+    parts = text.rsplit(' ', 1)
+    if len(parts) == 2 and re.fullmatch(r'(?:19|20|21)[0-9]{2}', parts[1]):
+        month = _MONTH_TEXT.get(parts[0].lower())
+        if month is not None:
+            return f'{parts[1]}-{month:02d}'
+    return None
+
+
 def resolve_resume_path(npwp, year):
     """Locate Downloads/<16-digit npwp> - */<year>/resume.xlsx.
 
     Refuse a missing or ambiguous taxpayer directory and a missing workbook
-    instead of guessing which capture the operator meant.
+    instead of guessing which capture the operator meant. The derived
+    taxpayer and year folders are re-proven with the shared safe directory
+    checks (real directories, no reparse points, safe components).
     """
     if not _valid_scope(npwp, year):
         raise ValueError('Lingkup resume tidak valid.')
-    matches = [entry for entry in downloads_folder().iterdir()
+    downloads = downloads_folder()
+    matches = [entry for entry in downloads.iterdir()
                if entry.is_dir() and re.fullmatch(re.escape(npwp) + r' - .+', entry.name)]
     if len(matches) != 1:
         raise ValueError('Folder wajib pajak tidak ditemukan atau ambigu di Downloads.')
-    path = matches[0] / year / 'resume.xlsx'
+    taxpayer = kkp_ews_taxpayer(downloads, matches[0])
+    scope = kkp_ews_scope(downloads, taxpayer / year)
+    path = scope / 'resume.xlsx'
     if not path.is_file():
         raise ValueError('resume.xlsx tidak ditemukan pada folder tahun pajak tersebut.')
     return path
 
 
-def _resume_rows(workbook):
+def _resume_rows(workbook, record_count):
     """Parse verified 'Daftar SPT' index rows into advisory suggestion rows.
 
     Row columns follow the approved layout: row[1] Jenis Pajak, row[3] Masa
-    Pajak, row[4] Model SPT. Rows without usable tax text are skipped; a masa
-    outside ``YYYY-MM`` is omitted and the advisory layer ignores it.
+    Pajak, row[4] Model SPT. Iteration is bounded by the verified record
+    count, rows without usable bounded tax text are skipped, and the parsed
+    row count is enforced against the same cap as the declared count.
     """
     rows = []
-    for row in workbook['Daftar SPT'].iter_rows(min_row=5, max_col=11):
+    for row in workbook['Daftar SPT'].iter_rows(min_row=5, max_row=4 + record_count,
+                                                max_col=11):
         tax = row[1].value
-        if not isinstance(tax, str) or not tax.strip():
+        if not isinstance(tax, str) or not tax.strip() or len(tax.strip()) > MAX_TAX_TEXT:
             continue
         entry = {'tax': tax.strip()}
-        period = row[3].value
-        if isinstance(period, str) and _PERIOD.fullmatch(period.strip()):
-            entry['period'] = period.strip()
+        period = _period_from_masa(row[3].value)
+        if period is not None:
+            entry['period'] = period
         model = row[4].value
         if isinstance(model, str) and 'Pembetulan' in model:
             entry['amendment'] = True
         rows.append(entry)
+        if len(rows) > MAX_ROWS:
+            raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
     return rows
 
 
@@ -80,7 +128,7 @@ def _read_verified_rows(npwp, year):
                 raise ValueError('Lingkup resume.xlsx tidak cocok dengan NPWP/tahun yang diminta.')
             if scope['record_count'] > MAX_ROWS:
                 raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
-            return _resume_rows(workbook)
+            return _resume_rows(workbook, scope['record_count']), scope['year_basis']
         finally:
             workbook.close()
 
@@ -91,26 +139,38 @@ def _terminal(emit, job_id, status, message):
           'status': status, 'output': None, 'message': message})
 
 
-def _emit_rows(job_id, rows, emit, check_cancel):
-    for start in range(0, len(rows), CHUNK_ROWS):
+def _emit_rows(job_id, rows, year_basis, emit, check_cancel):
+    """Stream rows in self-describing chunks the controller can verify.
+
+    Every chunk declares the total row count, the chunk count and its own
+    index, so the consumer can fail closed on missing, duplicate,
+    out-of-order or truncated deliveries. An empty index always emits one
+    empty chunk so the terminal always follows a complete declaration.
+    """
+    total = len(rows)
+    chunk_count = max(1, (total + CHUNK_ROWS - 1) // CHUNK_ROWS)
+    for index in range(chunk_count):
         check_cancel()
         emit({'job_id': job_id, 'type': 'resume_rows', 'stage': 'audit_program',
-              'rows': rows[start:start + CHUNK_ROWS]})
+              'total_rows': total, 'chunk_count': chunk_count, 'index': index,
+              'year_basis': year_basis,
+              'rows': rows[index * CHUNK_ROWS:(index + 1) * CHUNK_ROWS]})
 
 
 def run_resume_reader(npwp, year, job_id, emit, check_cancel):
     """Run one read-only resume read and emit its bounded terminal protocol.
 
     Locate the scope-derived resume.xlsx, verify its administrative layout
-    against the requested NPWP/year, stream parsed index rows in chunks, then
-    send one terminal event. Return 0 for COMPLETE, 4 cancellation or 1
-    failure. No browser is started and nothing is written.
+    against the requested NPWP/year, stream parsed index rows in verified
+    chunks carrying the workbook's year basis, then send one terminal event.
+    Return 0 for COMPLETE, 4 cancellation or 1 failure. No browser is
+    started and nothing is written.
     """
     diagnostics.record('operation.started', job_id=job_id, operation='resume_reader')
     try:
         check_cancel()
-        rows = _read_verified_rows(npwp, year)
-        _emit_rows(job_id, rows, emit, check_cancel)
+        rows, year_basis = _read_verified_rows(npwp, year)
+        _emit_rows(job_id, rows, year_basis, emit, check_cancel)
         diagnostics.record('operation.finished', job_id=job_id,
                            operation='resume_reader', status='COMPLETE',
                            processed=len(rows))

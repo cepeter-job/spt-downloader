@@ -45,24 +45,37 @@ class ResumeSuggestion:
 
 
 def _gaps(periods):
+    """Compute missing months per year; never combine years into one range."""
     if not periods:
         return ()
-    months = sorted({int(period[5:7]) for period in periods})
-    year = periods[0][:4]
-    return tuple(f'{year}-{month:02d}'
-                 for month in range(months[0], months[-1] + 1)
-                 if month not in months)
+    by_year = {}
+    for period in periods:
+        by_year.setdefault(period[:4], set()).add(int(period[5:7]))
+    gaps = []
+    for year in sorted(by_year):
+        months = by_year[year]
+        gaps.extend(f'{year}-{month:02d}'
+                    for month in range(min(months), max(months) + 1)
+                    if month not in months)
+    return tuple(gaps)
 
 
-def suggest_from_resume(rows, *, catalog=None):
+def suggest_from_resume(rows, *, catalog=None, year_basis='period'):
     """Map parsed resume index rows to advisory suggestions.
 
     ``rows`` is the injectable reader's output: a sequence of mappings with
     ``tax`` (text), optional ``period`` (``YYYY-MM``) and optional
-    ``amendment`` (bool). Malformed rows are ignored. One suggestion is
-    returned per reviewed tax-type rule, present or missing, so the operator
-    also sees which expected tax types the resume does not cover.
+    ``amendment`` (bool). Malformed rows are ignored. ``year_basis`` comes
+    from the verified resume scope: submission-basis receipts date the
+    receipt, not the masa, so no masa gaps are presented for them. One
+    suggestion is returned per reviewed tax-type rule, present or missing,
+    so the operator also sees which expected tax types the resume does not
+    cover; every observed tax-text bucket matching a rule's keywords is
+    aggregated (union of periods, summed amendments) instead of taking the
+    first match.
     """
+    if year_basis not in ('period', 'submission'):
+        raise ValueError('Year basis must be period or submission.')
     entries = load_bundled_catalog() if catalog is None else catalog
     papers = entries.get('working_papers') if isinstance(entries, dict) else None
     returns = entries.get('return_sheet_types') if isinstance(entries, dict) else None
@@ -86,15 +99,15 @@ def suggest_from_resume(rows, *, catalog=None):
             # A catalog without this working paper must not produce a
             # suggestion the editor cannot select.
             continue
-        match = next((name for name in observed
-                      if any(keyword in name for keyword in keywords)), None)
-        bucket = observed.get(match, {'periods': [], 'amendments': 0})
+        matched = [bucket for name, bucket in observed.items()
+                   if any(keyword in name for keyword in keywords)]
+        periods = [period for bucket in matched for period in bucket['periods']]
         suggestions.append(ResumeSuggestion(
             tax=tax,
             working_paper=paper,
             return_type=(returns or {}).get(return_code, '') if return_code else '',
-            present=match is not None,
-            amendments=bucket['amendments'],
-            gaps=_gaps(bucket['periods']),
+            present=bool(matched),
+            amendments=sum(bucket['amendments'] for bucket in matched),
+            gaps=() if year_basis == 'submission' else _gaps(periods),
         ))
     return tuple(suggestions)

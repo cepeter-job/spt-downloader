@@ -9,7 +9,11 @@ YEAR = '2025'
 
 
 def resume_workbook(rows, npwp=NPWP, year=2025):
-    """Build one minimal workbook with the real administrative layout."""
+    """Build one minimal workbook with the real administrative layout.
+
+    ``rows`` uses the published index values: 'Jenis Pajak' tax labels,
+    'Masa Pajak' caption text and 'Model SPT' model text as captured.
+    """
     from openpyxl import Workbook
     from coretax_resume_layout import AUDIT_HEADERS, INDEX_HEADERS, LABELS
 
@@ -32,8 +36,8 @@ def resume_workbook(rows, npwp=NPWP, year=2025):
     return wb
 
 
-def index_row(number, tax='SPT Masa PPN', period='2025-01', model='Normal'):
-    return (number, tax, 'Normal', period, model, 'Submitted', 'Bukti',
+def index_row(number, tax='PPN', period='Januari 2025', model='Normal'):
+    return (number, tax, 'Normal', period, model, 'Submitted', 'Bukti Penerimaan',
             '20-01-2025', 'OK', 'Bagian', 'https://synthetic.invalid/case')
 
 
@@ -46,10 +50,12 @@ def downloads(tmp_path, monkeypatch):
     return tmp_path
 
 
-def write_resume(downloads, rows, npwp=NPWP, year=YEAR, taxpayer='Synthetic'):
+def write_resume(downloads, rows, npwp=NPWP, year=YEAR, taxpayer='Synthetic',
+                 scope_npwp=None, scope_year=None):
     folder = downloads / f'{npwp} - {taxpayer}' / year
     folder.mkdir(parents=True, exist_ok=True)
-    workbook = resume_workbook(rows, npwp=npwp, year=int(year))
+    workbook = resume_workbook(rows, npwp=scope_npwp or npwp,
+                               year=int(scope_year or year))
     try:
         workbook.save(folder / 'resume.xlsx')
     finally:
@@ -90,13 +96,13 @@ def test_resume_path_refuses_malformed_scope(downloads, npwp, year):
         resolve_resume_path(npwp, year)
 
 
-def test_resume_reader_streams_parsed_rows_in_chunks(downloads):
+def test_resume_reader_streams_parsed_rows_in_verified_chunks(downloads):
     from spt_desktop.audit_program_resume import CHUNK_ROWS, run_resume_reader
 
-    rows = [index_row(number, tax='SPT Masa PPN' if number % 2 else 'SPT Tahunan PPh Badan',
-                      period=f'2025-{number % 12 + 1:02d}',
+    rows = [index_row(number, tax='PPN' if number % 2 else 'PPh Badan',
+                      period=f'{number % 12 + 1:02d}022025' if number % 2 else 'Maret 2025',
                       model='Pembetulan 1' if number % 2 == 0 else 'Normal')
-            for number in range(1, CHUNK_ROWS + 51)]
+            for number in range(1, CHUNK_ROWS + 6)]
     write_resume(downloads, rows)
     events = []
 
@@ -106,23 +112,56 @@ def test_resume_reader_streams_parsed_rows_in_chunks(downloads):
     code = run_resume_reader(NPWP, YEAR, 'synthetic-job', emit, lambda: False)
     assert code == 0
     chunks = [event for event in events if event['type'] == 'resume_rows']
-    assert [len(chunk['rows']) for chunk in chunks] == [CHUNK_ROWS, 50]
+    assert [len(chunk['rows']) for chunk in chunks] == [CHUNK_ROWS, 5]
+    assert [chunk['index'] for chunk in chunks] == [0, 1]
     assert all(chunk['stage'] == 'audit_program' for chunk in chunks)
+    assert all(chunk['total_rows'] == len(rows) and chunk['chunk_count'] == 2
+               for chunk in chunks)
+    assert all(chunk['year_basis'] == 'period' for chunk in chunks)
     assert all(event['job_id'] == 'synthetic-job' for event in events)
     parsed = [row for chunk in chunks for row in chunk['rows']]
-    assert parsed[0] == {'tax': 'SPT Masa PPN', 'period': '2025-02'}
-    assert parsed[1] == {'tax': 'SPT Tahunan PPh Badan', 'period': '2025-03',
-                         'amendment': True}
+    assert parsed[0] == {'tax': 'PPN', 'period': '2025-02'}
+    assert parsed[1] == {'tax': 'PPh Badan', 'period': '2025-03', 'amendment': True}
     assert all(set(row) <= {'tax', 'period', 'amendment'} for row in parsed)
     terminal = events[-1]
     assert terminal['type'] == 'terminal' and terminal['status'] == 'COMPLETE'
     assert terminal['percent'] == 100 and terminal['output'] is None
 
 
-def test_resume_reader_skips_rows_without_usable_tax_text(downloads):
+def test_resume_reader_parses_only_unambiguous_single_month_masa(downloads):
     from spt_desktop.audit_program_resume import run_resume_reader
 
-    write_resume(downloads, [index_row(1, tax='   '), index_row(2)])
+    rows = [
+        index_row(1, period='Januari 2025'),
+        index_row(2, period='02022025'),
+        index_row(3, period='03042025'),
+        index_row(4, period='Januari - Desember 2025'),
+        index_row(5, period='2025'),
+        index_row(6, period='Februari 2023 - Januari 2024'),
+        index_row(7, period='Bukan masa'),
+    ]
+    write_resume(downloads, rows)
+    events = []
+    code = run_resume_reader(NPWP, YEAR, 'synthetic-job', events.append, lambda: False)
+    assert code == 0
+    parsed = [row for event in events if event['type'] == 'resume_rows'
+              for row in event['rows']]
+    assert parsed == [
+        {'tax': 'PPN', 'period': '2025-01'},
+        {'tax': 'PPN', 'period': '2025-02'},
+        {'tax': 'PPN'},
+        {'tax': 'PPN'},
+        {'tax': 'PPN'},
+        {'tax': 'PPN'},
+        {'tax': 'PPN'},
+    ]
+
+
+def test_resume_reader_skips_rows_without_usable_tax_text(downloads):
+    from spt_desktop.audit_program_resume import MAX_TAX_TEXT, run_resume_reader
+
+    write_resume(downloads, [index_row(1, tax='   '), index_row(2),
+                             index_row(3, tax='PPh ' + 'x' * MAX_TAX_TEXT)])
     events = []
     code = run_resume_reader(NPWP, YEAR, 'synthetic-job', events.append, lambda: False)
     assert code == 0
@@ -130,20 +169,31 @@ def test_resume_reader_skips_rows_without_usable_tax_text(downloads):
               for row in event['rows']]
     # Full-dict comparison including absent keys: a non-amendment row carries
     # no 'amendment' key and a well-formed masa keeps 'period'.
-    assert parsed == [{'tax': 'SPT Masa PPN', 'period': '2025-01'}]
+    assert parsed == [{'tax': 'PPN', 'period': '2025-01'}]
     assert all(set(row) == {'tax', 'period'} for row in parsed)
 
 
-def test_resume_reader_refuses_a_scope_mismatch_workbook(downloads):
+def test_resume_reader_refuses_a_verified_scope_mismatch_workbook(downloads):
+    """The workbook lives under the requested folder but records another NPWP."""
     from spt_desktop.audit_program_resume import run_resume_reader
 
-    write_resume(downloads, [index_row(1)], npwp='0000000000000002')
+    write_resume(downloads, [index_row(1)], scope_npwp='0000000000000002')
     events = []
     code = run_resume_reader(NPWP, YEAR, 'synthetic-job', events.append, lambda: False)
     assert code == 1
     assert [event for event in events if event['type'] == 'resume_rows'] == []
     terminal = events[-1]
     assert terminal['type'] == 'terminal' and terminal['status'] == 'ERROR'
+
+
+def test_resume_reader_refuses_a_verified_year_mismatch_workbook(downloads):
+    from spt_desktop.audit_program_resume import run_resume_reader
+
+    write_resume(downloads, [index_row(1)], scope_year='2024')
+    events = []
+    code = run_resume_reader(NPWP, YEAR, 'synthetic-job', events.append, lambda: False)
+    assert code == 1
+    assert [event for event in events if event['type'] == 'resume_rows'] == []
 
 
 def test_resume_reader_reports_a_missing_resume_as_error(downloads):
@@ -156,10 +206,25 @@ def test_resume_reader_reports_a_missing_resume_as_error(downloads):
     assert terminal['type'] == 'terminal' and terminal['status'] == 'ERROR'
 
 
+def test_resume_reader_emits_one_declared_chunk_for_an_empty_index(downloads):
+    from spt_desktop.audit_program_resume import run_resume_reader
+
+    write_resume(downloads, [])
+    events = []
+    code = run_resume_reader(NPWP, YEAR, 'synthetic-job', events.append, lambda: False)
+    assert code == 0
+    chunks = [event for event in events if event['type'] == 'resume_rows']
+    assert len(chunks) == 1
+    assert chunks[0]['rows'] == []
+    assert chunks[0]['total_rows'] == 0 and chunks[0]['chunk_count'] == 1
+    assert chunks[0]['index'] == 0 and chunks[0]['year_basis'] == 'period'
+    assert events[-1]['status'] == 'COMPLETE'
+
+
 def test_resume_reader_honours_cancellation_between_chunks(downloads):
     from spt_desktop.audit_program_resume import CHUNK_ROWS, run_resume_reader
 
-    write_resume(downloads, [index_row(number) for number in range(1, CHUNK_ROWS + 51)])
+    write_resume(downloads, [index_row(number) for number in range(1, CHUNK_ROWS + 6)])
     checks = {'count': 0}
 
     def check_cancel():
