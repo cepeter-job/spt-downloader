@@ -162,22 +162,25 @@ def _live_section_entries(entries, now):
 def _quarantined_values(live):
     """Keep one caption per code, quarantining every ambiguous mapping.
 
-    A caption claimed by several distinct codes, or a code claiming several
-    distinct captions, is ambiguous: every mapping involved is skipped so the
-    kept set never depends on the response order, while exact duplicates
-    (same code and caption) still collapse.
+    A caption claimed by several distinct codes, a code claiming several
+    distinct captions, or a caption equal to a different active code is
+    ambiguous: every mapping involved is skipped so the kept set never
+    depends on the response order, while exact duplicates (same code and
+    caption) still collapse. A caption equal to its own code stays supported.
     """
     code_captions = {}
     caption_codes = {}
     for entry in live:
         code_captions.setdefault(entry.code, set()).add(entry.caption)
         caption_codes.setdefault(entry.caption, set()).add(entry.code)
+    codes = {entry.code for entry in live}
     values = {}
     skipped = 0
     for entry in live:
         if (len(code_captions[entry.code]) > 1
                 or len(caption_codes[entry.caption]) > 1
-                or entry.code in values):
+                or entry.code in values
+                or (entry.caption != entry.code and entry.caption in codes)):
             skipped += 1
             continue
         values[entry.code] = entry.caption
@@ -198,10 +201,11 @@ def catalog_entries(reference, now=None):
     entry is skipped with a per-section warning diagnostic (section name and
     skipped count, never entry content) while structurally invalid input still
     refuses the whole sync with the strict 'catalog' reason. A caption claimed
-    by several distinct codes, or a code claiming several distinct captions,
-    is ambiguous: every mapping involved is quarantined so the kept set never
-    depends on the response order, while exact duplicates (same code and
-    caption) still collapse.
+    by several distinct codes, a code claiming several distinct captions, or a
+    caption equal to a different active code is ambiguous: every mapping
+    involved is quarantined so the kept set never depends on the response
+    order, while exact duplicates (same code and caption) still collapse and
+    a caption equal to its own code stays supported.
     """
     if not isinstance(reference, dict) or set(reference) != set(REFERENCE_TYPE_NAMES):
         raise AuditCatalogError('catalog')
@@ -236,7 +240,11 @@ def _validate(entries, *, complete):
         for code, caption in values.items():
             if (not isinstance(code, str) or code != code.strip()
                     or not _CODE.fullmatch(code)
-                    or not _valid_label(caption) or caption in captions):
+                    or not _valid_label(caption) or caption in captions
+                    or (caption in values and caption != code)):
+                # A caption equal to a different active key would let caption
+                # lookup resolve that key to the wrong code; a caption equal
+                # to its own key stays supported.
                 raise AuditCatalogError('catalog')
             captions.add(caption)
 

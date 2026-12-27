@@ -351,13 +351,18 @@ expiry is compared timezone-aware: a `ValidTo` ending in `Z` is UTC, an
 explicit offset is kept, and a naive stamp is read as Coretax server-local
 WIB. One expired, duplicated, invalid-label or ambiguous entry is skipped with
 a per-section warning diagnostic carrying the section name and skipped count
-(never entry content): a caption claimed by several distinct codes, or a code
-claiming several distinct captions, is quarantined as a whole — every mapping
-involved is excluded — so the kept catalog never depends on the response
-order, while exact duplicates (same code and caption) still collapse; a
+(never entry content): a caption claimed by several distinct codes, a code
+claiming several distinct captions, or a caption equal to a different active
+code in the same section is quarantined as a whole — every mapping involved
+is excluded — so the kept catalog never depends on the response order, while
+exact duplicates (same code and caption) still collapse and a caption equal
+to its own code stays supported; a
 section left without live entries still refuses the
 whole sync with the fixed `catalog` reason and names the section in the
-diagnostic.
+diagnostic. Catalog validation refuses the same cross-namespace collision (a
+caption equal to a different active key) in persisted catalogs too, both when
+staging or saving a refresh and when loading the bundled or workspace file, so
+a stored raw code can never be remapped through a colliding caption.
 
 The bundled `resources/audit-program-catalog-default.json` supplies the
 reviewed default captions. Catalog-aware validation and payload mapping use the

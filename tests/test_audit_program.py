@@ -1,6 +1,7 @@
 """Synthetic coverage of audit program draft boundaries."""
 
 import json
+from datetime import datetime
 
 import pytest
 
@@ -11,6 +12,30 @@ CASE_URL = (
     'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
     '00000000-0000-4000-8000-000000000001'
 )
+
+
+def synthetic_sections():
+    """One complete synthetic catalog with no bundled-catalog dependency."""
+    return {
+        'working_papers': {'WP_A': 'Kertas Kerja Sintetis'},
+        'return_sheet_types': {'TYPE_A': 'Caption A', 'TYPE_B': 'Caption B'},
+        'methods': {'METHOD_A': 'Metode Sintetis'},
+        'techniques': {'TECH_A': 'Teknik Sintetis'},
+        'document_versions': {'Normal': 'Normal'},
+        'audit_purposes': {'COMPLIANCE': 'Menguji Kepatuhan'},
+    }
+
+
+def synthetic_reference(sections):
+    from spt_desktop.audit_program_catalog import REFERENCE_TYPES
+
+    return [
+        {'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
+             'ParameterData': None}
+            for code, caption in sections[section].items()]}
+        for section, kind in REFERENCE_TYPES.items()
+    ]
 
 
 def draft():
@@ -248,6 +273,99 @@ def test_catalog_digest_tracks_catalog_changes():
     changed = copy.deepcopy(entries)
     changed['methods']['AUDIT_METHODS_01'] = 'Langsung lain'
     assert catalog_digest(changed) != digest
+
+
+def test_sync_quarantines_caption_matching_a_different_active_key(monkeypatch):
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import catalog_entries, parse_reference
+
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    sections = synthetic_sections()
+    sections['techniques'] = {'TYPE_A': 'Caption A', 'TYPE_B': 'TYPE_A'}
+    payload = synthetic_reference(sections)
+    forward = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    forward_records = list(records)
+    records.clear()
+    for group in payload:
+        group['Details'].reverse()
+    backward = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    backward_records = list(records)
+    # TYPE_B's caption equals the different active key TYPE_A: the colliding
+    # mapping is quarantined in both response orders, so the caption table can
+    # never resolve canonical TYPE_A to TYPE_B while TYPE_A keeps its caption.
+    assert forward == backward
+    assert forward['techniques'] == {'TYPE_A': 'Caption A'}
+    assert forward_records == backward_records
+    assert forward_records[0][0] == 'audit_program.catalog_entry_skipped'
+    assert forward_records[0][1]['audit_program_catalog_section'] == 'techniques'
+    assert forward_records[0][1]['audit_program_catalog_skipped'] == 1
+
+
+def test_persisted_catalog_refuses_caption_matching_a_different_active_key(tmp_path):
+    from spt_desktop.audit_program_catalog import (
+        AuditCatalogError, load_catalog, load_bundled_catalog, save_catalog,
+    )
+
+    entries = synthetic_sections()
+    entries['techniques'] = {'TYPE_A': 'Caption A', 'TYPE_B': 'TYPE_A'}
+    with pytest.raises(AuditCatalogError, match='catalog'):
+        save_catalog(tmp_path, entries)
+    document = {'version': 1, 'entries': entries}
+    (tmp_path / 'audit-program-catalog.json').write_text(
+        json.dumps(document), encoding='utf-8')
+    # A persisted catalog holding the collision is refused on load too: the
+    # local section falls back to the bundled defaults instead of resolving
+    # canonical TYPE_A to TYPE_B through the caption table.
+    assert load_catalog(tmp_path)['techniques'] == load_bundled_catalog()['techniques']
+
+
+def test_raw_return_code_round_trips_through_draft_load_and_post(tmp_path):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, load_draft, save_draft
+    from spt_desktop.audit_program_payload import _return_code
+
+    catalog = synthetic_sections()
+    paper = 'Kertas Kerja Sintetis'
+    original = AuditDraft(
+        case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12', working_papers=(paper,),
+        positions=(AuditPosition(paper, 'TYPE_A', 'EWS_ICT_CI_GTS_TOT01_ACC01'),),
+    )
+    save_draft(tmp_path / 'draft.json', original, catalog=catalog)
+    record = json.loads((tmp_path / 'draft.json').read_text(encoding='utf-8'))
+    # The raw code is stored as the pair's stable code, not as a caption.
+    assert record['positions'][0]['return_type'] == {'code': 'TYPE_A', 'caption': 'TYPE_A'}
+    loaded = load_draft(tmp_path / 'draft.json', catalog=catalog)
+    assert loaded.positions[0].return_type == 'Caption A'
+    # Posting resolves the loaded caption back to the raw code, never to a
+    # different key, because the catalog refuses cross-namespace collisions.
+    assert _return_code(loaded.positions[0].return_type, catalog) == 'TYPE_A'
+
+
+def test_self_code_caption_stays_supported_end_to_end(tmp_path):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, load_draft, save_draft
+    from spt_desktop.audit_program_catalog import catalog_entries, parse_reference
+
+    sections = synthetic_sections()
+    sections['techniques'] = {'TYPE_A': 'TYPE_A'}
+    result = catalog_entries(
+        parse_reference(synthetic_reference(sections)), now=datetime(2026, 1, 1))
+    # A caption equal to its own key is not a cross-namespace collision.
+    assert result['techniques'] == {'TYPE_A': 'TYPE_A'}
+
+    catalog = synthetic_sections()
+    catalog['return_sheet_types'] = {'TYPE_A': 'TYPE_A'}
+    paper = 'Kertas Kerja Sintetis'
+    original = AuditDraft(
+        case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12', working_papers=(paper,),
+        positions=(AuditPosition(paper, 'TYPE_A', 'EWS_ICT_CI_GTS_TOT01_ACC01'),),
+    )
+    path = tmp_path / 'draft.json'
+    save_draft(path, original, catalog=catalog)
+    loaded = load_draft(path, catalog=catalog)
+    assert loaded.positions[0].return_type == 'TYPE_A'
 
 
 @pytest.mark.parametrize('suffix', ('?next=1', '#doc', '/'))
