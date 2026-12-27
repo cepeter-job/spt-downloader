@@ -542,21 +542,19 @@ def test_direct_tail_verification_clamps_concurrency_bound():
 
 
 def test_direct_tail_verification_honors_stop_before_next_batch(monkeypatch):
-    import coretax_browser
-    from coretax_browser import CaptureCancelled
+    from coretax_browser import CaptureCancelled, _stage_verified_direct_page
 
     fixture = _canned_direct_tail(row_count=7, page_size=2)
     transport = _CannedReplyTransport(fixture['replies'])
     staged_pages = []
-    original = coretax_browser._stage_verified_direct_page
 
     def stage_spy(*args, **kwargs):
-        result = original(*args, **kwargs)
+        result = _stage_verified_direct_page(*args, **kwargs)
         if result[1] is None:
             staged_pages.append(True)
         return result
 
-    monkeypatch.setattr(coretax_browser, '_stage_verified_direct_page', stage_spy)
+    monkeypatch.setattr('coretax_browser._stage_verified_direct_page', stage_spy)
 
     def check_cancel():
         if len(staged_pages) >= 2:
