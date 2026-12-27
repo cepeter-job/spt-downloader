@@ -3,9 +3,9 @@ from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import re
 from urllib.parse import urlsplit
 
-from coretax_corporate_projection import (
-    _L3_B_TAX_TYPE_BARE_LABELS, _active_grid_payload, _l3_integer,
-    project_l3_domestic_row,
+from coretax_corporate_projection import _active_grid_payload
+from coretax_corporate_projection_l3 import (
+    _L3_B_TAX_TYPE_BARE_LABELS, _l3_integer, project_l3_domestic_row,
 )
 from coretax_json import ORIGIN, _UnsupportedMetadata, _corporate_json
 

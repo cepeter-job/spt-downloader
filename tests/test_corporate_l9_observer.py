@@ -7,7 +7,7 @@ import pytest
 
 import coretax_browser as driver
 import coretax_corporate as observer
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l9 as l9_slice
 import coretax_json as adapter
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
 from conftest import pin_override
@@ -27,11 +27,11 @@ class Fixture(BaseFixture):
         monkeypatch.setattr(driver, 'CIT_SOURCE_SHA256', self.pins[ASSET])
         current = corpus.current_form()
         current['MainFormData']['IsMigrated'] = migrated
-        current[projection.L9_ROOT] = payload_form()
+        current[l9_slice.L9_ROOT] = payload_form()
         self.raw = corpus.primary(current)['body']
 
     def route(self, route):
-        if route.request.url in {url for _, url in projection.L9_GRIDS}:
+        if route.request.url in {url for _, url in l9_slice.L9_GRIDS}:
             self.requests.append((route.request.url, route.request.method))
             request = route.request.post_data_json
             assert request['ReturnSheetRecordId'] == corpus.RECORD_ID
@@ -50,7 +50,7 @@ class Fixture(BaseFixture):
 
     def detail(self):
         grids = []
-        for name, endpoint in projection.L9_GRIDS:
+        for name, endpoint in l9_slice.L9_GRIDS:
             family = endpoint.rsplit('-', 2)[1]
             group = name.rsplit('/', 1)[1]
             config = html.escape(json.dumps({'endpoint': endpoint, 'group': group}), quote=True)
@@ -177,7 +177,7 @@ def test_actual_observer_custody_and_partial_candidate_cannot_bypass_fallback(
                 assert result['eligible'] and result['coverage']['complete'], result['reason']
                 section, = [s for s in result['sections'] if s['name'] == 'L9']
                 assert section['projection_complete'] is False and len(section['tables']) == 13
-                assert section['unprojected_grids'] == [name for name, _ in projection.L9_GRIDS]
+                assert section['unprojected_grids'] == [name for name, _ in l9_slice.L9_GRIDS]
                 assert adapter.has_audit_dump_tables([section])
             assert fallback == [True] and native['detail_source']['used'] == 'dom'
             assert native['sections'] == [{'name': 'DOM-FALLBACK-SENTINEL'}]

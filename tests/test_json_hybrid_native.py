@@ -194,7 +194,7 @@ class NativeFixture:
         if self.groups:
             l4 = self.grid_html('rshshr-citr-l4-grid1', '/loadcit/l4-table-a-grid',
                  {'ReturnSheetRecordId': corpus.RECORD_ID, 'PeriodYear': '2025'}, 'SYNTHETIC L4')
-            from coretax_corporate_projection import L4_A_HEADERS, L4_B_HEADERS
+            from coretax_corporate_projection_l4 import L4_A_HEADERS, L4_B_HEADERS
             l4 = l4.replace('<p-table', '<ui-grid><p-table').replace(
                 '</p-table>', '</p-table></ui-grid>')
             l4 = l4.replace('<th>Value</th>', ''.join('<th>' + h + '</th>' for h in L4_A_HEADERS))

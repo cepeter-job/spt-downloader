@@ -12,7 +12,7 @@ import openpyxl
 
 import coretax
 import coretax_browser as driver
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l1d as l1d_slice
 import coretax_json as native_json
 import support_json_corpus as corpus
 import test_corporate_l1d_native as l1d_native
@@ -59,7 +59,7 @@ def project(raw, *, migrated=False, body_layout=UNSET, headers=None, spans=None)
     before = deepcopy((raw, captured, bound_headers, bound_spans))
     options = {} if body_layout is UNSET else {'body_layout': body_layout}
     try:
-        return projection.project_l1d(captured, migrated=migrated, headers=bound_headers,
+        return l1d_slice.project_l1d(captured, migrated=migrated, headers=bound_headers,
             footer_spans=bound_spans, tax_type='ICT_RCIT', locale='id-ID',
             timezone_name='Asia/Jakarta', **options)
     finally:

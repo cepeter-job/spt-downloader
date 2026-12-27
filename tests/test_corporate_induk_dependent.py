@@ -8,6 +8,8 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_induk as induk_slice
+import coretax_corporate_projection_l4 as l4_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_induk_rate import inputs as rate_inputs
@@ -47,13 +49,13 @@ def inputs(monkeypatch, *, value=None, active=False, callback=True):
         originals = original_packets()
         prior = json.loads(originals[0]['body'])['Payload']
         l4 = json.loads(prior['CurrentFormData'], parse_int=corpus.Number,
-                        parse_float=corpus.Number)[projection.L4_ROOT]
+                        parse_float=corpus.Number)[l4_slice.L4_ROOT]
         l4['TotalGrossIncome'] = corpus.Number('1000')
         for row in l4['ListOfIncomeExcludedFromIncomeTax']:
             row['GrossIncome'] = corpus.Number('500')
         current = json.loads(value['Payload']['CurrentFormData'], parse_int=corpus.Number,
                              parse_float=corpus.Number)
-        current[projection.L4_ROOT] = l4
+        current[l4_slice.L4_ROOT] = l4
         value['Payload']['CurrentFormData'] = corpus.wire(current)
         form = populated_bindings()[1]
         form['projection']['builds'] = deepcopy(forms[0]['projection']['builds'])
@@ -138,7 +140,7 @@ def test_unproved_lifecycle_or_facility_stays_partial(monkeypatch, defect):
         current = json.loads(value['Payload']['CurrentFormData'], parse_int=adapter._CorporateNumber,
                              parse_float=adapter._CorporateNumber)
         current['L13CListOfTaxFacilityOfCorporateIncomeTaxReduction'] = {'Other': None}
-        result = projection._induk_dependent_operands(current, {'sequence': 1}, [], {})
+        result = induk_slice._induk_dependent_operands(current, {'sequence': 1}, [], {})
         assert 'TotalIncomeTaxDeduction' not in result
         return
     raw, record, forms = inputs(monkeypatch, value=value)

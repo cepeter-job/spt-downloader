@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from coretax_corporate_projection import project_countries
+from coretax_corporate_projection_l11c import project_countries
 from coretax_json import _UnsupportedMetadata
 from coretax_pph21_json_bindings import project_pph21_references
 from coretax_unifikasi_json import project_references

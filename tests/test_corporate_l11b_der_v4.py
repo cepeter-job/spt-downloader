@@ -6,7 +6,7 @@ from openpyxl import load_workbook
 
 import coretax
 import coretax_browser as driver
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11b as l11b_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_l11b_controls import inputs, decode
@@ -27,7 +27,7 @@ def test_der_v4_source_contract_and_workbook(tmp_path, monkeypatch, debt, equity
         source[key] = source[key][:1]
         source[key][0]['Average'] = adapter._CorporateNumber(amount)
     raw = packet(source)
-    forms[-1]['projection']['kind'] = projection.L11B_DER_KIND
+    forms[-1]['projection']['kind'] = l11b_slice.L11B_DER_KIND
     result, section, report = decode(raw, record, forms)
     receipt = report['der_display']
     assert receipt['status'] == status and receipt.get('display') == display
@@ -65,7 +65,7 @@ def test_der_v4_source_contract_and_workbook(tmp_path, monkeypatch, debt, equity
 
 def test_hidden_part_ii_is_not_an_unmapped_der(monkeypatch):
     raw, record, forms = inputs(monkeypatch, part_ii=False)
-    forms[-1]['projection']['kind'] = projection.L11B_DER_KIND
+    forms[-1]['projection']['kind'] = l11b_slice.L11B_DER_KIND
     _, section, report = decode(raw, record, forms)
     assert report['der_display'] == section['l11b_der_display'] == {'status': 'hidden'}
     assert section['projection_complete'] is True
@@ -74,7 +74,7 @@ def test_hidden_part_ii_is_not_an_unmapped_der(monkeypatch):
 @pytest.mark.parametrize('target', ['section', 'report', 'original'])
 def test_der_receipt_mutation_refused(monkeypatch, target):
     raw, record, forms = inputs(monkeypatch, exact=False)
-    forms[-1]['projection']['kind'] = projection.L11B_DER_KIND
+    forms[-1]['projection']['kind'] = l11b_slice.L11B_DER_KIND
     result, section, report = decode(raw, record, forms)
     if target == 'section':
         section['l11b_der_display'] = {'status': 'hidden'}

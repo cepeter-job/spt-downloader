@@ -4,6 +4,7 @@ Only slots whose payload control is proven may be projected. The reviewed
 template's derived captions stay unprojected, so the section must report itself
 as partial instead of claiming a complete worksheet.
 """
+import coretax_corporate_projection_induk as induk_slice
 from copy import deepcopy
 import importlib
 
@@ -49,7 +50,7 @@ def main_form(**overrides):
 
 
 def project(form=None, **overrides):
-    helper = getattr(module(), 'project_induk', None)
+    helper = getattr(induk_slice, 'project_induk', None)
     assert callable(helper), 'Missing reviewed Induk identity projection'
     options = {'tax_type': 'ICT_RCIT'}
     options.update(overrides)
@@ -57,7 +58,7 @@ def project(form=None, **overrides):
 
 
 def declared():
-    return getattr(module(), 'INDUK_IDENTITY_FIELDS', None)
+    return getattr(induk_slice, 'INDUK_IDENTITY_FIELDS', None)
 
 
 def test_identity_projection_matches_the_reviewed_template_slots():

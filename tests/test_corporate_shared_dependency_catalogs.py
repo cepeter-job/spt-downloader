@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import coretax_corporate_projection as projection
+import coretax_corporate_projection_l11c as l11c_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
@@ -50,7 +50,7 @@ def test_original_singleton_bytes_survive_capture_both_readers_and_native_adapte
     assert any(e.get('reference_catalog') == kind for e in result['provenance']['events'])
     original = adapter._corporate_json(raw)['Payload']
     before = deepcopy(original)
-    projected = projection._project_corporate_catalog(original, kind=kind)
+    projected = l11c_slice._project_corporate_catalog(original, kind=kind)
     assert projected['lookups'] == {'SYN_CODE': 'A SYNTHETIC FIRST'}
     assert projected['selected']['SYN_CODE']['path'] == [0, 'Details', 1, 'CodeDescription']
     assert projected['requires_vendor'] and original == before
@@ -131,16 +131,16 @@ def test_ordinary_dependencies_keep_display_index_active_version_and_attempt_clo
     clock = {'attempt': corpus.ATTEMPT, 'start_ms': 1794873600000,
              'end_ms': 1794873601000, 'timezone': 'Asia/Jakarta'}
     before = deepcopy(value)
-    result = projection._project_corporate_catalog(value, kind=kind, clock_interval=clock)
+    result = l11c_slice._project_corporate_catalog(value, kind=kind, clock_interval=clock)
     assert result['lookups'] == {'SYN_CODE': 'Z SYNTHETIC LATER'}
     assert result['selected']['SYN_CODE']['clock_interval'] == clock
     assert result['selected']['SYN_CODE']['catalog_order_rule'] == 'reviewed-cache-display-index-integer'
     assert value == before
     with pytest.raises(adapter._UnsupportedMetadata, match='clock_dependent'):
-        projection._project_corporate_catalog(value, kind=kind)
+        l11c_slice._project_corporate_catalog(value, kind=kind)
     clock['end_ms'] = 1830000000000
     with pytest.raises(adapter._UnsupportedMetadata, match='unstable'):
-        projection._project_corporate_catalog(value, kind=kind, clock_interval=clock)
+        l11c_slice._project_corporate_catalog(value, kind=kind, clock_interval=clock)
 
 
 def test_position_first_ordered_find_is_not_active_version_selection():
@@ -149,7 +149,7 @@ def test_position_first_ordered_find_is_not_active_version_selection():
     rows[1].update(ValidFrom='2020-01-01', ValidTo='2021-01-01')
     # A sorts before Z, even though its validity ended. Position never invokes
     # getActiveReferenceDataValue. L2 separately refuses requires_vendor=True.
-    result = projection._project_corporate_catalog(value, kind='RELATED_PERSON_TYPE')
+    result = l11c_slice._project_corporate_catalog(value, kind='RELATED_PERSON_TYPE')
     chosen = result['selected']['SYN_CODE']
     assert result['lookups'] == {'SYN_CODE': 'A SYNTHETIC FIRST'}
     assert chosen['rule'] == 'reviewed-related-person-first-ordered-code-match'
@@ -157,11 +157,11 @@ def test_position_first_ordered_find_is_not_active_version_selection():
     assert result['requires_vendor'] and 'clock_interval' not in chosen
     rows[0]['ParameterData'] = '{"DisplayIndex":1}'
     rows[1]['ParameterData'] = '{"DisplayIndex":2}'
-    reordered = projection._project_corporate_catalog(value, kind='RELATED_PERSON_TYPE')
+    reordered = l11c_slice._project_corporate_catalog(value, kind='RELATED_PERSON_TYPE')
     assert reordered['lookups'] == {'SYN_CODE': 'Z SYNTHETIC LATER'}
     assert reordered['selected']['SYN_CODE']['path'] == [0, 'Details', 0, 'CodeDescription']
     value[0]['Details'] = [rows[1]]
-    unique = projection._project_corporate_catalog(value, kind='RELATED_PERSON_TYPE')
+    unique = l11c_slice._project_corporate_catalog(value, kind='RELATED_PERSON_TYPE')
     assert unique['lookups'] == {'SYN_CODE': 'A SYNTHETIC FIRST'}
     assert not unique['requires_vendor']
 
@@ -173,14 +173,14 @@ def test_new_dependencies_use_original_sequence_inventory_and_earliest_packet(ki
     packets[9]['event']['sequence'] = 9
     refs[0]['sequences'] = [9, 2]
     before = deepcopy((event, packets, refs))
-    result = projection.bind_corporate_reference_catalogs(refs, dict(reversed(list(packets.items()))),
+    result = l11c_slice.bind_corporate_reference_catalogs(refs, dict(reversed(list(packets.items()))),
         kinds=(kind,), event=event, builds=L11C_PINS)
     assert result[kind]['source']['sequence'] == 2 and result[kind]['sequences'] == [2, 9]
     assert result[kind]['lookups'] == {'SYN_CODE': 'A SYNTHETIC FIRST'}
     assert (event, packets, refs) == before
     refs[0]['sequences'] = [9]
     with pytest.raises(adapter._UnsupportedMetadata, match='missing_or_failed'):
-        projection.bind_corporate_reference_catalogs(refs, packets, kinds=(kind,), event=event, builds=L11C_PINS)
+        l11c_slice.bind_corporate_reference_catalogs(refs, packets, kinds=(kind,), event=event, builds=L11C_PINS)
 
 
 def test_closed_consumer_inventories_never_grant_unrelated_form_dependencies():
@@ -194,4 +194,4 @@ def test_closed_consumer_inventories_never_grant_unrelated_form_dependencies():
         assert all(adapter.CORPORATE_REFERENCE_REQUESTS[url] == (kind,) for kind, url in inventory.items())
     assert BASE + 'RELATED_PERSON_SUBTYPE' not in adapter.CORPORATE_REFERENCE_REQUESTS
     with pytest.raises(adapter._UnsupportedMetadata):
-        projection._project_corporate_catalog(catalog('RELATED_PERSON_SUBTYPE'), kind='RELATED_PERSON_SUBTYPE')
+        l11c_slice._project_corporate_catalog(catalog('RELATED_PERSON_SUBTYPE'), kind='RELATED_PERSON_SUBTYPE')

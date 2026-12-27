@@ -41,7 +41,7 @@ def main(value=Number('1000')):
 def project(form=None, *, main_form=None, period_year=Number('2025'), **overrides):
     spec = importlib.util.find_spec('coretax_corporate_projection')
     assert spec is not None, 'Missing source-bound corporate semantic projector'
-    helper = getattr(importlib.import_module('coretax_corporate_projection'), 'project_l7', None)
+    helper = getattr(importlib.import_module('coretax_corporate_projection_l7'), 'project_l7', None)
     assert callable(helper), 'Missing reviewed L7 projection entrypoint'
     options = {'headers': list(HEADERS), 'footer_spans': deepcopy(SPANS),
                'tax_type': 'ICT_RCIT', 'locale': 'id-ID'}

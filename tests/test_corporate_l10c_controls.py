@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
+import coretax_corporate_projection_l10c as l10c_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from test_corporate_l10c_consumer import inputs, packet
@@ -24,15 +25,15 @@ def reviewed_inputs(monkeypatch, token='true', *, empty=False, legacy=False, rot
     monkeypatch.setattr(adapter, '_current_corporate_reference_sources', lambda: tuple(builds))
     monkeypatch.setattr(adapter, 'load_build_pins', lambda: builds)
     forms[1]['projection'].update(builds=deepcopy(builds),
-                                  kind='corporate-l10c-v1' if legacy else projection.L10C_CONTROL_KIND)
+                                  kind='corporate-l10c-v1' if legacy else l10c_slice.L10C_CONTROL_KIND)
     value = json.loads(raw[0]['body'])
     current = json.loads(value['Payload']['CurrentFormData'],
                          parse_int=corpus.Number, parse_float=corpus.Number)
-    form = current[projection.L10C_ROOT]
+    form = current[l10c_slice.L10C_ROOT]
     form['DeterminationOfTransactionQuestion'] = json.loads(
         token, parse_int=corpus.Number, parse_float=corpus.Number)
     if empty:
-        form[projection.L10C_BODY] = None
+        form[l10c_slice.L10C_BODY] = None
     value['Payload']['CurrentFormData'] = corpus.wire(current)
     original = raw[0]['context']
     raw[0] = packet(value)
@@ -63,9 +64,9 @@ def decoded_controls(raw, record, forms):
 def test_reviewed_v2_keeps_exact_typed_source_and_bounded_choice(monkeypatch, token, kind, answer):
     raw, record, forms = reviewed_inputs(monkeypatch, token)
     result, section, report = decoded_controls(raw, record, forms)
-    assert report['kind'] == projection.L10C_CONTROL_KIND
+    assert report['kind'] == l10c_slice.L10C_CONTROL_KIND
     entry, = [e for e in report['values'] if e['path'] == [
-        projection.L10C_ROOT, 'DeterminationOfTransactionQuestion']]
+        l10c_slice.L10C_ROOT, 'DeterminationOfTransactionQuestion']]
     assert entry['type'] == kind
     assert entry['value'] == (token if kind == 'number' else json.loads(token))
     assert section['tables'][0]['footer'] == section['tables'][0]['footer_spans'] == []
@@ -107,9 +108,9 @@ def test_v2_saved_workbook_keeps_table_and_places_question_without_footer(tmp_pa
         assert sheet.row_dimensions[2].hidden is True
         assert not sheet.row_dimensions[3].hidden
         assert sheet['E1'].data_type == sheet['E2'].data_type == 's'
-        assert [sheet.cell(4, c).value for c in range(1, 6)] == projection.L10C_HEADERS
+        assert [sheet.cell(4, c).value for c in range(1, 6)] == l10c_slice.L10C_HEADERS
         question_row = 7 if empty else 8
-        assert sheet.cell(question_row, 1).value == projection._L10C_QUESTION
+        assert sheet.cell(question_row, 1).value == l10c_slice._L10C_QUESTION
         assert sheet.cell(question_row, 5).value == 'Tidak'
         assert sheet.cell(question_row - 1, 1).value is None
         assert f'A{question_row}:D{question_row}' in sheet.merged_cells

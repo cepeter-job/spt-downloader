@@ -85,13 +85,20 @@ def encode_run_json(value):
     return b''.join(iter_run_json_bytes(value))
 
 
+def read_bounded_bytes(stream, *, max_bytes, overflow):
+    """Read at most ``max_bytes + 1`` bytes, refusing past the bound."""
+    raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise overflow
+    return raw
+
+
 def read_run_json_bytes(path):
     """Read one run.json checkpoint without reading past the shared bound."""
     with Path(path).open('rb') as stream:
-        raw = stream.read(RUN_JSON_MAX_BYTES + 1)
-    if len(raw) > RUN_JSON_MAX_BYTES:
-        raise RunJsonTooLarge(RUN_JSON_TOO_LARGE)
-    return raw
+        return read_bounded_bytes(
+            stream, max_bytes=RUN_JSON_MAX_BYTES,
+            overflow=RunJsonTooLarge(RUN_JSON_TOO_LARGE))
 
 
 def decode_run_json(raw):
@@ -107,3 +114,23 @@ def decode_run_json(raw):
 def load_run_json(path):
     """Parse one bounded run.json checkpoint."""
     return decode_run_json(read_run_json_bytes(path))
+
+
+def read_json_checkpoint(stream, *, filename, max_bytes, other_too_large):
+    """Read one bounded JSON checkpoint from an already-owned stream.
+
+    ``run.json`` keeps the strict UTF-8 contract and the shared too-large
+    refusal; every other manifest retains byte-parsing (``json.loads``)
+    while still refusing past the caller's bound with the caller's
+    message. Custody — locked file, directory guard — stays with the
+    caller, which owns the stream. Returns ``(value, raw)`` so callers
+    can fingerprint the exact bytes read.
+    """
+    if filename == 'run.json':
+        raw = read_bounded_bytes(
+            stream, max_bytes=max_bytes,
+            overflow=RunJsonTooLarge(RUN_JSON_TOO_LARGE))
+        return decode_run_json(raw), raw
+    raw = read_bounded_bytes(
+        stream, max_bytes=max_bytes, overflow=ValueError(other_too_large))
+    return json.loads(raw), raw

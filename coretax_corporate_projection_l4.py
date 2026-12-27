@@ -12,7 +12,7 @@ from coretax_corporate_projection_base import (
     _corporate_contract_digest,
     _l3_digest_add,
     _l3_stream_digest,
-    coerce_text,
+    bind_form_codes,
 )
 from coretax_json import (
     CORPORATE_L4_FOOTER_URL,
@@ -27,6 +27,8 @@ from coretax_json import (
     _corporate_request_key,
 )
 from coretax_masa_bindings import _decimal, _evidence, _number
+
+_CODES = bind_form_codes(text_code='unsupported_corporate_l4_text')
 
 # The compatibility core stays as _core for the late-bound
 # _current_urls/_corporate_pins pin/url calls in _apply_l4 (tests monkeypatch
@@ -129,7 +131,8 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
                 or any(key not in payload or payload[key] is not None
                        for key in ('PreviousFormData', 'LastSubmittedFormData'))):
             raise _UnsupportedMetadata('unverified_corporate_l4_populated_lifecycle')
-        catalogs = _core.bind_corporate_reference_catalogs(proof['references'], reference_packets or {},
+        from coretax_corporate_projection_l11c import bind_corporate_reference_catalogs
+        catalogs = bind_corporate_reference_catalogs(proof['references'], reference_packets or {},
             kinds=L4_CATALOG_KINDS, event=event, builds=builds)
         for kind, catalog in catalogs.items():
             sequence = acquired.get(CORPORATE_L4_REFERENCE_URLS[kind])
@@ -198,7 +201,7 @@ def _apply_l4(binding, section, observed_forms, *, root, payload, record, event,
                 'rule': 'original-empty-grid-body'})
     for key in footer_keys:
         footer = auxiliary_packets[key]
-        result = _core.project_l4(root.get(L4_ROOT), footer=footer['payload'], pages=pages,
+        result = project_l4(root.get(L4_ROOT), footer=footer['payload'], pages=pages,
                             tax_type=fields['TaxTypeCode'], locale='id-ID', labels=labels)
         for entry in result['provenance']:
             source = (event if entry['source'] == 'current' else
@@ -419,8 +422,7 @@ def _l4_source_contract(form, *, pages, page_sources, footers, event, catalogs, 
             'ledger_count': count, 'ledger_digest': ledger.hexdigest()}
 
 
-def _l4_text(value):
-    return coerce_text(value, code='unsupported_corporate_l4_text')
+_l4_text = _CODES.text
 
 
 def _l4_usd(value):

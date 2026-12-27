@@ -1495,7 +1495,7 @@ class _ReferenceProvidersMixin:
             owned={'original': original_form, 'tab': tab, 'originalGrid': grid,
                    'originalTable': table, 'columns': columns})
     def acquire_induk_rate_catalog(self, form, *, check_cancel=None):
-        from coretax_corporate_projection import induk_rate_reviewed
+        from coretax_corporate_projection_induk import induk_rate_reviewed
         if not induk_rate_reviewed((self._reference_providers or {}).get('builds')):
             return None
         return self._acquire_corporate_catalogs(form, owner='rshshr-citr-main-form',
@@ -2208,7 +2208,7 @@ class _L9GroupMixin:
     def acquire_l9_group(self, table, record, endpoint, group, selector, index, max_pages,
                          check_cancel, deadline):
         """Reset the read query, not global paginator storage; use original custody."""
-        from coretax_corporate_projection import L9_GRIDS
+        from coretax_corporate_projection_l9 import L9_GRIDS
         from coretax_json import _UnsupportedMetadata
         from coretax_l3b_native import _payload, _reviewed_url
         from coretax_l9_pagination import valid_query, page_shape, plan
@@ -2371,7 +2371,9 @@ class _ReviewedGridMixin:
         from playwright.sync_api import Error as PlaywrightError
 
         from coretax_corporate_projection import (_reviewed_unfiltered_grid_query,
-            _l4_reviewed_query, _active_grid_payload, _L11A_OWNERS)
+            _active_grid_payload)
+        from coretax_corporate_projection_l4 import _l4_reviewed_query
+        from coretax_corporate_projection_l11a import _L11A_OWNERS
         from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
                                   CORPORATE_L4_GRID_URL, _UnsupportedMetadata, _corporate_integer)
         from coretax_l3b_native import _payload, _reviewed_url
@@ -2808,7 +2810,8 @@ def _l3b_guard_check(capture, guard, spec, deadline, check_cancel):
 
 
 def _l3b_footer_matches(payload, snapshot):
-    from coretax_corporate_projection import _l3_integer, _l3_usd_exact, _number
+    from coretax_corporate_projection_l3 import _l3_integer, _l3_usd_exact
+    from coretax_masa_bindings import _number
     from coretax_l3b_native import _payload
     amounts = _payload(payload)
     if not isinstance(amounts, dict) or set(amounts) != {'TaxBase', 'IncomeTax', 'IncomeTaxUsd'}:
@@ -2828,9 +2831,10 @@ class _L3bPagesMixin:
     def acquire_l3b_pages(self, table, record, max_pages, check_cancel):
         """Opt-in native acquisition; original packets still pass all v1 gates."""
         from coretax_browser import TABLE_JS
-        from coretax_corporate_projection import (
-            _L3_HEADERS, _L3_FOOTER_SPANS, _project_corporate_catalog,
+        from coretax_corporate_projection_l3 import (
+            _L3_HEADERS, _L3_FOOTER_SPANS,
         )
+        from coretax_corporate_projection_l11c import _project_corporate_catalog
         from coretax_json import CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL, _UnsupportedMetadata
         from coretax_l3b_native import (
             _NATIVE_CAPTURE_SECONDS, _NATIVE_REQUEST_MS, _payload, _reviewed_url,

@@ -15,7 +15,7 @@ from support_observer_fixture_data import (L1D_TREE_FIELDS as TREE_FIELDS, L1D_O
 
 
 def project(raw=None, *, migrated=False, headers=None, spans=None):
-    helper = getattr(importlib.import_module('coretax_corporate_projection'), 'project_l1d', None)
+    helper = getattr(importlib.import_module('coretax_corporate_projection_l1d'), 'project_l1d', None)
     assert callable(helper), 'Source-bound L1-D projector is absent'
     captured = _corporate_json(json.dumps(source() if raw is None else raw))
     before = deepcopy(captured)

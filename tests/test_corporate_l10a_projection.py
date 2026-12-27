@@ -1,3 +1,4 @@
+import coretax_corporate_projection_l10a as l10a_slice
 from conftest import pin_override
 """L10-A empty-only custody; populated descriptions remain unproved (CI-only)."""
 from copy import deepcopy
@@ -32,9 +33,9 @@ def row(**overrides):
 
 
 def project(rows, **overrides):
-    options = {'headers': list(module().L10A_HEADERS), 'tax_type': 'ICT_RCIT', 'locale': 'id-ID'}
+    options = {'headers': list(l10a_slice.L10A_HEADERS), 'tax_type': 'ICT_RCIT', 'locale': 'id-ID'}
     options.update(overrides)
-    return module().project_l10a(rows, **options)
+    return l10a_slice.project_l10a(rows, **options)
 
 
 def request(first=0):
@@ -93,11 +94,11 @@ def adapt(forms=None, packets=None, record=None):
 
 
 def test_caption_row_is_the_reviewed_grid_column_order():
-    assert module().L10A_HEADERS == [
+    assert l10a_slice.L10A_HEADERS == [
         'Nama', 'NPWP/TIN', 'Negara', 'BENTUK HUBUNGAN', 'Kegiatan Usaha', 'Jenis Transaksi',
         'NILAI TRANSAKSI (Rupiah)', 'METODE PENENTUAN HARGA TRANSFER YANG DIGUNAKAN',
         'ALASAN PENGGUNAAN METODE']
-    assert module().L10A_COLUMNS == ('Name', 'TIN', 'Country', 'RelationshipCode',
+    assert l10a_slice.L10A_COLUMNS == ('Name', 'TIN', 'Country', 'RelationshipCode',
         'BusinessActivity', 'TypeOfTransaction', 'TransactionValue', 'PricingMethod', 'ReasonPricingMethod')
 
 
@@ -131,7 +132,7 @@ def test_only_original_inert_root_and_captured_zero_grid_are_admitted(value, dat
     assert packets == before
     section, = [s for s in result['sections'] if s['name'] == 'L10-A']
     table, = section['tables']
-    assert table == {'name': 'L10-A/l10a-grid', 'headers': module().L10A_HEADERS, 'rows': [],
+    assert table == {'name': 'L10-A/l10a-grid', 'headers': l10a_slice.L10A_HEADERS, 'rows': [],
         'footer': [], 'footer_spans': [], 'body_row_count': 0, 'source_total': 0, 'complete': True}
     projection, = [p for p in result['provenance']['projections'] if p['form'] == 'L10-A']
     root = projection['source_root']
@@ -237,7 +238,7 @@ def test_semantic_route_guard_is_separately_closed_before_page_consumption():
     forms[-1]['projection']['route'] = FRAME.removesuffix('?view=true')
     event = {'frame_url': FRAME.removesuffix('?view=true'), 'component_lifetime': {}}
     with pytest.raises(_UnsupportedMetadata, match='unverified_corporate_l10a_submitted_lifecycle'):
-        module()._apply_l10a(forms[-1], {}, forms, root={},
+        l10a_slice._apply_l10a(forms[-1], {}, forms, root={},
             payload={'ReturnSheetStatusCode': 'SUBMITTED', 'ReturnSheetModel': 'NORMAL'},
             record=selected(), event=event, grid_packets={})
 
@@ -282,9 +283,9 @@ def test_page_source_requires_exact_query_and_success_not_just_same_offset():
                 'status': status, 'request_json': request() if query is None else query}}
     packets = {1: source(1, query={**request(), 'Rows': 20}), 2: source(2, successful=False),
                3: source(3, status=500), 9: source(9), 4: source(4)}
-    assert module()._l10a_page_source(packets, request())['event']['sequence'] == 4
+    assert l10a_slice._l10a_page_source(packets, request())['event']['sequence'] == 4
     with pytest.raises(_UnsupportedMetadata, match='missing_corporate_l10a_grid_response'):
-        module()._l10a_page_source({k: v for k, v in packets.items() if k < 4}, request())
+        l10a_slice._l10a_page_source({k: v for k, v in packets.items() if k < 4}, request())
 
 
 def test_changed_page_snapshot_remains_fatal_before_projection():
@@ -308,7 +309,7 @@ def test_empty_l10a_saved_workbook_has_no_fabricated_body_value(tmp_path):
     book = load_workbook(tmp_path / name)
     try:
         sheet = book['L10-A']
-        assert [sheet.cell(2, column).value for column in range(1, 10)] == module().L10A_HEADERS
+        assert [sheet.cell(2, column).value for column in range(1, 10)] == l10a_slice.L10A_HEADERS
         assert all(sheet.cell(3, column).value is None for column in range(1, 10))
         assert reports[0]['complete'] is True
         assert reports[0]['unmapped_fields'] == reports[0]['unmapped_tables'] == 0

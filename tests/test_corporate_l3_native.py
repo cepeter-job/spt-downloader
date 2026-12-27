@@ -469,7 +469,7 @@ def test_l3_final_contract_large_extended_pages_with_authoritative_footer():
 
 
 def test_l3_contract_not_derived_from_projector_output(monkeypatch):
-    import coretax_corporate_projection as projection
+    import coretax_corporate_projection_l3 as projection
     original = projection.project_l3
 
     def omit_slot(*args, **kwargs):
