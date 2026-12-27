@@ -1413,6 +1413,22 @@ class _AuditProgramSuggestions:
             parts.append(copy_text('audit_program.suggest.note.gaps'))
         return '; '.join(parts)
 
+    def _suggestion_scope_line(self):
+        """Return the visible source-scope confirmation for the dialog.
+
+        Built from the scope recorded at suggest time: the operator NPWP/year
+        the rows were read for, plus the loaded case link when one was bound.
+        """
+        scope = self._suggest_scope
+        if scope is None:
+            return ''
+        npwp, year, provenance, _catalog = scope
+        case_url = provenance[0]
+        if case_url:
+            return format_text('audit_program.suggest.scope_case',
+                               npwp=npwp, year=year, case_url=case_url)
+        return format_text('audit_program.suggest.scope', npwp=npwp, year=year)
+
     def _show_suggestions(self, suggestions):
         dialog = tk.Toplevel(self)
         self._suggestion_dialog = dialog
@@ -1436,9 +1452,13 @@ class _AuditProgramSuggestions:
         body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
-        body.rowconfigure(1, weight=1)
+        body.rowconfigure(2, weight=1)
         ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
                   wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
+        # The operator sees the provenance the suggestions were produced for;
+        # Apply re-validates it against the current window state below.
+        ttk.Label(body, text=self._suggestion_scope_line(), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=1, column=0, sticky='w')
         listbox = tk.Listbox(body, width=1, height=6, selectmode='multiple',
                              exportselection=False, font='SPTBody')
         for suggestion in suggestions:
@@ -1448,7 +1468,7 @@ class _AuditProgramSuggestions:
                 note=self._suggestion_note(suggestion)))
         for index in range(len(suggestions)):
             listbox.selection_set(index)
-        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
+        listbox.grid(row=2, column=0, sticky='nsew', pady=(self._px(6), 0))
 
         def apply():
             # Like every tracked dialog, Apply re-verifies the captured
@@ -1471,7 +1491,7 @@ class _AuditProgramSuggestions:
             dialog.destroy()
 
         controls = ttk.Frame(body, style='SPT.Card.TFrame')
-        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
+        controls.grid(row=3, column=0, sticky='e', pady=(self._px(8), 0))
         self._button(controls, 'tools.close', dialog.destroy).pack(
             side='left', padx=(0, self._px(8)))
         self._button(controls, 'audit_program.suggest.apply', apply,

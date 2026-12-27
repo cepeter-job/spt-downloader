@@ -114,6 +114,8 @@
   <string id="audit_program.suggest">Saran dari Data</string>
   <string id="audit_program.suggest.title">Saran dari Data</string>
   <string id="audit_program.suggest.note">Saran berikut hanya mengisi pilihan kertas kerja pada draf lokal. Terima atau abaikan setiap baris; tidak ada data yang dikirim ke Coretax.</string>
+  <string id="audit_program.suggest.scope">Sumber data: NPWP {npwp}, tahun pajak {year}.</string>
+  <string id="audit_program.suggest.scope_case">Sumber data: NPWP {npwp}, tahun pajak {year}, tautan kasus {case_url}.</string>
   <string id="audit_program.suggest.row">{tax}: {paper}. {note}</string>
   <string id="audit_program.suggest.note.return">Jenis SPT yang tercatat: {return_type}.</string>
   <string id="audit_program.suggest.note.missing">Jenis pajak ini tidak ditemukan pada resume.xlsx.</string>

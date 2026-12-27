@@ -55,4 +55,6 @@ DISPLAY_PARAMETERS = {
         'case_url', 'tin', 'taxpayer', 'period_start', 'period_end', 'papers', 'positions'}),
     'audit_program.suggest.row': frozenset({'tax', 'paper', 'note'}),
     'audit_program.suggest.note.return': frozenset({'return_type'}),
+    'audit_program.suggest.scope': frozenset({'npwp', 'year'}),
+    'audit_program.suggest.scope_case': frozenset({'npwp', 'year', 'case_url'}),
 }

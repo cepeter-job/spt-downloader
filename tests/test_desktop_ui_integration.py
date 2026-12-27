@@ -1,6 +1,8 @@
 """Windows runner contracts for the approved UI shell; synthetic jobs only."""
 import gc
 import json
+import time
+
 import pytest
 
 from spt_desktop.ui_copy import copy_text, format_text
@@ -3488,6 +3490,13 @@ def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(win
     dialog = next(child for child in editor.winfo_children()
                   if child.winfo_class() == 'Toplevel')
     assert dialog.title() == copy_text('audit_program.suggest.title')
+    # The dialog visibly states the source scope the rows were read for.
+    scope_line = format_text('audit_program.suggest.scope',
+                             npwp=NPWP, year='2025')
+    labels = [label for child in dialog.winfo_children()
+              for label in (child, *child.winfo_children())
+              if label.winfo_class() == 'TLabel']
+    assert scope_line in [label.cget('text') for label in labels]
     listbox = next(child for child in dialog.winfo_children()
                    for child in (child, *child.winfo_children())
                    if child.winfo_class() == 'Listbox')
@@ -3699,23 +3708,26 @@ def test_audit_program_stop_and_close_cancel_an_in_flight_resume_read(window):
     events = []
 
     def slow_read(npwp, year, *, cancelled=lambda: False):
+        # The reader passes a cancellation predicate (Event.is_set), not the
+        # Event itself; the fake polls it like the real reader thread does.
         events.append(cancelled)
-        cancelled.wait(timeout=5)
+        while not cancelled():
+            time.sleep(0.05)
         return [], 'period'
 
     controller.read_resume_rows = slow_read
     editor.suggest_button.invoke()
     root.update()
-    assert events and not events[0].is_set()
+    assert events and not events[0]()
     # The editor's Stop reaches the reader's cancel event through app.stop.
     app.stop()
     root.update()
-    assert events[0].is_set()
+    assert events[0]()
     # A second read is cancelled and reaped when the editor closes.
     editor.suggest_button.invoke()
     root.update()
-    assert len(events) == 2 and not events[1].is_set()
+    assert len(events) == 2 and not events[1]()
     app._close_audit_program()
     root.update()
-    assert events[1].is_set()
+    assert events[1]()
     assert app._audit_program_window is None
