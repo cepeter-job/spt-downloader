@@ -9,3 +9,6 @@ The proof that pages fetched directly from the submitted return match the inspec
 
 **Monitor proof**:
 The verification that an existing `monitor.xlsx` index holds exactly the literal rows the current plan expects, within the approved sheet layout, before resume may trust it.
+
+**Terminal outcome**:
+The final decided result presented for a finished job, after preserved-upload, cancellation, verification and publication rules have been applied to the worker's terminal event.
