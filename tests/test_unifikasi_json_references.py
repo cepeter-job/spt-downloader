@@ -4,7 +4,7 @@ import importlib
 import importlib.util
 import pytest
 from coretax_json import JsonSafetyError, _UnsupportedMetadata
-from support_unifikasi_references import TYPES, catalogs
+from support.support_unifikasi_references import TYPES, catalogs
 
 def feature():
     assert importlib.util.find_spec('coretax_unifikasi_json'), 'Unifikasi source bindings are not implemented'

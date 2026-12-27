@@ -5,8 +5,12 @@ case-routing page and form-render iframe, read the current form record through
 the reviewed read routes, and deliver one validated draft to the GUI through the
 private interaction channel. Save mode requests explicit confirmation with the
 verified scope, sends at most one reviewed Simpan call for the confirmed draft,
-then reads the form back to verify the reviewed fields.
+then reads the form back to verify the reviewed fields. The save refuses before
+any confirmation or write when the fresh form record no longer matches the
+stale-write digest captured at live load.
 """
+import re
+
 from coretax_browser import CaptureCancelled
 from coretax_transport import system_ca_manager
 from . import diagnostics
@@ -20,7 +24,8 @@ from .audit_program_catalog import (
     stage_catalog,
 )
 from .audit_program_payload import (
-    build_save_payload, draft_from_view_payload, preserved_data_fields,
+    _OVERLAY_KEYS, build_save_payload, draft_from_view_payload, overlay_digest,
+    overlay_diff, overlay_snapshot, preserved_data_fields,
 )
 from .auth import AuthBlocked, authenticate_owned
 from .interaction import ConsentTimeout
@@ -33,14 +38,25 @@ def _valid_account(account):
             and (not account or bool(account.strip())))
 
 
+_DIGEST = re.compile(r'[0-9a-f]{64}')
+
+
+def _valid_guard(digest, overlay):
+    return (isinstance(digest, str) and _DIGEST.fullmatch(digest) is not None
+            and isinstance(overlay, dict) and frozenset(overlay) == _OVERLAY_KEYS)
+
+
 def _valid_payload(payload):
     if not isinstance(payload, dict) or not _valid_account(payload.get('account')):
         return False
     keys = set(payload)
     if keys == {'url', 'account'}:
         return True
-    return (keys == {'url', 'account', 'mode'}
-            and payload['mode'] in ('sync_catalog', 'save'))
+    if keys == {'url', 'account', 'mode'}:
+        return payload['mode'] == 'sync_catalog'
+    return (keys == {'url', 'account', 'mode', 'digest', 'overlay'}
+            and payload['mode'] == 'save'
+            and _valid_guard(payload['digest'], payload['overlay']))
 
 
 def _receipt_ok(reply, packet):
@@ -68,9 +84,14 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             view_payload = api.view(sub_process_id, workflow_step_id)
             catalog = load_catalog(root)
             draft = draft_from_view_payload(view_payload, url, catalog=catalog)
+            # Tolerant read-side serialization: duplicate live rows travel to
+            # the editor flagged for repair; posting refuses them separately.
             packet = {'step': 'loaded',
                       'draft': draft_to_record(draft, require_positions=False,
-                                               require_papers=False, catalog=catalog)}
+                                               require_papers=False, catalog=catalog,
+                                               allow_duplicates=True),
+                      'digest': overlay_digest(view_payload),
+                      'overlay': overlay_snapshot(view_payload)}
             reply = requests.request('audit_program', packet, 5)
             if reply == {'received': False}:
                 return None
@@ -146,12 +167,16 @@ def _messages(sync, save=False):
             'complete': 'Program Pemeriksaan berhasil diposting ke Coretax.',
             'partial': 'Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.',
             'blocked': 'Posting Program Pemeriksaan belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.',
+            'stale': 'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.',
+            'duplicate_blocked': 'Posting berisi pos yang sama untuk kertas kerja, Jenis SPT, dan Pos SPT yang sama. Hapus atau perbaiki pos ganda di editor sebelum posting.',
+            'mapping_blocked': 'Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.',
             'cancelled': 'Posting Program Pemeriksaan dihentikan.',
             'error': 'Posting Program Pemeriksaan gagal.',
         }
     return {
         'complete': 'Data Program Pemeriksaan berhasil dimuat dari Coretax.',
         'blocked': 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.',
+        'mapping_blocked': 'Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.',
         'cancelled': 'Pemuatan data Program Pemeriksaan dihentikan.',
         'error': 'Pemuatan data Program Pemeriksaan gagal.',
     }
@@ -180,10 +205,11 @@ def _reviewed_fields_match(actual, expected):
             == sorted(_document_key(item) for item in expected.documents_to_borrow))
 
 
-def _request_save_confirmation(requests, url, view_payload):
+def _request_save_confirmation(requests, url, view_payload, diff):
     data = view_payload['Data']
     packet = {'step': 'confirm_save', 'case_url': url,
-              'taxpayer': data['Taxpayer'], 'tin': data['Tin']}
+              'taxpayer': data['Taxpayer'], 'tin': data['Tin'],
+              'diff': dict(diff)}
     reply = requests.request('audit_program_save', packet, 60)
     if reply == {'confirm': False}:
         return None
@@ -250,7 +276,13 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             sub_process_id, _ = portal.frame_ids()
             workflow_step_id, component_id = api.routing_binding(sub_process_id)
             view_payload = api.view(sub_process_id, workflow_step_id)
-            reply = _request_save_confirmation(requests, url, view_payload)
+            # Stale-write guard: the operator reviewed the record captured at
+            # live load. If Coretax changed the guarded scope since then, the
+            # overlay would silently delete the newer rows; refuse instead.
+            if overlay_digest(view_payload) != payload['digest']:
+                raise AuditProgramRefused('stale')
+            diff = overlay_diff(payload['overlay'], overlay_snapshot(view_payload))
+            reply = _request_save_confirmation(requests, url, view_payload, diff)
             if reply is None:
                 return 'CANCELLED'
             try:
@@ -260,14 +292,25 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             try:
                 draft = draft_from_record(reply, catalog=catalog)
             except AuditDraftError as error:
-                raise AuditProgramRefused('consent') from error
+                # A duplicate consent draft never reaches Coretax; name the
+                # reason so the operator is told to repair the rows instead of
+                # seeing the generic consent refusal.
+                raise AuditProgramRefused(
+                    'duplicate' if str(error) == 'duplicate' else 'consent') from error
+            # The consent dialog can stay open for up to a minute while
+            # another writer edits Coretax. Re-read the bound record and
+            # re-verify the stale-write digest immediately before building
+            # and dispatching the payload; never retry after a mismatch.
+            fresh_view = api.view(sub_process_id, workflow_step_id)
+            if overlay_digest(fresh_view) != payload['digest']:
+                raise AuditProgramRefused('stale')
             envelope = build_save_payload(
-                view_payload, workflow_step_id, component_id, draft, catalog=catalog)
+                fresh_view, workflow_step_id, component_id, draft, catalog=catalog)
             check_cancel()
             outcome = _save_outcome(api, envelope)
             return _classify_save_outcome(
                 outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,
-                view_payload)
+                fresh_view)
         finally:
             context.close()
 
@@ -285,6 +328,19 @@ def _save_terminal(outcome, messages):
     if outcome == 'CANCELLED':
         return 'CANCELLED', messages['cancelled'], 4, 10
     return 'BLOCKED', messages['blocked'], 3, 10
+
+
+def _refused_message(save, error, messages):
+    # An unmapped reference code means the local catalog is behind the
+    # live one; point the operator at Sync Data Coretax instead of the
+    # generic blocked copy.
+    if save and error.reason == 'stale':
+        return messages['stale']
+    if save and error.reason == 'duplicate':
+        return messages['duplicate_blocked']
+    if error.reason == 'mapping':
+        return messages.get('mapping_blocked', messages['blocked'])
+    return messages['blocked']
 
 
 def run_audit_program_load(payload, root, job_id, browser, headless, emit, check_cancel,
@@ -341,7 +397,7 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
     except AuditProgramRefused as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
                            error=error, level='ERROR', audit_program_refusal_reason=error.reason)
-        return finish('BLOCKED', messages['blocked'], 3)
+        return finish('BLOCKED', _refused_message(save, error, messages), 3)
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, operation='audit_program',
                            error=error, level='ERROR')

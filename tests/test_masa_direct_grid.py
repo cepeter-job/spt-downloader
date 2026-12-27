@@ -27,7 +27,7 @@ from coretax_masa_json import adapt_masa_detail
 from masa_json_fixtures import FOREIGN, RECORD, SCOPE, selected
 from masa_observer_fixture import ASSETS, BUILD, FORMS as MASA_FORMS, FRAME as MASA_FRAME, MAIN, Fixture as MasaFixture
 from masa_projection_fixture import native_case as ppn_native_case
-from pph21_observer_fixture import (
+from support.pph21_observer_fixture import (
     ARTICLE,
     BUILD as PPH21_BUILD,
     FRAME as PPH21_FRAME,
@@ -41,7 +41,7 @@ from support_masa_native import browser as browser, exported
 from support_templates import run_for
 from test_diagnostics import records as diagnostic_records
 from test_pph21_template import export as export_pph21
-from unifikasi_observer_fixture import NativeFixture as UnifikasiNativeFixture
+from support.unifikasi_observer_fixture import NativeFixture as UnifikasiNativeFixture
 
 
 class _OwnedBrowser:

@@ -11,10 +11,14 @@ import tkinter.ttk as ttk
 
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, draft_to_record,
-    load_packet_draft, load_template, reconcile_draft_catalog, save_draft, save_template,
-    validate_case_url, validate_document, validate_draft, validate_position, validate_template,
+    duplicate_position_key, load_packet_draft, load_template, reconcile_draft_catalog,
+    save_draft, save_template, validate_case_url, validate_document, validate_draft,
+    validate_position, validate_return_type, validate_template, working_paper_spec,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
+from .audit_program_bulk import mark_duplicate_csv_rows, parse_positions_csv, suggest_positions
+from .audit_program_state import AuditProgramEditorState, Phase
+from .audit_program_suggest import suggest_from_resume
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
 
@@ -24,12 +28,21 @@ _PLAN = ('working_paper', 'return_type', 'position')
 _ERRORS = {
     'case': 'audit_program.error.case',
     'version': 'audit_program.error.version',
+    'purpose': 'audit_program.error.purpose',
     'period': 'audit_program.error.period',
     'papers': 'audit_program.error.papers',
     'position': 'audit_program.error.position',
+    'code': 'audit_program.error.code',
+    'position_format': 'audit_program.error.position_format',
+    'mapping': 'audit_program.error.mapping',
+    'duplicate': 'audit_program.error.duplicate',
     'document': 'audit_program.error.document',
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
+}
+_IMPORT_ERRORS = {
+    'header': 'audit_program.import.header',
+    'columns': 'audit_program.import.columns',
 }
 
 
@@ -38,9 +51,6 @@ class _AuditProgramCatalog:
 
     def _working_papers(self):
         return tuple(self._catalog['working_papers'].values())
-
-    def _document_versions(self):
-        return tuple(self._catalog['document_versions'].values())
 
     def _normal_version_caption(self):
         versions = self._catalog['document_versions']
@@ -52,6 +62,28 @@ class _AuditProgramCatalog:
 
     def _return_types(self):
         return tuple(self._catalog['return_sheet_types'].values())
+
+    def _return_type_caption(self, value):
+        """Display one stored return type: a canonical code maps back to its
+        catalog caption, an already-stored caption stays unchanged."""
+        returns = self._catalog['return_sheet_types']
+        return returns.get(value, value)
+
+    def _return_types_for(self, paper):
+        """Return the return-type captions the working paper's spec allows.
+
+        An unrestricted spec (``allowed_return_types is None``) keeps every
+        catalog return type; a restricted spec keeps only its allowed codes.
+        """
+        returns = self._catalog['return_sheet_types']
+        try:
+            spec = working_paper_spec(paper, self._catalog)
+        except AuditDraftError:
+            return tuple(returns.values())
+        allowed = spec.allowed_return_types
+        if allowed is None:
+            return self._return_types()
+        return tuple(caption for code, caption in returns.items() if code in allowed)
 
     def _methods(self):
         return tuple(self._catalog['methods'].values())
@@ -71,24 +103,14 @@ class _AuditProgramCatalog:
                 selected.add(token)
         return selected
 
+    def _supported_versions(self):
+        # Until amendment profiles exist, only the Normal version is offered;
+        # every live path already refuses Perubahan/Perubahan Selanjutnya.
+        return (self._normal_version_caption(),)
+
     def _configure_catalog_choices(self):
-        self.version_entry.configure(values=self._document_versions())
+        self.version_entry.configure(values=self._supported_versions())
         self.purpose_entry.configure(values=(self._purpose_caption(),))
-
-    def _lock_catalog_recovery_controls(self):
-        for widget in (self.template_button, self.load_template_button, self.sync_button,
-                       self.post_button, self.add_button, self.edit_button, self.remove_button,
-                       self.edit_uraian_button, self.document_add_button,
-                       self.document_edit_button, self.document_remove_button):
-            widget.state(['disabled'])
-
-    def _release_catalog_recovery_controls(self):
-        for widget in (self.template_button, self.load_template_button, self.sync_button,
-                       self.post_button, self.add_button, self.document_add_button):
-            widget.state(['!disabled'])
-        self._update_position_selection()
-        self._update_uraian_selection()
-        self._update_document_selection()
 
     def _catalog_is_complete(self, entries, previous):
         try:
@@ -119,15 +141,15 @@ class _AuditProgramCatalog:
                 return False
             self._catalog = entries
             self._configure_catalog_choices()
-            self._catalog_recovery = True
-            self._lock_catalog_recovery_controls()
+            self._state.enter_recovery()
+            self._apply_editor_state()
             self.status.set(copy_text('audit_program.catalog_recovery'))
             return False
         if not migrated.working_papers and not self._live_loaded:
             migrated = replace(migrated, working_papers=tuple(entries['working_papers'].values()))
         self._catalog = entries
         self._draft_catalog = entries
-        self._catalog_recovery = False
+        self._state.exit_recovery()
         self._configure_catalog_choices()
         self._populate(migrated)
         self._baseline = baseline
@@ -153,8 +175,74 @@ class _AuditProgramCatalog:
         return False
 
 
+class _AuditProgramSectionNav:
+    """Left-side section navigator for the Audit Program notebook."""
+
+    def _make_section_nav(self, parent):
+        sidebar = tk.Frame(parent, bg='SystemWindow', bd=1, relief='solid',
+                           highlightthickness=0)
+        sidebar.pack(side='left', fill='y', padx=(0, self._px(10)))
+        inner = tk.Frame(sidebar, bg='SystemWindow', highlightthickness=0, bd=0)
+        inner.pack(fill='both', expand=True, padx=self._px(8), pady=self._px(8))
+        self._section_sidebar = sidebar
+        self._section_buttons = []
+        self._section_accents = []
+        for index in range(self.notebook.index('end')):
+            label = self.notebook.tab(index, 'text')
+            row = tk.Frame(inner, bg='SystemWindow', highlightthickness=0, bd=0)
+            row.pack(fill='x', pady=(0, self._px(2)))
+            accent = tk.Frame(row, bg='SystemWindow', width=self._px(4),
+                              highlightthickness=0, bd=0)
+            accent.pack(side='left', fill='y')
+            accent.pack_propagate(False)
+            button = tk.Button(
+                row, text=label, anchor='w', justify='left', font='SPTBody',
+                relief='flat', borderwidth=0, highlightthickness=0,
+                background='SystemWindow', foreground='SystemWindowText',
+                activebackground='#eff6ff', activeforeground='#1d4ed8',
+                disabledforeground='#6b7280',
+                padx=self._px(10), pady=self._px(8), wraplength=self._px(220),
+                cursor='hand2', command=lambda index=index: self.notebook.select(index))
+            button.pack(side='left', fill='x', expand=True)
+            button.bind('<Up>', lambda _e, i=index: self._focus_section_nav(i - 1))
+            button.bind('<Down>', lambda _e, i=index: self._focus_section_nav(i + 1))
+            self._section_buttons.append(button)
+            self._section_accents.append(accent)
+        self.notebook.bind('<<NotebookTabChanged>>', self._update_section_nav, add='+')
+        self._update_section_nav()
+
+    def _focus_section_nav(self, index):
+        buttons = self._section_buttons
+        if not buttons:
+            return 'break'
+        index = max(0, min(index, len(buttons) - 1))
+        target = buttons[index]
+        if str(target.cget('state')) != 'disabled':
+            target.focus_set()
+        return 'break'
+
+    def _update_section_nav(self, _event=None):
+        selected = self.notebook.select()
+        for index, button in enumerate(self._section_buttons):
+            chosen = self.notebook.tabs()[index] == selected
+            disabled = str(button.cget('state')) == 'disabled'
+            button.configure(
+                background='#dbeafe' if chosen else 'SystemWindow',
+                foreground=('#93c5fd' if disabled else '#1d4ed8') if chosen else (
+                    '#9ca3af' if disabled else 'SystemWindowText'),
+                activebackground='#dbeafe' if chosen else '#eff6ff',
+                activeforeground='#1d4ed8' if chosen else 'SystemWindowText',
+                font='SPTLabel' if chosen else 'SPTBody',
+                relief='flat', borderwidth=0)
+            accent = self._section_accents[index]
+            if chosen:
+                accent.configure(background='#93c5fd' if disabled else '#1d4ed8')
+            else:
+                accent.configure(background='SystemWindow')
+
+
 class _AuditProgramLayout:
-    """Build the notebook, form fields and shared editor widgets."""
+    """Build the section navigator, form fields and shared editor widgets."""
 
     def _px(self, dip):
         return dip_to_px(dip, self.scale)
@@ -210,7 +298,7 @@ class _AuditProgramLayout:
         url = self._entry(panel, 'case_url', self.fields['case_url'], 0, 0)
         url.grid(columnspan=3)
         self.version_entry = self._entry(panel, 'document_version', self.fields['document_version'], 2, 0,
-                                         choices=self._document_versions(), readonly=True)
+                                         choices=self._supported_versions(), readonly=True)
         self.purpose_entry = self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
                                          choices=(self._purpose_caption(),))
         self.period_start_entry = self._entry(panel, 'period_start', self.fields['period_start'], 4, 0,
@@ -268,41 +356,64 @@ class _AuditProgramLayout:
     def _set_error(self, code):
         self.status.set(copy_text(_ERRORS[code]))
 
-    def _set_loading(self, active):
-        self._load_active = active
-        state = ['disabled'] if active else ['!disabled']
-        for widget in (self.template_button, self.load_template_button,
-                       self.load_button, self.sync_button, self.post_button):
-            widget.state(state)
-        for widget in self._case_inputs:
-            widget.state(state)
-        self.notebook.state(state)
-        self.paper_list.configure(state='disabled')
-        self.position_table.state(state)
-        self.uraian_table.state(state)
-        self.document_table.state(state)
-        for box in self.notes.values():
-            box.configure(state='disabled' if active else 'normal')
-        if active:
-            for widget in (self.add_button, self.edit_button, self.remove_button,
-                           self.edit_uraian_button, self.document_add_button,
-                           self.document_edit_button, self.document_remove_button):
-                widget.state(['disabled'])
-            self.save_button.state(['disabled'])
-            self.post_button.state(['disabled'])
-            self.stop_button.state(['!disabled'])
+    def _allowed(self, action):
+        """Sync the dialog flag, then ask the state machine for permission."""
+        self._editor_dialog_open()
+        return self._state.action_allowed(action)
+
+    def _apply_editor_state(self):
+        """Apply every control state owned by the Tk-free state machine."""
+        state = self._state
+        position_selected = bool(self.position_table.selection())
+        for widget, control, selected in (
+                (self.load_button, 'load', False),
+                (self.sync_button, 'sync', False),
+                (self.suggest_button, 'suggest', False),
+                (self.template_button, 'template', False),
+                (self.load_template_button, 'load_template', False),
+                (self.save_button, 'save', False),
+                (self.post_button, 'post', False),
+                (self.add_button, 'add_position', False),
+                (self.bulk_button, 'bulk_position', position_selected),
+                (self.duplicate_button, 'duplicate_position', position_selected),
+                (self.import_button, 'import_csv', False),
+                (self.document_add_button, 'add_document', False)):
+            widget.state(
+                ['!disabled'] if state.control_enabled(control, selected=selected)
+                else ['disabled'])
+        self.stop_button.state(
+            ['!disabled'] if state.control_enabled('stop') else ['disabled'])
+        if state.busy:
             self.stop_button.pack(side='left', padx=(self._px(8), 0))
         else:
             self.stop_button.pack_forget()
-            self.add_button.state(['!disabled'])
-            self.document_add_button.state(['!disabled'])
-            self.save_button.state(['!disabled'] if self._live_loaded else ['disabled'])
-            self.post_button.state(['!disabled'] if self._live_loaded else ['disabled'])
-            self._update_position_selection()
-            self._update_uraian_selection()
-            self._update_document_selection()
-        if self._catalog_recovery:
-            self._lock_catalog_recovery_controls()
+        editor_state = ['disabled'] if state.busy else ['!disabled']
+        for widget in self._case_inputs:
+            widget.state(editor_state)
+        self.notebook.state(editor_state)
+        self.paper_list.configure(
+            state='normal' if state.control_enabled('paper_list') else 'disabled')
+        for table in (self.position_table, self.uraian_table, self.document_table):
+            table.state(editor_state)
+        for box in self.notes.values():
+            box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
+        for button in self._section_buttons:
+            button.configure(state='disabled' if state.busy else 'normal')
+        if hasattr(self, '_section_accents'):
+            self._update_section_nav()
+        self._update_position_selection()
+        self._update_uraian_selection()
+        self._update_document_selection()
+
+    def _set_loading(self, active):
+        if active:
+            # Callers that need a specific busy phase (posting, syncing) set it
+            # on the state machine before asking for the loading widgets.
+            if self._state.phase is Phase.IDLE:
+                self._state.begin_load()
+        else:
+            self._state.end_phase()
+        self._apply_editor_state()
 
 
 class _AuditProgramSections:
@@ -310,7 +421,10 @@ class _AuditProgramSections:
 
     def _make_business_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        self.notes['business_process'] = self._text_area(panel, 'business_process', 0)
+        ttk.Label(panel, text=copy_text('audit_program.section.local_note'),
+                  style='SPT.TLabel', wraplength=self._px(640)).grid(
+            row=0, column=0, sticky='nw')
+        self.notes['business_process'] = self._text_area(panel, 'business_process', 1)
 
     def _make_general_tab(self, panel):
         panel.columnconfigure(0, weight=1)
@@ -320,7 +434,10 @@ class _AuditProgramSections:
 
     def _make_attachments_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        self.notes['attachments'] = self._text_area(panel, 'attachments', 0)
+        ttk.Label(panel, text=copy_text('audit_program.section.attachments_note'),
+                  style='SPT.TLabel', wraplength=self._px(640)).grid(
+            row=0, column=0, sticky='nw', pady=(0, self._px(8)))
+        self.notes['attachments'] = self._text_area(panel, 'attachments', 1, colspan=1)
 
 
 class _AuditProgramDocuments:
@@ -365,8 +482,8 @@ class _AuditProgramDocuments:
         self.document_remove_button.pack(side='left')
 
         def update_selection(_event=None):
-            enabled = (bool(self.document_table.selection())
-                       and not self._catalog_recovery and not self._load_active)
+            enabled = self._state.control_enabled(
+                'edit_document', selected=bool(self.document_table.selection()))
             state = ['!disabled'] if enabled else ['disabled']
             self.document_edit_button.state(state)
             self.document_remove_button.state(state)
@@ -394,7 +511,7 @@ class _AuditProgramDocuments:
             self._edit_document(int(selected[0]))
 
     def _remove_selected_document(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('remove_document'):
             return
         selected = self.document_table.selection()
         if selected:
@@ -402,7 +519,7 @@ class _AuditProgramDocuments:
             self._show_documents()
 
     def _edit_document(self, index):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('add_document' if index is None else 'edit_document'):
             return
         self.status.set('')
         item = AuditDocument() if index is None else self.documents[index]
@@ -477,7 +594,6 @@ class _AuditProgramPositions:
         horizontal = ttk.Scrollbar(papers, orient='horizontal', command=self.paper_list.xview)
         self.paper_list.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         self.paper_list.insert('end', *self._working_papers())
-        self.paper_list.configure(state='disabled')
         self.paper_list.grid(row=0, column=0, sticky='nsew')
         vertical.grid(row=0, column=1, sticky='ns')
         horizontal.grid(row=1, column=0, sticky='ew')
@@ -488,7 +604,7 @@ class _AuditProgramPositions:
         panel.rowconfigure(2, weight=2)
         names = _PLAN
         self.position_table = ttk.Treeview(
-            table_frame, columns=names, show='headings', selectmode='browse',
+            table_frame, columns=names, show='headings', selectmode='extended',
             style='SPT.Dialog.Treeview')
         for name, width in zip(names, (340, 180, 300), strict=True):
             self.position_table.heading(name, text=copy_text(f'audit_program.field.{name}'))
@@ -511,13 +627,27 @@ class _AuditProgramPositions:
         self.remove_button = self._button(row, 'audit_program.remove_position',
                                           self._remove_selected)
         self.remove_button.pack(side='left')
+        self.bulk_button = self._button(row, 'audit_program.bulk_apply',
+                                        self._apply_bulk_positions)
+        self.bulk_button.pack(side='left', padx=(self._px(16), 0))
+        self.duplicate_button = self._button(row, 'audit_program.duplicate_position',
+                                             self._duplicate_selected)
+        self.duplicate_button.pack(side='left', padx=self._px(8))
+        self.import_button = self._button(row, 'audit_program.import_csv',
+                                          self._import_positions_csv)
+        self.import_button.pack(side='left')
 
         def update_selection(_event=None):
-            enabled = (bool(self.position_table.selection()) and not self._catalog_recovery
-                       and not self._load_active)
+            selected = bool(self.position_table.selection())
+            enabled = self._state.control_enabled('edit_position', selected=selected)
             state = ['!disabled'] if enabled else ['disabled']
             self.edit_button.state(state)
             self.remove_button.state(state)
+            for button, control in ((self.bulk_button, 'bulk_position'),
+                                    (self.duplicate_button, 'duplicate_position')):
+                button.state(
+                    ['!disabled'] if self._state.control_enabled(control, selected=selected)
+                    else ['disabled'])
 
         self._update_position_selection = update_selection
         self.position_table.bind('<<TreeviewSelect>>', update_selection)
@@ -531,8 +661,10 @@ class _AuditProgramPositions:
     def _show_positions(self, select=None):
         self.position_table.delete(*self.position_table.get_children())
         for index, item in enumerate(self.positions):
-            self.position_table.insert('', 'end', iid=str(index),
-                                       values=(item.working_paper, item.return_type, item.position))
+            self.position_table.insert(
+                '', 'end', iid=str(index),
+                values=(item.working_paper, self._return_type_caption(item.return_type),
+                        item.position))
         if select is not None:
             self.position_table.selection_set(str(select))
             self.position_table.see(str(select))
@@ -544,7 +676,7 @@ class _AuditProgramPositions:
             self._edit_position(int(selected[0]))
 
     def _remove_selected(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('remove_position'):
             return
         selected = self.position_table.selection()
         if selected:
@@ -559,26 +691,73 @@ class _AuditProgramPositions:
         dialog.focus_lastfor().focus_set()
         return True
 
-    def _editor_dialog_open(self):
-        if self._position_editor_open() or self._uraian_editor_open():
-            return True
-        dialog = self._document_dialog
+    def _import_editor_open(self):
+        dialog = self._import_dialog
         if dialog is None:
             return False
         dialog.lift()
         dialog.focus_lastfor().focus_set()
         return True
 
-    def _edit_position(self, index):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+    def _editor_dialog_open(self):
+        open_dialog = (self._position_editor_open() or self._uraian_editor_open()
+                       or self._import_editor_open())
+        if not open_dialog:
+            dialog = self._document_dialog
+            if dialog is not None:
+                dialog.lift()
+                dialog.focus_lastfor().focus_set()
+                open_dialog = True
+        self._state.set_dialog_open(open_dialog)
+        return open_dialog
+
+
+def _position_entry_item(index, template, papers, positions):
+    """Resolve the dialog's pre-filled position: the duplicate template, a
+    new empty row, or the edited table row."""
+    if template is not None:
+        return template
+    if index is None:
+        return AuditPosition(papers[0] if len(papers) == 1 else '', '', '')
+    return positions[index]
+
+
+def _resolve_position_entry(position, index, positions, papers, catalog):
+    """Validate one dialog entry; return (stored position, error copy).
+
+    The stored position carries the canonical catalog return-type code, or
+    ``None`` when the entry must stay in the dialog with the error shown.
+    """
+    try:
+        validate_position(position, papers, catalog=catalog)
+    except AuditDraftError as failed:
+        return None, copy_text(_ERRORS.get(str(failed), 'audit_program.error.position'))
+    # Store the canonical catalog code, never the displayed caption;
+    # the tables map the code back to its caption for display.
+    position = replace(
+        position,
+        return_type=validate_return_type(
+            position.return_type, position.working_paper, catalog=catalog))
+    key = duplicate_position_key(position, catalog)
+    if any(other_index != index
+           and duplicate_position_key(other, catalog) == key
+           for other_index, other in enumerate(positions)):
+        return None, copy_text('audit_program.error.duplicate')
+    return position, None
+
+
+class _AuditProgramPositionDialogs:
+    """Open the add/edit, duplicate and pick dialogs for Pos-pos SPT rows."""
+
+    def _edit_position(self, index, template=None):
+        if not self._allowed('add_position' if index is None else 'edit_position'):
             return
         papers = self._selected_papers()
         if not papers:
             self._set_error('papers')
             return
         self.status.set('')
-        item = (AuditPosition(papers[0] if len(papers) == 1 else '', '', '')
-                if index is None else self.positions[index])
+        item = _position_entry_item(index, template, papers, self.positions)
         dialog = tk.Toplevel(self)
         self._position_dialog = dialog
 
@@ -588,21 +767,35 @@ class _AuditProgramPositions:
 
         dialog.bind('<Destroy>', release_editor)
         dialog.transient(self)
-        dialog.title(copy_text('audit_program.add_position' if index is None
-                               else 'audit_program.edit_position'))
+        dialog.title(copy_text(
+            'audit_program.duplicate_position' if template is not None
+            else 'audit_program.add_position' if index is None
+            else 'audit_program.edit_position'))
         configure_dialog(dialog, self, size_dip=(620, 330))
         body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
         values = {name: tk.StringVar(dialog, value=getattr(item, name)) for name in _PLAN}
+        # A stored return-type code displays as its catalog caption; Terapkan
+        # resolves the choice back to the canonical code before storing it.
+        values['return_type'].set(self._return_type_caption(item.return_type))
         paper = self._entry(body, 'working_paper', values['working_paper'], 0, 0,
                             choices=papers, readonly=True)
-        self._entry(body, 'return_type', values['return_type'], 2, 0,
-                    choices=self._return_types())
+        return_entry = self._entry(body, 'return_type', values['return_type'], 2, 0,
+                                   choices=self._return_types_for(values['working_paper'].get()),
+                                   readonly=True)
+
+        def update_return_types(_event=None):
+            return_entry.configure(values=self._return_types_for(values['working_paper'].get()))
+
+        paper.bind('<<ComboboxSelected>>', update_return_types)
         self._entry(body, 'position', values['position'], 4, 0)
         error = tk.StringVar(dialog)
         ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
                   wraplength=self._px(460)).grid(row=6, column=0, sticky='w')
+        pick_button = self._button(body, 'audit_program.pick_position',
+                                   lambda: self._pick_position(values, error))
+        pick_button.grid(row=5, column=1, sticky='w', padx=(self._px(8), 0))
 
         def apply():
             position = replace(
@@ -611,10 +804,10 @@ class _AuditProgramPositions:
                 return_type=values['return_type'].get(),
                 position=values['position'].get(),
             )
-            try:
-                validate_position(position, self._selected_papers())
-            except AuditDraftError:
-                error.set(copy_text('audit_program.error.position'))
+            position, failure = _resolve_position_entry(
+                position, index, self.positions, self._selected_papers(), self._catalog)
+            if failure is not None:
+                error.set(failure)
                 return
             if index is None:
                 self.positions.append(position)
@@ -631,6 +824,251 @@ class _AuditProgramPositions:
                      primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
         paper.focus_set()
+
+    def _duplicate_selected(self):
+        if not self._allowed('duplicate_position'):
+            return
+        selected = self.position_table.selection()
+        if not selected:
+            return
+        self.status.set('')
+        # An exact copy would share its source row's canonical duplicate key
+        # (working paper, resolved Jenis SPT code, Pos SPT) and the strict
+        # validator refuses it at draft save and posting, so duplicating opens
+        # the position dialog as a template instead: the source row's values
+        # pre-fill the dialog with the NEXT FREE position code from the same
+        # Pilih Pos suggestion logic, and Terapkan inserts a genuinely new row
+        # only after the shared validators and duplicate rule accept it.
+        source = self.positions[int(selected[0])]
+        suggestions = suggest_positions(
+            source.working_paper, self.positions, catalog=self._catalog)
+        if not suggestions:
+            self.status.set(copy_text('audit_program.pick.none'))
+            return
+        self._edit_position(None, template=replace(source, position=suggestions[0]))
+
+    def _pick_position(self, values, error):
+        paper = values['working_paper'].get()
+        if not paper:
+            error.set(copy_text('audit_program.pick.need_paper'))
+            return
+        suggestions = suggest_positions(paper, self.positions, catalog=self._catalog)
+        if not suggestions:
+            error.set(copy_text('audit_program.pick.none'))
+            return
+        dialog = tk.Toplevel(self)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.pick_position'))
+        configure_dialog(dialog, self, size_dip=(420, 320))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.pick.note'), style='SPT.TLabel').grid(
+            row=0, column=0, sticky='w')
+        listbox = tk.Listbox(body, width=1, height=6, selectmode='browse',
+                             exportselection=False, font='SPTBody')
+        listbox.insert('end', *suggestions)
+        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
+
+        def apply_pick():
+            selected = listbox.curselection()
+            if selected:
+                values['position'].set(suggestions[selected[0]])
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.apply_position', apply_pick,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+        listbox.focus_set()
+
+
+class _AuditProgramPositionBulkImport:
+    """Apply bulk edits and import Pos-pos SPT rows from a CSV report."""
+
+    def _apply_bulk_positions(self):
+        if not self._allowed('bulk_position'):
+            return
+        selected = sorted(int(item) for item in self.position_table.selection())
+        if not selected:
+            return
+        self.status.set('')
+        dialog = tk.Toplevel(self)
+        self._position_dialog = dialog
+
+        def release_editor(event):
+            if event.widget is dialog:
+                self._position_dialog = None
+
+        dialog.bind('<Destroy>', release_editor)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.bulk_apply'))
+        configure_dialog(dialog, self, size_dip=(620, 380))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, minsize=self._px(12))
+        body.columnconfigure(2, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.bulk.note'), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=0, column=0, columnspan=3, sticky='w')
+        values = {name: tk.StringVar(dialog, value='') for name in ('method', 'assignee')}
+        self._entry(body, 'method', values['method'], 2, 0, choices=self._methods())
+        self._entry(body, 'assignee', values['assignee'], 2, 2)
+        technique_choice = self._multi_select(
+            body, 'audit_program.field.technique', self._techniques(), (), 4, 0)
+        error = tk.StringVar(dialog)
+        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                  wraplength=self._px(460)).grid(row=6, column=0, columnspan=3, sticky='w')
+
+        def apply():
+            method = values['method'].get()
+            assignee = values['assignee'].get()
+            technique = '; '.join(
+                technique_choice.get(position) for position in technique_choice.curselection())
+            updated = []
+            for index in selected:
+                item = self.positions[index]
+                updated.append(replace(
+                    item,
+                    method=item.method if method == '' else method,
+                    technique=item.technique if technique == '' else technique,
+                    assignee=item.assignee if assignee == '' else assignee,
+                ))
+            try:
+                for item in updated:
+                    validate_position(item, self._selected_papers(),
+                                      catalog=self._catalog)
+            except AuditDraftError:
+                error.set(copy_text('audit_program.error.position'))
+                return
+            for index, item in zip(selected, updated, strict=True):
+                self.positions[index] = item
+            self._show_positions(selected[-1])
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=7, column=0, columnspan=3, sticky='e', pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.apply_position', apply,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+
+    def _import_positions_csv(self):
+        if not self._allowed('import_csv'):
+            return
+        papers = self._selected_papers()
+        if not papers:
+            self._set_error('papers')
+            return
+        path = filedialog.askopenfilename(
+            parent=self, title=copy_text('audit_program.import_csv'),
+            filetypes=((copy_text('audit_program.import.filetype'), '*.csv'),))
+        if not path:
+            return
+        try:
+            text = Path(path).read_text(encoding='utf-8-sig')
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.import.error'))
+            return
+        try:
+            report = parse_positions_csv(text, working_papers=papers,
+                                         catalog=self._catalog)
+        except AuditDraftError as error:
+            code = str(error)
+            if code in _ERRORS:
+                self._set_error(code)
+            else:
+                self.status.set(copy_text('audit_program.import.header'))
+            return
+        # The strict validator refuses canonical duplicates at draft save and
+        # posting, so rows repeating an existing table row or a previous CSV
+        # row are marked in the dry-run report with the shared canonical key
+        # and excluded from the applied set instead of being appended.
+        report = mark_duplicate_csv_rows(report, self.positions, catalog=self._catalog)
+        self._show_import_report(report)
+
+    def _show_import_report(self, report):
+        valid = [entry for entry in report if entry.error is None]
+        # The report stays open while the case inputs and the paper list remain
+        # live, so Terapkan re-verifies the captured rows against the CURRENT
+        # editor scope before appending anything: the same case link, the same
+        # selected working papers, the same catalog object the rest of the
+        # editor validates against, an idle phase, and a fresh canonical
+        # duplicate check against the current table rows and within the batch.
+        # Any drift refuses the apply and keeps the report open for re-import,
+        # so a captured row can never outlive the scope it was validated in.
+        scope_case = self.fields['case_url'].get()
+        scope_papers = self._selected_papers()
+        scope_catalog = self._catalog
+        dialog = tk.Toplevel(self)
+        self._import_dialog = dialog
+
+        def release_editor(event):
+            if event.widget is dialog:
+                self._import_dialog = None
+
+        dialog.bind('<Destroy>', release_editor)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.import.report'))
+        configure_dialog(dialog, self, size_dip=(680, 420))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        table = ttk.Treeview(body, columns=('line', 'status', 'reason'), show='headings',
+                             selectmode='none', style='SPT.Dialog.Treeview')
+        for name, width in (('line', 80), ('status', 120), ('reason', 380)):
+            table.heading(name, text=copy_text(f'audit_program.import.{name}'))
+            table.column(name, width=self._px(width), minwidth=self._px(60))
+        scroll = ttk.Scrollbar(body, command=table.yview)
+        table.configure(yscrollcommand=scroll.set)
+        table.grid(row=0, column=0, sticky='nsew')
+        scroll.grid(row=0, column=1, sticky='ns')
+        for entry in report:
+            key = _ERRORS.get(entry.error) or _IMPORT_ERRORS.get(entry.error)
+            table.insert('', 'end', values=(
+                entry.line,
+                copy_text('audit_program.import.valid' if entry.error is None
+                          else 'audit_program.import.invalid'),
+                '' if entry.error is None else copy_text(key),
+            ))
+        # Like every tracked section dialog, the report sets an initial focus
+        # so the state machine's lift-and-focus re-entry keeps working.
+        table.focus_set()
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=1, column=0, columnspan=2, sticky='e', pady=(self._px(8), 0))
+
+        def apply_valid():
+            if (self._state.busy
+                    or self.fields['case_url'].get() != scope_case
+                    or self._selected_papers() != scope_papers
+                    or self._catalog is not scope_catalog):
+                self.status.set(copy_text('audit_program.import.scope_changed'))
+                return
+            fresh = mark_duplicate_csv_rows(
+                (entry for entry in report if entry.error is None),
+                self.positions, catalog=self._catalog)
+            if any(entry.error is not None for entry in fresh):
+                self.status.set(copy_text('audit_program.import.scope_changed'))
+                return
+            for entry in fresh:
+                self.positions.append(entry.position)
+            self._show_positions(len(self.positions) - 1)
+            self.status.set(copy_text('audit_program.import.applied'))
+            dialog.destroy()
+
+        apply_button = self._button(controls, 'audit_program.import.apply', apply_valid,
+                                    primary=True)
+        if not valid:
+            apply_button.state(['disabled'])
+        apply_button.pack(side='left', padx=(0, self._px(8)))
+        self._button(controls, 'tools.close', dialog.destroy).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
 
 
 class _AuditProgramUraian:
@@ -668,8 +1106,8 @@ class _AuditProgramUraian:
         self.edit_uraian_button.pack(side='left')
 
         def update_selection(_event=None):
-            enabled = (bool(self.uraian_table.selection()) and not self._catalog_recovery
-                       and not self._load_active)
+            enabled = self._state.control_enabled(
+                'edit_uraian', selected=bool(self.uraian_table.selection()))
             self.edit_uraian_button.state(['!disabled'] if enabled else ['disabled'])
 
         self._update_uraian_selection = update_selection
@@ -679,7 +1117,8 @@ class _AuditProgramUraian:
     def _show_uraian(self, select=None):
         self.uraian_table.delete(*self.uraian_table.get_children())
         for index, item in enumerate(self.positions):
-            values = (item.working_paper, item.return_type, item.position, item.objective,
+            values = (item.working_paper, self._return_type_caption(item.return_type),
+                      item.position, item.objective,
                       item.method, item.technique, item.procedure, item.assignee)
             self.uraian_table.insert('', 'end', iid=str(index), values=values)
         if select is not None:
@@ -700,7 +1139,7 @@ class _AuditProgramUraian:
         return True
 
     def _edit_uraian(self, index):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('edit_uraian'):
             return
         item = self.positions[index]
         dialog = tk.Toplevel(self)
@@ -745,7 +1184,7 @@ class _AuditProgramUraian:
                 assignee=values['assignee'].get(),
             )
             try:
-                validate_position(updated, self._selected_papers())
+                validate_position(updated, self._selected_papers(), catalog=self._catalog)
             except AuditDraftError:
                 error.set(copy_text('audit_program.error.uraian'))
                 return
@@ -791,7 +1230,6 @@ class _AuditProgramLoadControl:
                 self.status.set(message)
             return None
         was_sync, was_post = self._sync_active, self._post_active
-        self._sync_active = self._post_active = False
         self._set_loading(False)
         if was_post:
             self._finish_post(event, message)
@@ -833,11 +1271,11 @@ class _AuditProgramLoadControl:
                 self.status.set(message)
 
 
-class _AuditProgramLoad:
-    """Stage, verify and commit one live-loaded draft."""
+class _AuditProgramTemplates:
+    """Save and load local JSON templates for the Audit Program editor."""
 
     def _save_template(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('save_template'):
             return
         draft = self._snapshot()
         try:
@@ -863,7 +1301,7 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.template_saved'))
 
     def _load_template(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('load_template'):
             return
         path = filedialog.askopenfilename(parent=self, title=copy_text('audit_program.load_template'),
                                           filetypes=self._filetypes())
@@ -888,11 +1326,91 @@ class _AuditProgramLoad:
         self.discard_staged()
         self.status.set(copy_text('audit_program.template_loaded'))
 
+
+class _AuditProgramSuggestions:
+    """Suggest Pos-pos SPT rows from the captured resume data."""
+
+    def _suggest_from_data(self):
+        if not self._allowed('suggest'):
+            return
+        if self._resume_reader is None:
+            self.status.set(copy_text('audit_program.suggest_unavailable'))
+            return
+        self.status.set('')
+        try:
+            rows = self._resume_reader()
+        except (OSError, ValueError):
+            self.status.set(copy_text('audit_program.suggest.error'))
+            return
+        suggestions = suggest_from_resume(rows, catalog=self._catalog)
+        if not suggestions:
+            self.status.set(copy_text('audit_program.suggest.none'))
+            return
+        self._show_suggestions(suggestions)
+
+    def _suggestion_note(self, suggestion):
+        parts = []
+        if not suggestion.present:
+            parts.append(copy_text('audit_program.suggest.note.missing'))
+        if suggestion.return_type:
+            parts.append(format_text('audit_program.suggest.note.return',
+                                     return_type=suggestion.return_type))
+        if suggestion.amendments:
+            parts.append(copy_text('audit_program.suggest.note.amendments'))
+        if suggestion.gaps:
+            parts.append(copy_text('audit_program.suggest.note.gaps'))
+        return '; '.join(parts)
+
+    def _show_suggestions(self, suggestions):
+        dialog = tk.Toplevel(self)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.suggest.title'))
+        configure_dialog(dialog, self, size_dip=(620, 380))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
+        listbox = tk.Listbox(body, width=1, height=6, selectmode='multiple',
+                             exportselection=False, font='SPTBody')
+        for suggestion in suggestions:
+            listbox.insert('end', format_text(
+                'audit_program.suggest.row', tax=suggestion.tax,
+                paper=suggestion.working_paper,
+                note=self._suggestion_note(suggestion)))
+        for index in range(len(suggestions)):
+            listbox.selection_set(index)
+        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
+
+        def apply():
+            papers = tuple(self.paper_list.get(index)
+                           for index in range(self.paper_list.size()))
+            for index in listbox.curselection():
+                suggestion = suggestions[index]
+                if suggestion.working_paper in papers:
+                    self.paper_list.selection_set(papers.index(suggestion.working_paper))
+            self.status.set(copy_text('audit_program.suggest.applied'))
+            dialog.destroy()
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
+        self._button(controls, 'tools.close', dialog.destroy).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.suggest.apply', apply,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+
+
+class _AuditProgramLoad:
+    """Stage, verify and commit one live-loaded draft."""
+
     def _invalidate_loaded(self):
-        self._live_loaded = False
+        self._state.set_live_loaded(False)
         self._loaded_case_url = None
-        self.save_button.state(['disabled'])
-        self.post_button.state(['disabled'])
+        self._loaded_digest = None
+        self._loaded_overlay = None
+        self._apply_editor_state()
 
     def _case_changed(self, *_args):
         if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
@@ -908,7 +1426,7 @@ class _AuditProgramLoad:
             pass
 
     def _save(self):
-        if not self._live_loaded or self._load_active or self._editor_dialog_open():
+        if not self._allowed('save_draft'):
             return
         draft = self._snapshot()
         if draft.case_url != self._loaded_case_url:
@@ -937,7 +1455,7 @@ class _AuditProgramLoad:
         self.status.set(copy_text('audit_program.saved'))
 
     def _load_live(self):
-        if self._load_active or self._editor_dialog_open():
+        if not self._allowed('load_live'):
             return
         try:
             url = validate_case_url(self.fields['case_url'].get())
@@ -965,7 +1483,7 @@ class _AuditProgramLoad:
         self._set_loading(True)
 
     def _sync_catalog(self):
-        if self._load_active or self._catalog_recovery or self._editor_dialog_open():
+        if not self._allowed('sync_catalog'):
             return
         try:
             url = validate_case_url(self.fields['case_url'].get())
@@ -983,12 +1501,14 @@ class _AuditProgramLoad:
         if not started:
             self.status.set(copy_text('audit_program.error.sync_start'))
             return
-        self._sync_active = True
+        self._state.begin_sync()
         self._set_loading(True)
 
     def discard_staged(self):
         self._staged_draft = None
         self._staged_accepted = False
+        self._staged_digest = None
+        self._staged_overlay = None
         self._load_start_snapshot = None
 
     def stage_loaded(self, packet):
@@ -998,6 +1518,8 @@ class _AuditProgramLoad:
             self.status.set(copy_text('audit_program.error.load'))
             return False
         self._staged_draft = draft
+        self._staged_digest = packet.get('digest')
+        self._staged_overlay = packet.get('overlay')
         self._staged_accepted = False
         return True
 
@@ -1014,17 +1536,20 @@ class _AuditProgramLoad:
                 and not self.allow_discard()):
             self.discard_staged()
             return False
-        self._live_loaded = False
+        self._state.set_live_loaded(False)
         self._loaded_case_url = None
-        self._catalog_recovery = False
+        self._loaded_digest = None
+        self._loaded_overlay = None
+        self._state.exit_recovery()
         self._draft_catalog = self._catalog
         self._populate(draft)
-        self._live_loaded = True
+        self._state.set_live_loaded(True)
         self._loaded_case_url = draft.case_url
+        self._loaded_digest = self._staged_digest
+        self._loaded_overlay = self._staged_overlay
         self.discard_staged()
-        if not self._load_active:
-            self.save_button.state(['!disabled'])
-            self._release_catalog_recovery_controls()
+        if not self._state.busy:
+            self._apply_editor_state()
         self.status.set(copy_text('audit_program.loaded_live'))
         return True
 
@@ -1033,11 +1558,15 @@ class _AuditProgramPosting:
     """Validate, start, and confirm one operator-reviewed Coretax posting."""
 
     def _post_coretax(self):
-        if (self._load_active or self._catalog_recovery or self._editor_dialog_open()
-                or not self._live_loaded):
+        if not self._allowed('post'):
             return
         draft = self._snapshot()
         if draft.case_url != self._loaded_case_url:
+            self._invalidate_loaded()
+            return
+        if self._loaded_digest is None or self._loaded_overlay is None:
+            # Without the live-load stale-write baseline the post cannot prove
+            # it would not delete newer Coretax rows; fail closed.
             self._invalidate_loaded()
             return
         try:
@@ -1050,14 +1579,15 @@ class _AuditProgramPosting:
             return
         self.status.set(copy_text('audit_program.post_loading'))
         try:
-            started = self._start_save(draft.case_url)
+            started = self._start_save(draft.case_url, self._loaded_digest,
+                                       self._loaded_overlay)
         except (OSError, RuntimeError, ValueError):
             started = False
         if not started:
             self.status.set(copy_text('audit_program.error.post_start'))
             return
         self._post_draft = draft
-        self._post_active = True
+        self._state.begin_post()
         self._post_confirmed = False
         self.discard_staged()
         self._set_loading(True)
@@ -1066,6 +1596,7 @@ class _AuditProgramPosting:
         if not self._post_active or self._post_draft is None:
             return {'confirm': False}
         draft = self._post_draft
+        diff = packet['diff']
         body = format_text('audit_program.post_confirm_body',
                            case_url=draft.case_url, tin=packet['tin'],
                            taxpayer=packet['taxpayer'],
@@ -1073,6 +1604,23 @@ class _AuditProgramPosting:
                            period_end=draft.period_end,
                            papers='; '.join(draft.working_papers),
                            positions=len(draft.positions))
+        body += '\n\n' + copy_text('audit_program.post_confirm_drift',
+                                   added=diff['added'], removed=diff['removed'],
+                                   changed=diff['changed'])
+        # Non-blocking pre-post checklist: counts only, never raw values, and
+        # the confirm/cancel contract stays unchanged.
+        body += '\n\n' + copy_text(
+            'audit_program.post_confirm_checklist',
+            incomplete_positions=sum(
+                1 for position in draft.positions
+                if not (position.method.strip() and position.procedure.strip()
+                        and position.assignee.strip())),
+            empty_papers=sum(
+                1 for paper in draft.working_papers
+                if not any(position.working_paper == paper
+                           for position in draft.positions)),
+            empty_borrow=0 if draft.documents_to_borrow else 1)
+        body += '\n\n' + copy_text('audit_program.post_confirm_local')
         if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
                                    parent=self, default='no'):
             return {'confirm': False}
@@ -1089,12 +1637,15 @@ class _AuditProgramPosting:
         return {'confirm': True, 'draft': record}
 
 
-class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSections,
-                         _AuditProgramDocuments, _AuditProgramPositions, _AuditProgramUraian,
-                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramLoad,
+class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSectionNav, _AuditProgramSections,
+                         _AuditProgramDocuments, _AuditProgramPositions, _AuditProgramPositionDialogs,
+                         _AuditProgramPositionBulkImport, _AuditProgramUraian,
+                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramTemplates,
+                         _AuditProgramSuggestions, _AuditProgramLoad,
                          tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
-                 start_save=None, catalog=None, catalog_loader=None, year=None):
+                 start_save=None, catalog=None, catalog_loader=None, year=None,
+                 resume_reader=None):
         super().__init__(root)
         self.title(copy_text('tools.audit_program'))
         self.scale = configure_dialog(self, root, size_dip=(990, 650))
@@ -1106,16 +1657,17 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._catalog = catalog or load_bundled_catalog()
         self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader
-        self._load_active = False
-        self._sync_active = False
-        self._post_active = False
+        self._resume_reader = resume_reader
+        self._state = AuditProgramEditorState()
         self._post_draft = None
         self._post_confirmed = False
-        self._live_loaded = False
-        self._catalog_recovery = False
         self._loaded_case_url = None
+        self._loaded_digest = None
+        self._loaded_overlay = None
         self._staged_draft = None
         self._staged_accepted = False
+        self._staged_digest = None
+        self._staged_overlay = None
         self._load_start_snapshot = None
         self.protocol('WM_DELETE_WINDOW', self._close_requested)
         self.status = tk.StringVar(self)
@@ -1126,6 +1678,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._position_dialog = None
         self._uraian_dialog = None
         self._document_dialog = None
+        self._import_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
@@ -1144,6 +1697,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.load_template_button.pack(side='left', padx=(0, self._px(8)))
         self.sync_button = self._button(buttons, 'audit_program.sync_catalog', self._sync_catalog)
         self.sync_button.pack(side='left')
+        self.suggest_button = self._button(buttons, 'audit_program.suggest',
+                                           self._suggest_from_data)
+        self.suggest_button.pack(side='left', padx=(self._px(8), 0))
         self.stop_button = self._button(buttons, 'action.stop', self._stop_loading)
         self.save_button = self._button(buttons, 'audit_program.save', self._save, primary=True)
         self.save_button.state(['disabled'])
@@ -1152,8 +1708,15 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.post_button.state(['disabled'])
         self.post_button.pack(side='right', padx=(0, self._px(8)))
 
-        self.notebook = ttk.Notebook(shell)
-        self.notebook.pack(fill='both', expand=True, pady=(self._px(10), 0))
+        style = ttk.Style(self)
+        # The seven sections live in a left-side navigator. Keep the notebook
+        # as the page container/API but remove its native top tab row.
+        style.layout('SPT.Audit.TNotebook.Tab', [])
+        style.layout('SPT.Audit.TNotebook', [('Notebook.client', {'sticky': 'nswe'})])
+        style.configure('SPT.Audit.TNotebook', tabmargins=0)
+        content = ttk.Frame(shell, style='SPT.Card.TFrame')
+        content.pack(fill='both', expand=True, pady=(self._px(10), 0))
+        self.notebook = ttk.Notebook(content, style='SPT.Audit.TNotebook')
         self._make_case_tab(self._tab(self.notebook, 'audit_program.tab.case'))
         self._make_business_tab(self._tab(self.notebook, 'audit_program.tab.business_process'))
         self._make_positions_tab(self._tab(self.notebook, 'audit_program.tab.positions'))
@@ -1161,6 +1724,8 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._make_uraian_tab(self._tab(self.notebook, 'audit_program.tab.uraian'))
         self._make_borrow_tab(self._tab(self.notebook, 'audit_program.tab.borrow'))
         self._make_attachments_tab(self._tab(self.notebook, 'audit_program.tab.attachments'))
+        self._make_section_nav(content)
+        self.notebook.pack(side='left', fill='both', expand=True)
         self.notebook.enable_traversal()
         self._case_trace = self.fields['case_url'].trace_add('write', self._case_changed)
         self.bind('<Destroy>', self._release_case_trace, add='+')
@@ -1173,6 +1738,29 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
             period_end=f'{default_year}-12',
             working_papers=self._working_papers(),
         ))
+        self._apply_editor_state()
+
+    # The Tk-free state machine owns these flags; the properties keep the
+    # historical attribute names readable for the mixins and tests.
+    @property
+    def _load_active(self):
+        return self._state.busy
+
+    @property
+    def _sync_active(self):
+        return self._state.phase is Phase.SYNCING
+
+    @property
+    def _post_active(self):
+        return self._state.phase is Phase.POSTING
+
+    @property
+    def _live_loaded(self):
+        return self._state.live_loaded
+
+    @property
+    def _catalog_recovery(self):
+        return self._state.recovery
 
     def allow_discard(self):
         if self._editor_dialog_open():

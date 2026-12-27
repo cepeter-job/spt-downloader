@@ -16,6 +16,9 @@ COUNT_PARAMETERS = {
     'worker.progress.attachment_unknown_total': frozenset({'attachment_done'}),
     'worker.progress.mpn': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.faktur': frozenset({'processed', 'total'}),
+    'audit_program.post_confirm_drift': frozenset({'added', 'removed', 'changed'}),
+    'audit_program.post_confirm_checklist': frozenset(
+        {'incomplete_positions', 'empty_papers', 'empty_borrow'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.progress': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.partial': frozenset({'verified', 'total'}),
@@ -50,4 +53,6 @@ DISPLAY_PARAMETERS = {
     'view.metric.lampiran.progress': frozenset({'label', 'done', 'total', 'mode'}),
     'audit_program.post_confirm_body': frozenset({
         'case_url', 'tin', 'taxpayer', 'period_start', 'period_end', 'papers', 'positions'}),
+    'audit_program.suggest.row': frozenset({'tax', 'paper', 'note'}),
+    'audit_program.suggest.note.return': frozenset({'return_type'}),
 }

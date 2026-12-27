@@ -5,8 +5,8 @@ from coretax_json import ORIGIN
 from coretax_masa_bindings import _UNIFIKASI_GRID_COLUMNS
 from masa_json_fixtures import RECORD, packet
 from masa_projection_fixture import field, response
-from support_unifikasi_identity import source_case
-from support_unifikasi_references import TYPES, catalogs
+from support.support_unifikasi_identity import source_case
+from support.support_unifikasi_references import TYPES, catalogs
 
 TAX = 'PPh Unifikasi'
 URL = ORIGIN + '/referencedata/api/currentreferencedata/id-ID/' + ','.join(TYPES)

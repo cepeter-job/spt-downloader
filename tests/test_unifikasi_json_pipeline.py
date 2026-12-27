@@ -8,7 +8,7 @@ import sys
 
 import pytest
 from coretax_masa_json import adapt_masa_detail
-from unifikasi_projection_fixture import case
+from support.unifikasi_projection_fixture import case
 
 
 @pytest.mark.parametrize('populated', [False, True])
@@ -102,7 +102,7 @@ print('isolated native Unifikasi verified')
 
 def test_unused_catalog_rows_are_bound_by_receipt_not_duplicated_in_run():
     import hashlib
-    from unifikasi_projection_fixture import URL
+    from support.unifikasi_projection_fixture import URL
 
     fixture = case()
     packet = next(item for item in fixture['packets'] if item['context']['url'] == URL)

@@ -6,6 +6,7 @@ Only the captured ``POST /casemanagement/api/generichandler/save`` route is a
 write. The caller must supply a complete reviewed envelope; this module never
 builds a partial ``Data`` object from a local draft.
 """
+from dataclasses import dataclass
 import re
 import time
 
@@ -91,50 +92,98 @@ DATA_KEYS = frozenset({
     'NamaBukuCatatanDanDokumenYangDipinjams', 'Lampirans',
 })
 
-KNOWN_WORKING_PAPER_CODES = frozenset({
-    'WP_ICT_CI_GTS', 'WP_VAT_VAT', 'WP_ICT_WH',
-    'WP_ICT_CI_SB', 'WP_ICT_CI_PI', 'WP_ICT_PI', 'WP_LBT_LB', 'WP_ICT_CI_SF',
-    'WP_ICT_CI_CB', 'WP_VAT_STLG', 'WP_ICT_CI_PFI', 'WP_SDT_SD',
-    'WP_ICT_CI_MAN', 'WP_OGT_OG',
-})
+@dataclass(frozen=True)
+class WorkingPaperSpec:
+    """One reviewed working-paper row family shared by the API and payload builder.
+
+    ``suffix`` is the Coretax form row-number suffix, ``account_prefix`` the
+    ``EWS_<prefix>_TOTnn_ACCnn`` position prefix, and the two collection names
+    are the exact ``Data`` keys of the plan and uraian tables for this working
+    paper. ``allowed_return_types`` stays ``None`` until Coretax evidence
+    captures a per-working-paper return-type restriction; ``None`` keeps every
+    reviewed return type allowed.
+    """
+
+    code: str
+    suffix: str
+    account_prefix: str
+    plan_collection: str
+    uraian_collection: str
+    allowed_return_types: frozenset | None = None
+
+
+# One frozen registry in captured suffix order; every working-paper table in
+# this module and in audit_program_payload is derived from it.
+WORKING_PAPER_SPECS = (
+    WorkingPaperSpec(
+        'WP_ICT_CI_CB', '1', 'ICT_CI_CB',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_GTS', '2', 'ICT_CI_GTS',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_MAN', '3', 'ICT_CI_MAN',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_PFI', '4', 'ICT_CI_PFI',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_PI', '5', 'ICT_CI_PI',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_SB', '6', 'ICT_CI_SB',
+        'IdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas',
+        'UraianIdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_CI_SF', '7', 'ICT_CI_SF',
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_PI', '8', 'ICT_PI',
+        'IdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_ICT_WH', '9', 'ICT_WH',
+        'IdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_LBT_LB', '10', 'LBT_LB',
+        'IdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_OGT_OG', '11', 'OGT_OG',
+        'IdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_SDT_SD', '12', 'SDT_SD',
+        'IdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_VAT_STLG', '13', 'VAT_STLG',
+        'IdentifikasiMasalahDanPosSptPPnBmYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPPnBmYangDiperiksas'),
+    WorkingPaperSpec(
+        'WP_VAT_VAT', '14', 'VAT_VAT',
+        'IdentifikasiMasalahDanPosSptPpnYangDiperiksas',
+        'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas'),
+)
+
+KNOWN_WORKING_PAPER_CODES = frozenset(spec.code for spec in WORKING_PAPER_SPECS)
 _REVISION_COLLECTIONS = frozenset(
     key for key in DATA_KEYS if 'Perubahan' in key
 ) | frozenset({'WorkingPaperTypeSelectionReviseds'})
 
 # Reviewed Normal row shapes from the live form component. Revision and
-# other collections keep the generic scalar guard below.
-_PLAN_ROW_SUFFIXES = {
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas': '1',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': '2',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas': '3',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas': '4',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas': '5',
-    'IdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas': '6',
-    'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas': '7',
-    'IdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas': '8',
-    'IdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas': '9',
-    'IdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas': '10',
-    'IdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas': '11',
-    'IdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas': '12',
-    'IdentifikasiMasalahDanPosSptPPnBmYangDiperiksas': '13',
-    'IdentifikasiMasalahDanPosSptPpnYangDiperiksas': '14',
-}
-_URAIAN_ROW_SUFFIXES = {
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas': '1',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': '2',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas': '3',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas': '4',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas': '5',
-    'UraianIdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas': '6',
-    'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas': '7',
-    'UraianIdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas': '8',
-    'UraianIdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas': '9',
-    'UraianIdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas': '10',
-    'UraianIdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas': '11',
-    'UraianIdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas': '12',
-    'UraianIdentifikasiMasalahDanPosSptPPnBmYangDiperiksas': '13',
-    'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas': '14',
-}
+# other collections keep the generic scalar guard below. Both suffix tables
+# are derived from WORKING_PAPER_SPECS and must stay equal to the captured
+# collection-to-suffix mapping.
+_PLAN_ROW_SUFFIXES = {spec.plan_collection: spec.suffix for spec in WORKING_PAPER_SPECS}
+_URAIAN_ROW_SUFFIXES = {spec.uraian_collection: spec.suffix for spec in WORKING_PAPER_SPECS}
 _PLAN_ROW_KEYS = {
     key: frozenset({f'ReturnSheetType{suffix}Normal', f'TaxReturnsAccounts{suffix}Normal'})
     for key, suffix in _PLAN_ROW_SUFFIXES.items()
@@ -192,6 +241,17 @@ def _is_text(value):
 
 def _is_code(value):
     return isinstance(value, str) and _CODE.fullmatch(value) is not None
+
+
+def _record_data_drift(data):
+    """Record added/removed ``Data`` key names (never values) for maintainers."""
+    keys = frozenset(data) if type(data) is dict else frozenset()
+    added = sorted(keys - DATA_KEYS)
+    removed = sorted(DATA_KEYS - keys)
+    if added or removed:
+        diagnostics.record('audit_program.data_shape_drift', level='WARNING',
+                           audit_program_data_added_keys=','.join(added),
+                           audit_program_data_removed_keys=','.join(removed))
 
 
 def _same_guid(value, expected):
@@ -267,21 +327,34 @@ def _validate_envelope(payload):
         raise AuditProgramRefused('flags')
 
 
-def _valid_selection(data):
+def _valid_selection(data, *, allow_blank=False):
+    # An empty selection equal on both lists is a blank Coretax form: a new
+    # program starts with nothing selected. The blank allowance is inbound
+    # only: it may permit LOADING and EDITING a form that has no rows, never
+    # relaxing validation on the way OUT (draft save, template save, payload
+    # build, or post), so outbound callers keep the pre-APG-02 minimum of at
+    # least one selected working paper. Every other strictness is kept: list
+    # types, exact equality with the zeroes list, known codes and uniqueness.
     normals = data.get('WorkingPaperTypeSelectionNormals')
     zeroes = data.get('WorkingPaperTypeSelection001s')
     return (type(normals) is list and type(zeroes) is list and normals == zeroes
-            and bool(normals)
+            and (bool(normals) or allow_blank)
             and all(_is_code(code) and code in KNOWN_WORKING_PAPER_CODES for code in normals)
             and len(set(normals)) == len(normals))
 
 
-def validate_loaded_profile(data):
-    """Require the loaded record to be the supported Normal/COMPLIANCE profile."""
+def validate_loaded_profile(data, *, allow_blank=False):
+    """Require the loaded record to be the supported Normal/COMPLIANCE profile.
+
+    ``allow_blank`` accepts the blank-form selection (both lists empty) and is
+    reserved for the inbound mapping: the live view load and the view-to-draft
+    mapping. Outbound validation (save payload, payload build, posting) never
+    passes it, so a save payload must still select at least one working paper.
+    """
     if (type(data) is not dict
             or data.get('DocumentVersioning') != 'Normal'
             or data.get('AuditPurpose') != 'COMPLIANCE'
-            or not _valid_selection(data)):
+            or not _valid_selection(data, allow_blank=allow_blank)):
         raise AuditProgramRefused('profile')
     for key in _REVISION_COLLECTIONS:
         if data.get(key):
@@ -304,6 +377,7 @@ def _validate_profile(data):
 
 def _validate_data(data):
     if type(data) is not dict or frozenset(data) != DATA_KEYS:
+        _record_data_drift(data)
         raise AuditProgramRefused('data')
     _validate_profile(data)
     for key in DATA_KEYS:
@@ -386,21 +460,8 @@ def _routing_binding_from_rows(rows, sub_process_id):
     return workflow_step_id, component_id
 
 
-class AuditProgramApi:
-    """Reviewed reads and one Simpan call inside the bound, authenticated form iframe."""
-
-    def __init__(self, portal, check_cancel, case_id):
-        if not isinstance(case_id, str) or _GUID.fullmatch(case_id) is None:
-            raise AuditProgramRefused('case')
-        portal_case = getattr(portal, 'case_id', None)
-        if portal_case is not None and not _same_guid(case_id, portal_case):
-            raise AuditProgramRefused('case_binding')
-        self.portal = portal
-        self.check_cancel = check_cancel
-        self.case_id = case_id
-        self._routing = None
-        self._view = None
-        self.dispatch_attempted = False
+class _AuditProgramReads:
+    """Reviewed read calls inside the bound, authenticated form iframe."""
 
     def view(self, main_sub_process_id, workflow_step_id):
         """Load the current form record through the reviewed read endpoint."""
@@ -445,8 +506,12 @@ class AuditProgramApi:
                 or payload.get('Portal') is not False
                 or type(payload.get('Data')) is not dict
                 or frozenset(payload['Data']) != DATA_KEYS):
+            if isinstance(payload, dict) and type(payload.get('Data')) is dict:
+                _record_data_drift(payload['Data'])
             raise AuditProgramRefused('view_shape')
-        validate_loaded_profile(payload['Data'])
+        # Inbound load: a blank Coretax form is a new program (APG-02). The
+        # outbound save path never receives this allowance.
+        validate_loaded_profile(payload['Data'], allow_blank=True)
         self._view = {
             'sub_process_id': main_sub_process_id.lower(),
             'workflow_step_id': workflow_step_id.lower(),
@@ -526,6 +591,23 @@ class AuditProgramApi:
             return parse_reference(document.get('Payload'), REFERENCE_TYPE_NAMES)
         except AuditCatalogError as error:
             raise AuditProgramRefused('reference') from error
+
+
+class AuditProgramApi(_AuditProgramReads):
+    """Reviewed reads and one Simpan call inside the bound, authenticated form iframe."""
+
+    def __init__(self, portal, check_cancel, case_id):
+        if not isinstance(case_id, str) or _GUID.fullmatch(case_id) is None:
+            raise AuditProgramRefused('case')
+        portal_case = getattr(portal, 'case_id', None)
+        if portal_case is not None and not _same_guid(case_id, portal_case):
+            raise AuditProgramRefused('case_binding')
+        self.portal = portal
+        self.check_cancel = check_cancel
+        self.case_id = case_id
+        self._routing = None
+        self._view = None
+        self.dispatch_attempted = False
 
     def _require_bound_evidence(self, payload):
         if self._routing is None or self._view is None:

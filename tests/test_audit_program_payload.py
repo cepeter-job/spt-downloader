@@ -101,6 +101,93 @@ def test_preserved_data_fields_excludes_only_overlay_fields():
         assert key not in preserved
 
 
+def test_overlay_digest_is_deterministic_and_key_order_independent():
+    from spt_desktop.audit_program_payload import overlay_digest
+
+    first = view_payload()
+    second = view_payload()
+    second['Data'] = dict(reversed(list(second['Data'].items())))
+    assert overlay_digest(first) == overlay_digest(second)
+
+
+def test_overlay_digest_ignores_preserved_fields_outside_guarded_scope():
+    from spt_desktop.audit_program_payload import overlay_digest
+
+    loaded = view_payload()
+    baseline = overlay_digest(loaded)
+    loaded['Data']['Lampirans'] = []
+    loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] = []
+    loaded['Data']['IdentifikasiMasalahDanPosYangDiperiksas'] = []
+    assert overlay_digest(loaded) == baseline
+
+
+@pytest.mark.parametrize('change', [
+    'plan_row', 'uraian_row', 'borrow_row', 'revision_row', 'taxpayer', 'tin',
+    'period', 'selection',
+])
+def test_overlay_digest_detects_drift_in_guarded_scope(change):
+    from spt_desktop.audit_program_payload import overlay_digest
+
+    loaded = view_payload()
+    baseline = overlay_digest(loaded)
+    if change == 'plan_row':
+        loaded['Data'][
+            'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+        ].append({'ReturnSheetType2Normal': 'ICT_RCITR',
+                  'TaxReturnsAccounts2Normal': 'EWS_ICT_CI_GTS_TOT01_ACC02'})
+    elif change == 'uraian_row':
+        loaded['Data'][
+            'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+        ][0]['AuditMethods2A'] = 'AUDIT_METHODS_01'
+    elif change == 'borrow_row':
+        loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'].append(
+            {'DocumentRequiredBasedOnAuditProgram': 'Synthetic newer document', 'Remark': None})
+    elif change == 'revision_row':
+        loaded['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
+    elif change == 'taxpayer':
+        loaded['Data']['Taxpayer'] = 'Synthetic changed taxpayer'
+    elif change == 'tin':
+        loaded['Data']['Tin'] = '0000000000000001'
+    elif change == 'period':
+        loaded['Data']['StartTaxablePeriod'] = '01012024'
+    else:
+        loaded['Data']['WorkingPaperTypeSelectionNormals'] = ['WP_VAT_VAT']
+    assert overlay_digest(loaded) != baseline
+
+
+def test_overlay_diff_detects_added_removed_and_changed_rows():
+    from spt_desktop.audit_program_payload import overlay_diff, overlay_snapshot
+
+    baseline = overlay_snapshot(view_payload())
+    assert overlay_diff(baseline, overlay_snapshot(view_payload())) == {
+        'added': 0, 'removed': 0, 'changed': 0}
+    fresh = view_payload()
+    fresh['Data'][
+        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+    ].append({'ReturnSheetType2Normal': 'ICT_RCITR',
+              'TaxReturnsAccounts2Normal': 'EWS_ICT_CI_GTS_TOT01_ACC02'})
+    fresh['Data'][
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+    ][0]['AuditMethods2A'] = 'AUDIT_METHODS_01'
+    fresh['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = []
+    fresh['Data']['WorkingPaperTypeSelectionNormals'] = ['WP_ICT_CI_GTS', 'WP_VAT_VAT']
+    fresh['Data']['StartTaxablePeriod'] = '01012024'
+    diff = overlay_diff(baseline, overlay_snapshot(fresh))
+    assert diff == {'added': 2, 'removed': 1, 'changed': 2}
+    assert all(type(value) is int for value in diff.values())
+
+
+def test_overlay_diff_refuses_malformed_snapshots():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import overlay_diff, overlay_snapshot
+
+    baseline = overlay_snapshot(view_payload())
+    with pytest.raises(AuditProgramRefused, match='overlay'):
+        overlay_diff(baseline, {})
+    with pytest.raises(AuditProgramRefused, match='overlay'):
+        overlay_diff(None, baseline)
+
+
 def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
     from spt_desktop.audit_program import AuditDocument
     from spt_desktop.audit_program_payload import build_save_payload
@@ -351,6 +438,29 @@ def test_loader_maps_loaded_form_record_back_to_editable_draft():
     )
 
 
+def test_loader_tolerates_duplicate_live_rows_for_repair():
+    """A live form that already contains duplicate rows loads into the editor
+    flagged for repair; the strict refusal stays at posting time."""
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    plan_row = {'ReturnSheetType2Normal': 'ICT_RCITR',
+                'TaxReturnsAccounts2Normal': 'EWS_ICT_CI_GTS_TOT01_ACC01'}
+    uraian_row = {'ReturnSheetType2A': 'ICT_RCITR',
+                  'TaxReturnsAccounts2A': 'EWS_ICT_CI_GTS_TOT01_ACC01',
+                  'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount2A': None,
+                  'AuditMethods2A': None, 'AuditTechnique2As': [],
+                  'AuditProcedures2A': None, 'PersonInCharge2A': None}
+    loaded['Data']['IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] = [
+        plan_row, dict(plan_row)]
+    loaded['Data']['UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'] = [
+        uraian_row, dict(uraian_row)]
+    result = draft_from_view_payload(loaded, CASE_URL)
+    assert len(result.positions) == 2
+    assert all(position.position == 'EWS_ICT_CI_GTS_TOT01_ACC01'
+               for position in result.positions)
+
+
 @pytest.mark.parametrize('value', [
     None,
     {'document': 'Synthetic book', 'remark': ''},
@@ -399,6 +509,42 @@ def test_loader_allows_empty_positions_and_refuses_bad_bindings():
     bad_paper['Data']['WorkingPaperTypeSelection001s'] = ['WP_UNKNOWN']
     with pytest.raises(AuditProgramRefused, match='profile'):
         draft_from_view_payload(bad_paper, CASE_URL)
+
+
+def test_loader_maps_blank_form_to_a_new_program_draft():
+    from spt_desktop.audit_program_payload import draft_from_view_payload
+
+    loaded = view_payload()
+    data = loaded['Data']
+    data['WorkingPaperTypeSelectionNormals'] = []
+    data['WorkingPaperTypeSelection001s'] = []
+    for key in data:
+        if key.startswith(('IdentifikasiMasalah', 'UraianIdentifikasi')):
+            data[key] = []
+    data['NamaBukuCatatanDanDokumenYangDipinjams'] = []
+    draft = draft_from_view_payload(loaded, CASE_URL)
+    assert draft.working_papers == () and draft.positions == ()
+    assert draft.documents_to_borrow == ()
+
+
+def test_blank_form_start_builds_a_payload_but_refuses_an_empty_draft():
+    from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    loaded = view_payload()
+    data = loaded['Data']
+    data['WorkingPaperTypeSelectionNormals'] = []
+    data['WorkingPaperTypeSelection001s'] = []
+    # Inbound blank start: once the draft has positions, the payload build
+    # overlays the reviewed selection and the outgoing envelope passes the
+    # strict outbound validation.
+    envelope = build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft())
+    validate_save_payload(envelope)
+    assert envelope['Data']['WorkingPaperTypeSelectionNormals'] == ['WP_ICT_CI_GTS']
+    # Outbound: a draft with zero positions is still refused at save/post as
+    # before APG-02.
+    with pytest.raises(AuditProgramRefused, match='position'):
+        build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(positions=()))
 
 
 def test_loader_refuses_contradictory_selection_lists():

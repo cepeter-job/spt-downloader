@@ -2,16 +2,25 @@
 
 [Contract index](README.md) · [Repository rules](../../AGENTS.md)
 
-## Authorized Simpan workflow
+## Authorized Simpan and Lampiran upload workflow
 
 Since the owner-approved change of 21 Dec 2026, the Audit Program Generator has
 one narrow Coretax write exception in addition to the [KKP workflow](kkp.md).
-It permits only the captured Audit Program **Simpan** call:
+Since the owner-approved change of 26 Dec 2026, that exception also permits
+operator-confirmed Audit Program **Lampiran** attachment file uploads. It
+permits only:
 
-- `POST https://coretax.intranet.pajak.go.id/casemanagement/api/generichandler/save`
-- from the bound `case-components/id-ID/form-render/{case}` iframe of the exact
-  operator-provided `case-management/id-ID/case-routing/{case}` page
-- with the reviewed complete envelope and `RequestingAction: "Save"`.
+- the captured Audit Program **Simpan** call:
+  - `POST https://coretax.intranet.pajak.go.id/casemanagement/api/generichandler/save`
+  - from the bound `case-components/id-ID/form-render/{case}` iframe of the exact
+    operator-provided `case-management/id-ID/case-routing/{case}` page
+  - with the reviewed complete envelope and `RequestingAction: "Save"`.
+- operator-confirmed attachment file upload through the reviewed Coretax
+  **Lampiran** upload control inside the same bound form iframe, using the exact
+  endpoint, method, request body or multipart shape, field names and response
+  criteria captured from authorized live inspection. An upload route is not
+  authorized until that live request evidence exists and the implementation pins
+  it; never guess an endpoint or reuse an unrelated upload API.
 
 The same owned, authenticated form iframe may call three reviewed read routes:
 
@@ -28,8 +37,51 @@ The same owned, authenticated form iframe may call three reviewed read routes:
   the Audit Program caption catalog.
 
 The exception does not authorize any other Coretax write, document generation,
-signature, attachment upload, workflow advance or submitted-return change. The
-local draft save remains a separate local-file action.
+signature, workflow advance or submitted-return change. The local draft save
+remains a separate local-file action.
+
+## Lampiran upload boundary
+
+- Upload requires a prior successful live load of the exact case link with
+  verified `Taxpayer`/`Tin`. Before dispatch the worker re-reads and binds the
+  same case/form iframe and captures an authoritative pre-dispatch `Lampirans`
+  snapshot from the reviewed form-load response.
+- The operator explicitly selects each local file and receives private
+  confirmation showing the verified case, taxpayer, filename, size, SHA-256 and
+  upload action. Templates, drafts and folder scans never trigger automatic
+  upload.
+- Before confirmation and before dispatch, verify the selected absolute file and
+  every ancestor path are regular non-reparse paths with pinned filesystem
+  identities, within live-verified type and size limits. After confirmation and
+  before the single dispatch, revalidate the same pinned identities and reread
+  the exact approved bytes by handle-bound read (no path-reopen substitution) to
+  confirm unchanged bytes/hash. Unsupported type/size, changed bytes, identity
+  mismatch, missing pin, or unbounded/ambiguous control is refused before any
+  request.
+- Local disk paths and file bytes never enter logs, GUI events, process
+  arguments, templates, drafts, diagnostics, or unrelated services. Only the
+  exact approved bytes may travel through the authenticated owned browser/page
+  to the captured Coretax upload endpoint in the bound form iframe; session
+  tokens stay in the page and never reach Python/logs/files. No credentials or
+  session material reach the GUI or logs.
+- Use only the application-owned worker and authenticated session. Honor Stop
+  before dispatch; send at most one request per file and never automatically
+  retry. Only the reviewed explicit success response is an acknowledgement.
+  Explicit refusal blocks that file. Malformed, empty, transport-loss,
+  post-dispatch uncertain outcomes, or worker/controller interruption after
+  dispatch begins are `PARTIAL` with a do-not-reupload-until-reconciled
+  caution.
+- After an acknowledged upload, read the form back through the reviewed
+  form-load path and require one uniquely correlated new `Lampirans` row
+  (identifier/fields captured from live evidence) for the confirmed scope and
+  exact selected file. A successful response or filename alone is not proof of
+  persistence. Every pre-existing `Lampirans` row and every other protected
+  loaded field must be preserved unchanged; same-name existing rows, duplicate
+  IDs, replacement/removal, ambiguous correlation, or identity/workflow change
+  is `PARTIAL`.
+- The Simpan payload builder continues to preserve loaded `Lampirans` rows; it
+  never overlays unverified local attachments. Upload implementation remains
+  blocked until authorized live capture pins the exact route/request/response.
 
 ## Captured evidence
 
@@ -70,16 +122,37 @@ Captured reference catalogs include all 14 `WORKING_PAPER_TYPE` codes, 21
 codes, `VERSIONING` and `AUDIT_PURPOSE`. Captured `PERIOD` codes repeat the
 month twice before the year: `2025-01` is `01012025` and `2025-12` is
 `12122025`. The catalog contains the 12-by-12 month pairs for each year; for
-example `31122025` is absent.
+example `31122025` is absent. Only the captured `RETURN_SHEET_TYPE` codes
+whose captions are literally recorded in this repository are bundled
+(`ICT_RCITR`, `ICT_DCITR`, `ICT_WITR`, `ICT_WTR`, `VAT_VATR`); the remaining
+captured codes are not guessed and stay available through **Sync Data
+Coretax** until their captions are recorded.
 
 ## Payload boundary
 
 `spt_desktop/audit_program_api.py` accepts only a complete reviewed payload. It
 validates the exact envelope keys, UUID identifiers, `FormId`
 `FC I.02.1_FORM002`, `RequestingAction` `Save`, the three form flags, the exact
-57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the non-empty unique
+57 `Data` keys, the reviewed `Normal`/`COMPLIANCE` profile, the unique
 working-paper selection, the eight-digit repeated-month period codes with
-start no later than end, and the typed row shapes. The form-load path also
+start no later than end, and the typed row shapes. A blank-form allowance
+exists only on the inbound side: an empty selection is accepted only when
+`WorkingPaperTypeSelectionNormals` and `WorkingPaperTypeSelection001s` are both
+empty — that shape is a blank Coretax form, i.e. a new program that has never
+been saved — and only for loading and editing (the live view load and the
+view-to-draft mapping; the payload builder keeps accepting such a loaded record
+as the overlay base because the built envelope is validated strictly
+afterwards). Outbound validation never receives the allowance:
+`validate_save_payload`, the payload build and posting keep requiring at least
+one selected working paper, and a draft with zero positions is still refused at
+save and post as before APG-02. Every other strictness is
+kept (list types, exact equality between the two lists, known codes,
+uniqueness). Live acceptance caveat: whether Coretax accepts a first Simpan
+on a blank case is NOT proven. The change is fail-safe — the payload builder
+refuses a draft without working papers and positions, so a blank form can only
+be filled and posted like any other draft; the worst case is a server refusal
+reported as `BLOCKED` or `PARTIAL`, never a silent overwrite. The form-load
+path also
 requires the loaded record to have the supported `Normal`/`COMPLIANCE` profile
 and empty revision collections, sharing the same loaded-profile check as the
 builder. Technique fields are the only list-valued row fields; other scalar
@@ -100,12 +173,56 @@ other rows and revision collections stay as returned by Coretax; the validator
 still refuses a non-empty revision collection because this flow is Normal-only.
 The local draft never replaces the whole `Data` object, and the builder refuses
 unknown working-paper, return-type, position, method or technique mappings
-instead of guessing codes. The draft's exact case-routing link must also match
-the loaded `CaseAggregateIdentifier`. The live loader maps the loaded
+instead of guessing codes. The `EWS_<prefix>_TOTnn_ACCnn` position rule and the
+catalog return-type rule live once in `spt_desktop/audit_program.py` as shared
+validators (`validate_position_code`, `validate_return_type`, both backed by the
+frozen `WorkingPaperSpec` registry); the position dialog applies them on
+**Terapkan**, draft and template validation apply them on every save and load,
+and the payload builder applies the same rules while keeping its fixed refusal
+codes (`position` for a malformed position code, `mapping` for an unknown or
+unmapped return type). `validate_return_type` accepts a catalog caption or its
+stable code as input but always returns the canonical API code (for example
+`VAT_VATR`): the dialog stores that code in the draft position (tables map it
+back to the caption for display), and the payload builder forwards codes, never
+raw captions, into the `ReturnSheetType*` fields. When a working paper's frozen
+spec carries
+`allowed_return_types`, the same rule restricts the dialog's Jenis SPT choices
+and refuses disallowed codes in drafts and payloads; no captured WP→return-type
+map exists in this repository, so every bundled spec stays `None`
+(unrestricted) until a reviewed capture records the per-working-paper
+restriction. Draft and template validation also check the audit purpose
+against the catalog `audit_purposes` section with the fixed `purpose` code
+(templates may leave it empty), and the editor offers only the `Normal`
+document version until amendment profiles exist. The draft's exact
+case-routing link must also match
+the loaded `CaseAggregateIdentifier`. Draft validation refuses
+duplicate positions — the same working paper, resolved return-type code and
+position code twice, so a caption and its code cannot alias into two rows —
+with the fixed `duplicate` code; one shared canonical-key validator enforces it
+for draft saves, template saves and posting confirmation. The read side stays
+tolerant: the live view mapping, the loaded-draft serialization and the packet
+parse accept duplicate rows so the editor can repair them, while the worker
+refuses a duplicate consent draft with the fixed `duplicate` reason and a
+dedicated blocked message before any write. The live loader still tolerates
+duplicate loaded rows when pairing plan and
+uraian rows. The live loader maps the loaded
 borrow-document collection back to editable rows and refuses malformed rows or
 blank document names; it additionally refuses a non-empty Normal plan or uraian
 collection for an unselected working paper, or a malformed reviewed collection,
 instead of silently projecting a partial record as complete.
+
+The same module owns the stale-write guard helpers. `overlay_digest` returns the
+canonical sha256 digest (sorted-key JSON, ASCII) of the loaded record's guarded
+scope: every `Data` field the Simpan payload overwrites — the period scalars,
+the working-paper selection collections, the 14 plan collections, the 14
+uraian collections, and the borrow-document collection — plus the revision
+collections and the preserved `Taxpayer`/`Tin` identity. Preserved non-identity
+fields stay outside the digest because the overlay never replaces them.
+`overlay_snapshot` returns a detached copy of the overlay-relevant
+`Data` fields, and `overlay_diff` compares two snapshots into added/removed/
+changed row counts keyed by stable row identity (return type and position code
+for plan and uraian rows, document name for borrow rows) without ever exposing
+raw row values.
 
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
 page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It
@@ -117,17 +234,70 @@ transport for `view`/`routing` and the write transport for `save`.
 The editor is divided into seven Coretax form section tabs: **Detail Kasus
 Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**, **Pos-pos SPT yang Akan
 Diperiksa**, **General and amendment items**, **Program Uraian Pemeriksaan**,
-**Rencana Peminjaman**, and **Lampiran**. The Pos-pos tab edits working-paper
-selection and plan rows (working paper, SPT type, SPT position). The Program
+**Rencana Peminjaman**, and **Lampiran**. Sections are listed vertically on the
+left of the content panel; the active section uses the same blue selected
+highlight as the KKP selector. The Pos-pos tab edits working-paper
+selection and plan rows (working paper, SPT type, SPT position) with extended
+multi-row selection: **Terapkan ke Pos Terpilih** applies method, technique
+and/or person-in-charge to every selected row (empty fields leave a row
+unchanged, and every resulting row is validated against the active catalog
+before anything changes),
+**Duplikat Pos** opens the position dialog as a template for the selected row
+pre-filled with the next free position code, and **Impor CSV** validates a CSV
+of the eight position columns in a dry-run report dialog (row-by-row
+valid/invalid with the shared validator reasons) before the operator applies
+the valid rows; Excel import is out of scope. Both batch paths validate
+against the editor's active catalog — the same instance the position dialog
+uses — and enforce the one shared canonical duplicate key (working paper,
+resolved return-type code, position code) so the editor can never silently
+produce rows the strict validator refuses at draft save and posting: an exact
+**Duplikat Pos** copy would share its source row's key, so duplicating opens
+the pre-filled template dialog with the next free code instead and Terapkan
+inserts a genuinely new row only after the shared validators accept it; the
+CSV dry-run report marks rows that repeat an
+existing table row or a previous CSV row with the fixed `duplicate` reason and
+**Terapkan Baris Valid** excludes them from the applied set (the first
+occurrence stays valid). Because the report stays open while the case inputs
+and paper list remain live, **Terapkan Baris Valid** re-verifies the captured
+rows against the current editor scope before appending — same case link, same
+selected working papers, same catalog object, idle phase, and a fresh
+canonical duplicate check against the current rows and within the batch — and
+refuses with a status message, keeping the report open for re-import, when
+anything drifted. The report dialog registers with the editor state
+machine like every other section dialog: while it is open, row actions are
+refused, no second section dialog can open, and closing the main window is
+refused until the operator closes the report. The position dialog offers
+**Pilih Pos**, which suggests free `EWS_<prefix>_TOTnn_ACCnn` codes for the
+chosen working paper from the frozen spec registry and the active catalog,
+next free number first. The Program
 Uraian tab edits each plan row's description and presents Audit Technique as a
 multi-select catalog list, matching the live form's list-valued
 `AuditTechnique*s` fields; selected captions are stored as semicolon-separated
 draft text and unknown tokens are still refused by payload mapping. The
 Rencana Peminjaman tab presents **Rencana Buku, Catatan, dan Dokumen yang Akan
 Dipinjam** as a multi-row table with add/edit/delete actions and a validated
-row dialog for document and remark; local drafts and templates store the rows
-as objects with `document` and `remark` keys, while legacy text values load as
-one row. The desktop editor
+row dialog for document and remark; the document name stays free text because
+no reviewed Coretax borrow-document reference catalog exists. Local drafts and
+templates store the rows as objects with `document` and `remark` keys, while
+legacy text values load as one row. Saved drafts and templates use schema
+version 2: every catalog-bound value is stored as a `{code, caption}` pair
+with the stable code authoritative plus a catalog digest, so renamed or
+reordered catalog entries keep loading by code; schema version 1 files
+(display captions only) still load and migrate to version 2 on the next save.
+Loading a version 2 file refuses with the fixed
+`code` error when a stored non-null code (purpose, method, technique, or any
+other coded field) is absent from the active catalog, and when a stored
+null-code value matches a catalog caption or a raw catalog key (an API code
+string), instead of falling back to caption or key matching that a refreshed
+catalog could silently remap to a replacement code; the editor message tells
+the operator to re-select the value
+or run **Sync Data Coretax** first. Version 1 files carry no digest and keep
+their caption resolution unchanged.
+The Lampiran tab is the entry point for the
+separately authorized upload workflow. Until that workflow is implemented, the
+tab states that upload is not yet available and keeps **Attachment Notes** as a
+local draft note; existing Coretax attachment rows are preserved when building
+the Simpan payload. The desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating
 partial template
@@ -137,11 +307,36 @@ template invalidates live-loaded provenance and keeps **Simpan Draft Lokal**
 disabled until the next successful live load.
 **Posting KKP ke Coretax** is enabled after a successful live load for the same
 case link. It validates the complete draft, starts the owned `audit_program`
-worker in `mode: "save"`, and the worker re-reads the case form and requests
-explicit confirmation through the private `audit_program_save` interaction with
-the verified `Taxpayer` and `Tin`. Only an affirmative confirmation carrying the
+worker in `mode: "save"` with the live-load stale-write baseline, and the worker
+re-reads the case form, compares the fresh record's guarded-scope digest with
+the baseline, and requests explicit confirmation through the private
+`audit_program_save` interaction with the verified `Taxpayer` and `Tin`. A
+digest mismatch means Coretax changed the guarded scope after the operator
+loaded the form; the worker refuses with `BLOCKED` and the message
+"Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum
+posting." before any confirmation or write, so rows a colleague added in
+Coretax can never be silently deleted by the overlay. The confirmation request
+also carries an added/removed/changed row-count diff between the loaded
+overlay-relevant `Data` fields and the fresh record (counts only, never raw
+values), and the confirmation dialog shows that diff line. The dialog also
+shows a non-blocking pre-post checklist of counts only — positions without
+method/procedure/PIC, selected working papers without positions, and an empty
+borrow list — plus a line noting that the business-process and attachment
+notes are local-only and never posted; neither line changes the
+confirm/cancel contract or the packet. Only an affirmative
+confirmation carrying the
 validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
-complete payload built from the loaded record and that draft. The worker does
+complete payload built from the loaded record and that draft. Because the
+consent dialog can stay open for up to a minute, the worker re-reads the bound
+record immediately after affirmative confirmation, re-verifies the guarded-scope
+digest against the baseline, and refuses with the same `BLOCKED` stale-write
+message before building or dispatching anything when Coretax changed during
+confirmation; it never retries. The captured Coretax API offers no reviewed
+server-side version or precondition (no ETag/`If-Match`/optimistic-concurrency
+field on the Simpan route), so the residual window between this post-consent
+re-read and the server applying the write cannot be closed client-side and is
+accepted as a documented race; the read-back verification and provenance
+invalidation below are the compensating controls. The worker does
 not retry and sends no write when confirmation is declined. On an `ok` outcome
 it reads the form back through the reviewed form-load route and compares the
 reviewed period, working-paper, position, and borrow-document fields against
@@ -174,14 +369,22 @@ packet whose draft case does not match before the editor stages it. The editor
 asks before discarding unsaved changes and disables individual case, plan,
 description, borrow-document and note inputs while the load is active. Loaded
 positions may be empty; local draft save still requires at least one position. The editor
-prefills the period range and all 14 working papers and keeps both fields
-locked. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
+prefills the period range and all 14 working papers. The period fields stay
+locked; the working-paper selection is editable, so the operator may narrow it
+or clear it entirely — an empty selection is a new blank program, and a chosen
+working paper without positions surfaces through the pre-post validation
+instead of a hard block. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
 while **Simpan Template** replaces the former **Buka Draf Lokal** action and
 writes the current editor values to a local JSON template, and **Load Template**
 beside it reads a local JSON template back into the editor after validation and
 discard confirmation. Business-process and attachment text notes are not loaded
 from Coretax and are not part of the payload overlay; borrow-document rows are
-loaded from Coretax and are part of the payload overlay.
+loaded from Coretax and are part of the payload overlay. Each successful live
+load also records a stale-write baseline with the staged draft: the canonical
+sha256 digest of the loaded record's guarded scope (see [Payload
+boundary](#payload-boundary)) and a detached copy of the overlay-relevant `Data`
+fields. The editor keeps that baseline only while the loaded provenance is
+valid and refuses to start a posting without one.
 
 The validated packet is staged privately and applied only after the controller
 accepts the matching receipt and the worker reports terminal `COMPLETE` without
@@ -231,14 +434,50 @@ replacement; a failed, rejected or stopped load keeps the previous draft and
 recovery state. Caption reconciliation refuses any value not identified by the
 bound old catalog, even when that text appears in the new catalog under another
 code. The normal document-version default is selected by the `Normal` code and
-the purpose default by the `COMPLIANCE` code, not by server order.
+the purpose default by the `COMPLIANCE` code, not by server order. Catalog
+expiry is compared timezone-aware: a `ValidTo` ending in `Z` is UTC, an
+explicit offset is kept, and a naive stamp is read as Coretax server-local
+WIB. One expired, duplicated, invalid-label or ambiguous entry is skipped with
+a per-section warning diagnostic carrying the section name and skipped count
+(never entry content): a caption claimed by several distinct codes, a code
+claiming several distinct captions, or a caption equal to a different active
+code in the same section is quarantined as a whole — every mapping involved
+is excluded — so the kept catalog never depends on the response order, while
+exact duplicates (same code and caption) still collapse and a caption equal
+to its own code stays supported; a
+section left without live entries still refuses the
+whole sync with the fixed `catalog` reason and names the section in the
+diagnostic. Catalog validation refuses the same cross-namespace collision (a
+caption equal to a different active key) in persisted catalogs too, both when
+staging or saving a refresh and when loading the bundled or workspace file, so
+a stored raw code can never be remapped through a colliding caption.
 
 The bundled `resources/audit-program-catalog-default.json` supplies the
 reviewed default captions. Catalog-aware validation and payload mapping use the
-active catalog captions while retaining the structural code maps. The exact
+active catalog captions while retaining the structural code maps. A live-load
+or posting refusal for an unmapped reference code reports that the local
+catalog is behind and tells the operator to run **Sync Data Coretax** first.
+The exact
 live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 `AUDIT_TECHNIQUES_*` are recorded.
+
+## Draft suggestions
+
+The editor button **Saran dari Data** proposes working papers and return
+types from data the application already downloaded, as advisory prefill only.
+It never starts a worker and never posts: the operator accepts or ignores
+each suggestion row in a dialog, and accepting only preselects working papers
+in the local draft. The suggestion logic (`spt_desktop/audit_program_suggest`)
+is Tk-free and reads no workbook itself: the GUI process is stdlib/Tk-only and
+must not import openpyxl, and resume.xlsx verification lives in the owned
+worker, so the window takes an injectable `resume_reader` callable that
+returns already-parsed resume index rows. Until a worker mode supplies a real
+reader, the action reports that suggestions are unavailable on this
+installation; synthetic tests cover the scaffold with a fake reader. The
+tax-type to working-paper mapping is a reviewed heuristic, not Coretax
+evidence, and covers PPh Badan, PPh 21-26, PPN and Unifikasi present or
+missing, flagging masa with amendments or gaps between observed periods.
 
 ## Transport and response
 
@@ -277,5 +516,11 @@ non-overlay fields, browser binding and transport, payload validation,
 pre-dispatch refusal paths, confirmation cancellation, post-confirmation
 Stop/lost-terminal controller and editor regressions, response classification,
 read-back matching, and editor state after COMPLETE, PARTIAL, BLOCKED, and
-CANCELLED outcomes. They do not certify live acceptance or persistence. Run them on GitHub runners and bind results to
+CANCELLED outcomes. Stale-write coverage includes digest stability and
+sensitivity over the guarded scope (including the period and working-paper
+selection fields), overlay diff counts, the worker refusing a changed Coretax
+record with `BLOCKED` before any confirmation or write, and the worker
+re-checking the record after affirmative confirmation and refusing drift
+during the consent window with `BLOCKED` and no dispatch. They do not
+certify live acceptance or persistence. Run them on GitHub runners and bind results to
 the exact head.

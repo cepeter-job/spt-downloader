@@ -17,7 +17,7 @@ import coretax_browser as driver
 import coretax_corporate
 from coretax_build_pins import load_build_pins
 import support_json_corpus as corpus
-import support_financial_browser as financial
+import support.support_financial_browser as financial
 
 ASSET = coretax_corporate.CIT_SOURCE_URL
 BUILD = b'/* SYNTHETIC CORPORATE BUILD -- no portal code or taxpayer data */'

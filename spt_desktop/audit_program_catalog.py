@@ -1,7 +1,7 @@
 """Bundled Audit Program captions and locally refreshed Coretax reference data."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -39,9 +39,11 @@ REFERENCE_TYPE_NAMES = _REFERENCE_TYPE_NAMES
 class AuditCatalogError(ValueError):
     """A fixed refusal reason for an unsupported reference catalog."""
 
-    def __init__(self, reason):
+    def __init__(self, reason, section=None):
         super().__init__(reason)
         self.reason = reason
+        # Name of the one failing catalog section when known; never entry content.
+        self.section = section
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,32 @@ def _caption(value):
     return ' '.join(value.split())
 
 
+# WIB is a fixed UTC+7 offset with no daylight saving, so a constant offset
+# avoids the Windows tzdata dependency (same policy as coretax_masa_bindings).
+_WIB = timezone(timedelta(hours=7))
+
+
+def _parse_valid_to(value):
+    """Parse one ValidTo stamp as an aware datetime; None when unsupported.
+
+    ``Z`` means UTC, an explicit offset is kept, and a naive stamp is read as
+    Coretax server-local WIB. The previous naive comparison could skew up to
+    seven hours and crashed on ``-hh:mm`` offsets.
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        if value.endswith('Z'):
+            parsed = datetime.fromisoformat(value[:-1]).replace(tzinfo=timezone.utc)
+        else:
+            parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=_WIB)
+    return parsed
+
+
 def _valid_label(value):
     return (isinstance(value, str) and 0 < len(value) <= 350
             and value.strip() == value and value.isprintable())
@@ -64,11 +92,8 @@ def _valid_label(value):
 def _live(entry, now):
     if entry.valid_to is None:
         return True
-    if not isinstance(entry.valid_to, str):
-        return False
-    try:
-        valid_to = datetime.fromisoformat(entry.valid_to.removesuffix('Z').split('+')[0])
-    except ValueError:
+    valid_to = _parse_valid_to(entry.valid_to)
+    if valid_to is None:
         return False
     return valid_to > now
 
@@ -113,23 +138,90 @@ def parse_reference(payload, types=_REFERENCE_TYPE_NAMES):
     return groups
 
 
+def _reference_now(now):
+    """Default to the current WIB time; naive stamps read as Coretax-local WIB."""
+    if now is None:
+        return datetime.now(_WIB)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=_WIB)
+    return now
+
+
+def _live_section_entries(entries, now):
+    """Collect the live, validly captioned entries of one reference section."""
+    live = []
+    skipped = 0
+    for entry in entries:
+        if not _live(entry, now) or not _valid_label(entry.caption):
+            skipped += 1
+            continue
+        live.append(entry)
+    return live, skipped
+
+
+def _quarantined_values(live):
+    """Keep one caption per code, quarantining every ambiguous mapping.
+
+    A caption claimed by several distinct codes, a code claiming several
+    distinct captions, or a caption equal to a different active code is
+    ambiguous: every mapping involved is skipped so the kept set never
+    depends on the response order, while exact duplicates (same code and
+    caption) still collapse. A caption equal to its own code stays supported.
+    """
+    code_captions = {}
+    caption_codes = {}
+    for entry in live:
+        code_captions.setdefault(entry.code, set()).add(entry.caption)
+        caption_codes.setdefault(entry.caption, set()).add(entry.code)
+    codes = {entry.code for entry in live}
+    values = {}
+    skipped = 0
+    for entry in live:
+        if (len(code_captions[entry.code]) > 1
+                or len(caption_codes[entry.caption]) > 1
+                or entry.code in values
+                or (entry.caption != entry.code and entry.caption in codes)):
+            skipped += 1
+            continue
+        values[entry.code] = entry.caption
+    return values, skipped
+
+
+def _section_values(reference, now, section):
+    """Build one catalog section; return its values and the total skipped count."""
+    live, skipped = _live_section_entries(reference[REFERENCE_TYPES[section]], now)
+    values, ambiguous = _quarantined_values(live)
+    return values, skipped + ambiguous
+
+
 def catalog_entries(reference, now=None):
-    """Build the complete caption catalog from one live reference response."""
+    """Build the complete caption catalog from one live reference response.
+
+    Sections are independent: one expired, duplicated, ambiguous or invalid
+    entry is skipped with a per-section warning diagnostic (section name and
+    skipped count, never entry content) while structurally invalid input still
+    refuses the whole sync with the strict 'catalog' reason. A caption claimed
+    by several distinct codes, a code claiming several distinct captions, or a
+    caption equal to a different active code is ambiguous: every mapping
+    involved is quarantined so the kept set never depends on the response
+    order, while exact duplicates (same code and caption) still collapse and
+    a caption equal to its own code stays supported.
+    """
     if not isinstance(reference, dict) or set(reference) != set(REFERENCE_TYPE_NAMES):
         raise AuditCatalogError('catalog')
-    now = now or datetime.now()
+    now = _reference_now(now)
     result = {}
     for section in SECTIONS:
-        entries = [entry for entry in reference[REFERENCE_TYPES[section]] if _live(entry, now)]
-        if not entries:
-            raise AuditCatalogError('catalog')
-        values = {}
-        captions = set()
-        for entry in entries:
-            if entry.code in values or not _valid_label(entry.caption) or entry.caption in captions:
-                raise AuditCatalogError('catalog')
-            values[entry.code] = entry.caption
-            captions.add(entry.caption)
+        values, skipped = _section_values(reference, now, section)
+        if skipped:
+            diagnostics.record('audit_program.catalog_entry_skipped', level='WARNING',
+                               audit_program_catalog_section=section,
+                               audit_program_catalog_skipped=skipped)
+        if not values:
+            diagnostics.record('audit_program.catalog_section_failed', level='ERROR',
+                               audit_program_catalog_section=section,
+                               audit_program_catalog_skipped=skipped)
+            raise AuditCatalogError('catalog', section=section)
         result[section] = values
     if 'Normal' not in result['document_versions'] or 'COMPLIANCE' not in result['audit_purposes']:
         raise AuditCatalogError('catalog')
@@ -148,7 +240,11 @@ def _validate(entries, *, complete):
         for code, caption in values.items():
             if (not isinstance(code, str) or code != code.strip()
                     or not _CODE.fullmatch(code)
-                    or not _valid_label(caption) or caption in captions):
+                    or not _valid_label(caption) or caption in captions
+                    or (caption in values and caption != code)):
+                # A caption equal to a different active key would let caption
+                # lookup resolve that key to the wrong code; a caption equal
+                # to its own key stays supported.
                 raise AuditCatalogError('catalog')
             captions.add(caption)
 

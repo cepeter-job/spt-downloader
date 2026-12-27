@@ -82,7 +82,7 @@ def test_primary_period_evidence_rejects_different_literal_code_even_without_lis
 def test_literal_pph21_period_projects_and_saves_all_five_compacted_forms(tmp_path):
     from coretax_exporter import export_split_workbooks
     from masa_json_fixtures import SCOPE as primary_scope
-    from pph21_projection_fixture import case as native_case
+    from support.pph21_projection_fixture import case as native_case
     from support_templates import run_for
 
     record, bodies, forms = native_case()

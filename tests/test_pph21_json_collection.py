@@ -11,7 +11,7 @@ import coretax_pph21_observer as observer
 import support_browser_protocol as protocol
 from support_json_hybrid import Scenario
 from support_json_network import Request
-from pph21_projection_fixture import case as native_case
+from support.pph21_projection_fixture import case as native_case
 from masa_json_fixtures import SCOPE, TAXPAYER
 
 

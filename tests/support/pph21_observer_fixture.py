@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 from coretax_json import ORIGIN
 from coretax_json_capture import DetailJsonCapture
 from masa_json_fixtures import FOREIGN, RECORD, SCOPE, TAXPAYER, selected
-from support_pph21_dom import appendix_table, induk_tables
+from support.support_pph21_dom import appendix_table, induk_tables
 
 MAIN = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 ARTICLE = ORIGIN + '/returnsheets/id-ID/803.144030cf113a3ffb.js'
@@ -46,7 +46,7 @@ class Fixture:
         self.record = selected('PPh Pasal 21/26')
         self.source_packets = {}
         if native:
-            from pph21_projection_fixture import case
+            from support.pph21_projection_fixture import case
             if branch_summary:
                 from support_observer_fixture_data import branch_case
                 self.record, packets, _ = branch_case(1)
