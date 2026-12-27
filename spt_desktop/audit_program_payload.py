@@ -17,8 +17,8 @@ from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
 )
 from .audit_program_api import (
-    _BORROW_ROW_KEYS, _REVISION_COLLECTIONS, AuditProgramRefused, DATA_KEYS, FORM_ID,
-    VIEW_PAYLOAD_KEYS, validate_loaded_profile, validate_save_payload,
+    _BORROW_ROW_KEYS, _REVISION_COLLECTIONS, _record_data_drift, AuditProgramRefused, DATA_KEYS,
+    FORM_ID, VIEW_PAYLOAD_KEYS, WORKING_PAPER_SPECS, validate_loaded_profile, validate_save_payload,
 )
 from .audit_program_catalog import load_bundled_catalog
 
@@ -34,53 +34,13 @@ def _bundled_maps():
 
 
 _WORKING_PAPER_CODES, _RETURN_TYPE_CODES, _METHOD_CODES, _TECHNIQUE_CODES = _bundled_maps()
-_WORKING_PAPER_SUFFIX = {
-    'WP_ICT_CI_CB': '1', 'WP_ICT_CI_GTS': '2', 'WP_ICT_CI_MAN': '3',
-    'WP_ICT_CI_PFI': '4', 'WP_ICT_CI_PI': '5', 'WP_ICT_CI_SB': '6',
-    'WP_ICT_CI_SF': '7', 'WP_ICT_PI': '8', 'WP_ICT_WH': '9',
-    'WP_LBT_LB': '10', 'WP_OGT_OG': '11', 'WP_SDT_SD': '12',
-    'WP_VAT_STLG': '13', 'WP_VAT_VAT': '14',
-}
-_WORKING_PAPER_ACCOUNT_PREFIX = {
-    'WP_ICT_CI_CB': 'ICT_CI_CB', 'WP_ICT_CI_GTS': 'ICT_CI_GTS',
-    'WP_ICT_CI_MAN': 'ICT_CI_MAN', 'WP_ICT_CI_PFI': 'ICT_CI_PFI',
-    'WP_ICT_CI_PI': 'ICT_CI_PI', 'WP_ICT_CI_SB': 'ICT_CI_SB',
-    'WP_ICT_CI_SF': 'ICT_CI_SF', 'WP_ICT_PI': 'ICT_PI', 'WP_ICT_WH': 'ICT_WH',
-    'WP_LBT_LB': 'LBT_LB', 'WP_OGT_OG': 'OGT_OG', 'WP_SDT_SD': 'SDT_SD',
-    'WP_VAT_STLG': 'VAT_STLG', 'WP_VAT_VAT': 'VAT_VAT',
-}
-_PLAN_COLLECTIONS = {
-    'WP_ICT_CI_CB': 'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas',
-    'WP_ICT_CI_GTS': 'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas',
-    'WP_ICT_CI_MAN': 'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas',
-    'WP_ICT_CI_PFI': 'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas',
-    'WP_ICT_CI_PI': 'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas',
-    'WP_ICT_CI_SB': 'IdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas',
-    'WP_ICT_CI_SF': 'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas',
-    'WP_ICT_PI': 'IdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas',
-    'WP_ICT_WH': 'IdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas',
-    'WP_LBT_LB': 'IdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas',
-    'WP_OGT_OG': 'IdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas',
-    'WP_SDT_SD': 'IdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas',
-    'WP_VAT_STLG': 'IdentifikasiMasalahDanPosSptPPnBmYangDiperiksas',
-    'WP_VAT_VAT': 'IdentifikasiMasalahDanPosSptPpnYangDiperiksas',
-}
-_URAIAN_COLLECTIONS = {
-    'WP_ICT_CI_CB': 'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorBankKonvensionalYangDiperiksas',
-    'WP_ICT_CI_GTS': 'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas',
-    'WP_ICT_CI_MAN': 'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorManufakturingYangDiperiksas',
-    'WP_ICT_CI_PFI': 'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorDanaPensiunDanAsuransiYangDiperiksas',
-    'WP_ICT_CI_PI': 'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorPropertiDanInfrastrukturYangDiperiksas',
-    'WP_ICT_CI_SB': 'UraianIdentifikasiMasalahDanSptTahunanPPhBadanSektorBankSyariahYangDiperiksas',
-    'WP_ICT_CI_SF': 'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorSecuritiesDanKeuanganYangDiperiksas',
-    'WP_ICT_PI': 'UraianIdentifikasiMasalahDanPosSptPPhOrangPribadiYangDiperiksas',
-    'WP_ICT_WH': 'UraianIdentifikasiMasalahDanPosSptPPhPemotonganDanPemungutanYangDiperiksas',
-    'WP_LBT_LB': 'UraianIdentifikasiMasalahDanPosSptPajakBumiDanBangunanYangDiperiksas',
-    'WP_OGT_OG': 'UraianIdentifikasiMasalahDanPosSptPPhMinyakDanGasBumiYangDiperiksas',
-    'WP_SDT_SD': 'UraianIdentifikasiMasalahDanPosSptBeaMeteraiYangDiperiksas',
-    'WP_VAT_STLG': 'UraianIdentifikasiMasalahDanPosSptPPnBmYangDiperiksas',
-    'WP_VAT_VAT': 'UraianIdentifikasiMasalahDanPosSptPpnYangDiperiksas',
-}
+# All four working-paper tables are derived from the one frozen
+# WORKING_PAPER_SPECS registry in audit_program_api; the names stay module
+# aliases because tests and helpers import them from this module.
+_WORKING_PAPER_SUFFIX = {spec.code: spec.suffix for spec in WORKING_PAPER_SPECS}
+_WORKING_PAPER_ACCOUNT_PREFIX = {spec.code: spec.account_prefix for spec in WORKING_PAPER_SPECS}
+_PLAN_COLLECTIONS = {spec.code: spec.plan_collection for spec in WORKING_PAPER_SPECS}
+_URAIAN_COLLECTIONS = {spec.code: spec.uraian_collection for spec in WORKING_PAPER_SPECS}
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
 _PERIOD_CODE = re.compile(r'(0[1-9]|1[0-2])\1([0-9]{4})')
 _OVERLAY_KEYS = frozenset({
@@ -202,6 +162,8 @@ def _validate_view_payload(view_payload):
             or view_payload.get('Portal') is not False
             or type(view_payload.get('Data')) is not dict
             or frozenset(view_payload['Data']) != DATA_KEYS):
+        if isinstance(view_payload, dict) and type(view_payload.get('Data')) is dict:
+            _record_data_drift(view_payload['Data'])
         raise AuditProgramRefused('view_shape')
 
 

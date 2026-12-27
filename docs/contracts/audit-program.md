@@ -122,7 +122,11 @@ Captured reference catalogs include all 14 `WORKING_PAPER_TYPE` codes, 21
 codes, `VERSIONING` and `AUDIT_PURPOSE`. Captured `PERIOD` codes repeat the
 month twice before the year: `2025-01` is `01012025` and `2025-12` is
 `12122025`. The catalog contains the 12-by-12 month pairs for each year; for
-example `31122025` is absent.
+example `31122025` is absent. Only the captured `RETURN_SHEET_TYPE` codes
+whose captions are literally recorded in this repository are bundled
+(`ICT_RCITR`, `ICT_DCITR`, `ICT_WITR`, `ICT_WTR`, `VAT_VATR`); the remaining
+captured codes are not guessed and stay available through **Sync Data
+Coretax** until their captions are recorded.
 
 ## Payload boundary
 
@@ -195,7 +199,21 @@ Dipinjam** as a multi-row table with add/edit/delete actions and a validated
 row dialog for document and remark; the document name stays free text because
 no reviewed Coretax borrow-document reference catalog exists. Local drafts and
 templates store the rows as objects with `document` and `remark` keys, while
-legacy text values load as one row. The Lampiran tab is the entry point for the
+legacy text values load as one row. Saved drafts and templates use schema
+version 2: every catalog-bound value is stored as a `{code, caption}` pair
+with the stable code authoritative plus a catalog digest, so renamed or
+reordered catalog entries keep loading by code; schema version 1 files
+(display captions only) still load and migrate to version 2 on the next save.
+Loading a version 2 file refuses with the fixed
+`code` error when a stored non-null code (purpose, method, technique, or any
+other coded field) is absent from the active catalog, and when a stored
+null-code value matches a catalog caption or a raw catalog key (an API code
+string), instead of falling back to caption or key matching that a refreshed
+catalog could silently remap to a replacement code; the editor message tells
+the operator to re-select the value
+or run **Sync Data Coretax** first. Version 1 files carry no digest and keep
+their caption resolution unchanged.
+The Lampiran tab is the entry point for the
 separately authorized upload workflow. Until that workflow is implemented, the
 tab states that upload is not yet available and keeps **Attachment Notes** as a
 local draft note; existing Coretax attachment rows are preserved when building
@@ -328,11 +346,30 @@ replacement; a failed, rejected or stopped load keeps the previous draft and
 recovery state. Caption reconciliation refuses any value not identified by the
 bound old catalog, even when that text appears in the new catalog under another
 code. The normal document-version default is selected by the `Normal` code and
-the purpose default by the `COMPLIANCE` code, not by server order.
+the purpose default by the `COMPLIANCE` code, not by server order. Catalog
+expiry is compared timezone-aware: a `ValidTo` ending in `Z` is UTC, an
+explicit offset is kept, and a naive stamp is read as Coretax server-local
+WIB. One expired, duplicated, invalid-label or ambiguous entry is skipped with
+a per-section warning diagnostic carrying the section name and skipped count
+(never entry content): a caption claimed by several distinct codes, a code
+claiming several distinct captions, or a caption equal to a different active
+code in the same section is quarantined as a whole — every mapping involved
+is excluded — so the kept catalog never depends on the response order, while
+exact duplicates (same code and caption) still collapse and a caption equal
+to its own code stays supported; a
+section left without live entries still refuses the
+whole sync with the fixed `catalog` reason and names the section in the
+diagnostic. Catalog validation refuses the same cross-namespace collision (a
+caption equal to a different active key) in persisted catalogs too, both when
+staging or saving a refresh and when loading the bundled or workspace file, so
+a stored raw code can never be remapped through a colliding caption.
 
 The bundled `resources/audit-program-catalog-default.json` supplies the
 reviewed default captions. Catalog-aware validation and payload mapping use the
-active catalog captions while retaining the structural code maps. The exact
+active catalog captions while retaining the structural code maps. A live-load
+or posting refusal for an unmapped reference code reports that the local
+catalog is behind and tells the operator to run **Sync Data Coretax** first.
+The exact
 live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 `AUDIT_TECHNIQUES_*` are recorded.

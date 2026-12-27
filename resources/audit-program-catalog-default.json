@@ -19,6 +19,7 @@
     },
     "return_sheet_types": {
       "ICT_RCITR": "SPT PPh Badan Rupiah",
+      "ICT_DCITR": "SPT Pajak Penghasilan Badan Dolar",
       "ICT_WITR": "SPT Masa PPh Pasal 21/26",
       "ICT_WTR": "SPT Masa PPh Unifikasi",
       "VAT_VATR": "SPT Masa PPN"

@@ -1,6 +1,7 @@
 """Synthetic coverage of audit program draft boundaries."""
 
 import json
+from datetime import datetime
 
 import pytest
 
@@ -11,6 +12,30 @@ CASE_URL = (
     'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
     '00000000-0000-4000-8000-000000000001'
 )
+
+
+def synthetic_sections():
+    """One complete synthetic catalog with no bundled-catalog dependency."""
+    return {
+        'working_papers': {'WP_A': 'Kertas Kerja Sintetis'},
+        'return_sheet_types': {'TYPE_A': 'Caption A', 'TYPE_B': 'Caption B'},
+        'methods': {'METHOD_A': 'Metode Sintetis'},
+        'techniques': {'TECH_A': 'Teknik Sintetis'},
+        'document_versions': {'Normal': 'Normal'},
+        'audit_purposes': {'COMPLIANCE': 'Menguji Kepatuhan'},
+    }
+
+
+def synthetic_reference(sections):
+    from spt_desktop.audit_program_catalog import REFERENCE_TYPES
+
+    return [
+        {'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
+             'ParameterData': None}
+            for code, caption in sections[section].items()]}
+        for section, kind in REFERENCE_TYPES.items()
+    ]
 
 
 def draft():
@@ -43,7 +68,12 @@ def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
     save_draft(path, original)
     assert load_draft(path) == original
     record = json.loads(path.read_text(encoding='utf-8'))
-    assert record['schema_version'] == 1
+    assert record['schema_version'] == 2
+    assert record['document_version'] == {'code': 'Normal', 'caption': 'Normal'}
+    assert record['working_papers'] == [
+        {'code': 'WP_SDT_SD', 'caption': 'Kertas Kerja Bea Meterai'}]
+    assert record['positions'][0]['return_type'] == {'code': None, 'caption': 'SPT sintetis'}
+    assert isinstance(record['catalog_digest'], str) and len(record['catalog_digest']) == 64
     assert record['documents_to_borrow'] == [
         {'document': 'Buku besar sintetis', 'remark': 'Salinan sintetis'},
         {'document': 'Catatan rapat sintetis', 'remark': ''},
@@ -53,6 +83,289 @@ def test_draft_round_trips_and_overwrites_existing_draft(tmp_path):
     save_draft(path, updated)
     assert load_draft(path) == updated
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_v1_draft_file_loads_and_resaves_as_schema_version_2(tmp_path):
+    from spt_desktop.audit_program import draft_to_record, load_draft, save_draft
+
+    original = draft()
+    record = {'schema_version': 1, **draft_to_record(original)}
+    path = tmp_path / 'draft.json'
+    path.write_text(json.dumps(record), encoding='utf-8')
+    assert load_draft(path) == original
+    save_draft(path, original)
+    reloaded = json.loads(path.read_text(encoding='utf-8'))
+    assert reloaded['schema_version'] == 2
+    assert reloaded['document_version'] == {'code': 'Normal', 'caption': 'Normal'}
+
+
+def test_v2_round_trip_resolves_captions_by_code(tmp_path):
+    import copy
+
+    from spt_desktop.audit_program import load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    original = draft()
+    save_draft(path, original)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    renamed = copy.deepcopy(record)
+    renamed['document_version'] = {'code': 'Normal', 'caption': 'Caption lama'}
+    renamed['working_papers'] = [{'code': 'WP_SDT_SD', 'caption': 'Kertas Kerja lama'}]
+    path.write_text(json.dumps(renamed), encoding='utf-8')
+    loaded = load_draft(path)
+    assert loaded.document_version == 'Normal'
+    assert loaded.working_papers == ('Kertas Kerja Bea Meterai',)
+    assert loaded == original
+
+
+def test_v2_load_refuses_codes_missing_from_catalog(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['working_papers'] = [{'code': 'WP_REMOVED', 'caption': 'Kertas Kerja lama'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='papers'):
+        load_draft(path)
+
+    record = json.loads((tmp_path / 'draft.json').read_text(encoding='utf-8'))
+    record['document_version'] = {'code': 'Removed', 'caption': 'Normal'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='version'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_missing_non_null_codes(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': 'PURPOSE_REMOVED', 'caption': 'Tujuan sintetis'}
+    record['positions'][0]['method'] = {
+        'code': 'AUDIT_METHODS_REMOVED', 'caption': 'Langsung'}
+    record['positions'][0]['technique'] = [
+        {'code': 'AUDIT_TECHNIQUES_REMOVED', 'caption': 'Wawancara'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # A stored non-null code that left the catalog refuses the load; it never
+    # falls back to the stored caption, which a refreshed catalog can reuse
+    # for another code ('Wawancara' belongs to AUDIT_TECHNIQUES_14 here).
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_caption_matching_the_catalog(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': None, 'caption': 'Menguji Kepatuhan'}
+    record['positions'][0]['method'] = {'code': None, 'caption': 'Langsung'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # A null-code caption that now matches a catalog caption refuses instead
+    # of being silently promoted to whichever code currently owns the text;
+    # free-text captions that match nothing keep loading (round-trip above).
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_purpose_matching_a_raw_catalog_key(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': None, 'caption': 'COMPLIANCE'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # A null-code value whose raw text equals a catalog key (an API code
+    # string) refuses too: a refreshed catalog that adds that key would
+    # otherwise map the posting without an explicit operator re-selection.
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_method_matching_a_raw_catalog_key(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['positions'][0]['method'] = {'code': None, 'caption': 'AUDIT_METHODS_01'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_technique_matching_a_raw_catalog_key(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['positions'][0]['technique'] = [
+        {'code': None, 'caption': 'AUDIT_TECHNIQUES_14'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_refuses_null_code_return_type_matching_a_raw_catalog_key(tmp_path):
+    from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, draft())
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['positions'][0]['return_type'] = {'code': None, 'caption': 'ICT_RCITR'}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='code'):
+        load_draft(path)
+
+
+def test_v2_load_keeps_null_code_free_text_matching_no_key_or_caption(tmp_path):
+    from spt_desktop.audit_program import load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    original = draft()
+    save_draft(path, original)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['purpose'] = {'code': None, 'caption': 'Tujuan sintetis'}
+    record['positions'][0]['return_type'] = {'code': None, 'caption': 'SPT sintetis'}
+    record['positions'][0]['method'] = {'code': None, 'caption': 'Langsung manual'}
+    record['positions'][0]['technique'] = [{'code': None, 'caption': 'Wawancara bebas'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    # Free text that matches neither a catalog key nor a caption is not a
+    # mapping collision and keeps loading as the stored caption.
+    loaded = load_draft(path)
+    assert loaded.purpose == 'Tujuan sintetis'
+    assert loaded.positions[0].return_type == 'SPT sintetis'
+    assert loaded.positions[0].method == 'Langsung manual'
+    assert loaded.positions[0].technique == 'Wawancara bebas'
+
+
+def test_v2_catalog_digest_mismatch_still_loads_by_code(tmp_path, monkeypatch):
+    from spt_desktop import audit_program as module
+    from spt_desktop.audit_program import load_draft, save_draft
+
+    records = []
+    monkeypatch.setattr(module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    path = tmp_path / 'draft.json'
+    original = draft()
+    save_draft(path, original)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['catalog_digest'] = '0' * 64
+    path.write_text(json.dumps(record), encoding='utf-8')
+    assert load_draft(path) == original
+    assert records == [('audit_program.draft_catalog_mismatch', {'level': 'WARNING'})]
+
+
+def test_catalog_digest_tracks_catalog_changes():
+    import copy
+
+    from spt_desktop.audit_program import catalog_digest
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    entries = load_bundled_catalog()
+    digest = catalog_digest(entries)
+    assert digest == catalog_digest(load_bundled_catalog())
+    changed = copy.deepcopy(entries)
+    changed['methods']['AUDIT_METHODS_01'] = 'Langsung lain'
+    assert catalog_digest(changed) != digest
+
+
+def test_sync_quarantines_caption_matching_a_different_active_key(monkeypatch):
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import catalog_entries, parse_reference
+
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    sections = synthetic_sections()
+    sections['techniques'] = {'TYPE_A': 'Caption A', 'TYPE_B': 'TYPE_A'}
+    payload = synthetic_reference(sections)
+    forward = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    forward_records = list(records)
+    records.clear()
+    for group in payload:
+        group['Details'].reverse()
+    backward = catalog_entries(parse_reference(payload), now=datetime(2026, 1, 1))
+    backward_records = list(records)
+    # TYPE_B's caption equals the different active key TYPE_A: the colliding
+    # mapping is quarantined in both response orders, so the caption table can
+    # never resolve canonical TYPE_A to TYPE_B while TYPE_A keeps its caption.
+    assert forward == backward
+    assert forward['techniques'] == {'TYPE_A': 'Caption A'}
+    assert forward_records == backward_records
+    assert forward_records[0][0] == 'audit_program.catalog_entry_skipped'
+    assert forward_records[0][1]['audit_program_catalog_section'] == 'techniques'
+    assert forward_records[0][1]['audit_program_catalog_skipped'] == 1
+
+
+def test_persisted_catalog_refuses_caption_matching_a_different_active_key(tmp_path):
+    from spt_desktop.audit_program_catalog import (
+        AuditCatalogError, load_catalog, load_bundled_catalog, save_catalog,
+    )
+
+    entries = synthetic_sections()
+    entries['techniques'] = {'TYPE_A': 'Caption A', 'TYPE_B': 'TYPE_A'}
+    with pytest.raises(AuditCatalogError, match='catalog'):
+        save_catalog(tmp_path, entries)
+    document = {'version': 1, 'entries': entries}
+    (tmp_path / 'audit-program-catalog.json').write_text(
+        json.dumps(document), encoding='utf-8')
+    # A persisted catalog holding the collision is refused on load too: the
+    # local section falls back to the bundled defaults instead of resolving
+    # canonical TYPE_A to TYPE_B through the caption table.
+    assert load_catalog(tmp_path)['techniques'] == load_bundled_catalog()['techniques']
+
+
+def test_raw_return_code_round_trips_through_draft_load_and_post(tmp_path):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, load_draft, save_draft
+    from spt_desktop.audit_program_payload import _return_code
+
+    catalog = synthetic_sections()
+    paper = 'Kertas Kerja Sintetis'
+    original = AuditDraft(
+        case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12', working_papers=(paper,),
+        positions=(AuditPosition(paper, 'TYPE_A', 'EWS_ICT_CI_GTS_TOT01_ACC01'),),
+    )
+    save_draft(tmp_path / 'draft.json', original, catalog=catalog)
+    record = json.loads((tmp_path / 'draft.json').read_text(encoding='utf-8'))
+    # The raw code is stored as the pair's stable code, not as a caption.
+    assert record['positions'][0]['return_type'] == {'code': 'TYPE_A', 'caption': 'TYPE_A'}
+    loaded = load_draft(tmp_path / 'draft.json', catalog=catalog)
+    assert loaded.positions[0].return_type == 'Caption A'
+    # Posting resolves the loaded caption back to the raw code, never to a
+    # different key, because the catalog refuses cross-namespace collisions.
+    assert _return_code(loaded.positions[0].return_type, catalog) == 'TYPE_A'
+
+
+def test_self_code_caption_stays_supported_end_to_end(tmp_path):
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, load_draft, save_draft
+    from spt_desktop.audit_program_catalog import catalog_entries, parse_reference
+
+    sections = synthetic_sections()
+    sections['techniques'] = {'TYPE_A': 'TYPE_A'}
+    result = catalog_entries(
+        parse_reference(synthetic_reference(sections)), now=datetime(2026, 1, 1))
+    # A caption equal to its own key is not a cross-namespace collision.
+    assert result['techniques'] == {'TYPE_A': 'TYPE_A'}
+
+    catalog = synthetic_sections()
+    catalog['return_sheet_types'] = {'TYPE_A': 'TYPE_A'}
+    paper = 'Kertas Kerja Sintetis'
+    original = AuditDraft(
+        case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12', working_papers=(paper,),
+        positions=(AuditPosition(paper, 'TYPE_A', 'EWS_ICT_CI_GTS_TOT01_ACC01'),),
+    )
+    path = tmp_path / 'draft.json'
+    save_draft(path, original, catalog=catalog)
+    loaded = load_draft(path, catalog=catalog)
+    assert loaded.positions[0].return_type == 'TYPE_A'
 
 
 @pytest.mark.parametrize('suffix', ('?next=1', '#doc', '/'))
@@ -153,8 +466,8 @@ def test_template_saves_and_loads_partial_editor_values(tmp_path):
                          business_process='Catatan template')
     save_template(path, partial)
     record = json.loads(path.read_text(encoding='utf-8'))
-    assert record['schema_version'] == 1
-    assert record['purpose'] == 'Template sintetis'
+    assert record['schema_version'] == 2
+    assert record['purpose'] == {'code': None, 'caption': 'Template sintetis'}
     assert record['case_url'] == ''
     assert record['working_papers'] == []
     assert record['positions'] == []
