@@ -365,7 +365,6 @@ class _AuditProgramLayout:
         """Apply every control state owned by the Tk-free state machine."""
         state = self._state
         position_selected = bool(self.position_table.selection())
-        document_selected = bool(self.document_table.selection())
         for widget, control, selected in (
                 (self.load_button, 'load', False),
                 (self.sync_button, 'sync', False),
@@ -398,6 +397,8 @@ class _AuditProgramLayout:
             table.state(editor_state)
         for box in self.notes.values():
             box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
+        for button in self._section_buttons:
+            button.configure(state='disabled' if state.busy else 'normal')
         if hasattr(self, '_section_accents'):
             self._update_section_nav()
         self._update_position_selection()

@@ -531,6 +531,25 @@ def test_audit_program_local_note_tabs_are_labelled_local_only(window):
     assert len(attachment_labels) == 1
 
 
+def test_audit_program_section_buttons_follow_the_busy_phase(window):
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    root.update()
+    buttons = editor._section_buttons
+    assert buttons
+    for begin in (editor._state.begin_load, editor._state.begin_sync,
+                  editor._state.begin_post):
+        begin()
+        editor._apply_editor_state()
+        root.update()
+        assert all(str(button.cget('state')) == 'disabled' for button in buttons)
+        editor._state.end_phase()
+        editor._apply_editor_state()
+        root.update()
+        assert all(str(button.cget('state')) == 'normal' for button in buttons)
+
+
 def test_audit_program_post_partial_requires_fresh_live_load(window, tmp_path):
     root, app, _, _ = window
     url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
@@ -3056,8 +3075,6 @@ def _dialog_buttons(dialog):
 
 
 def test_audit_program_bulk_apply_updates_only_selected_rows(window):
-    from spt_desktop.audit_program import WORKING_PAPERS
-
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
     editor.position_table.selection_set('0', '2')
@@ -3075,7 +3092,6 @@ def test_audit_program_bulk_apply_updates_only_selected_rows(window):
     assignee_field.insert(0, 'PIC sintetis')
     _dialog_buttons(dialog)[copy_text('audit_program.apply_position')].invoke()
     root.update()
-    paper = WORKING_PAPERS[0]
     assert [item.method for item in editor.positions] == [
         'Metode sintetis', '', 'Metode sintetis']
     assert [item.assignee for item in editor.positions] == [
