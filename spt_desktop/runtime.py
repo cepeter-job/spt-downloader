@@ -56,6 +56,7 @@ WORKER_FILES = (
     'spt_desktop/faktur.py', 'spt_desktop/faktur_checkpoint.py', 'spt_desktop/faktur_excel.py',
     'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
     'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py', 'spt_desktop/kkp_ews.py',
+    'spt_desktop/kkp_monitor.py',
     'resources/kkp-catalog-default.json',
     'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
     'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
