@@ -1736,84 +1736,113 @@ def collect_ews(case, inventory, save_download, downloads, job_id, check_cancel,
     return final, len(saved), total
 
 
+def _ews_failure_code(reason):
+    allowed = diagnostics.ENUMS['kkp_ews_failure']
+    return reason if reason in allowed else 'unknown'
+
+
+class _EwsRunGuard:
+    """Boundary recording and login-required emission for one EWS run."""
+
+    def __init__(self, *, operation, event, job_id, emit):
+        self.operation = operation
+        self._event = event
+        self._job_id = job_id
+        self._emit = emit
+        self.boundary = 'input'
+
+    def boundary_event(self, outcome, reason=None):
+        fields = {'job_id': self._job_id, 'operation': self.operation,
+                  'kkp_ews_boundary': self.boundary, 'kkp_ews_outcome': outcome}
+        if reason is not None:
+            fields['kkp_ews_failure'] = _ews_failure_code(reason)
+        diagnostics.record(self._event, **fields)
+
+    def login_required(self):
+        self._emit({'job_id': self._job_id, 'type': 'login_required', 'stage': 'authentication',
+                    'percent': 0,
+                    'message': 'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.'})
+
+
+def _execute_ews_run(guard, progress, job_id, steps, *, cancelled_message, blocked_message,
+                     error_message, refused_message):
+    """Run one EWS job's steps behind the shared terminal ladder."""
+    try:
+        return steps()
+    except CaptureCancelled:
+        progress.finished(False, None, status='CANCELLED', message=cancelled_message)
+        return 4
+    except AuthBlocked as error:
+        guard.boundary_event('blocked', 'case_binding' if str(error) == 'case_binding' else 'session')
+        progress.finished(False, None, status='BLOCKED', message=blocked_message)
+        return 3
+    except EwsRefused as error:
+        guard.boundary_event('blocked', str(error))
+        diagnostics.record('operation.failed', job_id=job_id, operation=guard.operation,
+                           error=error, status='BLOCKED')
+        progress.finished(False, None, status='BLOCKED', message=refused_message(str(error)))
+        return 3
+    except Exception as error:  # noqa: BLE001 - terminal ladder records and reports every failure
+        guard.boundary_event('error', 'unknown')
+        diagnostics.record('operation.failed', job_id=job_id, operation=guard.operation,
+                           error=error, status='ERROR')
+        progress.finished(False, None, status='ERROR', message=error_message)
+        return 1
+
+
+def _download_arguments(payload, headless):
+    if not isinstance(payload, dict) or not {'url', 'account'} <= set(payload) <= {'url', 'account', 'unblock'}:
+        raise EwsRefused('input')
+    case = EwsCase.parse(payload['url'])
+    account = payload['account']
+    if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+        raise EwsRefused('account')
+    unblock = payload.get('unblock', False)
+    if type(headless) is not bool or type(unblock) is not bool:
+        raise EwsRefused('input')
+    return case, account, unblock
+
+
+def _download_refused_message(code):
+    return {
+        'scope_locked': 'resume.xlsx sedang dipakai aplikasi lain. Tutup file tersebut lalu coba lagi.',
+        'scope_changed': 'Lingkup resume.xlsx berubah selama unduhan KKP EWS. Coba lagi setelah hasil SPT stabil.',
+        'existing_output': 'Hasil KKP EWS sebelumnya tidak cocok dengan daftar atau file asli dari kasus ini.',
+        'existing_unverified': 'File lama KKP EWS belum dapat dicocokkan ulang dengan sumber EWS. Coba lagi setelah sumber tersedia.',
+        'catalog': 'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.',
+        'filename_collision': 'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.',
+        'period': 'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.',
+        'taxpayer': 'NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.',
+    }.get(code, 'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.')
+
+
 def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory,
                 requests=None):
     progress = Progress(job_id, emit)
-    boundary = 'input'
+    guard = _EwsRunGuard(operation='kkp_ews', event='kkp_ews.boundary',
+                         job_id=job_id, emit=emit)
 
-    def boundary_event(outcome, reason=None):
-        fields = {'job_id': job_id, 'operation': 'kkp_ews',
-                  'kkp_ews_boundary': boundary, 'kkp_ews_outcome': outcome}
-        if reason is not None:
-            allowed = diagnostics.ENUMS['kkp_ews_failure']
-            fields['kkp_ews_failure'] = reason if reason in allowed else 'unknown'
-        diagnostics.record('kkp_ews.boundary', **fields)
-
-    def login_required():
-        emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication', 'percent': 0,
-              'message': 'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.'})
-
-    try:
+    def steps():
         check_cancel()
-        if not isinstance(payload, dict) or not {'url', 'account'} <= set(payload) <= {'url', 'account', 'unblock'}:
-            raise EwsRefused('input')
-        case = EwsCase.parse(payload['url'])
-        account = payload['account']
-        if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
-            raise EwsRefused('account')
-        unblock = payload.get('unblock', False)
-        if type(headless) is not bool or type(unblock) is not bool:
-            raise EwsRefused('input')
+        case, account, unblock = _download_arguments(payload, headless)
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews',
                            headless=headless, kkp_ews_unblock=unblock)
-        boundary = 'browser'
+        guard.boundary = 'browser'
         with contextlib.ExitStack() as browser_scope:
-            profile = browser_scope.enter_context(temporary_profile(root, 'login-run'))
-            playwright = browser_scope.enter_context(system_ca_manager(playwright_factory()))
-            check_cancel()
-            def launch(hidden):
-                check_cancel()
-                owned = playwright.chromium.launch_persistent_context(
-                    str(profile), channel=browser, headless=hidden, accept_downloads=True,
-                    service_workers='block', chromium_sandbox=True, locale='id-ID', timezone_id='Asia/Jakarta')
-                def close_context():
-                    with contextlib.suppress(Exception):
-                        owned.close()
-                browser_scope.callback(close_context)
-                return owned, owned.pages[0] if owned.pages else owned.new_page()
-
-            context, page = launch(headless)
-            boundary = 'case_open'
-            try:
-                open_ews_case(page, case, account, login_required, check_cancel,
-                              wait_seconds=20 if headless else 300, allow_manual=not headless)
-            except EwsManualLoginRequired:
-                context.close()
-                context, page = launch(False)
-                open_ews_case(page, case, account, login_required, check_cancel)
-                context.close()
-                # Never silently scrape in a visible browser after manual login
-                # when hidden capture was requested. Reopen the owned profile.
-                for attempt in range(3):
-                    try:
-                        context, page = launch(True)
-                        break
-                    except Exception:
-                        if attempt == 2:
-                            raise
-                        check_cancel()
-                        time.sleep(0.5 * (attempt + 1))
-                open_ews_case(page, case, '', login_required, check_cancel,
-                              wait_seconds=20, allow_manual=False)
-            boundary_event('verified')
+            launch, context, page = _launch_upload_browser(
+                browser_scope, root, browser, headless, check_cancel, playwright_factory)
+            guard.boundary = 'case_open'
+            page = _open_upload_case(launch, context, page, case, account, headless,
+                                     check_cancel, guard.login_required)
+            guard.boundary_event('verified')
             reader = EwsReader(page, case, check_cancel, job_id=job_id)
-            boundary = 'inventory'
+            guard.boundary = 'inventory'
             inventory = reader.inventory()
-            boundary_event('verified')
-            boundary = 'metadata'
+            guard.boundary_event('verified')
+            guard.boundary = 'metadata'
             scope = reader.case_scope(downloads_folder(), inventory=inventory)
-            boundary_event('verified')
-            boundary = 'publication'
+            guard.boundary_event('verified')
+            guard.boundary = 'publication'
             unblock_failed = 0
 
             def note_unblock_failed():
@@ -1826,7 +1855,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed,
                 confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
                                      if requests is not None else None))
-            boundary_event('verified')
+            guard.boundary_event('verified')
         if saved == total:
             if not total:
                 message = 'Kasus ini tidak memiliki KKP untuk jenis pajak yang didukung.'
@@ -1844,80 +1873,51 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             message = 'Sebagian KKP EWS belum tersedia atau gagal diunduh. Periksa monitor.xlsx.'
         progress.finished(False, output, message=message)
         return 2
-    except CaptureCancelled:
-        progress.finished(False, None, status='CANCELLED', message='Unduhan KKP EWS dihentikan.')
-        return 4
-    except AuthBlocked as error:
-        boundary_event('blocked', 'case_binding' if str(error) == 'case_binding' else 'session')
-        progress.finished(False, None, status='BLOCKED', message='Login atau akses kasus EWS belum terverifikasi.')
-        return 3
-    except EwsRefused as error:
-        boundary_event('blocked', str(error))
-        diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='BLOCKED')
-        message = ({
-            'scope_locked': 'resume.xlsx sedang dipakai aplikasi lain. Tutup file tersebut lalu coba lagi.',
-            'scope_changed': 'Lingkup resume.xlsx berubah selama unduhan KKP EWS. Coba lagi setelah hasil SPT stabil.',
-            'existing_output': 'Hasil KKP EWS sebelumnya tidak cocok dengan daftar atau file asli dari kasus ini.',
-            'existing_unverified': 'File lama KKP EWS belum dapat dicocokkan ulang dengan sumber EWS. Coba lagi setelah sumber tersedia.',
-            'catalog': 'Katalog jenis KKP tidak tersedia, tidak valid, atau ambigu. Unduhan dibatalkan.',
-            'filename_collision': 'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.',
-            'period': 'Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.',
-            'taxpayer': 'NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.',
-        }.get(str(error), 'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.'))
-        progress.finished(False, None, status='BLOCKED', message=message)
-        return 3
-    except Exception as error:
-        boundary_event('error', 'unknown')
-        diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews', error=error, status='ERROR')
-        progress.finished(False, None, status='ERROR', message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.')
-        return 1
+
+    return _execute_ews_run(
+        guard, progress, job_id, steps,
+        cancelled_message='Unduhan KKP EWS dihentikan.',
+        blocked_message='Login atau akses kasus EWS belum terverifikasi.',
+        error_message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.',
+        refused_message=_download_refused_message)
+
 
 def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, headless,
                        playwright_factory, requests=None):
     progress = Progress(job_id, emit)
-    boundary = 'input'
+    guard = _EwsRunGuard(operation='kkp_ews_upload', event='kkp_ews_upload.boundary',
+                         job_id=job_id, emit=emit)
 
-    def boundary_event(outcome, reason=None):
-        fields = {'job_id': job_id, 'operation': 'kkp_ews_upload',
-                  'kkp_ews_boundary': boundary, 'kkp_ews_outcome': outcome}
-        if reason is not None:
-            fields['kkp_ews_failure'] = _upload_failure_code(reason)
-        diagnostics.record('kkp_ews_upload.boundary', **fields)
-
-    def login_required():
-        emit({'job_id': job_id, 'type': 'login_required', 'stage': 'authentication', 'percent': 0,
-              'message': 'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.'})
-
-    try:
+    def steps():
         check_cancel()
         case, account, folder = _upload_arguments(payload, headless, requests)
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews_upload',
                            headless=headless)
-        boundary = 'browser'
+        guard.boundary = 'browser'
         with contextlib.ExitStack() as browser_scope:
             launch, context, page = _launch_upload_browser(
                 browser_scope, root, browser, headless, check_cancel, playwright_factory)
-            boundary = 'case_open'
+            guard.boundary = 'case_open'
             page = _open_upload_case(launch, context, page, case, account, headless,
-                                     check_cancel, login_required)
-            boundary_event('verified')
+                                     check_cancel, guard.login_required)
+            guard.boundary_event('verified')
             reader = EwsReader(page, case, check_cancel, job_id=job_id)
-            boundary = 'inventory'
+            guard.boundary = 'inventory'
             inventory = reader.inventory()
-            boundary_event('verified')
-            boundary = 'metadata'
+            guard.boundary_event('verified')
+            guard.boundary = 'metadata'
             downloads = downloads_folder()
             scope = reader.case_scope(downloads, inventory=inventory)
-            boundary_event('verified')
-            boundary = 'upload_preflight'
+            guard.boundary_event('verified')
+            guard.boundary = 'upload_preflight'
             uploads, status_update, field_name = plan_ews_uploads(
                 case, inventory, folder, downloads=downloads, scope=scope,
                 catalog=load_catalog(root))
             total = len(uploads)
             diagnostics.record('kkp_ews_upload.inventory', job_id=job_id, total=total,
                                eligible=total, unsupported=0)
-            boundary_event('verified')
-            boundary = 'upload'
+            guard.boundary_event('verified')
+            guard.boundary = 'upload'
             if not _upload_confirmed(uploads, folder, field_name, requests, progress, scope):
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unggahan KKP EWS dihentikan.')
@@ -1925,30 +1925,15 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
             outcome = _upload_rows(
                 reader, uploads, field_name, status_update, _required_sheet(inventory),
                 job_id, progress, check_cancel)
-            boundary_event('verified')
+            guard.boundary_event('verified')
             return _upload_result(progress, folder, outcome)
-    except CaptureCancelled:
-        progress.finished(False, None, status='CANCELLED', message='Unggahan KKP EWS dihentikan.')
-        return 4
-    except AuthBlocked as error:
-        boundary_event('blocked', 'case_binding' if str(error) == 'case_binding' else 'session')
-        progress.finished(False, None, status='BLOCKED',
-                          message='Login atau akses kasus EWS belum terverifikasi.')
-        return 3
-    except EwsRefused as error:
-        boundary_event('blocked', str(error))
-        diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews_upload',
-                           error=error, status='BLOCKED')
-        progress.finished(False, None, status='BLOCKED',
-                          message=_upload_refused_message(str(error)))
-        return 3
-    except Exception as error:
-        boundary_event('error', 'unknown')
-        diagnostics.record('operation.failed', job_id=job_id, operation='kkp_ews_upload',
-                           error=error, status='ERROR')
-        progress.finished(False, None, status='ERROR',
-                          message='Unggahan KKP EWS gagal. Periksa akses EWS dan folder KKP.')
-        return 1
+
+    return _execute_ews_run(
+        guard, progress, job_id, steps,
+        cancelled_message='Unggahan KKP EWS dihentikan.',
+        blocked_message='Login atau akses kasus EWS belum terverifikasi.',
+        error_message='Unggahan KKP EWS gagal. Periksa akses EWS dan folder KKP.',
+        refused_message=_upload_refused_message)
 
 
 def _upload_arguments(payload, headless, requests):
@@ -2133,11 +2118,6 @@ def _read_upload_row(row, required_sheet):
 def _upload_one(reader, row, field_name, status_update, required_sheet):
     data = _read_upload_row(row, required_sheet)
     reader.upload(row, field_name, status_update, data)
-
-
-def _upload_failure_code(reason):
-    allowed = diagnostics.ENUMS['kkp_ews_failure']
-    return reason if reason in allowed else 'unknown'
 
 
 def _upload_failure_reason(reason):
