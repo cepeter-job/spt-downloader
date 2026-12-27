@@ -470,22 +470,38 @@ It never posts: the operator accepts or ignores each suggestion row in a
 dialog, and accepting only preselects working papers in the local draft. The
 suggestion logic (`spt_desktop/audit_program_suggest`) is Tk-free and reads
 no workbook itself: the GUI process is stdlib/Tk-only and must not import
-openpyxl, so the window takes an injectable `resume_reader` callable that
-returns already-parsed resume index rows; synthetic tests cover the scaffold
-with a fake reader. In production the callable runs the read-only
-`--resume-reader` worker mode (`spt_desktop/audit_program_resume`): the
-controller spawns one short-lived owned worker outside the main job
-lifecycle (refusing while a job is active), the worker derives the
+openpyxl, so the window takes an injectable `resume_reader(receive)`
+callable that starts one read and later delivers already-parsed resume index
+rows plus the workbook's year basis on the Tk thread; synthetic tests cover
+the scaffold with a fake reader. In production the callable runs the
+read-only `--resume-reader` worker mode (`spt_desktop/audit_program_resume`)
+off the Tk thread: the app validates the operator scope, spawns one
+short-lived owned worker on a daemon thread outside the main job lifecycle
+(refusing while a job is active, honoring cancellation from a newer read or
+disposal, and discarding stale outcomes), and the worker derives the
 `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
-scope (never an arbitrary path, refusing missing or ambiguous folders),
-verifies the administrative layout with `summary_scope` against the
-requested NPWP/year, and streams parsed `Daftar SPT` index rows in bounded
-chunks before one terminal event. Without a resolvable resume.xlsx, a scope
-mismatch, or any worker failure, the action reports the existing suggest
-error as before. The tax-type to working-paper mapping is a reviewed
+scope with the shared safe directory checks (never an arbitrary path,
+refusing missing or ambiguous folders), verifies the administrative layout
+with `summary_scope` against the requested NPWP/year, and streams parsed
+`Daftar SPT` index rows in self-describing chunks — every chunk declares the
+total row count, chunk count, its own index and the year basis, and the
+controller fails closed on malformed, oversize, duplicate, out-of-order,
+missing or truncated chunks, accepts exactly one terminal after the final
+complete chunk, and refuses any post-terminal packet, all inside one overall
+deadline that covers runtime preparation, collection, the terminal wait and
+the exit. Masa text becomes a period only for unambiguous single-month
+forms; ranges, annual years and multi-year text are omitted, and
+submission-basis receipts present no masa gaps. Without a resolvable
+resume.xlsx, a scope mismatch, or any worker failure, the action reports the
+existing suggest error as before. The suggestion dialog is a tracked editor
+dialog: while it is open every editor action is refused, and both the
+pending read and Apply are bound to the scope captured at suggest time
+(main-window NPWP/year, loaded case link, catalog object) — a changed scope
+refuses Apply with a fixed status message instead of touching a draft it was
+not produced for. The tax-type to working-paper mapping is a reviewed
 heuristic, not Coretax evidence, and covers PPh Badan, PPh 21-26, PPN and
-Unifikasi present or missing, flagging masa with amendments or gaps between
-observed periods.
+Unifikasi present or missing, aggregating every matching observed label and
+flagging masa with amendments or per-year gaps between observed periods.
 
 ## Transport and response
 
