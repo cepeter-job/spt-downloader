@@ -572,9 +572,42 @@ def _fresh_upload_view(api, sub_process_id, workflow_step_id, digest):
     return view_payload
 
 
+def _same_upload_record(before, after):
+    try:
+        return (isinstance(after.get('CaseAggregateIdentifier'), str)
+                and before['CaseAggregateIdentifier'].lower()
+                == after['CaseAggregateIdentifier'].lower()
+                and isinstance(after.get('CaseSubProcessIdentifier'), str)
+                and before['CaseSubProcessIdentifier'].lower()
+                == after['CaseSubProcessIdentifier'].lower()
+                and before['FormId'] == after.get('FormId')
+                and before['Portal'] == after.get('Portal')
+                and before['Data'] == after.get('Data'))
+    except (AttributeError, KeyError, TypeError):
+        return False
+
+
+def _upload_aggregate_collides(view_payload, record):
+    aggregate = record.get('AggregateIdentifier') if isinstance(record, dict) else None
+    rows = view_payload['Data']['Lampirans']
+    if (not isinstance(aggregate, str) or not aggregate
+            or type(rows) is not list):
+        return True
+    return any(
+        isinstance(row, dict)
+        and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str)
+        and row['SupportingDocumentAggregateIdentifier'].lower() == aggregate.lower()
+        for row in rows)
+
+
 def _preflight_upload(view_payload, workflow_step_id, component_id, label, filename):
     # Preflight the complete save before any upload so a non-postable form or
-    # invalid existing row cannot orphan a file.
+    # invalid or ambiguous existing row cannot orphan a file.
+    rows = view_payload['Data']['Lampirans']
+    if type(rows) is list and any(
+            isinstance(row, dict)
+            and row.get('SupportingDocumentName') == filename for row in rows):
+        raise AuditProgramRefused('upload_duplicate')
     build_attachment_save_payload(
         view_payload, workflow_step_id, component_id,
         attachment_row(label, filename, UPLOAD_EMPTY_GUID))
@@ -601,9 +634,20 @@ def _save_uploaded_row(api, fresh_view, sub_process_id, workflow_step_id, compon
                        record, label, check_cancel):
     try:
         check_cancel()
+        if _upload_aggregate_collides(fresh_view, record):
+            return 'PARTIAL'
         row = attachment_row(label, record['FileName'], record['AggregateIdentifier'])
+        # The upload can take up to five minutes. Re-read and rebind the record
+        # immediately before Simpan; any intervening change is refused without
+        # saving or retrying the upload, never silently rebased.
+        post_view = api.view(sub_process_id, workflow_step_id)
+        if not _same_upload_record(fresh_view, post_view):
+            return 'PARTIAL'
+        route = api.routing_binding(sub_process_id)
+        if not _same_route(route, workflow_step_id, component_id):
+            return 'PARTIAL'
         envelope = build_attachment_save_payload(
-            fresh_view, workflow_step_id, component_id, row)
+            post_view, workflow_step_id, component_id, row)
         check_cancel()
         try:
             save_outcome = api.save(envelope)

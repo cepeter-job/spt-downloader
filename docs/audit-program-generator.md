@@ -190,12 +190,17 @@ The first tab holds the case link and case metadata.
   confirmation (case, taxpayer, filename, size, SHA-256, label) and confirm.
   The upload button is disabled while the editor is not live-loaded or a job is
   active. Existing Coretax attachment rows are preserved when posting.
-- The worker pins and re-reads the selected file by handle, sends one captured
+- The worker pins and re-reads the selected file by handle, refuses a
+  pre-existing same-name `Lampirans` row before confirmation and again before
+  dispatch (`BLOCKED`, zero writes), sends one captured
   `POST /documentmanagement/api/upload/newupload` request from the bound form
-  iframe, and on acknowledgement sends one complete Simpan call appending the
-  new response-correlated `Lampirans` row. It then reads the form back and
-  requires exactly one uniquely correlated new row with all pre-existing rows
-  and protected fields unchanged.
+  iframe, and on acknowledgement re-reads and rebinds the record immediately
+  before Simpan. The full pre-upload `Data`, identity, and route must be
+  unchanged and the returned aggregate identifier must not collide with an
+  existing row; any drift is `PARTIAL` with no Simpan and no retry. Otherwise it
+  sends one complete Simpan call appending the new response-correlated
+  `Lampirans` row, then reads the form back and requires exactly one uniquely
+  correlated new row with all pre-existing rows and protected fields unchanged.
 - The uploaded bytes, local path, and session token never reach logs, events,
   diagnostics or Python diagnostics; only the fixed confirmation fields cross
   the worker/controller packet. A clear server refusal is `BLOCKED`; uncertain

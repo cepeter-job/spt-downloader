@@ -75,6 +75,10 @@ remains a separate local-file action.
   confirm unchanged bytes/hash. Unsupported type/size, changed bytes, identity
   mismatch, missing pin, or unbounded/ambiguous control is refused before any
   request.
+- Before confirmation and again immediately before dispatch, preflight refuses
+  an existing `Lampirans` row whose `SupportingDocumentName` already matches the
+  selected filename. Such a known same-name ambiguity returns `BLOCKED` with zero
+  upload and zero Simpan dispatches.
 - Local disk paths and file bytes never enter logs, GUI events, process
   arguments, templates, drafts, diagnostics, or unrelated services. Only the
   exact approved bytes may travel through the authenticated owned browser/page
@@ -89,23 +93,29 @@ remains a separate local-file action.
   transport-loss, post-dispatch uncertain outcomes, or worker/controller
   interruption after dispatch begins are `PARTIAL` with a
   do-not-reupload-until-reconciled caution.
-- After an acknowledged upload, the worker appends one new row built from the
-  operator label and the validated response (`DocumentNumber`,
-  `SupportingDocument`, `SupportingDocumentName`,
-  `SupportingDocumentAggregateIdentifier`) to the fresh pre-dispatch record and
-  sends one complete reviewed Simpan call. The Simpan call preserves every
-  other loaded field unchanged. It is not sent when the upload response is
-  rejected, malformed or uncertain.
+- After an acknowledged upload, the worker re-reads the form and rebinds the
+  route through the reviewed read paths immediately before Simpan. The entire
+  pre-upload `Data`, identity, and route binding must be unchanged; any
+  intervening change (including an unrelated `Lampirans` or Detail Tujuan row)
+  or a returned aggregate identifier colliding with an existing row is
+  `PARTIAL` with no Simpan dispatch and no reupload, never silently rebased.
+  Only then does the worker append one new row built from the operator label and
+  the validated response (`DocumentNumber`, `SupportingDocument`,
+  `SupportingDocumentName`, `SupportingDocumentAggregateIdentifier`) to the
+  verified record and send one complete reviewed Simpan call. The Simpan call
+  preserves every other loaded field unchanged. It is not sent when the upload
+  response is rejected, malformed or uncertain.
 - After the Simpan acknowledgement, read the form back through the reviewed
   form-load path and require one uniquely correlated new `Lampirans` row
   (identifier/fields captured from live evidence) for the confirmed scope and
   exact selected file. A successful response or filename alone is not proof of
   persistence. Every pre-existing `Lampirans` row and every other protected
-  loaded field must be preserved unchanged; same-name existing rows, duplicate
-  IDs, replacement/removal, ambiguous correlation, or identity/workflow change
-  is `PARTIAL`. Existing two-key legacy attachment rows are accepted on load;
-  optional `SupportingDocument`/`SupportingDocumentAggregateIdentifier` row
-  keys are validated when present.
+  loaded field must be preserved unchanged; duplicate IDs, replacement/removal,
+  ambiguous correlation, or identity/workflow change is `PARTIAL`. Same-name
+  pre-existing rows are refused earlier at preflight before any upload. Existing
+  two-key legacy attachment rows are accepted on load; optional
+  `SupportingDocument`/`SupportingDocumentAggregateIdentifier` row keys are
+  validated when present.
 - The Simpan payload builder continues to preserve loaded `Lampirans` rows; it
   never overlays unverified local attachments. The upload workflow adds only
   the row verified from the captured upload response after operator

@@ -1799,8 +1799,10 @@ class _UploadConfiguredApi:
     baseline = None
     view_drift = None
     consent_drift = None
+    post_upload_drift = None
     readback_drift = None
     routing_changed = False
+    post_upload_route_changed = False
     upload_outcome = 'ok'
     save_outcome = 'ok'
     on_upload = None
@@ -1811,7 +1813,9 @@ class _UploadConfiguredApi:
 
     def routing_binding(self, sub_process_id):
         self.routes.append(sub_process_id)
-        if self.routing_changed and len(self.routes) >= 3:
+        threshold = (3 if self.post_upload_route_changed else
+                     4 if self.routing_changed else None)
+        if threshold is not None and len(self.routes) >= threshold:
             return ('00000000-0000-4000-8000-000000000098',
                     '00000000-0000-4000-8000-000000000003')
         return ('00000000-0000-4000-8000-000000000004',
@@ -1825,6 +1829,8 @@ class _UploadConfiguredApi:
                 self.view_drift(data)
             if len(self.views) == 2 and self.consent_drift is not None:
                 self.consent_drift(data)
+            if len(self.views) == 3 and self.post_upload_drift is not None:
+                self.post_upload_drift(data)
             return data
         readback = copy.deepcopy(self.baseline)
         readback['Data'] = copy.deepcopy(self.saved[-1]['Data'])
@@ -1853,7 +1859,9 @@ class _UploadConfiguredApi:
 
 def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='ok',
                        save_outcome='ok', view_drift=None, consent_drift=None,
-                       readback_drift=None, routing_changed=False, pre_same_name=False,
+                       post_upload_drift=None, readback_drift=None,
+                       routing_changed=False, post_upload_route_changed=False,
+                       pre_same_name=False, pre_aggregate_id=None,
                        file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
                        label='Nomor Uji', on_request=None, on_upload=None,
                        close_error=None, check_cancel=None):
@@ -1873,6 +1881,9 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
         baseline['Data']['Lampirans'] = [
             {'DocumentNumber': 'SYNTHETIC-EXISTING', 'SupportingDocumentName': filename},
         ]
+    if pre_aggregate_id is not None:
+        baseline['Data']['Lampirans'][0][
+            'SupportingDocumentAggregateIdentifier'] = pre_aggregate_id
     events, requests_seen, closed = [], [], []
     folder = tmp_path / 'requests'
     folder.mkdir(parents=True)
@@ -1893,9 +1904,12 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
     api_class.baseline = baseline
     api_class.view_drift = staticmethod(view_drift) if view_drift is not None else None
     api_class.consent_drift = staticmethod(consent_drift) if consent_drift is not None else None
+    api_class.post_upload_drift = (
+        staticmethod(post_upload_drift) if post_upload_drift is not None else None)
     api_class.readback_drift = (
         staticmethod(readback_drift) if readback_drift is not None else None)
     api_class.routing_changed = routing_changed
+    api_class.post_upload_route_changed = post_upload_route_changed
     api_class.upload_outcome, api_class.save_outcome = upload_outcome, save_outcome
     api_class.on_upload = staticmethod(on_upload) if on_upload is not None else None
 
@@ -1948,7 +1962,7 @@ def test_worker_upload_confirms_uploads_saves_and_reads_back(tmp_path, monkeypat
         'SupportingDocumentAggregateIdentifier':
             '00000000-0000-4000-8000-000000000099',
     }
-    assert len(views) == 3
+    assert len(views) == 4
     assert events[-1]['type'] == 'terminal' and events[-1]['status'] == 'COMPLETE'
     assert events[-1]['percent'] == 100
     assert events[-1]['message'] == 'Lampiran berhasil diunggah dan dicatat di Coretax.'
@@ -2024,7 +2038,7 @@ def test_worker_upload_save_failure_after_ack_is_partial_without_retry(tmp_path,
 
 
 @pytest.mark.parametrize('kind', [
-    'new_missing', 'same_name', 'duplicate_id', 'replace_pre', 'identity', 'workflow',
+    'new_missing', 'duplicate_id', 'replace_pre', 'identity', 'workflow',
     'wrong_name', 'wrong_number',
 ])
 def test_worker_upload_readback_requires_unique_correlated_preserved_row(
@@ -2046,10 +2060,76 @@ def test_worker_upload_readback_requires_unique_correlated_preserved_row(
             data['Lampirans'][-1]['DocumentNumber'] = 'Other'
 
     code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
-        monkeypatch, tmp_path / kind,
-        readback_drift=None if kind == 'same_name' else drift,
-        routing_changed=(kind == 'workflow'), pre_same_name=(kind == 'same_name'))
+        monkeypatch, tmp_path / kind, readback_drift=drift,
+        routing_changed=(kind == 'workflow'))
     assert code == 2 and len(uploads) == 1 and len(saved) == 1
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_worker_upload_refuses_same_name_before_consent_and_dispatch(
+        tmp_path, monkeypatch):
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'before', pre_same_name=True)
+    assert code == 3 and closed == [True]
+    assert requests_seen == [] and uploads == [] and saved == []
+    assert len(views) == 1 and events[-1]['status'] == 'BLOCKED'
+
+    def add_same_name(data):
+        data['Data']['Lampirans'].append({
+            'DocumentNumber': 'SYNTHETIC-DUPLICATE',
+            'SupportingDocumentName': 'Lampiran Uji.pdf',
+        })
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'dispatch', consent_drift=add_same_name)
+    assert code == 3 and closed == [True]
+    assert len(requests_seen) == 1 and uploads == [] and saved == []
+    assert len(views) == 2 and events[-1]['status'] == 'BLOCKED'
+
+
+def _post_upload_lampiran_drift(data):
+    data['Data']['Lampirans'][0]['DocumentNumber'] = 'SYNTHETIC-CHANGED'
+
+
+def _post_upload_detail_drift(data):
+    data['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'][0]['AuditProcedures1'] = 'Changed'
+
+
+def _post_upload_period_drift(data):
+    data['Data']['StartTaxablePeriod'] = '01012024'
+
+
+@pytest.mark.parametrize('mutation', [
+    _post_upload_lampiran_drift, _post_upload_detail_drift, _post_upload_period_drift,
+], ids=lambda mutation: mutation.__name__)
+def test_worker_upload_refuses_post_upload_drift_before_save(
+        tmp_path, monkeypatch, mutation):
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / mutation.__name__, post_upload_drift=mutation)
+    assert code == 2 and closed == [True]
+    assert len(uploads) == 1 and saved == [] and len(views) == 3
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_worker_upload_refuses_post_upload_route_change_before_save(
+        tmp_path, monkeypatch):
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'route', post_upload_route_changed=True)
+    assert code == 2 and closed == [True]
+    assert len(uploads) == 1 and saved == [] and len(views) == 3
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_worker_upload_refuses_returned_aggregate_collision_after_ack(
+        tmp_path, monkeypatch):
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'aggregate',
+        pre_aggregate_id='00000000-0000-4000-8000-000000000099')
+    assert code == 2 and closed == [True]
+    assert len(uploads) == 1 and saved == [] and len(views) == 2
     assert events[-1]['status'] == 'PARTIAL'
     assert 'jangan unggah ulang' in events[-1]['message']
 
