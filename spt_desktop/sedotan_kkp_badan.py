@@ -17,6 +17,11 @@ _AFFILIATES = ('Nama pihak', 'Negara', 'Transaksi', 'Nilai transaksi', 'NPWP ata
                'Bentuk hubungan', 'Kegiatan usaha', 'Metode', 'Alasan', 'Baris')
 _ENTERTAINMENT = ('Tanggal', 'Jenis', 'Nilai', 'Perusahaan', 'Tempat', 'Alamat', 'Relasi usaha',
                   'Jabatan', 'Bidang usaha', 'Deskripsi', 'Baris')
+_REVIEW_TABLES = (
+    ('Kredit Pajak', _CREDIT, 4, 'Kredit PPh menurut WP', 'Kredit PPh menurut Pemeriksa'),
+    ('Aset', _ASSETS, 6, 'Penyusutan menurut WP', 'Penyusutan menurut Pemeriksa'),
+    ('Jamuan', _ENTERTAINMENT, 2, 'Nilai menurut Wajib Pajak', 'Nilai menurut Pemeriksa'),
+)
 
 
 def _matching_rows(sheet, label, col='A'):
@@ -96,14 +101,14 @@ def _four_digits(value):
     return text if isinstance(text, str) and re.fullmatch(r'[0-9]{4}', text) else None
 
 
-def _account_slots(target):
+def _account_slots(target, row_shift):
     slots = {}
-    for row in range(6, 101):
+    for row in range(6 + row_shift, 101 + row_shift):
         code = _four_digits(_value(target, f'B{row}'))
         if code is not None:
             if code in slots:
                 raise ValueError('Duplicate account slot in KKP template')
-            slots[code] = (row, 8 if row <= 39 else 1)
+            slots[code] = (row, 8 if row <= 39 + row_shift else 1)
     return slots
 
 
@@ -121,8 +126,8 @@ def _source_accounts(source):
     return accounts
 
 
-def _account_values(target, source):
-    slots = _account_slots(target)
+def _account_values(target, source, row_shift):
+    slots = _account_slots(target, row_shift)
     accounts = _source_accounts(source)
     for code, entries in accounts.items():
         if code not in slots or any(value is not None for value in entries[slots[code][1]:]):
@@ -193,7 +198,7 @@ def _loss_rows(sheet, year):
     return (by_year.get(yr, (None,) * 5) for yr in range(year - 3, year + 1))
 
 
-def _final_and_losses(target, annual, year):
+def _final_and_losses(target, annual, year, row_shift):
     final = _form(annual, 'L4')
     final_rows = [row for row in _blocks(final, 'C', 'KODE OBJEK PAJAK', key='C',
                                         test=lambda value: isinstance(value, str)
@@ -203,37 +208,61 @@ def _final_and_losses(target, annual, year):
         fraction, valid = _parse_percent_rate(rate)
         return name, code, basis, fraction if valid else None, tax
 
-    _region(target, 34, 34, 2, 5, (final_entry(row) for row in final_rows))
-    _region(target, 38, 41, 2, 5, _loss_rows(_form(annual, 'L7'), year))
-    _put(target['D37'], f'Dipakai {year}')
-    _put(target['E37'], f'Untuk {year + 1}')
+    _region(target, 34 + row_shift, 34 + row_shift, 2, 5, (final_entry(row) for row in final_rows))
+    _region(target, 38 + row_shift, 41 + row_shift, 2, 5, _loss_rows(_form(annual, 'L7'), year))
+    _put(target[f'D{37 + row_shift}'], f'Dipakai {year}')
+    _put(target[f'E{37 + row_shift}'], f'Untuk {year + 1}')
 
 
-def populate_badan(output, annual, year):
+def _detail_tables(output, credits, assets, entertainment, review):
+    if review:
+        for (name, headers, index, wp, examiner), rows in zip(
+                _REVIEW_TABLES, (credits, assets, entertainment), strict=True):
+            write_table(output[name], (*headers[:index], wp, examiner, *headers[index + 1:]),
+                        rows, examiner=index + 1)
+    else:
+        write_table(output['Kredit'], _CREDIT, credits)
+        write_table(output['Aset'], _ASSETS, assets)
+        write_table(output['Jamuan'], _ENTERTAINMENT, entertainment)
+
+
+def _review_badan_inputs(target):
+    for destination, wp in (('B34', 'B78'), ('C34', 'C78'), ('D37', 'D81'), ('E37', 'E81')):
+        _put(target[destination], target[wp].value)
+    for row in range(38, 42):
+        for column in 'BF':
+            _put(target[f'{column}{row}'], target[f'{column}{row + 44}'].value)
+    _put(target['D97'], None)
+
+
+def populate_badan(output, annual, year, review):
     target = output['Badan']
+    row_shift = 44 if review else 0
     induk = _bound_induk(annual, 'PPh Badan')
     credit, asset, debt = (_form(annual, name) for name in ('L3', 'L9', 'L11-B'))
     credits, base = _credits(credit)
-    _account_values(output['Akun'], _form(annual, 'L1-D'))
-    write_table(output['Kredit'], _CREDIT, credits)
-    write_table(output['Aset'], _ASSETS, list(_assets(asset)))
+    _account_values(output['Akun'], _form(annual, 'L1-D'), 38 if review else 0)
+    entertainment = list(_entertainment(_form(annual, 'L11-A')))
+    _detail_tables(output, credits, list(_assets(asset)), entertainment, review)
     write_table(output['Afiliasi'], _AFFILIATES, list(_affiliates(_form(annual, 'L10-A'))))
-    write_table(output['Jamuan'], _ENTERTAINMENT, list(_entertainment(_form(annual, 'L11-A'))))
     _modal(output['Modal'], _form(annual, 'L2'), debt, _form(annual, 'L11-C'), year)
-    _final_and_losses(target, annual, year)
+    _final_and_losses(target, annual, year, row_shift)
+    if review:
+        _review_badan_inputs(target)
     for row, source in {17: 17, 18: 18, 19: 19, 20: 21, 21: 22, 22: 23, 23: 24, 24: 26, 26: 14}.items():
-        _put(target[f'D{row}'], _value(induk, f'B{source}'))
+        _put(target[f'D{row + row_shift}'], _value(induk, f'B{source}'))
     cost_rows = _matching_rows(debt, 'Biaya Pinjaman Yang Tidak Dapat Diperhitungkan', 'E')
     finance_cost = _value(debt, f'E{cost_rows[0] + 2}') if len(cost_rows) == 1 else None
     advance = _form(annual, 'L6')
-    for address, value in {
-            'D27': base, 'D28': _label_value(asset, 'JUMLAH PENYUSUTAN FISKAL', 'H'),
-            'D29': _label_value(asset, 'JUMLAH PENYUSUTAN KOMERSIAL', 'H'),
-            'D32': finance_cost, 'C44': _value(advance, 'B3'), 'C45': _value(advance, 'B8'),
+    for (column, row), value in {
+            ('D', 27): base, ('D', 28): _label_value(asset, 'JUMLAH PENYUSUTAN FISKAL', 'H'),
+            ('D', 29): _label_value(asset, 'JUMLAH PENYUSUTAN KOMERSIAL', 'H'),
+            ('D', 32): finance_cost, ('C', 44): _value(advance, 'B3'), ('C', 45): _value(advance, 'B8'),
     }.items():
-        _put(target[address], value)
+        _put(target[f'{column}{row + row_shift}'], value)
     if annual is None:
-        for sheet in (target, output['Modal']):
+        sheets = (target, output['Modal'], output['Akun']) if review else (target, output['Modal'])
+        for sheet in sheets:
             for row in sheet.iter_rows():
                 for cell in row:
                     _formula_blank(cell, 'ISNUMBER(Sumber!$C$40)')

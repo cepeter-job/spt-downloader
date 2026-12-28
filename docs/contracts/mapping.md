@@ -2,10 +2,12 @@
 
 [Contract index](README.md) · [Repository rules](../../AGENTS.md)
 
-## Merge Sedotan KKP
+## Merge Sedotan SPT
 
-This offline desktop tool accepts the inspected 19-sheet KKP Gabungan `.xlsx` layout and a
-canonical `<NPWP> - <Name>/<Year>/` download folder. It uses the supported Badan form sheets
+This offline desktop tool uses the sanitized 19-sheet KKP Gabungan WP/Pemeriksa layout in
+[`resources/sedotan_spt.xlsx`](../../resources/sedotan_spt.xlsx) and a canonical
+`<NPWP> - <Name>/<Year>/` download folder. The worker command also accepts the original
+19-sheet layout through its explicit template argument. It uses the supported Badan form sheets
 and PPh 21/26, Unifikasi (23, 4(2), and 26), and PPN monthly forms. Unifikasi 15 and 22
 appear only in the template's existing source controls. It does not use PDFs or transfer
 values into unlisted forms.
@@ -25,7 +27,9 @@ keeps dependent formulas blank. The merge never substitutes an older amendment. 
 qualify, the result contains only the template layout, formulas, and labels for the selected year.
 
 The worker writes a new workbook, keeps the source files and template, and reuses the
-template's styles, table slots, and calculations. Missing-period formulas suppress results
+template's styles, table slots, and calculations. In the WP/Pemeriksa layout, source amounts
+go into the WP schedules and existing Pemeriksa formulas calculate from those inputs.
+Missing-period formulas suppress results
 that would otherwise display zero. It refuses overflow instead of truncating rows or silently
 changing formula ranges. It also refuses duplicate populated L1-D accounts, populated
 accounts without a matching template slot for every value, duplicate displayed fiscal loss

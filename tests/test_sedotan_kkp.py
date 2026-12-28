@@ -20,7 +20,7 @@ def test_merge_success_only_opens_workbook_on_yes(tmp_path, monkeypatch, open_fi
     opened = []
 
     def prompt(title, message, *, parent, default):
-        assert title == 'Merge Sedotan KKP'
+        assert title == 'Merge Sedotan SPT'
         assert message == 'berhasil merge, buka?'
         assert parent is root and default == 'no'
         return open_file
@@ -31,6 +31,66 @@ def test_merge_success_only_opens_workbook_on_yes(tmp_path, monkeypatch, open_fi
     app_sedotan_kkp.show_merge_result(root, result, True)
 
     assert opened == ([str(result)] if open_file else [])
+
+
+def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
+    from spt_desktop import app_sedotan_kkp
+
+    class App(app_sedotan_kkp._SedotanMergeMixin):
+        root = object()
+
+        def _prepare_tool_scope(self):
+            return True
+
+        def _start_merge_sedotan(self, scope, template, output):
+            self.selection = scope, template, output
+
+    output = tmp_path / 'result.xlsx'
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', lambda **_: str(tmp_path))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'asksaveasfilename', lambda **_: str(output))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askopenfilename',
+                        lambda **_: pytest.fail('The bundled template should not need a file picker'))
+    app = App()
+
+    app.show_merge_sedotan()
+
+    scope, template, destination = app.selection
+    assert (scope, destination) == (tmp_path, output)
+    assert template == Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    assert template.is_file()
+
+
+def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    output = tmp_path / 'result.xlsx'
+
+    merge_sedotan(scope, template, output)
+
+    with_output = load_workbook(output)
+    try:
+        assert with_output['Induk']['C4'].value == 'Synthetic Badan'
+        assert with_output['Sumber']['B4'].value == 'PPh 21/26'
+        assert with_output['Sumber']['B5'].value is None
+        assert with_output['PPh 21']['D42'].value == 300
+        assert with_output['PPh 21']['D16'].value == '=D42+(D15-D41)-(D17-D43)'
+        assert with_output['PPh 21']['E16'].value.startswith('=IF(ISNUMBER(Sumber!C5),')
+        assert with_output['PPh 21']['D4'].value == with_output['PPh 21']['D30'].value
+        assert with_output['Badan']['D61'].value == 240
+        assert with_output['Badan']['D17'].data_type == 'f'
+        assert with_output['Akun']['D44'].value == 250
+        assert with_output['Akun']['D6'].data_type == 'f'
+        assert with_output['Kredit Pajak']['G5'].data_type == 'f'
+        assert with_output['Kredit Pajak']['G5'].value == '=IF(ISNUMBER(F5),F5,"")'
+        assert with_output['Kredit Pajak']['F5'].value is None
+        assert with_output['Induk'].protection.sheet
+    finally:
+        with_output.close()
 
 
 def test_merge_table_replaces_sample_rows_without_changing_format_or_formulas():

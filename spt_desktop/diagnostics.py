@@ -161,7 +161,7 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
     'spt_desktop/audit_program_resume.py',
     'spt_desktop/sedotan_kkp.py', 'spt_desktop/sedotan_kkp_projection.py', 'spt_desktop/sedotan_kkp_badan.py',
-    'spt_desktop/sedotan_kkp_package.py',
+    'spt_desktop/sedotan_kkp_package.py', 'resources/sedotan_spt.xlsx',
     'resources/audit-program-catalog-default.json',
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
 ))

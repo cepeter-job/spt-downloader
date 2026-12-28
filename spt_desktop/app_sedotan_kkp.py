@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .paths import downloads_folder
+from .runtime import resource_root
 from .ui_copy import copy_text
 from .ui_theme import configure_dialog
 
@@ -37,16 +38,13 @@ class _SedotanMergeMixin:
         if not scope:
             return
         excel = ((copy_text('merge_sedotan.workbook'), '*.xlsx'),)
-        template = filedialog.askopenfilename(parent=self.root, title=copy_text('merge_sedotan.template'),
-                                              initialdir=downloads_folder(), filetypes=excel)
-        if not template:
-            return
         output = filedialog.asksaveasfilename(
             parent=self.root, title=copy_text('merge_sedotan.destination'),
-            initialdir=scope, initialfile='KKP Gabungan.xlsx',
+            initialdir=scope, initialfile='Sedotan SPT Gabungan.xlsx',
             filetypes=excel, defaultextension='.xlsx', confirmoverwrite=False)
         if output and self._prepare_tool_scope():
-            self._start_merge_sedotan(Path(scope), Path(template), Path(output))
+            template = resource_root() / 'resources/sedotan_spt.xlsx'
+            self._start_merge_sedotan(Path(scope), template, Path(output))
 
     def _start_merge_sedotan(self, scope, template, output):
         dialog = tk.Toplevel(self.root)

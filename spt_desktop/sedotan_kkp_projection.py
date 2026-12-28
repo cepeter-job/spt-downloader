@@ -12,6 +12,11 @@ SHEETS = (
     'PPh 21', 'BP 21', 'PPh 23', 'BP 23', 'PPh 4(2)', 'BP 4(2)', 'PPh 26',
     'BP 26', 'PPN', 'Faktur', 'Sumber',
 )
+_REVIEW_SHEETS = (*SHEETS[:3], 'Kredit Pajak', *SHEETS[4:])
+_WP_SECTIONS = {
+    'Badan': 'B47', 'Akun': 'B41', 'PPh 21': 'B29', 'PPh 23': 'B12',
+    'PPh 4(2)': 'B12', 'PPh 26': 'B12', 'PPN': 'B59',
+}
 SOURCE_HEADERS = ('Jenis SPT', 'Dari', 'Sampai', 'Status SPT', 'Pembetulan', 'Berkas', 'Lembar')
 BP21_HEADERS = ('Masa', 'Lamp.', 'No. bukti', 'Tanggal', 'Kode objek', 'Bruto', 'Tarif', 'PPh',
                 'Nama', 'NIK atau NPWP', 'Status bukti', 'KAP-KJS', 'NITKU', 'Fasilitas', 'Negara', 'Baris')
@@ -60,7 +65,7 @@ def _put(cell, value):
             cell.number_format = number_format
 
 
-def write_table(sheet, headers, values):
+def write_table(sheet, headers, values, *, examiner=None):
     """Fill the existing styled table slots, keeping its range and formulas fixed."""
     tables = list(sheet.tables.values())
     if len(tables) != 1:
@@ -68,12 +73,25 @@ def write_table(sheet, headers, values):
     table = tables[0]
     left, top, right, bottom = range_boundaries(table.ref)
     actual = tuple(sheet.cell(top, column).value for column in range(left, right + 1))
-    if actual != headers or len(values) > bottom - top or any(len(row) != len(headers) for row in values):
+    width = len(headers) - (examiner is not None)
+    if actual != headers or len(values) > bottom - top or any(len(row) != width for row in values):
         raise ValueError('Unsupported KKP table layout or row capacity exceeded')
     for row in range(top + 1, bottom + 1):
-        entry = values[row - top - 1] if row - top <= len(values) else (None,) * len(headers)
+        entry = values[row - top - 1] if row - top <= len(values) else (None,) * width
+        if examiner is not None:
+            _examiner_amount(sheet.cell(row, left + examiner), entry[examiner - 1])
+            entry = (*entry[:examiner], None, *entry[examiner:])
         for column, value in enumerate(entry, left):
-            _put(sheet.cell(row, column), value)
+            if column - left != examiner:
+                _put(sheet.cell(row, column), value)
+
+
+def _examiner_amount(cell, source_value):
+    if cell.data_type != 'f':
+        raise ValueError('KKP examiner table has a missing formula')
+    if source_value is None:
+        source = cell.offset(column=-1).coordinate
+        _formula_blank(cell, f'ISNUMBER({source})')
 
 
 def _value(sheet, address):
@@ -150,10 +168,10 @@ def _formula_blank(cell, condition):
         cell.value = f'=IF({condition},{cell.value[1:]},"")'
 
 
-def _project_pph21(book, sheet, month, column):
+def _project_pph21(book, sheet, month, column, row_shift):
     induk = _bound_induk(book, 'PPh Pasal 21/26')
     for row, source in {15: 12, 16: 26, 20: 13, 21: 14, 22: 15, 23: 16, 24: 17}.items():
-        _put(sheet.cell(row, column), _value(induk, f'D{source}'))
+        _put(sheet.cell(row + row_shift, column), _value(induk, f'D{source}'))
     for lamp in ('L-IA', 'L-IB', 'L-II', 'L-III'):
         detail = _form(book, lamp)
         for row in _blocks(detail, 'D', 'NOMOR BUKTI POTONG'):
@@ -175,13 +193,13 @@ _MONTHLY = (
 )
 
 
-def _project_unification(book, output, month, column, detail_rows):
+def _project_unification(book, output, month, column, detail_rows, input_row):
     induk = _bound_induk(book, 'PPh Unifikasi')
     control = output['Sumber']
     for index, source in enumerate((14, 17, 25), 3):
         _put(control.cell(40 + column, index), _value(induk, f'F{source}'))
     for suffix, source in _ARTICLES.values():
-        _put(output[f'PPh {suffix}'].cell(8, column), _value(induk, f'F{source}'))
+        _put(output[f'PPh {suffix}'].cell(input_row, column), _value(induk, f'F{source}'))
     detail = _form(book, 'DAFTAR-I')
     for row in _blocks(detail, 'D', 'NOMOR BUKTI POTONG', key='D', test=bool):
         identity, name, doc, day, article, code, caption, basis, rate, tax = _get(detail, row, 'BCDEFGHIJK')
@@ -201,16 +219,16 @@ _PPN_ROWS = {
 }
 
 
-def _project_ppn(record, sheet, month, column):
+def _project_ppn(record, sheet, month, column, row_shift=0):
     book = record.workbook if record else None
     induk = _bound_induk(book, 'PPN')
     for row, source in _PPN_ROWS.items():
         value = _value(induk, source)
         if row in (22, 23) and record and not record.rank[0]:
             value = None
-        _put(sheet.cell(row, column), value)
+        _put(sheet.cell(row + row_shift, column), value)
     facilities = (_value(induk, 'G17'), _value(induk, 'G18'))
-    _put(sheet.cell(27, column),
+    _put(sheet.cell(27 + row_shift, column),
          sum(facilities) if all(type(value) in (int, float) for value in facilities) else None)
     yield from _invoices(book, month)
 
@@ -232,18 +250,24 @@ def _invoices(book, month):
                    _id(identity), _id(reference), note, row)
 
 
-def _month_headers(output, sources, period, column):
+_WP_MONTH_HEADERS = {'PPh Pasal 21/26': 30, 'PPh Unifikasi': 13, 'PPN': 60}
+
+
+def _month_headers(output, sources, period, column, review):
     # Keep the calculation, but suppress zero results for a missing return.
     for family, titles, header, offset in _MONTHLY:
         for title in titles:
             sheet = output[title]
-            _put(sheet.cell(header, column), period)
+            first_header = 4 if review else header
+            _put(sheet.cell(first_header, column), period)
+            if review:
+                _put(sheet.cell(_WP_MONTH_HEADERS[family], column), period)
             if (family, period.month) not in sources:
-                for row in range(header + 1, sheet.max_row + 1):
+                for row in range(first_header + 1, sheet.max_row + 1):
                     _formula_blank(sheet.cell(row, column), f'ISNUMBER(Sumber!C{period.month + offset})')
             last = offset + 12
             if period.month == 12 and not any((family, month) in sources for month in range(1, 13)):
-                for row in range(header + 1, sheet.max_row + 1):
+                for row in range(first_header + 1, sheet.max_row + 1):
                     _formula_blank(sheet.cell(row, 16), f'COUNT(Sumber!C{offset + 1}:C{last})')
 
 
@@ -252,29 +276,32 @@ def _source_book(sources, family, month):
     return record.workbook if record else None
 
 
-def _monthly(output, sources, year):
+def _monthly(output, sources, year, review):
     bp21, invoices = [], []
     unification = {suffix: [] for suffix, _ in _ARTICLES.values()}
     for month in range(1, 13):
         period, column = date(year, month, 1), month + 3
-        _month_headers(output, sources, period, column)
+        _month_headers(output, sources, period, column, review)
         pph21 = _source_book(sources, 'PPh Pasal 21/26', month)
         unifikasi = _source_book(sources, 'PPh Unifikasi', month)
         ppn = sources.get(('PPN', month))
-        bp21.extend(_project_pph21(pph21, output['PPh 21'], period, column))
-        _project_unification(unifikasi, output, period, column, unification)
-        invoices.extend(_project_ppn(ppn, output['PPN'], period, column))
+        bp21.extend(_project_pph21(pph21, output['PPh 21'], period, column, 27 if review else 0))
+        _project_unification(unifikasi, output, period, column, unification, 17 if review else 8)
+        invoices.extend(_project_ppn(ppn, output['PPN'], period, column, 56 if review else 0))
         if unifikasi is None:
             for target in (2, 6, 7, 8):
                 _formula_blank(output['Sumber'].cell(month + 43, target), f'ISNUMBER(C{month + 15})')
-    _blank_missing_totals(output, sources)
+            if review:
+                for target in range(2, 9):
+                    _formula_blank(output['Sumber'].cell(month + 60, target), f'ISNUMBER(C{month + 15})')
+    _blank_missing_totals(output, sources, review)
     write_table(output['BP 21'], BP21_HEADERS, bp21)
     for suffix, values in unification.items():
         write_table(output[f'BP {suffix}'], UNIFICATION_HEADERS, values)
     write_table(output['Faktur'], INVOICE_HEADERS, invoices)
 
 
-def _blank_missing_totals(output, sources):
+def _blank_missing_totals(output, sources, review):
     unification = output['Sumber']
     for column in 'CDE':
         if all(type(unification[f'{column}{row}'].value) not in (int, float) for row in range(44, 56)):
@@ -282,9 +309,14 @@ def _blank_missing_totals(output, sources):
     if not any(('PPh Unifikasi', month) in sources for month in range(1, 13)):
         for column in 'FG':
             _formula_blank(unification[f'{column}56'], f'COUNT({column}44:{column}55)')
+        if review:
+            for column in 'CDEFGH':
+                _formula_blank(unification[f'{column}73'], 'COUNT(C16:C27)')
     ppn = output['PPN']
-    if ppn['O21'].value is None and any(('PPN', month) in sources for month in range(1, 13)):
-        _formula_blank(ppn['P21'], 'ISNUMBER(O21)')
+    last = 77 if review else 21
+    if ppn[f'O{last}'].value is None and any(('PPN', month) in sources for month in range(1, 13)):
+        for row in (21, 77) if review else (21,):
+            _formula_blank(ppn[f'P{row}'], f'ISNUMBER(O{last})')
 
 
 def _source_entry(record, label, year, month):
@@ -333,13 +365,36 @@ def _induk_comparisons(induk, sources):
     _formula_blank(induk['G35'], 'COUNT(E35:F35)=2')
 
 
+def _review_induk_formulas(induk, sources):
+    groups = (
+        (range(9, 15), 'PPh Badan', '$C$40'),
+        (range(16, 21), 'PPh Pasal 21/26', '$C$4:$C$15'),
+        ((*range(22, 26), *range(27, 31), *range(32, 36)), 'PPh Unifikasi', '$C$16:$C$27'),
+        ((*range(37, 41), 44, 45), 'PPN', '$C$28:$C$39'),
+        ((46, 47), 'PPh Badan', '$C$40'),
+    )
+    for rows, family, marker in groups:
+        if not any(key[0] == family for key in sources):
+            for row in rows:
+                for column in 'EFG':
+                    _formula_blank(induk[f'{column}{row}'], f'COUNT(Sumber!{marker})')
+    for column, condition in (('E', 'ISNUMBER(Sumber!C40)'), ('F', 'COUNT(Sumber!C28:C39)'),
+                              ('G', 'COUNT(E43:F43)=2')):
+        _formula_blank(induk[f'{column}43'], condition)
+
+
 def populate(output, sources, npwp, year):
-    if tuple(output.sheetnames) != SHEETS or any(sheet.sheet_state != 'visible' for sheet in output):
+    names = tuple(output.sheetnames)
+    if names not in (SHEETS, _REVIEW_SHEETS) or any(sheet.sheet_state != 'visible' for sheet in output):
         raise ValueError('Unsupported KKP Gabungan worksheet layout')
     if output['Induk']['B4'].value != 'Nama' or output['Induk']['D4'].value != 'NPWP':
         raise ValueError('Unsupported KKP Gabungan identity layout')
     from spt_desktop.sedotan_kkp_badan import populate_badan
 
+    review = names == _REVIEW_SHEETS
+    if review and any(output[sheet][address].value != 'Menurut Wajib Pajak'
+                      for sheet, address in _WP_SECTIONS.items()):
+        raise ValueError('Unsupported KKP Wajib Pajak section layout')
     badan = _source_book(sources, 'PPh Badan', 0)
     induk = output['Induk']
     annual_identity = _bound_induk(badan, 'PPh Badan')
@@ -350,8 +405,9 @@ def populate(output, sources, npwp, year):
     _put(output['Badan']['B1'], f'PPh Badan tahun pajak {year} (Rp)')
     _put(output['Sumber']['B1'], f'Daftar SPT tahun {year}')
     _put(output['Sumber']['B57'], 'Rincian BP hanya mencakup PPh 23, 4(2), dan 26.')
-    _put(output['PPN']['B55'], 'G15–G18 dan D46 diisi jika tersedia. E44/E45 hanya untuk pembetulan.')
+    if not review:
+        _put(output['PPN']['B55'], 'G15–G18 dan D46 diisi jika tersedia. E44/E45 hanya untuk pembetulan.')
     _source_table(output, sources, year)
-    populate_badan(output, badan, year)
-    _monthly(output, sources, year)
-    _induk_formulas(induk, sources)
+    populate_badan(output, badan, year, review)
+    _monthly(output, sources, year, review)
+    (_review_induk_formulas if review else _induk_formulas)(induk, sources)

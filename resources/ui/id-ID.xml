@@ -53,10 +53,9 @@
   <string id="tools.close">Tutup</string>
   <string id="tools.audit_program">Audit Program Generator</string>
   <string id="tools.audit_program.help">Siapkan pilihan Program Pemeriksaan, muat data dari Coretax, dan simpan draf lokal.</string>
-  <string id="tools.merge_sedotan">Merge Sedotan KKP</string>
+  <string id="tools.merge_sedotan">Merge Sedotan SPT</string>
   <string id="merge_sedotan.scope">Pilih folder hasil unduhan untuk satu tahun pajak</string>
-  <string id="merge_sedotan.template">Pilih template KKP Gabungan</string>
-  <string id="merge_sedotan.destination">Simpan hasil Merge Sedotan KKP</string>
+  <string id="merge_sedotan.destination">Simpan hasil Merge Sedotan SPT</string>
   <string id="merge_sedotan.workbook">Buku kerja Excel</string>
   <string id="merge_sedotan.running">Memeriksa unduhan SPT dan mengisi template KKP...</string>
   <string id="merge_sedotan.stopping">Menghentikan merge...</string>
