@@ -124,6 +124,69 @@ def test_l3b_producer_reports_bounded_progress_and_narrows_callback_errors():
         DetailJsonCapture._report_l3b_progress(stub, 2, 5)
 
 
+def test_reviewed_grid_producer_uses_independent_labels_and_single_fallback():
+    from coretax_json_capture import DetailJsonCapture
+
+    seen = []
+    stub = object.__new__(DetailJsonCapture)
+    stub.l3b_api_first = True
+    stub.on_attachment_progress = lambda *args, **kwargs: seen.append((args, kwargs))
+
+    DetailJsonCapture.report_reviewed_grid_progress(stub, 'L4', 1, 3)
+    DetailJsonCapture.report_reviewed_grid_progress(stub, 'L11-A', 2, 5)
+    assert seen == [
+        (('L4', 1, 3, None), {'mode': 'direct_api'}),
+        (('L11-A', 2, 5, None), {'mode': 'direct_api'}),
+    ]
+
+    DetailJsonCapture.report_reviewed_grid_fallback(stub)
+    DetailJsonCapture.report_reviewed_grid_fallback(stub)
+    assert len(seen) == 3
+    assert seen[2] == (('L11-A', 0, None, None), {'mode': 'fallback'})
+    assert not getattr(stub, '_l3b_api_progress_reported', False)
+
+    stub.l3b_api_first = False
+    DetailJsonCapture.report_reviewed_grid_progress(stub, 'L10-A', 3, 3)
+    assert len(seen) == 3
+
+
+def test_corporate_grid_progress_annotates_reduces_and_rejects_mismatch():
+    from spt_desktop.event_messages import annotate_message, message_presentation
+    from spt_desktop.ui_copy import format_text
+
+    emitted = []
+    progress = Progress('job-a', emitted.append)
+    progress.attachment('L4', 1, 3, mode='direct_api')
+    progress.attachment('L10-A', 0, None, mode='fallback')
+
+    coded = [annotate_message(event, 'export') for event in emitted]
+    assert [event['message_code'] for event in coded] == [
+        'progress.corporate_grid', 'progress.corporate_grid_unknown_total',
+    ]
+    for event in coded:
+        assert parse_event(json.dumps(event) + '\n', 'job-a') == event
+
+    state = begin_export('job-a', NPWP, '2025')
+    state = reduce_export(state, coded[0], controller_active=True)
+    assert (state.attachment.label, state.attachment.done, state.attachment.total,
+            state.attachment.mode) == ('L4', 1, 3, 'direct_api')
+    state = reduce_export(state, coded[1], controller_active=True)
+    assert (state.attachment.label, state.attachment.done, state.attachment.total,
+            state.attachment.mode) == ('L10-A', 0, None, 'fallback')
+
+    key, values = message_presentation(coded[0], 'export')
+    assert format_text(key, **values) == 'Lampiran L4: 1/3.'
+    key, values = message_presentation(coded[1], 'export')
+    assert format_text(key, **values) == 'Lampiran L10-A: 0 halaman; total belum diketahui.'
+    assert format_text('view.metric.lampiran.progress', label='L4', done=1,
+                       total='/3', mode='') == 'Lampiran L4: 1/3 halaman'
+
+    cross_code = {**coded[0], 'message_code': 'progress.attachment'}
+    assert parse_event(json.dumps(cross_code) + '\n', 'job-a') is None
+    assert parse_event(json.dumps(make_event(attachment='L9', attachment_done=1)) + '\n',
+                       'job-a') is None
+
+
 def test_attachment_progress_routes_through_message_annotation_to_ui_copy():
     from spt_desktop.event_messages import annotate_message, message_presentation
     from spt_desktop.ui_copy import copy_text

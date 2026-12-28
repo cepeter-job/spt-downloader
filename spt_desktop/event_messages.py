@@ -195,6 +195,14 @@ MESSAGES = {
     "progress.attachment_unknown_total": MessageSpec(
         "worker.progress.attachment_unknown_total", "progress", "details", None, "export", "none",
         "Lampiran L3-B: {attachment_done} halaman; total belum diketahui.", ("attachment_done",), False),
+    "progress.corporate_grid": MessageSpec(
+        "worker.progress.corporate_grid", "progress", "details", None, "export", "none",
+        "Lampiran {label}: {attachment_done}/{attachment_total}.",
+        ("label", "attachment_done", "attachment_total"), False),
+    "progress.corporate_grid_unknown_total": MessageSpec(
+        "worker.progress.corporate_grid_unknown_total", "progress", "details", None, "export", "none",
+        "Lampiran {label}: {attachment_done} halaman; total belum diketahui.",
+        ("label", "attachment_done"), False),
     "progress.mpn_scope": MessageSpec(
         "worker.progress.mpn_scope", "progress", "mpn", None, "export", "none",
         "Memeriksa NPWP sebelum membaca MPN…", (), False),
@@ -666,20 +674,27 @@ VERSION_PATTERN = re.compile(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}')
 def _values(event: Mapping[str, object], spec: MessageSpec) -> dict[str, str | int] | None:
     values: dict[str, str | int] = {}
     for field in spec.fields:
-        value = event.get('message_version' if field == 'version' else field)
+        if field == 'label':
+            from .ui_state import ATTACHMENT_LABELS
+            value = event.get('attachment')
+            if not isinstance(value, str) or value not in ATTACHMENT_LABELS:
+                return None
+        else:
+            value = event.get('message_version' if field == 'version' else field)
         if field == 'version':
             if not isinstance(value, str) or not VERSION_PATTERN.fullmatch(value):
                 return None
-        elif type(value) is not int or value < 0 or value > 10**12:
+        elif field != 'label' and (type(value) is not int or value < 0 or value > 10**12):
             return None
         values[field] = value
     return values
 
 
-def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool) -> bool:
-    from .ui_state import ATTACHMENT_LABELS, ATTACHMENT_MODES
+def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool,
+                                allowed_labels: frozenset[str]) -> bool:
+    from .ui_state import ATTACHMENT_MODES
     label = event.get('attachment')
-    if not isinstance(label, str) or label not in ATTACHMENT_LABELS:
+    if not isinstance(label, str) or label not in allowed_labels:
         return False
     done = event.get('attachment_done')
     if type(done) is not int or done < 0:
@@ -712,9 +727,18 @@ def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, loc
     if (spec.output == 'none' and output is not None
             or spec.output == 'present' and (not isinstance(output, str) or not output)):
         return False
-    if spec.key in ('worker.progress.attachment', 'worker.progress.attachment_unknown_total'):
+    attachment_keys = {
+        'worker.progress.attachment', 'worker.progress.attachment_unknown_total',
+        'worker.progress.corporate_grid', 'worker.progress.corporate_grid_unknown_total',
+    }
+    if spec.key in attachment_keys:
+        from .ui_state import CORPORATE_REVIEWED_GRID_LABELS
         unknown_total = spec.key.endswith('unknown_total')
-        if not _attachment_message_matches(event, unknown_total):
+        if spec.key.startswith('worker.progress.corporate_grid'):
+            allowed_labels = CORPORATE_REVIEWED_GRID_LABELS
+        else:
+            allowed_labels = frozenset({'L3-B'})
+        if not _attachment_message_matches(event, unknown_total, allowed_labels):
             return False
     return _values(event, spec) is not None
 

@@ -2384,6 +2384,10 @@ class _ReviewedGridMixin:
         roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, i+1)
             for i, url in zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True)})
         role = roles.get(endpoint)
+        progress_label = (
+            'L10-A' if endpoint == CORPORATE_L10A_GRID_URL
+            else 'L4' if endpoint == CORPORATE_L4_GRID_URL
+            else 'L11-A' if endpoint in CORPORATE_L11A_GRID_URLS else None)
         owner, complete, pages, total = None, False, 0, None
         started = time.monotonic()
         self._cancel(check_cancel)
@@ -2479,6 +2483,9 @@ class _ReviewedGridMixin:
                 return False
             queries = [{**seed, 'First': first} for first in offsets]
             pages = 1
+            report_progress = getattr(self, 'report_reviewed_grid_progress', None)
+            if callable(report_progress):
+                report_progress(progress_label, pages, len(queries))
             js = ('async (doc, spec) => {const same = ' + guard + ';'
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
@@ -2510,6 +2517,8 @@ class _ReviewedGridMixin:
                     raise JsonSafetyError('Direct grid response contradicts original bytes')
                 page_total(q, packet, total)
                 pages += 1
+                if callable(report_progress):
+                    report_progress(progress_label, pages, len(queries))
             if not bound() or self.observe_component_lifetime(check_cancel=check_cancel) is None or not bound():
                 return False
             # No unplanned request or unexplained duplicate earns a binding.
@@ -2613,18 +2622,38 @@ class _L3bPacketMixin:
                 raise JsonSafetyError('Corporate L3-B catalog snapshot changed')
             original = body
         return original if not self._reasons and sequences() == observed else None
-    def _notify_attachment_progress(self, done, total, mode):
+    def _notify_attachment_progress(self, label, done, total, mode, verified=None):
         callback = getattr(self, 'on_attachment_progress', None)
         if not callable(callback):
             return
         try:
-            callback('L3-B', done, total, None, mode=mode)
+            callback(label, done, total, verified, mode=mode)
         except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
             pass
 
     def report_attachment_fallback(self):
-        """Bounded reset at the verified DOM fallback boundary; no new RPC."""
-        self._notify_attachment_progress(0, None, 'fallback')
+        """Bounded L3-B reset at the verified DOM fallback boundary; no new RPC."""
+        self._notify_attachment_progress('L3-B', 0, None, 'fallback')
+
+    def report_reviewed_grid_progress(self, label, pages, page_total, mode='direct_api'):
+        """Verified Corporate L4/L10-A/L11-A grid page boundary; no row values."""
+        if (label not in ('L4', 'L10-A', 'L11-A') or not getattr(self, 'l3b_api_first', False)
+                or type(pages) is not int or pages < 1
+                or type(page_total) is not int or page_total < pages):
+            return
+        self._reviewed_grid_progress_label = label
+        self._reviewed_grid_progress_reported = True
+        self._corporate_last_progress_family = 'reviewed_grid'
+        self._notify_attachment_progress(label, pages, page_total, mode)
+
+    def report_reviewed_grid_fallback(self):
+        """One independent reset after reviewed-grid progress enters DOM fallback."""
+        label = getattr(self, '_reviewed_grid_progress_label', None)
+        if (not label or not getattr(self, '_reviewed_grid_progress_reported', False)
+                or getattr(self, '_reviewed_grid_fallback_reported', False)):
+            return
+        self._reviewed_grid_fallback_reported = True
+        self._notify_attachment_progress(label, 0, None, 'fallback')
 
     def _report_l3b_progress(self, pages, total):
         # Counts only; never expose query parameters, identity or source rows.
@@ -2635,8 +2664,9 @@ class _L3bPacketMixin:
             print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
         except (OSError, ValueError):
             pass
-        self._notify_attachment_progress(pages, total, 'direct_api')
+        self._notify_attachment_progress('L3-B', pages, total, 'direct_api')
         self._l3b_api_progress_reported = True
+        self._corporate_last_progress_family = 'l3b'
 
 class _L3bPaginatorMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
@@ -3598,6 +3628,10 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self.l3b_api_first = l3b_api_first is True and corporate
         self._l3b_api_attempted = False
         self._l3b_api_progress_reported = False
+        self._reviewed_grid_progress_label = None
+        self._reviewed_grid_progress_reported = False
+        self._reviewed_grid_fallback_reported = False
+        self._corporate_last_progress_family = None
         self.on_attachment_progress = on_attachment_progress
         self.masa_api_first = tax in _masa_api_families(masa_api_first)
         self._masa_tax = tax if self.masa_api_first else None

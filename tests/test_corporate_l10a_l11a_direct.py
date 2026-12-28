@@ -260,6 +260,7 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     if defect=='ambiguous':
         obs.append(observation(seed,2))
     counters={'guard':0,'dispatch':0,'dispose':0}
+    reports=[]
     def dispose():
         counters['dispose']+=1
         if defect=='cleanup':
@@ -295,7 +296,8 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
         record_id=record['record_id'],_bound=page,context=SimpleNamespace(_spt_financial_route_policy='service_workers_blocked'),
         _component_document=SimpleNamespace(evaluate=evaluate),_seen=len(obs),_limits={'responses':1024},
         _verify_binding=verify,_cancel=stop,observe_component_lifetime=lambda **kw:{},
-        request_observations=lambda:list(obs),_l3b_take_packet=take,_reason=lambda value:None)
+        request_observations=lambda:list(obs),_l3b_take_packet=take,_reason=lambda value:None,
+        report_reviewed_grid_progress=lambda *args,**kwargs: reports.append((args,kwargs)))
     table=SimpleNamespace(page=page,element_handle=lambda **kw:None if defect=='no-owner' else SimpleNamespace(dispose=dispose))
     def acquire():
         return DetailJsonCapture.acquire_reviewed_grid(fake,table,record,endpoint,1000,None,
@@ -311,3 +313,25 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     assert counters['dispose']==(0 if defect=='no-owner' else 1)
     assert counters['dispatch']==(1 if defect in ('direct-missing','bytes','final-owner','extra-request',
         'cleanup','driver-error','driver-stop','driver-binding','between-pages') else 0)
+    if defect == 'empty-null':
+        assert [args for args, _ in reports] == [(('L10-A', 1, 1), {})]
+    elif defect == 'cleanup':
+        assert [args for args, _ in reports] == [
+            (('L10-A', 1, 2), {}), (('L10-A', 2, 2), {})]
+
+
+def test_reviewed_grid_fallback_helper_uses_independent_state():
+    from types import SimpleNamespace
+
+    calls = []
+    capture = SimpleNamespace(
+        l3b_api_first=True,
+        _l3b_api_attempted=False,
+        _l3b_api_progress_reported=False,
+        _reviewed_grid_progress_reported=True,
+        _corporate_last_progress_family='reviewed_grid',
+        report_attachment_fallback=lambda: calls.append('l3b'),
+        report_reviewed_grid_fallback=lambda: calls.append('reviewed'))
+
+    driver._report_attachment_fallback(capture, True)
+    assert calls == ['reviewed']
