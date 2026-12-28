@@ -550,6 +550,11 @@ MESSAGES = {
         "worker.audit_program.blocked", "terminal", "audit_program", "BLOCKED",
         "audit_program", "none",
         "Data Program Pemeriksaan belum dapat dimuat dari Coretax.", (), False),
+    "audit_program.mapping_blocked": MessageSpec(
+        "worker.audit_program.mapping_blocked", "terminal", "audit_program", "BLOCKED",
+        "audit_program", "none",
+        "Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.",
+        (), False),
     "audit_program.cancelled": MessageSpec(
         "worker.audit_program.cancelled", "terminal", "audit_program", "CANCELLED",
         "audit_program", "none",

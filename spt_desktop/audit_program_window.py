@@ -133,6 +133,8 @@ class _AuditProgramCatalog:
                 return False
             self._catalog = entries
             self._configure_catalog_choices()
+            self._state.exit_mapping_recovery()
+            self._apply_editor_state()
             self.status.set(copy_text('audit_program.catalog_recovery'))
             return False
         current = self._snapshot()
@@ -155,9 +157,11 @@ class _AuditProgramCatalog:
         self._catalog = entries
         self._draft_catalog = entries
         self._state.exit_recovery()
+        self._state.exit_mapping_recovery()
         self._configure_catalog_choices()
         self._populate(migrated)
         self._baseline = baseline
+        self._apply_editor_state()
         return True
 
     def _reload_catalog(self):
@@ -1154,8 +1158,10 @@ class _AuditProgramLoadControl:
         if event.get('status') == 'COMPLETE':
             if self._reload_catalog():
                 self.status.set(copy_text('audit_program.sync_complete'))
+            self._apply_editor_state()
         elif isinstance(message, str):
             self.status.set(message)
+            self._apply_editor_state()
 
     def _finish_load(self, event, message):
         if event.get('status') == 'COMPLETE':
@@ -1166,6 +1172,9 @@ class _AuditProgramLoadControl:
                 self.status.set(copy_text('audit_program.error.commit'))
         else:
             self.discard_staged()
+            if (event.get('message_code') == 'audit_program.mapping_blocked'
+                    or event.get('message') == copy_text('worker.audit_program.mapping_blocked')):
+                self._enter_mapping_recovery()
             if isinstance(message, str):
                 self.status.set(message)
 
@@ -1490,9 +1499,15 @@ class _AuditProgramLoad:
 
     def _invalidate_loaded(self):
         self._state.set_live_loaded(False)
+        self._state.exit_mapping_recovery()
         self._loaded_case_url = None
         self._loaded_digest = None
         self._loaded_overlay = None
+        self._apply_editor_state()
+
+    def _enter_mapping_recovery(self):
+        self._invalidate_loaded()
+        self._state.enter_mapping_recovery()
         self._apply_editor_state()
 
     def _provenance_changed(self, *_args):
@@ -1630,6 +1645,7 @@ class _AuditProgramLoad:
         self._loaded_digest = None
         self._loaded_overlay = None
         self._state.exit_recovery()
+        self._state.exit_mapping_recovery()
         self._draft_catalog = self._catalog
         # A live reload repopulates the same visible values, but it is still
         # a new provenance generation: an old suggestion dialog/checkbox must
@@ -1931,6 +1947,10 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
     @property
     def _catalog_recovery(self):
         return self._state.recovery
+
+    @property
+    def _mapping_recovery(self):
+        return self._state.mapping_recovery
 
     def allow_discard(self):
         if self._editor_dialog_open():

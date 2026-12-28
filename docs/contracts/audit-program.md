@@ -481,10 +481,25 @@ are disabled; only **Muat Data Live Coretax** is available (and **Hentikan
 Proses** while a job is active). This includes **Simpan Template**, **Load
 Template**, **Sync Data Coretax**, **Saran dari Data**, all position, description
 and borrow-document row buttons, **Unggah Lampiran**, **Simpan Draft Lokal**,
-and **Posting KKP ke Coretax**. Any provenance invalidation (failed or cancelled
-load, template load, changed case link, failed sync recovery or uncertain
-write) disables those buttons again until the next successful live load.
-**Simpan Template** writes the current editor values to a local JSON template,
+and **Posting KKP ke Coretax**. The sole exception is a live-load mapping
+refusal: when the loaded record contains a reference or working-paper type
+absent from the active catalog and the worker reports the fixed
+`audit_program.mapping_blocked` terminal, the editor preserves the visible
+draft, invalidates live-load provenance and enters a read-only mapping-recovery
+state. Only **Sync Data Coretax** (plus **Muat Data Live Coretax** and
+**Hentikan Proses** while busy) is enabled until the reviewed reference read
+refreshes the catalog; all editing, template, suggestion, row/document, upload,
+local-save and posting actions stay disabled, and a successful sync exits
+mapping recovery so the operator must run **Muat Data Live Coretax** again.
+If the refreshed catalog conflicts with the preserved draft, the explicit
+catalog-recovery state below applies. Any provenance invalidation (template
+load, changed case link, failed sync recovery, uncertain write, mapping refusal
+or failed/cancelled first load with no prior provenance) disables those buttons
+again until the next successful live load. A failed or cancelled reload on the
+same case with existing valid provenance preserves the previous editor draft
+and loaded provenance without replacing its stale-write baseline, so actions
+bound to that previous verification remain available and the staged replacement
+is discarded. **Simpan Template** writes the current editor values to a local JSON template,
 and **Load Template** beside it reads a local JSON template back into the editor
 after validation and discard confirmation; loading a template invalidates
 loaded provenance, so all those buttons are disabled again until a fresh live
@@ -504,7 +519,9 @@ The validated packet is staged privately and applied only after the controller
 accepts the matching receipt and the worker reports terminal `COMPLETE` without
 an accepted Stop. A rejected receipt, failed or cancelled terminal, or accepted
 Stop preserves the previous editor draft and loaded provenance and discards the
-stage. The editor Stop callback propagates an explicit boolean: only an
+stage, except that an `audit_program.mapping_blocked` terminal enters the
+read-only mapping-recovery state and invalidates loaded provenance. The editor
+Stop callback propagates an explicit boolean: only an
 accepted Stop discards staged data, while a late Stop refused because the worker
 already exited during reader cleanup preserves the acknowledged stage so the
 following terminal `COMPLETE` can still commit it. If the local commit is
@@ -520,8 +537,10 @@ case link.
 ## Reference catalog sync
 
 The editor button **Sync Data Coretax** refreshes the Audit Program reference
-catalog the same way the KKP catalog refresh works. It is available only after
-a successful live load, requires a valid case link, starts the owned
+catalog the same way the KKP catalog refresh works. It is available after a
+successful live load, and is the sole read-only recovery action after a
+live-load mapping refusal while editing, submit and upload actions stay
+locked. It requires a valid case link, starts the owned
 `audit_program` worker with `mode: "sync_catalog"`, and
 uses the same browser and background preference as live load. The worker calls
 only the reviewed reference `GET` route, parses the 21 reference groups into
@@ -577,6 +596,9 @@ reviewed default captions. Catalog-aware validation and payload mapping use the
 active catalog captions while retaining the structural code maps. A live-load
 or posting refusal for an unmapped reference code reports that the local
 catalog is behind and tells the operator to run **Sync Data Coretax** first.
+After a live-load mapping refusal, **Sync Data Coretax** is available as the
+read-only recovery action; after a successful refresh the operator runs
+**Muat Data Live Coretax** again.
 The exact
 live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and

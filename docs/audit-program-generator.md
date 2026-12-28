@@ -221,9 +221,20 @@ The first tab holds the case link and case metadata.
   Live Coretax** commits, every action button (template, load template, sync,
   suggest, row/document actions, upload, save draft, post) and the left section
   navigator are disabled; only **Muat Data Live Coretax** is enabled, plus
-  **Hentikan Proses** while a job is active. A failed or cancelled load, template
-  load, changed case link, failed sync recovery or uncertain write disables them
-  again until the next successful live load.
+  **Hentikan Proses** while a job is active. The sole exception is a live-load
+  mapping refusal: when Coretax returns a reference or working-paper type
+  missing from the active catalog, the editor preserves the visible draft,
+  invalidates live-load provenance and enables only **Sync Data Coretax**
+  alongside **Muat Data Live Coretax**. All edit, template, suggestion,
+  row/document, upload, save and post actions stay disabled until a successful
+  live load; a successful sync exits mapping recovery and the operator runs
+  **Muat Data Live Coretax** again. A template load, changed case link, failed
+  sync recovery, uncertain write or failed/cancelled first load with no prior
+  provenance disables the action buttons again until the next successful live
+  load. A failed or cancelled reload on the same case with existing valid
+  provenance preserves the previous draft and loaded provenance (discarding
+  only the staged replacement), so actions bound to the previous verification
+  remain available.
 - **Simpan Template**: replaces the **Buka Draf Lokal** button. It is active
   only after a successful live load. It validates the editor values and writes
   the currently displayed values to a JSON template file. The case link, working
@@ -258,8 +269,10 @@ The first tab holds the case link and case metadata.
   already contains duplicate position rows still loads into the editor so the
   operator can remove or repair them; posting refuses the draft with a dedicated
   message until the duplicates are gone.
-- **Sync Data Coretax**: active only after a successful live load; validates the
-  case link, then starts the `audit_program` worker in `sync_catalog` mode with
+- **Sync Data Coretax**: active after a successful live load, and as the sole
+  read-only recovery action after a live-load mapping refusal while editing,
+  submit and upload stay locked. It validates the case link, then starts the
+  `audit_program` worker in `sync_catalog` mode with
   the same browser/background settings as live load. The worker calls only the reviewed reference read
   path, stages the validated complete caption catalog for that job, and sends
   no draft or Coretax write. The controller publishes the staged catalog to the
@@ -291,7 +304,9 @@ The first tab holds the case link and case metadata.
   quarantined as a whole so the kept catalog never depends on the response
   order — and a live load or posting that meets an
   unknown SPT type reports that the local catalog is behind and asks the
-  operator to run **Sync Data Coretax** first.
+  operator to run **Sync Data Coretax** first. After a live-load mapping
+  refusal, **Sync Data Coretax** is the only enabled non-load action; after
+  the refresh, run **Muat Data Live Coretax** again to bind the editor.
 - **Saran dari Data**: active only after a successful live load; optional
   advisory suggestions from data the application already downloaded. It never posts. The suggestion logic reads
   no workbook itself: the GUI process is stdlib/Tk-only and must not import

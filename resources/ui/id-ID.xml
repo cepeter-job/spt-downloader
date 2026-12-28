@@ -199,6 +199,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="worker.audit_program.review">Data Program Pemeriksaan dari Coretax siap dimuat ke editor.</string>
   <string id="worker.audit_program.complete">Data Program Pemeriksaan berhasil dimuat dari Coretax.</string>
   <string id="worker.audit_program.blocked">Data Program Pemeriksaan belum dapat dimuat dari Coretax.</string>
+  <string id="worker.audit_program.mapping_blocked">Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.</string>
   <string id="worker.audit_program.cancelled">Pemuatan data Program Pemeriksaan dihentikan.</string>
   <string id="worker.audit_program.error">Pemuatan data Program Pemeriksaan gagal.</string>
   <string id="worker.audit_program.controller_error">Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.</string>

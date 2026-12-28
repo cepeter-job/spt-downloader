@@ -228,6 +228,7 @@ def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatc
 
 def test_worker_load_mapping_refusal_points_operator_at_sync(tmp_path, monkeypatch):
     from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.event_messages import annotate_message
 
     code, events, requests_seen, closed, _ = _run_worker_load(
         monkeypatch, tmp_path, lambda packet: {'received': True, 'digest': 'x'},
@@ -240,6 +241,8 @@ def test_worker_load_mapping_refusal_points_operator_at_sync(tmp_path, monkeypat
     assert events[-1]['message'] == (
         'Jenis SPT atau pilihan referensi tidak dikenal. '
         'Jalankan Sync Data Coretax untuk memperbarui daftar referensi.')
+    assert annotate_message(events[-1], 'audit_program')['message_code'] == (
+        'audit_program.mapping_blocked')
 
 
 def test_controller_refuses_packet_for_another_case(tmp_path):

@@ -1,4 +1,5 @@
 """Windows runner contracts for the approved UI shell; synthetic jobs only."""
+import copy
 import gc
 import json
 import threading
@@ -1413,6 +1414,100 @@ def test_audit_program_live_load_stages_then_commits_on_complete(window, tmp_pat
         controller.active = False
 
 
+def test_audit_program_mapping_failure_allows_sync_then_reload(window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
+    from spt_desktop.controller import parse_event
+
+    root, app, controller, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(AUDIT_URL)
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda *_args, **_kwargs: True)
+    blocking_buttons = (
+        editor.template_button, editor.load_template_button, editor.suggest_button,
+        editor.save_button, editor.post_button, editor.upload_attachment_button,
+        editor.add_button, editor.edit_button, editor.remove_button,
+        editor.duplicate_button, editor.edit_uraian_button,
+        editor.document_add_button, editor.document_edit_button,
+        editor.document_remove_button,
+    )
+
+    editor.load_button.invoke()
+    assert controller.audit_starts == [(AUDIT_URL, 'msedge', True, '', False)]
+    assert editor._load_active
+    mapping_message = copy_text('worker.audit_program.mapping_blocked')
+    terminal = {
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'BLOCKED', 'percent': 10, 'output': None,
+        'message': mapping_message, 'message_code': 'audit_program.mapping_blocked',
+    }
+    parsed = parse_event(json.dumps(terminal), controller.job_id,
+                         operation='audit_program')
+    assert parsed is not None
+    controller.active = False
+    app._on_audit_program_event(parsed)
+    assert not editor._load_active
+    assert editor._mapping_recovery and not editor._live_loaded
+    assert editor.status.get() == mapping_message
+    assert not editor.load_button.instate(['disabled'])
+    assert not editor.sync_button.instate(['disabled'])
+    assert all(button.instate(['disabled']) for button in blocking_buttons)
+    assert all(str(button.cget('state')) == 'disabled'
+               for button in editor._section_buttons)
+
+    editor.sync_button.invoke()
+    assert controller.audit_starts[-1] == (AUDIT_URL, 'msedge', True, '', True)
+    assert editor._sync_active and editor._load_active
+    assert editor.sync_button.instate(['disabled'])
+    changed = copy.deepcopy(load_bundled_catalog())
+    changed['methods']['AUDIT_METHODS_99'] = 'Metode Baru Sintetis'
+    save_catalog(app.workspace, changed)
+    controller.active = False
+    app._on_audit_program_event({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'COMPLETE', 'percent': 100, 'output': None,
+        'message_code': 'audit_program.sync_complete',
+        'message': copy_text('worker.audit_program.sync_complete'),
+    })
+    assert not editor._sync_active and not editor._mapping_recovery
+    assert not editor._live_loaded
+    assert editor._catalog['methods']['AUDIT_METHODS_99'] == 'Metode Baru Sintetis'
+    assert editor.sync_button.instate(['disabled'])
+    assert all(button.instate(['disabled']) for button in blocking_buttons)
+
+    editor.load_button.invoke()
+    assert controller.audit_starts[-1] == (AUDIT_URL, 'msedge', True, '', False)
+    assert editor._load_active
+    paper = changed['working_papers']['WP_ICT_CI_GTS']
+    draft = AuditDraft(
+        AUDIT_URL, changed['document_versions']['Normal'],
+        changed['audit_purposes']['COMPLIANCE'], '2025-01', '2025-12',
+        (paper,), (AuditPosition(
+            paper, changed['return_sheet_types']['ICT_RCITR'],
+            'EWS_ICT_CI_GTS_TOT01_ACC01',
+            method=changed['methods']['AUDIT_METHODS_99'],
+            technique=changed['techniques']['AUDIT_TECHNIQUES_14'],
+        ),))
+    assert editor.stage_loaded({
+        'step': 'loaded', 'draft': draft_to_record(draft, catalog=changed),
+        'digest': 'a' * 64, 'overlay': {},
+    })
+    editor.mark_staged_accepted()
+    app._on_audit_program_event({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'COMPLETE', 'percent': 100, 'output': None,
+        'message_code': 'audit_program.complete',
+        'message': copy_text('worker.audit_program.complete'),
+    })
+    assert editor._live_loaded and not editor._mapping_recovery
+    assert editor._snapshot() == draft
+    assert editor.post_button.instate(['!disabled'])
+    assert editor.sync_button.instate(['!disabled'])
+
+
 def test_audit_program_live_load_failure_preserves_previous_draft(window, tmp_path):
     from spt_desktop.audit_program import (
         AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
@@ -1450,6 +1545,8 @@ def test_audit_program_live_load_failure_preserves_previous_draft(window, tmp_pa
         assert editor._snapshot() == previous
         assert editor._live_loaded
         assert editor.save_button.instate(['!disabled'])
+        assert editor.post_button.instate(['!disabled'])
+        assert editor.sync_button.instate(['!disabled'])
     finally:
         controller.active = False
 

@@ -56,6 +56,7 @@ class AuditProgramEditorState:
     def __init__(self):
         self._phase = Phase.IDLE
         self._recovery = False
+        self._mapping_recovery = False
         self._dialog_open = False
         self._live_loaded = False
 
@@ -70,6 +71,10 @@ class AuditProgramEditorState:
     @property
     def recovery(self):
         return self._recovery
+
+    @property
+    def mapping_recovery(self):
+        return self._mapping_recovery
 
     @property
     def dialog_open(self):
@@ -103,6 +108,12 @@ class AuditProgramEditorState:
     def exit_recovery(self):
         self._recovery = False
 
+    def enter_mapping_recovery(self):
+        self._mapping_recovery = True
+
+    def exit_mapping_recovery(self):
+        self._mapping_recovery = False
+
     def set_dialog_open(self, dialog_open):
         self._dialog_open = bool(dialog_open)
 
@@ -119,14 +130,19 @@ class AuditProgramEditorState:
             # Recovery keeps the load available behind an explicit confirmation
             # that the window asks for before starting the worker.
             return not self.busy and not self._dialog_open
-        if not self._live_loaded:
+        if action == 'sync_catalog':
+            # A live-load mapping refusal leaves only this read-only catalog
+            # refresh available before a successful load commits.
+            return (not self.busy and not self._dialog_open and (
+                self._mapping_recovery or (self._live_loaded and not self._recovery)))
+        if self._mapping_recovery or not self._live_loaded:
             return False
         if action == 'save_draft':
             return not self.busy and not self._dialog_open
         if action in ('post', 'upload_attachment'):
             return not self.busy and not self._recovery and not self._dialog_open
-        # sync_catalog, save_template, load_template, suggest and every row
-        # action share the previous combined guard after live-load provenance.
+        # save_template, load_template, suggest and every row action share the
+        # previous combined guard after live-load provenance.
         return not self.busy and not self._recovery and not self._dialog_open
 
     def control_enabled(self, control, *, selected=False):
@@ -139,7 +155,10 @@ class AuditProgramEditorState:
             return not self.busy
         if control in ('case_inputs', 'notebook', 'tables', 'notes'):
             return not self.busy
-        if not self._live_loaded:
+        if control == 'sync':
+            return not self.busy and (
+                self._mapping_recovery or (self._live_loaded and not self._recovery))
+        if self._mapping_recovery or not self._live_loaded:
             return False
         if control == 'save':
             return not self.busy
