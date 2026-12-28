@@ -1,4 +1,6 @@
 """Exercise direct submitted-list reads against an independent browser traversal."""
+import json
+
 import pytest
 
 from support_isolated_browser import browser as browser
