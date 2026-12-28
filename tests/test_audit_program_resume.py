@@ -495,7 +495,8 @@ def test_combined_mpn_resume_refuses_a_missing_hyperlink(downloads):
 
     path = write_combined_mpn_resume(downloads)
     _mutate_sheet(path, lambda xml: re.sub(
-        r'<hyperlink ref="C16"[^>]*?(?:/>|>.*?</hyperlink>)', '', xml, flags=re.S),
+        r'<hyperlink\b(?=[^>]*\bref="C16")[^>]*?(?:/>|>.*?</hyperlink>)',
+        '', xml, flags=re.S),
         sheet='xl/worksheets/sheet1.xml')
     with pytest.raises(ValueError, match='MPN'):
         _read_verified_rows(NPWP, YEAR)
@@ -520,7 +521,11 @@ def test_combined_mpn_resume_refuses_a_duplicate_declaration(downloads):
         '<row r="15"><c r="A15" t="inlineStr"><is><t>MPN</t></is></c>'
         '<c r="B15" t="inlineStr"><is><t>COMPLETE</t></is></c>'
         '<c r="C15" t="inlineStr"><is><t>MPN_2025.xlsx</t></is></c></row>')
-    _mutate_sheet(path, lambda xml: xml.replace('</sheetData>', duplicate_row + '</sheetData>'),
-                  sheet='xl/worksheets/sheet1.xml')
+    def insert_duplicate(xml):
+        if '<row r="16"' not in xml:
+            raise AssertionError('MPN declaration row 16 was not found')
+        return xml.replace('<row r="16"', duplicate_row + '<row r="16"', 1)
+
+    _mutate_sheet(path, insert_duplicate, sheet='xl/worksheets/sheet1.xml')
     with pytest.raises(ValueError, match='MPN'):
         _read_verified_rows(NPWP, YEAR)
