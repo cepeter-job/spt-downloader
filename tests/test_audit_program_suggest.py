@@ -1,5 +1,7 @@
 """Headless coverage of the resume-data suggestion scaffold (APG-13)."""
 
+import pytest
+
 from spt_desktop.audit_program_suggest import ResumeSuggestion, suggest_from_resume
 
 
@@ -61,3 +63,39 @@ def test_rules_without_a_catalog_working_paper_are_skipped(monkeypatch):
     found = by_tax(suggest_from_resume(rows(), catalog=trimmed))
     assert 'PPh Badan' not in found
     assert len(found) == 3
+
+
+def test_matching_labels_are_aggregated_per_rule():
+    found = by_tax(suggest_from_resume([
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'},
+        {'tax': 'ppn', 'period': '2025-03', 'amendment': True},
+        {'tax': 'SPT Tahunan PPh Badan', 'period': '2024-12'},
+    ]))
+    assert found['PPN'].present and found['PPN'].amendments == 1
+    assert found['PPN'].gaps == ('2025-02',)
+    assert found['PPh Badan'].present and found['PPh Badan'].gaps == ()
+
+
+def test_submission_basis_receipts_present_no_masa_gaps():
+    found = by_tax(suggest_from_resume([
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'},
+        {'tax': 'SPT Masa PPN', 'period': '2025-04'},
+    ], year_basis='submission'))
+    assert found['PPN'].present and found['PPN'].gaps == ()
+    assert found['PPN'].amendments == 0
+
+
+def test_multi_year_gaps_are_computed_per_year():
+    found = by_tax(suggest_from_resume([
+        {'tax': 'SPT Masa PPN', 'period': '2024-11'},
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'},
+        {'tax': 'SPT Masa PPN', 'period': '2025-03'},
+    ]))
+    # Per-year gaps: only November was observed in 2024, so 2024-12 is not a
+    # gap; 2025 observed January and March, so 2025-02 is.
+    assert found['PPN'].gaps == ('2025-02',)
+
+
+def test_unknown_year_basis_is_refused():
+    with pytest.raises(ValueError):
+        suggest_from_resume(rows(), year_basis='unknown')

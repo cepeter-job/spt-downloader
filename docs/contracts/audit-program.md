@@ -466,18 +466,89 @@ acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 
 The editor button **Saran dari Data** proposes working papers and return
 types from data the application already downloaded, as advisory prefill only.
-It never starts a worker and never posts: the operator accepts or ignores
-each suggestion row in a dialog, and accepting only preselects working papers
-in the local draft. The suggestion logic (`spt_desktop/audit_program_suggest`)
-is Tk-free and reads no workbook itself: the GUI process is stdlib/Tk-only and
-must not import openpyxl, and resume.xlsx verification lives in the owned
-worker, so the window takes an injectable `resume_reader` callable that
-returns already-parsed resume index rows. Until a worker mode supplies a real
-reader, the action reports that suggestions are unavailable on this
-installation; synthetic tests cover the scaffold with a fake reader. The
-tax-type to working-paper mapping is a reviewed heuristic, not Coretax
-evidence, and covers PPh Badan, PPh 21-26, PPN and Unifikasi present or
-missing, flagging masa with amendments or gaps between observed periods.
+It never posts: the operator accepts or ignores each suggestion row in a
+dialog, and accepting only preselects working papers in the local draft. The
+suggestion logic (`spt_desktop/audit_program_suggest`) is Tk-free and reads
+no workbook itself: the GUI process is stdlib/Tk-only and must not import
+openpyxl, so the window takes an injectable `resume_reader(receive)`
+callable that starts one read and later delivers already-parsed resume index
+rows plus the workbook's year basis on the Tk thread; synthetic tests cover
+the scaffold with a fake reader. In production the callable runs the
+read-only `--resume-reader` worker mode (`spt_desktop/audit_program_resume`)
+off the Tk thread: the app validates the operator scope, spawns one
+short-lived owned worker on a daemon thread outside the main job lifecycle
+(refusing while a job is active; the pending read is a cancellable editor
+phase whose visible Stop button reaches the same cancellation path as
+close/disposal; Stop, close or disposal cancels it, stale outcomes are
+discarded, and a replacement read is fenced until the cancelled outer
+read/retirement thread is reaped),
+and the worker derives the
+`Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
+scope with the shared safe directory checks (never an arbitrary path,
+refusing missing or ambiguous folders), inspects the archive's expanded ZIP
+member sizes against fixed bounds on the same locked file stream that
+openpyxl then parses — the preflight and the parse share one locked open, so
+a concurrent replacement cannot slip between them — verifies the
+administrative layout with `summary_scope` against the requested NPWP/year,
+the declared record count against the physical rows actually present, and
+one row past the declared extent (physical data there refuses instead of
+being silently truncated by the bounded range), scans the same locked
+worksheet XML for `Daftar SPT` and `Ringkasan` physical extents (the only
+approved `Ringkasan` column-C extension is the single bounded MPN declaration
+row; its literal filename/status/scope and exact external hyperlink target,
+relationship and `'MPN'!A1` location are validated on the same locked archive
+without normal-mode workbook materialization; unrelated out-of-range cells
+refuse), and streams parsed `Daftar SPT` index rows in self-describing chunks — every chunk declares the
+total row count, chunk count, its own index and the year basis, each row
+must match the reviewed `{tax, period?, amendment?}` schema, and the
+controller fails closed on malformed, oversize, duplicate, out-of-order,
+missing or truncated chunks, a changed declaration or year basis between
+chunks, a total above the supported row cap, rows outside the schema, and
+any packet after the terminal (valid or malformed), accepting exactly one
+terminal after the final complete chunk. The terminal carries no year
+basis: the collector derives one consistent basis from the verified chunks
+only. Ingress is bounded twice — each pipe read takes at most one protocol
+line plus one character, and the hand-off queue is bounded — so a hostile
+worker cannot exhaust memory ahead of the consumer. Shared runtime
+preparation is serialized between normal jobs and resume readers through a
+cancel-aware lock wait that re-checks cancellation after acquiring (a Stop
+that arrives while waiting or just before the acquire completes refuses and
+releases the just-acquired lock), and the single overall deadline covers
+runtime preparation (its remaining budget is part of the runtime
+cancellation predicate; after `ensure_runtime` returns, the reader re-checks
+both Stop and the deadline and refuses before spawning), collection, the
+terminal wait (bounded and cancellation-aware: a Stop during the wait
+refuses instead of blocking), the post-terminal drain (which also observes
+cancellation) and exit. Retirement closes stdin, kills and re-waits after a
+timeout, drains and joins the stdout reader before closing its pipe on the
+background read thread, records cleanup failure instead of silently
+swallowing it, and confirms process/reader termination. A failed retirement
+fails the collector instead of recording `COMPLETE`; the app fences an
+overlapping replacement read until the cancelled outer read/retirement
+thread is reaped.
+Masa text becomes a period only for unambiguous single-month
+forms; ranges, annual years and multi-year text are omitted, and
+submission-basis receipts present no masa gaps. A failed read delivers an
+explicit failure outcome that is reported as the suggest error, not
+silently discarded. The suggestion dialog is a tracked editor
+dialog whose creation and destruction synchronize the state machine's
+dialog flag: while it is open every editor action is refused, and both the
+pending read and Apply are bound to the scope captured at suggest time
+(the operator NPWP/year actually read and returned by the worker, the loaded
+case link with the actual case_url and period field values, the catalog
+object, and monotonic scope/provenance generations) — the dialog
+visibly states that source scope (local workbook NPWP, year basis, source year, target period,
+plus the loaded case link when one is bound) so the operator sees the
+association before applying. The source is the operator's local resume workbook, not a Coretax-verified taxpayer identity. Apply requires an explicit confirmation checkbox stating the source/target period match, then re-verifies the captured scope, including the received NPWP/year and
+current generations; a changed and restored operator scope/case/period, an
+intervening reload, a different catalog, or missing confirmation refuses
+Apply with a fixed status message. Restoring visible values does not roll
+back a generation; the operator must start a fresh suggestion and confirm
+it. The tax-type to working-paper
+mapping is a reviewed
+heuristic, not Coretax evidence, and covers PPh Badan, PPh 21-26, PPN and
+Unifikasi present or missing, aggregating every matching observed label and
+flagging masa with amendments or per-year gaps between observed periods.
 
 ## Transport and response
 

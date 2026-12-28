@@ -159,6 +159,7 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
     'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
     'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
+    'spt_desktop/audit_program_resume.py',
     'resources/audit-program-catalog-default.json',
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
 ))
@@ -546,7 +547,7 @@ ENUMS = {
                        'publish', 'finished', 'login_check', 'selection', 'overwrite', 'upload', 'kkp',
                        'audit_program'}),
     'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp',
-                            'kkp_ews', 'kkp_ews_upload', 'audit_program'}),
+                            'kkp_ews', 'kkp_ews_upload', 'audit_program', 'resume_reader'}),
     'status': frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR',
                         'LOGIN_OK', 'LOGIN_UNVERIFIED', 'LOGIN_MANUAL', 'LOGIN_BLOCKED', 'LOGIN_ERROR'}),
     'kind': frozenset({'selection', 'overwrite', 'upload', 'start', 'stop', 'kkp', 'audit_program'}),

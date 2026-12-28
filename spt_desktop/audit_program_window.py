@@ -702,11 +702,10 @@ class _AuditProgramPositions:
     def _editor_dialog_open(self):
         open_dialog = (self._position_editor_open() or self._uraian_editor_open()
                        or self._import_editor_open())
-        if not open_dialog:
-            dialog = self._document_dialog
-            if dialog is not None:
-                dialog.lift()
-                dialog.focus_lastfor().focus_set()
+        for tracked in (self._document_dialog, self._suggestion_dialog):
+            if not open_dialog and tracked is not None:
+                tracked.lift()
+                tracked.focus_lastfor().focus_set()
                 open_dialog = True
         self._state.set_dialog_open(open_dialog)
         return open_dialog
@@ -1206,6 +1205,19 @@ class _AuditProgramLoadControl:
     """Own accepted/refused Stop and terminal receipt reconciliation."""
 
     def _stop_loading(self):
+        if self._state.phase is Phase.RESUME_READING:
+            accepted = False
+            if self._stop_load is not None:
+                try:
+                    accepted = self._stop_load() is True
+                except (OSError, RuntimeError, ValueError):
+                    accepted = False
+            if accepted:
+                self._set_loading(False)
+                self.status.set(copy_text('audit_program.suggest.cancelled'))
+                return True
+            self.stop_button.state(['!disabled'])
+            return False
         if not self._load_active:
             return False
         accepted = False
@@ -1328,7 +1340,23 @@ class _AuditProgramTemplates:
 
 
 class _AuditProgramSuggestions:
-    """Suggest Pos-pos SPT rows from the captured resume data."""
+    """Suggest Pos-pos SPT rows from the captured resume data.
+
+    The reader runs off the Tk thread: ``_resume_reader(receive)`` starts
+    one bounded read and later delivers ``receive(npwp, year, rows,
+    year_basis)`` exactly once on the Tk thread — ``(npwp, year, rows,
+    year_basis)`` on success or ``(npwp, year, None, None)`` as an explicit
+    failure outcome that is reported as the suggest error. The pending read
+    and the opened dialog are bound to the editor provenance captured at
+    suggest time: the operator NPWP/year actually read (via the scope
+    probe), the loaded case link with the actual case_url and period field
+    values, the catalog object, and monotonic scope/provenance generations.
+    The case URL alone never proves the taxpayer — a changed operator scope,
+    an edited case link or period, a different catalog, or an intervening
+    reload refuse; restoring an old value does not roll back its generation.
+    The received NPWP/year must also match the captured read scope. Stale
+    arrivals and stale Apply refuse instead of touching a draft that moved on.
+    """
 
     def _suggest_from_data(self):
         if not self._allowed('suggest'):
@@ -1337,16 +1365,80 @@ class _AuditProgramSuggestions:
             self.status.set(copy_text('audit_program.suggest_unavailable'))
             return
         self.status.set('')
+        self._state.begin_resume_read()
+        self._apply_editor_state()
         try:
-            rows = self._resume_reader()
+            scope = self._resume_reader(self._receive_suggestions)
         except (OSError, ValueError):
+            self._set_loading(False)
             self.status.set(copy_text('audit_program.suggest.error'))
             return
-        suggestions = suggest_from_resume(rows, catalog=self._catalog)
+        # year_basis is added when the verified rows arrive (_receive_suggestions).
+        scope_generation = scope[2] if len(scope) > 2 else 0
+        self._suggest_scope = (scope[0], scope[1], self._case_provenance(),
+                               self._catalog, None, scope_generation,
+                               self._provenance_generation)
+
+    def _case_provenance(self):
+        """Return the case identity the suggestions were produced for.
+
+        The loaded case link alone does not prove the taxpayer: the actual
+        case_url and period field values are bound too. Every write to those
+        fields advances the provenance generation, so editing a value and
+        restoring it, or reloading the same case, still refuses the old
+        suggestion until a fresh read and confirmation are made.
+        """
+        return (self._loaded_case_url, self.fields['case_url'].get(),
+                self.fields['period_start'].get(), self.fields['period_end'].get())
+
+    def _suggest_scope_current(self):
+        """Return whether the scope bound at suggest time still matches."""
+        scope = self._suggest_scope
+        if scope is None:
+            return False
+        if self._resume_scope is not None:
+            current_scope = self._resume_scope()
+            if (current_scope[0], current_scope[1]) != scope[:2]:
+                return False
+            if len(current_scope) >= 3 and len(scope) >= 6 and current_scope[2] != scope[5]:
+                return False
+        if len(scope) >= 7 and scope[6] != self._provenance_generation:
+            return False
+        return scope[2] == self._case_provenance() and scope[3] is self._catalog
+
+    def _receive_suggestions(self, npwp, year, rows, year_basis):
+        try:
+            alive = self.winfo_exists()
+        except tk.TclError:
+            return
+        if not alive:
+            return
+        if self._state.phase is Phase.RESUME_READING:
+            self._set_loading(False)
+        scope = self._suggest_scope
+        if scope is None or (npwp, year) != scope[:2]:
+            return
+        if self._state.busy or not self._suggest_scope_current():
+            # Stale result: the editor closed, the scope moved, or another
+            # phase started.
+            return
+        if rows is None:
+            # Explicit failure outcome from the reader: report the error
+            # instead of silently treating it as a stale arrival.
+            self.status.set(copy_text('audit_program.suggest.error'))
+            return
+        if scope is not None:
+            self._suggest_scope = (*scope[:4], year_basis, *scope[5:])
+        suggestions = suggest_from_resume(rows, catalog=self._catalog,
+                                          year_basis=year_basis)
         if not suggestions:
             self.status.set(copy_text('audit_program.suggest.none'))
             return
         self._show_suggestions(suggestions)
+
+
+class _AuditProgramSuggestionDialog:
+    """Render suggestion rows, source confirmation and Apply behavior."""
 
     def _suggestion_note(self, suggestion):
         parts = []
@@ -1361,17 +1453,75 @@ class _AuditProgramSuggestions:
             parts.append(copy_text('audit_program.suggest.note.gaps'))
         return '; '.join(parts)
 
-    def _show_suggestions(self, suggestions):
-        dialog = tk.Toplevel(self)
-        dialog.transient(self)
-        dialog.title(copy_text('audit_program.suggest.title'))
-        configure_dialog(dialog, self, size_dip=(620, 380))
-        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
-        body.pack(fill='both', expand=True)
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(1, weight=1)
-        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
-                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
+    def _suggestion_scope_values(self):
+        """Return the visible source/target scope values for the dialog."""
+        scope = self._suggest_scope
+        if scope is None:
+            return None
+        npwp, year, provenance, _catalog, year_basis, _scope_generation, _provenance_generation = scope
+        loaded_case_url, case_url, period_start, period_end = provenance
+        basis_key = 'audit_program.suggest.year_basis.' + (year_basis or 'period')
+        return {
+            'npwp': npwp,
+            'year': year,
+            'year_basis': copy_text(basis_key),
+            'period_start': period_start,
+            'period_end': period_end,
+            'case_url': case_url or loaded_case_url or '',
+        }
+
+    def _suggestion_scope_line(self):
+        """Return the visible source-scope confirmation for the dialog.
+
+        Built from the scope recorded at suggest time: the operator NPWP/year
+        the rows were read for, plus the loaded case link when one was bound.
+        """
+        values = self._suggestion_scope_values()
+        if values is None:
+            return ''
+        if values['case_url']:
+            return format_text('audit_program.suggest.scope_case', **values)
+        scope_values = {key: value for key, value in values.items() if key != 'case_url'}
+        return format_text('audit_program.suggest.scope', **scope_values)
+
+    def _bind_suggestion_dialog_close(self, dialog):
+        def release_editor(event):
+            if event.widget is dialog:
+                self._suggestion_dialog = None
+                try:
+                    self._editor_dialog_open()
+                except tk.TclError:
+                    # Root teardown may already have destroyed the editor.
+                    pass
+
+        dialog.bind('<Destroy>', release_editor)
+
+    def _apply_suggestions(self, dialog, listbox, suggestions, confirmed):
+        # Like every tracked dialog, Apply re-verifies the captured scope
+        # against the CURRENT editor state: the same main-window NPWP/year,
+        # the same loaded case link, the same catalog object and an idle
+        # phase. Any drift refuses the apply and closes the dialog.
+        if self._state.busy or not self._suggest_scope_current():
+            self.status.set(copy_text('audit_program.suggest.stale'))
+            dialog.destroy()
+            return
+        # The source is the operator's local resume workbook (NPWP/year
+        # basis), not a Coretax-verified taxpayer identity. Applying is a
+        # local draft action only, but it still requires an explicit
+        # confirmation that the shown source and target period match.
+        if not confirmed.get():
+            self.status.set(copy_text('audit_program.suggest.confirm_required'))
+            return
+        papers = tuple(self.paper_list.get(index)
+                       for index in range(self.paper_list.size()))
+        for index in listbox.curselection():
+            suggestion = suggestions[index]
+            if suggestion.working_paper in papers:
+                self.paper_list.selection_set(papers.index(suggestion.working_paper))
+        self.status.set(copy_text('audit_program.suggest.applied'))
+        dialog.destroy()
+
+    def _suggestion_listbox(self, body, suggestions):
         listbox = tk.Listbox(body, width=1, height=6, selectmode='multiple',
                              exportselection=False, font='SPTBody')
         for suggestion in suggestions:
@@ -1381,23 +1531,66 @@ class _AuditProgramSuggestions:
                 note=self._suggestion_note(suggestion)))
         for index in range(len(suggestions)):
             listbox.selection_set(index)
-        listbox.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), 0))
+        listbox.grid(row=2, column=0, sticky='nsew', pady=(self._px(6), 0))
+        return listbox
 
-        def apply():
-            papers = tuple(self.paper_list.get(index)
-                           for index in range(self.paper_list.size()))
-            for index in listbox.curselection():
-                suggestion = suggestions[index]
-                if suggestion.working_paper in papers:
-                    self.paper_list.selection_set(papers.index(suggestion.working_paper))
-            self.status.set(copy_text('audit_program.suggest.applied'))
-            dialog.destroy()
+    def _show_suggestions(self, suggestions):
+        dialog = tk.Toplevel(self)
+        self._suggestion_dialog = dialog
+        # Like every tracked dialog, creation and destruction synchronize the
+        # state machine's dialog flag so action_allowed assertions hold.
+        self._editor_dialog_open()
+        self._bind_suggestion_dialog_close(dialog)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.suggest.title'))
+        configure_dialog(dialog, self, size_dip=(620, 430))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(2, weight=1)
+        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
+        # The operator sees the provenance the suggestions were produced for;
+        # Apply re-validates it against the current window state below.
+        ttk.Label(body, text=self._suggestion_scope_line(), style='SPT.TLabel',
+                  wraplength=self._px(460)).grid(row=1, column=0, sticky='w')
+        listbox = self._suggestion_listbox(body, suggestions)
+        scope_values = self._suggestion_scope_values() or {}
+        confirmed = tk.BooleanVar(self, False)
+        has_case_url = bool(scope_values.get('case_url'))
+        confirm_key = ('audit_program.suggest.confirm_case'
+                       if has_case_url
+                       else 'audit_program.suggest.confirm')
+        confirm_values = {
+            'npwp': scope_values.get('npwp', ''),
+            'year': scope_values.get('year', ''),
+            'year_basis': scope_values.get('year_basis', ''),
+            'period_start': scope_values.get('period_start', ''),
+            'period_end': scope_values.get('period_end', ''),
+            'case_url': scope_values.get('case_url', ''),
+        }
+        if not has_case_url:
+            confirm_values.pop('case_url', None)
+        confirm_frame = ttk.Frame(body, style='SPT.Card.TFrame')
+        confirm_frame.grid(row=3, column=0, sticky='we', pady=(self._px(8), 0))
+        confirm_frame.columnconfigure(1, weight=1)
+        confirm_check = ttk.Checkbutton(confirm_frame, variable=confirmed,
+                                        style='SPT.TCheckbutton')
+        confirm_check.grid(row=0, column=0, sticky='nw')
+        confirm_label = ttk.Label(
+            confirm_frame,
+            text=format_text(confirm_key, **confirm_values),
+            style='SPT.TLabel', wraplength=self._px(430))
+        confirm_label.grid(row=0, column=1, sticky='w', padx=(self._px(6), 0))
+        confirm_label.bind('<Button-1>',
+                           lambda _event: confirmed.set(not confirmed.get()))
 
         controls = ttk.Frame(body, style='SPT.Card.TFrame')
-        controls.grid(row=2, column=0, sticky='e', pady=(self._px(8), 0))
+        controls.grid(row=4, column=0, sticky='e', pady=(self._px(8), 0))
         self._button(controls, 'tools.close', dialog.destroy).pack(
             side='left', padx=(0, self._px(8)))
-        self._button(controls, 'audit_program.suggest.apply', apply,
+        self._button(controls, 'audit_program.suggest.apply',
+                     lambda: self._apply_suggestions(dialog, listbox, suggestions, confirmed),
                      primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
 
@@ -1412,6 +1605,10 @@ class _AuditProgramLoad:
         self._loaded_overlay = None
         self._apply_editor_state()
 
+    def _provenance_changed(self, *_args):
+        self._provenance_generation += 1
+        self._case_changed(*_args)
+
     def _case_changed(self, *_args):
         if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
             self._invalidate_loaded()
@@ -1419,11 +1616,13 @@ class _AuditProgramLoad:
     def _release_case_trace(self, event):
         if event.widget is not self:
             return
-        try:
-            self.fields['case_url'].trace_remove('write', self._case_trace)
-        except tk.TclError:
-            # The variable may already be gone during root teardown.
-            pass
+        for variable, token in getattr(self, '_provenance_traces', ()):
+            try:
+                variable.trace_remove('write', token)
+            except tk.TclError:
+                # The variable may already be gone during root teardown.
+                pass
+        self._provenance_traces = []
 
     def _save(self):
         if not self._allowed('save_draft'):
@@ -1542,6 +1741,10 @@ class _AuditProgramLoad:
         self._loaded_overlay = None
         self._state.exit_recovery()
         self._draft_catalog = self._catalog
+        # A live reload repopulates the same visible values, but it is still
+        # a new provenance generation: an old suggestion dialog/checkbox must
+        # not be re-accepted against the freshly loaded draft.
+        self._provenance_generation += 1
         self._populate(draft)
         self._state.set_live_loaded(True)
         self._loaded_case_url = draft.case_url
@@ -1641,11 +1844,11 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
                          _AuditProgramDocuments, _AuditProgramPositions, _AuditProgramPositionDialogs,
                          _AuditProgramPositionBulkImport, _AuditProgramUraian,
                          _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramTemplates,
-                         _AuditProgramSuggestions, _AuditProgramLoad,
-                         tk.Toplevel):
+                         _AuditProgramSuggestions, _AuditProgramSuggestionDialog,
+                         _AuditProgramLoad, tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  start_save=None, catalog=None, catalog_loader=None, year=None,
-                 resume_reader=None):
+                 resume_reader=None, resume_scope=None):
         super().__init__(root)
         self.title(copy_text('tools.audit_program'))
         self.scale = configure_dialog(self, root, size_dip=(990, 650))
@@ -1658,6 +1861,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader
         self._resume_reader = resume_reader
+        self._resume_scope = resume_scope
+        self._suggest_scope = None
+        self._provenance_generation = 0
         self._state = AuditProgramEditorState()
         self._post_draft = None
         self._post_confirmed = False
@@ -1679,6 +1885,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._uraian_dialog = None
         self._document_dialog = None
         self._import_dialog = None
+        self._suggestion_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
@@ -1727,7 +1934,12 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._make_section_nav(content)
         self.notebook.pack(side='left', fill='both', expand=True)
         self.notebook.enable_traversal()
-        self._case_trace = self.fields['case_url'].trace_add('write', self._case_changed)
+        self._provenance_traces = []
+        for field_name in ('case_url', 'period_start', 'period_end'):
+            variable = self.fields[field_name]
+            token = variable.trace_add('write', self._provenance_changed)
+            self._provenance_traces.append((variable, token))
+        self._case_trace = self._provenance_traces[0][1]
         self.bind('<Destroy>', self._release_case_trace, add='+')
         default_year = (str(year) if isinstance(year, (str, int))
                         and re.fullmatch(r'[0-9]{4}', str(year)) else str(date.today().year))

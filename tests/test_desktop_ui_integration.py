@@ -1,6 +1,9 @@
 """Windows runner contracts for the approved UI shell; synthetic jobs only."""
 import gc
 import json
+import threading
+import time
+
 import pytest
 
 from spt_desktop.ui_copy import copy_text, format_text
@@ -19,6 +22,13 @@ class Controller:
         self.audit_starts = []
         self.stops = 0
         self.closes = 0
+        self.resume_rows = []
+        self.resume_reads = []
+
+    def read_resume_rows(self, npwp, year, *, cancelled=lambda: False):
+        assert not cancelled()
+        self.resume_reads.append((npwp, year))
+        return self.resume_rows, 'period'
 
     def start(self, npwp, year, browser, headless, *, detail_source='dom', account='',
               mpn_only=False, mpn_scoped_only=False):
@@ -3074,6 +3084,16 @@ def _dialog_buttons(dialog):
             if widget.winfo_class() == 'TButton'}
 
 
+def _dialog_checkboxes(dialog):
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    return [widget for widget in descendants(dialog)
+            if widget.winfo_class() == 'TCheckbutton']
+
+
 def test_audit_program_bulk_apply_updates_only_selected_rows(window):
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
@@ -3395,17 +3415,53 @@ def test_audit_program_position_picker_suggests_the_next_free_code(window):
     root.update()
 
 
-def test_audit_program_suggestions_report_unavailable_without_a_reader(window):
+def _fake_resume_reader(root, rows, npwp=NPWP, year='2025', basis='period'):
+    """Build a fake async reader: it records the callback and delivers later."""
+    def start(receive):
+        root.after(10, lambda: receive(npwp, year, rows, basis))
+        return npwp, year
+    return start
+
+
+def test_audit_program_suggest_reports_error_without_a_resolvable_scope(window):
     root, app, controller, _messages = window
     app.show_audit_program()
     root.update()
     editor = app._audit_program_window
+    # The reader is wired in production; an empty operator scope refuses
+    # before any worker starts and keeps the unavailable path unreachable.
+    assert editor._resume_reader is not None
     editor.suggest_button.invoke()
     root.update()
-    assert editor.status.get() == copy_text('audit_program.suggest_unavailable')
+    assert editor.status.get() == copy_text('audit_program.suggest.error')
     assert not controller.audit_starts
     assert not [child for child in editor.winfo_children()
                 if child.winfo_class() == 'Toplevel']
+
+
+def test_audit_program_suggest_reads_rows_through_the_wired_reader(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    controller.resume_rows = [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'},
+        {'tax': 'SPT Masa PPN', 'period': '2025-02', 'amendment': True},
+    ]
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor.paper_list.selection_clear(0, 'end')
+    root.update()
+    editor.suggest_button.invoke()
+    root.update()
+    assert controller.resume_reads == [(NPWP, '2025')]
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    assert dialog.title() == copy_text('audit_program.suggest.title')
+    dialog.destroy()
+    root.update()
 
 
 def test_audit_program_suggestion_reader_errors_keep_the_draft(window):
@@ -3413,7 +3469,7 @@ def test_audit_program_suggestion_reader_errors_keep_the_draft(window):
     app.show_audit_program()
     root.update()
     editor = app._audit_program_window
-    def broken_reader():
+    def broken_reader(receive):
         raise ValueError('synthetic reader failure')
     editor._resume_reader = broken_reader
     before = editor._snapshot()
@@ -3426,21 +3482,35 @@ def test_audit_program_suggestion_reader_errors_keep_the_draft(window):
 
 def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(window):
     root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
     app.show_audit_program()
     root.update()
     editor = app._audit_program_window
-    editor._resume_reader = lambda: [
+    editor._resume_reader = _fake_resume_reader(root, [
         {'tax': 'SPT Masa PPN', 'period': '2025-01'},
         {'tax': 'SPT Masa PPN', 'period': '2025-02', 'amendment': True},
         {'tax': 'SPT Masa PPN', 'period': '2025-04'},
-    ]
+    ])
     editor.paper_list.selection_clear(0, 'end')
     root.update()
     editor.suggest_button.invoke()
     root.update()
+    settle(root)
+    root.update()
     dialog = next(child for child in editor.winfo_children()
                   if child.winfo_class() == 'Toplevel')
     assert dialog.title() == copy_text('audit_program.suggest.title')
+    # The dialog visibly states the source scope the rows were read for.
+    scope_line = format_text(
+        'audit_program.suggest.scope', npwp=NPWP, year='2025',
+        year_basis=copy_text('audit_program.suggest.year_basis.period'),
+        period_start=editor.fields['period_start'].get(),
+        period_end=editor.fields['period_end'].get())
+    labels = [label for child in dialog.winfo_children()
+              for label in (child, *child.winfo_children())
+              if label.winfo_class() == 'TLabel']
+    assert scope_line in [label.cget('text') for label in labels]
     listbox = next(child for child in dialog.winfo_children()
                    for child in (child, *child.winfo_children())
                    if child.winfo_class() == 'Listbox')
@@ -3449,6 +3519,14 @@ def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(win
     assert copy_text('audit_program.suggest.note.missing') in listbox.get(0)
     listbox.selection_clear(0, 'end')
     listbox.selection_set(2)
+    # Apply is guarded by an explicit source/target confirmation.
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.confirm_required')
+    assert not editor.paper_list.curselection()
+    checkboxes = _dialog_checkboxes(dialog)
+    assert len(checkboxes) == 1
+    checkboxes[0].invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     selected = tuple(editor.paper_list.get(index)
@@ -3456,3 +3534,327 @@ def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(win
     assert selected == ('Kertas Kerja Pajak Pertambahan Nilai',)
     assert editor.status.get() == copy_text('audit_program.suggest.applied')
     assert not controller.audit_starts
+
+
+def test_audit_program_suggestion_dialog_is_tracked_and_gates_actions(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor._resume_reader = _fake_resume_reader(root, [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    assert editor._suggestion_dialog is dialog
+    assert editor._state.action_allowed('load_live') is False
+    assert editor._state.action_allowed('suggest') is False
+    editor.load_button.invoke()
+    root.update()
+    assert not controller.audit_starts
+    dialog.destroy()
+    root.update()
+    assert editor._suggestion_dialog is None
+    assert editor._state.action_allowed('load_live') is True
+
+
+def test_audit_program_suggestion_apply_refuses_a_changed_scope(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor._resume_reader = _fake_resume_reader(root, [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
+    editor.paper_list.selection_clear(0, 'end')
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    listbox = next(child for child in dialog.winfo_children()
+                   for child in (child, *child.winfo_children())
+                   if child.winfo_class() == 'Listbox')
+    listbox.selection_set(0)
+    app.npwp.set('0000000000000099')
+    root.update()
+    checkbox = _dialog_checkboxes(dialog)[0]
+    checkbox.invoke()
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.stale')
+    assert not editor.paper_list.curselection()
+    assert not controller.audit_starts
+
+
+def test_audit_program_suggestion_stale_arrivals_are_discarded(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    delivered = []
+    def start_read(receive):
+        delivered.append(receive)
+        return NPWP, '2025'
+    editor._resume_reader = start_read
+    editor.suggest_button.invoke()
+    root.update()
+    # The main-window scope moved on before the rows arrive: the late
+    # outcome is discarded without a dialog or an error status.
+    app.npwp.set('0000000000000099')
+    root.update()
+    delivered[0](NPWP, '2025', [{'tax': 'SPT Masa PPN', 'period': '2025-01'}], 'period')
+    root.update()
+    assert not [child for child in editor.winfo_children()
+                if child.winfo_class() == 'Toplevel']
+    assert editor.status.get() == ''
+    assert not controller.audit_starts
+
+
+def test_audit_program_suggestion_failed_reads_report_the_error_status(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor._resume_reader = _fake_resume_reader(root, None)
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.error')
+    assert not [child for child in editor.winfo_children()
+                if child.winfo_class() == 'Toplevel']
+
+
+def test_audit_program_suggestion_dialog_flag_tracks_the_dialog(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor._resume_reader = _fake_resume_reader(root, [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    # Creation and destruction synchronize the state machine's dialog flag
+    # directly, not only on the next _allowed call.
+    assert editor._state.dialog_open is True
+    dialog.destroy()
+    root.update()
+    assert editor._state.dialog_open is False
+    assert not controller.audit_starts
+
+
+def test_audit_program_suggestion_apply_refuses_an_edited_case_link(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor._resume_reader = _fake_resume_reader(root, [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
+    editor.paper_list.selection_clear(0, 'end')
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    listbox = next(child for child in dialog.winfo_children()
+                   for child in (child, *child.winfo_children())
+                   if child.winfo_class() == 'Listbox')
+    listbox.selection_set(0)
+    # The case URL field is edited after the read: the same unchanged loaded
+    # marker does not prove the taxpayer, so Apply refuses.
+    editor.fields['case_url'].set('https://coretax.example/case/other')
+    root.update()
+    checkbox = _dialog_checkboxes(dialog)[0]
+    checkbox.invoke()
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.stale')
+    assert not editor.paper_list.curselection()
+    assert not controller.audit_starts
+
+
+def test_audit_program_suggestion_restored_case_requires_a_fresh_generation(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    fake_reader = _fake_resume_reader(root, [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
+    editor._resume_reader = fake_reader
+    editor.paper_list.selection_clear(0, 'end')
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    listbox = next(child for child in dialog.winfo_children()
+                   for child in (child, *child.winfo_children())
+                   if child.winfo_class() == 'Listbox')
+    listbox.selection_set(0)
+    # Changing the case link and restoring it (or reloading the same case)
+    # advances the provenance generation; the old dialog/checkbox must not be
+    # re-accepted against the restored value.
+    original = editor.fields['case_url'].get()
+    editor.fields['case_url'].set('https://coretax.example/case/other')
+    root.update()
+    assert editor._suggest_scope_current() is False
+    editor.fields['case_url'].set(original)
+    root.update()
+    assert editor._suggest_scope_current() is False
+    checkbox = _dialog_checkboxes(dialog)[0]
+    checkbox.invoke()
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.stale')
+    assert not editor.paper_list.curselection()
+    assert not controller.audit_starts
+    # A fresh read/dialog captures the new generation and can be confirmed.
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    checkbox = _dialog_checkboxes(dialog)[0]
+    checkbox.invoke()
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.applied')
+    assert not controller.audit_starts
+
+
+def test_audit_program_stop_and_close_cancel_an_in_flight_resume_read(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    events = []
+    release_retirement = threading.Event()
+
+    def slow_read(npwp, year, *, cancelled=lambda: False):
+        # The reader passes a cancellation predicate (Event.is_set), not the
+        # Event itself; the fake polls it like the real reader thread does.
+        events.append(cancelled)
+        while not cancelled():
+            time.sleep(0.05)
+        # Keep the outer read/retirement thread alive after Stop so the app
+        # cannot overlap a new worker/stdout owner with unresolved cleanup.
+        release_retirement.wait(timeout=5)
+        return [], 'period'
+
+    controller.read_resume_rows = slow_read
+    editor.suggest_button.invoke()
+    root.update()
+    assert events and not events[0]()
+    # The visible editor Stop button reaches the real app.stop cancellation
+    # path; the test must not call app.stop() directly.
+    editor.stop_button.invoke()
+    root.update()
+    assert events[0]()
+    assert not editor._state.busy
+    # While the cancelled read/retirement thread is still alive, a new read is
+    # fenced instead of overlapping the old owned process/stdout cleanup.
+    editor.suggest_button.invoke()
+    root.update()
+    assert len(events) == 1
+    assert editor.status.get() == copy_text('audit_program.suggest.error')
+    release_retirement.set()
+    deadline = time.monotonic() + 2
+    while getattr(app, '_resume_read_threads', []) and time.monotonic() < deadline:
+        time.sleep(0.02)
+        root.update()
+    root.update()
+    assert not app._resume_read_threads
+    # A second read is cancelled and reaped when the editor closes.
+    editor.suggest_button.invoke()
+    root.update()
+    assert len(events) == 2 and not events[1]()
+    app._close_audit_program()
+    root.update()
+    assert events[1]()
+    assert app._audit_program_window is None
+    # Disposal cancels residual Tk callbacks and releases scope traces.
+    app._dispose_resume_reads()
+    root.update()
+    assert app._resume_poll_after is None
+    assert app._resume_reap_after is None
+    assert app._resume_scope_trace_tokens == []
+
+
+def test_audit_program_suggestions_render_case_scope_and_apply(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor._resume_reader = _fake_resume_reader(root, [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
+    editor.fields['case_url'].set('https://coretax.example/case/1')
+    root.update()
+
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    checkbox = _dialog_checkboxes(dialog)[0]
+    checkbox.invoke()
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+
+    assert editor.status.get() == copy_text('audit_program.suggest.applied')
+    assert not controller.audit_starts
+
+
+def test_audit_program_failed_retirement_fences_replacement(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    calls = []
+    retirement_error = RuntimeError('resume retirement failed')
+    retirement_error.resume_retirement_failed = True
+
+    def failed_read(npwp, year, *, cancelled=lambda: False):
+        calls.append((npwp, year))
+        raise retirement_error
+
+    controller.read_resume_rows = failed_read
+    editor.suggest_button.invoke()
+    root.update()
+    deadline = time.monotonic() + 2
+    while (not getattr(app, '_resume_retirement_failed', None)
+           and time.monotonic() < deadline):
+        time.sleep(0.02)
+        root.update()
+    settle(root)
+    root.update()
+
+    assert app._resume_retirement_failed.is_set()
+    assert len(calls) == 1
+    editor.suggest_button.invoke()
+    root.update()
+    assert len(calls) == 1
+    assert editor.status.get() == copy_text('audit_program.suggest.error')
