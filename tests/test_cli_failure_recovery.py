@@ -82,6 +82,7 @@ def test_console_scope_summary_is_masked_but_private_scope_stays_literal(tmp_pat
     import coretax
 
     run = scope_run()
+    run['duration_seconds'] = 7
     # The output folder and workbook path embed the literal NPWP; the console
     # summary must mask every one of them while private artifacts stay literal.
     folder = tmp_path / f"{run['npwp']}_2025"
@@ -93,12 +94,37 @@ def test_console_scope_summary_is_masked_but_private_scope_stays_literal(tmp_pat
     monkeypatch.setattr(coretax, '_validate_resume_scope',
                         lambda cli, args, run, folder: (run['npwp'], run['year']))
     monkeypatch.setattr(coretax, '_validate_reused_browser', lambda cli, args: None)
-    monkeypatch.setattr(coretax, '_run_cli_capture', lambda *a, **k: (0, run, workbook))
+    # Returning None lets _main reach _print_cli_summary.
+    monkeypatch.setattr(coretax, '_run_cli_capture', lambda *a, **k: (None, run, workbook))
     assert coretax._main(['--resume', str(folder), '--non-interactive']) == 0
     out = capsys.readouterr().out
     assert '0000000000000001' not in out and '*' * 16 in out
     assert str(folder) not in out
+    assert 'Resume Excel:' in out and 'Checkpoints:' in out
+    assert 'Duration: 7 seconds' in out
     assert run['npwp'] == '0000000000000001'
+
+
+def test_fresh_console_summary_masks_paths_and_names(tmp_path, monkeypatch, capsys):
+    import coretax
+
+    run = scope_run()
+    run['duration_seconds'] = 3
+    folder = tmp_path / f"{run['npwp']}_2025_20260101-000000-000000"
+    folder.mkdir()
+    workbook = folder / 'resume.xlsx'
+    workbook.write_bytes(b'synthetic')
+    run['output_files'] = ['resume.xlsx', f"SPT Masa {run['npwp']}_2025.xlsx"]
+    monkeypatch.setattr(coretax, '_prepare_fresh_run',
+                        lambda cli, args: (run['npwp'], 2025, folder, run))
+    monkeypatch.setattr(coretax, '_validate_reused_browser', lambda cli, args: None)
+    monkeypatch.setattr(coretax, '_run_cli_capture', lambda *a, **k: (None, run, workbook))
+    assert coretax._main(['--npwp', run['npwp'], '--year', '2025',
+                          '--output', str(folder), '--non-interactive']) == 0
+    out = capsys.readouterr().out
+    assert '0000000000000001' not in out and '*' * 16 in out
+    assert str(folder) not in out
+    assert 'Resume Excel:' in out and 'Checkpoints:' in out
 
 
 def test_from_json_console_output_masks_the_taxpayer_identifier(tmp_path, capsys):

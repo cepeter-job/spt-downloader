@@ -227,6 +227,33 @@ def test_kkp_controller_preserves_create_marker_after_stop_without_worker_termin
     assert terminal['kkp_create_row'] == 2 and not controller.active
 
 
+def _kkp_confirm_packet():
+    return {'step': 'confirm', 'tin_suffix': '0000', 'process': 'Pemeriksaan',
+            'plan_digest': 'a' * 64, 'rows': [
+                {'tax': 'PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic A',
+                 'tax_object': 'One', 'period_code': '202501', 'currency': 'IDR', 'exists': False},
+            ]}
+
+
+def _kkp_delete_packet():
+    return {'step': 'delete', 'tin_suffix': '0000', 'rows': [
+        {'tax': 'PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic A', 'tax_object': 'One'},
+    ]}
+
+
+def _drive_kkp_consent(tmp_path, controller, kind, packet, request_id='b' * 32):
+    from spt_desktop.interaction import _write_message
+    from spt_desktop.kkp_plan import preview_digest
+    folder = tmp_path / 'jobs' / controller.job_id
+    folder.mkdir(parents=True, exist_ok=True)
+    _write_message(folder, controller.job_id, request_id, packet)
+    controller._pending_request = (controller.job_id, kind, request_id)
+    reply = {'confirm': True, 'digest': preview_digest(packet)}
+    if packet['step'] == 'delete':
+        reply['delete_indices'] = [0]
+    assert controller.respond(kind, request_id, reply) is True
+
+
 def test_kkp_controller_preserves_verified_terminal_when_stop_arrives_late(tmp_path):
     received = []
     controller = JobController(tmp_path, received.append)
@@ -248,45 +275,53 @@ def test_kkp_controller_preserves_verified_terminal_when_stop_arrives_late(tmp_p
     assert terminal['kkp_create_row'] == 1
 
 
-def test_kkp_controller_reports_uncertain_after_consent_without_terminal(tmp_path):
+@pytest.mark.parametrize(('kind', 'packet'), [
+    ('kkp', _kkp_confirm_packet()), ('kkp', _kkp_delete_packet())])
+def test_kkp_controller_reports_uncertain_after_consent_without_terminal(
+        tmp_path, kind, packet):
     received = []
     controller = JobController(tmp_path, received.append)
     controller.active = True
     controller.operation = 'kkp'
     controller.job_id = 'consent-stop-job'
-    controller._kkp_write_consent = True
     controller._percent = 30
     stdin = SimpleNamespace(write=lambda text: None, flush=lambda: None, close=lambda: None)
     controller.process = SimpleNamespace(poll=lambda: None, returncode=None, stdin=stdin,
                                          stdout=None, stderr=None)
+    _drive_kkp_consent(tmp_path, controller, kind, packet)
+    assert controller._kkp_write_consent is True
+    # Progress shows a created row, then the terminal is lost to a forced Stop.
+    controller._enqueue({'job_id': controller.job_id, 'type': 'progress', 'stage': 'kkp',
+                         'percent': 30, 'processed': 1, 'total': 2,
+                         'message': 'Memverifikasi Kertas Kerja di Coretax…', 'kkp_create_row': 2})
     controller.stop()
     controller._finish(4)
     terminal, = received
     assert terminal['status'] == 'PARTIAL'
     assert 'setelah persetujuan' in terminal['message']
+    assert terminal['kkp_create_row'] == 2
+    assert terminal['processed'] == 1 and terminal['total'] == 2
+    assert 'kkp_create_rejected' not in terminal
 
 
-@pytest.mark.parametrize(('exit_code', 'expected'), [(2, 'PARTIAL'), (0, 'COMPLETE')])
-def test_kkp_controller_confirmed_terminal_with_mismatched_exit(tmp_path, exit_code, expected):
+@pytest.mark.parametrize(('status', 'exit_code'), [('COMPLETE', 2), ('PARTIAL', 0)])
+def test_kkp_controller_confirmed_terminal_with_mismatched_exit(tmp_path, status, exit_code):
     received = []
     controller = JobController(tmp_path, received.append)
     controller.active = True
     controller.operation = 'kkp'
     controller.job_id = 'mismatch-job'
-    controller._kkp_write_consent = True
     stdin = SimpleNamespace(write=lambda text: None, flush=lambda: None, close=lambda: None)
     controller.process = SimpleNamespace(poll=lambda: None, returncode=None, stdin=stdin,
                                          stdout=None, stderr=None)
-    status = 'COMPLETE'
+    _drive_kkp_consent(tmp_path, controller, 'kkp', _kkp_confirm_packet())
     controller._enqueue({'job_id': controller.job_id, 'type': 'terminal', 'stage': 'kkp',
                          'status': status, 'percent': 100, 'processed': 2, 'total': 2,
                          'message': 'Batch Kertas Kerja selesai.'})
     controller._finish(exit_code)
     terminal, = received
-    if expected == 'PARTIAL':
-        assert terminal['status'] == 'PARTIAL'
-    else:
-        assert terminal['status'] == 'COMPLETE'
+    assert terminal['status'] == 'PARTIAL'
+    assert terminal['processed'] == 2 and terminal['total'] == 2
 
 
 def test_kkp_controller_pre_consent_stop_stays_cancelled(tmp_path):

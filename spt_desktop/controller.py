@@ -589,15 +589,33 @@ def _preserved_kkp_terminal(controller, event, exit_mismatch=False):
         # write consent cannot prove no mutation was dispatched.
         if status == 'CANCELLED' and not exit_mismatch:
             return event, True, False
-        return _kkp_uncertain_event(controller), True, True
+        return _kkp_uncertain_event(controller, event), True, True
     return event, False, False
 
 
-def _kkp_uncertain_event(controller):
+def _kkp_uncertain_event(controller, event=None):
+    # Preserve only counts/markers already observed or validated; never invent
+    # verification or rejection for a write whose outcome is unknown.
+    source = event if isinstance(event, dict) else {}
+    processed = source.get('processed')
+    total = source.get('total')
+    if not (type(processed) is int and type(total) is int
+            and 0 <= processed <= total and total > 0):
+        processed, total = controller._kkp_processed, controller._kkp_total
+    row = source.get('kkp_create_row')
+    if not (type(row) is int and 1 <= row <= total if total else False):
+        row = controller._kkp_create_row
+    fields = {}
+    if processed is not None and total:
+        fields['processed'] = processed
+        fields['total'] = total
+    if row:
+        fields['kkp_create_row'] = row
     return annotate_message({
         'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
         'status': 'PARTIAL', 'percent': min(controller._percent, 99), 'output': None,
         'message': 'Batch Kertas Kerja dihentikan setelah persetujuan. Periksa Coretax sebelum menjalankan ulang.',
+        **fields,
     }, controller.operation, local=True)
 
 
@@ -799,6 +817,8 @@ class _JobLaunchMixin:
                                     and start_payload.get('mode') == 'save')
         self._audit_program_save_consent = False
         self._kkp_write_consent = False
+        self._kkp_processed = None
+        self._kkp_total = None
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -1205,6 +1225,15 @@ def _decide_terminal(controller, event, exit_code):
 
 
 class _JobLifecycleMixin:
+    def _record_kkp_event(self, event):
+        if self.operation != 'kkp':
+            return
+        if 'kkp_create_row' in event:
+            self._kkp_create_row = max(self._kkp_create_row, event['kkp_create_row'])
+        processed, total = event.get('processed'), event.get('total')
+        if type(processed) is int and type(total) is int and 0 <= processed <= total and total > 0:
+            self._kkp_processed, self._kkp_total = processed, total
+
     def _enqueue(self, event):
         try:
             self._queue.put_nowait(event)
@@ -1225,8 +1254,7 @@ class _JobLifecycleMixin:
             try:event=self._queue.get_nowait()
             except queue.Empty:break
             if event.get('job_id')!=self.job_id:continue
-            if self.operation=='kkp' and 'kkp_create_row' in event:
-                self._kkp_create_row=max(self._kkp_create_row,event['kkp_create_row'])
+            self._record_kkp_event(event)
             _record_upload_event(self, event)
             if event['type']=='terminal':
                 # Tahan hasil terminal sampai exit dan pembersihan proses
@@ -1289,6 +1317,8 @@ class _JobLifecycleMixin:
         self._audit_program_save=False
         self._audit_program_save_consent=False
         self._kkp_write_consent=False
+        self._kkp_processed=None
+        self._kkp_total=None
         self._readers=[]
         self._faktur_scope=None
         self.active=False
