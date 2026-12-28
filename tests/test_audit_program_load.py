@@ -1518,6 +1518,24 @@ def test_collect_resume_rows_wraps_job_close_failure_as_retirement_error():
     assert process.stdout.closed
 
 
+def test_collect_resume_rows_wraps_persistent_poll_failure_as_retirement_error():
+    import time
+
+    from spt_desktop.controller import ResumeRetirementError, _collect_resume_rows
+
+    class PersistentPollFailProcess(_FakeProcess):
+        def poll(self):
+            raise OSError('process poll unavailable')
+
+    job_id = 'g' * 32
+    job = _FakeJob()
+    process = PersistentPollFailProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
+    with pytest.raises(ResumeRetirementError, match='Pembersihan'):
+        _collect_resume_rows(job, process, job_id, time.monotonic() + 10, lambda: False)
+    assert job.closed
+    assert process.stdout.closed
+
+
 def test_collect_resume_rows_consumes_the_real_worker_emission(monkeypatch):
     """Run the actual run_resume_reader emit sequence through the collector.
 

@@ -320,7 +320,13 @@ def _retire_resume_process(job, process, reader, lines):
     reader_error = _retire_resume_reader(reader, lines, process)
     if cleanup_error is None:
         cleanup_error = reader_error
-    if process.poll() is None:
+    try:
+        process_running = process.poll() is None
+    except OSError as exc:
+        process_running = False
+        if cleanup_error is None:
+            cleanup_error = exc
+    if process_running:
         cleanup_error = cleanup_error or subprocess.TimeoutExpired('worker', 5)
     if cleanup_error is not None:
         diagnostics.record('operation.failed', level='ERROR', error=cleanup_error,
