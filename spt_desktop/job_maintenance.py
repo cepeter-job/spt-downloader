@@ -72,8 +72,45 @@ def _job_directories(root):
     return found, recovery
 
 
+def _partition_pages(candidate, entry):
+    """Count distinct saved list pages for one audit entry's partition."""
+    keys = ('list_filter', 'list_catalog_sha256', 'list_catalog_binding_sha256')
+    pages = {row.get('list_page') for row in candidate['records']
+             if isinstance(row, dict) and row.get('list_url') == entry.get('note')
+             and all(row.get(key) == entry.get(key) for key in keys)
+             and type(row.get('list_page')) is int}
+    return len(pages)
+
+
+def _direct_baseline_qualifies(candidate):
+    for entry in candidate['audit']:
+        if not isinstance(entry, dict):
+            continue
+        pilot = entry.get('direct_pagination_pilot')
+        if (isinstance(pilot, dict) and pilot.get('result') == 'matched'
+                and type(pilot.get('compared_pages')) is int
+                and pilot['compared_pages'] > 1):
+            return True
+        # Pilot-free seed: a complete multi-page json partition. The
+        # browser verifier proves it live; a single page proves nothing
+        # about later pages, so the saved rows must span several pages.
+        if (entry.get('result') == 'RECONCILED' and entry.get('used_source') == 'json'
+                and type(entry.get('total')) is int and entry['total'] > 0
+                and type(entry.get('scanned')) is int
+                and entry['scanned'] == entry['total']
+                and _partition_pages(candidate, entry) > 1):
+            return True
+    return False
+
+
 def recent_direct_inventory(root, current_job, npwp, year, basis, check_cancel=lambda: None):
-    """Return the newest usable pilot evidence from the app's own short job history."""
+    """Return the newest usable direct-tail baseline from the app's own short job history.
+
+    A candidate qualifies when it carries a matched multi-page pilot, or
+    a complete multi-page json partition whose rows carry body digests.
+    Admission is final in the browser: the live verifier re-checks page
+    one and every tail page, and any mismatch keeps browser pagination.
+    """
     # Keep worker inventory dependencies out of the GUI job-maintenance startup path.
     from coretax_inventory import DIRECT_BASELINE_MAX_BYTES, read_direct_baseline
 
@@ -101,13 +138,52 @@ def recent_direct_inventory(root, current_job, npwp, year, basis, check_cancel=l
             # Deleted, shared or redirected evidence is ineligible for reuse.
             continue
         check_cancel()
-        if candidate and any(
-                isinstance(entry, dict) and isinstance(entry.get('direct_pagination_pilot'), dict)
-                and entry['direct_pagination_pilot'].get('result') == 'matched'
-                and type(entry['direct_pagination_pilot'].get('compared_pages')) is int
-                and entry['direct_pagination_pilot']['compared_pages'] > 1
-                for entry in candidate['audit']):
+        if candidate and _direct_baseline_qualifies(candidate):
             return candidate
+    return None
+
+
+def recent_catalog_facts(root, current_job, year, check_cancel=lambda: None):
+    """Return the newest proven period filter facts from recent private jobs.
+
+    Facts are the year filter conditions plus their catalog bindings,
+    written by a run whose live catalog proved them. Missing, malformed
+    or different-year facts return None; browser capture stays in charge.
+    """
+    from coretax_inventory import cached_year_filters, plan_year_filters_cached
+
+    check_cancel()
+    try:
+        recent, _ = _job_directories(root)
+    except (OSError, ValueError):
+        return None
+    for _, _, folder in recent[:9]:
+        check_cancel()
+        if folder == Path(current_job).absolute():
+            continue
+        try:
+            path = folder / 'period-catalog-cache.json'
+            with DirectoryGuard() as guard:
+                guard.include(pruning._checked_ancestors(folder))
+                with locked_file(path) as handle:
+                    raw = handle.read(1024 * 1024 + 1)
+        except (OSError, ValueError, UnicodeError):
+            continue
+        if len(raw) > 1024 * 1024:
+            continue
+        try:
+            facts = json.loads(raw)
+        except (UnicodeError, ValueError, RecursionError):
+            continue  # Malformed optional evidence never aborts fresh inventory.
+        check_cancel()
+        if not isinstance(facts, dict) or facts.get('year') != year:
+            continue
+        # Re-prove shape through the same gates the planner uses.
+        if cached_year_filters({'eligible': True, **facts}, year) is None:
+            continue
+        if not plan_year_filters_cached(facts, year).get('eligible'):
+            continue
+        return facts
     return None
 
 

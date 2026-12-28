@@ -86,6 +86,102 @@ def plan_year_filters(catalog, year, basis, *, now=None):
             'catalog_checksum': catalog['Checksum'], 'catalog_expires': catalog['ExpiryDate']}
 
 
+def _canonical_year_filters(filters, year):
+    """Require the exact planner shape: year token contains, then extra codes."""
+    common = {'PropertyName': 'TaxPeriodCode', 'CaseSensitive': True, 'AsString': False}
+    token = str(year)
+    if not isinstance(filters, list) or not filters:
+        return False
+    if filters[0] != {**common, 'MatchMode': 'contains', 'Value': token}:
+        return False
+    for condition in filters[1:]:
+        if not isinstance(condition, dict) or any(condition.get(k) != v for k, v in common.items()):
+            return False
+        value = condition.get('Value')
+        codes = [value] if isinstance(value, str) else value if isinstance(value, list) else None
+        if not codes or condition.get('MatchMode') != (
+                'equals' if len(codes) == 1 else 'any' + '-equals' * len(codes)):
+            return False
+        # Extra codes never carry the year token; that is what makes the
+        # conditions disjoint from the contains filter above. Duplicates
+        # would double-count one code across the any-equals list.
+        if any(not isinstance(code, str) or not code or code != code.strip()
+               or token in code for code in codes) or len(set(codes)) != len(codes):
+            return False
+    return True
+
+
+def _fresh_fingerprint_fields(facts, *, now=None):
+    """Require sha256-shaped fingerprints and an unexpired freshness stamp."""
+    for key in ('catalog_sha256', 'catalog_binding_sha256'):
+        value = facts.get(key)
+        if (not isinstance(value, str) or len(value) != 64
+                or any(ch not in '0123456789abcdef' for ch in value)):
+            return False
+    try:
+        expires = datetime.fromisoformat(facts['catalog_expires'].replace('Z', '+00:00'))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+    if expires.tzinfo is None or expires <= (datetime.now(timezone.utc) if now is None else now):
+        return False
+    return True
+
+
+def cached_year_filters(plan, year, *, now=None):
+    """Return a private, year-scoped filter fact reusable when the portal cache is absent.
+
+    Only the proven filter conditions and their catalog binding
+    fingerprints travel; the full catalog and any inventory rows never
+    do. A binding mismatch against a later live catalog must refuse
+    this plan rather than silently widen or narrow the scope.
+    """
+    if (not isinstance(plan, dict) or plan.get('eligible') is not True
+            or type(year) is not int or not 1900 <= year <= 2100
+            or not isinstance(plan.get('filters'), list) or not plan['filters']
+            or not isinstance(plan.get('catalog_sha256'), str)
+            or not isinstance(plan.get('catalog_binding_sha256'), str)
+            or not isinstance(plan.get('catalog_checksum'), str)
+            or not isinstance(plan.get('catalog_expires'), str)):
+        return None
+    try:
+        for condition in plan['filters']:
+            validate_period_filter(condition)
+    except JsonSafetyError:
+        return None
+    if not _canonical_year_filters(plan['filters'], year) or not _fresh_fingerprint_fields(plan, now=now):
+        return None
+    return {'filters': deepcopy(plan['filters']), 'year': year,
+            'catalog_sha256': plan['catalog_sha256'],
+            'catalog_binding_sha256': plan['catalog_binding_sha256'],
+            'catalog_checksum': plan['catalog_checksum'],
+            'catalog_expires': plan['catalog_expires']}
+
+
+def plan_year_filters_cached(facts, year, *, now=None):
+    """Rebuild an eligible plan from previously proven filter facts for this year."""
+    if (not isinstance(facts, dict) or facts.get('year') != year
+            or not isinstance(facts.get('filters'), list) or not facts['filters']
+            or not isinstance(facts.get('catalog_sha256'), str)
+            or not isinstance(facts.get('catalog_binding_sha256'), str)
+            or not isinstance(facts.get('catalog_checksum'), str)
+            or not isinstance(facts.get('catalog_expires'), str)):
+        return {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
+    try:
+        for condition in facts['filters']:
+            validate_period_filter(condition)
+    except JsonSafetyError:
+        return {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
+    if not _canonical_year_filters(facts['filters'], year) or not _fresh_fingerprint_fields(facts, now=now):
+        return {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
+    diagnostics.record('catalog.validation', catalog_reason='cached_facts')
+    return {'eligible': True, 'filters': deepcopy(facts['filters']),
+            'catalog_sha256': facts['catalog_sha256'],
+            'catalog_binding_sha256': facts['catalog_binding_sha256'],
+            'catalog_checksum': facts['catalog_checksum'],
+            'catalog_expires': facts['catalog_expires'],
+            'catalog_source': 'cached_facts'}
+
+
 def prove_period_equivalence(left, right, catalog, year):
     """Return private source evidence for one unique code/label pair, never a guess."""
     if not isinstance(left, str) or not isinstance(right, str) or left == right:

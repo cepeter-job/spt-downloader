@@ -402,7 +402,7 @@ ENUMS = {
     'catalog_reason': frozenset({'available', 'catalog_missing', 'catalog_type',
         'catalog_language', 'catalog_checksum', 'catalog_details', 'catalog_expiry_invalid',
         'catalog_expired_or_unbound', 'catalog_serialization', 'catalog_row', 'catalog_code',
-        'catalog_label', 'catalog_duplicate', 'scope_unsupported', 'origin_blocked',
+        'catalog_label', 'catalog_duplicate', 'cached_facts', 'scope_unsupported', 'origin_blocked',
         'enumeration_unavailable', 'enumeration_error', 'database_missing', 'store_missing',
         'record_missing', 'record_identity', 'open_blocked', 'open_error', 'upgrade_refused',
         'version_changed', 'read_error', 'projection_error', 'read_timeout', 'evaluation_error'}),
