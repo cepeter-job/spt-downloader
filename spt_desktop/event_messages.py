@@ -87,6 +87,21 @@ MESSAGES = {
     "kkp_ews.controller_error": MessageSpec(
         "worker.kkp_ews.controller_error", 'terminal', '*', 'ERROR', "kkp_ews", 'none',
         'Worker berakhir tanpa hasil KKP EWS terverifikasi.', (), True),
+    "kkp_ews.my_task": MessageSpec(
+        "worker.kkp_ews.my_task", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Daftar kasus My Task EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews.my_task_empty": MessageSpec(
+        "worker.kkp_ews.my_task_empty", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Tidak ada kasus aktif di My Task EWS.', (), False),
+    "kkp_ews.selection": MessageSpec(
+        "worker.kkp_ews.selection", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Kasus EWS yang dipilih tidak valid.', (), False),
+    "kkp_ews.selection_response": MessageSpec(
+        "worker.kkp_ews.selection_response", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Konfirmasi pilihan kasus EWS tidak valid.', (), False),
+    "kkp_ews.select_case": MessageSpec(
+        "worker.kkp_ews.select_case", 'case_required', 'case', None, "kkp_ews", 'none',
+        'Pilih kasus EWS dari daftar My Task.', (), False),
     "kkp_ews_upload.auth": MessageSpec(
         "worker.kkp_ews_upload.auth", 'login_required', 'authentication', None, "kkp_ews_upload", 'none',
         'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.', (), False),
@@ -174,6 +189,21 @@ MESSAGES = {
     "kkp_ews_upload.controller_error": MessageSpec(
         "worker.kkp_ews_upload.controller_error", 'terminal', '*', 'ERROR', "kkp_ews_upload", 'none',
         'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.', (), True),
+    "kkp_ews_upload.my_task": MessageSpec(
+        "worker.kkp_ews_upload.my_task", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Daftar kasus My Task EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews_upload.my_task_empty": MessageSpec(
+        "worker.kkp_ews_upload.my_task_empty", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Tidak ada kasus aktif di My Task EWS.', (), False),
+    "kkp_ews_upload.selection": MessageSpec(
+        "worker.kkp_ews_upload.selection", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Kasus EWS yang dipilih tidak valid.', (), False),
+    "kkp_ews_upload.selection_response": MessageSpec(
+        "worker.kkp_ews_upload.selection_response", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Konfirmasi pilihan kasus EWS tidak valid.', (), False),
+    "kkp_ews_upload.select_case": MessageSpec(
+        "worker.kkp_ews_upload.select_case", 'case_required', 'case', None, "kkp_ews_upload", 'none',
+        'Pilih kasus EWS dari daftar My Task.', (), False),
     "consent.upload": MessageSpec(
         "worker.consent.upload", "upload_required", "upload", None, "kkp_ews_upload", "none",
         "Konfirmasi unggahan KKP EWS.", (), False),
@@ -727,6 +757,7 @@ def valid_message_code(event: Mapping[str, object], operation: str, *, local: bo
     if code == UNKNOWN_CODE:
         return event.get('type') in ('progress', 'login_required', 'terminal',
                                     'selection_required', 'overwrite_required', 'upload_required',
+                                    'case_required',
                                     'kkp_required', 'audit_program_required',
                                     'audit_program_save_required', 'setup') and (
             local or event.get('type') != 'setup')

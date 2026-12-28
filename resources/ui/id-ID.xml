@@ -20,8 +20,16 @@
   <string id="tools.title">Tools</string>
   <string id="tools.kkp_ews">Download KKP EWS</string>
   <string id="tools.kkp_ews.help">Unduh KKP asli sesuai daftar jenis SPT dan objek pajak KKP Generator dari kasus EWS.</string>
-  <string id="tools.kkp_ews.case">Tempel tautan kasus dari halaman My Task di EWS.</string>
+  <string id="tools.kkp_ews.case">Login otomatis memakai kredensial tersimpan, lalu pilih kasus dari daftar My Task EWS.</string>
   <string id="tools.kkp_ews.case_hint">https://ews.intranet.pajak.go.id/mytask/xxxxxxx?caseId=xxxxxxx</string>
+  <string id="tools.kkp_ews.select_case">Pilih kasus EWS</string>
+  <string id="tools.kkp_ews.select_case.help">Pilih satu kasus aktif dari daftar My Task EWS, lalu konfirmasi.</string>
+  <string id="tools.kkp_ews.select_case.invalid">Daftar kasus EWS belum bisa ditampilkan.</string>
+  <string id="tools.kkp_ews.column.taxpayer">Nama WP</string>
+  <string id="tools.kkp_ews.column.tax_year">Tahun Pajak</string>
+  <string id="tools.kkp_ews.column.case_number">Nomor Kasus</string>
+  <string id="tools.kkp_ews.select_case.confirm">Konfirmasi</string>
+  <string id="tools.kkp_ews.select_case.cancel">Batal</string>
   <string id="tools.kkp_ews.trust_macro">trust file KKP macro agar bisa dipakai langsung</string>
   <string id="tools.kkp_ews.invalid_case">Tautan kasus My Task EWS tidak valid.</string>
   <string id="tools.kkp_ews.start_failed">Unduhan KKP EWS belum dapat dimulai.</string>
@@ -49,6 +57,11 @@
   <string id="worker.kkp_ews.collision">Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.</string>
   <string id="worker.kkp_ews.error">Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.</string>
   <string id="worker.kkp_ews.controller_error">Worker berakhir tanpa hasil KKP EWS terverifikasi.</string>
+  <string id="worker.kkp_ews.my_task">Daftar kasus My Task EWS belum dapat diverifikasi.</string>
+  <string id="worker.kkp_ews.my_task_empty">Tidak ada kasus aktif di My Task EWS.</string>
+  <string id="worker.kkp_ews.selection">Kasus EWS yang dipilih tidak valid.</string>
+  <string id="worker.kkp_ews.selection_response">Konfirmasi pilihan kasus EWS tidak valid.</string>
+  <string id="worker.kkp_ews.select_case">Pilih kasus EWS dari daftar My Task.</string>
   <string id="tools.scope">Pilih alat. Setiap unduhan meminta NPWP dan tahun pajak tersendiri.</string>
   <string id="tools.close">Tutup</string>
   <string id="tools.audit_program">Audit Program Generator</string>
@@ -525,6 +538,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="view.state.title.menyiapkan.spt.pilihan">Menyiapkan SPT pilihan</string>
   <string id="view.state.title.periksa.file.yang.akan.diganti">Periksa file yang akan diganti</string>
   <string id="view.state.title.pilih.spt.yang.ingin.diunduh">Pilih SPT yang ingin disedot</string>
+  <string id="view.state.title.pilih.kasus.ews">Pilih kasus EWS</string>
   <string id="view.state.title.selesaikan.login.di.browser">Selesaikan login di browser</string>
   <string id="view.state.title.tidak.ada.spt.yang.ditemukan">Tidak ada SPT yang ditemukan</string>
   <string id="view.state.title.unduhan.belum.bisa.dilanjutkan">Sedotan belum bisa dilanjutkan</string>
@@ -666,7 +680,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="tools.audit_program.compact">Audit Program</string>
   <string id="tools.kkp_ews_upload">Upload KKP EWS</string>
   <string id="tools.kkp_ews_upload.help">Unggah KKP EWS yang sudah dikerjakan ke kasus EWS.</string>
-  <string id="tools.kkp_ews_upload.case">Tempel tautan kasus dari halaman My Task di EWS.</string>
+  <string id="tools.kkp_ews_upload.case">Login otomatis memakai kredensial tersimpan, lalu pilih kasus dari daftar My Task EWS.</string>
   <string id="tools.kkp_ews_upload.case_hint">https://ews.intranet.pajak.go.id/mytask/xxxxxxx?caseId=xxxxxxx</string>
   <string id="tools.kkp_ews_upload.folder">Pilih folder KKP EWS yang berisi hasil KKP.</string>
   <string id="tools.kkp_ews_upload.browse">Pilih folder</string>
@@ -714,5 +728,10 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp_ews_upload.file">File KKP EWS tidak dapat dibaca ulang.</string>
   <string id="worker.kkp_ews_upload.error">Unggahan KKP EWS gagal. Periksa akses EWS dan folder KKP.</string>
   <string id="worker.kkp_ews_upload.controller_error">Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.</string>
+  <string id="worker.kkp_ews_upload.my_task">Daftar kasus My Task EWS belum dapat diverifikasi.</string>
+  <string id="worker.kkp_ews_upload.my_task_empty">Tidak ada kasus aktif di My Task EWS.</string>
+  <string id="worker.kkp_ews_upload.selection">Kasus EWS yang dipilih tidak valid.</string>
+  <string id="worker.kkp_ews_upload.selection_response">Konfirmasi pilihan kasus EWS tidak valid.</string>
+  <string id="worker.kkp_ews_upload.select_case">Pilih kasus EWS dari daftar My Task.</string>
   <string id="worker.consent.upload">Konfirmasi unggahan KKP EWS.</string>
 </resources>

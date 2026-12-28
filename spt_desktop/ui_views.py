@@ -16,6 +16,7 @@ _TITLES = {
     'capturing_faktur': copy_text('tools.faktur.progress'),
     'capturing_kkp_ews': copy_text('tools.kkp_ews.progress'),
     'capturing_kkp_ews_upload': copy_text('tools.kkp_ews_upload.progress'),
+    'awaiting_case': copy_text('view.state.title.pilih.kasus.ews'),
     'publishing': copy_text('download.publish.title'), 'awaiting_overwrite': copy_text('view.state.title.periksa.file.yang.akan.diganti'),
     'cancellation_pending': copy_text('view.state.title.menunggu.proses.berhenti'), 'stopping': copy_text('download.stopping.title'),
     'complete': copy_text('download.complete.title'), 'empty_complete': copy_text('view.state.title.tidak.ada.spt.yang.ditemukan'),

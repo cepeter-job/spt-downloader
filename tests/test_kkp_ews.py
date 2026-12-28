@@ -33,6 +33,30 @@ CASE_ID = '0123456789abcdef01234567'
 URL = f'https://ews.intranet.pajak.go.id/mytask/{CASE_UUID}?caseId={CASE_ID}'
 BADAN = '=Audit Résumé + A&B.xlsm'
 PPH21 = 'KKP PPh 21 (01).xlsm'
+MY_TASK_OPTION = {'url': URL, 'taxpayer_name': 'Synthetic WP', 'tax_year': '2025',
+                  'case_number': 'C001'}
+
+
+class _CaseChannel:
+    def __init__(self, url=URL, *, overwrite=False, upload=False):
+        self.url = url
+        self.overwrite = overwrite
+        self.upload = upload
+        self.asked = []
+
+    def request(self, kind, payload, percent):
+        self.asked.append((kind, payload, percent))
+        if kind == 'case':
+            return {'case': self.url}
+        if kind == 'upload':
+            return {'upload': self.upload}
+        return {'overwrite': self.overwrite}
+
+
+def _fake_my_task(monkeypatch, url=URL):
+    monkeypatch.setattr(kkp_ews, 'open_ews_mytask', lambda *args, **kwargs: None)
+    monkeypatch.setattr(kkp_ews, 'list_my_task_cases', lambda page, check: [
+        {**MY_TASK_OPTION, 'url': url}])
 
 
 def _scope(downloads):
@@ -245,9 +269,11 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
         return context
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
+    _fake_my_task(monkeypatch)
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'b' * 32, 'msedge',
+        {'account': '', 'unblock': False}, tmp_path / 'workspace', 'b' * 32, 'msedge',
         events.append, lambda: None, headless=headless, playwright_factory=lambda: nullcontext(engine),
+        requests=_CaseChannel(),
     ) == (2 if second_forbidden else 0)
     terminal = events[-1]
     assert terminal['status'] == ('PARTIAL' if second_forbidden else 'COMPLETE')
@@ -335,9 +361,11 @@ def test_worker_resolves_year_before_download(context, tmp_path, monkeypatch, ca
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: downloads)
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *args, **kwargs: context))
     events = []
+    _fake_my_task(monkeypatch)
     status = kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'b' * 32, 'msedge',
+        {'account': '', 'unblock': False}, tmp_path / 'workspace', 'b' * 32, 'msedge',
         events.append, lambda: None, headless=False, playwright_factory=lambda: nullcontext(engine),
+        requests=_CaseChannel(),
     )
     if year is None:
         assert status == 3
@@ -550,8 +578,9 @@ def test_worker_honors_stop_before_starting_the_browser(tmp_path):
         raise CaptureCancelled('synthetic stop')
 
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': ''}, tmp_path, 'd' * 32, 'msedge', events.append, stop, headless=True,
+        {'account': '', 'unblock': False}, tmp_path, 'd' * 32, 'msedge', events.append, stop, headless=True,
         playwright_factory=lambda: pytest.fail('Stop happened before browser launch'),
+        requests=_CaseChannel(),
     ) == 4
     assert events[-1]['status'] == 'CANCELLED'
     assert events[-1]['output'] is None
@@ -584,18 +613,15 @@ def test_controller_sends_case_link_privately_through_the_owned_start_packet(tmp
         return 'synthetic-job'
 
     monkeypatch.setattr(controller, '_start_worker', start)
-    with pytest.raises(ValueError):
-        controller.start_kkp_ews(URL.replace('https:', 'http:'))
-    assert not starts
-    assert controller.start_kkp_ews(URL, account='synthetic-account') == 'synthetic-job'
+    assert controller.start_kkp_ews(account='synthetic-account') == 'synthetic-job'
     assert starts == [(['--kkp-ews'], 'msedge', True, 'kkp_ews',
-                      {'url': URL, 'account': 'synthetic-account', 'unblock': False})]
-    assert controller.start_kkp_ews(URL, headless=False, unblock=True) == 'synthetic-job'
+                      {'account': 'synthetic-account', 'unblock': False})]
+    assert controller.start_kkp_ews(headless=False, unblock=True) == 'synthetic-job'
     assert starts[-1][2] is False
     assert starts[-1][4]['unblock'] is True
     for bad_unblock in (1, 0, 'true', None):
         with pytest.raises(ValueError):
-            controller.start_kkp_ews(URL, unblock=bad_unblock)
+            controller.start_kkp_ews(unblock=bad_unblock)
 
 
 
@@ -611,6 +637,136 @@ def test_unrelated_download_with_the_same_filename_cannot_be_saved(tmp_path):
         EwsReader(page, EwsCase.parse(URL), lambda: None).save(BADAN, path)
     assert not path.exists()
 
+
+
+def test_controller_validates_case_selection_request_and_reply(tmp_path):
+    import threading
+    from spt_desktop import controller as jobs
+    from spt_desktop.interaction import _write_message
+
+    job_id, request_id = 'a' * 32, 'c' * 32
+    controller = jobs.JobController(tmp_path, lambda event: None)
+    controller.job_id, controller.operation, controller.active = job_id, 'kkp_ews', True
+    controller._cancel, controller._terminal = threading.Event(), None
+    controller.process = SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, {'cases': [MY_TASK_OPTION]})
+    controller._pending_request = (job_id, 'case', request_id)
+    event = {'job_id': job_id, 'type': 'case_required', 'request_id': request_id}
+    assert controller.read_request(event) == {'cases': [MY_TASK_OPTION]}
+    assert controller.respond('case', request_id, {'case': URL}) is True
+    assert json.loads(controller.process.stdin.getvalue()) == {
+        'job_id': job_id, 'command': 'case', 'request_id': request_id}
+    with pytest.raises(ValueError):
+        controller._case_reply_count({'cases': [MY_TASK_OPTION]}, {'case': URL.replace(CASE_ID, 'a' * 24)})
+    with pytest.raises(ValueError, match='Case selection request is invalid'):
+        jobs._case_request_cases({'cases': [{**MY_TASK_OPTION, 'tax_year': '25'}]})
+
+
+def test_my_task_scan_reads_active_cases_and_verified_taxpayer_year(context):
+    context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': 'synthetic', 'url': kkp_ews.EWS_ORIGIN + '/'}])
+    requests = []
+
+    def serve(route):
+        request = route.request
+        parts = urlsplit(request.url)
+        if parts.path == '/mytask':
+            route.fulfill(body='<main>My Tasks</main>', content_type='text/html')
+            return
+        requests.append((parts.path, parse_qs(parts.query)))
+        if parts.path == '/api/v1/my-task':
+            route.fulfill(body=json.dumps({
+                'result': [
+                    {'caseID': CASE_UUID, '_id': CASE_ID, 'caseStatus': 'WORKING PAPER READY',
+                     'assignmentDocNumber': 'C001'},
+                    {'caseID': '22222222-3333-4444-8555-666666666666',
+                     '_id': '111111111111111111111111', 'caseStatus': 'OPEN',
+                     'assignmentDocNumber': 'C002'},
+                ],
+                'totalPages': 1, 'totalRows': 2, 'success': True,
+            }), content_type='application/json')
+        elif parts.path == f'/api/v1/detail-assignment/{CASE_ID}':
+            route.fulfill(body=json.dumps({'result': {
+                'taxpayer': {'tin': '0000000000000001', 'taxpayerName': 'Synthetic WP'},
+                'wpfiles': {'taxYear': '2025'},
+                'excelfiles': {'ewsfiles': [{'taxYear': 2025}]},
+            }}), content_type='application/json')
+        elif parts.path == '/api/v1/detail-assignment/111111111111111111111111':
+            route.fulfill(body=json.dumps({'result': {
+                'taxpayer': {'tin': '0000000000000002', 'taxpayerName': '  '},
+                'wpfiles': {'taxYear': '2024'},
+                'excelfiles': {'ewsfiles': [{'taxYear': 2024}]},
+            }}), content_type='application/json')
+        else:
+            route.abort()
+
+    context.route('**/*', serve)
+    page = context.new_page()
+    page.goto(f'{kkp_ews.EWS_ORIGIN}/mytask', wait_until='domcontentloaded')
+    options = kkp_ews.list_my_task_cases(page, lambda: None)
+    assert options == [MY_TASK_OPTION]
+    assert requests[0] == ('/api/v1/my-task', {'page': ['1'], 'pageSize': ['100'], 'filtered': ['[]']})
+    assert [path for path, _ in requests[1:]] == [
+        f'/api/v1/detail-assignment/{CASE_ID}',
+        '/api/v1/detail-assignment/111111111111111111111111',
+    ]
+
+
+def test_my_task_scan_refuses_empty_and_invalid_lists():
+    class Page:
+        def __init__(self, reply):
+            self.reply = reply
+
+        def evaluate(self, script, payload):
+            return self.reply
+
+    with pytest.raises(EwsRefused, match='my_task_empty'):
+        kkp_ews.list_my_task_cases(Page({'result': [], 'totalPages': 1, 'totalRows': 0}), lambda: None)
+    with pytest.raises(EwsRefused, match='my_task_empty'):
+        kkp_ews.list_my_task_cases(Page({'result': [], 'totalPages': 0, 'totalRows': 0}), lambda: None)
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page({'result': [{'caseID': 'bad', 'caseId': 'bad'}]}), lambda: None)
+    with pytest.raises(AuthBlocked):
+        kkp_ews.list_my_task_cases(Page({'error': 'session'}), lambda: None)
+    with pytest.raises(AuthBlocked, match='case_binding'):
+        kkp_ews.list_my_task_cases(Page({'error': 'case_binding'}), lambda: None)
+
+
+def test_select_case_accepts_only_scanned_url_and_handles_cancel():
+    options = [MY_TASK_OPTION]
+    progress = SimpleNamespace(percent=0)
+
+    class Channel:
+        def __init__(self, reply):
+            self.reply = reply
+            self.asked = []
+
+        def request(self, kind, payload, percent):
+            self.asked.append((kind, payload))
+            return self.reply
+
+    channel = Channel({'case': URL})
+    assert kkp_ews._select_case(channel, options, progress) == EwsCase.parse(URL)
+    assert channel.asked == [('case', {'cases': options})]
+    assert kkp_ews._select_case(Channel({'case': ''}), options, progress) is None
+    with pytest.raises(EwsRefused, match='selection'):
+        kkp_ews._select_case(Channel({'case': URL.replace(CASE_ID, 'a' * 24)}), options, progress)
+    with pytest.raises(EwsRefused, match='selection_response'):
+        kkp_ews._select_case(Channel({'case': 1}), options, progress)
+
+
+def test_worker_cancels_when_case_selection_is_declined(tmp_path, monkeypatch):
+    _fake_my_task(monkeypatch)
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: pytest.fail('no case opened'))
+    page = SimpleNamespace()
+    context_stub = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context_stub))
+    events = []
+    assert kkp_ews.run_kkp_ews(
+        {'account': '', 'unblock': False}, tmp_path / 'workspace', '9' * 32, 'msedge',
+        events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+        requests=_CaseChannel(url=''),
+    ) == 4
+    assert events[-1]['status'] == 'CANCELLED' and events[-1]['output'] is None
 
 
 def test_session_loss_after_inventory_publishes_only_the_monitor(tmp_path):
@@ -867,12 +1023,17 @@ def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp
         page = SimpleNamespace(hidden=hidden)
         return SimpleNamespace(pages=[page], close=lambda: closed.append(hidden))
 
-    def open_case(page, case, account, on_login, check_cancel, **kwargs):
+    def open_mytask(page, account, on_login, check_cancel, **kwargs):
         opened.append((page.hidden, kwargs.get('allow_manual', True)))
         if len(opened) == 1:
             raise kkp_ews.EwsManualLoginRequired('synthetic challenge')
         if not page.hidden:
             on_login()
+
+    case_opened = []
+
+    def open_case(page, case, account, on_login, check_cancel, **kwargs):
+        case_opened.append((page.hidden, case.url, kwargs.get('allow_manual', True)))
 
     def inventory(reader):
         assert reader.page.hidden
@@ -882,18 +1043,21 @@ def test_manual_login_temporarily_uses_visible_browser_then_resumes_headless(tmp
         collected.append(kwargs['scope'])
         return kkp_ews_output(scope, '5' * 32), 0, 0
 
+    monkeypatch.setattr(kkp_ews, 'open_ews_mytask', open_mytask)
     monkeypatch.setattr(kkp_ews, 'open_ews_case', open_case)
+    monkeypatch.setattr(kkp_ews, 'list_my_task_cases', lambda page, check: [MY_TASK_OPTION])
     monkeypatch.setattr(EwsReader, 'inventory', inventory)
     monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads, *, inventory: scope)
     monkeypatch.setattr(kkp_ews, 'collect_ews', collect)
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': ''}, tmp_path / 'workspace',
+        {'account': '', 'unblock': False}, tmp_path / 'workspace',
         '5' * 32, 'msedge', events.append, lambda: None, headless=True,
-        playwright_factory=lambda: nullcontext(engine),
+        playwright_factory=lambda: nullcontext(engine), requests=_CaseChannel(),
     ) == 0
     assert launches == [True, False, True]
     assert opened == [(True, False), (False, True), (True, False)]
+    assert case_opened == [(True, URL, False)]
     assert collected == [scope]
     assert len([event for event in events if event['type'] == 'login_required']) == 1
     assert closed and events[-1]['status'] == 'COMPLETE'
@@ -974,9 +1138,12 @@ def test_worker_reports_catalog_refusal_boundary_and_dedicated_message(tmp_path,
     page = SimpleNamespace()
     context_stub = SimpleNamespace(pages=[page], close=lambda: None)
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *args, **kwargs: context_stub))
+    _fake_my_task(monkeypatch)
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'e' * 32, 'msedge',
+        {'account': '', 'unblock': False}, tmp_path / 'workspace', 'e' * 32, 'msedge',
         events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+        requests=_CaseChannel(),
     ) == 3
     blocked = [fields for event, fields in records
                if event == 'kkp_ews.boundary' and fields.get('kkp_ews_outcome') == 'blocked']
@@ -1747,13 +1914,16 @@ def test_worker_ews_replacement_consent_uses_the_private_channel(tmp_path, monke
     monkeypatch.setattr(kkp_ews, 'load_catalog', lambda root: {})
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
     monkeypatch.setattr(kkp_ews, 'collect_ews', collect)
+    _fake_my_task(monkeypatch)
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
     events = []
+    channel = _CaseChannel(overwrite=True)
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': ''}, tmp_path / 'workspace', 'e' * 32, 'msedge',
+        {'account': '', 'unblock': False}, tmp_path / 'workspace', 'e' * 32, 'msedge',
         events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
-        requests=Channel()) == 0
-    assert len(asked) == 1
-    kind, payload, percent = asked[0]
+        requests=channel) == 0
+    assert [kind for kind, _payload, _percent in channel.asked] == ['case', 'overwrite']
+    kind, payload, percent = channel.asked[1]
     assert (kind, payload) == ('overwrite', {'files': ['SPT Badan/Januari - Desember 2025.xlsm'],
                                              'folder': str(tmp_path / 'SPT Badan')})
     assert type(percent) is int and 0 <= percent < 100
@@ -1761,10 +1931,11 @@ def test_worker_ews_replacement_consent_uses_the_private_channel(tmp_path, monke
 
 
 @pytest.mark.parametrize('payload', [
-    {'url': URL, 'account': '', 'unblock': 'true'},
-    {'url': URL, 'account': '', 'unblock': 1},
-    {'url': URL, 'account': '', 'unblock': None},
-    {'url': URL, 'account': '', 'unblock': True, 'extra': 1},
+    {'account': '', 'unblock': 'true'},
+    {'account': '', 'unblock': 1},
+    {'account': '', 'unblock': None},
+    {'account': '', 'unblock': True, 'extra': 1},
+    {'url': URL, 'account': '', 'unblock': True},
 ])
 def test_worker_rejects_invalid_unblock_payload(tmp_path, payload):
     events = []
@@ -1772,6 +1943,7 @@ def test_worker_rejects_invalid_unblock_payload(tmp_path, payload):
         payload, tmp_path / 'workspace', 'u' * 32, 'msedge',
         events.append, lambda: None, headless=True,
         playwright_factory=lambda: pytest.fail('must refuse invalid payload before browser launch'),
+        requests=_CaseChannel(),
     ) == 3
     assert events[-1]['status'] == 'BLOCKED'
 
@@ -1808,9 +1980,11 @@ def test_browser_opt_in_unblock_removes_zone_identifier_preserving_bytes(context
         kkp_ews.diagnostics, 'record',
         lambda event, **fields: records.append((event, kkp_ews.diagnostics._safe_fields(fields))),
     )
+    _fake_my_task(monkeypatch)
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': '', 'unblock': True}, tmp_path / 'workspace', 'c' * 32, 'msedge',
+        {'account': '', 'unblock': True}, tmp_path / 'workspace', 'c' * 32, 'msedge',
         events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+        requests=_CaseChannel(),
     ) == 0
     terminal = events[-1]
     assert terminal['status'] == 'COMPLETE'
@@ -1852,6 +2026,7 @@ def test_unblock_os_error_keeps_verified_file_and_reports_honest_message(tmp_pat
     worker_downloads.mkdir()
     scope = _scope(worker_downloads)
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: worker_downloads)
+    _fake_my_task(monkeypatch)
     monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
     monkeypatch.setattr(EwsReader, 'inventory', lambda reader: _case([_row('PPh Badan', BADAN, period='01122025')]))
     monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads, *, inventory: scope)
@@ -1860,8 +2035,9 @@ def test_unblock_os_error_keeps_verified_file_and_reports_honest_message(tmp_pat
     context_stub = SimpleNamespace(pages=[page], close=lambda: None)
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context_stub))
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': '', 'unblock': True}, tmp_path / 'workspace', 'e' * 32, 'msedge',
+        {'account': '', 'unblock': True}, tmp_path / 'workspace', 'e' * 32, 'msedge',
         events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+        requests=_CaseChannel(),
     ) == 0
     terminal = events[-1]
     assert terminal['status'] == 'COMPLETE'
@@ -1883,8 +2059,9 @@ def test_unblock_os_error_keeps_verified_file_and_reports_honest_message(tmp_pat
         ]),
     )
     assert kkp_ews.run_kkp_ews(
-        {'url': URL, 'account': '', 'unblock': True}, tmp_path / 'workspace', 'f' * 32, 'msedge',
+        {'account': '', 'unblock': True}, tmp_path / 'workspace', 'f' * 32, 'msedge',
         events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+        requests=_CaseChannel(),
     ) == 2
     partial = events[-1]
     assert partial['status'] == 'PARTIAL'
@@ -2287,6 +2464,8 @@ class _UploadRequests:
 
     def request(self, kind, payload, percent):
         self.seen.append((kind, payload))
+        if kind == 'case':
+            return {'case': URL}
         if self.during is not None:
             self.during()
         return {'upload': self.answer}
@@ -2306,6 +2485,7 @@ def _run_upload(tmp_path, monkeypatch, folder, packet, upload, *, requests, even
         return verified_scope
 
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: downloads_root)
+    _fake_my_task(monkeypatch)
     monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
     monkeypatch.setattr(EwsReader, 'inventory', inventory)
     monkeypatch.setattr(EwsReader, 'case_scope', case_scope)
@@ -2315,7 +2495,7 @@ def _run_upload(tmp_path, monkeypatch, folder, packet, upload, *, requests, even
     engine = SimpleNamespace(chromium=SimpleNamespace(
         launch_persistent_context=lambda *a, **kw: context_stub))
     code = kkp_ews.run_kkp_ews_upload(
-        {'url': URL, 'account': '', 'folder': str(folder)}, downloads_root / 'workspace', job_id,
+        {'account': '', 'folder': str(folder)}, downloads_root / 'workspace', job_id,
         'msedge', events.append, check_cancel, headless=True,
         playwright_factory=lambda: nullcontext(engine), requests=requests)
     return code, events
@@ -2432,7 +2612,8 @@ def test_run_kkp_ews_upload_confirms_then_uploads_verified_bytes(tmp_path, monke
         tmp_path, monkeypatch, folder, packet, upload, requests=requests,
         events=events, job_id='a1' * 16)
     assert code == 0
-    assert requests.seen == [('upload', {
+    assert requests.seen[0][0] == 'case'
+    assert requests.seen[1:] == [('upload', {
         'folder': str(folder), 'scope': str(scope),
         'files': ['SPT Badan/Januari - Desember 2025.xlsm', 'SPT PPh 21/Januari 2025.xlsm'],
         'field': 'firstFile'})]
@@ -2492,7 +2673,7 @@ def test_run_kkp_ews_upload_wrong_taxpayer_or_year_blocks_before_consent(tmp_pat
         code, events = _run_upload(
             root, monkeypatch, wrong, _upload_packet(), lambda *args: calls.append(args),
             requests=requests, job_id=job_id)
-        assert code == 3 and not calls and not requests.seen
+        assert code == 3 and not calls and [kind for kind, _ in requests.seen] == ['case']
         terminal = events[-1]
         assert terminal['status'] == 'BLOCKED' and terminal['output'] is None
         assert annotate_message(terminal, 'kkp_ews_upload')['message_code'] == 'kkp_ews_upload.scope'
@@ -2522,7 +2703,7 @@ def test_run_kkp_ews_upload_rejects_changed_file_or_directory_after_consent(
     code, events = _run_upload(
         tmp_path, monkeypatch, folder, _upload_packet(), lambda *args: calls.append(args),
         requests=requests, job_id=job_id)
-    assert code == 3 and not calls and len(requests.seen) == 1
+    assert code == 3 and not calls and [kind for kind, _ in requests.seen] == ['case', 'upload']
     terminal = events[-1]
     assert terminal['status'] == 'BLOCKED' and terminal['output'] is None
     assert annotate_message(terminal, 'kkp_ews_upload')['message_code'] == 'kkp_ews_upload.changed'
@@ -2598,7 +2779,7 @@ def test_run_kkp_ews_upload_stop_before_first_post_cancels_without_output(tmp_pa
     code, events = _run_upload(
         tmp_path, monkeypatch, folder, _upload_packet(), lambda *args: calls.append(args),
         requests=requests, check_cancel=check_cancel, job_id='d0' * 16)
-    assert code == 4 and not calls and len(requests.seen) == 1
+    assert code == 4 and not calls and [kind for kind, _ in requests.seen] == ['case', 'upload']
     assert events[-1]['status'] == 'CANCELLED' and events[-1]['output'] is None
 
 
@@ -2671,16 +2852,14 @@ def test_controller_sends_upload_folder_privately(tmp_path, monkeypatch):
     folder = tmp_path / 'KKP EWS'
     folder.mkdir()
     with pytest.raises(ValueError):
-        controller.start_kkp_ews_upload(URL.replace('https:', 'http:'), str(folder))
+        controller.start_kkp_ews_upload('relative')
     with pytest.raises(ValueError):
-        controller.start_kkp_ews_upload(URL, 'relative')
-    with pytest.raises(ValueError):
-        controller.start_kkp_ews_upload(URL, str(tmp_path / 'missing'))
+        controller.start_kkp_ews_upload(str(tmp_path / 'missing'))
     assert controller.start_kkp_ews_upload(
-        URL, str(folder), account='synthetic-account') == 'synthetic-job'
+        str(folder), account='synthetic-account') == 'synthetic-job'
     assert starts == [
         (['--kkp-ews-upload'], 'msedge', True, 'kkp_ews_upload',
-         {'url': URL, 'account': 'synthetic-account', 'folder': str(folder)})
+         {'account': 'synthetic-account', 'folder': str(folder)})
     ]
 
 

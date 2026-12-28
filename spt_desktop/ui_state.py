@@ -190,7 +190,7 @@ def reduce_export(state: ExportState, event: Mapping[str, object], *,
         return replace(state, view_state='preparing', percent=None)
     if type(percent) is not int or not 0 <= percent < 100:
         return state
-    if kind in ('selection_required', 'overwrite_required', 'upload_required'):
+    if kind in ('selection_required', 'overwrite_required', 'upload_required', 'case_required'):
         request_id = event.get('request_id')
         if not isinstance(request_id, str) or not re.fullmatch(r'[0-9a-f]{32}', request_id):
             return state
@@ -217,7 +217,8 @@ def mark_stopping(state: ExportState) -> ExportState:
 
 def record_reply(state: ExportState, *, job_id: str, kind: str, request_id: str,
                  selected_count: int | None = None, overwrite: bool | None = None,
-                 upload: bool | None = None) -> ExportState:
+                 upload: bool | None = None, case: str | None = None,
+                 operation: str | None = None) -> ExportState:
     """Record a controller-accepted reply, never grant consent from presentation."""
     if (job_id != state.job_id or state.consent != (kind, request_id)
             or state.terminal_status or state.view_state in _STOPPING):
@@ -231,4 +232,10 @@ def record_reply(state: ExportState, *, job_id: str, kind: str, request_id: str,
     if kind == 'upload' and type(upload) is bool:
         return replace(state, view_state='capturing_kkp_ews_upload' if upload else 'cancellation_pending',
                        consent=None)
+    if kind == 'case' and isinstance(case, str):
+        if not case:
+            return replace(state, view_state='cancellation_pending', consent=None)
+        view_state = ('capturing_kkp_ews_upload' if operation == 'kkp_ews_upload'
+                      else 'capturing_kkp_ews')
+        return replace(state, view_state=view_state, consent=None)
     return state
