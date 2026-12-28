@@ -131,7 +131,7 @@ available.
 
 ## Download KKP EWS
 
-Compact **Download KKP EWS** button requests the **My Cases** case link and passes it through the private
+Compact **Download KKP EWS** button requests the **My Task** case link and passes it through the private
 start permission. The worker follows the headless setting with an
 application-owned profile and Satu Kemenkeu login; a visible browser is only
 required for manual login. In the same case tab, detail-assignment binds the
