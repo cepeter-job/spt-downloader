@@ -119,13 +119,14 @@ class AuditProgramEditorState:
             # Recovery keeps the load available behind an explicit confirmation
             # that the window asks for before starting the worker.
             return not self.busy and not self._dialog_open
+        if not self._live_loaded:
+            return False
         if action == 'save_draft':
-            return self._live_loaded and not self.busy and not self._dialog_open
+            return not self.busy and not self._dialog_open
         if action in ('post', 'upload_attachment'):
-            return (self._live_loaded and not self.busy and not self._recovery
-                    and not self._dialog_open)
+            return not self.busy and not self._recovery and not self._dialog_open
         # sync_catalog, save_template, load_template, suggest and every row
-        # action share the previous combined guard.
+        # action share the previous combined guard after live-load provenance.
         return not self.busy and not self._recovery and not self._dialog_open
 
     def control_enabled(self, control, *, selected=False):
@@ -138,10 +139,12 @@ class AuditProgramEditorState:
             return not self.busy
         if control in ('case_inputs', 'notebook', 'tables', 'notes'):
             return not self.busy
+        if not self._live_loaded:
+            return False
         if control == 'save':
-            return not self.busy and self._live_loaded
+            return not self.busy
         if control in ('post', 'upload_attachment'):
-            return not self.busy and self._live_loaded and not self._recovery
+            return not self.busy and not self._recovery
         if control in _SELECTION_CONTROLS:
             return not self.busy and not self._recovery and bool(selected)
         return not self.busy and not self._recovery

@@ -423,7 +423,8 @@ class _AuditProgramLayout:
         for box in self.notes.values():
             box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
         for button in self._section_buttons:
-            button.configure(state='disabled' if state.busy else 'normal')
+            button.configure(
+                state='disabled' if state.busy or not state.live_loaded else 'normal')
         if hasattr(self, '_section_accents'):
             self._update_section_nav()
         self._update_position_selection()

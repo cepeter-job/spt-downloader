@@ -18,7 +18,7 @@ PHASES = (Phase.IDLE, Phase.LOADING, Phase.POSTING, Phase.SYNCING, Phase.UPLOADI
 
 
 def old_control_enabled(control, *, phase, recovery, live_loaded, dialog_open, selected):
-    """The guard logic as it behaved before the state machine existed."""
+    """Expected guards: every action button waits for a committed live load."""
     load_active = phase is not Phase.IDLE
     if control == 'stop':
         return load_active
@@ -26,17 +26,19 @@ def old_control_enabled(control, *, phase, recovery, live_loaded, dialog_open, s
         return not load_active
     if control in ('case_inputs', 'notebook', 'tables', 'notes'):
         return not load_active
+    if not live_loaded:
+        return False
     if control == 'save':
-        return not load_active and live_loaded
+        return not load_active
     if control in ('post', 'upload_attachment'):
-        return not load_active and live_loaded and not recovery
+        return not load_active and not recovery
     if control in ('edit_position', 'remove_position', 'edit_uraian',
                    'duplicate_position',
                    'edit_document', 'remove_document',
                    'edit_detail', 'remove_detail'):
         return not load_active and not recovery and selected
     # template, load_template, sync, suggest, add_position,
-    # add_document, add_detail: locked by the recovery lock, free otherwise.
+    # add_document, add_detail: locked by the recovery lock after live load.
     return not load_active and not recovery
 
 
@@ -46,10 +48,12 @@ def old_action_allowed(action, *, phase, recovery, live_loaded, dialog_open):
         return load_active
     if action == 'load_live':
         return not load_active and not dialog_open
+    if not live_loaded:
+        return False
     if action == 'save_draft':
-        return live_loaded and not load_active and not dialog_open
+        return not load_active and not dialog_open
     if action in ('post', 'upload_attachment'):
-        return live_loaded and not load_active and not recovery and not dialog_open
+        return not load_active and not recovery and not dialog_open
     return not load_active and not recovery and not dialog_open
 
 

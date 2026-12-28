@@ -475,11 +475,20 @@ without positions surfaces through the pre-post validation instead of a hard
 block. The **Saran dari Data** dialog is advisory only: its rows never change
 the selection, and the Simpan payload builder refuses a draft whose
 working-paper selection differs from the loaded record's own non-empty
-selection, so the posted selection is always the verified source selection. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
-while **Simpan Template** replaces the former **Buka Draf Lokal** action and
-writes the current editor values to a local JSON template, and **Load Template**
-beside it reads a local JSON template back into the editor after validation and
-discard confirmation. Business-process and attachment text notes are not loaded
+selection, so the posted selection is always the verified source selection. Before
+a successful live load commits, every action button and the section navigator
+are disabled; only **Muat Data Live Coretax** is available (and **Hentikan
+Proses** while a job is active). This includes **Simpan Template**, **Load
+Template**, **Sync Data Coretax**, **Saran dari Data**, all position, description
+and borrow-document row buttons, **Unggah Lampiran**, **Simpan Draft Lokal**,
+and **Posting KKP ke Coretax**. Any provenance invalidation (failed or cancelled
+load, template load, changed case link, failed sync recovery or uncertain
+write) disables those buttons again until the next successful live load.
+**Simpan Template** writes the current editor values to a local JSON template,
+and **Load Template** beside it reads a local JSON template back into the editor
+after validation and discard confirmation; loading a template invalidates
+loaded provenance, so all those buttons are disabled again until a fresh live
+load. Business-process and attachment text notes are not loaded
 from Coretax and are not part of the payload overlay; borrow-document rows are
 loaded from Coretax and are part of the payload overlay, while live Detail
 Tujuan rows are preserved unchanged but are not displayed or overlaid. A
@@ -511,8 +520,9 @@ case link.
 ## Reference catalog sync
 
 The editor button **Sync Data Coretax** refreshes the Audit Program reference
-catalog the same way the KKP catalog refresh works. It requires a valid case
-link, starts the owned `audit_program` worker with `mode: "sync_catalog"`, and
+catalog the same way the KKP catalog refresh works. It is available only after
+a successful live load, requires a valid case link, starts the owned
+`audit_program` worker with `mode: "sync_catalog"`, and
 uses the same browser and background preference as live load. The worker calls
 only the reviewed reference `GET` route, parses the 21 reference groups into
 the eight catalog sections, validates the complete caption catalog, and stages
@@ -574,7 +584,8 @@ acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 
 ## Draft suggestions
 
-The editor button **Saran dari Data** proposes working papers and return
+The editor button **Saran dari Data** is available only after a successful
+live load. It proposes working papers and return
 types from data the application already downloaded, as advisory information
 only. It never posts: the operator reviews each suggestion row in a
 dialog, and acknowledging the rows never changes the display-only

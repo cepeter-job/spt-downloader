@@ -139,6 +139,9 @@ The first tab holds the case link and case metadata.
   open, a live load is running, or catalog recovery is active.
 - The former **Terapkan ke Pos Terpilih** bulk action and **Impor CSV** import
   are removed; no bulk-apply or CSV controls remain.
+- All row actions are disabled until a successful live load; they are also
+  disabled while a section dialog is open, a job is running, or catalog
+  recovery is active.
 
 ### General and amendment items tab
 
@@ -214,19 +217,28 @@ The first tab holds the case link and case metadata.
 
 ### Bottom buttons
 
-- **Simpan Template**: replaces the **Buka Draf Lokal** button. It validates
-  the editor values and writes the currently displayed values to a JSON
-  template file. The case link, working papers, and positions may be empty;
-  filled values must still be valid. The template does not change Coretax data.
-- **Load Template**: sits beside **Simpan Template** and opens a local JSON
-  template. It validates the file with the same template rules (partial fields
-  allowed), asks before discarding unsaved editor changes, and loads the values
-  into the editor. Invalid files leave the editor unchanged. It does not change
-  Coretax data or enable **Simpan Draft Lokal**; the save action stays disabled
-  until a successful live load. The loaded template's own saved working-paper
-  selection is a local preview, not a verified live or default selection: the
-  display-only listbox shows it, loaded provenance is invalidated, and no post
-  can happen until a fresh live load binds the editor to the live record.
+- **All action buttons wait for live load.** Before a successful **Muat Data
+  Live Coretax** commits, every action button (template, load template, sync,
+  suggest, row/document actions, upload, save draft, post) and the left section
+  navigator are disabled; only **Muat Data Live Coretax** is enabled, plus
+  **Hentikan Proses** while a job is active. A failed or cancelled load, template
+  load, changed case link, failed sync recovery or uncertain write disables them
+  again until the next successful live load.
+- **Simpan Template**: replaces the **Buka Draf Lokal** button. It is active
+  only after a successful live load. It validates the editor values and writes
+  the currently displayed values to a JSON template file. The case link, working
+  papers, and positions may be empty; filled values must still be valid. The
+  template does not change Coretax data.
+- **Load Template**: sits beside **Simpan Template**, is active only after a
+  successful live load, and opens a local JSON template. It validates the file
+  with the same template rules (partial fields allowed), asks before discarding
+  unsaved editor changes, and loads the values into the editor. Invalid files
+  leave the editor unchanged. It does not change Coretax data; loading a
+  template invalidates loaded provenance and disables every action button and
+  the section navigator again until a fresh live load. The loaded template's own
+  saved working-paper selection is a local preview, not a verified live or
+  default selection: the display-only listbox shows it, and no post can happen
+  until a fresh live load binds the editor to the live record.
 - **Muat Data Live Coretax**: validates the case link, asks for confirmation
   when there are unsaved changes, then starts the application-owned worker. The
   worker uses the **jalankan proses sedot di background** setting: headless
@@ -246,9 +258,9 @@ The first tab holds the case link and case metadata.
   already contains duplicate position rows still loads into the editor so the
   operator can remove or repair them; posting refuses the draft with a dedicated
   message until the duplicates are gone.
-- **Sync Data Coretax**: validates the case link, then starts the
-  `audit_program` worker in `sync_catalog` mode with the same browser/background
-  settings as live load. The worker calls only the reviewed reference read
+- **Sync Data Coretax**: active only after a successful live load; validates the
+  case link, then starts the `audit_program` worker in `sync_catalog` mode with
+  the same browser/background settings as live load. The worker calls only the reviewed reference read
   path, stages the validated complete caption catalog for that job, and sends
   no draft or Coretax write. The controller publishes the staged catalog to the
   workspace file `audit-program-catalog.json` only after verified terminal
@@ -280,8 +292,8 @@ The first tab holds the case link and case metadata.
   order — and a live load or posting that meets an
   unknown SPT type reports that the local catalog is behind and asks the
   operator to run **Sync Data Coretax** first.
-- **Saran dari Data**: optional advisory suggestions from data the
-  application already downloaded. It never posts. The suggestion logic reads
+- **Saran dari Data**: active only after a successful live load; optional
+  advisory suggestions from data the application already downloaded. It never posts. The suggestion logic reads
   no workbook itself: the GUI process is stdlib/Tk-only and must not import
   openpyxl, so the window takes an injectable `resume_reader(receive)`
   callable returning already-parsed resume index rows. In production the
