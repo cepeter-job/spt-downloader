@@ -217,6 +217,30 @@ def test_pilot_free_multi_page_baseline_seeds_direct_tail(browser, monkeypatch, 
     assert [request['First'] for request in metrics['pilot_requests']] == [2, 4, 6]
 
 
+def test_pilot_free_cli_baseline_falls_back_on_live_mismatch(browser, monkeypatch, tmp_path):
+    """Explicit CLI admission without pilot still verifies every tail page live."""
+    from coretax_browser import collect_inventory
+
+    rows, displays = _wide_listing()
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   listing_rows=rows, listing_displays=displays) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
+                                     tmp_path / 'baseline')
+    assert baseline['inventory_complete'] is True
+    assert 'direct_pagination_pilot' not in baseline['audit'][0]
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   listing_rows=rows, listing_displays=displays,
+                                   pilot_defect='ids', pilot_defect_offsets={4}) as (page, metrics):
+        fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                                  direct_pagination_baseline=baseline)
+    assert fresh['inventory_complete'] is True
+    assert [(row['record_id'], row['meta']) for row in fresh['records']] == [
+        (row['record_id'], row['meta']) for row in baseline['records']]
+    assert fresh['audit'][0]['direct_pagination'] == {
+        'result': 'dom_fallback', 'reason': 'body_digest_mismatch'}
+    assert [request['First'] for request in metrics['submitted_requests']] == [0, 2, 4, 6]
+
+
 def test_desktop_lookup_accepts_pilot_free_multi_page_and_persisted_catalog_facts(
         browser, monkeypatch, tmp_path):
     from coretax_browser import collect_inventory

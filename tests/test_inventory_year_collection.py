@@ -31,23 +31,25 @@ def test_cached_facts_filter_when_live_catalog_absent_but_cannot_certify(browser
     import coretax_browser as driver
     from coretax_inventory import plan_year_filters_cached
 
-    # Seed run inside the fixture proves facts and persists them; the
-    # fixture catalog is then absent, so the second run may filter from
-    # the persisted cache alone but must never certify completeness:
-    # an absent live catalog proves nothing about current period codes.
+    # Seed run inside the fixture proves facts and persists them. The
+    # second run keeps the same fixture rows but its live catalog is
+    # absent throughout, so the collector may filter from the persisted
+    # cache alone yet must never certify completeness: an absent live
+    # catalog proves nothing about current period codes.
     with synthetic_listing_browser(browser, monkeypatch, year_catalog=True) as (page, _):
         seeded = driver.collect_inventory(page, '0000000000000001', 2024, 'period',
                                           tmp_path / 'seed')
     assert seeded['inventory_complete'] is True
     facts = json.loads((tmp_path / 'seed' / 'period-catalog-cache.json').read_text(encoding='utf-8'))
     assert plan_year_filters_cached(facts, 2024)['eligible'] is True
-    with synthetic_listing_browser(browser, monkeypatch, year_catalog=False) as (page, metrics):
+    monkeypatch.setattr(driver, 'read_period_catalog', lambda page: None)
+    with synthetic_listing_browser(browser, monkeypatch, year_catalog=True) as (page, metrics):
         run = driver.collect_inventory(page, '0000000000000001', 2024, 'period',
                                        tmp_path / 'cached', cached_catalog_facts=facts)
     assert run['inventory_complete'] is False
     assert any(e['message'] == 'capture_safety_refusal' for e in run['errors'])
     assert {r['record_id'] for r in run['records']} == {
-        'fixture-normal', 'fixture-amend-001', 'fixture-cross-year'}
+        'fixture-normal', 'fixture-amend-001', 'fixture-monthly', 'fixture-cross-year'}
     submitted = [a for a in run['audit'] if a['status'] == 'SPT Dilaporkan']
     assert all(a['filter_mode'] == 'period-year-candidates' for a in submitted)
     assert all(a.get('filter_catalog_source') == 'cached_facts' for a in submitted)
@@ -55,6 +57,42 @@ def test_cached_facts_filter_when_live_catalog_absent_but_cannot_certify(browser
     assert all(request['Filters'] for request in metrics['submitted_requests'])
     # A cached plan proves nothing fresh about the live catalog: no cache file.
     assert not (tmp_path / 'cached' / 'period-catalog-cache.json').exists()
+
+
+def test_cached_facts_missing_condition_cannot_narrow_the_enumeration(browser, monkeypatch, tmp_path):
+    import coretax_browser as driver
+
+    with synthetic_listing_browser(browser, monkeypatch, year_catalog=True) as (page, _):
+        seeded = driver.collect_inventory(page, '0000000000000001', 2024, 'period',
+                                          tmp_path / 'seed')
+    assert seeded['inventory_complete'] is True
+    facts = json.loads((tmp_path / 'seed' / 'period-catalog-cache.json').read_text(encoding='utf-8'))
+    # Valid fingerprint and freshness, but the extra-code condition was
+    # dropped. The copied binding still matches the live catalog, so only
+    # an exact plan comparison at recheck can refuse this narrowing.
+    narrowed = {**facts, 'filters': facts['filters'][:1]}
+    # The catalog is absent at planning only; the live catalog returns
+    # for the recheck and must refuse the narrowed plan.
+    original = driver.read_period_catalog
+    calls = []
+
+    def late_catalog(page):
+        calls.append(True)
+        return None if len(calls) == 1 else original(page)
+
+    monkeypatch.setattr(driver, 'read_period_catalog', late_catalog)
+    with synthetic_listing_browser(browser, monkeypatch, year_catalog=True) as (page, metrics):
+        run = driver.collect_inventory(page, '0000000000000001', 2024, 'period',
+                                       tmp_path / 'cached', cached_catalog_facts=narrowed)
+    assert run['inventory_complete'] is False
+    assert any(e['message'] == 'capture_safety_refusal' for e in run['errors'])
+    submitted = [a for a in run['audit'] if a['status'] == 'SPT Dilaporkan']
+    assert all(a['result'] == 'PARTIAL' for a in submitted)
+    # Only the narrowed contains partition was enumerated; the missing
+    # cross-year rows are absent, and the run is not certified complete.
+    assert {r['record_id'] for r in run['records']} == {
+        'fixture-normal', 'fixture-amend-001', 'fixture-monthly'}
+    assert all(request['Filters'] for request in metrics['submitted_requests'])
 
 
 def test_cached_facts_certify_when_live_catalog_returns_before_recheck(browser, monkeypatch, tmp_path):

@@ -103,9 +103,10 @@ def _canonical_year_filters(filters, year):
                 'equals' if len(codes) == 1 else 'any' + '-equals' * len(codes)):
             return False
         # Extra codes never carry the year token; that is what makes the
-        # conditions disjoint from the contains filter above.
+        # conditions disjoint from the contains filter above. Duplicates
+        # would double-count one code across the any-equals list.
         if any(not isinstance(code, str) or not code or code != code.strip()
-               or token in code for code in codes):
+               or token in code for code in codes) or len(set(codes)) != len(codes):
             return False
     return True
 

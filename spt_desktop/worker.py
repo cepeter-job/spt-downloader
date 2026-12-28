@@ -89,6 +89,19 @@ def _detail_source_options(detail_source, progress):
                 _attachment_progress(progress, label, done, total, verified_count, mode=mode))}
 
 
+def _inventory_options(root, folder, npwp, year, detail_source, check_cancel):
+    """Desktop JSON acceleration options from this install's private history."""
+    if detail_source != 'json-first':
+        return {}
+    return {
+        'direct_pagination_auto': True,
+        'direct_pagination_baseline': recent_direct_inventory(
+            root, folder, npwp, year, 'period', check_cancel),
+        'cached_catalog_facts': recent_catalog_facts(root, folder, year, check_cancel),
+        'direct_concurrency': 2,
+    }
+
+
 def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
             detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False):
     """Run one owned read-only export and emit its bounded terminal protocol.
@@ -149,16 +162,8 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                                       direct_api=True, **mpn_options)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
-                    inventory_options = {}
-                    if detail_source == 'json-first':
-                        inventory_options = {
-                            'direct_pagination_auto': True,
-                            'direct_pagination_baseline': recent_direct_inventory(
-                                root, folder, npwp, year, 'period', check_cancel),
-                            'cached_catalog_facts': recent_catalog_facts(
-                                root, folder, year, check_cancel),
-                            'direct_concurrency': 2,
-                        }
+                    inventory_options = _inventory_options(
+                        root, folder, npwp, year, detail_source, check_cancel)
                     run=collect_inventory(page,npwp,year,'period',folder,
                         on_progress=lambda item:progress.inventory(item['completed'],item['total'],item['scanned']),
                         check_cancel=check_cancel, **inventory_options)

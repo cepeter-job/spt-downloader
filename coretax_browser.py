@@ -4464,17 +4464,22 @@ def _capture_inventory_pages(page, table, container, response, source, taxpayer_
     return staged_holder[0]
 
 
-def _finish_inventory_source(page, entry, source, condition, year, basis):
+def _finish_inventory_source(page, entry, source, condition, year, basis, filter_plan):
     if entry['scanned'] != entry['total']:
         raise RuntimeError(f"Source total {entry['total']} != scanned {entry['scanned']}")
     if condition is not None:
         diagnostics.record('catalog.checkpoint', catalog_stage='recheck')
-        current_plan = plan_year_filters(read_period_catalog(page), year, basis)
         # Filtered completeness needs a currently verified catalog: an
         # absent live catalog proves nothing, and cached facts only guide
         # the filter, never certify coverage of codes they cannot see.
+        # The whole freshly derived plan must equal the plan actually
+        # used, so a fact set missing one condition cannot silently
+        # narrow the enumeration while its copied fingerprint still
+        # matches the live catalog.
+        current_plan = plan_year_filters(read_period_catalog(page), year, basis)
         if (not current_plan['eligible'] or
-                current_plan.get('catalog_binding_sha256') != source['list_catalog_binding_sha256']):
+                current_plan.get('catalog_binding_sha256') != source['list_catalog_binding_sha256']
+                or current_plan['filters'] != filter_plan['filters']):
             raise JsonSafetyError('Period catalog changed during filtered inventory')
     entry['result'] = 'RECONCILED'
 
@@ -4483,7 +4488,7 @@ def _capture_inventory_source(page, source, taxpayer_id, observer, npwp, year, b
                               batch_path, max_pages, on_progress, sources, audit, errors,
                               entry, ready_response, saved_partition, pilot_pages, baseline,
                               direct_pagination_pilot, direct_pagination_baseline,
-                              direct_pagination_auto, check_cancel):
+                              direct_pagination_auto, check_cancel, filter_plan):
     staged_holder = [None]
     if direct_pagination_baseline is not None or direct_pagination_auto:
         entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0,
@@ -4506,7 +4511,7 @@ def _capture_inventory_source(page, source, taxpayer_id, observer, npwp, year, b
             basis, folder, batch_path, max_pages, on_progress, sources, len(audit),
             condition, saved_partition, pilot_pages, errors, entry, source_routes,
             staged_holder, check_cancel)
-        _finish_inventory_source(page, entry, source, condition, year, basis)
+        _finish_inventory_source(page, entry, source, condition, year, basis, filter_plan)
         container.dispose()
     except CaptureCancelled:
         raise
@@ -4682,7 +4687,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                 page, source, taxpayer_id, observer, npwp, year, basis, folder, batch_path,
                 max_pages, on_progress, sources, audit, errors, entry, ready_response,
                 saved_partition, pilot_pages, baseline, direct_pagination_pilot,
-                direct_pagination_baseline, direct_pagination_auto, check_cancel)
+                direct_pagination_baseline, direct_pagination_auto, check_cancel, filter_plan)
     finally:
         observer.close()
     return _reconcile_inventory(
