@@ -39,7 +39,7 @@ CONTROLS = frozenset({
     'suggest', 'add_position', 'edit_position', 'remove_position', 'edit_uraian',
     'bulk_position', 'duplicate_position', 'import_csv',
     'add_document', 'edit_document', 'remove_document',
-    'case_inputs', 'notebook', 'paper_list', 'tables', 'notes',
+    'case_inputs', 'notebook', 'tables', 'notes',
 })
 
 _SELECTION_CONTROLS = frozenset({
@@ -131,7 +131,7 @@ class AuditProgramEditorState:
             return self.busy
         if control == 'load':
             return not self.busy
-        if control in ('case_inputs', 'notebook', 'paper_list', 'tables', 'notes'):
+        if control in ('case_inputs', 'notebook', 'tables', 'notes'):
             return not self.busy
         if control == 'save':
             return not self.busy and self._live_loaded

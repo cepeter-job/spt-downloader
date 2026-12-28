@@ -26,12 +26,6 @@ def old_control_enabled(control, *, phase, recovery, live_loaded, dialog_open, s
         return not load_active
     if control in ('case_inputs', 'notebook', 'tables', 'notes'):
         return not load_active
-    if control == 'paper_list':
-        # Deliberate APG-16 deviation: the old widget was hard-disabled at
-        # creation and never enabled; the machine now applies the loading
-        # guard, so the list is enabled whenever no worker runs. The lock
-        # itself was the APG-02 finding.
-        return not load_active
     if control == 'save':
         return not load_active and live_loaded
     if control == 'post':

@@ -314,9 +314,14 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor.fields['period_start'].get().endswith('-01')
     assert editor.fields['period_end'].get().endswith('-12')
     assert editor._snapshot().working_papers == WORKING_PAPERS
-    # The state machine owns the paper list lock: enabled while idle, disabled
-    # only while a worker runs (APG-16; the old widget was hard-disabled).
+    # The working-paper selection is display-only: it follows the live record
+    # (or the catalog default) and user gestures can never change it, while
+    # the load and suggestion flows keep rebuilding it programmatically.
     assert str(editor.paper_list.cget('state')) == 'normal'
+    editor.paper_list.selection_clear(0, 'end')
+    editor.paper_list.event_generate('<Button-1>')
+    editor.paper_list.event_generate('<space>')
+    assert not editor.paper_list.curselection()
     assert editor.period_start_entry.instate(['readonly'])
     assert editor.period_end_entry.instate(['readonly'])
     assert not root.grab_current() and not controller.active

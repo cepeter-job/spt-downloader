@@ -391,8 +391,11 @@ class _AuditProgramLayout:
         for widget in self._case_inputs:
             widget.state(editor_state)
         self.notebook.state(editor_state)
-        self.paper_list.configure(
-            state='normal' if state.control_enabled('paper_list') else 'disabled')
+        # Display-only: the working-paper selection follows the live record
+        # (or the catalog default before a live load) and never the operator.
+        # The widget stays normal so the load and suggestion flows can rebuild
+        # the selection programmatically; user input is refused below.
+        self._lock_paper_list()
         for table in (self.position_table, self.uraian_table, self.document_table):
             table.state(editor_state)
         for box in self.notes.values():
@@ -652,6 +655,19 @@ class _AuditProgramPositions:
         self._update_position_selection = update_selection
         self.position_table.bind('<<TreeviewSelect>>', update_selection)
         update_selection()
+
+    def _lock_paper_list(self):
+        """Refuse every user gesture that would change the paper selection.
+
+        The listbox stays enabled so the load, catalog and suggestion flows
+        keep rebuilding the selection programmatically; only direct user
+        input is blocked (the widget-level binding runs before the class
+        bindings and ``break`` stops them).
+        """
+        for sequence in ('<Button-1>', '<Double-Button-1>', '<Triple-Button-1>',
+                         '<Shift-Button-1>', '<Control-Button-1>', '<B1-Motion>',
+                         '<space>'):
+            self.paper_list.bind(sequence, lambda _event: 'break')
 
     def _selected_papers(self):
         selected = tuple(self.paper_list.get(index) for index in self.paper_list.curselection())
