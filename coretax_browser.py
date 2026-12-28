@@ -1982,6 +1982,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         container_handle, result, ordinal, max_page_size, passive_rpc_slots,
         resources, capture_deadline, check_cancel)
     if result['complete'] and on_page_progress is not None:
+        _check_cancel(check_cancel)
         on_page_progress(result)
     while True:
         _check_cancel(check_cancel)
@@ -2024,6 +2025,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         if not accepted:
             break
         if on_page_progress is not None:
+            _check_cancel(check_cancel)
             on_page_progress(result)
         _pace_between_pages(page, capture_deadline, check_cancel)
     return _finalize_table_result(result, container_handle, capture_deadline, check_cancel)
