@@ -4817,7 +4817,7 @@ def _identity_checked_packets(packets, record, scope):
         yield packet
 
 
-def _report_attachment_fallback(capture, corporate):
+def _report_attachment_fallback(capture, corporate, check_cancel=None):
     if not corporate or not getattr(capture, 'l3b_api_first', False):
         return
     l3b_active = bool(getattr(capture, '_l3b_api_attempted', False)
@@ -4827,6 +4827,7 @@ def _report_attachment_fallback(capture, corporate):
     # tab refusals and complete DOM fallbacks must not leave stale progress.
     if not (l3b_active or reviewed_active):
         return
+    _check_cancel(check_cancel)
     last_family = getattr(capture, '_corporate_last_progress_family', None)
     reviewed_reporter = getattr(capture, 'report_reviewed_grid_fallback', None)
     if (last_family == 'reviewed_grid' and reviewed_active
@@ -4993,7 +4994,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
-            _report_attachment_fallback(capture, corporate)
+            _report_attachment_fallback(capture, corporate, check_cancel)
             options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
                                     record=record, folder=folder, **options, **pdf_options)

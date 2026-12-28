@@ -2359,6 +2359,13 @@ class _L9GroupMixin:
                                table_ordinal=ordinal, pages=pages, total=total,
                                duration_ms=(time.monotonic() - started) * 1000)
 
+
+def _emit_reviewed_grid_progress(capture, label, pages, page_total):
+    report = getattr(capture, 'report_reviewed_grid_progress', None)
+    if callable(report):
+        report(label, pages, page_total)
+
+
 class _ReviewedGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -2379,15 +2386,11 @@ class _ReviewedGridMixin:
         from coretax_l3b_native import _payload, _reviewed_url
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
-        roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 1),
-                 CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2, 1)}
-        roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, i+1)
+        roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 'L10-A'),
+                 CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2, 'L4')}
+        roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, 'L11-A')
             for i, url in zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True)})
         role = roles.get(endpoint)
-        progress_label = (
-            'L10-A' if endpoint == CORPORATE_L10A_GRID_URL
-            else 'L4' if endpoint == CORPORATE_L4_GRID_URL
-            else 'L11-A' if endpoint in CORPORATE_L11A_GRID_URLS else None)
         owner, complete, pages, total = None, False, 0, None
         started = time.monotonic()
         self._cancel(check_cancel)
@@ -2403,7 +2406,7 @@ class _ReviewedGridMixin:
             owner = table.element_handle(timeout=1000)
             if owner is None:
                 return False
-            form_selector, grid_selector, table_count, _ = role
+            form_selector, grid_selector, table_count, progress_label = role
             guard = """(doc, spec) => {
                 const t=spec.table, grid=t?.closest(spec.grid), form=grid?.closest(spec.form);
                 const panel=form?.closest('.p-tabview-panel'), wrap=t?.closest('ui-grid');
@@ -2483,9 +2486,10 @@ class _ReviewedGridMixin:
                 return False
             queries = [{**seed, 'First': first} for first in offsets]
             pages = 1
-            report_progress = getattr(self, 'report_reviewed_grid_progress', None)
-            if callable(report_progress):
-                report_progress(progress_label, pages, len(queries))
+            self._cancel(check_cancel)
+            if time.monotonic() >= deadline:
+                return False
+            _emit_reviewed_grid_progress(self, progress_label, pages, len(queries))
             js = ('async (doc, spec) => {const same = ' + guard + ';'
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
@@ -2517,8 +2521,10 @@ class _ReviewedGridMixin:
                     raise JsonSafetyError('Direct grid response contradicts original bytes')
                 page_total(q, packet, total)
                 pages += 1
-                if callable(report_progress):
-                    report_progress(progress_label, pages, len(queries))
+                self._cancel(check_cancel)
+                if time.monotonic() >= deadline:
+                    return False
+                _emit_reviewed_grid_progress(self, progress_label, pages, len(queries))
             if not bound() or self.observe_component_lifetime(check_cancel=check_cancel) is None or not bound():
                 return False
             # No unplanned request or unexplained duplicate earns a binding.

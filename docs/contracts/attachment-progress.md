@@ -121,9 +121,12 @@ on_attachment_progress(label, done, total, verified=None, *, mode=None)
 Rules:
 - Emit progress only at verified acquisition boundaries.
 - Direct API and reviewed-grid progress count verified pages only. Reviewed
-  seed/page events reuse `acquire_reviewed_grid`; they add no request.
+  seed/page events reuse `acquire_reviewed_grid`; they add no request. Recheck
+  cancellation and deadline after seed/page validation and immediately before
+  each callback; an observed Stop or expired deadline suppresses that event.
 - DOM fallback progress counts verified DOM pages/rows only. No reviewed DOM
-  page counter is admitted yet; only the existing reset is emitted.
+  page counter is admitted yet; only the existing reset is emitted. The fallback
+  reset gets the same cancellation check at the existing DOM fallback boundary.
 - Never add fallback restart counts to prior counts.
 - Count comparison-mode double reads once.
 - Never emit a final or fallback attachment event on Stop, portal block,

@@ -313,11 +313,18 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     assert counters['dispose']==(0 if defect=='no-owner' else 1)
     assert counters['dispatch']==(1 if defect in ('direct-missing','bytes','final-owner','extra-request',
         'cleanup','driver-error','driver-stop','driver-binding','between-pages') else 0)
+    reported_args = [args for args, _ in reports]
     if defect == 'empty-null':
-        assert [args for args, _ in reports] == [(('L10-A', 1, 1), {})]
+        assert reported_args == [(('L10-A', 1, 1), {})]
     elif defect == 'cleanup':
-        assert [args for args, _ in reports] == [
+        assert reported_args == [
             (('L10-A', 1, 2), {}), (('L10-A', 2, 2), {})]
+    elif defect in ('bytes', 'driver-stop', 'driver-binding', 'direct-missing'):
+        assert reported_args == [(('L10-A', 1, 2), {})]
+    elif defect == 'between-pages':
+        assert reported_args == [(('L10-A', 1, 3), {})]
+    elif defect == 'seed-missing':
+        assert reported_args == []
 
 
 def test_reviewed_grid_fallback_helper_uses_independent_state():
@@ -335,3 +342,24 @@ def test_reviewed_grid_fallback_helper_uses_independent_state():
 
     driver._report_attachment_fallback(capture, True)
     assert calls == ['reviewed']
+
+
+def test_reviewed_grid_fallback_helper_respects_cancellation():
+    from types import SimpleNamespace
+
+    calls = []
+    capture = SimpleNamespace(
+        l3b_api_first=True,
+        _l3b_api_attempted=False,
+        _l3b_api_progress_reported=False,
+        _reviewed_grid_progress_reported=True,
+        _corporate_last_progress_family='reviewed_grid',
+        report_attachment_fallback=lambda: calls.append('l3b'),
+        report_reviewed_grid_fallback=lambda: calls.append('reviewed'))
+
+    def stop():
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        driver._report_attachment_fallback(capture, True, stop)
+    assert calls == []
