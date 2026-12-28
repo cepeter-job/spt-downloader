@@ -238,7 +238,8 @@ Diperiksa**, **General and amendment items**, **Program Uraian Pemeriksaan**,
 left of the content panel; the active section uses the same blue selected
 highlight as the KKP selector. The Pos-pos tab edits plan rows (working paper,
 SPT type, SPT position); the working-paper selection itself is display-only and
-follows the loaded live record, with extended
+follows the loaded live record (a blank inbound record shows the catalog
+default prefill), with extended
 multi-row selection: **Terapkan ke Pos Terpilih** applies method, technique
 and/or person-in-charge to every selected row (empty fields leave a row
 unchanged, and every resulting row is validated against the active catalog
@@ -372,9 +373,13 @@ description, borrow-document and note inputs while the load is active. Loaded
 positions may be empty; local draft save still requires at least one position. The editor
 prefills the period range and all 14 working papers. The period fields stay
 locked; the working-paper selection is display-only — it follows the loaded
-live record (or the catalog default before a live load) and the operator cannot
-edit it, so a chosen working paper without positions surfaces through the
-pre-post validation instead of a hard block. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
+live record (a blank inbound record is a new program and shows the catalog
+default prefill) and the operator cannot edit it, so a chosen working paper
+without positions surfaces through the pre-post validation instead of a hard
+block. The **Saran dari Data** dialog is advisory only: its rows never change
+the selection, and the Simpan payload builder refuses a draft whose
+working-paper selection differs from the loaded record's own non-empty
+selection, so the posted selection is always the verified source selection. **Simpan Draft Lokal** stays disabled until one live load has succeeded,
 while **Simpan Template** replaces the former **Buka Draf Lokal** action and
 writes the current editor values to a local JSON template, and **Load Template**
 beside it reads a local JSON template back into the editor after validation and

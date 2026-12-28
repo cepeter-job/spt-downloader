@@ -314,14 +314,38 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor.fields['period_start'].get().endswith('-01')
     assert editor.fields['period_end'].get().endswith('-12')
     assert editor._snapshot().working_papers == WORKING_PAPERS
-    # The working-paper selection is display-only: it follows the live record
-    # (or the catalog default) and user gestures can never change it, while
-    # the load and suggestion flows keep rebuilding it programmatically.
-    assert str(editor.paper_list.cget('state')) == 'normal'
-    editor.paper_list.selection_clear(0, 'end')
-    editor.paper_list.event_generate('<Button-1>')
-    editor.paper_list.event_generate('<space>')
-    assert not editor.paper_list.curselection()
+    # The working-paper selection is display-only: the disabled listbox keeps
+    # the loaded nonempty subset identical across mouse, keyboard, virtual
+    # selection and scrolling events, in idle and busy phases alike.
+    assert str(editor.paper_list.cget('state')) == 'disabled'
+    editor.notebook.select(2)
+    editor.paper_list.focus_set()
+    root.update()
+    expected = editor.paper_list.curselection()
+    assert expected
+    for sequence, kwargs in (
+            ('<Button-1>', {}),
+            ('<B1-Motion>', {}),
+            ('<space>', {}),
+            ('<Control-Home>', {}),
+            ('<Control-End>', {}),
+            ('<End>', {}),
+            ('<Select>', {}),
+            ('<MouseWheel>', {'delta': 120})):
+        editor.paper_list.event_generate(sequence, **kwargs)
+    for virtual in ('<<SelectAll>>', '<<SelectNone>>', '<<Invoke>>'):
+        editor.paper_list.event_generate(virtual)
+    root.update()
+    assert editor.paper_list.curselection() == expected
+    editor._state.begin_load()
+    editor._apply_editor_state()
+    for sequence, kwargs in (('<Button-1>', {}), ('<space>', {}),
+                             ('<Control-Home>', {}), ('<<SelectAll>>', {})):
+        editor.paper_list.event_generate(sequence, **kwargs)
+    root.update()
+    assert editor.paper_list.curselection() == expected
+    editor._state.end_phase()
+    editor._apply_editor_state()
     assert editor.period_start_entry.instate(['readonly'])
     assert editor.period_end_entry.instate(['readonly'])
     assert not root.grab_current() and not controller.active
@@ -3061,6 +3085,19 @@ def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
     assert app._interaction is None
 
 
+def _force_paper_selection(editor, keep_indices):
+    """Simulate selection drift for scope-recheck tests.
+
+    The display-only listbox refuses every mutation while disabled, so a
+    test that needs a drifted scope toggles the Tk state directly.
+    """
+    editor.paper_list.configure(state='normal')
+    editor.paper_list.selection_clear(0, 'end')
+    for index in keep_indices:
+        editor.paper_list.selection_set(index)
+    editor.paper_list.configure(state='disabled')
+
+
 def _audit_editor_with_positions(root, app):
     from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
 
@@ -3130,7 +3167,7 @@ def test_audit_program_bulk_apply_updates_only_selected_rows(window):
 def test_audit_program_bulk_apply_rejects_invalid_results_without_changes(window):
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
-    editor.paper_list.selection_clear(0, 'end')
+    _force_paper_selection(editor, ())
     editor.position_table.selection_set('0')
     root.update()
     editor.bulk_button.invoke()
@@ -3367,7 +3404,7 @@ def test_audit_program_csv_apply_rechecks_the_editor_scope(
     assert editor._import_dialog is not None
     # Changing the selected working papers refuses the apply the same way.
     editor.fields['case_url'].set(original_url)
-    editor.paper_list.selection_clear(0, 'end')
+    _force_paper_selection(editor, ())
     root.update()
     apply_button.invoke()
     root.update()
@@ -3375,8 +3412,7 @@ def test_audit_program_csv_apply_rechecks_the_editor_scope(
     assert len(editor.positions) == 3
     assert editor._import_dialog is not None
     # With the scope restored, the same captured rows apply unchanged.
-    for index in original_papers:
-        editor.paper_list.selection_set(index)
+    _force_paper_selection(editor, original_papers)
     root.update()
     apply_button.invoke()
     root.update()
@@ -3455,8 +3491,6 @@ def test_audit_program_suggest_reads_rows_through_the_wired_reader(window):
     app.show_audit_program()
     root.update()
     editor = app._audit_program_window
-    editor.paper_list.selection_clear(0, 'end')
-    root.update()
     editor.suggest_button.invoke()
     root.update()
     assert controller.resume_reads == [(NPWP, '2025')]
@@ -3485,7 +3519,7 @@ def test_audit_program_suggestion_reader_errors_keep_the_draft(window):
     assert not controller.audit_starts
 
 
-def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(window):
+def test_audit_program_suggestions_are_advisory_and_never_change_the_selection(window):
     root, app, controller, _messages = window
     app.npwp.set(NPWP)
     app.year.set('2025')
@@ -3497,7 +3531,6 @@ def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(win
         {'tax': 'SPT Masa PPN', 'period': '2025-02', 'amendment': True},
         {'tax': 'SPT Masa PPN', 'period': '2025-04'},
     ])
-    editor.paper_list.selection_clear(0, 'end')
     root.update()
     editor.suggest_button.invoke()
     root.update()
@@ -3528,15 +3561,15 @@ def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(win
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.confirm_required')
-    assert not editor.paper_list.curselection()
+    expected = editor.paper_list.curselection()
+    assert expected
     checkboxes = _dialog_checkboxes(dialog)
     assert len(checkboxes) == 1
     checkboxes[0].invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
-    selected = tuple(editor.paper_list.get(index)
-                     for index in editor.paper_list.curselection())
-    assert selected == ('Kertas Kerja Pajak Pertambahan Nilai',)
+    # The rows are advisory: the display-only selection is untouched.
+    assert editor.paper_list.curselection() == expected
     assert editor.status.get() == copy_text('audit_program.suggest.applied')
     assert not controller.audit_starts
 
@@ -3576,7 +3609,6 @@ def test_audit_program_suggestion_apply_refuses_a_changed_scope(window):
     editor = app._audit_program_window
     editor._resume_reader = _fake_resume_reader(root, [
         {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
-    editor.paper_list.selection_clear(0, 'end')
     editor.suggest_button.invoke()
     settle(root)
     root.update()
@@ -3593,7 +3625,6 @@ def test_audit_program_suggestion_apply_refuses_a_changed_scope(window):
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.stale')
-    assert not editor.paper_list.curselection()
     assert not controller.audit_starts
 
 
@@ -3671,7 +3702,6 @@ def test_audit_program_suggestion_apply_refuses_an_edited_case_link(window):
     editor = app._audit_program_window
     editor._resume_reader = _fake_resume_reader(root, [
         {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
-    editor.paper_list.selection_clear(0, 'end')
     editor.suggest_button.invoke()
     settle(root)
     root.update()
@@ -3690,7 +3720,6 @@ def test_audit_program_suggestion_apply_refuses_an_edited_case_link(window):
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.stale')
-    assert not editor.paper_list.curselection()
     assert not controller.audit_starts
 
 
@@ -3704,7 +3733,6 @@ def test_audit_program_suggestion_restored_case_requires_a_fresh_generation(wind
     fake_reader = _fake_resume_reader(root, [
         {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
     editor._resume_reader = fake_reader
-    editor.paper_list.selection_clear(0, 'end')
     editor.suggest_button.invoke()
     settle(root)
     root.update()
@@ -3729,7 +3757,6 @@ def test_audit_program_suggestion_restored_case_requires_a_fresh_generation(wind
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.stale')
-    assert not editor.paper_list.curselection()
     assert not controller.audit_starts
     # A fresh read/dialog captures the new generation and can be confirmed.
     editor.suggest_button.invoke()

@@ -321,6 +321,13 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft, cata
     validate_loaded_profile(view_payload['Data'], allow_blank=True)
     _validate_draft_binding(view_payload, draft, catalog)
     papers = _draft_papers(draft, catalog)
+    # The working-paper selection is display-only: the overlay posts the
+    # loaded record's own selection, so a draft that narrowed or widened it
+    # is refused before dispatch instead of silently replacing it. A blank
+    # inbound record keeps the reviewed new-program allowance above.
+    loaded_papers = view_payload['Data'].get('WorkingPaperTypeSelectionNormals')
+    if loaded_papers and papers != list(loaded_papers):
+        raise AuditProgramRefused('papers')
     _validate_draft_period(draft)
     data = copy.deepcopy(view_payload['Data'])
     data['StartTaxablePeriod'] = _period_code(draft.period_start)

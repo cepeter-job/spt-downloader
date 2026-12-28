@@ -265,6 +265,10 @@ def test_builder_maps_all_reviewed_working_papers_and_clears_other_normal_rows()
     assert set(_WORKING_PAPER_CODES.values()) == set(_PLAN_COLLECTIONS) == set(_URAIAN_COLLECTIONS)
     for label, code in _WORKING_PAPER_CODES.items():
         loaded = view_payload()
+        # The display-only selection posts the loaded record's own selection,
+        # so each scenario loads a record whose selection is that paper.
+        loaded['Data']['WorkingPaperTypeSelectionNormals'] = [code]
+        loaded['Data']['WorkingPaperTypeSelection001s'] = [code]
         position = AuditPosition(
             label, 'ICT_RCITR', f'EWS_{account_prefixes[code]}_TOT01_ACC01',
         )
@@ -546,6 +550,17 @@ def test_blank_form_start_builds_a_payload_but_refuses_an_empty_draft():
     # before APG-02.
     with pytest.raises(AuditProgramRefused, match='position'):
         build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(positions=()))
+
+
+def test_builder_refuses_a_draft_selection_that_differs_from_the_loaded_record():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    # The display-only selection posts the loaded record's own selection: a
+    # draft that narrowed or widened it is refused before dispatch.
+    with pytest.raises(AuditProgramRefused, match='papers'):
+        build_save_payload(view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID,
+                           draft(working_papers=('Kertas Kerja Pajak Pertambahan Nilai',)))
 
 
 def test_loader_refuses_contradictory_selection_lists():

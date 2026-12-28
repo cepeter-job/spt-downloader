@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+import contextlib
 import re
 import tkinter as tk
 import tkinter.filedialog as filedialog
@@ -333,15 +334,13 @@ class _AuditProgramLayout:
         for name, value in self.fields.items():
             value.set(getattr(draft, name))
         self._paper_order = draft.working_papers
-        paper_state = str(self.paper_list.cget('state'))
-        self.paper_list.configure(state='normal')
-        self.paper_list.delete(0, 'end')
-        papers = self._working_papers()
-        self.paper_list.insert('end', *papers)
-        self.paper_list.selection_clear(0, 'end')
-        for paper in draft.working_papers:
-            self.paper_list.selection_set(papers.index(paper))
-        self.paper_list.configure(state=paper_state)
+        with self._mutable_paper_selection() as paper_list:
+            paper_list.delete(0, 'end')
+            papers = self._working_papers()
+            paper_list.insert('end', *papers)
+            paper_list.selection_clear(0, 'end')
+            for paper in draft.working_papers:
+                paper_list.selection_set(papers.index(paper))
         self.positions[:] = draft.positions
         self._show_positions()
         for name, box in self.notes.items():
@@ -391,11 +390,8 @@ class _AuditProgramLayout:
         for widget in self._case_inputs:
             widget.state(editor_state)
         self.notebook.state(editor_state)
-        # Display-only: the working-paper selection follows the live record
-        # (or the catalog default before a live load) and never the operator.
-        # The widget stays normal so the load and suggestion flows can rebuild
-        # the selection programmatically; user input is refused below.
-        self._lock_paper_list()
+        # The paper listbox is display-only for its whole life (disabled at
+        # creation); no phase changes that.
         for table in (self.position_table, self.uraian_table, self.document_table):
             table.state(editor_state)
         for box in self.notes.values():
@@ -591,8 +587,14 @@ class _AuditProgramPositions:
         papers.columnconfigure(0, weight=1)
         papers.rowconfigure(0, weight=1)
         panel.rowconfigure(1, weight=1)
+        # Display-only: the working-paper selection follows the loaded live
+        # record (or the catalog default before a live load) and never the
+        # operator. The widget stays disabled — Tk refuses every selection
+        # mutation, user or programmatic, unless it is temporarily normal —
+        # so only :meth:`_mutable_paper_selection` may change it.
         self.paper_list = tk.Listbox(papers, width=1, height=4, selectmode='multiple',
-                                     exportselection=False, font='SPTBody')
+                                     exportselection=False, font='SPTBody',
+                                     state='disabled')
         vertical = ttk.Scrollbar(papers, command=self.paper_list.yview)
         horizontal = ttk.Scrollbar(papers, orient='horizontal', command=self.paper_list.xview)
         self.paper_list.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
@@ -656,18 +658,14 @@ class _AuditProgramPositions:
         self.position_table.bind('<<TreeviewSelect>>', update_selection)
         update_selection()
 
-    def _lock_paper_list(self):
-        """Refuse every user gesture that would change the paper selection.
-
-        The listbox stays enabled so the load, catalog and suggestion flows
-        keep rebuilding the selection programmatically; only direct user
-        input is blocked (the widget-level binding runs before the class
-        bindings and ``break`` stops them).
-        """
-        for sequence in ('<Button-1>', '<Double-Button-1>', '<Triple-Button-1>',
-                         '<Shift-Button-1>', '<Control-Button-1>', '<B1-Motion>',
-                         '<space>'):
-            self.paper_list.bind(sequence, lambda _event: 'break')
+    @contextlib.contextmanager
+    def _mutable_paper_selection(self):
+        """Temporarily enable the display-only listbox for one rebuild."""
+        self.paper_list.configure(state='normal')
+        try:
+            yield self.paper_list
+        finally:
+            self.paper_list.configure(state='disabled')
 
     def _selected_papers(self):
         selected = tuple(self.paper_list.get(index) for index in self.paper_list.curselection())
@@ -1512,7 +1510,7 @@ class _AuditProgramSuggestionDialog:
 
         dialog.bind('<Destroy>', release_editor)
 
-    def _apply_suggestions(self, dialog, listbox, suggestions, confirmed):
+    def _apply_suggestions(self, dialog, confirmed):
         # Like every tracked dialog, Apply re-verifies the captured scope
         # against the CURRENT editor state: the same main-window NPWP/year,
         # the same loaded case link, the same catalog object and an idle
@@ -1528,12 +1526,9 @@ class _AuditProgramSuggestionDialog:
         if not confirmed.get():
             self.status.set(copy_text('audit_program.suggest.confirm_required'))
             return
-        papers = tuple(self.paper_list.get(index)
-                       for index in range(self.paper_list.size()))
-        for index in listbox.curselection():
-            suggestion = suggestions[index]
-            if suggestion.working_paper in papers:
-                self.paper_list.selection_set(papers.index(suggestion.working_paper))
+        # The selection is display-only: the suggestion rows are advisory and
+        # never change the working-paper selection, which follows the loaded
+        # live record (or the catalog default before a live load).
         self.status.set(copy_text('audit_program.suggest.applied'))
         dialog.destroy()
 
@@ -1606,7 +1601,7 @@ class _AuditProgramSuggestionDialog:
         self._button(controls, 'tools.close', dialog.destroy).pack(
             side='left', padx=(0, self._px(8)))
         self._button(controls, 'audit_program.suggest.apply',
-                     lambda: self._apply_suggestions(dialog, listbox, suggestions, confirmed),
+                     lambda: self._apply_suggestions(dialog, confirmed),
                      primary=True).pack(side='left')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
 
@@ -1761,6 +1756,11 @@ class _AuditProgramLoad:
         # a new provenance generation: an old suggestion dialog/checkbox must
         # not be re-accepted against the freshly loaded draft.
         self._provenance_generation += 1
+        if not draft.working_papers:
+            # A blank inbound record is a new program: the display-only
+            # selection shows the documented catalog default prefill, so the
+            # new-program workflow keeps a valid postable draft.
+            draft = replace(draft, working_papers=self._working_papers())
         self._populate(draft)
         self._state.set_live_loaded(True)
         self._loaded_case_url = draft.case_url
