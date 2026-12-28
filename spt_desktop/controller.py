@@ -5,7 +5,6 @@ from pathlib import Path
 import queue
 import re
 import subprocess  # nosec B404 - Reviewed owned process/runtime lifecycle; no untrusted command text.
-import sys
 import threading
 import time
 import uuid
@@ -230,6 +229,12 @@ def _verify_resume_terminal(process, terminal, deadline, cancelled):
         raise ValueError('Worker pembaca resume berakhir tanpa kode keluar yang terverifikasi.')
 
 
+class ResumeRetirementError(RuntimeError):
+    """Owned resume worker/stdout retirement could not be proven complete."""
+
+    resume_retirement_failed = True
+
+
 def _kill_resume_process(process):
     """Kill a timed-out owned process and wait for its exit."""
     error = None
@@ -310,16 +315,15 @@ def _retire_resume_process(job, process, reader, lines):
     return cleanup_error is None
 
 
-def _finish_resume_collection(job, process, reader, lines, stop, active_error):
+def _finish_resume_collection(job, process, reader, lines, stop):
     """Stop the reader, close stdin, retire the worker and fail closed on cleanup."""
     stop.set()
     try:
         process.stdin.close()
     except (OSError, ValueError):
         pass
-    retired = _retire_resume_process(job, process, reader, lines)
-    if not retired and active_error is None:
-        raise RuntimeError('Pembersihan worker resume tidak selesai.')
+    if not _retire_resume_process(job, process, reader, lines):
+        raise ResumeRetirementError('Pembersihan worker resume tidak selesai.')
 
 
 def _collect_resume_rows(job, process, job_id, deadline, cancelled):
@@ -366,7 +370,7 @@ def _collect_resume_rows(job, process, job_id, deadline, cancelled):
         _verify_resume_terminal(process, terminal, deadline, cancelled)
         _drain_resume_tail(lines, deadline, cancelled)
     finally:
-        _finish_resume_collection(job, process, reader, lines, stop, sys.exc_info()[1])
+        _finish_resume_collection(job, process, reader, lines, stop)
     diagnostics.record('operation.finished', job_id=job_id, operation='resume_reader',
                        status='COMPLETE', processed=len(rows))
     return rows, year_basis

@@ -1,5 +1,7 @@
 """Worker-side coverage of the read-only resume-reader mode (APG-13)."""
 
+import re
+
 import pytest
 
 from coretax_browser import CaptureCancelled
@@ -461,3 +463,64 @@ def test_read_verified_rows_accepts_a_valid_combined_mpn_declaration(downloads):
     rows, year_basis = _read_verified_rows(NPWP, YEAR)
     assert rows == [{'tax': 'PPN', 'period': '2025-01'}]
     assert year_basis == 'period'
+
+
+def write_combined_mpn_resume(downloads):
+    from coretax_mpn_export import apply_resume_mpn
+
+    folder = downloads / f'{NPWP} - Synthetic' / YEAR
+    folder.mkdir(parents=True, exist_ok=True)
+    wb = resume_workbook([index_row(1)])
+    run = {
+        'npwp': NPWP,
+        'year': 2025,
+        'year_basis': 'period',
+        'retained_mpn': {
+            'filename': 'MPN_2025.xlsx',
+            'status': 'COMPLETE',
+            'scope': [NPWP, 2025, 'period'],
+        },
+    }
+    apply_resume_mpn(wb, run, 16, reference=wb['Audit'])
+    path = folder / 'resume.xlsx'
+    try:
+        wb.save(path)
+    finally:
+        wb.close()
+    return path
+
+
+def test_combined_mpn_resume_refuses_a_missing_hyperlink(downloads):
+    from spt_desktop.audit_program_resume import _read_verified_rows
+
+    path = write_combined_mpn_resume(downloads)
+    _mutate_sheet(path, lambda xml: re.sub(
+        r'<hyperlink ref="C16"[^>]*?(?:/>|>.*?</hyperlink>)', '', xml, flags=re.S),
+        sheet='xl/worksheets/sheet1.xml')
+    with pytest.raises(ValueError, match='MPN'):
+        _read_verified_rows(NPWP, YEAR)
+
+
+def test_combined_mpn_resume_refuses_a_changed_relationship_target(downloads):
+    from spt_desktop.audit_program_resume import _read_verified_rows
+
+    path = write_combined_mpn_resume(downloads)
+    _mutate_sheet(path, lambda xml: xml.replace(
+        'Target="MPN_2025.xlsx"', 'Target="MPN_OTHER.xlsx"'),
+        sheet='xl/worksheets/_rels/sheet1.xml.rels')
+    with pytest.raises(ValueError, match='MPN'):
+        _read_verified_rows(NPWP, YEAR)
+
+
+def test_combined_mpn_resume_refuses_a_duplicate_declaration(downloads):
+    from spt_desktop.audit_program_resume import _read_verified_rows
+
+    path = write_combined_mpn_resume(downloads)
+    duplicate_row = (
+        '<row r="15"><c r="A15" t="inlineStr"><is><t>MPN</t></is></c>'
+        '<c r="B15" t="inlineStr"><is><t>COMPLETE</t></is></c>'
+        '<c r="C15" t="inlineStr"><is><t>MPN_2025.xlsx</t></is></c></row>')
+    _mutate_sheet(path, lambda xml: xml.replace('</sheetData>', duplicate_row + '</sheetData>'),
+                  sheet='xl/worksheets/sheet1.xml')
+    with pytest.raises(ValueError, match='MPN'):
+        _read_verified_rows(NPWP, YEAR)

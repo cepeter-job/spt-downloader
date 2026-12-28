@@ -1651,9 +1651,9 @@ class _LifecycleMixin:
         if self._disposed:
             return
         self._disposed = True
-        # Cancel and reap an in-flight resume read; its pending outcome
-        # is discarded by the poll callback through _disposed.
-        self._cancel_resume_read()
+        # Cancel/reap resume reads, remove scope traces and cancel Tk callbacks;
+        # pending outcomes are discarded by the poll callback through _disposed.
+        self._dispose_resume_reads()
         self._close_tool_scope_dialog()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)

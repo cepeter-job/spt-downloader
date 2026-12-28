@@ -1481,7 +1481,8 @@ class _AuditProgramSuggestionDialog:
             return ''
         if values['case_url']:
             return format_text('audit_program.suggest.scope_case', **values)
-        return format_text('audit_program.suggest.scope', **values)
+        scope_values = {key: value for key, value in values.items() if key != 'case_url'}
+        return format_text('audit_program.suggest.scope', **scope_values)
 
     def _bind_suggestion_dialog_close(self, dialog):
         def release_editor(event):
@@ -1556,9 +1557,20 @@ class _AuditProgramSuggestionDialog:
         listbox = self._suggestion_listbox(body, suggestions)
         scope_values = self._suggestion_scope_values() or {}
         confirmed = tk.BooleanVar(self, False)
+        has_case_url = bool(scope_values.get('case_url'))
         confirm_key = ('audit_program.suggest.confirm_case'
-                       if scope_values.get('case_url')
+                       if has_case_url
                        else 'audit_program.suggest.confirm')
+        confirm_values = {
+            'npwp': scope_values.get('npwp', ''),
+            'year': scope_values.get('year', ''),
+            'year_basis': scope_values.get('year_basis', ''),
+            'period_start': scope_values.get('period_start', ''),
+            'period_end': scope_values.get('period_end', ''),
+            'case_url': scope_values.get('case_url', ''),
+        }
+        if not has_case_url:
+            confirm_values.pop('case_url', None)
         confirm_frame = ttk.Frame(body, style='SPT.Card.TFrame')
         confirm_frame.grid(row=3, column=0, sticky='we', pady=(self._px(8), 0))
         confirm_frame.columnconfigure(1, weight=1)
@@ -1567,13 +1579,7 @@ class _AuditProgramSuggestionDialog:
         confirm_check.grid(row=0, column=0, sticky='nw')
         confirm_label = ttk.Label(
             confirm_frame,
-            text=format_text(confirm_key,
-                             npwp=scope_values.get('npwp', ''),
-                             year=scope_values.get('year', ''),
-                             year_basis=scope_values.get('year_basis', ''),
-                             period_start=scope_values.get('period_start', ''),
-                             period_end=scope_values.get('period_end', ''),
-                             case_url=scope_values.get('case_url', '')),
+            text=format_text(confirm_key, **confirm_values),
             style='SPT.TLabel', wraplength=self._px(430))
         confirm_label.grid(row=0, column=1, sticky='w', padx=(self._px(6), 0))
         confirm_label.bind('<Button-1>',

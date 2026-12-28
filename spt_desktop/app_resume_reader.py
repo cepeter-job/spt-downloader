@@ -75,6 +75,38 @@ class _ResumeReadMixin:
         self._resume_read_thread = None
         return cancelled
 
+    def _dispose_resume_reads(self):
+        """Cancel reads, stop Tk callbacks and release scope traces on disposal."""
+        self._cancel_resume_read()
+        for attribute in ('_resume_reap_after', '_resume_poll_after'):
+            after_id = getattr(self, attribute, None)
+            if after_id is not None:
+                try:
+                    self.root.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+                setattr(self, attribute, None)
+        self._remove_resume_scope_traces()
+
+    def _validated_resume_scope(self):
+        npwp = self.npwp.get().strip()
+        year = self.year.get().strip()
+        if not re.fullmatch(r'[0-9]{16}', npwp) or not re.fullmatch(r'[0-9]{4}', year):
+            raise ValueError('NPWP atau tahun pajak belum lengkap untuk membaca resume.')
+        if self.controller.active:
+            raise ValueError('Saran dari data belum dapat dijalankan sekarang.')
+        return npwp, year
+
+    def _prepare_resume_read_start(self):
+        self._ensure_resume_scope_traces()
+        self._cancel_resume_read()
+        if any(thread.is_alive() for thread in getattr(self, '_resume_read_threads', [])):
+            raise ValueError('Pembacaan resume sebelumnya masih dihentikan; coba lagi setelah selesai.')
+        retirement_failed = getattr(self, '_resume_retirement_failed', None)
+        if retirement_failed is not None and retirement_failed.is_set():
+            raise ValueError('Pembacaan resume sebelumnya belum selesai dihentikan; mulai ulang aplikasi jika masalah berlanjut.')
+        return getattr(self, '_resume_scope_generation', 0)
+
     def _start_resume_read(self, receive):
         """Start one bounded read-only resume read off the Tk thread.
 
@@ -87,17 +119,8 @@ class _ResumeReadMixin:
         paths or disposal cancel and reap the previous one, and its outcome
         is discarded as stale.
         """
-        npwp = self.npwp.get().strip()
-        year = self.year.get().strip()
-        if not re.fullmatch(r'[0-9]{16}', npwp) or not re.fullmatch(r'[0-9]{4}', year):
-            raise ValueError('NPWP atau tahun pajak belum lengkap untuk membaca resume.')
-        if self.controller.active:
-            raise ValueError('Saran dari data belum dapat dijalankan sekarang.')
-        self._ensure_resume_scope_traces()
-        self._cancel_resume_read()
-        if any(thread.is_alive() for thread in getattr(self, '_resume_read_threads', [])):
-            raise ValueError('Pembacaan resume sebelumnya masih dihentikan; coba lagi setelah selesai.')
-        scope_generation = getattr(self, '_resume_scope_generation', 0)
+        npwp, year = self._validated_resume_scope()
+        scope_generation = self._prepare_resume_read_start()
         cancelled = threading.Event()
         self._resume_read_cancel = cancelled
         work = queue.Queue(maxsize=1)
@@ -107,19 +130,27 @@ class _ResumeReadMixin:
                 rows, year_basis = self.controller.read_resume_rows(
                     npwp, year, cancelled=cancelled.is_set)
                 work.put((npwp, year, rows, year_basis))
-            except (OSError, ValueError, RuntimeError):
+            except (OSError, ValueError, RuntimeError) as error:
+                if getattr(error, 'resume_retirement_failed', False):
+                    failed = getattr(self, '_resume_retirement_failed', None)
+                    if failed is None:
+                        failed = threading.Event()
+                        self._resume_retirement_failed = failed
+                    failed.set()
                 # An explicit failure outcome: the editor reports the suggest
                 # error instead of silently treating it as a stale arrival.
                 work.put((npwp, year, None, None))
 
         def poll():
+            self._resume_poll_after = None
             self._reap_resume_reads()
             if self._disposed or self._resume_read_cancel is not cancelled:
                 return  # Superseded by a newer read or disposed: discard.
             try:
                 outcome = work.get_nowait()
             except queue.Empty:
-                self.root.after(100, poll)
+                if not self._disposed:
+                    self._resume_poll_after = self.root.after(100, poll)
                 return
             self._resume_read_cancel = None
             self._resume_read_thread = None
@@ -131,7 +162,7 @@ class _ResumeReadMixin:
         thread = threading.Thread(target=read, name='spt-resume-reader', daemon=True)
         self._resume_read_thread = thread
         thread.start()
-        self.root.after(100, poll)
+        self._resume_poll_after = self.root.after(100, poll)
         return npwp, year, scope_generation
 
     def _ensure_resume_scope_traces(self):
@@ -139,9 +170,21 @@ class _ResumeReadMixin:
         if getattr(self, '_resume_scope_traces', False):
             return
         self._resume_scope_generation = 0
-        self.npwp.trace_add('write', self._on_resume_scope_changed)
-        self.year.trace_add('write', self._on_resume_scope_changed)
+        tokens = []
+        for variable in (self.npwp, self.year):
+            token = variable.trace_add('write', self._on_resume_scope_changed)
+            tokens.append((variable, token))
+        self._resume_scope_trace_tokens = tokens
         self._resume_scope_traces = True
+
+    def _remove_resume_scope_traces(self):
+        for variable, token in getattr(self, '_resume_scope_trace_tokens', []):
+            try:
+                variable.trace_remove('write', token)
+            except (tk.TclError, AttributeError):
+                pass
+        self._resume_scope_trace_tokens = []
+        self._resume_scope_traces = False
 
     def _on_resume_scope_changed(self, *_args):
         self._resume_scope_generation = getattr(self, '_resume_scope_generation', 0) + 1

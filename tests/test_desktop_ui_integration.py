@@ -3792,3 +3792,63 @@ def test_audit_program_stop_and_close_cancel_an_in_flight_resume_read(window):
     root.update()
     assert events[1]()
     assert app._audit_program_window is None
+
+
+def test_audit_program_suggestions_render_case_scope_and_apply(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    editor._resume_reader = _fake_resume_reader(root, [
+        {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
+    editor.fields['case_url'].set('https://coretax.example/case/1')
+    root.update()
+
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
+    checkbox = _dialog_checkboxes(dialog)[0]
+    checkbox.invoke()
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+
+    assert editor.status.get() == copy_text('audit_program.suggest.applied')
+    assert not controller.audit_starts
+
+
+def test_audit_program_failed_retirement_fences_replacement(window):
+    root, app, controller, _messages = window
+    app.npwp.set(NPWP)
+    app.year.set('2025')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    calls = []
+    retirement_error = RuntimeError('resume retirement failed')
+    retirement_error.resume_retirement_failed = True
+
+    def failed_read(npwp, year, *, cancelled=lambda: False):
+        calls.append((npwp, year))
+        raise retirement_error
+
+    controller.read_resume_rows = failed_read
+    editor.suggest_button.invoke()
+    root.update()
+    deadline = time.monotonic() + 2
+    while (not getattr(app, '_resume_retirement_failed', None)
+           and time.monotonic() < deadline):
+        time.sleep(0.02)
+        root.update()
+    settle(root)
+    root.update()
+
+    assert app._resume_retirement_failed.is_set()
+    assert len(calls) == 1
+    editor.suggest_button.invoke()
+    root.update()
+    assert len(calls) == 1
+    assert editor.status.get() == copy_text('audit_program.suggest.error')
