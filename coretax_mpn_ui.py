@@ -61,9 +61,6 @@ def _reference_type_shape(url):
             'mpn_catalog_period_present': 'yes' if 'PERIOD' in codes else 'no'}
 
 
-def _other_reference_get(url):
-    return _reference_route_kind(url) != 'not_observed'
-
 ZERO_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#ShowZeroValue'
 CANCELLED_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#ShowCancelledTransaction'
 DEBIT_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#IsDebitIsCredit'

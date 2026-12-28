@@ -109,6 +109,8 @@ def test_l3b_producer_reports_bounded_progress_and_narrows_callback_errors():
     assert seen == [('L3-B', 2, 5, None, 'direct_api')]
     DetailJsonCapture.report_attachment_fallback(stub)
     assert seen[-1] == ('L3-B', 0, None, None, 'fallback')
+    DetailJsonCapture.report_attachment_dom_progress(stub, 2)
+    assert seen[-1] == ('L3-B', 2, None, None, 'dom')
 
     def reject(*args, **kwargs):
         raise ValueError('terminal')

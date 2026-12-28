@@ -64,6 +64,25 @@ def test_unmapped_message_does_not_display_raw_worker_prose():
     assert parse_event(json.dumps({**coded, 'message_code': 'worker.fake'}), event['job_id']) is None
 
 
+def test_kkp_stall_warning_message_contract():
+    code = "kkp.stall_warning"
+    spec = MESSAGES[code]
+    event = {
+        "job_id": "synthetic-copy",
+        "type": spec.kind,
+        "stage": spec.stage,
+        "percent": 5,
+        "message": spec.fallback,
+    }
+
+    coded = annotate_message(event, "kkp")
+
+    assert coded["message_code"] == code
+    assert _event_display_message(coded, "kkp") == copy_text(spec.key) == spec.fallback
+    assert parse_event(json.dumps(coded), event["job_id"], operation="kkp") == coded
+    assert parse_event(json.dumps(coded), event["job_id"], operation="export") is None
+
+
 def test_event_catalog_ids_are_required_by_compiler():
     root = Path(__file__).resolve().parent.parent
     assert MESSAGE_KEYS <= COPY.keys()

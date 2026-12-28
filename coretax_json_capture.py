@@ -2646,6 +2646,10 @@ class _L3bPacketMixin:
         self._masa_fallback_reported = True
         self._notify_attachment_progress(label, 0, None, 'fallback')
 
+    def report_attachment_dom_progress(self, pages):
+        """Verified DOM fallback page count; the DOM row total is not a page total."""
+        self._notify_attachment_progress(pages, None, 'dom')
+
     def _report_l3b_progress(self, pages, total):
         # Counts only; never expose query parameters, identity or source rows.
         # Best-effort console output cannot authorize or interrupt capture.

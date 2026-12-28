@@ -20,7 +20,7 @@ Desktop progress tracks SPTs:
 - `Progress.details(done, total, verified)` reports selected SPT processing.
 - `reduce_export` stores `inventory` and `details` counters.
 - `collect_details` calls `on_progress(run, ordinal)` once per selected SPT.
-- Corporate L11-A direct acquisition and L4 page acquisition report diagnostics/console progress only; pilot-gated L3-B and reviewed Masa direct grids have bounded desktop producers.
+- Corporate L3-B direct API and gated DOM fallback report bounded desktop progress under this pilot. Reviewed Masa direct grids (PPN, PPh Unifikasi, PPh Pasal 21/26) report desktop progress in the existing json-first path. Corporate L4, L9, L10-A, L11-A and financial-statement areas remain diagnostics/download-only.
 
 `collect_details` may capture L3-B, Masa/PPh21 grids, L4, L10-A, L11-A, and financial-statement attachments. Only pilot-gated L3-B and verified Masa direct-grid boundaries report desktop progress.
 
@@ -32,15 +32,17 @@ In scope (implemented pilot):
 - Emit L3-B page progress during direct API acquisition only when
   desktop pilot flag `SPT_L3B_ATTACHMENT_PILOT=1` is set and detail source is
   `json-first`. Default transport unchanged.
+- After the existing fallback reset, emit verified DOM L3-B page counts with
+  mode `dom` and an unknown page total.
 - Emit PPN, PPh Unifikasi and PPh Pasal 21/26 direct-grid page progress from
   verified Masa acquisition in the existing desktop `json-first` path.
 - Show one current attachment or Masa grid in desktop progress panel.
 - Keep unknown totals unknown.
 - Bind events to job, reject stale events, protect terminal state.
 
-Remaining for #435:
-- Add DOM fallback page-counting producer (fallback reset exists, verified DOM
-  page counts not yet emitted).
+DOM fallback counts are cumulative pages for one verified DOM table capture.
+They never add to the earlier direct-API count, and unverified, stopped or
+portal-blocked boundaries emit no final attachment event.
 
 Out of scope:
 - L4, L10-A, L11-A, financial-statement attachments until own verified counters available.
@@ -119,7 +121,9 @@ Rules:
 - Never make extra network calls solely for progress.
 - When native L3-B gate fails and return enters DOM fallback, emit one
   bounded fallback reset (`attachment_done=0`, unknown total, `mode=fallback`)
-  at existing verified fallback boundary. Defer DOM page counting.
+  at the existing verified fallback boundary. Verified DOM L3-B pagination
+  then emits cumulative `mode=dom` page events with total `None`; the DOM row
+  total is not a page total. Defer DOM page counting for Masa direct-grid progress.
 - Masa direct-grid progress uses the family label and cumulative pages for the
   current verified grid. The direct `total` is the reviewed planned page count;
   the portal row total is not a page denominator. A failed initial natural seed
@@ -168,12 +172,13 @@ Before adding another attachment:
 - `Progress.attachment` rejects invalid counts and never reaches 100.
 - `parse_event` rejects invalid attachment keys and inconsistent counts.
 - `reduce_export` ignores foreign, terminal, stopping, and inconsistent attachment events.
-- Worker L3-B path emits attachment progress only at verified boundaries.
+- Worker L3-B direct and DOM fallback paths emit attachment progress only at
+  verified boundaries; fallback reset precedes DOM page events.
 - Masa producer tests cover family labels, cumulative page callbacks, unknown
   fallback totals, one fallback reset, failed seed/re-entry no double count,
   invalid events and reducer/UI rendering.
 - Stop or portal block emits no final attachment progress; verified page events
-  before cancellation remain bounded and are not completion.
+  before Stop remain bounded and are not a completion event.
 - UI renders unknown totals without fabrication.
 - Frozen Windows UX and source/frozen self-tests stay green.
 

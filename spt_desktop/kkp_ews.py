@@ -693,11 +693,6 @@ def _parse_row_period(value):
     return format_period_label(first_year, first_month, last_year, last_month), True
 
 
-def format_ews_period(value):
-    """Format a bound EWS row taxPeriodCode as an Indonesian period label."""
-    return _parse_row_period(value)[0]
-
-
 # Extract only bounded labelled case metadata inside the owned page. Never
 # return whole page text, scan filenames, or guess undocumented API fields.
 _EWS_SCOPE = r"""({caseUrl}) => {
@@ -945,10 +940,6 @@ def _scope_from_fields(downloads, fields, *, workbook_rows=None):
     else:
         raise EwsRefused('period')
     return downloads / f'{npwp} - {name}' / str(year)
-
-
-def case_output_scope(downloads, metadata):
-    return _scope_from_fields(downloads, _metadata_fields(metadata))
 
 
 class EwsReader:
