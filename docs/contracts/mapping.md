@@ -12,6 +12,10 @@ values into unlisted forms.
 
 Each admitted workbook must pass XLSX integrity checks and match the original exporter
 filename, a single complete return with physical form proof, the taxpayer, and the tax period.
+Before openpyxl loads a workbook, the worker checks the locked XML-only package. It bounds
+declared dimensions, physical rows and cells, expanded ranges, table extents, and workbook
+totals. An out-of-bounds template or resume index stops the merge. An out-of-bounds source
+return counts as unreadable; exceeding the combined source budget stops the merge.
 If `resume.xlsx` exists, it must have the same scope. The selected return must agree with any
 matching index entry on form type, receipt number, submission date, and successful capture.
 A missing, damaged, incomplete, or ambiguous latest amendment leaves its period blank; the
@@ -21,8 +25,11 @@ the template layout, formulas, and labels for the selected year.
 The worker writes a new workbook, keeps the source files and template, and reuses the
 template's styles, table slots, and calculations. Missing-period formulas suppress results
 that would otherwise display zero. It refuses overflow instead of truncating rows or silently
-changing formula ranges. The `Sumber` table lists admitted workbooks. The desktop reports
-success after the new file is published and opens it only on **Yes**.
+changing formula ranges. It also refuses duplicate populated L1-D accounts, populated
+accounts without a matching template slot for every value, duplicate displayed fiscal loss
+years, and losses with amounts outside the four displayed years. Older L7 placeholder rows
+with only blank or zero amounts are skipped. The `Sumber` table lists admitted workbooks.
+The desktop reports success after the new file is published and opens it only on **Yes**.
 
 ## Corporate approved templates, controls and footer bindings
 

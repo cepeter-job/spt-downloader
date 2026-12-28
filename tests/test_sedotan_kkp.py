@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 from pathlib import Path
 
@@ -107,22 +108,59 @@ def test_missing_or_corrupt_sedotan_is_not_loaded(tmp_path: Path):
     assert read_sources(tmp_path, '0000000000000001', 2025) == {}
 
 
-def _write_masa21(scope, model, amount):
+def _write_masa21(scope, model, amount, *, details=0):
     from coretax_exporter import workbook_proof
 
     run = fixture_run()
     run['records'] = [run['records'][2]]
-    run['records'][0]['meta']['Model SPT'] = model
+    record = run['records'][0]
+    record['meta']['Model SPT'] = model
     run['complete'] = True
     workbook = Workbook()
     workbook.active.title = 'Induk'
     workbook.active['B12'] = 'PPH PASAL 21 YANG DIPOTONG'
     workbook.active['B26'] = 'PAJAK PENGHASILAN PASAL 26 YANG DIPOTONG'
     workbook.active['D12'] = amount
+    if details:
+        record['sections'].append({'name': 'L-IA'})
+        sheet = workbook.create_sheet('L-IA')
+        sheet['D1'] = 'NOMOR BUKTI POTONG'
+        for number in range(1, details + 1):
+            sheet.append((number, '0000000000000002', 'Synthetic recipient', f'000{number}',
+                          '05-01-2025', '21-100-01', 500, 0.05, 25))
     workbook.properties.identifier = json.dumps(workbook_proof(run))
     folder = scope / 'SPT Masa 21'
     folder.mkdir(exist_ok=True)
-    workbook.save(folder / f'SPT_21_Januari 2025_{model}.xlsx')
+    path = folder / f'SPT_21_Januari 2025_{model}.xlsx'
+    workbook.save(path)
+    workbook.close()
+    return path
+
+
+def _write_badan(scope, *, account_rows=(), loss_rows=()):
+    from coretax_exporter import workbook_proof
+
+    run = fixture_run()
+    run['records'] = [run['records'][0]]
+    run['records'][0]['sections'].extend({'name': name} for name in ('L1-D', 'L7'))
+    run['complete'] = True
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'Induk'
+    sheet['A6'], sheet['B6'] = '1. NPWP', '0000000000000001'
+    sheet['A7'], sheet['B7'] = '2. Nama', 'Synthetic Badan'
+    sheet['A17'], sheet['B17'] = 'Penghasilan Neto Fiskal sebelum Fasilitas Pajak', 240
+    sheet['A26'], sheet['B26'] = 'PPh yang Kurang/Lebih Bayar', -15
+    accounts = workbook.create_sheet('L1-D')
+    accounts.append(('KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL'))
+    for row in account_rows:
+        accounts.append(row)
+    losses = workbook.create_sheet('L7')
+    losses['A2'] = 'NO.'
+    for number, (year, amount, used, remaining) in enumerate(loss_rows, 1):
+        losses.append((number, str(year), amount, None, None, None, None, used, remaining))
+    workbook.properties.identifier = json.dumps(workbook_proof(run))
+    workbook.save(scope / 'SPT_Badan_Januari - Desember 2025_Normal.xlsx')
     workbook.close()
 
 
@@ -202,12 +240,17 @@ def _template(path):
     workbook['Induk']['B4'] = 'Nama'
     workbook['Induk']['D4'] = 'NPWP'
     workbook['Induk']['C4'] = 'Sample Name'
+    workbook['Akun']['B6'] = '4101'
+    workbook['Akun']['D6'] = 900
+    workbook['Akun']['B50'] = '1101'
+    workbook['Badan']['C39'] = 800
     workbook['PPh 21']['D15'] = 800
     workbook['PPh 21']['E15'] = 900
     workbook['PPh 21']['E17'] = '=E14-E15-E16'
     workbook['PPh 21']['P15'] = '=SUM(D15:O15)'
     workbook['PPh 21']['D15'].number_format = '#,##0'
     workbook['PPh 21'].freeze_panes = 'D5'
+    workbook['BP 21']['E4'].number_format = 'dd-mm-yyyy'
     workbook.save(path)
     workbook.close()
 
@@ -218,7 +261,7 @@ def test_merge_publishes_new_workbook_from_latest_intact_spt(tmp_path):
     scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
     scope.mkdir(parents=True)
     _write_masa21(scope, 'Normal', 600)
-    _write_masa21(scope, 'Amendment 002', 0)
+    _write_masa21(scope, 'Amendment 002', 0, details=1)
     template, output = tmp_path / 'template.xlsx', tmp_path / 'merge.xlsx'
     _template(template)
     original = template.read_bytes()
@@ -238,7 +281,11 @@ def test_merge_publishes_new_workbook_from_latest_intact_spt(tmp_path):
         assert workbook['Induk']['C4'].value is None
         assert workbook['Sumber']['E4'].value == 'Pembetulan'
         assert workbook['Sumber']['F4'].value == 2
-        assert workbook['BP 21']['B4'].value is None
+        detail = workbook['BP 21']
+        assert [detail[f'{column}4'].value for column in 'CDEFGHIJK'] == [
+            'L-IA', '0001', datetime(2025, 1, 5), '21-100-01', 500, 0.05, 25,
+            'Synthetic recipient', '0000000000000002',
+        ]
     finally:
         workbook.close()
     published = output.read_bytes()
@@ -266,3 +313,140 @@ def test_merge_clears_template_when_no_return_is_available(tmp_path):
         assert workbook['Sumber']['B4'].value is None
     finally:
         workbook.close()
+
+
+@pytest.fixture
+def merge_paths(tmp_path):
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    template, output = tmp_path / 'template.xlsx', tmp_path / 'merge.xlsx'
+    _template(template)
+    return scope, template, output
+
+
+def test_merge_preserves_badan_values_and_blank_slots(merge_paths):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope, template, output = merge_paths
+    _write_badan(scope, account_rows=[('4101', 'Income', 250, 0, 10, None, None, None, None, 240),
+                                      ('1101', 'Cash', 70)],
+                 loss_rows=[(2020, 0, 0, 0), (2022, 15, 4, 11), (2025, 0, 0, 0)])
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output)
+    try:
+        assert workbook['Induk']['C4'].value == 'Synthetic Badan'
+        assert workbook['Akun']['D50'].value == 70
+        assert [workbook['Akun'][f'{column}6'].value for column in 'DEFGHIJK'] == [
+            250, 0, 10, None, None, None, None, 240,
+        ]
+        sheet = workbook['Badan']
+        assert (sheet['D17'].value, sheet['D24'].value) == (240, -15)
+        assert [sheet[f'{column}38'].value for column in 'BCDEF'] == [2022, 15, 4, 11, 'L7']
+        assert sheet['C39'].value is None
+        assert [sheet[f'{column}41'].value for column in 'BCDEF'] == [2025, 0, 0, 0, 'L7']
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize(('accounts', 'losses', 'reason'), [
+    ([('9999', 'Unknown', 0)], [], 'account has no KKP slot'),
+    ([('4101', 'First', 0), ('4101', 'Second', 5)], [], 'Duplicate populated account'),
+    ([('1101', 'Cash', 8, 1)], [], 'account has no KKP slot'),
+    ([], [(2022, 0, 0, 0), (2022, 10, 7, 3)], 'Duplicate fiscal loss year'),
+    ([], [(2021, 10, 7, 3)], 'Fiscal loss has no KKP slot'),
+])
+def test_merge_refuses_badan_data_without_a_unique_slot(merge_paths, accounts, losses, reason):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope, template, output = merge_paths
+    _write_badan(scope, account_rows=accounts, loss_rows=losses)
+    original = template.read_bytes()
+
+    with pytest.raises(ValueError, match=reason):
+        merge_sedotan(scope, template, output)
+
+    assert not output.exists()
+    assert template.read_bytes() == original
+
+
+def test_merge_refuses_monthly_detail_overflow(merge_paths):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope, template, output = merge_paths
+    _write_masa21(scope, 'Normal', 50, details=2)
+
+    with pytest.raises(ValueError, match='row capacity exceeded'):
+        merge_sedotan(scope, template, output)
+
+    assert not output.exists()
+
+
+@pytest.mark.parametrize('layout', ['merge', 'table', 'cell'])
+def test_merge_rejects_template_above_layout_budget(merge_paths, monkeypatch, layout):
+    from spt_desktop import sedotan_kkp_package
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope, template, output = merge_paths
+    monkeypatch.setattr(sedotan_kkp_package, '_MAX_ROWS', 60)
+    if layout == 'merge':
+        monkeypatch.setattr(sedotan_kkp_package, '_MAX_MERGED_CELLS', 500)
+    elif layout == 'table':
+        monkeypatch.setattr(sedotan_kkp_package, '_MAX_RANGE_CELLS', 500)
+    workbook = load_workbook(template)
+    try:
+        if layout == 'merge':
+            workbook['Induk'].merge_cells('A12:Z31')
+        elif layout == 'table':
+            next(iter(workbook['Faktur'].tables.values())).ref = 'B3:N42'
+        else:
+            workbook['Induk']['A61'] = 'Outside the supported rows'
+        workbook.save(template)
+    finally:
+        workbook.close()
+
+    with pytest.raises(ValueError, match='XLSX layout exceeds'):
+        merge_sedotan(scope, template, output)
+
+    assert not output.exists()
+
+
+def test_merge_leaves_latest_source_blank_above_layout_budget(merge_paths, monkeypatch):
+    from spt_desktop import sedotan_kkp_package
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope, template, output = merge_paths
+    monkeypatch.setattr(sedotan_kkp_package, '_MAX_ROWS', 60)
+    _write_masa21(scope, 'Normal', 300)
+    latest = _write_masa21(scope, 'Amendment 002', 150)
+    workbook = load_workbook(latest)
+    try:
+        workbook['Induk']['A61'] = 'Outside the supported rows'
+        workbook.save(latest)
+    finally:
+        workbook.close()
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output)
+    try:
+        assert workbook['PPh 21']['D15'].value is None
+        assert workbook['Sumber']['B4'].value is None
+    finally:
+        workbook.close()
+
+
+def test_stop_after_staging_cleans_up_without_publishing(merge_paths):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope, template, output = merge_paths
+
+    def stopped():
+        return any(output.parent.glob('.spt-merge-*/result.xlsx'))
+
+    with pytest.raises(InterruptedError):
+        merge_sedotan(scope, template, output, cancelled=stopped)
+
+    assert not output.exists()
+    assert not list(output.parent.glob('.spt-merge-*'))

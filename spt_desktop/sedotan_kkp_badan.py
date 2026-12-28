@@ -91,20 +91,44 @@ def _entertainment(sheet):
             yield (_date(day), *rest, row)
 
 
-def _account_values(target, source):
-    values = {}
+def _four_digits(value):
+    text = _id(value)
+    return text if isinstance(text, str) and re.fullmatch(r'[0-9]{4}', text) else None
+
+
+def _account_slots(target):
+    slots = {}
+    for row in range(6, 101):
+        code = _four_digits(_value(target, f'B{row}'))
+        if code is not None:
+            if code in slots:
+                raise ValueError('Duplicate account slot in KKP template')
+            slots[code] = (row, 8 if row <= 39 else 1)
+    return slots
+
+
+def _source_accounts(source):
+    accounts = {}
     if source is not None and _get(source, 1, 'ABC') == ('KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL'):
         for row in range(2, source.max_row + 1):
-            code = _id(_value(source, f'A{row}'))
-            if isinstance(code, str) and re.fullmatch(r'[0-9]{4}', code):
-                values[code] = _get(source, row, 'CDEFGHIJ')
-    for row in range(6, 101):
-        code = _value(target, f'B{row}')
-        if not isinstance(code, str) or not re.fullmatch(r'[0-9]{4}', code):
-            continue
-        columns = 8 if row <= 39 else 1
-        entries = values.get(code, (None,) * 8)
-        for column, value in enumerate(entries[:columns], 4):
+            code = _four_digits(_value(source, f'A{row}'))
+            if code is not None:
+                entries = _get(source, row, 'CDEFGHIJ')
+                if any(value is not None for value in entries):
+                    if code in accounts:
+                        raise ValueError('Duplicate populated account in L1-D')
+                    accounts[code] = entries
+    return accounts
+
+
+def _account_values(target, source):
+    slots = _account_slots(target)
+    accounts = _source_accounts(source)
+    for code, entries in accounts.items():
+        if code not in slots or any(value is not None for value in entries[slots[code][1]:]):
+            raise ValueError('Populated L1-D account has no KKP slot for all values')
+    for code, (row, width) in slots.items():
+        for column, value in enumerate(accounts.get(code, (None,) * 8)[:width], 4):
             _put(target.cell(row, column), value)
 
 
@@ -152,6 +176,23 @@ def _modal(target, equity, debt, foreign, year):
     _debt_and_capital(target, debt)
 
 
+def _loss_rows(sheet, year):
+    by_year = {}
+    for row in _blocks(sheet, 'A', 'NO.'):
+        text = _four_digits(_value(sheet, f'B{row}'))
+        fiscal_year = int(text) if text is not None else None
+        if fiscal_year is None or not year - 3 <= fiscal_year <= year:
+            # L7 includes older empty/zero rows as placeholders.
+            if any(value is not None and (type(value) not in (int, float) or value != 0)
+                   for value in _get(sheet, row, 'CDEFGHI')):
+                raise ValueError('Fiscal loss has no KKP slot')
+            continue
+        if fiscal_year in by_year:
+            raise ValueError('Duplicate fiscal loss year in L7')
+        by_year[fiscal_year] = (fiscal_year, *_get(sheet, row, 'CHI'), 'L7')
+    return (by_year.get(yr, (None,) * 5) for yr in range(year - 3, year + 1))
+
+
 def _final_and_losses(target, annual, year):
     final = _form(annual, 'L4')
     final_rows = [row for row in _blocks(final, 'C', 'KODE OBJEK PAJAK', key='C',
@@ -163,14 +204,7 @@ def _final_and_losses(target, annual, year):
         return name, code, basis, fraction if valid else None, tax
 
     _region(target, 34, 34, 2, 5, (final_entry(row) for row in final_rows))
-    losses = _form(annual, 'L7')
-    by_year = {}
-    for row in _blocks(losses, 'A', 'NO.'):
-        fiscal_year = _value(losses, f'B{row}')
-        text = _id(fiscal_year)
-        if isinstance(text, str) and re.fullmatch(r'[0-9]{4}', text):
-            by_year[int(text)] = (int(text), *_get(losses, row, 'CHI'), 'L7')
-    _region(target, 38, 41, 2, 5, (by_year.get(yr, (None,) * 5) for yr in range(year - 3, year + 1)))
+    _region(target, 38, 41, 2, 5, _loss_rows(_form(annual, 'L7'), year))
     _put(target['D37'], f'Dipakai {year}')
     _put(target['E37'], f'Untuk {year + 1}')
 

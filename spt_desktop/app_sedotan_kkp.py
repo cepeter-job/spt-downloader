@@ -72,7 +72,7 @@ class _SedotanMergeMixin:
             try:
                 success = self.controller.merge_sedotan(scope, template, output, cancelled=cancelled.is_set)
             except (OSError, ValueError, RuntimeError):
-                pass
+                success = False
             finally:
                 outcomes.put(success)
 

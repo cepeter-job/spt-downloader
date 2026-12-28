@@ -10,7 +10,7 @@ import re
 import sys
 import tempfile
 import threading
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 from zlib import error as ZipError
 
 from openpyxl import load_workbook
@@ -20,9 +20,9 @@ from openpyxl.utils.exceptions import InvalidFileException
 from coretax_exporter import read_workbook_proof, workbook_groups
 from coretax_resume_layout import summary_scope
 from spt_desktop.audit_program_resume import _period_from_masa
-from spt_desktop.output import _directories, _safe_path
 from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_replace
 from spt_desktop.paths import reject_windows_device_component
+from spt_desktop.sedotan_kkp_package import check_package
 from spt_desktop.sedotan_kkp_projection import populate
 
 _FAMILIES = {
@@ -60,24 +60,25 @@ class IndexEntry:
                                               'Nomor Bukti Penerimaan', 'Tanggal Submit SPT')))
 
 
+class _SourceBudgetExceeded(ValueError):
+    pass
+
+
+@dataclass
+class _SourceBudget:
+    remaining_bytes: int = 64 * 1024 * 1024
+    remaining_cells: int = 500_000
+
+    def consume(self, size, cells):
+        if size > self.remaining_bytes or cells > self.remaining_cells:
+            raise _SourceBudgetExceeded('Combined SPT workbooks exceed the KKP merge budget')
+        self.remaining_bytes -= size
+        self.remaining_cells -= cells
+
+
 def _check_cancel(cancelled):
     if cancelled():
         raise InterruptedError('KKP merge cancelled')
-
-
-def _check_package(stream, *, template=False):
-    with ZipFile(stream) as archive:
-        entries = archive.infolist()
-        names = [entry.filename.casefold() for entry in entries]
-        if (len(names) != len(set(names)) or len(names) > 200
-                or sum(entry.file_size for entry in entries) > 64 * 1024 * 1024
-                or any(entry.compress_type not in (0, 8) for entry in entries)
-                or archive.testzip() is not None):
-            raise ValueError('Invalid XLSX package')
-        if template and any(name.startswith(('xl/externallinks/', 'xl/drawings/', 'xl/pivottables/',
-                                             'xl/embeddings/', 'xl/vba')) for name in names):
-            raise ValueError('Unsupported KKP template parts')
-    stream.seek(0)
 
 
 def _month(family, period, year):
@@ -102,10 +103,12 @@ def _rank(model):
     return None
 
 
-def _read_return(path, scope, npwp, year, family):
+def _read_return(path, scope, npwp, year, family, budget):
+    from spt_desktop.output import _safe_path
+
     with ExitStack() as cleanup:
         with locked_file(_safe_path(path)) as stream:
-            _check_package(stream)
+            budget.consume(*check_package(stream))
             workbook = load_workbook(stream, keep_links=False)
         cleanup.callback(workbook.close)
         proof = read_workbook_proof(workbook)
@@ -139,7 +142,7 @@ def _indexed_candidates(scope, npwp, year):
     index_path = scope / 'resume.xlsx'
     try:
         with locked_file(index_path) as stream:
-            _check_package(stream)
+            check_package(stream)
             workbook = load_workbook(stream, read_only=True, keep_links=False)
             try:
                 proof = summary_scope(workbook)
@@ -196,6 +199,7 @@ def read_sources(scope, npwp, year, *, cancelled=lambda: False):
 
 
 def _verified_sources(candidates, index, scope, npwp, year, cancelled):
+    budget = _SourceBudget()
     with ExitStack() as cleanup:
         available = {}
         for key, paths in candidates.items():
@@ -204,7 +208,7 @@ def _verified_sources(candidates, index, scope, npwp, year, cancelled):
             latest = [path for path, rank in paths.items() if rank == highest]
             if len(latest) != 1:
                 continue
-            match = _read_indexed_return(latest[0], index, scope, npwp, year, key, highest)
+            match = _read_indexed_return(latest[0], index, scope, npwp, year, key, highest, budget)
             if match is not None:
                 cleanup.callback(match.workbook.close)
                 available[key] = match
@@ -212,12 +216,14 @@ def _verified_sources(candidates, index, scope, npwp, year, cancelled):
     return available
 
 
-def _read_indexed_return(path, index, scope, npwp, year, key, highest):
+def _read_indexed_return(path, index, scope, npwp, year, key, highest, budget):
     entries = index.get(path, ())
     if entries and (len(entries) != 1 or entries[0].status != 'OK'):
         return None
     try:
-        result = _read_return(path, scope, npwp, year, key[0])
+        result = _read_return(path, scope, npwp, year, key[0], budget)
+    except _SourceBudgetExceeded:
+        raise
     except _UNREADABLE:
         return None
     if result is None:
@@ -230,7 +236,7 @@ def _read_indexed_return(path, index, scope, npwp, year, key, highest):
 
 
 def _verify_staged(stream, expected):
-    _check_package(stream)
+    check_package(stream)
     workbook = load_workbook(stream, read_only=True, keep_links=False)
     try:
         if workbook.sheetnames != expected.sheetnames or workbook['Induk']['E4'].value != expected['Induk']['E4'].value:
@@ -240,6 +246,8 @@ def _verify_staged(stream, expected):
 
 
 def _publish(workbook, output, held, cancelled):
+    from spt_desktop.output import _directories
+
     workbook.properties = DocumentProperties()
     workbook.calculation.fullCalcOnLoad = True
     with tempfile.TemporaryDirectory(prefix='.spt-merge-', dir=output.parent) as staging:
@@ -258,7 +266,7 @@ def _publish(workbook, output, held, cancelled):
 
 def _populate_template(template, sources, npwp, year, output, held, cancelled):
     with locked_file(template) as stream:
-        _check_package(stream, template=True)
+        check_package(stream, template=True)
         workbook = load_workbook(stream, keep_links=False, rich_text=True)
     try:
         populate(workbook, sources, npwp, year)
@@ -282,6 +290,8 @@ def _validate_paths(scope, template, output):
 
 
 def merge_sedotan(scope, template, output, *, cancelled=lambda: False):
+    from spt_desktop.output import _directories, _safe_path
+
     _check_cancel(cancelled)
     scope, template, output = map(_safe_path, (scope, template, output))
     npwp, year = _validate_paths(scope, template, output)
