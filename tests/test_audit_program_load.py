@@ -772,9 +772,10 @@ def test_worker_post_readback_must_refuse_duplicate_detail_codes(
 
 
 def test_decode_techniques_refuses_repeated_codes():
+    from spt_desktop.audit_program_api import AuditProgramRefused
     from spt_desktop.audit_program_payload import _decode_techniques
 
-    with pytest.raises(Exception, match='mapping'):
+    with pytest.raises(AuditProgramRefused, match='mapping'):
         _decode_techniques(['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_14'])
 
 
