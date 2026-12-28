@@ -1404,6 +1404,8 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._audit_program_save=False
         self._audit_program_save_consent=False
         self._kkp_write_consent=False
+        self._kkp_processed=None
+        self._kkp_total=None
 
     def read_resume_rows(self, npwp, year, *, cancelled=lambda: False):
         """Run one bounded read-only resume-reader worker for the suggest action.
