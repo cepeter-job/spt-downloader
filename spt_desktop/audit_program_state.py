@@ -5,12 +5,13 @@ The editor window previously repeated the combined guard
 and re-derived button states in several mixins. This module owns that state
 explicitly so every enable/disable outcome is unit-testable headless.
 
-``Phase`` covers the busy dimension (idle, loading, posting, syncing). Catalog
-recovery is a state beside the phase, not a phase replacement: a confirmed
-live load may run while recovery is active and a refused load keeps recovery,
-so collapsing both into one enum would lose that behavior. The editor dialog
-is an orthogonal flag: it never changes widget states, it only refuses
-actions, exactly like the previous repeated guard.
+``Phase`` covers the busy dimension (idle, loading, posting, syncing, and a
+cancellable local resume read). Catalog recovery is a state beside the phase,
+not a phase replacement: a confirmed live load may run while recovery is
+active and a refused load keeps recovery, so collapsing both into one enum
+would lose that behavior. The editor dialog is an orthogonal flag: it never
+changes widget states, it only refuses actions, exactly like the previous
+repeated guard.
 """
 
 import enum
@@ -23,6 +24,7 @@ class Phase(enum.Enum):
     LOADING = 'loading'
     POSTING = 'posting'
     SYNCING = 'syncing'
+    RESUME_READING = 'resume_reading'
 
 
 ACTIONS = frozenset({
@@ -83,6 +85,9 @@ class AuditProgramEditorState:
 
     def begin_sync(self):
         self._phase = Phase.SYNCING
+
+    def begin_resume_read(self):
+        self._phase = Phase.RESUME_READING
 
     def end_phase(self):
         self._phase = Phase.IDLE

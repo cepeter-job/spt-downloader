@@ -33,6 +33,7 @@ from .kkp_plan import preview_digest
 from .kkp_window import KkpWindow
 from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .audit_program_window import AuditProgramWindow
+from .app_resume_reader import _ResumeReadMixin
 from . import update_notice
 
 # Maintainer-approved personal OneDrive within the organizational Microsoft 365
@@ -1005,6 +1006,7 @@ class _KkpWindowsMixin:
             editor.lift()
             editor.focus_lastfor().focus_set()
             return
+        self._ensure_resume_scope_traces()
         self._audit_program_window = AuditProgramWindow(
             self.root, self._close_audit_program,
             start_load=self._start_audit_program, stop_load=self.stop,
@@ -1012,7 +1014,9 @@ class _KkpWindowsMixin:
             start_save=self._start_audit_program_save,
             catalog=load_audit_program_catalog(self.workspace),
             catalog_loader=lambda: load_audit_program_catalog(self.workspace),
-            year=self.year.get())
+            year=self.year.get(),
+            resume_reader=self._start_resume_read,
+            resume_scope=self._resume_scope)
 
     def _start_audit_program(self, url):
         return self._start_audit_program_job(url, sync_catalog=False)
@@ -1055,6 +1059,8 @@ class _KkpWindowsMixin:
         return True
 
     def _close_audit_program(self):
+        # Closing the editor cancels and reaps an in-flight resume read.
+        self._cancel_resume_read()
         editor = self._audit_program_window
         if (editor is not None and self.controller.active
                 and getattr(self.controller, 'operation', '') == 'audit_program'
@@ -1501,10 +1507,14 @@ class _JobControlMixin:
         self.stop_button.focus_set()
 
     def stop(self):
+        # The editor's Stop reaches the controller through this path; an
+        # in-flight resume read is not a controller job, so it is cancelled
+        # and reaped here explicitly.
+        resume_cancelled = self._cancel_resume_read()
         job_id = getattr(self.controller, 'job_id', None)
         if not self.controller.active:
             self._close_interaction()
-            return
+            return True if resume_cancelled else None
         if getattr(self.controller, 'operation', '') == 'kkp':
             if self.controller.stop() is False:
                 self.stop_button.state(['disabled'])
@@ -1641,6 +1651,9 @@ class _LifecycleMixin:
         if self._disposed:
             return
         self._disposed = True
+        # Cancel/reap resume reads, remove scope traces and cancel Tk callbacks;
+        # pending outcomes are discarded by the poll callback through _disposed.
+        self._dispose_resume_reads()
         self._close_tool_scope_dialog()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
@@ -1679,6 +1692,10 @@ class _LifecycleMixin:
                 # Root teardown may already have removed the pending callback.
                 pass
             self._update_after = None
+        self._dispose_update_dialog()
+        self.view.dispose()
+
+    def _dispose_update_dialog(self):
         if self._update_dialog is not None:
             try:
                 self._update_dialog.destroy()
@@ -1686,7 +1703,6 @@ class _LifecycleMixin:
                 # Root teardown may already have destroyed this widget.
                 pass
             self._update_dialog = None
-        self.view.dispose()
 
     def request_close(self):
         if self._disposed or self._manual_prune_busy:
@@ -2667,6 +2683,7 @@ class App(
         _IncompleteCleanupMixin,
         _ToolWindowsMixin,
         _KkpWindowsMixin,
+        _ResumeReadMixin,
         _KkpEwsMixin,
         _KkpEwsUploadMixin,
         _KkpEwsUploadConfirmMixin,
@@ -2699,6 +2716,7 @@ class App(
         self._kkp_dialog = None
         self._kkp_catalog_dialog = None
         self._audit_program_window = None
+        self._resume_read_cancel = None
         self._settings_dialog=None
         self._credential_status=None
         self._settings_close=None
