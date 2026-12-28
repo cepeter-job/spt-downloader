@@ -287,7 +287,8 @@ draft text and unknown tokens are still refused by payload mapping. The
 `DetailTujuanTeknikDanProsedurPemeriksaans` rows as a multi-row table with
 add/edit/delete actions and a validated row dialog for the activity purpose,
 a multi-select catalog technique list (stored as semicolon-separated draft
-text, mapped back to stable codes in the payload), and the audit procedure
+text, mapped back to stable codes in the payload and in schema version 2
+saves), and the audit procedure
 text; a row requires a non-empty activity purpose. The
 Rencana Peminjaman tab presents **Rencana Buku, Catatan, dan Dokumen yang Akan
 Dipinjam** as a multi-row table with add/edit/delete actions and a validated
@@ -306,7 +307,11 @@ null-code value matches a catalog caption or a raw catalog key (an API code
 string), instead of falling back to caption or key matching that a refreshed
 catalog could silently remap to a replacement code; the editor message tells
 the operator to re-select the value
-or run **Sync Data Coretax** first. Version 1 files carry no digest and keep
+or run **Sync Data Coretax** first. Detail Tujuan technique pairs are held to
+the same custody and are stricter: a saved detail row stores every technique
+as a `{code, caption}` pair, a save refuses a technique token outside the
+catalog, and a load refuses a detail technique pair with a missing code or a
+caption-only `null` code. Version 1 files carry no digest and keep
 their caption resolution unchanged.
 The Lampiran tab is the entry point for the
 separately authorized upload workflow. Until that workflow is implemented, the
@@ -334,6 +339,8 @@ Coretax can never be silently deleted by the overlay. The confirmation request
 also carries an added/removed/changed row-count diff between the loaded
 overlay-relevant `Data` fields and the fresh record (counts only, never raw
 values), and the confirmation dialog shows that diff line. The dialog also
+summarizes the proposed write scope including the Detail Tujuan row count.
+The dialog also
 shows a non-blocking pre-post checklist of counts only — positions without
 method/procedure/PIC, selected working papers without positions, and an empty
 borrow list — plus a line noting that the business-process and attachment
@@ -354,7 +361,8 @@ accepted as a documented race; the read-back verification and provenance
 invalidation below are the compensating controls. The worker does
 not retry and sends no write when confirmation is declined. On an `ok` outcome
 it reads the form back through the reviewed form-load route and compares the
-reviewed period, working-paper, position, and borrow-document fields against
+reviewed period, working-paper, position, borrow-document, and Detail Tujuan
+fields against
 the draft, and also compares the read-back's exact confirmed `Taxpayer`/`Tin`
 identity and every preserved non-overlay `Data` field against the original
 verified view. Only a matching read-back is `COMPLETE`. Uncertain, malformed,

@@ -487,6 +487,7 @@ class _SaveApi:
     view_payload = None
     readback_mismatch = False
     readback_document_mismatch = False
+    readback_detail_drift = None
     readback_taxpayer = None
     readback_tin = None
     readback_protected = False
@@ -516,6 +517,8 @@ class _SaveApi:
             readback['Data']['EndTaxablePeriod'] = '12122024'
         if self.readback_document_mismatch:
             readback['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = []
+        if self.readback_detail_drift is not None:
+            self.readback_detail_drift(readback['Data'])
         if self.readback_taxpayer is not None:
             readback['Data']['Taxpayer'] = self.readback_taxpayer
         if self.readback_tin is not None:
@@ -535,7 +538,8 @@ class _SaveApi:
 
 def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_mismatch=False, documents=None,
-                     readback_document_mismatch=False, readback_taxpayer=None,
+                     readback_document_mismatch=False, readback_detail_drift=None,
+                     readback_taxpayer=None, detail_rows=None,
                      readback_tin=None, readback_protected=False, close_error=None,
                      view_drift=None, consent_drift=None, reply_draft=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -551,6 +555,10 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     authoritative = payload_draft()
     if documents is not None:
         authoritative = payload_draft(documents_to_borrow=documents)
+    if detail_rows is not None:
+        from dataclasses import replace
+
+        authoritative = replace(authoritative, detail_rows=detail_rows)
     record = draft_to_record(authoritative)
     events, requests_seen, self_closed = [], [], []
     folder = tmp_path / 'requests'
@@ -572,6 +580,7 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         views = []
         readback_mismatch = False
         readback_document_mismatch = False
+        readback_detail_drift = None
         readback_taxpayer = None
         readback_tin = None
         readback_protected = False
@@ -584,6 +593,9 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     ConfiguredApi.view_payload = staticmethod(view_payload)
     ConfiguredApi.readback_mismatch = readback_mismatch
     ConfiguredApi.readback_document_mismatch = readback_document_mismatch
+    ConfiguredApi.readback_detail_drift = (
+        staticmethod(readback_detail_drift)
+        if readback_detail_drift is not None else None)
     ConfiguredApi.readback_taxpayer = readback_taxpayer
     ConfiguredApi.readback_tin = readback_tin
     ConfiguredApi.readback_protected = readback_protected
@@ -683,6 +695,35 @@ def test_worker_post_overlays_borrow_documents_and_verifies_readback(tmp_path, m
     assert code == 2 and closed == [True]
     assert len(saved) == 1 and len(views) == 3
     assert events[-1]['status'] == 'PARTIAL'
+
+
+@pytest.mark.parametrize(('drift', 'label'), [
+    (lambda data: data.__setitem__(
+        'DetailTujuanTeknikDanProsedurPemeriksaans', []), 'missing'),
+    (lambda data: data['DetailTujuanTeknikDanProsedurPemeriksaans'][0].__setitem__(
+        'ActivityPurpose', 'Changed purpose'), 'changed'),
+    (lambda data: data['DetailTujuanTeknikDanProsedurPemeriksaans'].append(
+        {'ActivityPurpose': 'Extra purpose', 'AuditTechniques1s': [],
+         'AuditProcedures1': None}), 'extra'),
+])
+def test_worker_post_readback_must_match_detail_rows(
+        tmp_path, monkeypatch, drift, label):
+    from spt_desktop.audit_program import AuditDetail
+
+    loaded_rows = (AuditDetail('Loaded purpose', 'Wawancara', 'Loaded procedure'),)
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path / label, detail_rows=loaded_rows,
+        readback_detail_drift=drift)
+    assert code == 2 and closed == [True]
+    assert len(saved) == 1 and len(views) == 3
+    assert saved[0]['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] == [
+        {'ActivityPurpose': 'Loaded purpose',
+         'AuditTechniques1s': ['AUDIT_TECHNIQUES_14'],
+         'AuditProcedures1': 'Loaded procedure'},
+    ]
+    assert events[-1]['status'] == 'PARTIAL'
+    assert events[-1]['message'].startswith(
+        'Hasil posting Program Pemeriksaan belum dapat dipastikan.')
 
 
 @pytest.mark.parametrize(('changes', 'label'), [

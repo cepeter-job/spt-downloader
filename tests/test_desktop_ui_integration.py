@@ -524,7 +524,9 @@ def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkey
 def test_audit_program_post_confirmation_shows_checklist_and_local_note(
         window, monkeypatch):
     from spt_desktop import audit_program_window
-    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS
+    from spt_desktop.audit_program import (
+        AuditDetail, AuditDraft, AuditPosition, WORKING_PAPERS,
+    )
 
     root, app, _, _ = window
     app.show_audit_program()
@@ -536,6 +538,7 @@ def test_audit_program_post_confirmation_shows_checklist_and_local_note(
         working_papers=(paper, other),
         positions=(AuditPosition(paper, 'SPT PPh Badan Rupiah',
                                  'EWS_SDT_SD_TOT01_ACC01'),),
+        detail_rows=(AuditDetail('Tujuan sintetis', 'Wawancara', ''),),
     )
     editor._post_draft = draft
     editor._state.begin_post()
@@ -547,6 +550,11 @@ def test_audit_program_post_confirmation_shows_checklist_and_local_note(
         {'diff': {'added': 0, 'removed': 0, 'changed': 0},
          'tin': '01.234.567.8-999.000', 'taxpayer': 'PT Uji'}) == {'confirm': False}
     assert editor._post_confirmed is False
+    assert format_text('audit_program.post_confirm_body',
+                       case_url=draft.case_url, tin='01.234.567.8-999.000',
+                       taxpayer='PT Uji', period_start='2025-01',
+                       period_end='2025-12', papers='; '.join(draft.working_papers),
+                       positions=1, details=1) in captured['body']
     assert copy_text('audit_program.post_confirm_checklist',
                      incomplete_positions=1, empty_papers=1, empty_borrow=1) in captured['body']
     assert copy_text('audit_program.post_confirm_local') in captured['body']
@@ -774,6 +782,7 @@ def test_audit_program_display_only_selection_survives_gestures_on_a_loaded_subs
     # The same immutability holds in a busy phase.
     editor._state.begin_load()
     editor._apply_editor_state()
+    assert editor.detail_table.instate(['disabled'])
     for sequence, kwargs in (('<Button-1>', {}), ('<space>', {}),
                              ('<Control-Home>', {}), ('<<SelectAll>>', {})):
         editor.paper_list.event_generate(sequence, **kwargs)
@@ -782,6 +791,7 @@ def test_audit_program_display_only_selection_survives_gestures_on_a_loaded_subs
     assert editor._snapshot().working_papers == draft.working_papers
     editor._state.end_phase()
     editor._apply_editor_state()
+    assert not editor.detail_table.instate(['disabled'])
     # A programmatic rebuild (the guarded helper) restores the same subset.
     editor._populate(draft)
     root.update()

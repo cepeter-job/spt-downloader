@@ -358,7 +358,8 @@ The first tab holds the case link and case metadata.
   posting.** when Coretax changed any of those fields after the load, so newer
   rows from a colleague can never be silently deleted. The confirmation dialog
   also shows how many rows Coretax added, removed, or changed since the load
-  (counts only, never row contents), a non-blocking checklist of counts —
+  (counts only, never row contents), summarizes the proposed write scope
+  including the Detail Tujuan row count, a non-blocking checklist of counts —
   positions without method/procedure/PIC, selected working papers without
   positions, and an empty borrow list — and a line noting that the
   business-process and attachment notes are local-only and are not posted.
@@ -367,7 +368,8 @@ The first tab holds the case link and case metadata.
   and refuses with the same message before any write when Coretax changed
   during the dialog; it never retries. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
-  to verify the reviewed fields including borrow-document rows, the confirmed
+  to verify the reviewed fields including borrow-document and Detail Tujuan
+  rows, the confirmed
   taxpayer/TIN identity, and preserved non-overlay fields. Only a matching
   read-back is COMPLETE; an uncertain or mismatched result is PARTIAL and
   requires a fresh live load before retrying. Declining confirmation cancels

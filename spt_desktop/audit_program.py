@@ -127,6 +127,7 @@ _V2_RECORD_KEYS = frozenset({
     'documents_to_borrow', 'attachments', 'detail_rows',
 })
 _V2_POSITION_KEYS = frozenset(AuditPosition.__dataclass_fields__)
+_V2_DETAIL_KEYS = frozenset({'purpose', 'technique', 'procedure'})
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 
 
@@ -575,6 +576,33 @@ def _v2_position(position, papers, returns, methods, techniques):
     }
 
 
+def _required_technique_pairs(value, values):
+    """Strict detail-technique serialization: every token must own a code.
+
+    Unlike position techniques, a caption-only fallback would let a saved
+    detail row silently remap after catalog drift, so an unknown token
+    refuses the save instead of storing an unbound caption.
+    """
+    pairs = []
+    for token in re.split(r'[;\n]+', value):
+        token = token.strip()
+        if not token:
+            continue
+        code = _code_for(token, values)
+        if code is None:
+            raise AuditDraftError('detail')
+        pairs.append({'code': code, 'caption': values[code]})
+    return pairs
+
+
+def _v2_detail(detail, techniques):
+    return {
+        'purpose': detail.purpose,
+        'technique': _required_technique_pairs(detail.technique, techniques),
+        'procedure': detail.procedure,
+    }
+
+
 def _v2_record(draft, entries):
     """Convert one validated draft into the schema version 2 code-based record."""
     versions = _catalog_values(entries, 'document_versions', 'version')
@@ -599,7 +627,7 @@ def _v2_record(draft, entries):
         'business_process': draft.business_process,
         'documents_to_borrow': [asdict(document) for document in draft.documents_to_borrow],
         'attachments': draft.attachments,
-        'detail_rows': [asdict(detail) for detail in draft.detail_rows],
+        'detail_rows': [_v2_detail(detail, techniques) for detail in draft.detail_rows],
     }
 
 
@@ -694,6 +722,29 @@ def _v2_paper_captions(pairs, papers):
     return captions
 
 
+def _v2_detail_record(row, techniques):
+    """Resolve one schema version 2 detail row by its stable technique codes.
+
+    Caption-only technique pairs refuse: a stored caption without a code
+    could silently remap to whichever code now owns that caption after
+    catalog drift, so the operator must re-select the value explicitly.
+    """
+    if not isinstance(row, dict) or row.keys() != _V2_DETAIL_KEYS:
+        raise AuditDraftError('file')
+    if not _valid_text(row['purpose']) or not _valid_text(row['procedure']):
+        raise AuditDraftError('file')
+    if not isinstance(row['technique'], list) or not all(
+            _valid_pair(pair) for pair in row['technique']):
+        raise AuditDraftError('file')
+    tokens = []
+    for pair in row['technique']:
+        if pair['code'] is None or pair['code'] not in techniques:
+            raise AuditDraftError('detail')
+        tokens.append(techniques[pair['code']])
+    return {'purpose': row['purpose'], 'technique': '; '.join(tokens),
+            'procedure': row['procedure']}
+
+
 def _v2_to_record(record, entries):
     """Resolve one schema version 2 record back to the caption record shape."""
     if not isinstance(record, dict) or record.keys() not in (
@@ -721,7 +772,8 @@ def _v2_to_record(record, entries):
     # optional on read so existing local templates keep loading.
     if 'detail_rows' in record and not isinstance(record['detail_rows'], list):
         raise AuditDraftError('file')
-    details = _details_from_record(record.get('detail_rows', []))
+    details = [_v2_detail_record(row, techniques)
+               for row in record.get('detail_rows', [])]
     return {
         'case_url': record['case_url'],
         'document_version': versions[record['document_version']['code']],
@@ -735,7 +787,7 @@ def _v2_to_record(record, entries):
         'business_process': record['business_process'],
         'documents_to_borrow': [asdict(document) for document in documents],
         'attachments': record['attachments'],
-        'detail_rows': [asdict(detail) for detail in details],
+        'detail_rows': details,
     }
 
 

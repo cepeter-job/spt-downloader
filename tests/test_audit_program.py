@@ -120,6 +120,70 @@ def test_v2_round_trip_resolves_captions_by_code(tmp_path):
     assert loaded == original
 
 
+def test_v2_detail_rows_round_trip_through_technique_code_pairs(tmp_path):
+    import copy
+
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDetail, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    original = replace(draft(), detail_rows=(
+        AuditDetail('Tujuan sintetis', 'Wawancara; Konfirmasi', 'Prosedur sintetis'),))
+    save_draft(path, original)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    assert record['detail_rows'] == [
+        {'purpose': 'Tujuan sintetis',
+         'technique': [
+             {'code': 'AUDIT_TECHNIQUES_14', 'caption': 'Wawancara'},
+             {'code': 'AUDIT_TECHNIQUES_10', 'caption': 'Konfirmasi'}],
+         'procedure': 'Prosedur sintetis'}]
+    # A stale stored caption still resolves by its authoritative code.
+    renamed = copy.deepcopy(record)
+    renamed['detail_rows'][0]['technique'][0]['caption'] = 'Caption lama'
+    path.write_text(json.dumps(renamed), encoding='utf-8')
+    assert load_draft(path) == original
+
+
+def test_v2_load_refuses_detail_techniques_without_stable_codes(tmp_path):
+    import json
+
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDetail, AuditDraftError, load_draft, save_draft,
+    )
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, replace(draft(), detail_rows=(
+        AuditDetail('Tujuan sintetis', 'Wawancara', ''),)))
+    record = json.loads(path.read_text(encoding='utf-8'))
+    # A stored non-null code that left the catalog refuses the load.
+    record['detail_rows'][0]['technique'] = [
+        {'code': 'AUDIT_TECHNIQUES_REMOVED', 'caption': 'Wawancara'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='detail'):
+        load_draft(path)
+
+    # A caption-only pair could silently remap after catalog drift, so it
+    # refuses too even when the caption matches no current entry.
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['detail_rows'][0]['technique'] = [{'code': None, 'caption': 'Wawancara'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='detail'):
+        load_draft(path)
+
+
+def test_v2_save_refuses_detail_technique_tokens_outside_the_catalog(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDetail, AuditDraftError, save_draft
+
+    with pytest.raises(AuditDraftError, match='detail'):
+        save_draft(tmp_path / 'draft.json', replace(draft(), detail_rows=(
+            AuditDetail('Tujuan sintetis', 'Teknik tak dikenal', ''),)))
+
+
 def test_v2_load_refuses_codes_missing_from_catalog(tmp_path):
     from spt_desktop.audit_program import AuditDraftError, load_draft, save_draft
 

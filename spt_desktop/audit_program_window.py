@@ -420,7 +420,8 @@ class _AuditProgramLayout:
         self.notebook.state(editor_state)
         # The paper listbox is display-only for its whole life (disabled at
         # creation); no phase changes that.
-        for table in (self.position_table, self.uraian_table, self.document_table):
+        for table in (self.position_table, self.uraian_table, self.document_table,
+                      self.detail_table):
             table.state(editor_state)
         for box in self.notes.values():
             box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
@@ -2005,7 +2006,8 @@ class _AuditProgramPosting:
                            period_start=draft.period_start,
                            period_end=draft.period_end,
                            papers='; '.join(draft.working_papers),
-                           positions=len(draft.positions))
+                           positions=len(draft.positions),
+                           details=len(draft.detail_rows))
         body += '\n\n' + copy_text('audit_program.post_confirm_drift',
                                    added=diff['added'], removed=diff['removed'],
                                    changed=diff['changed'])

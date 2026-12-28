@@ -159,6 +159,7 @@ Nama WP: {taxpayer}
 Periode: {period_start} s.d. {period_end}
 Kertas kerja: {papers}
 Jumlah pos: {positions}
+Jumlah Detail Tujuan: {details}
 
 Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?</string>
   <string id="audit_program.post_confirm_drift">Perubahan di Coretax sejak data dimuat: baris ditambah {added}, dihapus {removed}, diubah {changed}.</string>

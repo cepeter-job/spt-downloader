@@ -192,6 +192,10 @@ def _document_key(document):
     return (document.document, document.remark)
 
 
+def _detail_key(detail):
+    return (detail.purpose, detail.technique, detail.procedure)
+
+
 def _reviewed_fields_match(actual, expected):
     return (actual.case_url == expected.case_url
             and actual.document_version == expected.document_version
@@ -202,7 +206,9 @@ def _reviewed_fields_match(actual, expected):
             and sorted(_position_key(item) for item in actual.positions)
             == sorted(_position_key(item) for item in expected.positions)
             and sorted(_document_key(item) for item in actual.documents_to_borrow)
-            == sorted(_document_key(item) for item in expected.documents_to_borrow))
+            == sorted(_document_key(item) for item in expected.documents_to_borrow)
+            and sorted(_detail_key(item) for item in actual.detail_rows)
+            == sorted(_detail_key(item) for item in expected.detail_rows))
 
 
 def _request_save_confirmation(requests, url, view_payload, diff):
