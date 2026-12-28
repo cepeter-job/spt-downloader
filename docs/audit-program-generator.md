@@ -369,7 +369,8 @@ The first tab holds the case link and case metadata.
   during the dialog; it never retries. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
   to verify the reviewed fields including borrow-document and Detail Tujuan
-  rows, the confirmed
+  rows (techniques compared as normalized stable-code lists, never caption
+  text), the confirmed
   taxpayer/TIN identity, and preserved non-overlay fields. Only a matching
   read-back is COMPLETE; an uncertain or mismatched result is PARTIAL and
   requires a fresh live load before retrying. Declining confirmation cancels

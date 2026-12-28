@@ -89,6 +89,13 @@ def _valid_label(value):
             and value.strip() == value and value.isprintable())
 
 
+def _valid_technique_caption(value):
+    # Technique selections are stored as '; '-joined caption text, so a
+    # separator-bearing caption could never be resolved back to one code;
+    # such entries never enter the catalog.
+    return _valid_label(value) and ';' not in value
+
+
 def _live(entry, now):
     if entry.valid_to is None:
         return True
@@ -147,12 +154,14 @@ def _reference_now(now):
     return now
 
 
-def _live_section_entries(entries, now):
+def _live_section_entries(entries, now, section):
     """Collect the live, validly captioned entries of one reference section."""
+    valid_caption = (_valid_technique_caption if section == 'techniques'
+                     else _valid_label)
     live = []
     skipped = 0
     for entry in entries:
-        if not _live(entry, now) or not _valid_label(entry.caption):
+        if not _live(entry, now) or not valid_caption(entry.caption):
             skipped += 1
             continue
         live.append(entry)
@@ -189,7 +198,8 @@ def _quarantined_values(live):
 
 def _section_values(reference, now, section):
     """Build one catalog section; return its values and the total skipped count."""
-    live, skipped = _live_section_entries(reference[REFERENCE_TYPES[section]], now)
+    live, skipped = _live_section_entries(
+        reference[REFERENCE_TYPES[section]], now, section)
     values, ambiguous = _quarantined_values(live)
     return values, skipped + ambiguous
 
@@ -233,14 +243,16 @@ def _validate(entries, *, complete):
         raise AuditCatalogError('catalog')
     if complete and set(entries) != set(SECTIONS):
         raise AuditCatalogError('catalog')
-    for values in entries.values():
+    for section, values in entries.items():
         if not isinstance(values, dict) or not values:
             raise AuditCatalogError('catalog')
+        valid_caption = (_valid_technique_caption if section == 'techniques'
+                         else _valid_label)
         captions = set()
         for code, caption in values.items():
             if (not isinstance(code, str) or code != code.strip()
                     or not _CODE.fullmatch(code)
-                    or not _valid_label(caption) or caption in captions
+                    or not valid_caption(caption) or caption in captions
                     or (caption in values and caption != code)):
                 # A caption equal to a different active key would let caption
                 # lookup resolve that key to the wrong code; a caption equal

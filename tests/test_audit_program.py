@@ -146,8 +146,6 @@ def test_v2_detail_rows_round_trip_through_technique_code_pairs(tmp_path):
 
 
 def test_v2_load_refuses_detail_techniques_without_stable_codes(tmp_path):
-    import json
-
     from dataclasses import replace
 
     from spt_desktop.audit_program import (
@@ -413,6 +411,35 @@ def test_persisted_catalog_refuses_caption_matching_a_different_active_key(tmp_p
     # local section falls back to the bundled defaults instead of resolving
     # canonical TYPE_A to TYPE_B through the caption table.
     assert load_catalog(tmp_path)['techniques'] == load_bundled_catalog()['techniques']
+
+
+def test_catalog_admission_refuses_separator_technique_captions(
+        monkeypatch, tmp_path):
+    from datetime import datetime
+
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import (
+        AuditCatalogError, catalog_entries, parse_reference, save_catalog,
+    )
+
+    sections = synthetic_sections()
+    sections['techniques'] = {
+        'TECH_A': 'Teknik Sintetis', 'TECH_B': 'Teknik; Gabungan',
+    }
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    result = catalog_entries(
+        parse_reference(synthetic_reference(sections)), now=datetime(2026, 1, 1))
+    # The separator-bearing caption is skipped at admission: a technique
+    # selection is stored as '; '-joined caption text, so such a caption could
+    # never resolve back to one code.
+    assert result['techniques'] == {'TECH_A': 'Teknik Sintetis'}
+    assert records[0][0] == 'audit_program.catalog_entry_skipped'
+    assert records[0][1]['audit_program_catalog_section'] == 'techniques'
+
+    with pytest.raises(AuditCatalogError, match='catalog'):
+        save_catalog(tmp_path, sections)
 
 
 def test_raw_return_code_round_trips_through_draft_load_and_post(tmp_path):

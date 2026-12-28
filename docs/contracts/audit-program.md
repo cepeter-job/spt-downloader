@@ -311,7 +311,13 @@ or run **Sync Data Coretax** first. Detail Tujuan technique pairs are held to
 the same custody and are stricter: a saved detail row stores every technique
 as a `{code, caption}` pair, a save refuses a technique token outside the
 catalog, and a load refuses a detail technique pair with a missing code or a
-caption-only `null` code. Version 1 files carry no digest and keep
+caption-only `null` code. Because a technique selection is stored as
+semicolon-joined caption text, catalog admission skips any technique entry
+whose caption carries the `;` separator (and a persisted catalog with such a
+caption refuses), so a caption string can always be resolved back to exactly
+one code list; the save read-back therefore compares normalized technique
+code lists, never the lossy joined caption string. Version 1 files carry no
+digest and keep
 their caption resolution unchanged.
 The Lampiran tab is the entry point for the
 separately authorized upload workflow. Until that workflow is implemented, the

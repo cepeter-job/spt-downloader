@@ -591,7 +591,12 @@ def _required_technique_pairs(value, values):
         code = _code_for(token, values)
         if code is None:
             raise AuditDraftError('detail')
-        pairs.append({'code': code, 'caption': values[code]})
+        caption = values[code]
+        # A separator-bearing caption would make the stored semicolon text
+        # ambiguous against a multi-technique row, so it never enters custody.
+        if ';' in caption:
+            raise AuditDraftError('detail')
+        pairs.append({'code': code, 'caption': caption})
     return pairs
 
 

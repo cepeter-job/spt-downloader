@@ -24,8 +24,8 @@ from .audit_program_catalog import (
     stage_catalog,
 )
 from .audit_program_payload import (
-    _OVERLAY_KEYS, build_save_payload, draft_from_view_payload, overlay_digest,
-    overlay_diff, overlay_snapshot, preserved_data_fields,
+    _OVERLAY_KEYS, _technique_codes, build_save_payload, draft_from_view_payload,
+    overlay_digest, overlay_diff, overlay_snapshot, preserved_data_fields,
 )
 from .auth import AuthBlocked, authenticate_owned
 from .interaction import ConsentTimeout
@@ -192,11 +192,15 @@ def _document_key(document):
     return (document.document, document.remark)
 
 
-def _detail_key(detail):
-    return (detail.purpose, detail.technique, detail.procedure)
+def _detail_key(detail, catalog):
+    # Technique identity is the normalized stable-code list, never the joined
+    # caption string: two different code lists can decode to the same text
+    # when a catalog caption carries the '; ' separator.
+    return (detail.purpose, tuple(_technique_codes(detail.technique, catalog)),
+            detail.procedure)
 
 
-def _reviewed_fields_match(actual, expected):
+def _reviewed_fields_match(actual, expected, catalog):
     return (actual.case_url == expected.case_url
             and actual.document_version == expected.document_version
             and actual.purpose == expected.purpose
@@ -207,8 +211,8 @@ def _reviewed_fields_match(actual, expected):
             == sorted(_position_key(item) for item in expected.positions)
             and sorted(_document_key(item) for item in actual.documents_to_borrow)
             == sorted(_document_key(item) for item in expected.documents_to_borrow)
-            and sorted(_detail_key(item) for item in actual.detail_rows)
-            == sorted(_detail_key(item) for item in expected.detail_rows))
+            and sorted(_detail_key(item, catalog) for item in actual.detail_rows)
+            == sorted(_detail_key(item, catalog) for item in expected.detail_rows))
 
 
 def _request_save_confirmation(requests, url, view_payload, diff):
@@ -251,7 +255,7 @@ def _verify_save_readback(api, sub_process_id, workflow_step_id, url, draft, cat
             return 'PARTIAL'
     except Exception:
         return 'PARTIAL'
-    return 'COMPLETE' if _reviewed_fields_match(actual, draft) else 'PARTIAL'
+    return 'COMPLETE' if _reviewed_fields_match(actual, draft, catalog) else 'PARTIAL'
 
 
 def _classify_save_outcome(outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,

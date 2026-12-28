@@ -726,6 +726,29 @@ def test_worker_post_readback_must_match_detail_rows(
         'Hasil posting Program Pemeriksaan belum dapat dipastikan.')
 
 
+def test_worker_post_readback_must_match_detail_technique_code_order(
+        tmp_path, monkeypatch):
+    """The readback compares normalized technique code lists, not the joined
+    caption string: a reordered code list decodes to the same text but is a
+    different submitted technique identity."""
+    from spt_desktop.audit_program import AuditDetail
+
+    def reorder(data):
+        data['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
+            'AuditTechniques1s'] = ['AUDIT_TECHNIQUES_10', 'AUDIT_TECHNIQUES_14']
+
+    loaded_rows = (AuditDetail('Loaded purpose', 'Wawancara; Konfirmasi',
+                               'Loaded procedure'),)
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, detail_rows=loaded_rows,
+        readback_detail_drift=reorder)
+    assert code == 2 and closed == [True]
+    assert len(saved) == 1 and len(views) == 3
+    assert saved[0]['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
+        'AuditTechniques1s'] == ['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_10']
+    assert events[-1]['status'] == 'PARTIAL'
+
+
 @pytest.mark.parametrize(('changes', 'label'), [
     ({'readback_taxpayer': 'Synthetic changed taxpayer'}, 'taxpayer'),
     ({'readback_tin': '0000000000000001'}, 'tin'),

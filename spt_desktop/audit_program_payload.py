@@ -145,6 +145,11 @@ def _technique_codes(value, catalog=None):
             code = token
         else:
             raise AuditProgramRefused('mapping')
+        # A separator-bearing caption can never appear as one token, and a
+        # code whose caption carries the separator is refused for the same
+        # ambiguity against multi-technique rows.
+        if ';' in techniques.get(code, ''):
+            raise AuditProgramRefused('mapping')
         if code not in codes:
             codes.append(code)
     return codes
@@ -428,6 +433,10 @@ def _decode_techniques(value, catalog=None):
         elif code in techniques.values():
             label = code
         else:
+            raise AuditProgramRefused('mapping')
+        # A separator-bearing caption would make the decoded semicolon text
+        # ambiguous against a multi-technique row, so the row refuses.
+        if ';' in label:
             raise AuditProgramRefused('mapping')
         if label not in result:
             result.append(label)
