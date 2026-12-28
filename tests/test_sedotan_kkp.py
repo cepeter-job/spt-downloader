@@ -412,17 +412,16 @@ def test_merge_rejects_template_above_layout_budget(merge_paths, monkeypatch, la
     assert not output.exists()
 
 
-def test_merge_leaves_latest_source_blank_above_layout_budget(merge_paths, monkeypatch):
+def test_merge_leaves_latest_source_blank_above_layout_budget(merge_paths):
     from spt_desktop import sedotan_kkp_package
     from spt_desktop.sedotan_kkp import merge_sedotan
 
     scope, template, output = merge_paths
-    monkeypatch.setattr(sedotan_kkp_package, '_MAX_ROWS', 60)
     _write_masa21(scope, 'Normal', 300)
     latest = _write_masa21(scope, 'Amendment 002', 150)
     workbook = load_workbook(latest)
     try:
-        workbook['Induk']['A61'] = 'Outside the supported rows'
+        workbook['Induk'].cell(sedotan_kkp_package._MAX_ROWS + 1, 1, 'Outside the supported rows')
         workbook.save(latest)
     finally:
         workbook.close()
