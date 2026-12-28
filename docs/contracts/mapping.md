@@ -18,9 +18,11 @@ totals. An out-of-bounds template or resume index stops the merge. An out-of-bou
 return counts as unreadable; exceeding the combined source budget stops the merge.
 If `resume.xlsx` exists, it must have the same scope. The selected return must agree with any
 matching index entry on form type, receipt number, submission date, and successful capture.
-A missing, damaged, incomplete, or ambiguous latest amendment leaves its period blank; the
-merge never substitutes an older amendment. If no returns qualify, the result contains only
-the template layout, formulas, and labels for the selected year.
+A missing, damaged, incomplete, or ambiguous latest amendment leaves its period blank. The
+worker also leaves the period blank if the required Induk layout or a present Badan L1-D
+header does not match the supported layout. It leaves those returns out of `Sumber` and
+keeps dependent formulas blank. The merge never substitutes an older amendment. If no returns
+qualify, the result contains only the template layout, formulas, and labels for the selected year.
 
 The worker writes a new workbook, keeps the source files and template, and reuses the
 template's styles, table slots, and calculations. Missing-period formulas suppress results

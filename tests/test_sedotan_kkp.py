@@ -240,11 +240,13 @@ def _template(path):
     workbook['Induk']['B4'] = 'Nama'
     workbook['Induk']['D4'] = 'NPWP'
     workbook['Induk']['C4'] = 'Sample Name'
+    workbook['Induk']['E9'] = '=Badan!D17'
     workbook['Akun']['B6'] = '4101'
     workbook['Akun']['D6'] = 900
     workbook['Akun']['B50'] = '1101'
     workbook['Badan']['C39'] = 800
     workbook['PPh 21']['D15'] = 800
+    workbook['PPh 21']['D17'] = '=D14-D15-D16'
     workbook['PPh 21']['E15'] = 900
     workbook['PPh 21']['E17'] = '=E14-E15-E16'
     workbook['PPh 21']['P15'] = '=SUM(D15:O15)'
@@ -432,6 +434,56 @@ def test_merge_leaves_latest_source_blank_above_layout_budget(merge_paths):
     try:
         assert workbook['PPh 21']['D15'].value is None
         assert workbook['Sumber']['B4'].value is None
+    finally:
+        workbook.close()
+
+
+def test_merge_leaves_month_blank_when_latest_induk_layout_is_unsupported(merge_paths):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope, template, output = merge_paths
+    _write_masa21(scope, 'Normal', 300)
+    latest = _write_masa21(scope, 'Amendment 002', 150)
+    workbook = load_workbook(latest)
+    try:
+        workbook['Induk']['B12'] = 'Unrecognized heading'
+        workbook.save(latest)
+    finally:
+        workbook.close()
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output)
+    try:
+        assert workbook['Sumber']['B4'].value is None
+        assert workbook['PPh 21']['D15'].value is None
+        assert workbook['PPh 21']['D17'].value == '=IF(ISNUMBER(Sumber!C4),D14-D15-D16,"")'
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize(('form', 'anchor'), [('Induk', 'A17'), ('L1-D', 'C1')])
+def test_merge_leaves_badan_blank_when_required_layout_is_unsupported(merge_paths, form, anchor):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope, template, output = merge_paths
+    _write_badan(scope, account_rows=[('4101', 'Income', 250)])
+    source = scope / 'SPT_Badan_Januari - Desember 2025_Normal.xlsx'
+    workbook = load_workbook(source)
+    try:
+        workbook[form][anchor] = 'Unrecognized heading'
+        workbook.save(source)
+    finally:
+        workbook.close()
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output)
+    try:
+        assert workbook['Sumber']['B40'].value is None
+        assert workbook['Badan']['D17'].value is None
+        assert workbook['Akun']['D6'].value is None
+        assert workbook['Induk']['E9'].value == '=IF(COUNT(Sumber!$C$40),Badan!D17,"")'
     finally:
         workbook.close()
 

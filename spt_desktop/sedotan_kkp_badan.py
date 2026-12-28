@@ -6,7 +6,7 @@ import re
 from coretax_template_cells import _parse_percent_rate
 
 from spt_desktop.sedotan_kkp_projection import (
-    _blocks, _bound_form, _date, _form, _formula_blank, _get, _id, _numbered, _put, _value, write_table,
+    _blocks, _bound_induk, _date, _form, _formula_blank, _get, _id, _numbered, _put, _value, write_table,
 )
 
 _CREDIT = ('No. bukti', 'Tanggal', 'Jenis pajak', 'DPP', 'Kredit PPh',
@@ -109,7 +109,7 @@ def _account_slots(target):
 
 def _source_accounts(source):
     accounts = {}
-    if source is not None and _get(source, 1, 'ABC') == ('KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL'):
+    if source is not None:
         for row in range(2, source.max_row + 1):
             code = _four_digits(_value(source, f'A{row}'))
             if code is not None:
@@ -211,8 +211,7 @@ def _final_and_losses(target, annual, year):
 
 def populate_badan(output, annual, year):
     target = output['Badan']
-    induk = _bound_form(annual, 'Induk', {'A17': 'Penghasilan Neto Fiskal sebelum Fasilitas Pajak',
-                                        'A26': 'PPh yang Kurang/Lebih Bayar'})
+    induk = _bound_induk(annual, 'PPh Badan')
     credit, asset, debt = (_form(annual, name) for name in ('L3', 'L9', 'L11-B'))
     credits, base = _credits(credit)
     _account_values(output['Akun'], _form(annual, 'L1-D'))

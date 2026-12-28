@@ -23,7 +23,7 @@ from spt_desktop.audit_program_resume import _period_from_masa
 from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_replace
 from spt_desktop.paths import reject_windows_device_component
 from spt_desktop.sedotan_kkp_package import check_package
-from spt_desktop.sedotan_kkp_projection import populate
+from spt_desktop.sedotan_kkp_projection import populate, source_layout_matches
 
 _FAMILIES = {
     'PPh Badan': ('', 'SPT_Badan'),
@@ -123,7 +123,7 @@ def _read_return(path, scope, npwp, year, family, budget):
             return None
         month = _month(family, meta.get('Masa Pajak'), year)
         rank = _rank(meta.get('Model SPT', ''))
-        if month is None or rank is None:
+        if month is None or rank is None or not source_layout_matches(workbook, family, npwp):
             return None
         cleanup.pop_all()
         return month, Return(relative, meta, workbook, rank)

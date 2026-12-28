@@ -21,6 +21,32 @@ UNIFICATION_HEADERS = ('Masa', 'Jenis pajak', 'Kode objek', 'No. bukti', 'Tangga
 INVOICE_HEADERS = ('Masa', 'Lamp.', 'No. dokumen', 'Tanggal', 'Harga / DPP', 'DPP nilai lain', 'PPN',
                    'PPnBM', 'Lawan transaksi', 'NPWP atau ID', 'No. referensi', 'Keterangan B-1', 'Baris')
 
+_ARTICLES = {
+    'Pasal 23': ('23', 21),
+    'Pasal 4 Ayat 2': ('4(2)', 10),
+    'Pasal 26': ('26', 23),
+}
+_INDUK_LAYOUTS = {
+    'PPh Badan': ('Induk', {
+        'A6': '1. NPWP',
+        'A7': '2. Nama',
+        'A17': 'Penghasilan Neto Fiskal sebelum Fasilitas Pajak',
+        'A26': 'PPh yang Kurang/Lebih Bayar',
+    }),
+    'PPh Pasal 21/26': ('Induk', {
+        'B12': 'PPH PASAL 21 YANG DIPOTONG',
+        'B26': 'PAJAK PENGHASILAN PASAL 26 YANG DIPOTONG',
+    }),
+    'PPh Unifikasi': ('INDUK', {
+        'A25': 'TOTAL OF INCOME TAX', 'B14': 'Pasal 15', 'B17': 'Pasal 22',
+        **{f'B{row}': article for article, (_, row) in _ARTICLES.items()},
+    }),
+    'PPN': ('INDUK', {
+        'B22': 'Jumlah seluruh penyerahan barang dan jasa (I.A + I.B)',
+        'B43': 'PPN kurang atau (lebih) bayar (III.A - III.B - III.C - III.D)',
+    }),
+}
+
 
 def _put(cell, value):
     if cell.data_type == 'f':
@@ -62,13 +88,27 @@ def _form(book, name):
     return book[name] if book is not None and name in book else None
 
 
-def _bound_form(book, name, anchors):
+def _bound_induk(book, family):
+    name, anchors = _INDUK_LAYOUTS[family]
     sheet = _form(book, name)
-    return sheet if all(_value(sheet, cell) == label for cell, label in anchors.items()) else None
+    return sheet if sheet is not None and all(
+        _value(sheet, cell) == label for cell, label in anchors.items()) else None
 
 
 def _get(sheet, row, columns):
     return tuple(_value(sheet, f'{column}{row}') for column in columns if column != ' ')
+
+
+def source_layout_matches(book, family, npwp):
+    """Check required layouts before a return can count as a source."""
+    induk = _bound_induk(book, family)
+    if induk is None:
+        return False
+    if family != 'PPh Badan':
+        return True
+    accounts = _form(book, 'L1-D')
+    return _value(induk, 'B6') == npwp and (
+        accounts is None or _get(accounts, 1, 'ABC') == ('KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL'))
 
 
 def _id(value):
@@ -111,8 +151,7 @@ def _formula_blank(cell, condition):
 
 
 def _project_pph21(book, sheet, month, column):
-    induk = _bound_form(book, 'Induk', {'B12': 'PPH PASAL 21 YANG DIPOTONG',
-                                      'B26': 'PAJAK PENGHASILAN PASAL 26 YANG DIPOTONG'})
+    induk = _bound_induk(book, 'PPh Pasal 21/26')
     for row, source in {15: 12, 16: 26, 20: 13, 21: 14, 22: 15, 23: 16, 24: 17}.items():
         _put(sheet.cell(row, column), _value(induk, f'D{source}'))
     for lamp in ('L-IA', 'L-IB', 'L-II', 'L-III'):
@@ -129,12 +168,6 @@ def _project_pph21(book, sheet, month, column):
                    status, account, _id(subunit), facility, country, row)
 
 
-_ARTICLES = {
-    'Pasal 23': ('23', 21),
-    'Pasal 4 Ayat 2': ('4(2)', 10),
-    'Pasal 26': ('26', 23),
-}
-
 _MONTHLY = (
     ('PPh Pasal 21/26', ('PPh 21',), 3, 3),
     ('PPh Unifikasi', ('PPh 23', 'PPh 4(2)', 'PPh 26'), 4, 15),
@@ -143,9 +176,7 @@ _MONTHLY = (
 
 
 def _project_unification(book, output, month, column, detail_rows):
-    anchors = {'A25': 'TOTAL OF INCOME TAX', 'B14': 'Pasal 15', 'B17': 'Pasal 22'}
-    anchors.update({f'B{row}': article for article, (_, row) in _ARTICLES.items()})
-    induk = _bound_form(book, 'INDUK', anchors)
+    induk = _bound_induk(book, 'PPh Unifikasi')
     control = output['Sumber']
     for index, source in enumerate((14, 17, 25), 3):
         _put(control.cell(40 + column, index), _value(induk, f'F{source}'))
@@ -172,10 +203,7 @@ _PPN_ROWS = {
 
 def _project_ppn(record, sheet, month, column):
     book = record.workbook if record else None
-    induk = _bound_form(book, 'INDUK', {
-        'B22': 'Jumlah seluruh penyerahan barang dan jasa (I.A + I.B)',
-        'B43': 'PPN kurang atau (lebih) bayar (III.A - III.B - III.C - III.D)',
-    })
+    induk = _bound_induk(book, 'PPN')
     for row, source in _PPN_ROWS.items():
         value = _value(induk, source)
         if row in (22, 23) and record and not record.rank[0]:
@@ -314,7 +342,7 @@ def populate(output, sources, npwp, year):
 
     badan = _source_book(sources, 'PPh Badan', 0)
     induk = output['Induk']
-    annual_identity = _bound_form(badan, 'Induk', {'A6': '1. NPWP', 'A7': '2. Nama', 'B6': npwp})
+    annual_identity = _bound_induk(badan, 'PPh Badan')
     _put(induk['C4'], _value(annual_identity, 'B7'))
     _put(induk['E4'], npwp if sources else None)
     _put(induk['C5'], f'Januari s.d. Desember {year}')
