@@ -2360,6 +2360,18 @@ class _L9GroupMixin:
                                duration_ms=(time.monotonic() - started) * 1000)
 
 
+def _reviewed_grid_roles():
+    from coretax_corporate_projection_l11a import _L11A_OWNERS
+    from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
+                              CORPORATE_L4_GRID_URL)
+
+    roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 1, 'L10-A'),
+             CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2, 1, 'L4')}
+    roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, i+1, 'L11-A')
+        for i, url in zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True)})
+    return roles
+
+
 def _emit_reviewed_grid_progress(capture, label, pages, page_total):
     report = getattr(capture, 'report_reviewed_grid_progress', None)
     if callable(report):
@@ -2407,18 +2419,11 @@ class _ReviewedGridMixin:
         """
         from playwright.sync_api import Error as PlaywrightError
 
-        from coretax_corporate_projection import _reviewed_unfiltered_grid_query
-        from coretax_corporate_projection_l4 import _l4_reviewed_query
-        from coretax_corporate_projection_l11a import _L11A_OWNERS
-        from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
-                                  CORPORATE_L4_GRID_URL, _UnsupportedMetadata)
+        from coretax_json import CORPORATE_L10A_GRID_URL, CORPORATE_L4_GRID_URL, _UnsupportedMetadata
         from coretax_l3b_native import _reviewed_url
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
-        roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 'L10-A'),
-                 CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2, 'L4')}
-        roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, 'L11-A')
-            for i, url in zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True)})
+        roles = _reviewed_grid_roles()
         role = roles.get(endpoint)
         owner, complete, pages, total = None, False, 0, None
         started = time.monotonic()
@@ -2435,7 +2440,7 @@ class _ReviewedGridMixin:
             owner = table.element_handle(timeout=1000)
             if owner is None:
                 return False
-            form_selector, grid_selector, table_count, progress_label = role
+            form_selector, grid_selector, table_count, table_ordinal, progress_label = role
             guard = """(doc, spec) => {
                 const t=spec.table, grid=t?.closest(spec.grid), form=grid?.closest(spec.form);
                 const panel=form?.closest('.p-tabview-panel'), wrap=t?.closest('ui-grid');
@@ -2479,8 +2484,10 @@ class _ReviewedGridMixin:
                 return False
             if endpoint == CORPORATE_L4_GRID_URL:
                 # _reviewed_url already proved an exact annual period.
+                from coretax_corporate_projection_l4 import _l4_reviewed_query
                 seed = _l4_reviewed_query(query, self.record_id, query.get('First'), '0112' + scope[1])
             else:
+                from coretax_corporate_projection import _reviewed_unfiltered_grid_query
                 seed = _reviewed_unfiltered_grid_query(query, self.record_id, query.get('First'),
                                                       reason='unsupported_direct_grid_query')
 
@@ -2562,7 +2569,7 @@ class _ReviewedGridMixin:
                 'corporate.l10a_direct_acquisition' if endpoint == CORPORATE_L10A_GRID_URL
                 else 'corporate.l4_direct_acquisition' if endpoint == CORPORATE_L4_GRID_URL
                 else 'corporate.l11a_direct_acquisition',
-                table_ordinal=role[3] if role is not None else None,
+                table_ordinal=table_ordinal if role is not None else None,
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
 

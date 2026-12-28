@@ -226,12 +226,13 @@ def test_direct_grid_refuses_unknown_endpoint_before_network(browser,tmp_path,mo
     'seed-missing','payload','empty-null','overflow','pre-dispatch-owner','direct-missing',
     'bytes','final-owner','extra-request','cleanup','driver-error','driver-stop','driver-binding',
     'between-pages','l11-empty-null'])
-def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defect):
+def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover refusal boundaries not driven by browser fixtures."""
     from playwright.sync_api import Error as PlaywrightError
     from time import monotonic
     from types import SimpleNamespace
     from coretax_l3b_native import _reviewed_url
+    from spt_desktop import diagnostics
     from test_corporate_l10a_projection import selected, request as seed_request
     record=selected()
     route,_=_reviewed_url(record)
@@ -298,18 +299,37 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     def acquire():
         return DetailJsonCapture.acquire_reviewed_grid(fake,table,record,endpoint,1000,None,
             monotonic()+(-1 if defect=='deadline' else 30))
-    if defect=='driver-stop':
-        with pytest.raises(KeyboardInterrupt):
-            acquire()
-    elif defect in ('identity','bytes','driver-binding'):
-        with pytest.raises(adapter.JsonSafetyError):
-            acquire()
-    else:
-        assert acquire() is (defect in ('empty-null','cleanup'))
+    diag_root = tmp_path / 'diag'
+    with diagnostics.session(diag_root, 'worker') as log:
+        if defect=='driver-stop':
+            with pytest.raises(KeyboardInterrupt):
+                acquire()
+        elif defect in ('identity','bytes','driver-binding'):
+            with pytest.raises(adapter.JsonSafetyError):
+                acquire()
+        else:
+            assert acquire() is (defect in ('empty-null','cleanup'))
+        assert log.flush()
     assert counters['dispose']==(0 if defect=='no-owner' else 1)
     assert counters['dispatch']==(1 if defect in ('direct-missing','bytes','final-owner','extra-request',
         'cleanup','driver-error','driver-stop','driver-binding','between-pages') else 0)
-    _assert_reviewed_protocol_reports(defect, [args for args, _ in reports])
+    _assert_reviewed_protocol_reports(defect, reports)
+    _assert_reviewed_protocol_ordinal(defect, diag_root)
+
+
+def test_reviewed_grid_roles_keep_numeric_ordinals():
+    from coretax_json_capture import _reviewed_grid_roles
+    roles=_reviewed_grid_roles()
+    assert sorted((role[4], role[3]) for role in roles.values())==[
+        ('L10-A',1),('L11-A',1),('L11-A',2),('L11-A',3),('L11-A',5),('L4',1)]
+
+
+def _assert_reviewed_protocol_ordinal(defect, diag_root):
+    from test_diagnostics import records as diagnostic_records
+    event={'l11-empty-null':'corporate.l11a_direct_acquisition'}.get(
+        defect, 'corporate.l10a_direct_acquisition')
+    rows=[row for row in diagnostic_records(diag_root) if row['event']==event]
+    assert len(rows)==1 and rows[0]['table_ordinal']==1
 
 
 def _reviewed_protocol_seed(defect, seed_request):
@@ -333,7 +353,7 @@ def _reviewed_protocol_endpoint(defect):
     return GRIDS[ENDPOINTS[0]] if defect=='l11-empty-null' else GRID
 
 
-def _assert_reviewed_protocol_reports(defect, reported_args):
+def _assert_reviewed_protocol_reports(defect, reports):
     expected={
         'empty-null':[(('L10-A',1,1),{})],
         'cleanup':[(('L10-A',1,2),{}),(('L10-A',2,2),{})],
@@ -345,7 +365,7 @@ def _assert_reviewed_protocol_reports(defect, reported_args):
         'seed-missing':[],
     }.get(defect)
     if expected is not None:
-        assert reported_args==expected
+        assert reports==expected
 
 
 def test_reviewed_grid_fallback_helper_uses_independent_state():
