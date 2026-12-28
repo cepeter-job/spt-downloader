@@ -1142,11 +1142,13 @@ def _observe_dom_rpc_delay(owner, selector, *, stage, ordinal, max_page_size,
                            duration_ms=(_diagnostic_clock()-started)*1000)
 
 
-def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100):
+def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100,
+                  on_page_progress=None):
     """Baca tabel dengan Stop, batas halaman dan batas waktu satu tabel."""
     with ExitStack() as resources:
         result = _capture_table(page, table, ordinal, max_pages, check_cancel,
-                                max_page_size=max_page_size, resources=resources)
+                                max_page_size=max_page_size, resources=resources,
+                                on_page_progress=on_page_progress)
     # Disposal is allowed during Stop, but must not authorize a successful
     # return (or another capture probe) if cancellation arrived during it.
     _check_cancel(check_cancel)
@@ -1948,7 +1950,28 @@ def _capture_table_accept_page(page, table, cursor, container_handle, state, res
     return result['complete'], capture_deadline
 
 
-def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+def _capture_table_notify_progress(result, on_page_progress, check_cancel):
+    if not result['complete'] or on_page_progress is None:
+        return
+    _check_cancel(check_cancel)
+    on_page_progress(result)
+
+
+def _capture_table_apply_initial_budget(result, capture_deadline, first_read_ms):
+    if time.monotonic() < capture_deadline:
+        return
+    # The pagination allowance covers the initial snapshot. A snapshot that
+    # finished after it cannot certify even a single-page table COMPLETE,
+    # so the deadline is applied before the result is accepted.
+    result['complete'] = False
+    result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
+    diagnostics.record('table.elapsed_budget', level='WARNING',
+                       table_elapsed_stage='before_next_click', pages=1,
+                       duration_ms=first_read_ms)
+
+
+def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources,
+                   on_page_progress=None):
     prepared = _prepare_table_capture(
         page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
     if prepared is None:
@@ -1961,15 +1984,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
         table, container_handle, ordinal, max_page_size, passive_rpc_slots,
         pilot_absence_proved, pilot_selected, check_cancel)
     result.update(name=f'Tabel {ordinal}', pages=1, complete=True)
-    if time.monotonic() >= capture_deadline:
-        # The pagination allowance covers the initial snapshot. A snapshot that
-        # finished after it cannot certify even a single-page table COMPLETE,
-        # so the deadline is applied before the result is accepted.
-        result['complete'] = False
-        result['warning'] = TABLE_CAPTURE_BUDGET_WARNING
-        diagnostics.record('table.elapsed_budget', level='WARNING',
-                           table_elapsed_stage='before_next_click', pages=1,
-                           duration_ms=first_read_ms)
+    _capture_table_apply_initial_budget(result, capture_deadline, first_read_ms)
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
     seen = set()
     # Only read on the legacy path; the cursor path carries its own state.
@@ -1978,6 +1993,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     cursor, cursor_started = _capture_table_prepare_cursor(
         container_handle, result, ordinal, max_page_size, passive_rpc_slots,
         resources, capture_deadline, check_cancel)
+    _capture_table_notify_progress(result, on_page_progress, check_cancel)
     while True:
         _check_cancel(check_cancel)
         if not result['complete']:
@@ -2018,6 +2034,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             seen, check_cancel)
         if not accepted:
             break
+        _capture_table_notify_progress(result, on_page_progress, check_cancel)
         _pace_between_pages(page, capture_deadline, check_cancel)
     return _finalize_table_result(result, container_handle, capture_deadline, check_cancel)
 
@@ -2727,14 +2744,25 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
 
 
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                  l9_expected_totals=None, financial_statement=None):
+                  l9_expected_totals=None, financial_statement=None, on_l3b_dom_progress=None):
     return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
                                l9_expected_totals=l9_expected_totals,
-                               financial_statement=financial_statement)
+                               financial_statement=financial_statement,
+                               on_l3b_dom_progress=on_l3b_dom_progress)
+
+
+def _dom_table_progress_callback(is_l3b, on_l3b_dom_progress):
+    if not (is_l3b and callable(on_l3b_dom_progress)):
+        return None
+
+    def table_progress(table_result):
+        on_l3b_dom_progress(table_result.get('pages'))
+    return table_progress
 
 
 def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
-                        l9_expected_totals=None, financial_statement=None):
+                        l9_expected_totals=None, financial_statement=None,
+                        on_l3b_dom_progress=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
     with diagnostics.measure('panel_ready', form_ordinal=1):
@@ -2789,11 +2817,13 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                     # must pass the bound check. Cursor renderer cost at
                     # 500 rows stays negligible versus the grid fetch.
                     max_page_size = 500
+                table_progress = _dom_table_progress_callback(is_l3b, on_l3b_dom_progress)
                 with diagnostics.measure('table', form_ordinal=len(sections) + 1, table_ordinal=i + 1) as timing:
                     form_token = _INITIAL_FORM_ORDINAL.set(len(sections) + 1)
                     try:
                         captured = capture_table(page, table, i + 1, max_pages, check_cancel=check_cancel,
-                                                 max_page_size=max_page_size)
+                                                 max_page_size=max_page_size,
+                                                 on_page_progress=table_progress)
                     finally:
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
@@ -4819,14 +4849,15 @@ def _identity_checked_packets(packets, record, scope):
 
 def _report_attachment_fallback(capture, corporate):
     if not corporate or not getattr(capture, 'l3b_api_first', False):
-        return
+        return False
     # Emit the fallback reset only after an actual L3-B attempt or progress
     # event. Earlier-tab refusals and complete DOM fallbacks must not leave a
     # stale reset or stale direct progress behind.
     if not (getattr(capture, '_l3b_api_attempted', False)
             or getattr(capture, '_l3b_api_progress_reported', False)):
-        return
+        return False
     capture.report_attachment_fallback()
+    return True
 
 
 def _masa_direct_detail_fields(manifest, detail_source, source_used, source_reason):
@@ -4845,6 +4876,43 @@ def _masa_direct_detail_fields(manifest, detail_source, source_used, source_reas
             masa_direct_pages=masa_direct.get('pages'),
             masa_direct_total=masa_direct.get('total'))
     return fields
+
+
+def _detail_source_eligibility(corporate, masa, forms, manifest, decoded):
+    eligible = ((corporate or masa) and forms is not None and manifest['complete']
+                and decoded['eligible'] and decoded['coverage']['complete'])
+    # Projection completeness is a truth value independent of custody/coverage:
+    # a complete custody capture whose sections still carry an unprojected form
+    # is not a native source, but the coverage refusal category stays distinct.
+    # None means the projection was never evaluated (custody/coverage refused).
+    projection_complete = None
+    if eligible and corporate:
+        # Capture completeness is not template completeness: a form that still
+        # carries the generic payload dump was never projected into the
+        # worksheet, so the complete DOM capture must keep the output.
+        from coretax_json import has_audit_dump_tables
+        projection_complete = (_corporate_projection_containers_valid(decoded)
+            and not has_audit_dump_tables(decoded['sections'], provenance=decoded['provenance']))
+        if not projection_complete:
+            eligible = False
+        # D: the contract must hold, not merely the structure. A build nobody
+        # reviewed can satisfy the structural probe and still project fewer
+        # sections than the observed forms declare; that is a fail-open, so it
+        # falls back to DOM instead of being admitted.
+        if eligible and not _corporate_contract_complete(forms=forms, decoded=decoded):
+            eligible = False
+        if eligible and (not _corporate_registry_complete(forms=forms, decoded=decoded)
+                         or not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)):
+            projection_complete = False
+            eligible = False
+    return eligible, projection_complete
+
+
+def _attachment_fallback_progress(capture, corporate):
+    if not _report_attachment_fallback(capture, corporate):
+        return None
+    reporter = getattr(capture, 'report_attachment_dom_progress', None)
+    return reporter if callable(reporter) else None
 
 
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
@@ -4912,32 +4980,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
     _check_cancel(check_cancel)
     # Pilihan sumber berlaku untuk seluruh SPT agar form JSON yang belum lengkap
     # tidak dicampur dengan sebagian nilai DOM dan dianggap satu capture utuh.
-    eligible = ((corporate or masa) and forms is not None and manifest['complete']
-                and decoded['eligible'] and decoded['coverage']['complete'])
-    # Projection completeness is a truth value independent of custody/coverage:
-    # a complete custody capture whose sections still carry an unprojected form
-    # is not a native source, but the coverage refusal category stays distinct.
-    # None means the projection was never evaluated (custody/coverage refused).
-    projection_complete = None
-    if eligible and corporate:
-        # Capture completeness is not template completeness: a form that still
-        # carries the generic payload dump was never projected into the
-        # worksheet, so the complete DOM capture must keep the output.
-        from coretax_json import has_audit_dump_tables
-        projection_complete = (_corporate_projection_containers_valid(decoded)
-            and not has_audit_dump_tables(decoded['sections'], provenance=decoded['provenance']))
-        if not projection_complete:
-            eligible = False
-        # D: the contract must hold, not merely the structure. A build nobody
-        # reviewed can satisfy the structural probe and still project fewer
-        # sections than the observed forms declare; that is a fail-open, so it
-        # falls back to DOM instead of being admitted.
-        if eligible and not _corporate_contract_complete(forms=forms, decoded=decoded):
-            eligible = False
-        if eligible and (not _corporate_registry_complete(forms=forms, decoded=decoded)
-                         or not _reviewed_corporate_field_contracts_complete(forms=forms, decoded=decoded)):
-            projection_complete = False
-            eligible = False
+    eligible, projection_complete = _detail_source_eligibility(
+        corporate, masa, forms, manifest, decoded)
     source_reason = _detail_source_reason(eligible=eligible, corporate=corporate, masa=masa,
                                           forms=forms, manifest=manifest, decoded=decoded,
                                           projection_complete=projection_complete)
@@ -4982,8 +5026,10 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
-            _report_attachment_fallback(capture, corporate)
+            dom_progress = _attachment_fallback_progress(capture, corporate)
             options = {'l9_expected_totals': totals} if totals else {}
+            if dom_progress is not None:
+                options['on_l3b_dom_progress'] = dom_progress
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
                                     record=record, folder=folder, **options, **pdf_options)
             _reconcile_l9_dom(result, totals)

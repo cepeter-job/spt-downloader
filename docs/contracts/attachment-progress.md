@@ -16,9 +16,9 @@ Desktop progress tracks SPTs:
 - `Progress.details(done, total, verified)` reports selected SPT processing.
 - `reduce_export` stores `inventory` and `details` counters.
 - `collect_details` calls `on_progress(run, ordinal)` once per selected SPT.
-- Corporate L3-B/L11-A direct acquisition and L4 page acquisition report diagnostics/console progress only.
+- Corporate L3-B direct API and gated DOM fallback report bounded desktop progress under this pilot; L4, L9, L10-A, L11-A and financial-statement areas remain diagnostics/download-only.
 
-`collect_details` may capture L3-B, L4, L10-A, L11-A, and financial-statement attachments. None report desktop progress.
+`collect_details` may capture L3-B, L4, L10-A, L11-A, and financial-statement attachments. Only pilot-gated L3-B reports desktop attachment progress.
 
 ## Pilot scope
 
@@ -28,13 +28,15 @@ In scope (implemented pilot):
 - Emit L3-B page progress during direct API acquisition only when
   desktop pilot flag `SPT_L3B_ATTACHMENT_PILOT=1` is set and detail source is
   `json-first`. Default transport unchanged.
+- After the existing fallback reset, emit verified DOM L3-B page counts with
+  mode `dom` and an unknown page total.
 - Show one current attachment in desktop progress panel.
 - Keep unknown totals unknown.
 - Bind events to job, reject stale events, protect terminal state.
 
-Remaining for #435:
-- Add DOM fallback page-counting producer (fallback reset exists, verified DOM
-  page counts not yet emitted).
+DOM fallback counts are cumulative pages for one verified DOM table capture.
+They never add to the earlier direct-API count, and unverified, stopped or
+portal-blocked boundaries emit no final attachment event.
 
 Out of scope:
 - L4, L10-A, L11-A, financial-statement attachments until own verified counters available.
@@ -112,7 +114,9 @@ Rules:
 - Never make extra network calls solely for progress.
 - When native L3-B gate fails and return enters DOM fallback, emit one
   bounded fallback reset (`attachment_done=0`, unknown total, `mode=fallback`)
-  at existing verified fallback boundary. Defer DOM page counting.
+  at the existing verified fallback boundary. Verified DOM L3-B pagination
+  then emits cumulative `mode=dom` page events with total `None`; the DOM row
+  total is not a page total.
 - Producer and worker attachment progress messages use reviewed event-message
   codes (`progress.attachment` / `progress.attachment_unknown_total`) so
   packaged worker never shows generic unavailable-message fallback.
@@ -143,8 +147,10 @@ Before adding another attachment:
 - `Progress.attachment` rejects invalid counts and never reaches 100.
 - `parse_event` rejects invalid attachment keys and inconsistent counts.
 - `reduce_export` ignores foreign, terminal, stopping, and inconsistent attachment events.
-- Worker L3-B path emits attachment progress only at verified boundaries.
-- Stop or portal block emits no attachment progress.
+- Worker L3-B direct and DOM fallback paths emit attachment progress only at
+  verified boundaries; fallback reset precedes DOM page events.
+- Stop or portal block emits no final attachment progress; verified page events
+  before Stop remain bounded and are not a completion event.
 - UI renders unknown totals without fabrication.
 - Frozen Windows UX and source/frozen self-tests stay green.
 
