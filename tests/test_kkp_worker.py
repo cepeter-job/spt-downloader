@@ -190,16 +190,16 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     assert calls.count('closed') == (0 if mode == 'login_blocked' else 1)
     assert not folder.exists()
     terminal = events[-1]
-    if mode == 'stopped':
-        assert 'dihentikan setelah Kertas Kerja diproses' in terminal['message']
     assert terminal['type'] == 'terminal' and terminal['status'] == status
     assert bool(previews) is (mode not in {'login_blocked', 'open_button_missing', 'session_expired'})
-    if mode == 'open_button_missing':
-        assert 'Buat Kertas Kerja' in terminal['message']
-    if mode == 'inventory_changed':
-        assert 'Pembuatan Kertas Kerja belum dimulai' in terminal['message']
-    if mode == 'session_expired':
-        assert 'Sesi Coretax berakhir' in terminal['message']
+    expected_message = {
+        'stopped': 'dihentikan setelah Kertas Kerja diproses',
+        'open_button_missing': 'Buat Kertas Kerja',
+        'inventory_changed': 'Pembuatan Kertas Kerja belum dimulai',
+        'session_expired': 'Sesi Coretax berakhir',
+    }.get(mode)
+    if expected_message is not None:
+        assert expected_message in terminal['message']
     assert terminal['processed'] == {'verified': 2, 'unifikasi_all': 16, 'stopped': 1}.get(mode, 0)
     assert terminal.get('kkp_create_row') == (writes or None)
     assert terminal.get('kkp_create_rejected', False) is (mode == 'rejected')

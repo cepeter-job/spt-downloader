@@ -172,6 +172,22 @@ def test_release_download_preserves_bytes_with_the_endpoint_media_type(tmp_path,
     assert target.read_bytes() == payload
 
 
+_JOB_DAMAGE = {
+    'missing-package': lambda jobs: jobs.__setitem__(
+        slice(None), [job for job in jobs if not job['name'].startswith('Windows package')]),
+    'missing-provenance': lambda jobs: jobs.__setitem__(
+        slice(None), [job for job in jobs if not job['name'].startswith('Artifact provenance')]),
+    'missing-shard': lambda jobs: jobs.__setitem__(
+        slice(None), [job for job in jobs if not job['name'].endswith('shard-11)')]),
+    'failed-shard': lambda jobs: next(
+        job for job in jobs if job['name'].endswith('shard-7)')).__setitem__('conclusion', 'failure'),
+    'old-shard-attempt': lambda jobs: next(
+        job for job in jobs if job['name'].endswith('shard-4)')).__setitem__('run_attempt', 1),
+    'duplicate-shard': lambda jobs: jobs.append(
+        dict(next(job for job in jobs if job['name'].endswith('shard-9)'))))
+}
+
+
 @pytest.mark.parametrize('damage', [
     'pr', 'dispatch', 'wrong-workflow', 'failed-run', 'incomplete-run', 'fork',
     'wrong-commit', 'wrong-attempt', 'wrong-artifact', 'wrong-artifact-run',
@@ -205,22 +221,12 @@ def test_release_source_cannot_promote_untrusted_or_incomplete_evidence(damage):
         artifact_data['expired'] = True
     elif damage == 'missing-digest':
         del artifact_data['digest']
-    elif damage == 'missing-package':
-        jobs[:] = [job for job in jobs if not job['name'].startswith('Windows package')]
-    elif damage == 'missing-provenance':
-        jobs[:] = [job for job in jobs if not job['name'].startswith('Artifact provenance')]
     elif damage == 'failed-gate':
         jobs[-1]['conclusion'] = 'failure'
     elif damage == 'old-job-attempt':
         jobs[0]['run_attempt'] = 1
-    elif damage == 'missing-shard':
-        jobs[:] = [job for job in jobs if not job['name'].endswith('shard-11)')]
-    elif damage == 'failed-shard':
-        next(job for job in jobs if job['name'].endswith('shard-7)'))['conclusion'] = 'failure'
-    elif damage == 'old-shard-attempt':
-        next(job for job in jobs if job['name'].endswith('shard-4)'))['run_attempt'] = 1
-    elif damage == 'duplicate-shard':
-        jobs.append(dict(next(job for job in jobs if job['name'].endswith('shard-9)'))))
+    elif damage in _JOB_DAMAGE:
+        _JOB_DAMAGE[damage](jobs)
     else:
         jobs.append(dict(jobs[0]))
     with pytest.raises(ValueError):
