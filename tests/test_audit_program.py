@@ -23,19 +23,35 @@ def synthetic_sections():
         'techniques': {'TECH_A': 'Teknik Sintetis'},
         'document_versions': {'Normal': 'Normal'},
         'audit_purposes': {'COMPLIANCE': 'Menguji Kepatuhan'},
+        'position_codes': {'EWS_ICT_CI_GTS_TOT01_ACC01': 'Pos sintetis'},
+        'borrow_documents': {'AUDIT_DATA_REQUEST_ADR01': 'Dokumen sintetis'},
     }
 
 
 def synthetic_reference(sections):
-    from spt_desktop.audit_program_catalog import REFERENCE_TYPES
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
+    from spt_desktop.audit_program_catalog import (
+        POSITION_REFERENCE_TYPES, REFERENCE_TYPES,
+    )
 
-    return [
+    payload = [
         {'ReferenceDataType': kind, 'Details': [
             {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
              'ParameterData': None}
             for code, caption in sections[section].items()]}
         for section, kind in REFERENCE_TYPES.items()
     ]
+    prefixes = {spec.code: f'EWS_{spec.account_prefix}_'
+                for spec in WORKING_PAPER_SPECS}
+    position_codes = sections.get('position_codes', {})
+    for paper, kind in POSITION_REFERENCE_TYPES.items():
+        prefix = prefixes[paper]
+        payload.append({'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
+             'ParameterData': None}
+            for code, caption in position_codes.items() if code.startswith(prefix)
+        ]})
+    return payload
 
 
 def draft():

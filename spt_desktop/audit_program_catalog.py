@@ -22,7 +22,7 @@ _CODE = re.compile(r'[A-Za-z0-9_ ]{1,120}')
 _JOB_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 SECTIONS = (
     'working_papers', 'return_sheet_types', 'methods', 'techniques',
-    'document_versions', 'audit_purposes',
+    'document_versions', 'audit_purposes', 'position_codes', 'borrow_documents',
 )
 REFERENCE_TYPES = {
     'working_papers': 'WORKING_PAPER_TYPE',
@@ -31,8 +31,33 @@ REFERENCE_TYPES = {
     'techniques': 'AUDIT_TECHNIQUES',
     'document_versions': 'VERSIONING',
     'audit_purposes': 'AUDIT_PURPOSE',
+    'borrow_documents': 'AUDIT_DATA_REQUEST',
 }
-_REFERENCE_TYPE_NAMES = tuple(REFERENCE_TYPES.values())
+# Captured per-working-paper Pos SPT reference groups from the served Audit
+# Program form component (TaxReturnsAccounts fields optionLabel CodeDescription,
+# optionValue Code). The catalog merges them into one code->caption section;
+# choice filtering per working paper uses the frozen account prefix.
+POSITION_REFERENCE_TYPES = {
+    'WP_ICT_CI_CB': 'CIT_CONVENTIONAL_BANK_TAX_RETURN_ACCOUNT',
+    'WP_ICT_CI_GTS': 'CIT_GENERAL_TRADING_AND_SERVICE_TAX_RETURN_ACCOUNT',
+    'WP_ICT_CI_MAN': 'CIT_MANUFACTURING_TAX_RETURN_ACCOUNT',
+    'WP_ICT_CI_PFI': 'CIT_PENSION_FUND_AND_INSURANCE_TAX_RETURN_ACCOUNT',
+    'WP_ICT_CI_PI': 'CIT_PROPERTY_AND_INFRASTRUCTURE_TAX_RETURN_ACCOUNT',
+    'WP_ICT_CI_SB': 'CIT_SHARIA_BANK_TAX_RETURN_ACCOUNT',
+    'WP_ICT_CI_SF': 'CIT_SECURITIES_AND_FINANCING_TAX_RETURN_ACCOUNT',
+    'WP_ICT_PI': 'PERSONAL_INCOME_TAX_RETURN_ACCOUNT',
+    'WP_ICT_WH': 'WITHOLDING_TAX_RETURN_ACCOUNT',
+    'WP_LBT_LB': 'LAND_AND_BUILDING_TAX_RETURN_ACCOUNT',
+    'WP_OGT_OG': 'CIT_OIL_AND_GAS_TAX_RETURN_ACCOUNT',
+    'WP_SDT_SD': 'STAMP_DUTY_TAX_RETURN_ACCOUNT',
+    'WP_VAT_STLG': 'STLG_TAX_RETURN_ACCOUNT',
+    'WP_VAT_VAT': 'VALUE_ADDED_TAX_RETURN_ACCOUNT',
+}
+_REFERENCE_TYPE_NAMES = tuple(dict.fromkeys((
+    *(kind for kind in REFERENCE_TYPES.values() if kind != 'AUDIT_DATA_REQUEST'),
+    *POSITION_REFERENCE_TYPES.values(),
+    REFERENCE_TYPES['borrow_documents'],
+)))
 REFERENCE_TYPE_NAMES = _REFERENCE_TYPE_NAMES
 
 
@@ -204,6 +229,31 @@ def _section_values(reference, now, section):
     return values, skipped + ambiguous
 
 
+def _position_section_values(reference, now):
+    """Merge the per-working-paper Pos SPT references into one code map.
+
+    Captions may repeat across working papers and even inside one working
+    paper (the live reference data does), so duplicate captions are kept for
+    this section; only one code claiming multiple distinct captions is
+    ambiguous and skipped.
+    """
+    skipped = 0
+    captions_by_code = {}
+    for kind in POSITION_REFERENCE_TYPES.values():
+        live, section_skipped = _live_section_entries(reference[kind], now, 'position_codes')
+        skipped += section_skipped
+        for entry in live:
+            captions_by_code.setdefault(entry.code, []).append(entry.caption)
+    values = {}
+    for code, captions in captions_by_code.items():
+        distinct = set(captions)
+        if len(distinct) != 1:
+            skipped += len(captions)
+            continue
+        values[code] = captions[0]
+    return values, skipped
+
+
 def catalog_entries(reference, now=None):
     """Build the complete caption catalog from one live reference response.
 
@@ -222,7 +272,10 @@ def catalog_entries(reference, now=None):
     now = _reference_now(now)
     result = {}
     for section in SECTIONS:
-        values, skipped = _section_values(reference, now, section)
+        if section == 'position_codes':
+            values, skipped = _position_section_values(reference, now)
+        else:
+            values, skipped = _section_values(reference, now, section)
         if skipped:
             diagnostics.record('audit_program.catalog_entry_skipped', level='WARNING',
                                audit_program_catalog_section=section,
@@ -252,11 +305,13 @@ def _validate(entries, *, complete):
         for code, caption in values.items():
             if (not isinstance(code, str) or code != code.strip()
                     or not _CODE.fullmatch(code)
-                    or not valid_caption(caption) or caption in captions
+                    or not valid_caption(caption)
+                    or (section != 'position_codes' and caption in captions)
                     or (caption in values and caption != code)):
                 # A caption equal to a different active key would let caption
                 # lookup resolve that key to the wrong code; a caption equal
-                # to its own key stays supported.
+                # to its own key stays supported. Pos SPT captions may repeat
+                # across working papers and within one working paper.
                 raise AuditCatalogError('catalog')
             captions.add(caption)
 

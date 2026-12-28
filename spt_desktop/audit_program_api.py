@@ -7,11 +7,14 @@ write. The caller must supply a complete reviewed envelope; this module never
 builds a partial ``Data`` object from a local draft.
 """
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import base64
 import re
 import time
 
 from coretax_portal_request import (
-    CORETAX_BROWSER_REQUEST as _CALL, CORETAX_ORIGIN as _ORIGIN,
+    CORETAX_BROWSER_REQUEST as _CALL, CORETAX_MULTIPART_UPLOAD as _UPLOAD_CALL,
+    CORETAX_ORIGIN as _ORIGIN,
     CORETAX_SESSION_PREFIX as _SESSION_STORAGE_PREFIX,
 )
 from . import diagnostics
@@ -20,9 +23,28 @@ from .audit_program_catalog import AuditCatalogError, REFERENCE_TYPE_NAMES, pars
 SAVE_PATH = '/casemanagement/api/generichandler/save'
 VIEW_PATH = '/casemanagement/api/generichandler/view'
 ROUTING_VIEW_PATH = '/casemanagement/api/caserouting/view'
+UPLOAD_PATH = '/documentmanagement/api/upload/newupload'
 REFERENCE_PATH = ('/referencedata/api/currentreferencedata/id-ID/'
                   + ','.join(REFERENCE_TYPE_NAMES))
 FORM_ID = 'FC I.02.1_FORM002'
+# Captured Audit Program Lampiran upload configuration and fixed document
+# fields from the live served form component, response and DOC_01 options.
+UPLOAD_TYPE_CODE = 'AUD20053'
+UPLOAD_TYPE_TITLE = '[AUD20053] Lampiran Pemberitahuan Pemeriksaan'
+UPLOAD_TYPE_CONFIG_ID = '732d2025-b914-408e-893a-6dcd57225201'
+UPLOAD_BUSINESS_PROCESS = 'AUDIT'
+UPLOAD_CLASSIFICATION = 'STANDARD'
+UPLOAD_LANGUAGE = 'id-ID'
+UPLOAD_SENDER = 'Auditor'
+UPLOAD_ORIGINALITY = 'Original'
+UPLOAD_ACTION = 'AddDocument'
+UPLOAD_EMPTY_GUID = '00000000-0000-0000-0000-000000000000'
+UPLOAD_MAX_BYTES = 512 * 1024 * 1024
+UPLOAD_SUFFIXES = {
+    '.pdf': 'application/pdf',
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+}
 _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
 _GUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
@@ -211,6 +233,9 @@ _OTHER_URAIAN_ROW_KEYS = {
 _DETAIL_ROW_KEYS = frozenset({'ActivityPurpose', 'AuditTechniques1s', 'AuditProcedures1'})
 _BORROW_ROW_KEYS = frozenset({'DocumentRequiredBasedOnAuditProgram', 'Remark'})
 _ATTACHMENT_ROW_KEYS = frozenset({'DocumentNumber', 'SupportingDocumentName'})
+_ATTACHMENT_ROW_ALLOWED_KEYS = _ATTACHMENT_ROW_KEYS | frozenset({
+    'SupportingDocument', 'SupportingDocumentAggregateIdentifier',
+})
 _EXTRA_ROW_KEYS = {
     'DetailTujuanTeknikDanProsedurPemeriksaans': _DETAIL_ROW_KEYS,
     'NamaBukuCatatanDanDokumenYangDipinjams': _BORROW_ROW_KEYS,
@@ -290,7 +315,11 @@ def _validate_row(collection, row):
         raise AuditProgramRefused('row')
     expected = _row_keys(collection)
     if expected is not None:
-        if frozenset(row) != expected:
+        if collection == 'Lampirans':
+            keys = frozenset(row)
+            if not expected <= keys or not keys <= _ATTACHMENT_ROW_ALLOWED_KEYS:
+                raise AuditProgramRefused('row')
+        elif frozenset(row) != expected:
             raise AuditProgramRefused('row')
         for key, value in row.items():
             _validate_row_value(key, value)
@@ -460,6 +489,106 @@ def _routing_binding_from_rows(rows, sub_process_id):
     return workflow_step_id, component_id
 
 
+def upload_date():
+    """Return the captured default WIB document/receipt date (DD-MM-YYYY)."""
+    return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime('%d-%m-%Y')
+
+
+def attachment_row(document_number, filename, aggregate_id):
+    """Build one uploaded Lampirans row from the checked values and response."""
+    return {
+        'DocumentNumber': document_number,
+        'SupportingDocument': filename,
+        'SupportingDocumentName': filename,
+        'SupportingDocumentAggregateIdentifier': aggregate_id,
+    }
+
+
+def _upload_form_fields(case_id, filename, date_text):
+    # Exact field order of the served upload-document-form processToDMS.
+    # The modal's optional DocumentNo and taxpayer aggregate fields have no
+    # reviewed value in this workflow, so they are present but empty. The
+    # Lampirans row label travels only in the Simpan row.
+    return [
+        ['DocumentTypeName', UPLOAD_TYPE_CODE],
+        ['DocumentNo', ''],
+        ['DocumentDate', date_text],
+        ['DocumentSubject', UPLOAD_TYPE_TITLE],
+        ['DocumentOriginality', UPLOAD_ORIGINALITY],
+        ['DocumentDescription', ''],
+        ['Recipient', ''],
+        ['DocumentTag', ''],
+        ['NotesAndComments', ''],
+        ['Language', UPLOAD_LANGUAGE],
+        ['DocumentReceiptDate', date_text],
+        ['IsTaxpayerDocument', 'false'],
+        ['PicTinNik', ''],
+        ['Action', UPLOAD_ACTION],
+        ['RelatedDocumentAggregate', UPLOAD_EMPTY_GUID],
+        ['DocumentSender', UPLOAD_SENDER],
+        ['Classification', UPLOAD_CLASSIFICATION],
+        ['IsPhysicalDocument', 'false'],
+        ['PhysicalDocStatus', ''],
+        ['UnitCode', ''],
+        ['File.DocumentNumber', ''],
+        ['File.FileName', filename],
+        ['File.File', {'file': True}],
+        ['File.VersionNumber', ''],
+        ['CaseAggregateIdentifier', case_id],
+        ['CaseNumber', ''],
+        ['TaxType', ''],
+        ['TaxYear', ''],
+        ['TaxMonth', ''],
+        ['DocumentTypeConfigurationAggregateIdentifier', UPLOAD_TYPE_CONFIG_ID],
+        ['TaxpayerAggregateIdentifier', ''],
+    ]
+
+
+def _upload_payload_valid(payload, case_id, filename):
+    if type(payload) is not dict:
+        return False
+    if (payload.get('DocumentTypeCode') != UPLOAD_TYPE_CODE
+            or not _same_guid(payload.get('DocumentTypeConfigurationAggregateIdentifier'),
+                              UPLOAD_TYPE_CONFIG_ID)
+            or payload.get('BusinessProcess') != UPLOAD_BUSINESS_PROCESS
+            or payload.get('DocumentStatus') != 'APPROVED'
+            or payload.get('DocumentClassification') != UPLOAD_CLASSIFICATION
+            or payload.get('DocumentOriginality') != UPLOAD_ORIGINALITY
+            or payload.get('LanguageId') != UPLOAD_LANGUAGE
+            or payload.get('Version') != 1
+            or not _same_guid(payload.get('CaseAggregateIdentifier'), case_id)
+            or not isinstance(payload.get('AggregateIdentifier'), str)
+            or _GUID.fullmatch(payload['AggregateIdentifier']) is None
+            or payload.get('FileName') != filename):
+        return False
+    number = payload.get('DocumentNumber')
+    return isinstance(number, str) and bool(number.strip()) and len(number) <= 512
+
+
+def _upload_response_outcome(result, case_id, filename):
+    if not isinstance(result, dict):
+        return 'malformed', None, None
+    if 'error' in result:
+        return result['error'], result.get('status'), None
+    status = result.get('status')
+    document = result.get('json')
+    if isinstance(document, dict) and document.get('IsSuccessful') is False:
+        return 'rejected', status, None
+    if status != 200 or not isinstance(document, dict):
+        return 'http_error' if status != 200 else 'malformed', status, None
+    if (document.get('IsSuccessful') is not True or document.get('ErrorCode') != 0
+            or document.get('ErrorType') != 0):
+        return 'malformed', status, None
+    payload = document.get('Payload')
+    if not _upload_payload_valid(payload, case_id, filename):
+        return 'malformed', status, None
+    return 'ok', status, {
+        'AggregateIdentifier': payload['AggregateIdentifier'],
+        'FileName': payload['FileName'],
+        'DocumentNumber': payload['DocumentNumber'],
+    }
+
+
 class _AuditProgramReads:
     """Reviewed read calls inside the bound, authenticated form iframe."""
 
@@ -608,6 +737,7 @@ class AuditProgramApi(_AuditProgramReads):
         self._routing = None
         self._view = None
         self.dispatch_attempted = False
+        self.upload_attempted = False
 
     def _require_bound_evidence(self, payload):
         if self._routing is None or self._view is None:
@@ -628,6 +758,58 @@ class AuditProgramApi(_AuditProgramReads):
             raise AuditProgramRefused('view_binding')
         if view['document_version'] != 'Normal' or view['audit_purpose'] != 'COMPLIANCE':
             raise AuditProgramRefused('profile')
+
+    def upload(self, *, file_bytes, filename, document_number, date_text=None):
+        """Send at most one reviewed Lampiran multipart upload inside the bound iframe."""
+        if (type(file_bytes) is not bytes or not file_bytes
+                or len(file_bytes) > UPLOAD_MAX_BYTES
+                or not isinstance(filename, str) or not filename
+                or '/' in filename or '\\' in filename or '\x00' in filename):
+            raise AuditProgramRefused('upload_file')
+        suffix = filename[filename.rfind('.'):].lower() if '.' in filename else ''
+        if suffix not in UPLOAD_SUFFIXES:
+            raise AuditProgramRefused('upload_type')
+        if (not isinstance(document_number, str) or not document_number.strip()
+                or len(document_number) > 512 or '\x00' in document_number):
+            raise AuditProgramRefused('upload_file')
+        if self._routing is None or self._view is None:
+            raise AuditProgramRefused('binding')
+        if self.upload_attempted:
+            raise AuditProgramRefused('already_dispatched')
+        self.check_cancel()
+        _guard(self.portal, self.check_cancel)
+        self.upload_attempted = True
+        fields = _upload_form_fields(self.case_id, filename,
+                                     date_text if isinstance(date_text, str) else upload_date())
+        request = {
+            'origin': _ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX,
+            'path': UPLOAD_PATH, 'fileName': filename,
+            'mimeType': UPLOAD_SUFFIXES[suffix],
+            'fileBase64': base64.b64encode(file_bytes).decode('ascii'),
+            'fields': fields, 'timeoutMs': 300000, 'maxChars': _MAX_RESPONSE_CHARS,
+        }
+        started = time.perf_counter()
+        try:
+            result = self.portal.evaluate_write(_UPLOAD_CALL, request)
+        except AuditProgramWriteNotSent:
+            self.upload_attempted = False
+            raise
+        except Exception:
+            diagnostics.record('audit_program.api_call', operation='audit_program',
+                               audit_program_api_outcome='uncertain',
+                               duration_ms=(time.perf_counter() - started) * 1000)
+            return 'uncertain', None
+        if isinstance(result, dict) and result.get('error') in ('file', 'request'):
+            self.upload_attempted = False
+            raise AuditProgramRefused('upload_request')
+        outcome, status, record = _upload_response_outcome(result, self.case_id, filename)
+        if outcome in ('token', 'token_expired', 'origin'):
+            self.upload_attempted = False
+        diagnostics.record('audit_program.api_call', operation='audit_program',
+                           audit_program_api_outcome=outcome,
+                           audit_program_api_status=status if type(status) is int else None,
+                           duration_ms=(time.perf_counter() - started) * 1000)
+        return outcome, record
 
     def save(self, payload):
         """Validate and send one complete payload. Return the fixed outcome; never retry."""

@@ -14,7 +14,7 @@ import pytest
 from spt_desktop.audit_program_state import ACTIONS, CONTROLS, AuditProgramEditorState, Phase
 
 
-PHASES = (Phase.IDLE, Phase.LOADING, Phase.POSTING, Phase.SYNCING)
+PHASES = (Phase.IDLE, Phase.LOADING, Phase.POSTING, Phase.SYNCING, Phase.UPLOADING)
 
 
 def old_control_enabled(control, *, phase, recovery, live_loaded, dialog_open, selected):
@@ -28,14 +28,14 @@ def old_control_enabled(control, *, phase, recovery, live_loaded, dialog_open, s
         return not load_active
     if control == 'save':
         return not load_active and live_loaded
-    if control == 'post':
+    if control in ('post', 'upload_attachment'):
         return not load_active and live_loaded and not recovery
     if control in ('edit_position', 'remove_position', 'edit_uraian',
-                   'bulk_position', 'duplicate_position',
+                   'duplicate_position',
                    'edit_document', 'remove_document',
                    'edit_detail', 'remove_detail'):
         return not load_active and not recovery and selected
-    # template, load_template, sync, suggest, add_position, import_csv,
+    # template, load_template, sync, suggest, add_position,
     # add_document, add_detail: locked by the recovery lock, free otherwise.
     return not load_active and not recovery
 
@@ -48,7 +48,7 @@ def old_action_allowed(action, *, phase, recovery, live_loaded, dialog_open):
         return not load_active and not dialog_open
     if action == 'save_draft':
         return live_loaded and not load_active and not dialog_open
-    if action == 'post':
+    if action in ('post', 'upload_attachment'):
         return live_loaded and not load_active and not recovery and not dialog_open
     return not load_active and not recovery and not dialog_open
 
@@ -61,6 +61,8 @@ def machine(phase, recovery, live_loaded, dialog_open):
         state.begin_post()
     elif phase is Phase.SYNCING:
         state.begin_sync()
+    elif phase is Phase.UPLOADING:
+        state.begin_upload()
     if recovery:
         state.enter_recovery()
     state.set_live_loaded(live_loaded)
@@ -110,6 +112,9 @@ def test_phase_transitions_follow_the_previous_busy_flag():
     state.end_phase()
     state.begin_sync()
     assert state.phase is Phase.SYNCING and state.busy
+    state.end_phase()
+    state.begin_upload()
+    assert state.phase is Phase.UPLOADING and state.busy
     state.end_phase()
     assert not state.busy
 

@@ -12,6 +12,7 @@ return-type code; drafts tolerate either the caption or the code in memory
 and every stored pair keeps the code authoritative.
 """
 
+from collections import Counter
 from dataclasses import asdict, dataclass, fields, replace
 import hashlib
 import json
@@ -197,6 +198,125 @@ def validate_position_code(value, working_paper, catalog=None):
             or re.fullmatch(r'EWS_' + spec.account_prefix + r'_TOT[0-9]{2}_ACC[0-9]{2}',
                             value) is None):
         raise AuditDraftError('position_format')
+    return value
+
+
+def _position_catalog(catalog=None):
+    entries = load_bundled_catalog() if catalog is None else catalog
+    codes = entries.get('position_codes') if isinstance(entries, dict) else None
+    return codes if isinstance(codes, dict) else {}
+
+
+def position_choice_options(working_paper, catalog=None):
+    """Return readable Pos SPT choices as (display label, canonical code) pairs.
+
+    Captions come only from the live reference catalog. A caption repeated
+    inside the same working paper gets its stable code appended so every
+    choice stays unambiguous; the stored/payload value remains the code and
+    the live page options are never changed.
+    """
+    spec = working_paper_spec(working_paper, catalog)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    codes = entries.get('position_codes') if isinstance(entries, dict) else None
+    if not isinstance(codes, dict):
+        return ()
+    prefix = f'EWS_{spec.account_prefix}_'
+    pattern = re.compile(
+        r'EWS_' + re.escape(spec.account_prefix) + r'_TOT[0-9]{2}_ACC[0-9]{2}')
+    rows = []
+    for code, caption in codes.items():
+        if (not isinstance(code, str) or not isinstance(caption, str)
+                or not code.startswith(prefix) or pattern.fullmatch(code) is None):
+            continue
+        rows.append((caption, code))
+    counts = Counter(caption for caption, _code in rows)
+    return tuple(
+        (caption if counts[caption] == 1 else f'{caption} ({code})', code)
+        for caption, code in sorted(rows, key=lambda item: (item[0].casefold(), item[1])))
+
+
+def position_label(value, working_paper, catalog=None):
+    """Return the readable caption for one stored/payload Pos SPT code."""
+    if not isinstance(value, str):
+        return value
+    caption = _position_catalog(catalog).get(value)
+    if not isinstance(caption, str) or not caption:
+        return value
+    try:
+        options = position_choice_options(working_paper, catalog)
+    except AuditDraftError:
+        return caption
+    for label, code in options:
+        if code == value:
+            return label
+    return caption
+
+
+def resolve_position_value(value, working_paper, catalog=None):
+    """Resolve a readable choice or stable code back to the canonical code.
+
+    Unknown text is returned unchanged so the shared position validator still
+    refuses malformed codes with the existing fixed error.
+    """
+    if not isinstance(value, str):
+        return value
+    try:
+        options = position_choice_options(working_paper, catalog)
+    except AuditDraftError:
+        return value
+    for label, code in options:
+        if value in (label, code):
+            return code
+    return value
+
+
+def next_free_position(working_paper, existing, catalog=None):
+    """Return the first catalog Pos SPT code not used by this working paper."""
+    used = {item.position for item in existing if item.working_paper == working_paper}
+    for _label, code in position_choice_options(working_paper, catalog):
+        if code not in used:
+            return code
+    return None
+
+
+def _borrow_catalog(catalog=None):
+    entries = load_bundled_catalog() if catalog is None else catalog
+    documents = entries.get('borrow_documents') if isinstance(entries, dict) else None
+    return documents if isinstance(documents, dict) else {}
+
+
+def borrow_document_options(catalog=None):
+    """Return readable AUDIT_DATA_REQUEST captions for borrow-document choices."""
+    documents = _borrow_catalog(catalog)
+    rows = sorted(
+        ((caption, code) for code, caption in documents.items()
+         if isinstance(code, str) and isinstance(caption, str)),
+        key=lambda item: (item[0].casefold(), item[1]))
+    return tuple(caption for caption, _code in rows)
+
+
+def borrow_document_label(value, catalog=None):
+    """Return the readable caption for one borrow-document code or legacy text."""
+    if not isinstance(value, str):
+        return value
+    documents = _borrow_catalog(catalog)
+    return documents.get(value, value)
+
+
+def resolve_borrow_document(value, catalog=None):
+    """Map a readable borrow-document caption or code to its captured code.
+
+    Legacy/free-text values outside the catalog pass through unchanged so
+    existing local drafts keep their exact text.
+    """
+    if not isinstance(value, str):
+        return value
+    documents = _borrow_catalog(catalog)
+    if value in documents:
+        return value
+    for code, caption in documents.items():
+        if caption == value:
+            return code
     return value
 
 

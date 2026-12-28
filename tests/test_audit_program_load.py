@@ -269,16 +269,30 @@ def test_controller_refuses_packet_for_another_case(tmp_path):
 
 
 def _reference_groups():
-    from spt_desktop.audit_program_catalog import REFERENCE_TYPES, load_bundled_catalog
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
+    from spt_desktop.audit_program_catalog import (
+        POSITION_REFERENCE_TYPES, REFERENCE_TYPES, load_bundled_catalog,
+    )
 
     entries = load_bundled_catalog()
-    return [
+    groups = [
         {'ReferenceDataType': kind, 'Details': [
             {'Code': code, 'CodeDescription': caption, 'ValidTo': None, 'ParameterData': None}
             for code, caption in entries[section].items()
         ]}
         for section, kind in REFERENCE_TYPES.items()
     ]
+    prefixes = {spec.code: f'EWS_{spec.account_prefix}_'
+                for spec in WORKING_PAPER_SPECS}
+    for paper, kind in POSITION_REFERENCE_TYPES.items():
+        prefix = prefixes[paper]
+        groups.append({'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
+             'ParameterData': None}
+            for code, caption in entries['position_codes'].items()
+            if code.startswith(prefix)
+        ]})
+    return groups
 
 
 def test_controller_starts_audit_program_catalog_sync(tmp_path, monkeypatch):
@@ -697,6 +711,23 @@ def test_worker_post_overlays_borrow_documents_and_verifies_readback(tmp_path, m
     assert events[-1]['status'] == 'PARTIAL'
 
 
+def test_worker_post_maps_borrow_document_caption_to_code_and_verifies_readback(
+        tmp_path, monkeypatch):
+    from spt_desktop.audit_program import AuditDocument, borrow_document_label
+
+    code_value = 'AUDIT_DATA_REQUEST_ADR01'
+    document = AuditDocument(borrow_document_label(code_value), 'Synthetic remark')
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, documents=(document,))
+    assert code == 0 and closed == [True]
+    assert len(saved) == 1 and len(views) == 3
+    assert saved[0]['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == [
+        {'DocumentRequiredBasedOnAuditProgram': code_value,
+         'Remark': 'Synthetic remark'},
+    ]
+    assert events[-1]['status'] == 'COMPLETE'
+
+
 @pytest.mark.parametrize(('drift', 'label'), [
     (lambda data: data.__setitem__(
         'DetailTujuanTeknikDanProsedurPemeriksaans', []), 'missing'),
@@ -726,11 +757,10 @@ def test_worker_post_readback_must_match_detail_rows(
         'Hasil posting Program Pemeriksaan belum dapat dipastikan.')
 
 
-def test_worker_post_readback_must_match_detail_technique_code_order(
+def test_worker_post_preserves_loaded_detail_rows_and_readback_drift_is_partial(
         tmp_path, monkeypatch):
-    """The readback compares normalized technique code lists, not the joined
-    caption string: a reordered code list decodes to the same text but is a
-    different submitted technique identity."""
+    """Detail rows are outside the editor and the payload overlay: posting
+    preserves the loaded rows unchanged, and any readback drift is PARTIAL."""
     from spt_desktop.audit_program import AuditDetail
 
     def reorder(data):
@@ -745,7 +775,7 @@ def test_worker_post_readback_must_match_detail_technique_code_order(
     assert code == 2 and closed == [True]
     assert len(saved) == 1 and len(views) == 3
     assert saved[0]['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
-        'AuditTechniques1s'] == ['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_10']
+        'AuditTechniques1s'] == ['AUDIT_TECHNIQUES_14']
     assert events[-1]['status'] == 'PARTIAL'
 
 
@@ -1760,3 +1790,350 @@ def test_run_resume_reader_refuses_to_spawn_after_stop_or_deadline(tmp_path, mon
     with pytest.raises(ValueError, match='melewati batas waktu'):
         module._run_resume_reader(tmp_path, '0000000000000001', 2025,
                                   0.01, lambda: False)
+
+class _UploadConfiguredApi:
+    saved = []
+    uploads = []
+    views = []
+    routes = []
+    baseline = None
+    view_drift = None
+    consent_drift = None
+    readback_drift = None
+    routing_changed = False
+    upload_outcome = 'ok'
+    save_outcome = 'ok'
+    on_upload = None
+
+    def __init__(self, portal, check_cancel, case_id):
+        self.upload_attempted = False
+        self.dispatch_attempted = False
+
+    def routing_binding(self, sub_process_id):
+        self.routes.append(sub_process_id)
+        if self.routing_changed and len(self.routes) >= 3:
+            return ('00000000-0000-4000-8000-000000000098',
+                    '00000000-0000-4000-8000-000000000003')
+        return ('00000000-0000-4000-8000-000000000004',
+                '00000000-0000-4000-8000-000000000003')
+
+    def view(self, sub_process_id, workflow_step_id):
+        self.views.append((sub_process_id, workflow_step_id))
+        if not self.saved:
+            data = copy.deepcopy(self.baseline)
+            if len(self.views) == 1 and self.view_drift is not None:
+                self.view_drift(data)
+            if len(self.views) == 2 and self.consent_drift is not None:
+                self.consent_drift(data)
+            return data
+        readback = copy.deepcopy(self.baseline)
+        readback['Data'] = copy.deepcopy(self.saved[-1]['Data'])
+        if self.readback_drift is not None:
+            self.readback_drift(readback)
+        return readback
+
+    def upload(self, *, file_bytes, filename, document_number, date_text=None):
+        self.upload_attempted = True
+        self.uploads.append((file_bytes, filename, document_number))
+        if self.on_upload is not None:
+            self.on_upload()
+        if self.upload_outcome != 'ok':
+            return self.upload_outcome, None
+        return 'ok', {
+            'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
+            'FileName': filename,
+            'DocumentNumber': 'DN-SYNTHETIC-1',
+        }
+
+    def save(self, envelope):
+        self.dispatch_attempted = True
+        self.saved.append(envelope)
+        return self.save_outcome
+
+
+def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='ok',
+                       save_outcome='ok', view_drift=None, consent_drift=None,
+                       readback_drift=None, routing_changed=False, pre_same_name=False,
+                       file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
+                       label='Nomor Uji', on_request=None, on_upload=None,
+                       close_error=None, check_cancel=None):
+    from contextlib import contextmanager
+    from test_audit_program_payload import (
+        CASE_URL as PAYLOAD_CASE_URL, view_payload,
+    )
+    from spt_desktop import audit_program_load as load
+    from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
+
+    assert PAYLOAD_CASE_URL == CASE_URL
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    source = tmp_path / filename
+    source.write_bytes(file_bytes)
+    baseline = view_payload()
+    if pre_same_name:
+        baseline['Data']['Lampirans'] = [
+            {'DocumentNumber': 'SYNTHETIC-EXISTING', 'SupportingDocumentName': filename},
+        ]
+    events, requests_seen, closed = [], [], []
+    folder = tmp_path / 'requests'
+    folder.mkdir(parents=True)
+
+    @contextmanager
+    def fake_profile(root, kind):
+        yield tmp_path / 'profile'
+
+    @contextmanager
+    def fake_ca(playwright):
+        yield object()
+
+    def fake_auth(playwright, profile, browser, headless, emit, check_cancel, *, account=None):
+        return _FakeContext(closed, close_error), object()
+
+    api_class = _UploadConfiguredApi
+    api_class.saved, api_class.uploads, api_class.views, api_class.routes = [], [], [], []
+    api_class.baseline = baseline
+    api_class.view_drift = staticmethod(view_drift) if view_drift is not None else None
+    api_class.consent_drift = staticmethod(consent_drift) if consent_drift is not None else None
+    api_class.readback_drift = (
+        staticmethod(readback_drift) if readback_drift is not None else None)
+    api_class.routing_changed = routing_changed
+    api_class.upload_outcome, api_class.save_outcome = upload_outcome, save_outcome
+    api_class.on_upload = staticmethod(on_upload) if on_upload is not None else None
+
+    def reply(packet):
+        if on_request is not None:
+            return on_request(packet)
+        return {'confirm': True} if confirm else {'confirm': False}
+
+    def no_cancel():
+        pass
+
+    def fake_playwright():
+        return object()
+
+    monkeypatch.setattr(load, 'temporary_profile', fake_profile)
+    monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
+    monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
+    monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
+    monkeypatch.setattr(load, 'AuditProgramApi', api_class)
+    monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
+    code = load.run_audit_program_load(
+        {'url': CASE_URL, 'account': '', 'mode': 'upload',
+         'digest': overlay_digest(baseline), 'overlay': overlay_snapshot(baseline),
+         'file': str(source), 'document_number': label},
+        tmp_path, 'synthetic-upload', 'msedge', True, events.append,
+        check_cancel or no_cancel, _FakeRequests(folder, requests_seen, reply),
+        playwright_factory=fake_playwright)
+    return (code, events, requests_seen, api_class.uploads, api_class.saved,
+            api_class.views, closed, source)
+
+
+def test_worker_upload_confirms_uploads_saves_and_reads_back(tmp_path, monkeypatch):
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path)
+    assert code == 0 and closed == [True]
+    assert requests_seen[0][0] == 'audit_program_upload'
+    assert requests_seen[0][1] == {
+        'step': 'confirm_upload', 'case_url': CASE_URL,
+        'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+        'filename': 'Lampiran Uji.pdf', 'size': 14,
+        'sha256': __import__('hashlib').sha256(b'%PDF synthetic').hexdigest(),
+        'document_number': 'Nomor Uji'}
+    assert requests_seen[0][2] == 40 and requests_seen[0][3] == 60
+    assert uploads == [(b'%PDF synthetic', 'Lampiran Uji.pdf', 'Nomor Uji')]
+    assert len(saved) == 1
+    assert saved[0]['Data']['Lampirans'][-1] == {
+        'DocumentNumber': 'Nomor Uji',
+        'SupportingDocument': 'Lampiran Uji.pdf',
+        'SupportingDocumentName': 'Lampiran Uji.pdf',
+        'SupportingDocumentAggregateIdentifier':
+            '00000000-0000-4000-8000-000000000099',
+    }
+    assert len(views) == 3
+    assert events[-1]['type'] == 'terminal' and events[-1]['status'] == 'COMPLETE'
+    assert events[-1]['percent'] == 100
+    assert events[-1]['message'] == 'Lampiran berhasil diunggah dan dicatat di Coretax.'
+    assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_upload_declines_without_upload_or_save(tmp_path, monkeypatch):
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, confirm=False)
+    assert code == 4 and closed == [True]
+    assert len(requests_seen) == 1 and uploads == [] and saved == [] and len(views) == 1
+    assert events[-1]['status'] == 'CANCELLED'
+    assert events[-1]['message'] == 'Unggah Lampiran dihentikan.'
+
+
+def test_worker_upload_refuses_bad_type_size_and_changed_file(tmp_path, monkeypatch):
+    import spt_desktop.audit_program_load as load
+
+    code, events, requests_seen, uploads, saved, _, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'type', filename='wrong.txt', file_bytes=b'x')
+    assert code == 3 and requests_seen == [] and uploads == [] and saved == []
+    assert events[-1]['status'] == 'BLOCKED'
+
+    with monkeypatch.context() as patch:
+        patch.setattr(load, 'UPLOAD_MAX_BYTES', 2)
+        code, events, requests_seen, uploads, saved, _, closed, _ = _run_worker_upload(
+            monkeypatch, tmp_path / 'size', file_bytes=b'%PDF synthetic')
+    assert code == 3 and requests_seen == [] and uploads == [] and saved == []
+    assert events[-1]['status'] == 'BLOCKED'
+
+    def change_file(packet):
+        source = tmp_path / 'changed' / 'Lampiran Uji.pdf'
+        source.write_bytes(b'%PDF changed')
+        return {'confirm': True}
+
+    code, events, requests_seen, uploads, saved, _, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'changed', on_request=change_file)
+    assert code == 3 and uploads == [] and saved == [] and len(requests_seen) == 1
+    assert events[-1]['status'] == 'BLOCKED'
+
+
+def test_worker_upload_refuses_stale_or_changed_consent_view(tmp_path, monkeypatch):
+    def consent_drift(payload):
+        payload['Data']['StartTaxablePeriod'] = '01012024'
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, consent_drift=consent_drift)
+    assert code == 3 and requests_seen and uploads == [] and saved == [] and len(views) == 2
+    assert events[-1]['status'] == 'BLOCKED'
+
+
+@pytest.mark.parametrize('upload_outcome,expected', [
+    ('rejected', 'BLOCKED'), ('malformed', 'PARTIAL'), ('uncertain', 'PARTIAL'),
+    ('timeout', 'PARTIAL'), ('transport', 'PARTIAL'),
+])
+def test_worker_upload_outcome_classification(tmp_path, monkeypatch, upload_outcome, expected):
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / upload_outcome, upload_outcome=upload_outcome)
+    assert len(uploads) == 1 and saved == []
+    assert events[-1]['status'] == expected
+    if expected == 'PARTIAL':
+        assert 'jangan unggah ulang' in events[-1]['message']
+        assert events[-1]['percent'] < 100
+
+
+def test_worker_upload_save_failure_after_ack_is_partial_without_retry(tmp_path, monkeypatch):
+    for index, save_outcome in enumerate(('rejected', 'uncertain')):
+        code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+            monkeypatch, tmp_path / f'save-{index}', save_outcome=save_outcome)
+        assert code == 2 and len(uploads) == 1 and len(saved) == 1
+        assert events[-1]['status'] == 'PARTIAL'
+        assert 'jangan unggah ulang' in events[-1]['message']
+
+
+@pytest.mark.parametrize('kind', [
+    'new_missing', 'same_name', 'duplicate_id', 'replace_pre', 'identity', 'workflow',
+    'wrong_name', 'wrong_number',
+])
+def test_worker_upload_readback_requires_unique_correlated_preserved_row(
+        tmp_path, monkeypatch, kind):
+    def drift(readback):
+        data = readback['Data']
+        if kind == 'new_missing':
+            data['Lampirans'] = data['Lampirans'][:-1]
+        elif kind == 'duplicate_id':
+            data['Lampirans'].append({**data['Lampirans'][-1], 'DocumentNumber': 'Other'})
+        elif kind == 'replace_pre':
+            data['Lampirans'][0] = {'DocumentNumber': 'CHANGED',
+                                    'SupportingDocumentName': 'Synthetic attachment'}
+        elif kind == 'identity':
+            data['Taxpayer'] = 'Synthetic changed taxpayer'
+        elif kind == 'wrong_name':
+            data['Lampirans'][-1]['SupportingDocumentName'] = 'Other.pdf'
+        elif kind == 'wrong_number':
+            data['Lampirans'][-1]['DocumentNumber'] = 'Other'
+
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / kind,
+        readback_drift=None if kind == 'same_name' else drift,
+        routing_changed=(kind == 'workflow'), pre_same_name=(kind == 'same_name'))
+    assert code == 2 and len(uploads) == 1 and len(saved) == 1
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_worker_upload_stop_after_upload_ack_is_partial_without_save(tmp_path, monkeypatch):
+    from coretax_browser import CaptureCancelled
+
+    state = {'stop': False}
+
+    def stop():
+        if state['stop']:
+            raise CaptureCancelled('synthetic stop')
+
+    def on_upload():
+        state['stop'] = True
+
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, on_upload=on_upload, check_cancel=stop)
+    assert code == 2 and len(uploads) == 1 and saved == []
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_controller_upload_confirmation_and_uncertain_preservation(tmp_path, monkeypatch):
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.controller import JobController
+    from spt_desktop.interaction import _write_message
+
+    calls = []
+    controller = JobController(tmp_path, calls.append)
+    started = []
+    monkeypatch.setattr(
+        controller, '_start_worker',
+        lambda args, browser, headless, operation, *, start_payload:
+        started.append((args, browser, headless, operation, start_payload)) or 'synthetic-upload')
+    digest = 'a' * 64
+    source = tmp_path / 'Lampiran Uji.pdf'
+    source.write_bytes(b'%PDF')
+    assert controller.start_audit_program(
+        CASE_URL, 'msedge', True, account='SYNTHETIC', upload=True,
+        file=str(source), document_number='Nomor Uji',
+        digest=digest, overlay={}) == 'synthetic-upload'
+    assert started == [(
+        ['--audit-program'], 'msedge', True, 'audit_program',
+        {'url': CASE_URL, 'account': 'SYNTHETIC', 'mode': 'upload',
+         'digest': digest, 'overlay': {}, 'file': str(source),
+         'document_number': 'Nomor Uji'})]
+    for kwargs in (
+            {'upload': True, 'file': str(tmp_path / 'x.txt'), 'document_number': 'x',
+             'digest': digest, 'overlay': {}},
+            {'upload': True, 'file': 'relative.pdf', 'document_number': 'x',
+             'digest': digest, 'overlay': {}},
+            {'upload': True, 'file': str(source), 'document_number': ' ',
+             'digest': digest, 'overlay': {}},
+            {'upload': True, 'save': True, 'file': str(source), 'document_number': 'x',
+             'digest': digest, 'overlay': {}}):
+        with pytest.raises(ValueError):
+            controller.start_audit_program(CASE_URL, 'msedge', True, **kwargs)
+
+    job_id = 'b' * 32
+    request_id = 'c' * 32
+    events = []
+    controller = JobController(tmp_path, events.append)
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller.process = SimpleNamespace(
+        returncode=1, poll=lambda: None, stdin=io.StringIO(), stdout=None, stderr=None)
+    # Use the normal launch state, then deliver the private upload confirmation.
+    controller._prepare_operation_state('audit_program', {
+        'url': CASE_URL, 'account': '', 'mode': 'upload', 'digest': digest,
+        'overlay': {}, 'file': str(source), 'document_number': 'Nomor Uji'})
+    controller._audit_program_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    packet = {'step': 'confirm_upload', 'case_url': CASE_URL,
+              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+              'filename': 'Lampiran Uji.pdf', 'size': 4, 'sha256': 'a' * 64,
+              'document_number': 'Nomor Uji'}
+    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
+    controller._pending_request = (job_id, 'audit_program_upload', request_id)
+    assert controller.respond('audit_program_upload', request_id, {'confirm': True}) is True
+    assert controller._audit_program_upload_consent is True
+    assert 'audit_program_upload' in controller.process.stdin.getvalue()
+    controller._cancel.set()
+    controller._finish(1)
+    assert events[-1]['status'] == 'PARTIAL'
+    assert events[-1]['message_code'] == 'audit_program.upload_controller.partial'

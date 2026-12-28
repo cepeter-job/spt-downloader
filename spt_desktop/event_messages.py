@@ -599,6 +599,48 @@ MESSAGES = {
         "audit_program", "none",
         "Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.",
         (), True),
+    "audit_program.upload_loading": MessageSpec(
+        "worker.audit_program.upload_loading", "progress", "audit_program", None,
+        "audit_program", "none",
+        "Menyiapkan unggahan Lampiran ke Coretax…", (), False),
+    "audit_program.upload_review": MessageSpec(
+        "worker.audit_program.upload_review", "audit_program_upload_required",
+        "audit_program_upload", None, "audit_program", "none",
+        "Konfirmasi unggah Lampiran Program Pemeriksaan ke Coretax.", (), False),
+    "audit_program.upload_complete": MessageSpec(
+        "worker.audit_program.upload_complete", "terminal", "audit_program", "COMPLETE",
+        "audit_program", "none",
+        "Lampiran berhasil diunggah dan dicatat di Coretax.", (), False),
+    "audit_program.upload_partial": MessageSpec(
+        "worker.audit_program.upload_partial", "terminal", "audit_program", "PARTIAL",
+        "audit_program", "none",
+        "Hasil unggah Lampiran belum dapat dipastikan. Periksa formulir di Coretax; "
+        "jangan unggah ulang berkas sebelum statusnya dipastikan.", (), False),
+    "audit_program.upload_blocked": MessageSpec(
+        "worker.audit_program.upload_blocked", "terminal", "audit_program", "BLOCKED",
+        "audit_program", "none",
+        "Unggah Lampiran belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.", (), False),
+    "audit_program.upload_cancelled": MessageSpec(
+        "worker.audit_program.upload_cancelled", "terminal", "audit_program", "CANCELLED",
+        "audit_program", "none",
+        "Unggah Lampiran dihentikan.", (), False),
+    "audit_program.upload_error": MessageSpec(
+        "worker.audit_program.upload_error", "terminal", "audit_program", "ERROR",
+        "audit_program", "none",
+        "Unggah Lampiran gagal.", (), False),
+    "audit_program.upload_controller.cancelled": MessageSpec(
+        "worker.audit_program.upload_cancelled", "terminal", "*", "CANCELLED",
+        "audit_program", "none",
+        "Unggah Lampiran dihentikan.", (), True),
+    "audit_program.upload_controller.error": MessageSpec(
+        "worker.audit_program.upload_controller_error", "terminal", "*", "ERROR",
+        "audit_program", "none",
+        "Worker berakhir tanpa hasil unggahan Lampiran terverifikasi.", (), True),
+    "audit_program.upload_controller.partial": MessageSpec(
+        "worker.audit_program.upload_partial", "terminal", "*", "PARTIAL",
+        "audit_program", "none",
+        "Hasil unggah Lampiran belum dapat dipastikan. Periksa formulir di Coretax; "
+        "jangan unggah ulang berkas sebelum statusnya dipastikan.", (), True),
     "audit_program.sync_loading": MessageSpec(
         "worker.audit_program.sync_loading", "progress", "audit_program", None,
         "audit_program", "none",
@@ -728,7 +770,8 @@ def valid_message_code(event: Mapping[str, object], operation: str, *, local: bo
         return event.get('type') in ('progress', 'login_required', 'terminal',
                                     'selection_required', 'overwrite_required', 'upload_required',
                                     'kkp_required', 'audit_program_required',
-                                    'audit_program_save_required', 'setup') and (
+                                    'audit_program_save_required',
+                                    'audit_program_upload_required', 'setup') and (
             local or event.get('type') != 'setup')
     spec = MESSAGES.get(code)
     return spec is not None and _matches(event, spec, operation, local)

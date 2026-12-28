@@ -117,11 +117,13 @@ def test_overlay_digest_ignores_preserved_fields_outside_guarded_scope():
     baseline = overlay_digest(loaded)
     loaded['Data']['Lampirans'] = []
     loaded['Data']['IdentifikasiMasalahDanPosYangDiperiksas'] = []
+    loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
+        'AuditProcedures1'] = 'Synthetic changed procedure'
     assert overlay_digest(loaded) == baseline
 
 
 @pytest.mark.parametrize('change', [
-    'plan_row', 'uraian_row', 'borrow_row', 'detail_row', 'revision_row', 'taxpayer', 'tin',
+    'plan_row', 'uraian_row', 'borrow_row', 'revision_row', 'taxpayer', 'tin',
     'period', 'selection',
 ])
 def test_overlay_digest_detects_drift_in_guarded_scope(change):
@@ -141,9 +143,6 @@ def test_overlay_digest_detects_drift_in_guarded_scope(change):
     elif change == 'borrow_row':
         loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'].append(
             {'DocumentRequiredBasedOnAuditProgram': 'Synthetic extra', 'Remark': None})
-    elif change == 'detail_row':
-        loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
-            'AuditProcedures1'] = 'Synthetic changed procedure'
     elif change == 'revision_row':
         loaded['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
     elif change == 'taxpayer':
@@ -210,7 +209,9 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
             AuditDocument('Synthetic book', 'Synthetic remark'),
             AuditDocument('Synthetic note'),
         ),
-        detail_rows=(AuditDetail('Loaded purpose', 'Wawancara', 'Loaded procedure'),),
+        # Legacy draft detail rows are ignored: the live Detail Tujuan rows
+        # are preserved unchanged by the overlay.
+        detail_rows=(AuditDetail('Changed purpose', 'Konfirmasi', 'Changed procedure'),),
     )
     envelope = build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, updated)
     validate_save_payload(envelope)
@@ -305,36 +306,28 @@ def test_builder_maps_empty_optional_fields_to_none_and_empty_list():
     assert row['AuditProcedures2A'] is None
     assert row['PersonInCharge2A'] is None
     assert envelope['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == []
-    assert envelope['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] == []
-
-
-def test_detail_rows_round_trip_through_load_and_payload():
-    from dataclasses import replace
-
-    from spt_desktop.audit_program import AuditDetail
-    from spt_desktop.audit_program_api import validate_save_payload
-    from spt_desktop.audit_program_payload import (
-        _DETAIL_COLLECTION, build_save_payload, draft_from_view_payload,
-    )
-
-    # The loaded row decodes to an editable draft row and rebuilds identically.
-    draft = draft_from_view_payload(view_payload(), CASE_URL)
-    assert draft.detail_rows == (
-        AuditDetail('Loaded purpose', 'Wawancara', 'Loaded procedure'),)
-    envelope = build_save_payload(view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID, draft)
-    validate_save_payload(envelope)
-    assert envelope['Data'][_DETAIL_COLLECTION] == [
+    assert envelope['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] == [
         {'ActivityPurpose': 'Loaded purpose',
          'AuditTechniques1s': ['AUDIT_TECHNIQUES_14'],
          'AuditProcedures1': 'Loaded procedure'},
     ]
-    # An empty procedure maps to None and techniques stay code-mapped.
-    changed = replace(draft, detail_rows=(AuditDetail('Tujuan', '', ''),))
-    envelope = build_save_payload(view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID, changed)
+
+
+def test_detail_rows_stay_out_of_the_editable_draft_and_payload_unchanged():
+    from spt_desktop.audit_program_api import validate_save_payload
+    from spt_desktop.audit_program_payload import (
+        build_save_payload, draft_from_view_payload,
+    )
+
+    loaded = view_payload()
+    expected = copy.deepcopy(
+        loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'])
+    draft = draft_from_view_payload(loaded, CASE_URL)
+    assert draft.detail_rows == ()
+    envelope = build_save_payload(
+        loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft)
     validate_save_payload(envelope)
-    assert envelope['Data'][_DETAIL_COLLECTION] == [
-        {'ActivityPurpose': 'Tujuan', 'AuditTechniques1s': [], 'AuditProcedures1': None},
-    ]
+    assert envelope['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] == expected
 
 
 @pytest.mark.parametrize(('changes', 'reason'), [
@@ -526,6 +519,34 @@ def test_builder_refuses_blank_borrow_document():
             view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID,
             draft(documents_to_borrow=(AuditDocument('   ', 'Synthetic remark'),)),
         )
+
+
+def test_borrow_document_captions_map_to_canonical_codes_and_load_back_unchanged():
+    from spt_desktop.audit_program import AuditDocument, borrow_document_label
+    from spt_desktop.audit_program_api import validate_save_payload
+    from spt_desktop.audit_program_payload import (
+        build_save_payload, draft_from_view_payload,
+    )
+
+    code = 'AUDIT_DATA_REQUEST_ADR01'
+    caption = borrow_document_label(code)
+    assert caption != code
+    loaded = view_payload()
+    loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = [
+        {'DocumentRequiredBasedOnAuditProgram': code, 'Remark': None},
+    ]
+    result = draft_from_view_payload(loaded, CASE_URL)
+    assert result.documents_to_borrow == (AuditDocument(code, ''),)
+    envelope = build_save_payload(
+        loaded, WORKFLOW_STEP_ID, COMPONENT_ID,
+        draft(documents_to_borrow=(
+            AuditDocument(caption, 'Synthetic remark'),)),
+    )
+    validate_save_payload(envelope)
+    assert envelope['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == [
+        {'DocumentRequiredBasedOnAuditProgram': code,
+         'Remark': 'Synthetic remark'},
+    ]
 
 
 def test_loader_allows_empty_positions_and_refuses_bad_bindings():

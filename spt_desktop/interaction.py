@@ -24,7 +24,8 @@ MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
                       'upload': ('kkp_ews_upload',), 'kkp': ('kkp',),
                       'audit_program': ('audit_program',),
-                      'audit_program_save': ('audit_program',)}
+                      'audit_program_save': ('audit_program',),
+                      'audit_program_upload': ('audit_program',)}
 _REQUEST_MESSAGES = {
     'selection': 'Pilih SPT yang akan disedot.',
     'overwrite': 'Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.',
@@ -32,6 +33,7 @@ _REQUEST_MESSAGES = {
     'kkp': 'Tinjau pilihan dan pratinjau Kertas Kerja.',
     'audit_program': 'Data Program Pemeriksaan dari Coretax siap dimuat ke editor.',
     'audit_program_save': 'Konfirmasi posting Program Pemeriksaan ke Coretax.',
+    'audit_program_upload': 'Konfirmasi unggah Lampiran Program Pemeriksaan ke Coretax.',
 }
 
 
@@ -190,7 +192,8 @@ class Requests:
         finally:
             with self._lock:
                 self._pending = None
-            if kind in ('kkp', 'upload', 'audit_program', 'audit_program_save'):
+            if kind in ('kkp', 'upload', 'audit_program', 'audit_program_save',
+                        'audit_program_upload'):
                 for is_reply in (False, True):
                     try:
                         _message_path(self.folder, self.job_id, request_id, is_reply).unlink(missing_ok=True)

@@ -24,30 +24,29 @@ class Phase(enum.Enum):
     LOADING = 'loading'
     POSTING = 'posting'
     SYNCING = 'syncing'
+    UPLOADING = 'uploading'
     RESUME_READING = 'resume_reading'
 
 
 ACTIONS = frozenset({
     'load_live', 'sync_catalog', 'save_template', 'load_template', 'save_draft',
-    'post', 'suggest', 'add_position', 'edit_position', 'remove_position',
-    'edit_uraian', 'bulk_position', 'duplicate_position', 'import_csv',
+    'post', 'upload_attachment', 'suggest', 'add_position', 'edit_position', 'remove_position',
+    'edit_uraian', 'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
-    'add_detail', 'edit_detail', 'remove_detail', 'stop',
+    'stop',
 })
 
 CONTROLS = frozenset({
-    'load', 'sync', 'template', 'load_template', 'save', 'post', 'stop',
+    'load', 'sync', 'template', 'load_template', 'save', 'post', 'upload_attachment', 'stop',
     'suggest', 'add_position', 'edit_position', 'remove_position', 'edit_uraian',
-    'bulk_position', 'duplicate_position', 'import_csv',
+    'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
-    'add_detail', 'edit_detail', 'remove_detail',
     'case_inputs', 'notebook', 'tables', 'notes',
 })
 
 _SELECTION_CONTROLS = frozenset({
-    'edit_position', 'remove_position', 'edit_uraian', 'bulk_position',
+    'edit_position', 'remove_position', 'edit_uraian',
     'duplicate_position', 'edit_document', 'remove_document',
-    'edit_detail', 'remove_detail',
 })
 
 
@@ -86,6 +85,9 @@ class AuditProgramEditorState:
     def begin_post(self):
         self._phase = Phase.POSTING
 
+    def begin_upload(self):
+        self._phase = Phase.UPLOADING
+
     def begin_sync(self):
         self._phase = Phase.SYNCING
 
@@ -119,7 +121,7 @@ class AuditProgramEditorState:
             return not self.busy and not self._dialog_open
         if action == 'save_draft':
             return self._live_loaded and not self.busy and not self._dialog_open
-        if action == 'post':
+        if action in ('post', 'upload_attachment'):
             return (self._live_loaded and not self.busy and not self._recovery
                     and not self._dialog_open)
         # sync_catalog, save_template, load_template, suggest and every row
@@ -138,7 +140,7 @@ class AuditProgramEditorState:
             return not self.busy
         if control == 'save':
             return not self.busy and self._live_loaded
-        if control == 'post':
+        if control in ('post', 'upload_attachment'):
             return not self.busy and self._live_loaded and not self._recovery
         if control in _SELECTION_CONTROLS:
             return not self.busy and not self._recovery and bool(selected)
