@@ -415,6 +415,20 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         checkpoint_resources.close()
 
 
+def _kkp_stall_emitter(send):
+    """Build a once-per-job callback for the passive KKP stall warning."""
+    sent = False
+
+    def emit_stall():
+        nonlocal sent
+        if sent:
+            return
+        sent = True
+        send('progress', 'Waktu tunggu browser atau portal Coretax teramati lambat. Biarkan jendela browser aplikasi terlihat dan jangan mengubah data portal selama batch; gunakan Stop jika perlu. Peringatan ini tidak melewati verifikasi atau izin apa pun.')
+
+    return emit_stall
+
+
 def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, requests):
     """Run one KKP operation in its owned authenticated browser session."""
     percent = 0
@@ -461,14 +475,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         send('progress', 'Memverifikasi Kertas Kerja di Coretax…',
              processed=processed, total=total_rows, kkp_create_row=create_row)
 
-    stall_warning_sent = False
-
-    def emit_stall():
-        nonlocal stall_warning_sent
-        if stall_warning_sent:
-            return
-        stall_warning_sent = True
-        send('progress', 'Waktu tunggu browser atau portal Coretax teramati lambat. Biarkan jendela browser aplikasi terlihat dan jangan mengubah data portal selama batch; gunakan Stop jika perlu. Peringatan ini tidak melewati verifikasi atau izin apa pun.')
+    emit_stall = _kkp_stall_emitter(send)
 
     def finish(status, message, code, *, create_rejected=False):
         diagnostics.record('operation.finished', job_id=job_id, operation='kkp', status=status,

@@ -487,11 +487,7 @@ class KkpApi:
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
                            duration_ms=(time.perf_counter() - started) * 1000, **timings)
-        if timings.get('kkp_renderer_stall') is True and self.on_stall is not None:
-            try:
-                self.on_stall()
-            except Exception:  # nosec B110 - Worker presentation is best-effort and cannot change the API result.
-                pass
+        self._emit_stall_callback(timings)
         if isinstance(result, dict):
             decode_ms = result.get('decodeMs')
             if type(decode_ms) in (int, float) and 0 <= decode_ms <= 604_800_000:
@@ -501,6 +497,16 @@ class KkpApi:
         if not combined:
             self._guard(route, 'guard_after')
         return outcome, status, document
+
+    def _emit_stall_callback(self, timings):
+        if timings.get('kkp_renderer_stall') is not True:
+            return
+        if self.on_stall is None:
+            return
+        try:
+            self.on_stall()
+        except Exception:  # nosec B110 - Worker presentation is best-effort and cannot change the API result.
+            pass
 
     def _payload(self, route, body=None, *, retry_pre_dispatch_list=False, **options):
         outcome, _, document = self._call(route, body, **options)
