@@ -78,18 +78,36 @@ def cli(tmp_path, monkeypatch):
     return state
 
 
+def test_console_scope_summary_is_masked_but_private_scope_stays_literal(tmp_path, monkeypatch, capsys):
+    import coretax
+
+    run = scope_run()
+    monkeypatch.setattr(coretax, '_load_resume_run', lambda cli, args: (run, 'dom', tmp_path))
+    monkeypatch.setattr(coretax, '_validate_resume_scope',
+                        lambda cli, args, run, folder: (run['npwp'], run['year']))
+    monkeypatch.setattr(coretax, '_validate_reused_browser', lambda cli, args: None)
+    monkeypatch.setattr(coretax, '_run_cli_capture', lambda *a, **k: (0, run, tmp_path / 'resume.xlsx'))
+    monkeypatch.setattr(coretax, '_print_cli_summary', lambda *a, **k: None)
+    assert coretax._main(['--resume', str(tmp_path), '--non-interactive']) == 0
+    out = capsys.readouterr().out
+    assert '0000000000000001' not in out and '*' * 16 in out
+    assert run['npwp'] == '0000000000000001'
+
+
 @pytest.mark.parametrize('stop', [False, True])
 def test_capture_failure_checkpoints_partial_without_retrying_export(cli, stop, capsys):
     if stop:
         cli.failures['capture'] = driver.CaptureCancelled(PRIVATE)
     assert cli.invoke() == (130 if stop else 1)
+    out = capsys.readouterr()
+    assert '0000000000000001' not in out.out and '*' * 16 in out.out
     saved = json.loads((cli.folder / 'run.json').read_bytes())
     assert saved['complete'] is False and saved['errors']
     assert saved['npwp'] == '0000000000000001' and saved['year'] == 2025
     assert cli.exports == 0
     assert cli.closed == ['page', 'context', 'driver']
     assert (cli.folder / 'resume.xlsx').read_bytes() == cli.workbook
-    assert PRIVATE not in json.dumps(saved['errors']) + capsys.readouterr().err
+    assert PRIVATE not in json.dumps(saved['errors']) + out.err
 
 
 @pytest.mark.parametrize('kind', ['space', 'permission', 'replace'])

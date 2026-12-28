@@ -536,6 +536,12 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         percent = 100
         return finish('COMPLETE', message, 0)
     except CaptureCancelled:
+        # Stop after a remote write was dispatched leaves the change
+        # unverified; only a pre-dispatch stop is a plain cancellation.
+        if api is not None and api.dispatch_attempted:
+            return finish('PARTIAL',
+                          'Batch dihentikan setelah Kertas Kerja diproses. Periksa Coretax sebelum menjalankan ulang.',
+                          2)
         return finish('CANCELLED', 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.', 4)
     except (AuthBlocked, ConsentTimeout):
         return finish('BLOCKED', 'Login atau konfirmasi Kertas Kerja belum selesai.', 3)

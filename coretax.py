@@ -1236,6 +1236,12 @@ def _run_cli_capture(args, npwp, year, folder, run, reused_profile):
     return None, run, output_path
 
 
+def _console_scope(npwp):
+    """Return a non-identifying taxpayer reference for normal console output."""
+    text = str(npwp)
+    return '*' * len(text)
+
+
 def _print_cli_summary(args, run, output_path, folder):
     count = sum(r.get('capture_complete', False) for r in run['records'])
     if args.mpn_only:
@@ -1272,7 +1278,9 @@ def _main(argv=None):
         npwp, year = _validate_resume_scope(cli, args, run, folder)
     else:
         npwp, year, folder, run = _prepare_fresh_run(cli, args)
-    print(f'Scope: NPWP {npwp} | year {year} | basis {run["year_basis"] if run else args.year_basis}')
+    # Keep the default console summary non-identifying; the scope stays in
+    # the private run/output artifacts rather than in captured stdout.
+    print(f'Scope: NPWP {_console_scope(npwp)} | year {year} | basis {run["year_basis"] if run else args.year_basis}')
     print('READ-ONLY: no submission, cancellation, PDF-generation or email actions.')
     reused_profile = _validate_reused_browser(cli, args)
     exit_code, run, output_path = _run_cli_capture(args, npwp, year, folder, run, reused_profile)

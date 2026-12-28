@@ -14,6 +14,19 @@ import zipfile
 
 
 WORKFLOW = '.github/workflows/windows-build.yml'
+# Promotion validates the exact current producer plan, not whatever job list
+# happens to arrive. The mode names and shard counts are owned here so a new
+# default plan updates this contract and its tests together.
+EXPECTED_WINDOWS_MODE = 'twelve-shards'
+WINDOWS_SHARD_COUNTS = {
+    'serial': 1, 'two-shards': 2, 'four-shards': 4,
+    'six-shards': 6, 'eight-shards': 8, 'twelve-shards': 12,
+}
+# Schema 1 receipts were written before the producer plan was versioned. They
+# stay valid only when the retained bytes and identity reverify in full;
+# schema 2 receipts must additionally name the current twelve-shard plan.
+LEGACY_RECEIPT_SCHEMA = 1
+RECEIPT_SCHEMA = 2
 LEGACY_PAYLOAD = ('SPTDownloader.exe', 'LICENSE.txt', 'README.txt', 'build-selftest.json',
                   'build-info.json', 'distribution-sbom.json')
 PAYLOAD = (*LEGACY_PAYLOAD, 'update.json')
@@ -54,25 +67,25 @@ def _artifact_name(commit, python_version, run_attempt):
     return f'SPTDownloader-Windows-x64-{commit}-python{python_version}-attempt{run_attempt}'
 
 
-def validate_source(run, jobs, artifact, *, repository, run_id, run_attempt,
-                    commit, artifact_id, python_version):
-    identity = _identity(repository, run_id, run_attempt, commit, artifact_id, python_version)
-    expected = {'id': run_id, 'run_attempt': run_attempt, 'head_sha': commit,
-                'head_branch': 'main', 'event': 'push', 'status': 'completed',
-                'conclusion': 'success', 'path': WORKFLOW}
-    if (not isinstance(run, dict) or any(run.get(key) != value for key, value in expected.items())
-            or run.get('repository', {}).get('full_name') != repository
-            or run.get('head_repository', {}).get('full_name') != repository):
-        raise ValueError('Source must be the exact completed successful trusted-main push build.')
-    names = {
+def _expected_job_names(python_version, windows_mode):
+    """Return the complete producer plan for one Windows execution mode."""
+    try:
+        shards = WINDOWS_SHARD_COUNTS[windows_mode]
+    except KeyError as error:
+        raise ValueError('Unknown Windows execution mode: ' + str(windows_mode)) from error
+    if shards == 1:
+        windows = [f'Windows integration (Python {python_version}, serial)']
+    else:
+        windows = [f'Windows integration (Python {python_version}, shard-{index})'
+                   for index in range(shards)]
+    return frozenset({
         'Route changes and validate workflows', f'Portable tests (Python {python_version})',
-        f'Windows integration (Python {python_version}, shard-0)',
-        f'Windows integration (Python {python_version}, shard-1)',
-        f'Windows integration (Python {python_version}, shard-2)',
-        f'Windows integration (Python {python_version}, shard-3)',
-        'Locked dependency audit', f'Windows package (Python {python_version})',
+        *windows, 'Locked dependency audit', f'Windows package (Python {python_version})',
         f'Artifact provenance (Python {python_version})', 'Windows tests and dependency audit',
-    }
+    })
+
+
+def _validate_jobs(jobs, names, *, run_id, run_attempt, commit):
     if not isinstance(jobs, list) or any(not isinstance(job, dict) for job in jobs):
         raise ValueError('Source job evidence is malformed.')
     for name in names:
@@ -81,6 +94,24 @@ def validate_source(run, jobs, artifact, *, repository, run_id, run_attempt,
                     'status': 'completed', 'conclusion': 'success'}
         if len(matches) != 1 or any(matches[0].get(key) != value for key, value in required.items()):
             raise ValueError('Source has missing, duplicated, failed or mixed-attempt required jobs: ' + name)
+    if len(jobs) != len(names):
+        raise ValueError('Source job evidence does not match the expected producer plan.')
+
+
+def validate_source(run, jobs, artifact, *, repository, run_id, run_attempt,
+                    commit, artifact_id, python_version, windows_mode=None):
+    identity = _identity(repository, run_id, run_attempt, commit, artifact_id, python_version)
+    expected = {'id': run_id, 'run_attempt': run_attempt, 'head_sha': commit,
+                'head_branch': 'main', 'event': 'push', 'status': 'completed',
+                'conclusion': 'success', 'path': WORKFLOW}
+    if (not isinstance(run, dict) or any(run.get(key) != value for key, value in expected.items())
+            or run.get('repository', {}).get('full_name') != repository
+            or run.get('head_repository', {}).get('full_name') != repository):
+        raise ValueError('Source must be the exact completed successful trusted-main push build.')
+    if windows_mode is None:
+        windows_mode = EXPECTED_WINDOWS_MODE
+    names = _expected_job_names(python_version, windows_mode)
+    _validate_jobs(jobs, names, run_id=run_id, run_attempt=run_attempt, commit=commit)
     if (not isinstance(artifact, dict) or artifact.get('id') != artifact_id
             or artifact.get('expired') is not False
             or artifact.get('name') != _artifact_name(commit, python_version, run_attempt)
@@ -92,7 +123,7 @@ def validate_source(run, jobs, artifact, *, repository, run_id, run_attempt,
             or not re.fullmatch(r'sha256:[0-9a-f]{64}', str(artifact.get('digest', '')))):
         raise ValueError('Artifact ID, digest, size, expiry or source identity does not match.')
     return dict(identity, artifact_digest=artifact['digest'], artifact_size=artifact['size_in_bytes'],
-                artifact_name=artifact['name'])
+                artifact_name=artifact['name'], windows_mode=windows_mode)
 
 
 def _hash(path):
@@ -283,7 +314,7 @@ def prepare(output, **identity):
                     raise ValueError('Downloaded attestation bundle does not match the subject digest.')
                 shutil.copyfile(files[0], assets / (name + '.sigstore.jsonl'))
         results = _verify_provenance(folder, assets, source)
-    _write_json(assets / RECEIPT, {'schema': 1, 'source': source})
+    _write_json(assets / RECEIPT, {'schema': RECEIPT_SCHEMA, 'source': source})
     _write_json(assets / VERIFICATION, results)
     (assets / RELEASE_MANIFEST).write_text(_manifest(assets), encoding='ascii')
     verify_candidate(assets, **identity)
@@ -300,11 +331,19 @@ def verify_candidate(assets, **identity):
         raise ValueError('Release candidate checksum manifest does not match retained assets.')
     receipt = _json(assets / RECEIPT)
     source = receipt.get('source', {})
-    if (receipt.get('schema') != 1 or type(receipt.get('schema')) is not int
-            or set(source) != set(identity) | {'artifact_name', 'artifact_digest', 'artifact_size'}
+    schema = receipt.get('schema')
+    expected_source = set(identity) | {'artifact_name', 'artifact_digest', 'artifact_size'}
+    if schema == RECEIPT_SCHEMA:
+        expected_source.add('windows_mode')
+    if (type(schema) is not int or schema not in (LEGACY_RECEIPT_SCHEMA, RECEIPT_SCHEMA)
+            or not isinstance(source, dict) or set(source) != expected_source
             or any(source.get(key) != value for key, value in identity.items())
-            or source.get('artifact_name') != _artifact_name(identity['commit'], identity['python_version'], identity['run_attempt'])):
+            or source.get('artifact_name') != _artifact_name(identity['commit'], identity['python_version'], identity['run_attempt'])
+            or (schema == RECEIPT_SCHEMA and source.get('windows_mode') != EXPECTED_WINDOWS_MODE)):
         raise ValueError('Release receipt does not bind the selected repository/run/attempt/commit/artifact.')
+    # Schema 1 receipts predate the recorded producer plan; they stay valid
+    # for historical rollback because the retained bytes are reverified in
+    # full below. Schema 2 receipts must name the current twelve-shard plan.
     with tempfile.TemporaryDirectory(prefix='spt-release-verify-') as temporary:
         folder = Path(temporary) / 'payload'
         extract_verified_archive(assets / ARCHIVE, folder,

@@ -130,10 +130,7 @@ def source_evidence():
     }
     names = [
         'Route changes and validate workflows', 'Portable tests (Python 3.14.8)',
-        'Windows integration (Python 3.14.8, shard-0)',
-        'Windows integration (Python 3.14.8, shard-1)',
-        'Windows integration (Python 3.14.8, shard-2)',
-        'Windows integration (Python 3.14.8, shard-3)',
+        *(f'Windows integration (Python 3.14.8, shard-{index})' for index in range(12)),
         'Locked dependency audit', 'Windows package (Python 3.14.8)',
         'Artifact provenance (Python 3.14.8)', 'Windows tests and dependency audit',
     ]
@@ -153,7 +150,8 @@ def test_release_source_requires_exact_successful_main_run_and_artifact():
     run, jobs, artifact_data, expected = source_evidence()
     result = delivery_module('ci_release').validate_source(run, jobs, artifact_data, **expected)
     assert result == dict(expected, artifact_digest=artifact_data['digest'],
-                         artifact_size=100, artifact_name=artifact_data['name'])
+                         artifact_size=100, artifact_name=artifact_data['name'],
+                         windows_mode='twelve-shards')
 
 
 @pytest.mark.parametrize('endpoint,accept', [
@@ -179,6 +177,7 @@ def test_release_download_preserves_bytes_with_the_endpoint_media_type(tmp_path,
     'wrong-commit', 'wrong-attempt', 'wrong-artifact', 'wrong-artifact-run',
     'wrong-artifact-sha', 'expired', 'missing-digest', 'missing-package',
     'missing-provenance', 'failed-gate', 'old-job-attempt', 'duplicate-job',
+    'missing-shard', 'failed-shard', 'old-shard-attempt', 'duplicate-shard',
 ])
 def test_release_source_cannot_promote_untrusted_or_incomplete_evidence(damage):
     run, jobs, artifact_data, expected = source_evidence()
@@ -214,6 +213,14 @@ def test_release_source_cannot_promote_untrusted_or_incomplete_evidence(damage):
         jobs[-1]['conclusion'] = 'failure'
     elif damage == 'old-job-attempt':
         jobs[0]['run_attempt'] = 1
+    elif damage == 'missing-shard':
+        jobs[:] = [job for job in jobs if not job['name'].endswith('shard-11)')]
+    elif damage == 'failed-shard':
+        next(job for job in jobs if job['name'].endswith('shard-7)'))['conclusion'] = 'failure'
+    elif damage == 'old-shard-attempt':
+        next(job for job in jobs if job['name'].endswith('shard-4)'))['run_attempt'] = 1
+    elif damage == 'duplicate-shard':
+        jobs.append(dict(next(job for job in jobs if job['name'].endswith('shard-9)'))))
     else:
         jobs.append(dict(jobs[0]))
     with pytest.raises(ValueError):
@@ -718,6 +725,49 @@ def test_rollback_uses_retained_assets_after_actions_artifact_expiry(prepared_re
     assert endpoints and all('/actions/' not in endpoint for endpoint in endpoints)
 
 
+def test_release_expected_jobs_match_the_producer_plan_for_every_mode():
+    release = delivery_module('ci_release')
+    attempts = delivery_module('ci_attempts')
+    route = delivery_module('ci_route')
+    assert release.EXPECTED_WINDOWS_MODE == route.DEFAULT_WINDOWS_MODE
+    for mode, count in release.WINDOWS_SHARD_COUNTS.items():
+        names = release._expected_job_names('3.14.8', mode)
+        windows = {f'Windows integration (Python 3.14.8, {slot})' for slot in attempts.slots(mode)[1:]}
+        assert len(windows) == count and windows <= names
+        # Route, portable, audit, package, provenance and the combined gate.
+        assert len(names) == len(windows) + 6
+    with pytest.raises(ValueError):
+        release._expected_job_names('3.14.8', 'unknown-mode')
+
+
+def test_legacy_receipt_schema_still_verifies_retained_rollback_candidate(prepared_release):
+    module, assets, identity, _, _ = prepared_release
+    path = assets / module.RECEIPT
+    receipt = json.loads(path.read_text(encoding='utf-8'))
+    receipt['schema'] = module.LEGACY_RECEIPT_SCHEMA
+    receipt['source'].pop('windows_mode')
+    path.write_text(json.dumps(receipt), encoding='utf-8')
+    (assets / module.RELEASE_MANIFEST).write_text(''.join(
+        hashlib.sha256((assets / name).read_bytes()).hexdigest() + '  ' + name + '\n'
+        for name in module.ASSETS), encoding='ascii')
+    source = module.verify_candidate(assets, **identity)
+    assert 'windows_mode' not in source
+
+
+def test_current_receipt_rejects_a_weaker_windows_plan(prepared_release):
+    module, assets, identity, _, _ = prepared_release
+    path = assets / module.RECEIPT
+    receipt = json.loads(path.read_text(encoding='utf-8'))
+    assert receipt['schema'] == module.RECEIPT_SCHEMA
+    receipt['source']['windows_mode'] = 'four-shards'
+    path.write_text(json.dumps(receipt), encoding='utf-8')
+    (assets / module.RELEASE_MANIFEST).write_text(''.join(
+        hashlib.sha256((assets / name).read_bytes()).hexdigest() + '  ' + name + '\n'
+        for name in module.ASSETS), encoding='ascii')
+    with pytest.raises(ValueError):
+        module.verify_candidate(assets, **identity)
+
+
 @pytest.mark.parametrize('damage', ['archive', 'receipt', 'bundle'])
 def test_publish_rejects_tampering_even_when_outer_checksums_are_recomputed(
         prepared_release, monkeypatch, damage):
@@ -881,3 +931,17 @@ def test_publish_refuses_non_main_dispatch_before_any_external_command(prepared_
     monkeypatch.setattr(module, '_command', lambda *args, **kwargs: pytest.fail('Untrusted publish invoked gh'))
     with pytest.raises(ValueError, match='trusted-main'):
         module.publish(assets, 'v2026.10.22', **identity)
+
+
+def test_main_ruleset_requires_an_independent_approving_review():
+    path = Path(__file__).resolve().parents[1] / '.github' / 'rulesets' / 'main.json'
+    ruleset = json.loads(path.read_text(encoding='utf-8'))
+    assert ruleset['target'] == 'branch' and ruleset['enforcement'] == 'active'
+    assert ruleset['conditions']['ref_name']['include'] == ['refs/heads/main']
+    assert ruleset['bypass_actors'] == []
+    rules = {rule['type']: rule for rule in ruleset['rules']}
+    assert {'deletion', 'non_fast_forward', 'pull_request', 'required_status_checks'} <= set(rules)
+    review = rules['pull_request']['parameters']
+    assert review['required_approving_review_count'] >= 1
+    assert review['dismiss_stale_reviews_on_push'] is True
+    assert review['required_review_thread_resolution'] is True

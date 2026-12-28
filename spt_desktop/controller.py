@@ -574,6 +574,18 @@ def _preserved_audit_save_terminal(controller, event, exit_mismatch=False):
     return event, False, False
 
 
+def _preserved_kkp_terminal(controller, event, exit_mismatch=False):
+    """Keep a reconciled or uncertain KKP result when Stop arrives late."""
+    if controller.operation != 'kkp':
+        return event, False, False
+    status = event.get('status') if isinstance(event, dict) else None
+    if status == 'COMPLETE' and not exit_mismatch:
+        return event, True, False
+    if status == 'PARTIAL':
+        return event, True, True
+    return event, False, False
+
+
 def _preserved_upload_terminal(controller, event, exit_mismatch=False):
     if controller.operation != 'kkp_ews_upload':
         return event, False, False
@@ -1148,7 +1160,10 @@ def _decide_terminal(controller, event, exit_code):
         controller, event, exit_mismatch)
     event, preserve_audit_save, forced_audit_uncertain = _preserved_audit_save_terminal(
         controller, event, exit_mismatch)
-    if controller._cancel.is_set() and not preserve_upload and not preserve_audit_save:
+    event, preserve_kkp, forced_kkp_uncertain = _preserved_kkp_terminal(
+        controller, event, exit_mismatch)
+    if (controller._cancel.is_set() and not preserve_upload and not preserve_audit_save
+            and not preserve_kkp):
         event = annotate_message(
             {'job_id': controller.job_id, 'type': 'terminal', 'status': 'CANCELLED',
              'percent': controller._percent, 'output': None,
@@ -1157,7 +1172,8 @@ def _decide_terminal(controller, event, exit_code):
             event['kkp_create_row'] = controller._kkp_create_row
     elif ((event is None or (controller.process is not None
                              and expected.get(event['status']) != exit_code))
-          and not forced_upload_uncertain and not forced_audit_uncertain):
+          and not forced_upload_uncertain and not forced_audit_uncertain
+          and not forced_kkp_uncertain):
         event = annotate_message(
             {'job_id': controller.job_id, 'type': 'terminal', 'status': 'ERROR',
              'percent': controller._percent, 'output': None,

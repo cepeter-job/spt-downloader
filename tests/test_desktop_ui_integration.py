@@ -2386,6 +2386,7 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
     assert confirmation[-1][1] == kkp_window.messagebox.NO
     if select_all:
         assert copy_text('kkp.delete.selected_count') + ' 2' in confirmation[-1][0]
+        assert '11111111' in confirmation[-1][0] and '22222222' in confirmation[-1][0]
     else:
         assert '22222222' in confirmation[-1][0] and '11111111' not in confirmation[-1][0]
     dialog.advance.invoke()

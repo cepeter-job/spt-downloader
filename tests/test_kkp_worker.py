@@ -17,7 +17,7 @@ from spt_desktop.kkp_plan import KkpRefused, preview_digest
     ('unifikasi_all', 'COMPLETE', 0, 16),
     ('uncertain', 'PARTIAL', 2, 1),
     ('rejected', 'PARTIAL', 2, 1),
-    ('stopped', 'CANCELLED', 4, 1),
+    ('stopped', 'PARTIAL', 2, 1),
     ('declined', 'BLOCKED', 3, 0),
     ('login_blocked', 'BLOCKED', 3, 0),
     ('open_button_missing', 'BLOCKED', 3, 0),
@@ -190,6 +190,8 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
     assert calls.count('closed') == (0 if mode == 'login_blocked' else 1)
     assert not folder.exists()
     terminal = events[-1]
+    if mode == 'stopped':
+        assert 'dihentikan setelah Kertas Kerja diproses' in terminal['message']
     assert terminal['type'] == 'terminal' and terminal['status'] == status
     assert bool(previews) is (mode not in {'login_blocked', 'open_button_missing', 'session_expired'})
     if mode == 'open_button_missing':
@@ -223,6 +225,27 @@ def test_kkp_controller_preserves_create_marker_after_stop_without_worker_termin
     terminal, = received
     assert terminal['status'] == 'CANCELLED'
     assert terminal['kkp_create_row'] == 2 and not controller.active
+
+
+def test_kkp_controller_preserves_verified_terminal_when_stop_arrives_late(tmp_path):
+    received = []
+    controller = JobController(tmp_path, received.append)
+    controller.active = True
+    controller.operation = 'kkp'
+    controller.job_id = 'late-stop-job'
+    stdin = SimpleNamespace(write=lambda text: None, flush=lambda: None, close=lambda: None)
+    controller.process = SimpleNamespace(poll=lambda: None, returncode=None, stdin=stdin,
+                                         stdout=None, stderr=None)
+    controller._enqueue({'job_id': controller.job_id, 'type': 'terminal', 'status': 'PARTIAL',
+                         'percent': 40, 'processed': 1, 'total': 2,
+                         'message': 'Hasil penghapusan belum terverifikasi. Periksa daftar Kertas Kerja di Coretax.',
+                         'kkp_create_row': 1})
+    controller.stop()
+    controller._finish(2)
+    terminal, = received
+    assert terminal['status'] == 'PARTIAL'
+    assert terminal['processed'] == 1 and terminal['total'] == 2
+    assert terminal['kkp_create_row'] == 1
 
 
 def test_kkp_unknown_refusal_reason_never_enters_diagnostics(tmp_path, monkeypatch):
