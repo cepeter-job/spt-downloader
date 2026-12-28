@@ -93,12 +93,13 @@ def _inventory_options(root, folder, npwp, year, detail_source, check_cancel):
     """Desktop JSON acceleration options from this install's private history."""
     if detail_source != 'json-first':
         return {}
+    # Sequential tail by default: bounded concurrency stays an explicit
+    # opt-in until exact-head live parity evidence passes acceptance.
     return {
         'direct_pagination_auto': True,
         'direct_pagination_baseline': recent_direct_inventory(
             root, folder, npwp, year, 'period', check_cancel),
         'cached_catalog_facts': recent_catalog_facts(root, folder, year, check_cancel),
-        'direct_concurrency': 2,
     }
 
 
