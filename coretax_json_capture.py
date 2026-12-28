@@ -2613,18 +2613,38 @@ class _L3bPacketMixin:
                 raise JsonSafetyError('Corporate L3-B catalog snapshot changed')
             original = body
         return original if not self._reasons and sequences() == observed else None
-    def _notify_attachment_progress(self, done, total, mode):
+    def _notify_attachment_progress(self, label, done, total, mode, verified=None):
         callback = getattr(self, 'on_attachment_progress', None)
         if not callable(callback):
             return
         try:
-            callback('L3-B', done, total, None, mode=mode)
+            callback(label, done, total, verified, mode=mode)
         except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
             pass
 
     def report_attachment_fallback(self):
         """Bounded reset at the verified DOM fallback boundary; no new RPC."""
-        self._notify_attachment_progress(0, None, 'fallback')
+        self._notify_attachment_progress('L3-B', 0, None, 'fallback')
+
+    def report_masa_grid_progress(self, role_token, pages, page_total, mode='direct_api'):
+        """Verified Masa/PPh21 grid page boundary; counts never identify a row."""
+        label = _MASA_FAMILY_ALIASES.get(role_token)
+        if label is None or not getattr(self, 'masa_api_first', False):
+            return
+        if mode not in ('direct_api', 'observed_json', 'dom', 'fallback'):
+            return
+        self._masa_progress_label = label
+        self._masa_progress_reported = True
+        self._notify_attachment_progress(label, pages, page_total, mode)
+
+    def report_masa_attachment_fallback(self):
+        """One reset after visible Masa direct progress enters whole-record DOM fallback."""
+        label = getattr(self, '_masa_progress_label', None)
+        if (not label or not getattr(self, '_masa_progress_reported', False)
+                or getattr(self, '_masa_fallback_reported', False)):
+            return
+        self._masa_fallback_reported = True
+        self._notify_attachment_progress(label, 0, None, 'fallback')
 
     def _report_l3b_progress(self, pages, total):
         # Counts only; never expose query parameters, identity or source rows.
@@ -2635,7 +2655,7 @@ class _L3bPacketMixin:
             print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
         except (OSError, ValueError):
             pass
-        self._notify_attachment_progress(pages, total, 'direct_api')
+        self._notify_attachment_progress('L3-B', pages, total, 'direct_api')
         self._l3b_api_progress_reported = True
 
 class _L3bPaginatorMixin:
@@ -3100,7 +3120,8 @@ def _masa_wait_marker(capture, guarded_evaluate, spec, total, deadline, check_ca
 
 
 def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
-                      guarded_evaluate, deadline, check_cancel, set_gate, set_pages):
+                      guarded_evaluate, deadline, check_cancel, set_gate, set_pages,
+                      report_progress=None):
     from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
     pages = 1
@@ -3145,6 +3166,8 @@ def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
         _masa_grid_page_total(q, packet, total)
         pages += 1
         set_pages(pages)
+        if callable(report_progress):
+            report_progress(pages, len(queries))
     return True, pages
 
 
@@ -3473,12 +3496,18 @@ class _MasaGridMixin:
                 return False
             queries = [{**seed, 'First': first} for first in offsets]
             pages = 1
+            page_total = len(queries)
+
+            def report_page_progress(page_count, planned_pages):
+                self.report_masa_grid_progress(role_token, page_count, planned_pages)
+
+            self.report_masa_grid_progress(role_token, pages, page_total)
             dispatch_depth = getattr(self, '_masa_dispatch_active', 0)
             self._masa_dispatch_active = dispatch_depth + 1
             try:
                 ok, pages = _masa_fetch_pages(
                     self, endpoint, queries, seed, spec, total, bound, guarded_evaluate,
-                    deadline, check_cancel, set_gate, set_pages)
+                    deadline, check_cancel, set_gate, set_pages, report_page_progress)
             finally:
                 self._masa_dispatch_active = dispatch_depth
             if not ok:
@@ -3613,6 +3642,9 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self._masa_direct_sequences = {}
         self._masa_reacquired_sequences = {}
         self._masa_dispatch_active = 0
+        self._masa_progress_label = None
+        self._masa_progress_reported = False
+        self._masa_fallback_reported = False
         self.l9_verified_totals = {}
         self._view_called = False
         self._component_document = None

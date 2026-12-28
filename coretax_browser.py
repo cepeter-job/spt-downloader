@@ -4817,16 +4817,22 @@ def _identity_checked_packets(packets, record, scope):
         yield packet
 
 
-def _report_attachment_fallback(capture, corporate):
-    if not corporate or not getattr(capture, 'l3b_api_first', False):
+def _report_attachment_fallback(capture, corporate, masa=False):
+    if corporate:
+        if not getattr(capture, 'l3b_api_first', False):
+            return
+        # Emit the fallback reset only after an actual L3-B attempt or progress
+        # event. Earlier-tab refusals and complete DOM fallbacks must not leave a
+        # stale reset or stale direct progress behind.
+        if not (getattr(capture, '_l3b_api_attempted', False)
+                or getattr(capture, '_l3b_api_progress_reported', False)):
+            return
+        capture.report_attachment_fallback()
         return
-    # Emit the fallback reset only after an actual L3-B attempt or progress
-    # event. Earlier-tab refusals and complete DOM fallbacks must not leave a
-    # stale reset or stale direct progress behind.
-    if not (getattr(capture, '_l3b_api_attempted', False)
-            or getattr(capture, '_l3b_api_progress_reported', False)):
-        return
-    capture.report_attachment_fallback()
+    if masa and getattr(capture, 'masa_api_first', False):
+        reporter = getattr(capture, 'report_masa_attachment_fallback', None)
+        if callable(reporter):
+            reporter()
 
 
 def _masa_direct_detail_fields(manifest, detail_source, source_used, source_reason):
@@ -4982,7 +4988,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
-            _report_attachment_fallback(capture, corporate)
+            _report_attachment_fallback(capture, corporate, masa)
             options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
                                     record=record, folder=folder, **options, **pdf_options)

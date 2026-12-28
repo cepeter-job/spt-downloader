@@ -19,6 +19,7 @@ from coretax_json import ORIGIN, JsonSafetyError, _UnsupportedMetadata
 from coretax_json_capture import (
     DetailJsonCapture,
     _masa_api_families,
+    _masa_fetch_pages,
     _masa_grid_roles,
     _masa_reviewed_grid_query,
     checkpoint_bodies,
@@ -818,6 +819,55 @@ def test_masa_reacquire_and_retry_share_one_absolute_deadline(
     assert result is True
     assert calls == [(endpoint, grid_deadline)]
     assert acquired == [grid_deadline]
+
+
+def test_masa_fetch_progress_reports_each_verified_missing_page_once(monkeypatch):
+    import coretax_json_capture as json_capture_mod
+
+    endpoint = ORIGIN + '/returnsheet/api/loadndvat/la1-grid'
+    seed = {'First': 0, 'Rows': 10, 'Filters': []}
+    queries = [seed, {**seed, 'First': 10}, {**seed, 'First': 20}]
+    monkeypatch.setattr(json_capture_mod, '_masa_grid_page_total', lambda *args: 25)
+    capture = SimpleNamespace(
+        _seen=0,
+        _cancel=lambda check_cancel: None,
+        _l3b_take_packet=lambda *args, **kwargs: b'raw-packet',
+    )
+    reports = []
+    pages_seen = []
+
+    ok, pages = _masa_fetch_pages(
+        capture, endpoint, queries, seed, {'table': 'synthetic'}, 25,
+        bound=lambda: True,
+        guarded_evaluate=lambda script, arg: {'status': 200, 'raw': 'raw-packet'},
+        deadline=time.monotonic() + 30, check_cancel=None,
+        set_gate=lambda gate: None, set_pages=pages_seen.append,
+        report_progress=lambda page_count, page_total: reports.append((page_count, page_total)))
+
+    assert ok is True
+    assert pages == 3
+    assert pages_seen == [2, 3]
+    assert reports == [(2, 3), (3, 3)]
+
+
+def test_masa_fallback_reset_routes_to_masa_reporter_only():
+    calls = []
+    capture = SimpleNamespace(
+        masa_api_first=True,
+        l3b_api_first=False,
+        report_masa_attachment_fallback=lambda: calls.append('masa'),
+        report_attachment_fallback=lambda: calls.append('l3b'),
+    )
+
+    driver._report_attachment_fallback(capture, False, True)
+    assert calls == ['masa']
+
+    capture.masa_api_first = False
+    driver._report_attachment_fallback(capture, False, True)
+    assert calls == ['masa']
+
+    driver._report_attachment_fallback(capture, True, False)
+    assert calls == ['masa']
 
 
 class _DeadlineTab:
