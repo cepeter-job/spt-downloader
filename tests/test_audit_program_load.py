@@ -1857,25 +1857,9 @@ class _UploadConfiguredApi:
         return self.save_outcome
 
 
-def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='ok',
-                       save_outcome='ok', view_drift=None, consent_drift=None,
-                       post_upload_drift=None, readback_drift=None,
-                       routing_changed=False, post_upload_route_changed=False,
-                       pre_same_name=False, pre_aggregate_id=None,
-                       file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
-                       label='Nomor Uji', on_request=None, on_upload=None,
-                       close_error=None, check_cancel=None):
-    from contextlib import contextmanager
-    from test_audit_program_payload import (
-        CASE_URL as PAYLOAD_CASE_URL, view_payload,
-    )
-    from spt_desktop import audit_program_load as load
-    from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
+def _upload_baseline(filename, *, pre_same_name, pre_aggregate_id, pre_drift):
+    from test_audit_program_payload import view_payload
 
-    assert PAYLOAD_CASE_URL == CASE_URL
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    source = tmp_path / filename
-    source.write_bytes(file_bytes)
     baseline = view_payload()
     if pre_same_name:
         baseline['Data']['Lampirans'] = [
@@ -1884,6 +1868,31 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
     if pre_aggregate_id is not None:
         baseline['Data']['Lampirans'][0][
             'SupportingDocumentAggregateIdentifier'] = pre_aggregate_id
+    if pre_drift is not None:
+        pre_drift(baseline)
+    return baseline
+
+
+def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='ok',
+                       save_outcome='ok', view_drift=None, consent_drift=None,
+                       post_upload_drift=None, readback_drift=None,
+                       routing_changed=False, post_upload_route_changed=False,
+                       pre_same_name=False, pre_aggregate_id=None, pre_drift=None,
+                       file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
+                       label='Nomor Uji', on_request=None, on_upload=None,
+                       close_error=None, check_cancel=None):
+    from contextlib import contextmanager
+    from test_audit_program_payload import CASE_URL as PAYLOAD_CASE_URL
+    from spt_desktop import audit_program_load as load
+    from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
+
+    assert PAYLOAD_CASE_URL == CASE_URL
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    source = tmp_path / filename
+    source.write_bytes(file_bytes)
+    baseline = _upload_baseline(
+        filename, pre_same_name=pre_same_name, pre_aggregate_id=pre_aggregate_id,
+        pre_drift=pre_drift)
     events, requests_seen, closed = [], [], []
     folder = tmp_path / 'requests'
     folder.mkdir(parents=True)
@@ -1955,6 +1964,10 @@ def test_worker_upload_confirms_uploads_saves_and_reads_back(tmp_path, monkeypat
     assert requests_seen[0][2] == 40 and requests_seen[0][3] == 60
     assert uploads == [(b'%PDF synthetic', 'Lampiran Uji.pdf', 'Nomor Uji')]
     assert len(saved) == 1
+    assert saved[0]['Data']['Lampirans'][0] == {
+        'DocumentNumber': 'SYNTHETIC-1',
+        'SupportingDocumentName': 'Loaded attachment',
+    }
     assert saved[0]['Data']['Lampirans'][-1] == {
         'DocumentNumber': 'Nomor Uji',
         'SupportingDocument': 'Lampiran Uji.pdf',
@@ -2083,6 +2096,44 @@ def test_worker_upload_refuses_same_name_before_consent_and_dispatch(
 
     code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
         monkeypatch, tmp_path / 'dispatch', consent_drift=add_same_name)
+    assert code == 3 and closed == [True]
+    assert len(requests_seen) == 1 and uploads == [] and saved == []
+    assert len(views) == 2 and events[-1]['status'] == 'BLOCKED'
+
+
+def _existing_null_aggregate(view):
+    view['Data']['Lampirans'][0]['SupportingDocumentAggregateIdentifier'] = None
+
+
+def _existing_empty_aggregate(view):
+    view['Data']['Lampirans'][0]['SupportingDocumentAggregateIdentifier'] = ''
+
+
+def _existing_duplicate_aggregate(view):
+    rows = view['Data']['Lampirans']
+    rows[0]['SupportingDocumentAggregateIdentifier'] = (
+        '00000000-0000-4000-8000-0000000000AA')
+    rows.append({
+        'DocumentNumber': 'SYNTHETIC-2',
+        'SupportingDocumentName': 'Other loaded attachment',
+        'SupportingDocumentAggregateIdentifier':
+            '00000000-0000-4000-8000-0000000000aa',
+    })
+
+
+@pytest.mark.parametrize('mutation', [
+    _existing_null_aggregate, _existing_empty_aggregate, _existing_duplicate_aggregate,
+], ids=lambda mutation: mutation.__name__)
+def test_worker_upload_refuses_unverifiable_existing_aggregates_before_writes(
+        tmp_path, monkeypatch, mutation):
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / mutation.__name__ / 'before', pre_drift=mutation)
+    assert code == 3 and closed == [True]
+    assert requests_seen == [] and uploads == [] and saved == []
+    assert len(views) == 1 and events[-1]['status'] == 'BLOCKED'
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / mutation.__name__ / 'dispatch', consent_drift=mutation)
     assert code == 3 and closed == [True]
     assert len(requests_seen) == 1 and uploads == [] and saved == []
     assert len(views) == 2 and events[-1]['status'] == 'BLOCKED'

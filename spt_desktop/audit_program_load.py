@@ -600,13 +600,30 @@ def _upload_aggregate_collides(view_payload, record):
         for row in rows)
 
 
+def _existing_upload_rows_ambiguous(rows, filename):
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get('SupportingDocumentName') == filename:
+            return True
+        if 'SupportingDocumentAggregateIdentifier' not in row:
+            continue
+        identifier = row['SupportingDocumentAggregateIdentifier']
+        if not isinstance(identifier, str) or not identifier:
+            return True
+        key = identifier.lower()
+        if key in seen:
+            return True
+        seen.add(key)
+    return False
+
+
 def _preflight_upload(view_payload, workflow_step_id, component_id, label, filename):
     # Preflight the complete save before any upload so a non-postable form or
     # invalid or ambiguous existing row cannot orphan a file.
     rows = view_payload['Data']['Lampirans']
-    if type(rows) is list and any(
-            isinstance(row, dict)
-            and row.get('SupportingDocumentName') == filename for row in rows):
+    if type(rows) is list and _existing_upload_rows_ambiguous(rows, filename):
         raise AuditProgramRefused('upload_duplicate')
     build_attachment_save_payload(
         view_payload, workflow_step_id, component_id,

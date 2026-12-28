@@ -191,8 +191,9 @@ The first tab holds the case link and case metadata.
   The upload button is disabled while the editor is not live-loaded or a job is
   active. Existing Coretax attachment rows are preserved when posting.
 - The worker pins and re-reads the selected file by handle, refuses a
-  pre-existing same-name `Lampirans` row before confirmation and again before
-  dispatch (`BLOCKED`, zero writes), sends one captured
+  pre-existing same-name `Lampirans` row or an unverifiable existing aggregate
+  identifier (present-but-empty or duplicated) before confirmation and again
+  before dispatch (`BLOCKED`, zero writes), sends one captured
   `POST /documentmanagement/api/upload/newupload` request from the bound form
   iframe, and on acknowledgement re-reads and rebinds the record immediately
   before Simpan. The full pre-upload `Data`, identity, and route must be

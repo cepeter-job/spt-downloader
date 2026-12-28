@@ -76,9 +76,12 @@ remains a separate local-file action.
   mismatch, missing pin, or unbounded/ambiguous control is refused before any
   request.
 - Before confirmation and again immediately before dispatch, preflight refuses
-  an existing `Lampirans` row whose `SupportingDocumentName` already matches the
-  selected filename. Such a known same-name ambiguity returns `BLOCKED` with zero
-  upload and zero Simpan dispatches.
+  existing rows that would make the unique-correlated readback impossible: a
+  `SupportingDocumentName` already matching the selected filename, a present
+  `SupportingDocumentAggregateIdentifier` that is not a non-empty string, or
+  duplicate aggregate identifiers within the list (case-insensitive). Such a
+  known ambiguity returns `BLOCKED` with zero upload and zero Simpan dispatches.
+  A legacy row with the optional aggregate key absent stays accepted.
 - Local disk paths and file bytes never enter logs, GUI events, process
   arguments, templates, drafts, diagnostics, or unrelated services. Only the
   exact approved bytes may travel through the authenticated owned browser/page
