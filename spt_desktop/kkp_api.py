@@ -12,7 +12,6 @@ case-context update that the form performs, and the working-paper create and
 confirmed single-row delete calls.
 """
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
-import base64
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -59,17 +58,6 @@ _CODE = re.compile(r'[A-Za-z0-9_]{1,80}')
 _PERIOD_CODE = re.compile(r'(0[1-9]|1[0-2])(0[1-9]|1[0-2])([0-9]{4})')
 _CURRENCY = re.compile(r'[A-Z]{3}')
 _TIN = re.compile(r'[0-9]{15,16}')
-
-
-
-def dgt_code(body):
-    """Return Coretax's X-DGT-CODE checksum for a JSON request body string."""
-    key = 'Test'
-    value = 0
-    for index, character in enumerate(body):
-        value ^= 31 * (ord(key[index % len(key)]) + ord(character))
-        value = (value + 2 ** 31) % 2 ** 32 - 2 ** 31
-    return base64.b64encode(value.to_bytes(4, 'little', signed=True)).decode('ascii')
 
 
 def _caption(value):

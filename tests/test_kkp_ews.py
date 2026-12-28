@@ -1016,8 +1016,8 @@ def test_period_start_year(period, year):
     ('bad\x00period', ''),
     ('0' * 65, ''),
 ])
-def test_format_ews_period_labels_and_safe_fallbacks(raw, expected):
-    assert kkp_ews.format_ews_period(raw) == expected
+def test_row_period_labels_and_safe_fallbacks(raw, expected):
+    assert kkp_ews._parse_row_period(raw)[0] == expected
 
 
 def test_monitor_preserves_literal_period_and_blank_cell_borders(tmp_path):
@@ -1095,17 +1095,17 @@ def test_year_folder_created_only_under_selected_taxpayer(tmp_path):
 ])
 def test_automatic_scope_refuses_missing_or_ambiguous_identity(tmp_path, npwps, names):
     with pytest.raises(EwsRefused, match='taxpayer'):
-        kkp_ews.case_output_scope(tmp_path, {
+        kkp_ews._scope_from_fields(tmp_path, kkp_ews._metadata_fields({
             'npwps': npwps, 'names': names, 'periods': ['01122025'],
-        })
+        }))
     assert not list(tmp_path.iterdir())
 
 
 def test_automatic_scope_uses_same_taxpayer_sanitization_as_spt(tmp_path):
-    assert kkp_ews.case_output_scope(tmp_path, {
+    assert kkp_ews._scope_from_fields(tmp_path, kkp_ews._metadata_fields({
         'npwps': ['0000000000000001'], 'names': ['Synthetic / WP'],
         'periods': ['102024-092025'],
-    }) == tmp_path / '0000000000000001 - Synthetic _ WP' / '2024'
+    })) == tmp_path / '0000000000000001 - Synthetic _ WP' / '2024'
 
 
 def _existing_spt(year_folder, name, *, npwp='0000000000000001', year=2025, basis='period', taxpayer_name='Synthetic WP'):
