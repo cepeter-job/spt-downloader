@@ -372,14 +372,14 @@ def test_resume_rows_refuse_extra_data_past_the_declared_extent():
 
 def _mutate_sheet(path, mutate, *, sheet='xl/worksheets/sheet2.xml'):
     import io
-    import zipfile
+    from zipfile import ZipFile
 
     source = path.read_bytes()
     buffer = io.BytesIO(source)
     out = io.BytesIO()
     # Daftar SPT is sheet2 in the synthetic resume workbook (sheet1 Ringkasan,
     # sheet2 Daftar SPT, sheet3 Audit) and is the only sheet carrying row 5 data.
-    with zipfile.ZipFile(buffer) as archive, zipfile.ZipFile(out, 'w') as patched:
+    with ZipFile(buffer) as archive, ZipFile(out, 'w') as patched:
         for item in archive.infolist():
             data = archive.read(item.filename)
             if item.filename == sheet:

@@ -340,6 +340,7 @@ def _finish_resume_collection(job, process, reader, lines, stop):
     try:
         process.stdin.close()
     except (OSError, ValueError):
+        # The worker may already have closed stdin; retirement still reaps it.
         pass
     if not _retire_resume_process(job, process, reader, lines):
         raise ResumeRetirementError('Pembersihan worker resume tidak selesai.')

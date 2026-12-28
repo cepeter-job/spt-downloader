@@ -98,7 +98,6 @@ def resolve_resume_path(npwp, year):
 
 _WORKBOOK_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 _PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
-_OFFICE_DOCUMENT_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'
 _OFFICE_REL_NS = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
 _HYPERLINK_REL_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink'
 

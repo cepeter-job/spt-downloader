@@ -1315,6 +1315,7 @@ def test_retire_resume_process_confirms_exit_and_joins_reader_thread():
             try:
                 lines.put('x', timeout=0.01)
             except queue.Full:
+                # The bounded test queue is full; retry until the collector drains it or stop is set.
                 pass
 
     reader = threading.Thread(target=read_lines, daemon=True)

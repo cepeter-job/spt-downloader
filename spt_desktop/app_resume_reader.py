@@ -70,6 +70,7 @@ class _ResumeReadMixin:
                 try:
                     self.root.after_cancel(poll_after)
                 except tk.TclError:
+                    # Tk may already be gone or the callback has fired; cancellation is best-effort.
                     pass
                 self._resume_poll_after = None
             if current is not None and current.is_alive():
@@ -91,6 +92,7 @@ class _ResumeReadMixin:
                 try:
                     self.root.after_cancel(after_id)
                 except tk.TclError:
+                    # The callback already ran or Tk is tearing down; disposal clears the id anyway.
                     pass
                 setattr(self, attribute, None)
         self._remove_resume_scope_traces()
@@ -193,6 +195,7 @@ class _ResumeReadMixin:
             try:
                 variable.trace_remove('write', token)
             except (tk.TclError, AttributeError):
+                # Teardown can invalidate Tk variables or trace tokens; reset token state below.
                 pass
         self._resume_scope_trace_tokens = []
         self._resume_scope_traces = False
