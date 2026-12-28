@@ -220,7 +220,7 @@ def _request_save_confirmation(requests, url, view_payload, diff):
     packet = {'step': 'confirm_save', 'case_url': url,
               'taxpayer': data['Taxpayer'], 'tin': data['Tin'],
               'diff': dict(diff)}
-    reply = requests.request('audit_program_save', packet, 60)
+    reply = requests.request('audit_program_save', packet, 60, timeout=60)
     if reply == {'confirm': False}:
         return None
     if (not isinstance(reply, dict) or set(reply) != {'confirm', 'draft'}

@@ -973,8 +973,9 @@ def _run_from_json(cli, args):
                            status='ERROR', reason='run_json_too_large')
         print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
         return 1
-    print(f'Resume rebuilt and verified: {path.resolve()}')
-    print('SPT files: ' + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
+    print(f'Resume rebuilt and verified: {_console_text(path.resolve(), run["npwp"])}')
+    print('SPT files: ' + ', '.join(_console_text(name, run['npwp'])
+                                    for name in run['output_files'] if name != 'resume.xlsx'))
     return 0 if run.get('complete') else 2
 
 
@@ -1236,17 +1237,31 @@ def _run_cli_capture(args, npwp, year, folder, run, reused_profile):
     return None, run, output_path
 
 
+def _console_scope(npwp):
+    """Return a non-identifying taxpayer reference for normal console output."""
+    text = str(npwp)
+    return '*' * len(text)
+
+
+def _console_text(value, npwp):
+    """Mask the taxpayer identifier in normal console path/name rendering."""
+    if npwp is None:
+        return str(value)
+    return str(value).replace(str(npwp), _console_scope(npwp))
+
+
 def _print_cli_summary(args, run, output_path, folder):
+    npwp = run.get('npwp')
     count = sum(r.get('capture_complete', False) for r in run['records'])
     if args.mpn_only:
         print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {run['mpn']['headers']} MPN parents, "
               f"{len(run['mpn']['rows'])} payment rows verified; SPT not requested")
     else:
         print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {count}/{len(run['records'])} return details verified")
-    print(f'Resume Excel: {output_path.resolve()}')
+    print(f'Resume Excel: {_console_text(output_path.resolve(), npwp)}')
     print(('MPN files: ' if args.mpn_only else 'SPT files: ')
-          + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
-    print(f'Checkpoints: {folder}')
+          + ', '.join(_console_text(name, npwp) for name in run['output_files'] if name != 'resume.xlsx'))
+    print(f'Checkpoints: {_console_text(folder, npwp)}')
     print(f"Duration: {run['duration_seconds']} seconds")
 
 
@@ -1272,7 +1287,9 @@ def _main(argv=None):
         npwp, year = _validate_resume_scope(cli, args, run, folder)
     else:
         npwp, year, folder, run = _prepare_fresh_run(cli, args)
-    print(f'Scope: NPWP {npwp} | year {year} | basis {run["year_basis"] if run else args.year_basis}')
+    # Keep the default console summary non-identifying; the scope stays in
+    # the private run/output artifacts rather than in captured stdout.
+    print(f'Scope: NPWP {_console_scope(npwp)} | year {year} | basis {run["year_basis"] if run else args.year_basis}')
     print('READ-ONLY: no submission, cancellation, PDF-generation or email actions.')
     reused_profile = _validate_reused_browser(cli, args)
     exit_code, run, output_path = _run_cli_capture(args, npwp, year, folder, run, reused_profile)

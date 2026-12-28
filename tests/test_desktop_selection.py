@@ -159,6 +159,51 @@ def test_ready_reply_arriving_after_the_deadline_cannot_authorize_overwrite(tmp_
         requests.request('overwrite',{'files':['resume.xlsx']},99,timeout=1)
 
 
+def test_audit_program_save_confirmation_expires_after_one_minute(tmp_path,monkeypatch):
+    module=interaction()
+    clock={'now':100.0}
+    monkeypatch.setattr(module.time,'monotonic',lambda:clock['now'])
+    # One reply just inside the deadline is accepted.
+    event={}
+    requests=None
+    def reply_in_time(item):
+        event.update(item)
+        module.write_reply(tmp_path,'synthetic-job',item['request_id'],{'confirm':True})
+        assert requests.respond('audit_program_save',item['request_id'])
+        clock['now']=159.999
+    requests=module.Requests(tmp_path,'synthetic-job',reply_in_time,lambda:None)
+    assert requests.request('audit_program_save',{'step':'confirm_save'},60,timeout=60)=={'confirm':True}
+    # A reply whose ready signal lands exactly at the deadline is refused.
+    clock['now']=100.0
+    event={}
+    requests=None
+    def reply_at_deadline(item):
+        event.update(item)
+        module.write_reply(tmp_path,'synthetic-job',item['request_id'],{'confirm':True})
+        assert requests.respond('audit_program_save',item['request_id'])
+    requests=module.Requests(tmp_path,'synthetic-job',reply_at_deadline,lambda:None)
+    monkeypatch.setattr(requests._ready,'wait',lambda timeout: (clock.update(now=160.0), True)[1])
+    with pytest.raises(TimeoutError):
+        requests.request('audit_program_save',{'step':'confirm_save'},60,timeout=60)
+    # A reply read that finishes after the deadline is refused as well.
+    clock['now']=100.0
+    event={}
+    requests=None
+    original_read=module.read_message
+    def read_after_deadline(*args,**kwargs):
+        clock['now']=160.0
+        return original_read(*args,**kwargs)
+    def reply_ready(item):
+        event.update(item)
+        module.write_reply(tmp_path,'synthetic-job',item['request_id'],{'confirm':True})
+        assert requests.respond('audit_program_save',item['request_id'])
+    requests=module.Requests(tmp_path,'synthetic-job',reply_ready,lambda:None)
+    monkeypatch.setattr(module,'read_message',read_after_deadline)
+    monkeypatch.setattr(requests._ready,'wait',lambda timeout: True)
+    with pytest.raises(TimeoutError):
+        requests.request('audit_program_save',{'step':'confirm_save'},60,timeout=60)
+
+
 def test_stop_during_reply_read_wins_before_returning_consent(tmp_path,monkeypatch):
     module=interaction()
     stopped=False

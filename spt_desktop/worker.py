@@ -424,6 +424,28 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         checkpoint_resources.close()
 
 
+def _kkp_stall_emitter(send):
+    """Build a once-per-job callback for the passive KKP stall warning."""
+    sent = False
+
+    def emit_stall():
+        nonlocal sent
+        if sent:
+            return
+        sent = True
+        send('progress', 'Waktu tunggu browser atau portal Coretax teramati lambat. Biarkan jendela browser aplikasi terlihat dan jangan mengubah data portal selama batch; gunakan Stop jika perlu. Peringatan ini tidak melewati verifikasi atau izin apa pun.')
+
+    return emit_stall
+
+
+def _kkp_stop_terminal(api):
+    """Stop after a dispatched remote write leaves the change unverified."""
+    if api is not None and api.dispatch_attempted:
+        return ('PARTIAL',
+                'Batch dihentikan setelah Kertas Kerja diproses. Periksa Coretax sebelum menjalankan ulang.', 2)
+    return 'CANCELLED', 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.', 4
+
+
 def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, requests):
     """Run one KKP operation in its owned authenticated browser session."""
     percent = 0
@@ -470,6 +492,8 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         send('progress', 'Memverifikasi Kertas Kerja di Coretax…',
              processed=processed, total=total_rows, kkp_create_row=create_row)
 
+    emit_stall = _kkp_stall_emitter(send)
+
     def finish(status, message, code, *, create_rejected=False):
         diagnostics.record('operation.finished', job_id=job_id, operation='kkp', status=status,
                            processed=processed, total=total_rows)
@@ -504,7 +528,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                 # All reads and writes then use Coretax's own API in that iframe.
                 portal = (WorkingPaperPage(page, job.url, check_cancel, deletion=True) if deleting or listing
                           else WorkingPaperPage(page, job.url, check_cancel))
-                api = KkpApi(portal, check_cancel, case_id_from_url(job.url))
+                api = KkpApi(portal, check_cancel, case_id_from_url(job.url), on_stall=emit_stall)
                 if catalog_refresh:
                     catalog_entries = read_api_catalog(api, job)
                 elif listing:
@@ -536,7 +560,9 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         percent = 100
         return finish('COMPLETE', message, 0)
     except CaptureCancelled:
-        return finish('CANCELLED', 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.', 4)
+        # Stop after a remote write was dispatched leaves the change
+        # unverified; only a pre-dispatch stop is a plain cancellation.
+        return finish(*_kkp_stop_terminal(api))
     except (AuthBlocked, ConsentTimeout):
         return finish('BLOCKED', 'Login atau konfirmasi Kertas Kerja belum selesai.', 3)
     except Exception as error:
