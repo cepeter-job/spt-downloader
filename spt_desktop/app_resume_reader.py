@@ -65,6 +65,13 @@ class _ResumeReadMixin:
             cancelled = True
             self._resume_read_cancel.set()
             self._resume_read_cancel = None
+            poll_after = getattr(self, '_resume_poll_after', None)
+            if poll_after is not None:
+                try:
+                    self.root.after_cancel(poll_after)
+                except tk.TclError:
+                    pass
+                self._resume_poll_after = None
             if current is not None and current.is_alive():
                 retiring = getattr(self, '_resume_read_threads', None)
                 if retiring is None:
@@ -123,6 +130,8 @@ class _ResumeReadMixin:
         scope_generation = self._prepare_resume_read_start()
         cancelled = threading.Event()
         self._resume_read_cancel = cancelled
+        poll_generation = getattr(self, '_resume_poll_generation', 0) + 1
+        self._resume_poll_generation = poll_generation
         work = queue.Queue(maxsize=1)
 
         def read():
@@ -142,6 +151,8 @@ class _ResumeReadMixin:
                 work.put((npwp, year, None, None))
 
         def poll():
+            if getattr(self, '_resume_poll_generation', 0) != poll_generation:
+                return  # Stale callback from a cancelled/superseded read.
             self._resume_poll_after = None
             self._reap_resume_reads()
             if self._disposed or self._resume_read_cancel is not cancelled:
@@ -149,8 +160,8 @@ class _ResumeReadMixin:
             try:
                 outcome = work.get_nowait()
             except queue.Empty:
-                if not self._disposed:
-                    self._resume_poll_after = self.root.after(100, poll)
+                # Disposal/supersession returned above; this callback is stale-safe.
+                self._resume_poll_after = self.root.after(100, poll)
                 return
             self._resume_read_cancel = None
             self._resume_read_thread = None

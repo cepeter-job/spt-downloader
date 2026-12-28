@@ -3792,6 +3792,12 @@ def test_audit_program_stop_and_close_cancel_an_in_flight_resume_read(window):
     root.update()
     assert events[1]()
     assert app._audit_program_window is None
+    # Disposal cancels residual Tk callbacks and releases scope traces.
+    app._dispose_resume_reads()
+    root.update()
+    assert app._resume_poll_after is None
+    assert app._resume_reap_after is None
+    assert app._resume_scope_trace_tokens == []
 
 
 def test_audit_program_suggestions_render_case_scope_and_apply(window):

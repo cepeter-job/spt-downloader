@@ -252,16 +252,29 @@ def _kill_resume_process(process):
 
 def _wait_resume_process_exit(job, process):
     """Close the Job Object and bound wait/kill/wait for process exit."""
-    job.close()
-    if process.poll() is not None:
-        return None
+    error = None
     try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        return _kill_resume_process(process)
+        job.close()
     except OSError as exc:
-        return exc
-    return None
+        # ProcessJob.close can clear its handle before CloseHandle reports an
+        # error. Keep the owned process/wait/reader cleanup path alive and let
+        # the caller fail closed instead of skipping retirement entirely.
+        error = exc
+    try:
+        if process.poll() is None:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                kill_error = _kill_resume_process(process)
+                if error is None:
+                    error = kill_error
+            except OSError as wait_exc:
+                if error is None:
+                    error = wait_exc
+    except OSError as poll_exc:
+        if error is None:
+            error = poll_exc
+    return error
 
 
 def _retire_resume_reader(reader, lines, process):
