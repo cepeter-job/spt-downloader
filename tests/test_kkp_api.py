@@ -636,6 +636,54 @@ def _api(page, token=None):
     return api
 
 
+def _stall_callback_api(monkeypatch, on_stall):
+    monkeypatch.setattr(kkp_api.diagnostics, "record", lambda *args, **kwargs: None)
+    portal = SimpleNamespace(
+        guard=lambda: None,
+        frame=SimpleNamespace(evaluate=lambda script, request: {
+            "status": 200,
+            "json": {"IsSuccessful": True, "Payload": {}},
+        }),
+    )
+    api = KkpApi(portal, lambda: None, CASE_ID, on_stall=on_stall)
+    api._combined_reads = False
+    api._combined_writes = False
+    return api
+
+
+def test_kkp_stall_callback_fires_for_matched_stall(monkeypatch):
+    calls = []
+    api = _stall_callback_api(monkeypatch, lambda: calls.append(1))
+    monkeypatch.setattr(kkp_api, "stall_fields", lambda timings: {"kkp_renderer_stall": True})
+
+    outcome, status, document = api._call("case", {})
+
+    assert outcome == "ok" and status == 200 and document["IsSuccessful"] is True
+    assert calls == [1]
+
+
+def test_kkp_stall_callback_skipped_without_stall(monkeypatch):
+    calls = []
+    api = _stall_callback_api(monkeypatch, lambda: calls.append(1))
+    monkeypatch.setattr(kkp_api, "stall_fields", lambda timings: {})
+
+    api._call("case", {})
+
+    assert calls == []
+
+
+def test_kkp_stall_callback_failure_does_not_change_api_result(monkeypatch):
+    def fail_callback():
+        raise RuntimeError("presentation failure")
+
+    api = _stall_callback_api(monkeypatch, fail_callback)
+    monkeypatch.setattr(kkp_api, "stall_fields", lambda timings: {"kkp_renderer_stall": True})
+
+    outcome, status, _ = api._call("case", {})
+
+    assert outcome == "ok" and status == 200
+
+
 _TOKEN = {'token_type': 'Bearer', 'access_token': 'synthetic-access-token', 'expires_at': 4102444800}
 
 
