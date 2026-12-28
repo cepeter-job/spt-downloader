@@ -31,7 +31,8 @@ ACTIONS = frozenset({
     'load_live', 'sync_catalog', 'save_template', 'load_template', 'save_draft',
     'post', 'suggest', 'add_position', 'edit_position', 'remove_position',
     'edit_uraian', 'bulk_position', 'duplicate_position', 'import_csv',
-    'add_document', 'edit_document', 'remove_document', 'stop',
+    'add_document', 'edit_document', 'remove_document',
+    'add_detail', 'edit_detail', 'remove_detail', 'stop',
 })
 
 CONTROLS = frozenset({
@@ -39,12 +40,14 @@ CONTROLS = frozenset({
     'suggest', 'add_position', 'edit_position', 'remove_position', 'edit_uraian',
     'bulk_position', 'duplicate_position', 'import_csv',
     'add_document', 'edit_document', 'remove_document',
+    'add_detail', 'edit_detail', 'remove_detail',
     'case_inputs', 'notebook', 'tables', 'notes',
 })
 
 _SELECTION_CONTROLS = frozenset({
     'edit_position', 'remove_position', 'edit_uraian', 'bulk_position',
     'duplicate_position', 'edit_document', 'remove_document',
+    'edit_detail', 'remove_detail',
 })
 
 

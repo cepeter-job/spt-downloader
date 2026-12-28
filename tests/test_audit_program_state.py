@@ -32,10 +32,11 @@ def old_control_enabled(control, *, phase, recovery, live_loaded, dialog_open, s
         return not load_active and live_loaded and not recovery
     if control in ('edit_position', 'remove_position', 'edit_uraian',
                    'bulk_position', 'duplicate_position',
-                   'edit_document', 'remove_document'):
+                   'edit_document', 'remove_document',
+                   'edit_detail', 'remove_detail'):
         return not load_active and not recovery and selected
     # template, load_template, sync, suggest, add_position, import_csv,
-    # add_document: locked by the recovery lock, free otherwise.
+    # add_document, add_detail: locked by the recovery lock, free otherwise.
     return not load_active and not recovery
 
 

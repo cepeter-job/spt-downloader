@@ -67,7 +67,8 @@ The first tab holds the case link and case metadata.
   `case-management/id-ID/case-routing/{uuid}` link. The link binds the case for
   live load and draft validation. Changing the link after a successful live
   load invalidates the live-data status and disables **Simpan Draft Lokal** until the next
-  load succeeds.
+  load succeeds. The input box carries a drop-shadow frame so the primary
+  entry stands out from the read-only metadata fields.
 - **Document Version**: fixed to `Normal`; the read-only choice offers only the
   `Normal` catalog caption until amendment profiles exist, because every live
   path refuses `Perubahan` and `Perubahan Selanjutnya`. The version is draft
@@ -176,6 +177,19 @@ The first tab holds the case link and case metadata.
   in the draft as semicolon-separated text; existing labels or codes preselect
   their matching options, and unknown codes are refused during payload mapping.
 
+### Detail Tujuan, Teknik, dan Prosedur Pemeriksaan tab
+
+- **Detail table** shows Tujuan Kegiatan Pemeriksaan, Teknik Pemeriksaan, and
+  Prosedur Pemeriksaan for each row, matching the Coretax
+  `DetailTujuanTeknikDanProsedurPemeriksaans` collection
+  (`ActivityPurpose`, `AuditTechniques1s`, `AuditProcedures1`).
+- **Tambah Detail / Ubah Detail / Hapus Detail** manage the rows through a
+  validated dialog: the activity purpose is required free text, Audit Technique
+  is the same multi-select catalog list as the uraian dialog (stored as
+  semicolon-separated draft text and mapped back to stable codes in the
+  payload), and the procedure is optional free text. Loaded live rows decode
+  into the same editor rows and rebuild identically on Simpan.
+
 ### Rencana Peminjaman tab
 
 - **Plan for Books, Notes, and Documents to Borrow** is a multi-row table with
@@ -237,7 +251,9 @@ The first tab holds the case link and case metadata.
   cancellation or accepted Stop preserves the previous draft. A late Stop refused
   after the worker has exited does not discard the acknowledged stage; the matching
   COMPLETE can still commit it. If local commit is refused, the status reports that
-  refusal rather than claiming worker success applied the draft. A live form that
+  refusal rather than claiming worker success applied the draft. A committed
+  live load confirms itself with a visible info dialog (**Muat data live
+  berhasil**). A live form that
   already contains duplicate position rows still loads into the editor so the
   operator can remove or repair them; posting refuses the draft with a dedicated
   message until the duplicates are gone.

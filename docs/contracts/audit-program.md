@@ -166,9 +166,13 @@ refuses a loaded record whose `DocumentVersioning` is not `Normal`, whose
 disagree, or whose revision collections are non-empty, then preserves that
 loaded profile and identity. It preserves the loaded `Data` object and overlays
 only the reviewed draft fields: periods, working-paper selection, the Normal
-plan/uraian rows, and the borrow-document rows
+plan/uraian rows, the borrow-document rows
 (`NamaBukuCatatanDanDokumenYangDipinjams` built from each draft document and
-remark, with an empty remark mapped to `None`). Loaded identity, attachments,
+remark, with an empty remark mapped to `None`), and the Detail Tujuan rows
+(`DetailTujuanTeknikDanProsedurPemeriksaans` rebuilt from each draft row as
+`{ActivityPurpose, AuditTechniques1s, AuditProcedures1}`, with technique
+captions mapped back to stable catalog codes and an empty procedure mapped to
+`None`). Loaded identity, attachments,
 other rows and revision collections stay as returned by Coretax; the validator
 still refuses a non-empty revision collection because this flow is Normal-only.
 The local draft never replaces the whole `Data` object, and the builder refuses
@@ -215,13 +219,15 @@ The same module owns the stale-write guard helpers. `overlay_digest` returns the
 canonical sha256 digest (sorted-key JSON, ASCII) of the loaded record's guarded
 scope: every `Data` field the Simpan payload overwrites — the period scalars,
 the working-paper selection collections, the 14 plan collections, the 14
-uraian collections, and the borrow-document collection — plus the revision
+uraian collections, the borrow-document collection, and the Detail Tujuan
+collection — plus the revision
 collections and the preserved `Taxpayer`/`Tin` identity. Preserved non-identity
 fields stay outside the digest because the overlay never replaces them.
 `overlay_snapshot` returns a detached copy of the overlay-relevant
 `Data` fields, and `overlay_diff` compares two snapshots into added/removed/
 changed row counts keyed by stable row identity (return type and position code
-for plan and uraian rows, document name for borrow rows) without ever exposing
+for plan and uraian rows, document name for borrow rows, activity purpose for
+Detail Tujuan rows) without ever exposing
 raw row values.
 
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
@@ -231,10 +237,11 @@ binding, waits for the form's visible enabled `Simpan` control, checks the case
 route and the iframe binding before and after each call, and uses the read
 transport for `view`/`routing` and the write transport for `save`.
 
-The editor is divided into seven Coretax form section tabs: **Detail Kasus
+The editor is divided into eight Coretax form section tabs: **Detail Kasus
 Pemeriksaan**, **Pemahaman Proses Bisnis Wajib Pajak**, **Pos-pos SPT yang Akan
 Diperiksa**, **General and amendment items**, **Program Uraian Pemeriksaan**,
-**Rencana Peminjaman**, and **Lampiran**. Sections are listed vertically on the
+**Detail Tujuan, Teknik, dan Prosedur Pemeriksaan**, **Rencana Peminjaman**, and
+**Lampiran**. Sections are listed vertically on the
 left of the content panel; the active section uses the same blue selected
 highlight as the KKP selector. The Pos-pos tab edits plan rows (working paper,
 SPT type, SPT position); the working-paper selection itself is display-only and
@@ -276,6 +283,12 @@ Uraian tab edits each plan row's description and presents Audit Technique as a
 multi-select catalog list, matching the live form's list-valued
 `AuditTechnique*s` fields; selected captions are stored as semicolon-separated
 draft text and unknown tokens are still refused by payload mapping. The
+**Detail Tujuan, Teknik, dan Prosedur Pemeriksaan** tab presents the loaded
+`DetailTujuanTeknikDanProsedurPemeriksaans` rows as a multi-row table with
+add/edit/delete actions and a validated row dialog for the activity purpose,
+a multi-select catalog technique list (stored as semicolon-separated draft
+text, mapped back to stable codes in the payload), and the audit procedure
+text; a row requires a non-empty activity purpose. The
 Rencana Peminjaman tab presents **Rencana Buku, Catatan, dan Dokumen yang Akan
 Dipinjam** as a multi-row table with add/edit/delete actions and a validated
 row dialog for document and remark; the document name stays free text because
@@ -384,8 +397,10 @@ while **Simpan Template** replaces the former **Buka Draf Lokal** action and
 writes the current editor values to a local JSON template, and **Load Template**
 beside it reads a local JSON template back into the editor after validation and
 discard confirmation. Business-process and attachment text notes are not loaded
-from Coretax and are not part of the payload overlay; borrow-document rows are
-loaded from Coretax and are part of the payload overlay. Each successful live
+from Coretax and are not part of the payload overlay; borrow-document and
+Detail Tujuan rows are
+loaded from Coretax and are part of the payload overlay. A committed live load
+confirms itself with a visible info dialog (**Muat data live berhasil**). Each successful live
 load also records a stale-write baseline with the staged draft: the canonical
 sha256 digest of the loaded record's guarded scope (see [Payload
 boundary](#payload-boundary)) and a detached copy of the overlay-relevant `Data`

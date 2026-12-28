@@ -284,6 +284,7 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
         'Pos-pos SPT yang Akan Diperiksa',
         'General and amendment items',
         'Program Uraian Pemeriksaan',
+        'Detail Tujuan, Teknik, dan Prosedur Pemeriksaan',
         'Rencana Peminjaman',
         'Lampiran',
     )
@@ -295,14 +296,14 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor._section_sidebar.winfo_x() < editor.notebook.winfo_x()
     assert editor._section_buttons[0].cget('background') == '#dbeafe'
     assert editor._section_buttons[0].cget('foreground') == '#1d4ed8'
-    editor.notebook.select(5)
+    editor.notebook.select(6)
     root.update()
-    assert editor._section_buttons[5].cget('background') == '#dbeafe'
-    assert editor._section_buttons[5].cget('foreground') == '#1d4ed8'
+    assert editor._section_buttons[6].cget('background') == '#dbeafe'
+    assert editor._section_buttons[6].cget('foreground') == '#1d4ed8'
     assert editor._section_buttons[0].cget('background') != '#dbeafe'
     editor.notebook.select(0)
     root.update()
-    attachments_tab = editor.nametowidget(editor.notebook.tabs()[6])
+    attachments_tab = editor.nametowidget(editor.notebook.tabs()[7])
     assert copy_text('audit_program.section.attachments_note') in [
         widget.cget('text') for widget in attachments_tab.winfo_children()
         if widget.winfo_class() == 'TLabel']
@@ -624,6 +625,33 @@ def test_audit_program_load_live_follows_background_setting(window, monkeypatch)
     assert controller.audit_starts == [(url, 'msedge', False, '', False)]
     assert editor._load_active
     assert all(widget.instate(['disabled']) for widget in editor._case_inputs)
+
+
+def test_audit_program_committed_live_load_shows_success_popup(window, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import draft_to_record
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _draft = _commit_loaded_audit_draft(app, url)
+    shown = []
+    monkeypatch.setattr(
+        audit_program_window.messagebox, 'showinfo',
+        lambda **kwargs: shown.append(kwargs))
+    # A refused commit (no staged draft) shows no popup.
+    editor.update_load({'type': 'terminal', 'status': 'COMPLETE', 'message': 'x'})
+    assert not shown
+    # A committed live load confirms itself with the success dialog.
+    draft = _audit_draft_from_catalog(url)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
+                                'digest': 'c' * 64, 'overlay': {}})
+    editor.mark_staged_accepted()
+    editor.update_load({'type': 'terminal', 'status': 'COMPLETE', 'message': 'x'})
+    assert len(shown) == 1
+    assert shown[0]['message'] == copy_text('audit_program.load_success_popup')
+    assert shown[0]['title'] == copy_text('audit_program.load_live')
 
 
 def test_audit_program_sync_catalog_reloads_reference_choices(window, tmp_path):
@@ -1896,7 +1924,7 @@ def test_audit_program_adds_edits_and_removes_a_selected_document(window, monkey
     app.show_audit_program()
     editor = app._audit_program_window
     notebook = editor.notebook
-    notebook.select(5)
+    notebook.select(6)
     root.update_idletasks()
 
     def document_entries(dialog):
@@ -1956,6 +1984,68 @@ def test_audit_program_adds_edits_and_removes_a_selected_document(window, monkey
 
     tool_buttons(editor)[copy_text('audit_program.borrow.remove')].invoke()
     assert editor._snapshot().documents_to_borrow == ()
+
+
+def test_audit_program_adds_edits_and_removes_a_detail_row(window):
+    from spt_desktop.audit_program import AuditDetail
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.notebook.select(5)
+    root.update_idletasks()
+
+    tool_buttons(editor)[copy_text('audit_program.detail.add')].invoke()
+    dialog = editor._detail_dialog
+    assert dialog is not None
+    # Apply without a purpose refuses and keeps the dialog open.
+    tool_buttons(dialog)[copy_text('audit_program.detail.apply')].invoke()
+    assert editor._detail_dialog is dialog
+    assert editor._snapshot().detail_rows == ()
+    purpose_entry = next(w for w in dialog.winfo_children()[0].winfo_children()
+                         if w.winfo_class() == 'TEntry'
+                         and int(w.grid_info()['row']) == 1)
+    purpose_entry.insert(0, 'Tujuan sintetis')
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    technique_box = next(w for w in descendants(dialog)
+                         if w.winfo_class() == 'Listbox')
+    technique_box.selection_set(0)
+    first_technique = technique_box.get(0)
+    tool_buttons(dialog)[copy_text('audit_program.detail.apply')].invoke()
+    root.update()
+    assert editor._detail_dialog is None
+    assert editor._snapshot().detail_rows == (
+        AuditDetail('Tujuan sintetis', first_technique, ''),)
+    assert editor.detail_table.selection() == ('0',)
+    assert tuple(editor.detail_table.item('0', 'values')) == (
+        'Tujuan sintetis', first_technique, '')
+
+    tool_buttons(editor)[copy_text('audit_program.detail.edit')].invoke()
+    dialog = editor._detail_dialog
+    assert dialog is not None
+    edit_purpose = next(w for w in dialog.winfo_children()[0].winfo_children()
+                        if w.winfo_class() == 'TEntry'
+                        and int(w.grid_info()['row']) == 1)
+    assert edit_purpose.get() == 'Tujuan sintetis'
+    edit_purpose.delete(0, 'end')
+    edit_purpose.insert(0, 'Tujuan pengganti')
+    procedure_entry = next(w for w in dialog.winfo_children()[0].winfo_children()
+                           if w.winfo_class() == 'TEntry'
+                           and int(w.grid_info()['row']) == 5)
+    procedure_entry.insert(0, 'Prosedur sintetis')
+    tool_buttons(dialog)[copy_text('audit_program.detail.apply')].invoke()
+    root.update()
+    assert editor._detail_dialog is None
+    assert editor._snapshot().detail_rows == (
+        AuditDetail('Tujuan pengganti', first_technique, 'Prosedur sintetis'),)
+
+    tool_buttons(editor)[copy_text('audit_program.detail.remove')].invoke()
+    assert editor._snapshot().detail_rows == ()
 
 
 def tool_scope_entries(dialog):
