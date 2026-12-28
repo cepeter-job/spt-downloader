@@ -257,8 +257,8 @@ def _template(path):
     workbook.close()
 
 
-def test_merge_publishes_new_workbook_from_latest_intact_spt(tmp_path):
-    from spt_desktop.sedotan_kkp import merge_sedotan
+def test_merge_worker_publishes_latest_intact_spt_without_replacing_results(tmp_path):
+    from spt_desktop.sedotan_kkp import main
 
     scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
     scope.mkdir(parents=True)
@@ -267,8 +267,9 @@ def test_merge_publishes_new_workbook_from_latest_intact_spt(tmp_path):
     template, output = tmp_path / 'template.xlsx', tmp_path / 'merge.xlsx'
     _template(template)
     original = template.read_bytes()
+    arguments = ['--', str(scope), str(template), str(output)]
 
-    merge_sedotan(scope, template, output)
+    assert main(arguments) == 0
 
     assert template.read_bytes() == original
     workbook = load_workbook(output)
@@ -291,8 +292,7 @@ def test_merge_publishes_new_workbook_from_latest_intact_spt(tmp_path):
     finally:
         workbook.close()
     published = output.read_bytes()
-    with pytest.raises(ValueError):
-        merge_sedotan(scope, template, output)
+    assert main(arguments) == 1
     assert output.read_bytes() == published
 
 
