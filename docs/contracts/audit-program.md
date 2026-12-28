@@ -477,8 +477,10 @@ the scaffold with a fake reader. In production the callable runs the
 read-only `--resume-reader` worker mode (`spt_desktop/audit_program_resume`)
 off the Tk thread: the app validates the operator scope, spawns one
 short-lived owned worker on a daemon thread outside the main job lifecycle
-(refusing while a job is active, honoring cancellation from a newer read,
-the editor's Stop/close paths or disposal, and discarding stale outcomes),
+(refusing while a job is active; the pending read is a cancellable editor
+phase whose visible Stop button reaches the same cancellation path as
+close/disposal; a newer read, Stop, close or disposal cancels it and stale
+outcomes are discarded),
 and the worker derives the
 `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
 scope with the shared safe directory checks (never an arbitrary path,
@@ -489,8 +491,11 @@ a concurrent replacement cannot slip between them — verifies the
 administrative layout with `summary_scope` against the requested NPWP/year,
 the declared record count against the physical rows actually present, and
 one row past the declared extent (physical data there refuses instead of
-being silently truncated by the bounded range), and streams parsed
-`Daftar SPT` index rows in self-describing chunks — every chunk declares the
+being silently truncated by the bounded range), scans the same locked
+worksheet XML for `Daftar SPT` and `Ringkasan` physical extents (the only
+approved `Ringkasan` column-C extension is the single MPN declaration row
+validated by `read_resume_mpn`; unrelated out-of-range cells refuse), and
+streams parsed `Daftar SPT` index rows in self-describing chunks — every chunk declares the
 total row count, chunk count, its own index and the year basis, each row
 must match the reviewed `{tax, period?, amendment?}` schema, and the
 controller fails closed on malformed, oversize, duplicate, out-of-order,
@@ -511,7 +516,10 @@ cancellation predicate; after `ensure_runtime` returns, the reader re-checks
 both Stop and the deadline and refuses before spawning), collection, the
 terminal wait (bounded and cancellation-aware: a Stop during the wait
 refuses instead of blocking), the post-terminal drain (which also observes
-cancellation) and the exit.
+cancellation) and exit. Retirement closes the owned stdin/stdout pipes,
+kills and re-waits after a timeout, drains and joins the stdout reader
+thread on the background read thread, records cleanup failure instead of
+silently swallowing it, and confirms process/reader termination.
 Masa text becomes a period only for unambiguous single-month
 forms; ranges, annual years and multi-year text are omitted, and
 submission-basis receipts present no masa gaps. A failed read delivers an
@@ -520,12 +528,17 @@ silently discarded. The suggestion dialog is a tracked editor
 dialog whose creation and destruction synchronize the state machine's
 dialog flag: while it is open every editor action is refused, and both the
 pending read and Apply are bound to the scope captured at suggest time
-(the operator NPWP/year actually read, the loaded case link with the actual
-case_url and period field values, and the catalog object) — the dialog
+(the operator NPWP/year actually read and returned by the worker, the loaded
+case link with the actual case_url and period field values, the catalog
+object, and monotonic scope/provenance generations) — the dialog
 visibly states that source scope (local workbook NPWP, year basis, source year, target period,
 plus the loaded case link when one is bound) so the operator sees the
-association before applying. The source is the operator's local resume workbook, not a Coretax-verified taxpayer identity. Apply requires an explicit confirmation checkbox stating the source/target period match, then re-verifies the captured scope; a changed operator scope, edited case link/period, different catalog, or missing confirmation refuses Apply with a fixed status message. A fresh successful load of the same case repopulates
-the same values and re-validates Apply. The tax-type to working-paper
+association before applying. The source is the operator's local resume workbook, not a Coretax-verified taxpayer identity. Apply requires an explicit confirmation checkbox stating the source/target period match, then re-verifies the captured scope, including the received NPWP/year and
+current generations; a changed and restored operator scope/case/period, an
+intervening reload, a different catalog, or missing confirmation refuses
+Apply with a fixed status message. Restoring visible values does not roll
+back a generation; the operator must start a fresh suggestion and confirm
+it. The tax-type to working-paper
 mapping is a reviewed
 heuristic, not Coretax evidence, and covers PPh Badan, PPh 21-26, PPN and
 Unifikasi present or missing, aggregating every matching observed label and

@@ -1213,6 +1213,7 @@ class _FakeStdout:
     def __init__(self, lines):
         self._lines = list(lines)
         self._index = 0
+        self.closed = False
 
     def readline(self, limit):
         if self._index >= len(self._lines):
@@ -1222,6 +1223,9 @@ class _FakeStdout:
         if line is None:
             return ''
         return line[:limit]
+
+    def close(self):
+        self.closed = True
 
 
 class _FakeProcess:
@@ -1366,6 +1370,7 @@ def test_collect_resume_rows_cancellation_during_terminal_wait_reaps_worker():
             self.stdin = _FakeStdin()
             self.stdout = None
             self._returncode = None
+            self.killed = False
 
         def poll(self):
             return self._returncode
@@ -1376,9 +1381,13 @@ def test_collect_resume_rows_cancellation_during_terminal_wait_reaps_worker():
                 raise __import__('subprocess').TimeoutExpired('worker', timeout)
             return self._returncode
 
+        def kill(self):
+            self.killed = True
+            self._returncode = -9
+
         @property
         def returncode(self):
-            return 0 if self._returncode is None else self._returncode
+            return self._returncode
 
     job_id = 'b' * 32
     job = _FakeJob()
@@ -1398,9 +1407,11 @@ def test_collect_resume_rows_cancellation_during_terminal_wait_reaps_worker():
         _collect_resume_rows(job, process, job_id, time.monotonic() + 10, is_cancelled)
     assert job.closed
     assert process.wait_calls
-    deadline = time.monotonic() + 1
-    while threading.active_count() > 20 and time.monotonic() < deadline:
-        time.sleep(0.01)
+    assert process.killed
+    assert process.poll() == -9
+    assert process.stdout.closed
+    assert not any(thread.name == 'spt-resume-stdout' and thread.is_alive()
+                   for thread in threading.enumerate())
 
 
 def test_collect_resume_rows_consumes_the_real_worker_emission(monkeypatch):

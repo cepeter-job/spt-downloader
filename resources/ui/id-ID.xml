@@ -131,6 +131,7 @@
   <string id="audit_program.suggest.none">Tidak ada saran yang dapat dibuat dari data resume.</string>
   <string id="audit_program.suggest.error">Data resume.xlsx tidak dapat dibaca.</string>
   <string id="audit_program.suggest.stale">Lingkup berubah sejak saran dibuat; jalankan Saran dari Data lagi.</string>
+  <string id="audit_program.suggest.cancelled">Pembacaan resume dihentikan.</string>
   <string id="audit_program.suggest_unavailable">Saran dari data belum tersedia pada instalasi ini.</string>
   <string id="audit_program.load_live">Muat Data Live Coretax</string>
   <string id="audit_program.sync_catalog">Sync Data Coretax</string>

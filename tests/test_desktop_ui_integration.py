@@ -3684,15 +3684,16 @@ def test_audit_program_suggestion_apply_refuses_an_edited_case_link(window):
     assert not controller.audit_starts
 
 
-def test_audit_program_suggestion_same_case_reload_recovers_apply(window):
+def test_audit_program_suggestion_restored_case_requires_a_fresh_generation(window):
     root, app, controller, _messages = window
     app.npwp.set(NPWP)
     app.year.set('2025')
     app.show_audit_program()
     root.update()
     editor = app._audit_program_window
-    editor._resume_reader = _fake_resume_reader(root, [
+    fake_reader = _fake_resume_reader(root, [
         {'tax': 'SPT Masa PPN', 'period': '2025-01'}])
+    editor._resume_reader = fake_reader
     editor.paper_list.selection_clear(0, 'end')
     editor.suggest_button.invoke()
     settle(root)
@@ -3703,16 +3704,31 @@ def test_audit_program_suggestion_same_case_reload_recovers_apply(window):
                    for child in (child, *child.winfo_children())
                    if child.winfo_class() == 'Listbox')
     listbox.selection_set(0)
-    # A different case link moves the provenance; restoring the original
-    # case link (as a fresh successful load of the same case would)
-    # re-validates Apply.
+    # Changing the case link and restoring it (or reloading the same case)
+    # advances the provenance generation; the old dialog/checkbox must not be
+    # re-accepted against the restored value.
     original = editor.fields['case_url'].get()
     editor.fields['case_url'].set('https://coretax.example/case/other')
     root.update()
     assert editor._suggest_scope_current() is False
     editor.fields['case_url'].set(original)
     root.update()
-    assert editor._suggest_scope_current() is True
+    assert editor._suggest_scope_current() is False
+    checkbox = next(w for child in dialog.winfo_children()
+                    for w in (child, *child.winfo_children())
+                    if w.winfo_class() == 'TCheckbutton')
+    checkbox.invoke()
+    _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
+    root.update()
+    assert editor.status.get() == copy_text('audit_program.suggest.stale')
+    assert not editor.paper_list.curselection()
+    assert not controller.audit_starts
+    # A fresh read/dialog captures the new generation and can be confirmed.
+    editor.suggest_button.invoke()
+    settle(root)
+    root.update()
+    dialog = next(child for child in editor.winfo_children()
+                  if child.winfo_class() == 'Toplevel')
     checkbox = next(w for child in dialog.winfo_children()
                     for w in (child, *child.winfo_children())
                     if w.winfo_class() == 'TCheckbutton')
@@ -3744,10 +3760,12 @@ def test_audit_program_stop_and_close_cancel_an_in_flight_resume_read(window):
     editor.suggest_button.invoke()
     root.update()
     assert events and not events[0]()
-    # The editor's Stop reaches the reader's cancel event through app.stop.
-    app.stop()
+    # The visible editor Stop button reaches the real app.stop cancellation
+    # path; the test must not call app.stop() directly.
+    editor.stop_button.invoke()
     root.update()
     assert events[0]()
+    assert not editor._state.busy
     # A second read is cancelled and reaped when the editor closes.
     editor.suggest_button.invoke()
     root.update()

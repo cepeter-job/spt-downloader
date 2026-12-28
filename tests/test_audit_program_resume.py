@@ -431,3 +431,33 @@ def test_read_verified_rows_refuses_a_mutated_ringkasan_cell_outside_columns(dow
         sheet='xl/worksheets/sheet1.xml')
     with pytest.raises(ValueError, match='melebihi jumlah yang dideklarasikan'):
         _read_verified_rows(NPWP, YEAR)
+
+
+def test_read_verified_rows_accepts_a_valid_combined_mpn_declaration(downloads):
+    from coretax_mpn_export import apply_resume_mpn
+    from spt_desktop.audit_program_resume import _read_verified_rows
+
+    folder = downloads / f'{NPWP} - Synthetic' / YEAR
+    folder.mkdir(parents=True, exist_ok=True)
+    wb = resume_workbook([index_row(1)])
+    run = {
+        'npwp': NPWP,
+        'year': 2025,
+        'year_basis': 'period',
+        'retained_mpn': {
+            'filename': 'MPN_2025.xlsx',
+            'status': 'COMPLETE',
+            'scope': [NPWP, 2025, 'period'],
+        },
+    }
+    # One tax-type count starts at Ringkasan row 14; the MPN declaration is
+    # the next row and is the only approved column-C extension.
+    apply_resume_mpn(wb, run, 16, reference=wb['Audit'])
+    try:
+        wb.save(folder / 'resume.xlsx')
+    finally:
+        wb.close()
+
+    rows, year_basis = _read_verified_rows(NPWP, YEAR)
+    assert rows == [{'tax': 'PPN', 'period': '2025-01'}]
+    assert year_basis == 'period'

@@ -229,6 +229,56 @@ def _verify_resume_terminal(process, terminal, deadline, cancelled):
         raise ValueError('Worker pembaca resume berakhir tanpa kode keluar yang terverifikasi.')
 
 
+def _kill_resume_process(process):
+    """Kill a timed-out owned process and wait for its exit."""
+    error = None
+    try:
+        process.kill()
+    except OSError as exc:
+        error = exc
+    try:
+        process.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if error is None:
+            error = exc
+    return error
+
+
+def _wait_resume_process_exit(job, process):
+    """Close the Job Object and bound wait/kill/wait for process exit."""
+    job.close()
+    if process.poll() is not None:
+        return None
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        return _kill_resume_process(process)
+    except OSError as exc:
+        return exc
+    return None
+
+
+def _retire_resume_reader(reader, lines, process):
+    """Drain the bounded queue, close stdout and join the reader thread."""
+    deadline = time.monotonic() + 5
+    while reader.is_alive() and time.monotonic() < deadline:
+        try:
+            lines.get_nowait()
+        except queue.Empty:
+            reader.join(timeout=0.05)
+    error = None
+    try:
+        stdout = getattr(process, 'stdout', None)
+        if stdout is not None:
+            stdout.close()
+    except (OSError, ValueError) as exc:
+        error = exc
+    reader.join(timeout=0.2)
+    if reader.is_alive():
+        return error or RuntimeError('resume stdout reader did not exit')
+    return error
+
+
 def _retire_resume_process(job, process, reader, lines):
     """Close the owned worker tree and confirm the reader thread retired.
 
@@ -239,26 +289,16 @@ def _retire_resume_process(job, process, reader, lines):
     is drained while joining so the reader cannot remain blocked on a final
     put after the collector stopped consuming.
     """
-    job.close()
+    cleanup_error = _wait_resume_process_exit(job, process)
+    reader_error = _retire_resume_reader(reader, lines, process)
+    if cleanup_error is None:
+        cleanup_error = reader_error
     if process.poll() is None:
-        try:
-            process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            try:
-                process.kill()
-            except OSError:
-                pass
-            try:
-                process.wait(timeout=5)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-    deadline = time.monotonic() + 5
-    while reader.is_alive() and time.monotonic() < deadline:
-        try:
-            lines.get_nowait()
-        except queue.Empty:
-            reader.join(timeout=0.05)
-    reader.join(timeout=0.2)
+        cleanup_error = cleanup_error or subprocess.TimeoutExpired('worker', 5)
+    if cleanup_error is not None:
+        diagnostics.record('operation.failed', level='ERROR', error=cleanup_error,
+                           operation='resume_reader', stage='retire')
+    return cleanup_error is None
 
 
 def _collect_resume_rows(job, process, job_id, deadline, cancelled):
@@ -295,7 +335,7 @@ def _collect_resume_rows(job, process, job_id, deadline, cancelled):
             # Best-effort reader: collector enforces terminal/EOF contract.
             pass
 
-    reader = threading.Thread(target=read_lines, daemon=True)
+    reader = threading.Thread(target=read_lines, name='spt-resume-stdout', daemon=True)
     reader.start()
     rows = []
     try:

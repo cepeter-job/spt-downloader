@@ -1006,6 +1006,7 @@ class _KkpWindowsMixin:
             editor.lift()
             editor.focus_lastfor().focus_set()
             return
+        self._ensure_resume_scope_traces()
         self._audit_program_window = AuditProgramWindow(
             self.root, self._close_audit_program,
             start_load=self._start_audit_program, stop_load=self.stop,
@@ -1509,11 +1510,11 @@ class _JobControlMixin:
         # The editor's Stop reaches the controller through this path; an
         # in-flight resume read is not a controller job, so it is cancelled
         # and reaped here explicitly.
-        self._cancel_resume_read()
+        resume_cancelled = self._cancel_resume_read()
         job_id = getattr(self.controller, 'job_id', None)
         if not self.controller.active:
             self._close_interaction()
-            return
+            return True if resume_cancelled else None
         if getattr(self.controller, 'operation', '') == 'kkp':
             if self.controller.stop() is False:
                 self.stop_button.state(['disabled'])

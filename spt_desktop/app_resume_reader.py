@@ -13,6 +13,7 @@ read, and its outcome is discarded as stale.
 import queue
 import re
 import threading
+import tkinter as tk
 
 
 class _ResumeReadMixin:
@@ -36,7 +37,9 @@ class _ResumeReadMixin:
         """
         self._reap_resume_reads()
         current = getattr(self, '_resume_read_thread', None)
+        cancelled = False
         if self._resume_read_cancel is not None:
+            cancelled = True
             self._resume_read_cancel.set()
             self._resume_read_cancel = None
             if current is not None and current.is_alive():
@@ -45,7 +48,13 @@ class _ResumeReadMixin:
                     retiring = []
                     self._resume_read_threads = retiring
                 retiring.append(current)
+            if not getattr(self, '_disposed', False):
+                try:
+                    self.root.after(200, self._reap_resume_reads)
+                except tk.TclError:
+                    pass
         self._resume_read_thread = None
+        return cancelled
 
     def _start_resume_read(self, receive):
         """Start one bounded read-only resume read off the Tk thread.
@@ -54,7 +63,7 @@ class _ResumeReadMixin:
         worker on a daemon thread and delivers exactly one outcome to
         ``receive`` on the Tk thread: ``(npwp, year, rows, year_basis)`` on
         success or ``(npwp, year, None, None)`` after any failure. Returns
-        ``(npwp, year)`` when started; raises ValueError for an invalid
+        ``(npwp, year, scope_generation)`` when started; raises ValueError for an invalid
         scope or a busy controller. A newer read, the editor's Stop/close
         paths or disposal cancel and reap the previous one, and its outcome
         is discarded as stale.
@@ -65,7 +74,9 @@ class _ResumeReadMixin:
             raise ValueError('NPWP atau tahun pajak belum lengkap untuk membaca resume.')
         if self.controller.active:
             raise ValueError('Saran dari data belum dapat dijalankan sekarang.')
+        self._ensure_resume_scope_traces()
         self._cancel_resume_read()
+        scope_generation = getattr(self, '_resume_scope_generation', 0)
         cancelled = threading.Event()
         self._resume_read_cancel = cancelled
         work = queue.Queue(maxsize=1)
@@ -100,8 +111,21 @@ class _ResumeReadMixin:
         self._resume_read_thread = thread
         thread.start()
         self.root.after(100, poll)
-        return npwp, year
+        return npwp, year, scope_generation
+
+    def _ensure_resume_scope_traces(self):
+        """Track main-window NPWP/year writes, including restore-after-change."""
+        if getattr(self, '_resume_scope_traces', False):
+            return
+        self._resume_scope_generation = 0
+        self.npwp.trace_add('write', self._on_resume_scope_changed)
+        self.year.trace_add('write', self._on_resume_scope_changed)
+        self._resume_scope_traces = True
+
+    def _on_resume_scope_changed(self, *_args):
+        self._resume_scope_generation = getattr(self, '_resume_scope_generation', 0) + 1
 
     def _resume_scope(self):
-        """Return the main-window operator scope for suggestion binding."""
-        return self.npwp.get().strip(), self.year.get().strip()
+        """Return the main-window operator scope and its monotonic generation."""
+        return (self.npwp.get().strip(), self.year.get().strip(),
+                getattr(self, '_resume_scope_generation', 0))

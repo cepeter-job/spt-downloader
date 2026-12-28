@@ -173,17 +173,22 @@ def _extent_row_number(row):
     return None
 
 
-def _verify_cell_extent(cell, row_number, last_row, max_column):
+def _verify_cell_extent(cell, row_number, last_row, max_column, *,
+                        extra_column=None, extra_row=None):
     ref = cell.get('r', '')
     column = _column_index(ref)
     cell_row = _row_index(ref) or row_number
     if cell_row <= 0 or column <= 0:
         raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.')
-    if column > max_column or cell_row > last_row:
+    if cell_row > last_row:
+        raise ValueError('Jumlah baris resume.xlsx melebihi jumlah yang dideklarasikan.')
+    extra_allowed = (extra_column is not None and extra_row is not None
+                     and cell_row == extra_row and column == extra_column)
+    if column > max_column and not extra_allowed:
         raise ValueError('Jumlah baris resume.xlsx melebihi jumlah yang dideklarasikan.')
 
 
-def _scan_sheet_extent(sheet, *, last_row, max_column):
+def _scan_sheet_extent(sheet, *, last_row, max_column, extra_column=None, extra_row=None):
     for row in sheet.iter():
         if _local_name(row.tag) != 'row':
             continue
@@ -194,23 +199,33 @@ def _scan_sheet_extent(sheet, *, last_row, max_column):
             raise ValueError('Jumlah baris resume.xlsx melebihi jumlah yang dideklarasikan.')
         for cell in row:
             if _local_name(cell.tag) == 'c':
-                _verify_cell_extent(cell, row_number, last_row, max_column)
+                _verify_cell_extent(cell, row_number, last_row, max_column,
+                                     extra_column=extra_column, extra_row=extra_row)
 
 
-def _verify_sheet_extent(source, record_count):
+def _verify_sheet_extent(source, record_count, mpn_row=None):
     """Refuse data outside the declared administrative sheet extents.
 
     Scans actual worksheet XML on the same locked stream; declared
     dimensions and row iteration alone cannot prove there are no extra rows
-    after gaps or no cells outside the approved columns.
+    after gaps or no cells outside the approved columns. ``mpn_row`` is the
+    single validated Ringkasan MPN declaration row, whose approved contract
+    adds column C for the MPN filename/hyperlink; no other out-of-range cell
+    is accepted.
     """
     from zipfile import BadZipFile, ZipFile
     from zlib import error as ZlibError
 
     daftar_last = 4 + record_count
     # Ringkasan layout: labels occupy rows 2-9 (v1) or 4-11 (legacy), fixed
-    # rows 1/11/13 are used, and counts+mapping occupy from row 14 onward.
+    # rows 1/11/13 are used, counts+mapping occupy from row 14 onward, and an
+    # MPN declaration can occupy the next row with an additional column C.
     ringkasan_last = max(13, 14 + record_count)
+    if mpn_row is not None:
+        if (not isinstance(mpn_row, int) or mpn_row < 14
+                or mpn_row > 15 + record_count):
+            raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.')
+        ringkasan_last = max(ringkasan_last, mpn_row)
     try:
         with ZipFile(source) as archive:
             daftar = _load_sheet_xml(archive, 'Daftar SPT')
@@ -218,7 +233,8 @@ def _verify_sheet_extent(source, record_count):
     except (BadZipFile, ZlibError, OSError, KeyError) as error:
         raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.') from error
     _scan_sheet_extent(daftar, last_row=daftar_last, max_column=11)
-    _scan_sheet_extent(ringkasan, last_row=ringkasan_last, max_column=2)
+    _scan_sheet_extent(ringkasan, last_row=ringkasan_last, max_column=2,
+                       extra_column=3, extra_row=mpn_row)
 
 
 def _verify_workbook_bounds(source):
@@ -287,6 +303,16 @@ def _resume_rows(workbook, record_count):
     return rows
 
 
+def _resume_mpn_row(workbook):
+    """Return the single Ringkasan MPN declaration row, if present."""
+    sheet = workbook['Ringkasan']
+    rows = [row[0].row for row in sheet.iter_rows(min_row=14, min_col=1, max_col=1)
+            if row[0].value == 'MPN']
+    if len(rows) > 1:
+        raise ValueError('MPN resume declaration is duplicated')
+    return rows[0] if rows else None
+
+
 def _read_verified_rows(npwp, year):
     """Prove the workbook scope, then parse its bounded index rows."""
     path = resolve_resume_path(npwp, year)
@@ -304,13 +330,19 @@ def _read_verified_rows(npwp, year):
                 raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
             rows = _resume_rows(workbook, scope['record_count'])
             year_basis = scope['year_basis']
+            mpn_row = _resume_mpn_row(workbook)
+            if mpn_row is not None:
+                # Validate the existing MPN declaration contract (status,
+                # filename, scope and hyperlink) before allowing its column C.
+                from coretax_mpn_export import read_resume_mpn
+                read_resume_mpn(workbook)
         finally:
             workbook.close()
         # The XML extent scan proves no physical data exists outside the
         # declared A-K / row range on the exact same locked bytes, including
         # rows after gaps that row iteration would never visit.
         stream.seek(0)
-        _verify_sheet_extent(stream, scope['record_count'])
+        _verify_sheet_extent(stream, scope['record_count'], mpn_row=mpn_row)
         return rows, year_basis
 
 
