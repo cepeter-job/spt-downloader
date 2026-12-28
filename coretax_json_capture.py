@@ -2366,6 +2366,36 @@ def _emit_reviewed_grid_progress(capture, label, pages, page_total):
         report(label, pages, page_total)
 
 
+def _reviewed_grid_progress_or_stop(capture, check_cancel, deadline, label, pages, planned):
+    capture._cancel(check_cancel)
+    if time.monotonic() >= deadline:
+        return False
+    _emit_reviewed_grid_progress(capture, label, pages, planned)
+    return True
+
+
+def _reviewed_grid_page_total(endpoint, q, raw, expected=None):
+    from coretax_corporate_projection import _active_grid_payload
+    from coretax_json import CORPORATE_L10A_GRID_URL, _UnsupportedMetadata, _corporate_integer
+    from coretax_l3b_native import _payload
+
+    payload = _payload(raw)
+    if not _active_grid_payload(payload):
+        raise _UnsupportedMetadata('unsupported_direct_grid_payload')
+    n = _corporate_integer(payload['TotalRecords'])
+    if expected is not None and n != expected:
+        raise JsonSafetyError('Direct grid source total changed within one query')
+    data = payload['Data']
+    if endpoint == CORPORATE_L10A_GRID_URL and n == 0 and data is None:
+        data = []
+    if (not 0 <= n <= 100000 or not isinstance(data, list)
+            or any(not isinstance(row, dict) for row in data)
+            or q['First'] >= max(n, 1)
+            or len(data) != min(q['Rows'], n-q['First'])):
+        raise _UnsupportedMetadata('unsupported_direct_grid_cardinality')
+    return n
+
+
 class _ReviewedGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -2377,13 +2407,12 @@ class _ReviewedGridMixin:
         """
         from playwright.sync_api import Error as PlaywrightError
 
-        from coretax_corporate_projection import (_reviewed_unfiltered_grid_query,
-            _active_grid_payload)
+        from coretax_corporate_projection import _reviewed_unfiltered_grid_query
         from coretax_corporate_projection_l4 import _l4_reviewed_query
         from coretax_corporate_projection_l11a import _L11A_OWNERS
         from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
-                                  CORPORATE_L4_GRID_URL, _UnsupportedMetadata, _corporate_integer)
-        from coretax_l3b_native import _payload, _reviewed_url
+                                  CORPORATE_L4_GRID_URL, _UnsupportedMetadata)
+        from coretax_l3b_native import _reviewed_url
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
         roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 'L10-A'),
@@ -2459,37 +2488,19 @@ class _ReviewedGridMixin:
                 return self._l3b_take_packet(endpoint, q, 'POST', min(deadline, time.monotonic()+8),
                                              check_cancel, after=after)
 
-            def page_total(q, raw, expected=None):
-                payload = _payload(raw)
-                if not _active_grid_payload(payload):
-                    raise _UnsupportedMetadata('unsupported_direct_grid_payload')
-                n = _corporate_integer(payload['TotalRecords'])
-                if expected is not None and n != expected:
-                    raise JsonSafetyError('Direct grid source total changed within one query')
-                data = payload['Data']
-                if endpoint == CORPORATE_L10A_GRID_URL and n == 0 and data is None:
-                    data = []
-                if (not 0 <= n <= 100000 or not isinstance(data, list)
-                        or any(not isinstance(row, dict) for row in data)
-                        or q['First'] >= max(n, 1)
-                        or len(data) != min(q['Rows'], n-q['First'])):
-                    raise _UnsupportedMetadata('unsupported_direct_grid_cardinality')
-                return n
-
             raw = take(seed, initial['sequence']-1)
             if raw is None or not bound():
                 return False
-            total = page_total(seed, raw)
+            total = _reviewed_grid_page_total(endpoint, seed, raw)
             offsets = range(0, max(total, 1), seed['Rows'])
             if (type(max_pages) is not int or not 1 <= len(offsets) <= min(max_pages, 1000)
                     or self._seen + len(offsets)-1 > self._limits['responses']):
                 return False
             queries = [{**seed, 'First': first} for first in offsets]
             pages = 1
-            self._cancel(check_cancel)
-            if time.monotonic() >= deadline:
+            if not _reviewed_grid_progress_or_stop(
+                    self, check_cancel, deadline, progress_label, pages, len(queries)):
                 return False
-            _emit_reviewed_grid_progress(self, progress_label, pages, len(queries))
             js = ('async (doc, spec) => {const same = ' + guard + ';'
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
@@ -2519,12 +2530,11 @@ class _ReviewedGridMixin:
                     return False
                 if packet != reply['raw'].encode('utf-8'):
                     raise JsonSafetyError('Direct grid response contradicts original bytes')
-                page_total(q, packet, total)
+                _reviewed_grid_page_total(endpoint, q, packet, total)
                 pages += 1
-                self._cancel(check_cancel)
-                if time.monotonic() >= deadline:
+                if not _reviewed_grid_progress_or_stop(
+                        self, check_cancel, deadline, progress_label, pages, len(queries)):
                     return False
-                _emit_reviewed_grid_progress(self, progress_label, pages, len(queries))
             if not bound() or self.observe_component_lifetime(check_cancel=check_cancel) is None or not bound():
                 return False
             # No unplanned request or unexplained duplicate earns a binding.

@@ -235,13 +235,9 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     from test_corporate_l10a_projection import selected, request as seed_request
     record=selected()
     route,_=_reviewed_url(record)
-    seed={**seed_request(),'Rows':50}
-    if defect=='identity':
-        seed['ReturnSheetRecordId']='synthetic-foreign'
-    if defect=='overflow':
-        seed['First']=100
-    total=0 if defect in ('empty-null','l11-empty-null') else (113 if defect=='between-pages' else 63)
-    endpoint=GRIDS[ENDPOINTS[0]] if defect=='l11-empty-null' else GRID
+    seed=_reviewed_protocol_seed(defect, seed_request)
+    total=_reviewed_protocol_total(defect)
+    endpoint=_reviewed_protocol_endpoint(defect)
     clock=[0.]
     if defect=='between-pages':
         def monotonic():
@@ -313,18 +309,43 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     assert counters['dispose']==(0 if defect=='no-owner' else 1)
     assert counters['dispatch']==(1 if defect in ('direct-missing','bytes','final-owner','extra-request',
         'cleanup','driver-error','driver-stop','driver-binding','between-pages') else 0)
-    reported_args = [args for args, _ in reports]
-    if defect == 'empty-null':
-        assert reported_args == [(('L10-A', 1, 1), {})]
-    elif defect == 'cleanup':
-        assert reported_args == [
-            (('L10-A', 1, 2), {}), (('L10-A', 2, 2), {})]
-    elif defect in ('bytes', 'driver-stop', 'driver-binding', 'direct-missing'):
-        assert reported_args == [(('L10-A', 1, 2), {})]
-    elif defect == 'between-pages':
-        assert reported_args == [(('L10-A', 1, 3), {})]
-    elif defect == 'seed-missing':
-        assert reported_args == []
+    _assert_reviewed_protocol_reports(defect, [args for args, _ in reports])
+
+
+def _reviewed_protocol_seed(defect, seed_request):
+    seed={**seed_request(),'Rows':50}
+    if defect=='identity':
+        seed['ReturnSheetRecordId']='synthetic-foreign'
+    if defect=='overflow':
+        seed['First']=100
+    return seed
+
+
+def _reviewed_protocol_total(defect):
+    if defect in ('empty-null','l11-empty-null'):
+        return 0
+    if defect=='between-pages':
+        return 113
+    return 63
+
+
+def _reviewed_protocol_endpoint(defect):
+    return GRIDS[ENDPOINTS[0]] if defect=='l11-empty-null' else GRID
+
+
+def _assert_reviewed_protocol_reports(defect, reported_args):
+    expected={
+        'empty-null':[(('L10-A',1,1),{})],
+        'cleanup':[(('L10-A',1,2),{}),(('L10-A',2,2),{})],
+        'bytes':[(('L10-A',1,2),{})],
+        'driver-stop':[(('L10-A',1,2),{})],
+        'driver-binding':[(('L10-A',1,2),{})],
+        'direct-missing':[(('L10-A',1,2),{})],
+        'between-pages':[(('L10-A',1,3),{})],
+        'seed-missing':[],
+    }.get(defect)
+    if expected is not None:
+        assert reported_args==expected
 
 
 def test_reviewed_grid_fallback_helper_uses_independent_state():
