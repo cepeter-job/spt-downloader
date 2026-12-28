@@ -140,13 +140,13 @@ def test_rewrite_rejects_wrong_or_pre_filtered_request(field, value):
 
 def test_cached_year_facts_round_trip_only_proven_filters():
     proven = plan()
-    facts = feature().cached_year_filters(proven, 2024)
+    facts = feature().cached_year_filters(proven, 2024, now=NOW)
     assert facts is not None
     assert facts['year'] == 2024
     assert facts['filters'] == proven['filters']
     assert facts['catalog_binding_sha256'] == proven['catalog_binding_sha256']
     assert 'Details' not in facts and 'records' not in facts
-    cached = feature().plan_year_filters_cached(facts, 2024)
+    cached = feature().plan_year_filters_cached(facts, 2024, now=NOW)
     assert cached['eligible'] is True
     assert cached['filters'] == proven['filters']
     assert cached['catalog_binding_sha256'] == proven['catalog_binding_sha256']
@@ -155,14 +155,33 @@ def test_cached_year_facts_round_trip_only_proven_filters():
 
 def test_cached_year_facts_reject_wrong_year_and_malformed_facts():
     proven = plan()
-    facts = feature().cached_year_filters(proven, 2024)
-    assert feature().plan_year_filters_cached(facts, 2025)['eligible'] is False
+    facts = feature().cached_year_filters(proven, 2024, now=NOW)
+    assert feature().plan_year_filters_cached(facts, 2025, now=NOW)['eligible'] is False
     for bad in (None, [], {}, {'year': 2024}, {**facts, 'filters': []},
                 {**facts, 'filters': [{'PropertyName': 'Other'}]},
                 {**facts, 'catalog_binding_sha256': 7}):
-        assert feature().plan_year_filters_cached(bad, 2024)['eligible'] is False
-    assert feature().cached_year_filters({'eligible': False, 'filters': []}, 2024) is None
-    assert feature().cached_year_filters(proven, '2024') is None
+        assert feature().plan_year_filters_cached(bad, 2024, now=NOW)['eligible'] is False
+    assert feature().cached_year_filters({'eligible': False, 'filters': []}, 2024, now=NOW) is None
+    assert feature().cached_year_filters(proven, '2024', now=NOW) is None
+
+
+def test_cached_facts_reject_year_mismatched_stale_or_unhashed_facts():
+    proven = plan()
+    facts = feature().cached_year_filters(proven, 2024, now=NOW)
+    # A facts object declaring 2024 but filtering another year could
+    # certify an empty result; the canonical shape forbids it.
+    assert feature().plan_year_filters_cached(
+        {**facts, 'filters': [{**facts['filters'][0], 'Value': '2026'}]}, 2024, now=NOW)['eligible'] is False
+    # Extra codes carrying the year token would overlap the contains filter.
+    overlapping = [{**facts['filters'][0]},
+                   {**facts['filters'][1], 'Value': '0112024' if isinstance(facts['filters'][1]['Value'], str)
+                    else ['0112024']}]
+    assert feature().plan_year_filters_cached({**facts, 'filters': overlapping}, 2024, now=NOW)['eligible'] is False
+    stale = {**facts, 'catalog_expires': '2000-01-01T00:00:00Z'}
+    assert feature().plan_year_filters_cached(stale, 2024, now=NOW)['eligible'] is False
+    assert feature().cached_year_filters({**proven, 'catalog_expires': '2000-01-01T00:00:00Z'}, 2024, now=NOW) is None
+    unhashed = {**facts, 'catalog_sha256': 'not-a-digest'}
+    assert feature().plan_year_filters_cached(unhashed, 2024, now=NOW)['eligible'] is False
 
 
 def test_rewrite_rejects_unverified_operator_instead_of_loosening_scope():

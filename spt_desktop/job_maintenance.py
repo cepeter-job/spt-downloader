@@ -166,11 +166,15 @@ def recent_catalog_facts(root, current_job, year, check_cancel=lambda: None):
             with DirectoryGuard() as guard:
                 guard.include(pruning._checked_ancestors(folder))
                 with locked_file(path) as handle:
-                    if os.fstat(handle.fileno()).st_size > 1024 * 1024:
-                        continue
-                    facts = json.load(handle)
+                    raw = handle.read(1024 * 1024 + 1)
         except (OSError, ValueError, UnicodeError):
             continue
+        if len(raw) > 1024 * 1024:
+            continue
+        try:
+            facts = json.loads(raw)
+        except (UnicodeError, ValueError, RecursionError):
+            continue  # Malformed optional evidence never aborts fresh inventory.
         check_cancel()
         if not isinstance(facts, dict) or facts.get('year') != year:
             continue

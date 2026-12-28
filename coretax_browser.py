@@ -4469,12 +4469,11 @@ def _finish_inventory_source(page, entry, source, condition, year, basis):
         raise RuntimeError(f"Source total {entry['total']} != scanned {entry['scanned']}")
     if condition is not None:
         diagnostics.record('catalog.checkpoint', catalog_stage='recheck')
-        live_catalog = read_period_catalog(page)
-        current_plan = plan_year_filters(live_catalog, year, basis)
-        # An absent live catalog proves nothing either way. An observed
-        # one must still agree with the planned binding, cached or live.
-        if live_catalog is not None and (
-                not current_plan['eligible'] or
+        current_plan = plan_year_filters(read_period_catalog(page), year, basis)
+        # Filtered completeness needs a currently verified catalog: an
+        # absent live catalog proves nothing, and cached facts only guide
+        # the filter, never certify coverage of codes they cannot see.
+        if (not current_plan['eligible'] or
                 current_plan.get('catalog_binding_sha256') != source['list_catalog_binding_sha256']):
             raise JsonSafetyError('Period catalog changed during filtered inventory')
     entry['result'] = 'RECONCILED'
@@ -4590,12 +4589,12 @@ def _observe_inventory_after_cache(page, year, basis, check_cancel, *, filter_pl
         diagnostics.record('catalog.checkpoint', catalog_stage='after_inventory')
         try:
             plan = plan_year_filters(read_period_catalog(page), year, basis)
-            if folder is not None and filter_plan is not None and filter_plan.get('eligible'):
-                facts = cached_year_filters(filter_plan, year)
-                if facts is not None:
-                    _write_cached_year_facts(folder, facts)
-            elif folder is not None and plan.get('eligible'):
-                facts = cached_year_filters(plan, year)
+            # Only a live-proven plan refreshes the evidence. A cached
+            # plan re-persisted here would propagate stale facts forever.
+            proven = filter_plan if (filter_plan is not None and filter_plan.get('eligible')
+                                     and filter_plan.get('catalog_source') != 'cached_facts') else plan
+            if folder is not None and proven.get('eligible'):
+                facts = cached_year_filters(proven, year)
                 if facts is not None:
                     _write_cached_year_facts(folder, facts)
         except CaptureCancelled:
@@ -4613,7 +4612,7 @@ def _write_cached_year_facts(folder, facts):
             json.dump(facts, handle, ensure_ascii=False, sort_keys=True,
                       allow_nan=False)
     except FileExistsError:
-        pass
+        pass  # Exclusive create: the earlier snapshot in this private job stays authoritative.
 
 
 def _reconcile_inventory(page, folder, batch_path, audit, sources, errors, npwp, year,
