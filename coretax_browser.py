@@ -42,8 +42,9 @@ from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_BROWSER_REQ
                                     dispose_owned_document,
                                     trusted_origin as _portal_trusted_origin)
 from coretax_corporate import CIT_SOURCE_SHA256
-from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, compare_direct_pagination,
-                               matched_inventory_baseline, plan_year_filters, read_direct_baseline, read_period_catalog,
+from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, cached_year_filters,
+                               compare_direct_pagination, matched_inventory_baseline, plan_year_filters,
+                               plan_year_filters_cached, read_direct_baseline, read_period_catalog,
                                validate_partition_response, prove_period_equivalence)
 import coretax_run_json
 
@@ -3625,8 +3626,13 @@ def _saved_direct_partition(baseline, source, index):
     if baseline is None or index >= len(baseline['audit']):
         return None
     audit = baseline['audit'][index]
-    if not isinstance(audit, dict) or not isinstance(audit.get('direct_pagination_pilot'), dict):
+    if not isinstance(audit, dict):
         return None
+    # Admission needs a reconciled json partition whose rows carry the
+    # body digests the live tail verifier re-checks page by page. A
+    # matched direct pilot is sufficient but no longer necessary: the
+    # verifier's page-one and per-page digest gates are the live proof,
+    # and any mismatch discards the whole tail back to browser paging.
     partition_keys = ('list_filter', 'list_catalog_sha256', 'list_catalog_binding_sha256')
     records = [row for row in baseline['records'] if isinstance(row, dict)
                and row.get('list_url') == source['url']
@@ -3636,7 +3642,9 @@ def _saved_direct_partition(baseline, source, index):
             or audit.get('used_source') != 'json' or type(total) is not int
             or total != len(records) or not records
             or any(audit.get(key) != source.get(key) for key in partition_keys)
-            or audit['direct_pagination_pilot'].get('result') != 'matched'):
+            or not all(isinstance(row.get('source_identity'), dict)
+                       and isinstance(row['source_identity'].get('body_sha256'), str)
+                       for row in records)):
         return None
     size = records[0].get('list_page_size')
     if type(size) is not int or not 0 < size <= 100:
@@ -4110,14 +4118,15 @@ def bind_mpn_taxpayer(page, npwp, year, check_cancel=None):
 @diagnostics.traced('inventory')
 def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progress=None, check_cancel=None,
                       *, direct_pagination_pilot=False, direct_pagination_baseline=None,
-                      direct_pagination_auto=False, direct_concurrency=1):
+                      direct_pagination_auto=False, direct_concurrency=1, cached_catalog_facts=None):
     """Collect inventory; classify explicit portal warnings before recovery."""
     try:
         return _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
                                   direct_pagination_pilot=direct_pagination_pilot,
                                   direct_pagination_baseline=direct_pagination_baseline,
                                   direct_pagination_auto=direct_pagination_auto,
-                                  direct_concurrency=direct_concurrency)
+                                  direct_concurrency=direct_concurrency,
+                                  cached_catalog_facts=cached_catalog_facts)
     except (PlaywrightError, RuntimeError) as exc:
         # Invalid input and source-safety refusals are not a reason to query
         # the page or relabel the original outcome.
@@ -4126,14 +4135,21 @@ def collect_inventory(page, npwp, year, basis, folder, max_pages=1000, on_progre
         raise
 
 
-def _initial_inventory_filter_plan(page, year, basis, check_cancel):
+def _initial_inventory_filter_plan(page, year, basis, check_cancel, cached_facts=None):
     retry_missing_catalog = False
     try:
         diagnostics.record('catalog.checkpoint', catalog_stage='planning')
         catalog = read_period_catalog(page) if basis == 'period' else None
         _check_cancel(check_cancel)
         filter_plan = plan_year_filters(catalog, year, basis)
-        retry_missing_catalog = basis == 'period' and catalog is None
+        if not filter_plan['eligible'] and basis == 'period':
+            cached_plan = plan_year_filters_cached(cached_facts, year)
+            if cached_plan['eligible']:
+                filter_plan = cached_plan
+        # A cached plan already filters; readiness recovery would only
+        # re-open the same source page to chase a catalog it cannot use.
+        retry_missing_catalog = (basis == 'period' and catalog is None
+                                 and filter_plan.get('catalog_source') != 'cached_facts')
     except Exception:
         _check_cancel(check_cancel)
         filter_plan = {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
@@ -4147,10 +4163,13 @@ def _plan_inventory_sources(sources, filter_plan):
                      and source['label'] == 'SPT Dilaporkan')
         if submitted and filter_plan['eligible']:
             for condition in filter_plan['filters']:
-                planned_sources.append({**source, 'list_filter': condition,
-                                        'list_catalog_sha256': filter_plan['catalog_sha256'],
-                                        'list_catalog_binding_sha256': filter_plan['catalog_binding_sha256'],
-                                        'filter_mode': 'period-year-candidates'})
+                planned = {**source, 'list_filter': condition,
+                           'list_catalog_sha256': filter_plan['catalog_sha256'],
+                           'list_catalog_binding_sha256': filter_plan['catalog_binding_sha256'],
+                           'filter_mode': 'period-year-candidates'}
+                if filter_plan.get('catalog_source') == 'cached_facts':
+                    planned['filter_catalog_source'] = 'cached_facts'
+                planned_sources.append(planned)
         else:
             planned_sources.append({**source, 'filter_mode': 'unfiltered',
                                     'filter_reason': filter_plan.get('reason', 'unobserved_status_filter')
@@ -4159,7 +4178,7 @@ def _plan_inventory_sources(sources, filter_plan):
 
 
 def _recover_inventory_catalog(page, source, taxpayer_id, observer, npwp, year, basis,
-                               filter_plan, check_cancel):
+                               filter_plan, check_cancel, cached_facts=None):
     # The submitted page can populate a cache absent on landing.
     # Observe it before saving rows; reuse this page on fallback.
     ready_response = _open_inventory_source(page, source, taxpayer_id, observer)
@@ -4183,6 +4202,10 @@ def _recover_inventory_catalog(page, source, taxpayer_id, observer, npwp, year, 
             catalog = read_period_catalog(page)
             _check_cancel(check_cancel)
         filter_plan = plan_year_filters(catalog, year, basis)
+        if not filter_plan['eligible']:
+            cached_plan = plan_year_filters_cached(cached_facts, year)
+            if cached_plan['eligible']:
+                filter_plan = cached_plan
     except Exception:
         _check_cancel(check_cancel)
         diagnostics.record('catalog.validation', catalog_reason='evaluation_error')
@@ -4200,6 +4223,9 @@ def _recover_inventory_catalog(page, source, taxpayer_id, observer, npwp, year, 
              'filter_mode': 'period-year-candidates'}
             for condition in filter_plan['filters']
         ]
+        if filter_plan.get('catalog_source') == 'cached_facts':
+            for partition in partitions:
+                partition['filter_catalog_source'] = 'cached_facts'
         # Replace only the pending item. enumerate visits subsequent
         # partitions normally; progress and saved sources stay exact.
         return ready_response, filter_plan, partitions, source
@@ -4211,7 +4237,7 @@ def _inventory_source_entry(source):
     label = source['label']
     entry = {'status': label, 'total': None, 'scanned': 0, 'selected': 0, 'result': 'PARTIAL', 'note': source['url']}
     for field in ('list_filter', 'list_catalog_sha256', 'list_catalog_binding_sha256',
-                  'filter_mode', 'filter_reason'):
+                  'filter_mode', 'filter_reason', 'filter_catalog_source'):
         if field in source:
             entry[field] = source[field]
     return entry
@@ -4438,14 +4464,22 @@ def _capture_inventory_pages(page, table, container, response, source, taxpayer_
     return staged_holder[0]
 
 
-def _finish_inventory_source(page, entry, source, condition, year, basis):
+def _finish_inventory_source(page, entry, source, condition, year, basis, filter_plan):
     if entry['scanned'] != entry['total']:
         raise RuntimeError(f"Source total {entry['total']} != scanned {entry['scanned']}")
     if condition is not None:
         diagnostics.record('catalog.checkpoint', catalog_stage='recheck')
+        # Filtered completeness needs a currently verified catalog: an
+        # absent live catalog proves nothing, and cached facts only guide
+        # the filter, never certify coverage of codes they cannot see.
+        # The whole freshly derived plan must equal the plan actually
+        # used, so a fact set missing one condition cannot silently
+        # narrow the enumeration while its copied fingerprint still
+        # matches the live catalog.
         current_plan = plan_year_filters(read_period_catalog(page), year, basis)
         if (not current_plan['eligible'] or
-                current_plan.get('catalog_binding_sha256') != source['list_catalog_binding_sha256']):
+                current_plan.get('catalog_binding_sha256') != source['list_catalog_binding_sha256']
+                or current_plan['filters'] != filter_plan['filters']):
             raise JsonSafetyError('Period catalog changed during filtered inventory')
     entry['result'] = 'RECONCILED'
 
@@ -4454,7 +4488,7 @@ def _capture_inventory_source(page, source, taxpayer_id, observer, npwp, year, b
                               batch_path, max_pages, on_progress, sources, audit, errors,
                               entry, ready_response, saved_partition, pilot_pages, baseline,
                               direct_pagination_pilot, direct_pagination_baseline,
-                              direct_pagination_auto, check_cancel):
+                              direct_pagination_auto, check_cancel, filter_plan):
     staged_holder = [None]
     if direct_pagination_baseline is not None or direct_pagination_auto:
         entry['direct_pagination'] = {'result': 'dom_fallback', 'pages': 0,
@@ -4477,7 +4511,7 @@ def _capture_inventory_source(page, source, taxpayer_id, observer, npwp, year, b
             basis, folder, batch_path, max_pages, on_progress, sources, len(audit),
             condition, saved_partition, pilot_pages, errors, entry, source_routes,
             staged_holder, check_cancel)
-        _finish_inventory_source(page, entry, source, condition, year, basis)
+        _finish_inventory_source(page, entry, source, condition, year, basis, filter_plan)
         container.dispose()
     except CaptureCancelled:
         raise
@@ -4491,6 +4525,9 @@ def _capture_inventory_source(page, source, taxpayer_id, observer, npwp, year, b
         observer.request_filter = None
         source_routes.close()
     staged = staged_holder[0]
+    # Desktop auto mode seeds pilot proof from any reconciled multi-page
+    # json partition: proof is parity between the browser traversal and
+    # the same in-page direct reads, regardless of caller flags.
     seed = (direct_pagination_auto and pilot_pages and len(pilot_pages) > 1
             and entry['result'] == 'RECONCILED' and entry.get('used_source') == 'json')
     if staged is None and (direct_pagination_pilot or seed) and pilot_pages is not None:
@@ -4547,14 +4584,24 @@ def _deduplicate_inventory_records(records, period_catalog, year, folder, audit,
     return unique
 
 
-def _observe_inventory_after_cache(page, year, basis, check_cancel):
+def _observe_inventory_after_cache(page, year, basis, check_cancel, *, filter_plan=None, folder=None):
     # Observe late cache availability before the selection deadline starts.
     # This never replans filters or changes the already reconciled inventory.
+    # An eligible plan additionally proves fresh filter facts for the next
+    # run; an absent live catalog proves nothing and writes nothing.
     if basis == 'period':
         _check_cancel(check_cancel)
         diagnostics.record('catalog.checkpoint', catalog_stage='after_inventory')
         try:
-            plan_year_filters(read_period_catalog(page), year, basis)
+            plan = plan_year_filters(read_period_catalog(page), year, basis)
+            # Only a live-proven plan refreshes the evidence. A cached
+            # plan re-persisted here would propagate stale facts forever.
+            proven = filter_plan if (filter_plan is not None and filter_plan.get('eligible')
+                                     and filter_plan.get('catalog_source') != 'cached_facts') else plan
+            if folder is not None and proven.get('eligible'):
+                facts = cached_year_filters(proven, year)
+                if facts is not None:
+                    _write_cached_year_facts(folder, facts)
         except CaptureCancelled:
             raise
         except Exception:
@@ -4562,8 +4609,19 @@ def _observe_inventory_after_cache(page, year, basis, check_cancel):
         _check_cancel(check_cancel)
 
 
+def _write_cached_year_facts(folder, facts):
+    # Private run evidence only; exclusive create, never overwrite a snapshot.
+    path = Path(folder) / 'period-catalog-cache.json'
+    try:
+        with path.open('x', encoding='utf-8') as handle:
+            json.dump(facts, handle, ensure_ascii=False, sort_keys=True,
+                      allow_nan=False)
+    except FileExistsError:
+        pass  # Exclusive create: the earlier snapshot in this private job stays authoritative.
+
+
 def _reconcile_inventory(page, folder, batch_path, audit, sources, errors, npwp, year,
-                         basis, taxpayer_name, check_cancel):
+                         basis, taxpayer_name, check_cancel, *, filter_plan=None):
     records = _load_inventory_records(batch_path, audit)
     period_catalog = _inventory_period_catalog(page, records, year, check_cancel)
     unique = _deduplicate_inventory_records(records, period_catalog, year, folder, audit, check_cancel)
@@ -4572,13 +4630,14 @@ def _reconcile_inventory(page, folder, batch_path, audit, sources, errors, npwp,
               'scope_description': 'Hanya SPT Dilaporkan dalam tahun pilihan; seluruh jenis dan pembetulan yang teramati pada daftar tersebut.',
               'inventory_complete': bool(sources) and not errors and all(e['result'] == 'RECONCILED' for e in audit)}
     (folder / 'inventory.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
-    _observe_inventory_after_cache(page, year, basis, check_cancel)
+    _observe_inventory_after_cache(page, year, basis, check_cancel,
+                                   filter_plan=filter_plan, folder=folder)
     return result
 
 
 def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, check_cancel,
                        *, direct_pagination_pilot=False, direct_pagination_baseline=None,
-                       direct_pagination_auto=False, direct_concurrency=1):
+                       direct_pagination_auto=False, direct_concurrency=1, cached_catalog_facts=None):
     """Collect the inspected same-taxpayer submitted list into a private run.
 
     Keep literal metadata, owned pagination and original response evidence in
@@ -4602,7 +4661,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
     try:
         taxpayer_id, sources = _bind_submitted_taxpayer(page, row, observer, check_cancel)
         filter_plan, retry_missing_catalog = _initial_inventory_filter_plan(
-            page, year, basis, check_cancel)
+            page, year, basis, check_cancel, cached_catalog_facts)
         sources = _plan_inventory_sources(sources, filter_plan)
         for source_index, source in enumerate(sources):
             _check_cancel(check_cancel)
@@ -4613,7 +4672,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                 retry_missing_catalog = False
                 ready_response, filter_plan, partitions, recovered_source = _recover_inventory_catalog(
                     page, source, taxpayer_id, observer, npwp, year, basis, filter_plan,
-                    check_cancel)
+                    check_cancel, cached_catalog_facts)
                 if partitions is not None:
                     sources[source_index:source_index + 1] = partitions
                     source = sources[source_index]
@@ -4628,12 +4687,12 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
                 page, source, taxpayer_id, observer, npwp, year, basis, folder, batch_path,
                 max_pages, on_progress, sources, audit, errors, entry, ready_response,
                 saved_partition, pilot_pages, baseline, direct_pagination_pilot,
-                direct_pagination_baseline, direct_pagination_auto, check_cancel)
+                direct_pagination_baseline, direct_pagination_auto, check_cancel, filter_plan)
     finally:
         observer.close()
     return _reconcile_inventory(
         page, folder, batch_path, audit, sources, errors, npwp, year, basis,
-        taxpayer_name, check_cancel)
+        taxpayer_name, check_cancel, filter_plan=filter_plan)
 
 
 def open_return_readonly(page, row, taxpayer_id, record_id=None, *,

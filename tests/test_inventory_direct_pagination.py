@@ -1,4 +1,6 @@
 """Exercise direct submitted-list reads against an independent browser traversal."""
+import json
+
 import pytest
 
 from support_isolated_browser import browser as browser
@@ -167,6 +169,7 @@ def test_desktop_json_seeds_and_reuses_private_inventory(browser, monkeypatch, t
     assert recent_direct_inventory(tmp_path, fresh, '0000000000000002', 2025, 'submission') is None
     previous = recent_direct_inventory(tmp_path, fresh, '0000000000000001', 2025, 'submission')
     assert previous is not None
+    assert previous['audit'][0]['direct_pagination_pilot']['result'] == 'matched'
     if stale:
         previous['records'][-1]['source_identity']['body_sha256'] = 'a' * 64
     with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, metrics):
@@ -185,6 +188,100 @@ def test_desktop_json_seeds_and_reuses_private_inventory(browser, monkeypatch, t
         assert 'direct_pagination_pilot' not in result['audit'][0]
         assert [request['First'] for request in metrics['submitted_requests']] == [0]
         assert [request['First'] for request in metrics['pilot_requests']] == [2]
+
+
+def test_pilot_free_multi_page_baseline_seeds_direct_tail(browser, monkeypatch, tmp_path):
+    """A reconciled multi-page json capture without pilot proof still seeds the tail.
+
+    Admission is not proof: the live page-one/head digest gate and every
+    tail digest decide, and any mismatch returns to browser pagination.
+    """
+    from coretax_browser import collect_inventory
+
+    rows, displays = _wide_listing()
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   listing_rows=rows, listing_displays=displays) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
+                                     tmp_path / 'baseline')
+    assert baseline['inventory_complete'] is True
+    assert 'direct_pagination_pilot' not in baseline['audit'][0]
+    assert baseline['audit'][0]['used_source'] == 'json'
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   listing_rows=rows, listing_displays=displays) as (page, metrics):
+        fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                                  direct_pagination_baseline=baseline, direct_concurrency=2)
+    assert fresh['inventory_complete'] is True
+    assert fresh['audit'][0]['direct_pagination'] == {
+        'result': 'direct_api', 'pages': 3, 'reason': 'exact_match'}
+    assert [request['First'] for request in metrics['submitted_requests']] == [0]
+    assert [request['First'] for request in metrics['pilot_requests']] == [2, 4, 6]
+
+
+def test_pilot_free_cli_baseline_falls_back_on_live_mismatch(browser, monkeypatch, tmp_path):
+    """Explicit CLI admission without pilot still verifies every tail page live."""
+    from coretax_browser import collect_inventory
+
+    rows, displays = _wide_listing()
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   listing_rows=rows, listing_displays=displays) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission',
+                                     tmp_path / 'baseline')
+    assert baseline['inventory_complete'] is True
+    assert 'direct_pagination_pilot' not in baseline['audit'][0]
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   listing_rows=rows, listing_displays=displays,
+                                   pilot_defect='ids', pilot_defect_offsets={4}) as (page, metrics):
+        fresh = collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                                  direct_pagination_baseline=baseline)
+    assert fresh['inventory_complete'] is True
+    assert [(row['record_id'], row['meta']) for row in fresh['records']] == [
+        (row['record_id'], row['meta']) for row in baseline['records']]
+    assert fresh['audit'][0]['direct_pagination'] == {
+        'result': 'dom_fallback', 'pages': 0, 'reason': 'body_digest_mismatch'}
+    assert [request['First'] for request in metrics['submitted_requests']] == [0, 2, 4, 6]
+
+
+def test_desktop_lookup_accepts_pilot_free_multi_page_and_persisted_catalog_facts(
+        browser, monkeypatch, tmp_path):
+    from coretax_browser import collect_inventory
+    from spt_desktop.job_maintenance import recent_direct_inventory
+    from spt_desktop.job_maintenance import recent_catalog_facts
+
+    rows, displays = _wide_listing()
+    old = tmp_path / 'jobs' / ('c' * 32)
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   listing_rows=rows, listing_displays=displays) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission', old)
+    assert baseline['inventory_complete'] is True
+    assert 'direct_pagination_pilot' not in baseline['audit'][0]
+    fresh = tmp_path / 'jobs' / ('d' * 32)
+    fresh.mkdir()
+    previous = recent_direct_inventory(tmp_path, fresh, '0000000000000001', 2025, 'submission')
+    assert previous is not None
+    assert recent_direct_inventory(tmp_path, fresh, '0000000000000002', 2025, 'submission') is None
+
+    # A single-page json capture never seeds a tail.
+    single = tmp_path / 'jobs' / ('e' * 32)
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, _):
+        collect_inventory(page, '0000000000000001', 2025, 'submission', single)
+    newest = tmp_path / 'jobs' / ('f' * 32)
+    newest.mkdir()
+    # The wide baseline is older than the single-page job; lookup still
+    # finds it within the bounded recent window.
+    assert recent_direct_inventory(tmp_path, newest, '0000000000000001', 2025, 'submission') is not None
+
+    # Persisted catalog facts round-trip through the private job lookup.
+    facts = recent_catalog_facts(tmp_path, newest, 2025)
+    assert facts is None  # No period-catalog run was seeded in this fixture.
+    (old / 'period-catalog-cache.json').write_text(json.dumps({
+        'filters': [{'PropertyName': 'TaxPeriodCode', 'MatchMode': 'contains',
+                     'Value': '2025', 'CaseSensitive': True, 'AsString': False}],
+        'year': 2025, 'catalog_sha256': 'a' * 64,
+        'catalog_binding_sha256': 'b' * 64, 'catalog_checksum': 'synthetic',
+        'catalog_expires': '2999-01-01T00:00:00Z'}), encoding='utf-8')
+    found = recent_catalog_facts(tmp_path, newest, 2025)
+    assert found is not None and found['year'] == 2025
+    assert recent_catalog_facts(tmp_path, newest, 2024) is None
 
 
 @pytest.mark.parametrize('invalid', [123, [], object(), 'bad\x00path'])
