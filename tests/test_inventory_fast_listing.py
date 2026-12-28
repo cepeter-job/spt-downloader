@@ -76,9 +76,11 @@ def test_late_catalog_filters_before_any_unfiltered_page_is_checkpointed(browser
         assert metrics['detail_actions'] == metrics['unregistered_requests'] == 0
         assert len(metrics['list_navigations']) == 4
         assert len((tmp_path/'inventory-batches.jsonl').read_text(encoding='utf-8').splitlines()) == 4
-        # Reads: planning, readiness (+grace retries), one recheck per
-        # filtered partition, and the after-inventory observation.
-        assert len(submitted_reads) == (7 if extra_read else 6)
+        # Submitted-page reads only: readiness (+grace retries), one
+        # recheck per filtered partition, and the after-inventory
+        # observation. Planning reads the landing page, so it is not
+        # counted here.
+        assert len(submitted_reads) == (5 if extra_read else 4)
         assert sum(grace_waits) == (500 if extra_read else 0)
         assert all(milliseconds <= 100 for milliseconds in grace_waits)
 
