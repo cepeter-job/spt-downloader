@@ -133,7 +133,7 @@ def test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal(
             if mode == 'open_button_missing':
                 raise KkpRefused(mode)
 
-    def bind_api(portal, check, case_id):
+    def bind_api(portal, check, case_id, **_kwargs):
         assert isinstance(portal, Portal) and check is check_cancel
         assert case_id == 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         return api
@@ -458,7 +458,7 @@ def test_kkp_worker_reports_the_specific_delete_terminal(tmp_path, monkeypatch, 
     monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
     monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **__: (browser, page))
     monkeypatch.setattr(worker, 'WorkingPaperPage', bind_portal)
-    monkeypatch.setattr(worker, 'KkpApi', lambda *_: api)
+    monkeypatch.setattr(worker, 'KkpApi', lambda *args, **kwargs: api)
     monkeypatch.setattr(worker, 'run_api_deletion', delete)
     job = {'input': {'url': _CASE, 'delete_existing': True}, 'account': ''}
     exit_code = worker.run_kkp(job, tmp_path, 'synthetic', 'msedge', False, events.append, lambda: None, requests)
@@ -488,7 +488,7 @@ def test_kkp_catalog_refresh_saves_only_dropdowns_without_consent_or_writes(tmp_
         def __init__(self, opened, url, _check):
             assert opened is page and url == _CASE
 
-    def bind_api(_portal, _check, _case_id):
+    def bind_api(_portal, _check, _case_id, **_kwargs):
         assert not (tmp_path / 'kkp-catalog.json').exists()
         return api
 
@@ -529,7 +529,7 @@ def test_delete_worker_reports_verified_prefix_of_confirmed_selection(tmp_path, 
     monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
     monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **__: (browser, object()))
     monkeypatch.setattr(worker, 'WorkingPaperPage', lambda *args, **kwargs: None)
-    monkeypatch.setattr(worker, 'KkpApi', lambda *_: api)
+    monkeypatch.setattr(worker, 'KkpApi', lambda *args, **kwargs: api)
 
     def delete(_api, ask, _check, *, on_verified):
         assert ask(packet) == reply
@@ -548,6 +548,58 @@ def test_delete_worker_reports_verified_prefix_of_confirmed_selection(tmp_path, 
     assert terminal['total'] == 2
     assert terminal['status'] == ('PARTIAL' if partial else 'COMPLETE')
     assert not folder.exists()
+
+
+def test_kkp_worker_emits_one_annotated_stall_warning(tmp_path, monkeypatch):
+    from spt_desktop.event_messages import message_presentation, valid_message_code
+
+    events = []
+    folder = tmp_path / 'job'
+    folder.mkdir()
+    packet = {'step': 'delete', 'rows': [{}]}
+    reply = {'confirm': True, 'delete_indices': [0], 'digest': preview_digest(packet)}
+    requests = SimpleNamespace(folder=folder, request=lambda *_: reply)
+    api = SimpleNamespace(dispatch_attempted=False)
+    captured = {}
+
+    def bind_api(*args, **kwargs):
+        captured['on_stall'] = kwargs['on_stall']
+        return api
+
+    browser = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(worker, 'temporary_profile', lambda *_: nullcontext(tmp_path))
+    monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **__: (browser, object()))
+    monkeypatch.setattr(worker, 'WorkingPaperPage', lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, 'KkpApi', bind_api)
+
+    def delete(_api, ask, check, *, on_verified):
+        notify = captured['on_stall']
+        notify()
+        notify()
+        on_verified(1, 1)
+        return 1
+
+    monkeypatch.setattr(worker, 'run_api_deletion', delete)
+    job = {'input': {'url': _CASE, 'delete_existing': True}, 'account': ''}
+
+    code = worker.run_kkp(job, tmp_path, 'synthetic', 'msedge', False,
+                         events.append, lambda: None, requests)
+
+    assert code == 0
+    raw_warnings = [e for e in events
+                    if e.get('type') == 'progress' and 'lambat' in e.get('message', '')]
+    assert len(raw_warnings) == 1
+    raw = raw_warnings[0]
+    assert set(raw) == {'job_id', 'type', 'stage', 'percent', 'message'}
+    assert raw['stage'] == 'kkp' and raw['percent'] == 5
+
+    coded = worker.annotate_message(raw, 'kkp')
+    assert coded['message_code'] == 'kkp.stall_warning'
+    assert message_presentation(coded, 'kkp') == ('worker.kkp.stall_warning', {})
+    assert valid_message_code(coded, 'kkp') is True
+    assert valid_message_code({**coded, 'message_code': 'kkp.stall_warning'}, 'export') is False
+    assert events[-1]['type'] == 'terminal' and events[-1]['status'] == 'COMPLETE'
 
 
 @pytest.mark.parametrize('scenario', ['empty', 'existing', 'bad_receipt', 'wrong_receipt_type'])
@@ -572,7 +624,7 @@ def test_kkp_inventory_worker_delivers_read_only_captions(tmp_path, monkeypatch,
     monkeypatch.setattr(worker, 'playwright_factory', nullcontext)
     monkeypatch.setattr(worker, 'authenticate_owned', lambda *_, **__: (browser, object()))
     monkeypatch.setattr(worker, 'WorkingPaperPage', lambda *args, **kwargs: None)
-    monkeypatch.setattr(worker, 'KkpApi', lambda *_: api)
+    monkeypatch.setattr(worker, 'KkpApi', lambda *args, **kwargs: api)
     monkeypatch.setattr(worker, 'run_api_batch', lambda *a, **k: pytest.fail('Inventory started create'))
     monkeypatch.setattr(worker, 'run_api_deletion', lambda *a, **k: pytest.fail('Inventory started delete'))
     requests = SimpleNamespace(folder=folder, request=request)
