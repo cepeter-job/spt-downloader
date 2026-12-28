@@ -1,5 +1,6 @@
 """End-to-end inventory/replay contracts using only the synthetic Coretax fixture."""
 from copy import deepcopy
+import json
 
 import pytest
 
@@ -24,6 +25,33 @@ def test_year_inventory_filters_before_pagination_and_reconciles_both_partitions
         assert record['list_filter']['PropertyName'] == 'TaxPeriodCode'
         assert len(record['list_catalog_sha256']) == 64
     assert metrics['detail_actions'] == metrics['unregistered_requests'] == 0
+
+
+def test_cached_facts_filter_when_live_catalog_absent_and_persist_fresh_facts(browser, monkeypatch, tmp_path):
+    import coretax_browser as driver
+    from coretax_inventory import plan_year_filters_cached
+
+    # Seed run inside the fixture proves facts and persists them; the
+    # fixture catalog is then absent, so the second run must filter
+    # from the persisted cache alone.
+    with synthetic_listing_browser(browser, monkeypatch, year_catalog=True) as (page, _):
+        seeded = driver.collect_inventory(page, '0000000000000001', 2024, 'period',
+                                          tmp_path / 'seed')
+    assert seeded['inventory_complete'] is True
+    facts = json.loads((tmp_path / 'seed' / 'period-catalog-cache.json').read_text(encoding='utf-8'))
+    assert plan_year_filters_cached(facts, 2024)['eligible'] is True
+    with synthetic_listing_browser(browser, monkeypatch, year_catalog=False) as (page, metrics):
+        run = driver.collect_inventory(page, '0000000000000001', 2024, 'period',
+                                       tmp_path / 'cached', cached_catalog_facts=facts)
+    assert run['inventory_complete'] is True, run['errors']
+    assert {r['record_id'] for r in run['records']} == {
+        'fixture-normal', 'fixture-amend-001', 'fixture-cross-year'}
+    submitted = [a for a in run['audit'] if a['status'] == 'SPT Dilaporkan']
+    assert all(a['filter_mode'] == 'period-year-candidates' for a in submitted)
+    assert all(a.get('filter_catalog_source') == 'cached_facts' for a in submitted)
+    assert all(request['Filters'] for request in metrics['submitted_requests'])
+    # A cached plan proves nothing fresh about the live catalog: no cache file.
+    assert not (tmp_path / 'cached' / 'period-catalog-cache.json').exists()
 
 
 def test_expired_catalog_uses_explicit_complete_unfiltered_fallback(browser, monkeypatch, tmp_path):

@@ -86,6 +86,57 @@ def plan_year_filters(catalog, year, basis, *, now=None):
             'catalog_checksum': catalog['Checksum'], 'catalog_expires': catalog['ExpiryDate']}
 
 
+def cached_year_filters(plan, year):
+    """Return a private, year-scoped filter fact reusable when the portal cache is absent.
+
+    Only the proven filter conditions and their catalog binding
+    fingerprints travel; the full catalog and any inventory rows never
+    do. A binding mismatch against a later live catalog must refuse
+    this plan rather than silently widen or narrow the scope.
+    """
+    if (not isinstance(plan, dict) or plan.get('eligible') is not True
+            or type(year) is not int or not 1900 <= year <= 2100
+            or not isinstance(plan.get('filters'), list) or not plan['filters']
+            or not isinstance(plan.get('catalog_sha256'), str)
+            or not isinstance(plan.get('catalog_binding_sha256'), str)
+            or not isinstance(plan.get('catalog_checksum'), str)
+            or not isinstance(plan.get('catalog_expires'), str)):
+        return None
+    try:
+        for condition in plan['filters']:
+            validate_period_filter(condition)
+    except JsonSafetyError:
+        return None
+    return {'filters': deepcopy(plan['filters']), 'year': year,
+            'catalog_sha256': plan['catalog_sha256'],
+            'catalog_binding_sha256': plan['catalog_binding_sha256'],
+            'catalog_checksum': plan['catalog_checksum'],
+            'catalog_expires': plan['catalog_expires']}
+
+
+def plan_year_filters_cached(facts, year):
+    """Rebuild an eligible plan from previously proven filter facts for this year."""
+    if (not isinstance(facts, dict) or facts.get('year') != year
+            or not isinstance(facts.get('filters'), list) or not facts['filters']
+            or not isinstance(facts.get('catalog_sha256'), str)
+            or not isinstance(facts.get('catalog_binding_sha256'), str)
+            or not isinstance(facts.get('catalog_checksum'), str)
+            or not isinstance(facts.get('catalog_expires'), str)):
+        return {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
+    try:
+        for condition in facts['filters']:
+            validate_period_filter(condition)
+    except JsonSafetyError:
+        return {'eligible': False, 'filters': [], 'reason': 'period_catalog_unavailable'}
+    diagnostics.record('catalog.validation', catalog_reason='cached_facts')
+    return {'eligible': True, 'filters': deepcopy(facts['filters']),
+            'catalog_sha256': facts['catalog_sha256'],
+            'catalog_binding_sha256': facts['catalog_binding_sha256'],
+            'catalog_checksum': facts['catalog_checksum'],
+            'catalog_expires': facts['catalog_expires'],
+            'catalog_source': 'cached_facts'}
+
+
 def prove_period_equivalence(left, right, catalog, year):
     """Return private source evidence for one unique code/label pair, never a guess."""
     if not isinstance(left, str) or not isinstance(right, str) or left == right:

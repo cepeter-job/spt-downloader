@@ -39,7 +39,7 @@ from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, previe
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
-from .job_maintenance import recent_direct_inventory
+from .job_maintenance import recent_catalog_facts, recent_direct_inventory
 from .job_pruning import seal_completed_job
 
 
@@ -155,6 +155,9 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                             'direct_pagination_auto': True,
                             'direct_pagination_baseline': recent_direct_inventory(
                                 root, folder, npwp, year, 'period', check_cancel),
+                            'cached_catalog_facts': recent_catalog_facts(
+                                root, folder, year, check_cancel),
+                            'direct_concurrency': 2,
                         }
                     run=collect_inventory(page,npwp,year,'period',folder,
                         on_progress=lambda item:progress.inventory(item['completed'],item['total'],item['scanned']),

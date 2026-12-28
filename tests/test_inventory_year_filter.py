@@ -138,6 +138,33 @@ def test_rewrite_rejects_wrong_or_pre_filtered_request(field, value):
         feature().rewrite_inventory_request(original, condition(), taxpayer_id='synthetic-taxpayer')
 
 
+def test_cached_year_facts_round_trip_only_proven_filters():
+    proven = plan()
+    facts = feature().cached_year_filters(proven, 2024)
+    assert facts is not None
+    assert facts['year'] == 2024
+    assert facts['filters'] == proven['filters']
+    assert facts['catalog_binding_sha256'] == proven['catalog_binding_sha256']
+    assert 'Details' not in facts and 'records' not in facts
+    cached = feature().plan_year_filters_cached(facts, 2024)
+    assert cached['eligible'] is True
+    assert cached['filters'] == proven['filters']
+    assert cached['catalog_binding_sha256'] == proven['catalog_binding_sha256']
+    assert cached['catalog_source'] == 'cached_facts'
+
+
+def test_cached_year_facts_reject_wrong_year_and_malformed_facts():
+    proven = plan()
+    facts = feature().cached_year_filters(proven, 2024)
+    assert feature().plan_year_filters_cached(facts, 2025)['eligible'] is False
+    for bad in (None, [], {}, {'year': 2024}, {**facts, 'filters': []},
+                {**facts, 'filters': [{'PropertyName': 'Other'}]},
+                {**facts, 'catalog_binding_sha256': 7}):
+        assert feature().plan_year_filters_cached(bad, 2024)['eligible'] is False
+    assert feature().cached_year_filters({'eligible': False, 'filters': []}, 2024) is None
+    assert feature().cached_year_filters(proven, '2024') is None
+
+
 def test_rewrite_rejects_unverified_operator_instead_of_loosening_scope():
     with pytest.raises(ValueError):
         feature().rewrite_inventory_request(request(), condition('any-in-equals', ['2024', '01122024']),

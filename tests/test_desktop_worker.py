@@ -263,9 +263,12 @@ def test_worker_l3b_attachment_progress_requires_explicit_pilot(monkeypatch, tmp
     context = SimpleNamespace(close=lambda: None)
     monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
     monkeypatch.setattr(worker, 'recent_direct_inventory', lambda *args: None)
+    monkeypatch.setattr(worker, 'recent_catalog_facts', lambda *args: None)
 
     def inventory(page, npwp, year, basis, folder, **kwargs):
         assert kwargs.get('direct_pagination_auto') is True
+        assert kwargs.get('direct_concurrency') == 2
+        assert 'cached_catalog_facts' in kwargs
         (folder / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
         return run
 
