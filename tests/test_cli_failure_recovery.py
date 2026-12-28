@@ -82,16 +82,38 @@ def test_console_scope_summary_is_masked_but_private_scope_stays_literal(tmp_pat
     import coretax
 
     run = scope_run()
-    monkeypatch.setattr(coretax, '_load_resume_run', lambda cli, args: (run, 'dom', tmp_path))
+    # The output folder and workbook path embed the literal NPWP; the console
+    # summary must mask every one of them while private artifacts stay literal.
+    folder = tmp_path / f"{run['npwp']}_2025"
+    folder.mkdir()
+    workbook = folder / 'resume.xlsx'
+    workbook.write_bytes(b'synthetic')
+    run['output_files'] = ['resume.xlsx', f"SPT Masa {run['npwp']}_2025.xlsx"]
+    monkeypatch.setattr(coretax, '_load_resume_run', lambda cli, args: (run, 'dom', folder))
     monkeypatch.setattr(coretax, '_validate_resume_scope',
                         lambda cli, args, run, folder: (run['npwp'], run['year']))
     monkeypatch.setattr(coretax, '_validate_reused_browser', lambda cli, args: None)
-    monkeypatch.setattr(coretax, '_run_cli_capture', lambda *a, **k: (0, run, tmp_path / 'resume.xlsx'))
-    monkeypatch.setattr(coretax, '_print_cli_summary', lambda *a, **k: None)
-    assert coretax._main(['--resume', str(tmp_path), '--non-interactive']) == 0
+    monkeypatch.setattr(coretax, '_run_cli_capture', lambda *a, **k: (0, run, workbook))
+    assert coretax._main(['--resume', str(folder), '--non-interactive']) == 0
     out = capsys.readouterr().out
     assert '0000000000000001' not in out and '*' * 16 in out
+    assert str(folder) not in out
     assert run['npwp'] == '0000000000000001'
+
+
+def test_from_json_console_output_masks_the_taxpayer_identifier(tmp_path, capsys):
+    import coretax
+
+    run = scope_run()
+    folder = tmp_path / f"{run['npwp']}_2025"
+    folder.mkdir()
+    source = folder / 'run.json'
+    import coretax_run_json
+    with source.open('wb') as stream:
+        coretax_run_json.write_run_json(stream, run)
+    assert coretax._main(['--from-json', str(source)]) == 0
+    out = capsys.readouterr().out
+    assert '0000000000000001' not in out and '*' * 16 in out
 
 
 @pytest.mark.parametrize('stop', [False, True])

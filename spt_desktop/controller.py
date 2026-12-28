@@ -583,7 +583,22 @@ def _preserved_kkp_terminal(controller, event, exit_mismatch=False):
         return event, True, False
     if status == 'PARTIAL':
         return event, True, True
+    if controller._kkp_write_consent:
+        # A worker-emitted CANCELLED proves pre-dispatch cancellation. A lost
+        # terminal, a mismatched exit or a generic error after affirmative
+        # write consent cannot prove no mutation was dispatched.
+        if status == 'CANCELLED' and not exit_mismatch:
+            return event, True, False
+        return _kkp_uncertain_event(controller), True, True
     return event, False, False
+
+
+def _kkp_uncertain_event(controller):
+    return annotate_message({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
+        'status': 'PARTIAL', 'percent': min(controller._percent, 99), 'output': None,
+        'message': 'Batch Kertas Kerja dihentikan setelah persetujuan. Periksa Coretax sebelum menjalankan ulang.',
+    }, controller.operation, local=True)
 
 
 def _preserved_upload_terminal(controller, event, exit_mismatch=False):
@@ -783,6 +798,7 @@ class _JobLaunchMixin:
         self._audit_program_save = (operation == 'audit_program' and isinstance(start_payload, dict)
                                     and start_payload.get('mode') == 'save')
         self._audit_program_save_consent = False
+        self._kkp_write_consent = False
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -1051,6 +1067,9 @@ class _JobConsentMixin:
         # membuktikan worker tidak sempat menerima command afirmatif.
         if kind == 'audit_program_save' and payload.get('confirm') is True:
             self._audit_program_save_consent = True
+        if (kind == 'kkp' and request.get('step') in ('confirm', 'delete')
+                and payload.get('confirm') is True):
+            self._kkp_write_consent = True
         try:
             self.process.stdin.write(json.dumps({'job_id':job_id,'command':kind,
                                                  'request_id':request_id})+'\n')
@@ -1269,6 +1288,7 @@ class _JobLifecycleMixin:
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_save_consent=False
+        self._kkp_write_consent=False
         self._readers=[]
         self._faktur_scope=None
         self.active=False
@@ -1353,6 +1373,7 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_save_consent=False
+        self._kkp_write_consent=False
 
     def read_resume_rows(self, npwp, year, *, cancelled=lambda: False):
         """Run one bounded read-only resume-reader worker for the suggest action.

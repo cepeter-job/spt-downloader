@@ -973,8 +973,9 @@ def _run_from_json(cli, args):
                            status='ERROR', reason='run_json_too_large')
         print(coretax_run_json.RUN_JSON_TOO_LARGE, file=sys.stderr)
         return 1
-    print(f'Resume rebuilt and verified: {path.resolve()}')
-    print('SPT files: ' + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
+    print(f'Resume rebuilt and verified: {_console_text(path.resolve(), run["npwp"])}')
+    print('SPT files: ' + ', '.join(_console_text(name, run['npwp'])
+                                    for name in run['output_files'] if name != 'resume.xlsx'))
     return 0 if run.get('complete') else 2
 
 
@@ -1242,17 +1243,25 @@ def _console_scope(npwp):
     return '*' * len(text)
 
 
+def _console_text(value, npwp):
+    """Mask the taxpayer identifier in normal console path/name rendering."""
+    if npwp is None:
+        return str(value)
+    return str(value).replace(str(npwp), _console_scope(npwp))
+
+
 def _print_cli_summary(args, run, output_path, folder):
+    npwp = run.get('npwp')
     count = sum(r.get('capture_complete', False) for r in run['records'])
     if args.mpn_only:
         print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {run['mpn']['headers']} MPN parents, "
               f"{len(run['mpn']['rows'])} payment rows verified; SPT not requested")
     else:
         print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {count}/{len(run['records'])} return details verified")
-    print(f'Resume Excel: {output_path.resolve()}')
+    print(f'Resume Excel: {_console_text(output_path.resolve(), npwp)}')
     print(('MPN files: ' if args.mpn_only else 'SPT files: ')
-          + ', '.join(name for name in run['output_files'] if name != 'resume.xlsx'))
-    print(f'Checkpoints: {folder}')
+          + ', '.join(_console_text(name, npwp) for name in run['output_files'] if name != 'resume.xlsx'))
+    print(f'Checkpoints: {_console_text(folder, npwp)}')
     print(f"Duration: {run['duration_seconds']} seconds")
 
 

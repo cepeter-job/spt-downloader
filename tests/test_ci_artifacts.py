@@ -133,6 +133,7 @@ def source_evidence():
         *(f'Windows integration (Python 3.14.8, shard-{index})' for index in range(12)),
         'Locked dependency audit', 'Windows package (Python 3.14.8)',
         'Artifact provenance (Python 3.14.8)', 'Windows tests and dependency audit',
+        'Clean completed branches',
     ]
     jobs = [{'name': name, 'run_id': 123, 'run_attempt': 2, 'head_sha': commit,
              'status': 'completed', 'conclusion': 'success'} for name in names]
@@ -740,8 +741,8 @@ def test_release_expected_jobs_match_the_producer_plan_for_every_mode():
         names = release._expected_job_names('3.14.8', mode)
         windows = {f'Windows integration (Python 3.14.8, {slot})' for slot in attempts.slots(mode)[1:]}
         assert len(windows) == count and windows <= names
-        # Route, portable, audit, package, provenance and the combined gate.
-        assert len(names) == len(windows) + 6
+        # Route, portable, audit, package, provenance, the combined gate and cleanup.
+        assert len(names) == len(windows) + 7
     with pytest.raises(ValueError):
         release._expected_job_names('3.14.8', 'unknown-mode')
 

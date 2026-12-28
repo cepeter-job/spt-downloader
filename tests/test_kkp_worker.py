@@ -248,6 +248,63 @@ def test_kkp_controller_preserves_verified_terminal_when_stop_arrives_late(tmp_p
     assert terminal['kkp_create_row'] == 1
 
 
+def test_kkp_controller_reports_uncertain_after_consent_without_terminal(tmp_path):
+    received = []
+    controller = JobController(tmp_path, received.append)
+    controller.active = True
+    controller.operation = 'kkp'
+    controller.job_id = 'consent-stop-job'
+    controller._kkp_write_consent = True
+    controller._percent = 30
+    stdin = SimpleNamespace(write=lambda text: None, flush=lambda: None, close=lambda: None)
+    controller.process = SimpleNamespace(poll=lambda: None, returncode=None, stdin=stdin,
+                                         stdout=None, stderr=None)
+    controller.stop()
+    controller._finish(4)
+    terminal, = received
+    assert terminal['status'] == 'PARTIAL'
+    assert 'setelah persetujuan' in terminal['message']
+
+
+@pytest.mark.parametrize(('exit_code', 'expected'), [(2, 'PARTIAL'), (0, 'COMPLETE')])
+def test_kkp_controller_confirmed_terminal_with_mismatched_exit(tmp_path, exit_code, expected):
+    received = []
+    controller = JobController(tmp_path, received.append)
+    controller.active = True
+    controller.operation = 'kkp'
+    controller.job_id = 'mismatch-job'
+    controller._kkp_write_consent = True
+    stdin = SimpleNamespace(write=lambda text: None, flush=lambda: None, close=lambda: None)
+    controller.process = SimpleNamespace(poll=lambda: None, returncode=None, stdin=stdin,
+                                         stdout=None, stderr=None)
+    status = 'COMPLETE'
+    controller._enqueue({'job_id': controller.job_id, 'type': 'terminal', 'stage': 'kkp',
+                         'status': status, 'percent': 100, 'processed': 2, 'total': 2,
+                         'message': 'Batch Kertas Kerja selesai.'})
+    controller._finish(exit_code)
+    terminal, = received
+    if expected == 'PARTIAL':
+        assert terminal['status'] == 'PARTIAL'
+    else:
+        assert terminal['status'] == 'COMPLETE'
+
+
+def test_kkp_controller_pre_consent_stop_stays_cancelled(tmp_path):
+    received = []
+    controller = JobController(tmp_path, received.append)
+    controller.active = True
+    controller.operation = 'kkp'
+    controller.job_id = 'pre-consent-job'
+    stdin = SimpleNamespace(write=lambda text: None, flush=lambda: None, close=lambda: None)
+    controller.process = SimpleNamespace(poll=lambda: None, returncode=None, stdin=stdin,
+                                         stdout=None, stderr=None)
+    controller.stop()
+    controller._finish(4)
+    terminal, = received
+    assert terminal['status'] == 'CANCELLED'
+    assert 'setelah persetujuan' not in terminal['message']
+
+
 def test_kkp_unknown_refusal_reason_never_enters_diagnostics(tmp_path, monkeypatch):
     private = 'SYNTHETIC_PRIVATE_REFUSAL'
 

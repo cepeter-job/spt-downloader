@@ -67,8 +67,13 @@ def _artifact_name(commit, python_version, run_attempt):
     return f'SPTDownloader-Windows-x64-{commit}-python{python_version}-attempt{run_attempt}'
 
 
+# Main pushes also run the cleanup job after the producer gate. It is a
+# known, validated job, never part of the artifact producer plan.
+CLEANUP_JOB = 'Clean completed branches'
+
+
 def _expected_job_names(python_version, windows_mode):
-    """Return the complete producer plan for one Windows execution mode."""
+    """Return the complete trusted-main push job plan for one Windows execution mode."""
     try:
         shards = WINDOWS_SHARD_COUNTS[windows_mode]
     except KeyError as error:
@@ -82,6 +87,7 @@ def _expected_job_names(python_version, windows_mode):
         'Route changes and validate workflows', f'Portable tests (Python {python_version})',
         *windows, 'Locked dependency audit', f'Windows package (Python {python_version})',
         f'Artifact provenance (Python {python_version})', 'Windows tests and dependency audit',
+        CLEANUP_JOB,
     })
 
 
