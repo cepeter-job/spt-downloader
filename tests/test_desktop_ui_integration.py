@@ -2676,7 +2676,7 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     monkeypatch.setattr(gui.messagebox, 'showinfo',
                         lambda title, message, **kwargs: notices.append(
                             (title, message, kwargs.get('parent'))))
-    case = ('https://ews.intranet.pajak.go.id/mycase/11111111-2222-4333-8444-555555555555'
+    case = ('https://ews.intranet.pajak.go.id/mytask/11111111-2222-4333-8444-555555555555'
             '?caseId=0123456789abcdef01234567')
     started = []
 
@@ -2925,7 +2925,7 @@ def test_kkp_url_placeholder_reveals_caret_on_mouse_and_keyboard_focus(window):
 
 def test_upload_kkp_ews_dialog_collects_case_and_folder(window, monkeypatch, tmp_path):
     root, app, controller, _messages = window
-    case = ('https://ews.intranet.pajak.go.id/mycase/11111111-2222-4333-8444-555555555555'
+    case = ('https://ews.intranet.pajak.go.id/mytask/11111111-2222-4333-8444-555555555555'
             '?caseId=0123456789abcdef01234567')
     folder = tmp_path / 'KKP EWS'
     folder.mkdir()

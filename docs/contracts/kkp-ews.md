@@ -3,7 +3,7 @@
 [Contract index](README.md) · [Repository rules](../../AGENTS.md)
 
 **Download KKP EWS** is a read-only compact tool job limited to operator's exact HTTPS
-EWS My Cases URL. Job-owned browser follows configured headless mode, uses existing Satu Kemenkeu sign-in
+EWS My Task URL. Job-owned browser follows configured headless mode, uses existing Satu Kemenkeu sign-in
 with visible manual challenge handling. Use only case-bound EWS detail-assignment
 GET and original download-file GET. Keep URL/case IDs, account, session
 token, literal filenames and workbook contents out of diagnostics and process
@@ -68,7 +68,7 @@ files only. Unavailable or failed eligible file makes run PARTIAL. Preserve Wind
 
 ## Upload KKP EWS
 
-**Upload KKP EWS** is the narrowly scoped write tool for one operator-selected KKP EWS folder and one bound HTTPS EWS My Cases URL. It is a deliberate exception to the read-only downloader rule and only sends the reviewed `upload-assignment` POST for locally verified files after explicit operator confirmation. Never bypass login, CAPTCHA, MFA or permissions; EWS still authorizes the session request.
+**Upload KKP EWS** is the narrowly scoped write tool for one operator-selected KKP EWS folder and one bound HTTPS EWS My Task URL. It is a deliberate exception to the read-only downloader rule and only sends the reviewed `upload-assignment` POST for locally verified files after explicit operator confirmation. Never bypass login, CAPTCHA, MFA or permissions; EWS still authorizes the session request.
 
 The tool opens exact bound case in same owned browser and reads case-bound `detail-assignment` inventory. Derive upload field from top-level `result.statusUpdate`: `FIRST_UPDATE` uses `firstFile`; `FINAL_UPDATE` uses `finalFile`. Refuse other status, `targetRole` 0, missing row `_id`, pending rows or empty supported plan before posting. Reuse download catalog routes and `plan_ews_downloads` saved names to map each eligible row to `<selected folder>/<tax folder>/<saved name>`. Bind selected folder to case-verified taxpayer/year from `EwsReader.case_scope`: only `<Downloads>/<verified NPWP> - <verified Nama WP>/<verified year>/KKP EWS` is accepted. Wrong-taxpayer or wrong-year folders block before consent or any POST. Refuse any upload mapping that required a numeric collision suffix (for example repeated tax/period with `(2)`), because inventory reorder can reassign suffix names across row `_id`s without stable provenance. Require selected absolute folder, all its ancestors, every mapped folder and every mapped `.xlsm` as plain non-reparse paths. Verify every mapped `.xlsm` as macro workbook package before consent and record its SHA-256 plus filesystem identity and pinned ancestor identities; for `TAX_SUPERVISORY` also require worksheet named `0_0`. Missing or invalid mapped file blocks before any POST; unrelated files are never uploaded. Selected folder is read-only; tool never writes local files.
 

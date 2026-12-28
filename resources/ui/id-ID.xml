@@ -20,10 +20,10 @@
   <string id="tools.title">Tools</string>
   <string id="tools.kkp_ews">Download KKP EWS</string>
   <string id="tools.kkp_ews.help">Unduh KKP asli sesuai daftar jenis SPT dan objek pajak KKP Generator dari kasus EWS.</string>
-  <string id="tools.kkp_ews.case">Tempel tautan kasus dari halaman My Cases di EWS.</string>
-  <string id="tools.kkp_ews.case_hint">https://ews.intranet.pajak.go.id/mycase/xxxxxxx?caseId=xxxxxxx</string>
+  <string id="tools.kkp_ews.case">Tempel tautan kasus dari halaman My Task di EWS.</string>
+  <string id="tools.kkp_ews.case_hint">https://ews.intranet.pajak.go.id/mytask/xxxxxxx?caseId=xxxxxxx</string>
   <string id="tools.kkp_ews.trust_macro">trust file KKP macro agar bisa dipakai langsung</string>
-  <string id="tools.kkp_ews.invalid_case">Tautan kasus My Cases EWS tidak valid.</string>
+  <string id="tools.kkp_ews.invalid_case">Tautan kasus My Task EWS tidak valid.</string>
   <string id="tools.kkp_ews.start_failed">Unduhan KKP EWS belum dapat dimulai.</string>
   <string id="tools.kkp_ews.preparing">Menyiapkan unduhan KKP EWS…</string>
   <string id="tools.kkp_ews.progress">Mengunduh KKP asli dari EWS</string>
@@ -663,11 +663,11 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="tools.audit_program.compact">Audit Program</string>
   <string id="tools.kkp_ews_upload">Upload KKP EWS</string>
   <string id="tools.kkp_ews_upload.help">Unggah KKP EWS yang sudah dikerjakan ke kasus EWS.</string>
-  <string id="tools.kkp_ews_upload.case">Tempel tautan kasus dari halaman My Cases di EWS.</string>
-  <string id="tools.kkp_ews_upload.case_hint">https://ews.intranet.pajak.go.id/mycase/xxxxxxx?caseId=xxxxxxx</string>
+  <string id="tools.kkp_ews_upload.case">Tempel tautan kasus dari halaman My Task di EWS.</string>
+  <string id="tools.kkp_ews_upload.case_hint">https://ews.intranet.pajak.go.id/mytask/xxxxxxx?caseId=xxxxxxx</string>
   <string id="tools.kkp_ews_upload.folder">Pilih folder KKP EWS yang berisi hasil KKP.</string>
   <string id="tools.kkp_ews_upload.browse">Pilih folder</string>
-  <string id="tools.kkp_ews_upload.invalid_case">Tautan kasus My Cases EWS tidak valid.</string>
+  <string id="tools.kkp_ews_upload.invalid_case">Tautan kasus My Task EWS tidak valid.</string>
   <string id="tools.kkp_ews_upload.invalid_folder">Folder KKP EWS tidak ditemukan atau tidak valid.</string>
   <string id="tools.kkp_ews_upload.start_failed">Unggahan KKP EWS belum dapat dimulai.</string>
   <string id="tools.kkp_ews_upload.preparing">Menyiapkan unggahan KKP EWS.</string>

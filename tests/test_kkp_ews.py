@@ -30,7 +30,7 @@ from spt_desktop.kkp_ews import (
 
 CASE_UUID = '11111111-2222-4333-8444-555555555555'
 CASE_ID = '0123456789abcdef01234567'
-URL = f'https://ews.intranet.pajak.go.id/mycase/{CASE_UUID}?caseId={CASE_ID}'
+URL = f'https://ews.intranet.pajak.go.id/mytask/{CASE_UUID}?caseId={CASE_ID}'
 BADAN = '=Audit Résumé + A&B.xlsm'
 PPH21 = 'KKP PPh 21 (01).xlsm'
 
@@ -74,7 +74,7 @@ def test_case_link_binds_only_the_reviewed_host_and_path():
     scope = EwsCase.parse(URL)
     assert scope.case_uuid == CASE_UUID
     assert scope.detail_path == f'/api/v1/detail-assignment/{CASE_ID}'
-    for wrong in (URL.replace('https:', 'http:'), URL.replace('/mycase/', '/myarchived/'),
+    for wrong in (URL.replace('https:', 'http:'), URL.replace('/mytask/', '/mycase/'),
                   URL + '&caseId=' + CASE_ID, URL.replace('ews.intranet', 'ews.intranet.invalid'),
                   URL + '#fragment'):
         with pytest.raises(EwsRefused):
