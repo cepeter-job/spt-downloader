@@ -5,6 +5,8 @@
 
 Use this checklist after the build and synthetic tests pass. It is **not yet an executed acceptance result**. Actual portal testing requires an operator with legitimate access, a specified NPWP and year, and permission for read operations within that scope. Do not take accounts from CI, someone else's personal browser, or fabricated sample data to claim live success.
 
+For the current packaged operator session covering the Audit Program generator, resume reader, Masa JSON-first grids, monitor/concurrency, KKP EWS upload and saved-login/Faktur/MPN/checkpoint gates, use the consolidated [live-acceptance runbook](live-acceptance-runbook.md) together with this checklist and the [verification contract](contracts/verification.md).
+
 <a id="catatan-sebelum-mulai"></a>
 ## Notes before starting
 
