@@ -30,9 +30,12 @@ The operator enters the run ID, attempt, 40-character commit, artifact ID and
 written in full as ASCII digits `major.minor.patch`, without leading zeros or a
 suffix. Its value does not use the latest production pin default: promotion and rollback
 must stay bound to the original build version. The verifier reads the run metadata, all jobs on that
-attempt, and the artifact metadata. Route, portable, both Windows shards, audit,
-package, provenance and the combined check must succeed exactly once on the same
-identity. Artifact name, size, SHA-256 digest, branch, source repository and expiry
+attempt, and the artifact metadata. Route, portable, every Windows shard of the
+current twelve-shard plan, audit, package, provenance and the combined check
+must succeed exactly once on the same identity, and the job list must match that
+plan exactly. Schema 2 receipts record the twelve-shard plan; schema 1 receipts
+remain verifiable for historical rollback because the retained bytes are
+reverified in full. Artifact name, size, SHA-256 digest, branch, source repository and expiry
 status are checked before the archive is downloaded.
 
 The ZIP digest and size are checked before extraction. The ZIP must contain exactly seven

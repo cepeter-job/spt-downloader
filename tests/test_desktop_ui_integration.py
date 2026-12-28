@@ -2386,6 +2386,7 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
     assert confirmation[-1][1] == kkp_window.messagebox.NO
     if select_all:
         assert copy_text('kkp.delete.selected_count') + ' 2' in confirmation[-1][0]
+        assert '11111111' in confirmation[-1][0] and '22222222' in confirmation[-1][0]
     else:
         assert '22222222' in confirmation[-1][0] and '11111111' not in confirmation[-1][0]
     dialog.advance.invoke()
@@ -2418,6 +2419,46 @@ def test_kkp_delete_requires_confirmation_of_selected_drafts(
     dialog.update_job({'type': 'terminal', 'status': outcome, 'processed': processed, 'total': selected_count})
     assert reminders == expected
     assert not dialog.retry.winfo_ismapped()
+    dialog.close_button.invoke()
+
+
+@pytest.mark.parametrize('path', ['controller', 'worker'])
+def test_kkp_uncertain_terminal_displays_its_reviewed_warning(window, monkeypatch, path):
+    from spt_desktop import kkp_window
+    from spt_desktop.controller import JobController
+    from spt_desktop.event_messages import annotate_message
+
+    root, app, controller, _messages = window
+    monkeypatch.setattr(kkp_window.messagebox, 'showinfo', lambda *args, **kwargs: None)
+    app.show_kkp()
+    root.update()
+    dialog = app._kkp_dialog
+    dialog._working(False)
+    controller.active = True
+    controller.operation = 'kkp'
+    controller.job_id = 'uncertain-terminal'
+    if path == 'controller':
+        from spt_desktop.controller import _kkp_uncertain_event
+        helper = JobController(app.workspace, lambda _event: None)
+        helper.operation = 'kkp'
+        helper.job_id = controller.job_id
+        helper._kkp_write_consent = True
+        event = _kkp_uncertain_event(helper)
+        key = 'worker.kkp.partial_after_consent'
+    else:
+        event = {'job_id': controller.job_id, 'type': 'terminal', 'stage': 'kkp',
+                 'status': 'PARTIAL', 'percent': 30, 'processed': 1, 'total': 2,
+                 'kkp_create_row': 1,
+                 'message': 'Batch dihentikan setelah Kertas Kerja diproses. '
+                            'Periksa Coretax sebelum menjalankan ulang.'}
+        event = annotate_message(event, 'kkp')
+        assert event['message_code'] == 'kkp.stop_partial'
+        key = 'worker.kkp.stop_partial'
+    controller.active = False
+    app.on_event(event)
+    assert dialog.status.get() == copy_text(key)
+    assert copy_text(key) != copy_text('worker.message.unavailable')
+    assert 'Periksa Coretax' in dialog.status.get()
     dialog.close_button.invoke()
 
 

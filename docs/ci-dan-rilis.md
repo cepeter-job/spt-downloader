@@ -452,7 +452,7 @@ changes.
 <a id="aktivasi-aturan-repository"></a>
 ## Repository rules activation
 
-The `.github/rulesets/main.json` template is prepared as reviewable configuration, not proof that remote rules are active. Its target is `main`, required PRs, required combined CI and CodeQL checks, and a ban on force-push/deletion of main. The required human approval count is **0** for the single-maintainer workflow; PRs and checks are still required.
+The `.github/rulesets/main.json` template is prepared as reviewable configuration, not proof that remote rules are active. Its target is `main`, required PRs, required combined CI and CodeQL checks, and a ban on force-push/deletion of main. The required human approval count is **1** with stale-review dismissal; PRs, approvals and checks are required.
 
 An authenticated repository admin can open **Settings → Rulesets → New ruleset → Import a ruleset**, choose the JSON, review targets/checks/bypasses, then create and activate the rule. Match check names exactly to registered check runs before activation. Verify enforcement status and effective rules after saving. Official steps are in the [GitHub ruleset import guide](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset).
 

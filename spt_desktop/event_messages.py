@@ -519,6 +519,12 @@ MESSAGES = {
     "kkp.controller.cancelled": MessageSpec(
         "worker.kkp.cancelled", "terminal", "*", "CANCELLED", "kkp", "none",
         "Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.", (), True),
+    "kkp.controller.partial": MessageSpec(
+        "worker.kkp.partial_after_consent", "terminal", "finished", "PARTIAL", "kkp", "none",
+        "Batch Kertas Kerja dihentikan setelah persetujuan. Periksa Coretax sebelum menjalankan ulang.", (), True),
+    "kkp.stop_partial": MessageSpec(
+        "worker.kkp.stop_partial", "terminal", "kkp", "PARTIAL", "kkp", "none",
+        "Batch dihentikan setelah Kertas Kerja diproses. Periksa Coretax sebelum menjalankan ulang.", (), False),
     "kkp.controller.error": MessageSpec(
         "worker.kkp.controller_error", "terminal", "*", "ERROR", "kkp", "none",
         "Worker berhenti tanpa konfirmasi hasil. Periksa Coretax sebelum menjalankan ulang.", (), True),
