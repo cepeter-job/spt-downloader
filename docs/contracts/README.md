@@ -19,6 +19,6 @@ Start with [AGENTS.md](../../AGENTS.md) and [code map](../peta-kode.md). Open on
 | KKP EWS case binding, downloads, workbook naming, publication or confirmed upload | [KKP EWS](kkp-ews.md) |
 | Appportal login, Faktur CSV capture, workbook or publication | [Faktur](faktur.md) |
 | Private job retention, seals, storage dashboard or deletion | [Private maintenance](maintenance.md) |
-| CI, exact build evidence or CLI/manual acceptance | [Verification](verification.md), [CI and release](../ci-dan-rilis.md), [manual acceptance](../penerimaan-manual.md) |
+| CI, exact build evidence or CLI/manual acceptance | [Verification](verification.md), [CI and release](../ci-dan-rilis.md), [manual acceptance](../penerimaan-manual.md), [live-acceptance runbook](../live-acceptance-runbook.md) |
 
 Update relevant guide when contract changes. Keep cross-references here. Don’t duplicate implementation details in `AGENTS.md` or add auto-loaded instruction files.
