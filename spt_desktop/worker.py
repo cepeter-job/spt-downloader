@@ -438,6 +438,14 @@ def _kkp_stall_emitter(send):
     return emit_stall
 
 
+def _kkp_stop_terminal(api):
+    """Stop after a dispatched remote write leaves the change unverified."""
+    if api is not None and api.dispatch_attempted:
+        return ('PARTIAL',
+                'Batch dihentikan setelah Kertas Kerja diproses. Periksa Coretax sebelum menjalankan ulang.', 2)
+    return 'CANCELLED', 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.', 4
+
+
 def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, requests):
     """Run one KKP operation in its owned authenticated browser session."""
     percent = 0
@@ -552,7 +560,9 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         percent = 100
         return finish('COMPLETE', message, 0)
     except CaptureCancelled:
-        return finish('CANCELLED', 'Batch dihentikan. Periksa Coretax sebelum menjalankan ulang.', 4)
+        # Stop after a remote write was dispatched leaves the change
+        # unverified; only a pre-dispatch stop is a plain cancellation.
+        return finish(*_kkp_stop_terminal(api))
     except (AuthBlocked, ConsentTimeout):
         return finish('BLOCKED', 'Login atau konfirmasi Kertas Kerja belum selesai.', 3)
     except Exception as error:

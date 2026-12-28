@@ -478,8 +478,12 @@ class _KkpRequestMixin:
                 return
             selected = tuple(sorted(selected, key=int))
             details = copy_text('kkp.delete.selected_count') + ' ' + str(len(selected))
-            if len(selected) == 1:
-                details += '\n\n' + '\n'.join(self.preview.item(selected[0], 'values'))
+            # List every selected draft with its safe display fields so the
+            # operator reviews the exact batch, not only its size.
+            listed = [' - ' + ' | '.join(str(value) for value in self.preview.item(row, 'values'))
+                      for row in selected]
+            if listed:
+                details += '\n\n' + '\n'.join(listed)
             confirmed = messagebox.askyesno(copy_text('kkp.delete.action'),
                                             copy_text('kkp.delete.warning') + '\n\n' + details,
                                             parent=self, default=messagebox.NO)

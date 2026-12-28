@@ -574,6 +574,51 @@ def _preserved_audit_save_terminal(controller, event, exit_mismatch=False):
     return event, False, False
 
 
+def _preserved_kkp_terminal(controller, event, exit_mismatch=False):
+    """Keep a reconciled or uncertain KKP result when Stop arrives late."""
+    if controller.operation != 'kkp':
+        return event, False, False
+    status = event.get('status') if isinstance(event, dict) else None
+    if status == 'COMPLETE' and not exit_mismatch:
+        return event, True, False
+    if status == 'PARTIAL':
+        return event, True, True
+    if controller._kkp_write_consent:
+        # A worker-emitted CANCELLED proves pre-dispatch cancellation. A lost
+        # terminal, a mismatched exit or a generic error after affirmative
+        # write consent cannot prove no mutation was dispatched.
+        if status == 'CANCELLED' and not exit_mismatch:
+            return event, True, False
+        return _kkp_uncertain_event(controller, event), True, True
+    return event, False, False
+
+
+def _kkp_uncertain_event(controller, event=None):
+    # Preserve only counts/markers already observed or validated; never invent
+    # verification or rejection for a write whose outcome is unknown.
+    source = event if isinstance(event, dict) else {}
+    processed = source.get('processed')
+    total = source.get('total')
+    if not (type(processed) is int and type(total) is int
+            and 0 <= processed <= total and total > 0):
+        processed, total = controller._kkp_processed, controller._kkp_total
+    row = source.get('kkp_create_row')
+    if not (type(row) is int and 1 <= row <= total if total else False):
+        row = controller._kkp_create_row
+    fields = {}
+    if processed is not None and total:
+        fields['processed'] = processed
+        fields['total'] = total
+    if row:
+        fields['kkp_create_row'] = row
+    return annotate_message({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished',
+        'status': 'PARTIAL', 'percent': min(controller._percent, 99), 'output': None,
+        'message': 'Batch Kertas Kerja dihentikan setelah persetujuan. Periksa Coretax sebelum menjalankan ulang.',
+        **fields,
+    }, controller.operation, local=True)
+
+
 def _preserved_upload_terminal(controller, event, exit_mismatch=False):
     if controller.operation != 'kkp_ews_upload':
         return event, False, False
@@ -771,6 +816,9 @@ class _JobLaunchMixin:
         self._audit_program_save = (operation == 'audit_program' and isinstance(start_payload, dict)
                                     and start_payload.get('mode') == 'save')
         self._audit_program_save_consent = False
+        self._kkp_write_consent = False
+        self._kkp_processed = None
+        self._kkp_total = None
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -1039,6 +1087,9 @@ class _JobConsentMixin:
         # membuktikan worker tidak sempat menerima command afirmatif.
         if kind == 'audit_program_save' and payload.get('confirm') is True:
             self._audit_program_save_consent = True
+        if (kind == 'kkp' and request.get('step') in ('confirm', 'delete')
+                and payload.get('confirm') is True):
+            self._kkp_write_consent = True
         try:
             self.process.stdin.write(json.dumps({'job_id':job_id,'command':kind,
                                                  'request_id':request_id})+'\n')
@@ -1148,7 +1199,10 @@ def _decide_terminal(controller, event, exit_code):
         controller, event, exit_mismatch)
     event, preserve_audit_save, forced_audit_uncertain = _preserved_audit_save_terminal(
         controller, event, exit_mismatch)
-    if controller._cancel.is_set() and not preserve_upload and not preserve_audit_save:
+    event, preserve_kkp, forced_kkp_uncertain = _preserved_kkp_terminal(
+        controller, event, exit_mismatch)
+    if (controller._cancel.is_set() and not preserve_upload and not preserve_audit_save
+            and not preserve_kkp):
         event = annotate_message(
             {'job_id': controller.job_id, 'type': 'terminal', 'status': 'CANCELLED',
              'percent': controller._percent, 'output': None,
@@ -1157,7 +1211,8 @@ def _decide_terminal(controller, event, exit_code):
             event['kkp_create_row'] = controller._kkp_create_row
     elif ((event is None or (controller.process is not None
                              and expected.get(event['status']) != exit_code))
-          and not forced_upload_uncertain and not forced_audit_uncertain):
+          and not forced_upload_uncertain and not forced_audit_uncertain
+          and not forced_kkp_uncertain):
         event = annotate_message(
             {'job_id': controller.job_id, 'type': 'terminal', 'status': 'ERROR',
              'percent': controller._percent, 'output': None,
@@ -1170,6 +1225,15 @@ def _decide_terminal(controller, event, exit_code):
 
 
 class _JobLifecycleMixin:
+    def _record_kkp_event(self, event):
+        if self.operation != 'kkp':
+            return
+        if 'kkp_create_row' in event:
+            self._kkp_create_row = max(self._kkp_create_row, event['kkp_create_row'])
+        processed, total = event.get('processed'), event.get('total')
+        if type(processed) is int and type(total) is int and 0 <= processed <= total and total > 0:
+            self._kkp_processed, self._kkp_total = processed, total
+
     def _enqueue(self, event):
         try:
             self._queue.put_nowait(event)
@@ -1190,8 +1254,7 @@ class _JobLifecycleMixin:
             try:event=self._queue.get_nowait()
             except queue.Empty:break
             if event.get('job_id')!=self.job_id:continue
-            if self.operation=='kkp' and 'kkp_create_row' in event:
-                self._kkp_create_row=max(self._kkp_create_row,event['kkp_create_row'])
+            self._record_kkp_event(event)
             _record_upload_event(self, event)
             if event['type']=='terminal':
                 # Tahan hasil terminal sampai exit dan pembersihan proses
@@ -1253,6 +1316,9 @@ class _JobLifecycleMixin:
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_save_consent=False
+        self._kkp_write_consent=False
+        self._kkp_processed=None
+        self._kkp_total=None
         self._readers=[]
         self._faktur_scope=None
         self.active=False
@@ -1337,6 +1403,9 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_save_consent=False
+        self._kkp_write_consent=False
+        self._kkp_processed=None
+        self._kkp_total=None
 
     def read_resume_rows(self, npwp, year, *, cancelled=lambda: False):
         """Run one bounded read-only resume-reader worker for the suggest action.

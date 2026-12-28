@@ -32,8 +32,8 @@ class _FakeRequests:
         self._requests_seen = requests_seen
         self._reply = reply
 
-    def request(self, kind, packet, percent):
-        self._requests_seen.append((kind, packet, percent))
+    def request(self, kind, packet, percent, *, timeout=600):
+        self._requests_seen.append((kind, packet, percent, timeout))
         return self._reply(packet)
 
 
@@ -205,7 +205,7 @@ def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkey
     assert requests_seen == [
         ('audit_program', {'step': 'loaded', 'draft': record,
                            'digest': overlay_digest(view_payload()),
-                           'overlay': overlay_snapshot(view_payload())}, 5),
+                           'overlay': overlay_snapshot(view_payload())}, 5, 600),
     ]
     assert closed == [True]
     assert events[-1]['type'] == 'terminal'
@@ -626,7 +626,7 @@ def test_worker_post_saves_confirms_and_reads_back(tmp_path, monkeypatch):
         'step': 'confirm_save', 'case_url': CASE_URL,
         'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
         'diff': {'added': 0, 'removed': 0, 'changed': 0}}
-    assert requests_seen[0][2] == 60
+    assert requests_seen[0][2] == 60 and requests_seen[0][3] == 60
     assert len(saved) == 1 and saved[0]['RequestingAction'] == 'Save'
     assert len(views) == 3
     assert events[-1]['type'] == 'terminal'
