@@ -70,6 +70,7 @@ WORKER_FILES = (
     'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
     'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
     'spt_desktop/audit_program_resume.py',
+    'spt_desktop/sedotan_kkp.py', 'spt_desktop/sedotan_kkp_projection.py', 'spt_desktop/sedotan_kkp_badan.py',
     'resources/audit-program-catalog-default.json',
 )
 

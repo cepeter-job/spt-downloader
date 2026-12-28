@@ -1338,6 +1338,38 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._audit_program_save=False
         self._audit_program_save_consent=False
 
+    def merge_sedotan(self, scope, template, output, *, cancelled):
+        deadline = time.monotonic() + 600
+
+        def expired():
+            return cancelled() or time.monotonic() >= deadline
+
+        if self.active or not _acquire_runtime_prepare(expired):
+            return False
+        try:
+            python = ensure_runtime(self.root, lambda message: None, expired)
+        finally:
+            _RUNTIME_PREPARE_LOCK.release()
+        if expired():
+            return False
+        arguments = [str(python), '-m', 'spt_desktop.sedotan_kkp', '--watch-parent', '--',
+                     str(scope), str(template), str(output)]
+        with ProcessJob() as job:
+            process = job.spawn(arguments, cwd=worker_source(self.root), env=worker_environment(),
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with process.stdin:
+                while not expired():
+                    try:
+                        return process.wait(timeout=0.2) == 0
+                    except subprocess.TimeoutExpired:
+                        continue
+            # EOF requests cancellation. Let the worker remove its staging files
+            # before the owned Job Object enforces the final deadline.
+            try:
+                return process.wait(timeout=5) == 0
+            except subprocess.TimeoutExpired:
+                return False
+
     def read_resume_rows(self, npwp, year, *, cancelled=lambda: False):
         """Run one bounded read-only resume-reader worker for the suggest action.
 

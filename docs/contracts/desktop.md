@@ -44,6 +44,9 @@ scope and file list before any POST, and **Audit Program Generator** opens its
 editor.
 **Unduh MPN** uses the scoped-only acquisition described in the
 [MPN contract](mpn.md) for that year.
+**Merge Sedotan KKP** takes a local download folder, a template, and a new workbook
+destination. The owned worker reads and writes workbooks off the Tk thread without
+opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-kkp).
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
 PPh Unifikasi (case-insensitive full captions). Both independently combine
 with PPN and the latest-model modifier. Rank the whole

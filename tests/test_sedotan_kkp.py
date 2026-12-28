@@ -1,0 +1,268 @@
+import json
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font
+from openpyxl.worksheet.table import Table
+import pytest
+
+from support_runs import fixture_run
+
+
+@pytest.mark.parametrize('open_file', [False, True])
+def test_merge_success_only_opens_workbook_on_yes(tmp_path, monkeypatch, open_file):
+    from spt_desktop import app_sedotan_kkp
+
+    result = tmp_path / 'merged.xlsx'
+    result.touch()
+    root = object()
+    opened = []
+
+    def prompt(title, message, *, parent, default):
+        assert title == 'Merge Sedotan KKP'
+        assert message == 'berhasil merge, buka?'
+        assert parent is root and default == 'no'
+        return open_file
+
+    monkeypatch.setattr(app_sedotan_kkp.messagebox, 'askyesno', prompt)
+    monkeypatch.setattr(app_sedotan_kkp.os, 'startfile', opened.append, raising=False)
+
+    app_sedotan_kkp.show_merge_result(root, result, True)
+
+    assert opened == ([str(result)] if open_file else [])
+
+
+def test_merge_table_replaces_sample_rows_without_changing_format_or_formulas():
+    from spt_desktop.sedotan_kkp_projection import write_table
+
+    sheet = Workbook().active
+    sheet.append(('Nomor', 'Nilai'))
+    sheet.append(('sample', 100))
+    sheet.append(('sample', 200))
+    sheet['A2'].font = Font(bold=True)
+    sheet['B2'].number_format = '#,##0'
+    sheet['B4'] = '=SUM(B2:B3)'
+    sheet.add_table(Table(displayName='DataSintetis', ref='A1:B3'))
+
+    write_table(sheet, ('Nomor', 'Nilai'), [('00123', 0)])
+
+    assert sheet['A2'].value == '00123'
+    assert sheet['A2'].data_type == 's'
+    assert sheet['B2'].value == 0
+    assert sheet['A3'].value is None and sheet['B3'].value is None
+    assert sheet['A2'].font.bold
+    assert sheet['B2'].number_format == '#,##0'
+    assert sheet['B4'].value == '=SUM(B2:B3)'
+    assert sheet.tables['DataSintetis'].ref == 'A1:B3'
+
+
+def test_merge_table_refuses_overflow_without_clearing_first():
+    from spt_desktop.sedotan_kkp_projection import write_table
+
+    sheet = Workbook().active
+    sheet.append(('Nomor', 'Nilai'))
+    sheet.append(('keep', 100))
+    sheet.add_table(Table(displayName='DataSintetis', ref='A1:B2'))
+
+    with pytest.raises(ValueError):
+        write_table(sheet, ('Nomor', 'Nilai'), [('first', 1), ('second', 2)])
+
+    assert sheet['A2'].value == 'keep'
+
+
+@pytest.mark.parametrize('rank', [(0, ''), (1, '2')])
+def test_ppn_projection_writes_only_available_induk_values(rank):
+    from datetime import date
+    from types import SimpleNamespace
+
+    from spt_desktop.sedotan_kkp_projection import _project_ppn
+
+    source = Workbook()
+    induk = source.active
+    induk.title = 'INDUK'
+    induk['B22'] = 'Jumlah seluruh penyerahan barang dan jasa (I.A + I.B)'
+    induk['B43'] = 'PPN kurang atau (lebih) bayar (III.A - III.B - III.C - III.D)'
+    induk['E22'] = 100
+    induk['E44'] = 25
+    induk['E45'] = 0
+    induk['G17'] = 90
+    target = Workbook().active
+    target['D27'] = 123
+
+    rows = list(_project_ppn(SimpleNamespace(workbook=source, rank=rank), target, date(2025, 1, 1), 4))
+
+    assert rows == []
+    assert target['D6'].value == 100
+    assert target['D22'].value == (25 if rank[0] else None)
+    assert target['D23'].value == (0 if rank[0] else None)
+    assert target['D27'].value is None
+
+
+def test_missing_or_corrupt_sedotan_is_not_loaded(tmp_path: Path):
+    from spt_desktop.sedotan_kkp import read_sources
+
+    month = tmp_path / 'SPT Masa 21'
+    month.mkdir()
+    (month / 'SPT_21_Januari 2025_Normal.xlsx').write_bytes(b'broken')
+    assert read_sources(tmp_path, '0000000000000001', 2025) == {}
+
+
+def _write_masa21(scope, model, amount):
+    from coretax_exporter import workbook_proof
+
+    run = fixture_run()
+    run['records'] = [run['records'][2]]
+    run['records'][0]['meta']['Model SPT'] = model
+    run['complete'] = True
+    workbook = Workbook()
+    workbook.active.title = 'Induk'
+    workbook.active['B12'] = 'PPH PASAL 21 YANG DIPOTONG'
+    workbook.active['B26'] = 'PAJAK PENGHASILAN PASAL 26 YANG DIPOTONG'
+    workbook.active['D12'] = amount
+    workbook.properties.identifier = json.dumps(workbook_proof(run))
+    folder = scope / 'SPT Masa 21'
+    folder.mkdir(exist_ok=True)
+    workbook.save(folder / f'SPT_21_Januari 2025_{model}.xlsx')
+    workbook.close()
+
+
+def test_newest_corrupt_spt_does_not_fall_back_to_normal(tmp_path):
+    from spt_desktop.sedotan_kkp import read_sources
+
+    _write_masa21(tmp_path, 'Normal', 600)
+    key = ('PPh Pasal 21/26', 1)
+    sources = read_sources(tmp_path, '0000000000000001', 2025)
+    assert sources[key].workbook['Induk']['D12'].value == 600
+    sources[key].workbook.close()
+    (tmp_path / 'SPT Masa 21' / 'SPT_21_Januari 2025_Amendment 002.xlsx').write_bytes(b'corrupt')
+    assert read_sources(tmp_path, '0000000000000001', 2025) == {}
+
+
+def test_equally_ranked_amendments_leave_period_blank(tmp_path):
+    from spt_desktop.sedotan_kkp import read_sources
+
+    _write_masa21(tmp_path, 'Normal', 600)
+    _write_masa21(tmp_path, 'Amendment 002', 200)
+    _write_masa21(tmp_path, 'Pembetulan 2', 100)
+
+    assert read_sources(tmp_path, '0000000000000001', 2025) == {}
+
+
+@pytest.mark.parametrize('newer_on_disk', [False, True])
+def test_resume_blocks_missing_or_conflicting_latest_return(tmp_path, newer_on_disk):
+    from coretax_resume_layout import AUDIT_HEADERS, INDEX_HEADERS, LABELS
+    from spt_desktop.sedotan_kkp import read_sources
+
+    _write_masa21(tmp_path, 'Normal', 600)
+    if newer_on_disk:
+        _write_masa21(tmp_path, 'Amendment 002', 0)
+    workbook = Workbook()
+    summary = workbook.active
+    summary.title = 'Ringkasan'
+    summary.append(('Ringkasan',))
+    for label, value in zip(LABELS, ('0000000000000001', 2025, 'Synthetic',
+                                     'Masa/Tahun Pajak', 'COMPLETE', 1, 1, ''), strict=True):
+        summary.append((label, value))
+    index = workbook.create_sheet('Daftar SPT')
+    for column, label in enumerate(INDEX_HEADERS, 1):
+        index.cell(4, column, label)
+    index.append((1, 'PPh Pasal 21/26', None, 'Januari 2025', 'Amendment 002',
+                  None, 'Different receipt number', None, 'OK', 1))
+    audit = workbook.create_sheet('Audit')
+    for column, label in enumerate(AUDIT_HEADERS, 1):
+        audit.cell(3, column, label)
+    workbook.save(tmp_path / 'resume.xlsx')
+    workbook.close()
+
+    assert read_sources(tmp_path, '0000000000000001', 2025) == {}
+
+
+def _template(path):
+    from spt_desktop import sedotan_kkp_badan as badan
+    from spt_desktop import sedotan_kkp_projection as projection
+    from openpyxl.utils.cell import get_column_letter
+
+    headers = {
+        'Kredit': badan._CREDIT, 'Aset': badan._ASSETS, 'Afiliasi': badan._AFFILIATES,
+        'Jamuan': badan._ENTERTAINMENT, 'BP 21': projection.BP21_HEADERS,
+        'Faktur': projection.INVOICE_HEADERS, 'Sumber': projection.SOURCE_HEADERS,
+    }
+    for name in ('BP 23', 'BP 4(2)', 'BP 26'):
+        headers[name] = projection.UNIFICATION_HEADERS
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for number, name in enumerate(projection.SHEETS, 1):
+        sheet = workbook.create_sheet(name)
+        if name in headers:
+            for col, caption in enumerate(headers[name], 2):
+                sheet.cell(3, col, caption)
+                sheet.cell(4, col, 'sample')
+            end = get_column_letter(len(headers[name]) + 1)
+            sheet.add_table(Table(displayName=f'Data{number}', ref=f'B3:{end}{40 if name == "Sumber" else 4}'))
+    workbook['Induk']['B4'] = 'Nama'
+    workbook['Induk']['D4'] = 'NPWP'
+    workbook['Induk']['C4'] = 'Sample Name'
+    workbook['PPh 21']['D15'] = 800
+    workbook['PPh 21']['E15'] = 900
+    workbook['PPh 21']['E17'] = '=E14-E15-E16'
+    workbook['PPh 21']['P15'] = '=SUM(D15:O15)'
+    workbook['PPh 21']['D15'].number_format = '#,##0'
+    workbook['PPh 21'].freeze_panes = 'D5'
+    workbook.save(path)
+    workbook.close()
+
+
+def test_merge_publishes_new_workbook_from_latest_intact_spt(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    _write_masa21(scope, 'Normal', 600)
+    _write_masa21(scope, 'Amendment 002', 0)
+    template, output = tmp_path / 'template.xlsx', tmp_path / 'merge.xlsx'
+    _template(template)
+    original = template.read_bytes()
+
+    merge_sedotan(scope, template, output)
+
+    assert template.read_bytes() == original
+    workbook = load_workbook(output)
+    try:
+        sheet = workbook['PPh 21']
+        assert sheet['D15'].value == 0
+        assert sheet['E15'].value is None
+        assert sheet['E17'].value == '=IF(ISNUMBER(Sumber!C5),E14-E15-E16,"")'
+        assert sheet['P15'].value == '=SUM(D15:O15)'
+        assert sheet['D15'].number_format == '#,##0'
+        assert sheet.freeze_panes == 'D5'
+        assert workbook['Induk']['C4'].value is None
+        assert workbook['Sumber']['E4'].value == 'Pembetulan'
+        assert workbook['Sumber']['F4'].value == 2
+        assert workbook['BP 21']['B4'].value is None
+    finally:
+        workbook.close()
+    published = output.read_bytes()
+    with pytest.raises(ValueError):
+        merge_sedotan(scope, template, output)
+    assert output.read_bytes() == published
+
+
+def test_merge_clears_template_when_no_return_is_available(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    template, output = tmp_path / 'template.xlsx', tmp_path / 'merge.xlsx'
+    _template(template)
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output)
+    try:
+        assert workbook['Induk']['C4'].value is None
+        assert workbook['Induk']['E4'].value is None
+        assert workbook['PPh 21']['D15'].value is None
+        assert workbook['PPh 21']['P15'].value == '=IF(COUNT(Sumber!C4:C15),SUM(D15:O15),"")'
+        assert workbook['Sumber']['B4'].value is None
+    finally:
+        workbook.close()

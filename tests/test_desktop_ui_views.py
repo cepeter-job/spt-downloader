@@ -35,7 +35,8 @@ def shell():
             on_faktur=lambda: calls.append('faktur'), on_mpn=lambda: calls.append('mpn'),
             on_kkp=lambda: calls.append('kkp'), on_kkp_ews=lambda: calls.append('kkp_ews'),
             on_kkp_ews_upload=lambda: calls.append('kkp_ews_upload'),
-            on_audit_program=lambda: calls.append('audit_program'))
+            on_audit_program=lambda: calls.append('audit_program'),
+            on_merge_sedotan=lambda: calls.append('merge_sedotan'))
         view.pack(fill='both', expand=True)
         root.geometry('1120x800')
         settle(root)
@@ -69,13 +70,14 @@ def test_shell_has_one_real_heading_and_action_buttons(shell):
     assert tuple(button.cget('text') for button in view._tool_buttons) == tuple(
         copy_text(key) for key in (
             'tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews',
-            'tools.kkp_ews_upload', 'tools.audit_program'))
+            'tools.kkp_ews_upload', 'tools.audit_program', 'tools.merge_sedotan'))
     assert all(button.winfo_ismapped() for button in view._tool_buttons)
     assert calls == []
     view.kkp_ews_upload_button.invoke()
     assert calls == ['kkp_ews_upload']
+    view.merge_sedotan_button.invoke()
     view.start_button.invoke()
-    assert calls == ['kkp_ews_upload', 'start']
+    assert calls == ['kkp_ews_upload', 'merge_sedotan', 'start']
 
 
 def test_kkp_replacement_preview_replaces_rows_and_requests_consent_again(shell):

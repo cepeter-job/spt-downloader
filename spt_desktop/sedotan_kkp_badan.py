@@ -1,0 +1,206 @@
+"""Corporate SPT mappings into KKP Gabungan input cells."""
+
+from datetime import date
+import re
+
+from coretax_template_cells import _parse_percent_rate
+
+from spt_desktop.sedotan_kkp_projection import (
+    _blocks, _bound_form, _date, _form, _formula_blank, _get, _id, _numbered, _put, _value, write_table,
+)
+
+_CREDIT = ('No. bukti', 'Tanggal', 'Jenis pajak', 'DPP', 'Kredit PPh',
+           'Pemotong atau pemungut', 'NPWP', 'Baris')
+_ASSETS = ('Kelompok', 'Kode', 'Jenis harta', 'Perolehan', 'Biaya perolehan', 'Buku awal',
+           'Penyusutan', 'Komersial', 'Fiskal', 'Keterangan', 'Baris')
+_AFFILIATES = ('Nama pihak', 'Negara', 'Transaksi', 'Nilai transaksi', 'NPWP atau TIN',
+               'Bentuk hubungan', 'Kegiatan usaha', 'Metode', 'Alasan', 'Baris')
+_ENTERTAINMENT = ('Tanggal', 'Jenis', 'Nilai', 'Perusahaan', 'Tempat', 'Alamat', 'Relasi usaha',
+                  'Jabatan', 'Bidang usaha', 'Deskripsi', 'Baris')
+
+
+def _matching_rows(sheet, label, col='A'):
+    return [cell.row for cell in sheet[col] if isinstance(cell.value, str)
+            and cell.value.strip().casefold() == label.casefold()] if sheet is not None else []
+
+
+def _label_value(sheet, label, column):
+    rows = _matching_rows(sheet, label)
+    return _value(sheet, f'{column}{rows[0]}') if len(rows) == 1 else None
+
+
+def _region(sheet, top, bottom, left, width, values):
+    values = list(values)
+    if len(values) > bottom - top + 1:
+        raise ValueError('Corporate SPT data exceed the KKP template capacity')
+    for offset, row in enumerate(range(top, bottom + 1)):
+        values_for_row = values[offset] if offset < len(values) else (None,) * width
+        for column, value in enumerate(values_for_row, left):
+            _put(sheet.cell(row, column), value)
+
+
+def _table_records(sheet, header_col, header, field_order, *, key='A', test=_numbered):
+    for row in _blocks(sheet, header_col, header, key=key, test=test):
+        yield row, _get(sheet, row, field_order)
+
+
+def _credits(credit):
+    rows = []
+    base = None
+    entries = list(_table_records(
+        credit, 'G', 'BUKTI POTONG/SSP/SSPCP - NOMOR', 'GHDEFBC'))
+    for row, (doc, day, tax, basis, amount, name, identity) in entries:
+        rows.append((_id(doc), _date(day), tax, basis, amount, name, _id(identity), row))
+    headings = _matching_rows(credit, 'B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN')
+    if len(headings) == 1:
+        totals = [row for row in _matching_rows(credit, 'JUMLAH') if row > headings[0]]
+        if len(totals) == 1:
+            base = _value(credit, f'E{totals[0]}')
+    return rows, base
+
+
+def _assets(asset):
+    group = None
+    for row in range(1, asset.max_row + 1 if asset is not None else 1):
+        heading = _value(asset, f'A{row}')
+        if isinstance(heading, str):
+            match = re.fullmatch(r'HARTA BERWUJUD KELOMPOK ([1-4])', heading.strip())
+            if match:
+                group = int(match[1])
+            elif heading.startswith(('HARTA ', 'JUMLAH', 'SELISIH')):
+                group = None
+        if group is not None and _numbered(heading):
+            kind, date_text, cost, book, commercial, fiscal, depreciation, note = _get(asset, row, 'BCDEFGHI')
+            if kind is not None and date_text is not None:
+                yield (group, _id(heading), kind, _date(date_text, '%m-%Y'), cost, book, depreciation,
+                       commercial, fiscal, note, row)
+
+
+def _affiliates(sheet):
+    for row, values in _table_records(sheet, 'A', 'Nama', 'ACFGBDEHI', test=bool):
+        name, country, kind, amount, identity, relationship, activity, method, rationale = values
+        if amount is not None and kind is not None:
+            yield name, country, kind, amount, _id(identity), relationship, activity, method, rationale, row
+
+
+def _entertainment(sheet):
+    for row, values in _table_records(sheet, 'A', 'TANGGAL PEMBERIAN ENTERTAINMENT', 'ADEHBCFGIJ',
+                                      test=bool):
+        day, *rest = values
+        if rest[1] is not None:
+            yield (_date(day), *rest, row)
+
+
+def _account_values(target, source):
+    values = {}
+    if source is not None and _get(source, 1, 'ABC') == ('KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL'):
+        for row in range(2, source.max_row + 1):
+            code = _id(_value(source, f'A{row}'))
+            if isinstance(code, str) and re.fullmatch(r'[0-9]{4}', code):
+                values[code] = _get(source, row, 'CDEFGHIJ')
+    for row in range(6, 101):
+        code = _value(target, f'B{row}')
+        if not isinstance(code, str) or not re.fullmatch(r'[0-9]{4}', code):
+            continue
+        columns = 8 if row <= 39 else 1
+        entries = values.get(code, (None,) * 8)
+        for column, value in enumerate(entries[:columns], 4):
+            _put(target.cell(row, column), value)
+
+
+def _debt_and_capital(target, source):
+    debt_totals = [row for row in _matching_rows(source, 'JUMLAH') if
+                   _value(source, f'P{row}') is not None]
+    debt = debt_totals[0] if len(debt_totals) == 1 else None
+    capital = [_matching_rows(source, label) for label in
+               ('Modal Saham', 'Agio Saham', 'Laba Ditahan', 'Saldo Laba')]
+    # Capital labels are followed by the interest-free loan line and total.
+    total = [row for row in _matching_rows(source, 'JUMLAH') if _value(source, f'O{row}') is None
+             and _value(source, f'N{row}') is not None]
+    columns = list(zip('DEFGHIJKLMNOP', 'BCDEFGHIJKLMN'))
+    for target_row, (debt_col, capital_col) in enumerate(columns, 34):
+        values = [_value(source, f'{debt_col}{debt}') if debt else None,
+                  _value(source, f'{capital_col}{total[0]}') if len(total) == 1 else None]
+        values.extend(_value(source, f'{capital_col}{rows[0]}') if len(rows) == 1 else None
+                      for rows in capital)
+        for column, value in enumerate(values, 3):
+            _put(target.cell(target_row, column), value)
+
+
+def _modal(target, equity, debt, foreign, year):
+    shareholders = ((name, job, country, _id(identity), amount, share, dividend)
+                    for _, (name, job, country, identity, amount, share, dividend) in _table_records(
+                        equity, 'G', 'Modal Disetor / NILAI (Rp)', 'BFDEGHI'))
+    related_debt = ((name, country, year, amount, interest, claim, _id(identity))
+                    for _, (name, country, year, amount, interest, claim, identity) in _table_records(
+                        equity, 'G', 'UTANG / NILAI (Rp)', 'BCHGIJD'))
+    _region(target, 6, 11, 2, 7, shareholders)
+    _region(target, 16, 24, 2, 7, related_debt)
+    loan = [row for row in _blocks(foreign, 'J', 'POKOK UTANG (Rp) / AKHIR TAHUN')]
+    if len(loan) > 1:
+        raise ValueError('Foreign loans exceed the KKP template capacity')
+    row = loan[0] if loan else 0
+    debt_values = _get(foreign, row, 'BGHIJN') if row else (None,) * 6
+    rate = _value(foreign, f'M{row}') if row else None
+    converted, valid = _parse_percent_rate(rate)
+    _region(target, 29, 29, 2, 7, [(*debt_values, converted if valid else rate)])
+    starts, ends, currency, purpose = _get(foreign, row, 'KLEP') if row else (None,) * 4
+    for column, value in (('C30', _date(starts)), ('E30', _date(ends)), ('F30', currency), ('G30', purpose)):
+        _put(target[column], value)
+    for month in range(1, 13):
+        _put(target.cell(33 + month, 2), date(year, month, 1))
+    _debt_and_capital(target, debt)
+
+
+def _final_and_losses(target, annual, year):
+    final = _form(annual, 'L4')
+    final_rows = [row for row in _blocks(final, 'C', 'KODE OBJEK PAJAK', key='C',
+                                        test=lambda value: isinstance(value, str)
+                                        and bool(re.fullmatch(r'[0-9]{2}-[0-9]{3}-[0-9]{2}', value)))]
+    def final_entry(row):
+        name, code, basis, rate, tax = _get(final, row, 'BCEFG')
+        fraction, valid = _parse_percent_rate(rate)
+        return name, code, basis, fraction if valid else None, tax
+
+    _region(target, 34, 34, 2, 5, (final_entry(row) for row in final_rows))
+    losses = _form(annual, 'L7')
+    by_year = {}
+    for row in _blocks(losses, 'A', 'NO.'):
+        fiscal_year = _value(losses, f'B{row}')
+        text = _id(fiscal_year)
+        if isinstance(text, str) and re.fullmatch(r'[0-9]{4}', text):
+            by_year[int(text)] = (int(text), *_get(losses, row, 'CHI'), 'L7')
+    _region(target, 38, 41, 2, 5, (by_year.get(yr, (None,) * 5) for yr in range(year - 3, year + 1)))
+    _put(target['D37'], f'Dipakai {year}')
+    _put(target['E37'], f'Untuk {year + 1}')
+
+
+def populate_badan(output, annual, year):
+    target = output['Badan']
+    induk = _bound_form(annual, 'Induk', {'A17': 'Penghasilan Neto Fiskal sebelum Fasilitas Pajak',
+                                        'A26': 'PPh yang Kurang/Lebih Bayar'})
+    credit, asset, debt = (_form(annual, name) for name in ('L3', 'L9', 'L11-B'))
+    credits, base = _credits(credit)
+    _account_values(output['Akun'], _form(annual, 'L1-D'))
+    write_table(output['Kredit'], _CREDIT, credits)
+    write_table(output['Aset'], _ASSETS, list(_assets(asset)))
+    write_table(output['Afiliasi'], _AFFILIATES, list(_affiliates(_form(annual, 'L10-A'))))
+    write_table(output['Jamuan'], _ENTERTAINMENT, list(_entertainment(_form(annual, 'L11-A'))))
+    _modal(output['Modal'], _form(annual, 'L2'), debt, _form(annual, 'L11-C'), year)
+    _final_and_losses(target, annual, year)
+    for row, source in {17: 17, 18: 18, 19: 19, 20: 21, 21: 22, 22: 23, 23: 24, 24: 26, 26: 14}.items():
+        _put(target[f'D{row}'], _value(induk, f'B{source}'))
+    cost_rows = _matching_rows(debt, 'Biaya Pinjaman Yang Tidak Dapat Diperhitungkan', 'E')
+    finance_cost = _value(debt, f'E{cost_rows[0] + 2}') if len(cost_rows) == 1 else None
+    advance = _form(annual, 'L6')
+    for address, value in {
+            'D27': base, 'D28': _label_value(asset, 'JUMLAH PENYUSUTAN FISKAL', 'H'),
+            'D29': _label_value(asset, 'JUMLAH PENYUSUTAN KOMERSIAL', 'H'),
+            'D32': finance_cost, 'C44': _value(advance, 'B3'), 'C45': _value(advance, 'B8'),
+    }.items():
+        _put(target[address], value)
+    if annual is None:
+        for sheet in (target, output['Modal']):
+            for row in sheet.iter_rows():
+                for cell in row:
+                    _formula_blank(cell, 'ISNUMBER(Sumber!$C$40)')
