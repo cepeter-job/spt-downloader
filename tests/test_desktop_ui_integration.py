@@ -1,6 +1,7 @@
 """Windows runner contracts for the approved UI shell; synthetic jobs only."""
 import gc
 import json
+import threading
 import time
 
 import pytest
@@ -3747,6 +3748,7 @@ def test_audit_program_stop_and_close_cancel_an_in_flight_resume_read(window):
     root.update()
     editor = app._audit_program_window
     events = []
+    release_retirement = threading.Event()
 
     def slow_read(npwp, year, *, cancelled=lambda: False):
         # The reader passes a cancellation predicate (Event.is_set), not the
@@ -3754,6 +3756,9 @@ def test_audit_program_stop_and_close_cancel_an_in_flight_resume_read(window):
         events.append(cancelled)
         while not cancelled():
             time.sleep(0.05)
+        # Keep the outer read/retirement thread alive after Stop so the app
+        # cannot overlap a new worker/stdout owner with unresolved cleanup.
+        release_retirement.wait(timeout=5)
         return [], 'period'
 
     controller.read_resume_rows = slow_read
@@ -3766,6 +3771,19 @@ def test_audit_program_stop_and_close_cancel_an_in_flight_resume_read(window):
     root.update()
     assert events[0]()
     assert not editor._state.busy
+    # While the cancelled read/retirement thread is still alive, a new read is
+    # fenced instead of overlapping the old owned process/stdout cleanup.
+    editor.suggest_button.invoke()
+    root.update()
+    assert len(events) == 1
+    assert editor.status.get() == copy_text('audit_program.suggest.error')
+    release_retirement.set()
+    deadline = time.monotonic() + 2
+    while getattr(app, '_resume_read_threads', []) and time.monotonic() < deadline:
+        time.sleep(0.02)
+        root.update()
+    root.update()
+    assert not app._resume_read_threads
     # A second read is cancelled and reaped when the editor closes.
     editor.suggest_button.invoke()
     root.update()

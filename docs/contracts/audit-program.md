@@ -479,8 +479,9 @@ off the Tk thread: the app validates the operator scope, spawns one
 short-lived owned worker on a daemon thread outside the main job lifecycle
 (refusing while a job is active; the pending read is a cancellable editor
 phase whose visible Stop button reaches the same cancellation path as
-close/disposal; a newer read, Stop, close or disposal cancels it and stale
-outcomes are discarded),
+close/disposal; Stop, close or disposal cancels it, stale outcomes are
+discarded, and a replacement read is fenced until the cancelled outer
+read/retirement thread is reaped),
 and the worker derives the
 `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
 scope with the shared safe directory checks (never an arbitrary path,
@@ -493,9 +494,11 @@ the declared record count against the physical rows actually present, and
 one row past the declared extent (physical data there refuses instead of
 being silently truncated by the bounded range), scans the same locked
 worksheet XML for `Daftar SPT` and `Ringkasan` physical extents (the only
-approved `Ringkasan` column-C extension is the single MPN declaration row
-validated by `read_resume_mpn`; unrelated out-of-range cells refuse), and
-streams parsed `Daftar SPT` index rows in self-describing chunks — every chunk declares the
+approved `Ringkasan` column-C extension is the single bounded MPN declaration
+row; its literal filename/status/scope and exact external hyperlink target,
+relationship and `'MPN'!A1` location are validated on the same locked archive
+without normal-mode workbook materialization; unrelated out-of-range cells
+refuse), and streams parsed `Daftar SPT` index rows in self-describing chunks — every chunk declares the
 total row count, chunk count, its own index and the year basis, each row
 must match the reviewed `{tax, period?, amendment?}` schema, and the
 controller fails closed on malformed, oversize, duplicate, out-of-order,
@@ -516,10 +519,13 @@ cancellation predicate; after `ensure_runtime` returns, the reader re-checks
 both Stop and the deadline and refuses before spawning), collection, the
 terminal wait (bounded and cancellation-aware: a Stop during the wait
 refuses instead of blocking), the post-terminal drain (which also observes
-cancellation) and exit. Retirement closes the owned stdin/stdout pipes,
-kills and re-waits after a timeout, drains and joins the stdout reader
-thread on the background read thread, records cleanup failure instead of
-silently swallowing it, and confirms process/reader termination.
+cancellation) and exit. Retirement closes stdin, kills and re-waits after a
+timeout, drains and joins the stdout reader before closing its pipe on the
+background read thread, records cleanup failure instead of silently
+swallowing it, and confirms process/reader termination. A failed retirement
+fails the collector instead of recording `COMPLETE`; the app fences an
+overlapping replacement read until the cancelled outer read/retirement
+thread is reaped.
 Masa text becomes a period only for unambiguous single-month
 forms; ranges, annual years and multi-year text are omitted, and
 submission-basis receipts present no masa gaps. A failed read delivers an

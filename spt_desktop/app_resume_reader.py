@@ -95,6 +95,8 @@ class _ResumeReadMixin:
             raise ValueError('Saran dari data belum dapat dijalankan sekarang.')
         self._ensure_resume_scope_traces()
         self._cancel_resume_read()
+        if any(thread.is_alive() for thread in getattr(self, '_resume_read_threads', [])):
+            raise ValueError('Pembacaan resume sebelumnya masih dihentikan; coba lagi setelah selesai.')
         scope_generation = getattr(self, '_resume_scope_generation', 0)
         cancelled = threading.Event()
         self._resume_read_cancel = cancelled

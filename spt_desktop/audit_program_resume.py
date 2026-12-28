@@ -9,6 +9,7 @@ layout must prove the requested NPWP/year, and the parsed index rows stream
 to the controller in bounded, self-describing chunks. This mode is strictly
 read-only: no browser, no Coretax access and no writes.
 """
+import posixpath
 import re
 
 from openpyxl import load_workbook
@@ -98,6 +99,8 @@ def resolve_resume_path(npwp, year):
 _WORKBOOK_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 _PACKAGE_REL_NS = '{http://schemas.openxmlformats.org/package/2006/relationships}'
 _OFFICE_DOCUMENT_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'
+_OFFICE_REL_NS = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+_HYPERLINK_REL_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink'
 
 
 def _zip_xml(archive, name, maximum):
@@ -203,19 +206,49 @@ def _scan_sheet_extent(sheet, *, last_row, max_column, extra_column=None, extra_
                                      extra_column=extra_column, extra_row=extra_row)
 
 
-def _verify_sheet_extent(source, record_count, mpn_row=None):
+def _verify_mpn_hyperlink_xml(archive, sheet, sheet_part, row, filename):
+    """Validate the bounded Ringkasan C-row hyperlink relationship."""
+    ref = f'C{row}'
+    links = [hyperlink for hyperlink in sheet.iter(_WORKBOOK_NS + 'hyperlink')
+             if hyperlink.get('ref') == ref]
+    if len(links) != 1:
+        raise ValueError('MPN resume link is missing or changed')
+    link = links[0]
+    relationship_id = link.get(_OFFICE_REL_NS + 'id')
+    if (link.get('location') != "'MPN'!A1" or not relationship_id):
+        raise ValueError('MPN resume link is missing or changed')
+
+    sheet_path = sheet_part.lstrip('/')
+    relationships_name = posixpath.join(
+        posixpath.dirname(sheet_path), '_rels',
+        posixpath.basename(sheet_path) + '.rels')
+    relationships = _zip_xml(archive, relationships_name, _MAX_MEMBER_BYTES)
+    matches = [item for item in relationships.findall(_PACKAGE_REL_NS + 'Relationship')
+               if item.get('Id') == relationship_id]
+    if len(matches) != 1:
+        raise ValueError('MPN resume link is missing or changed')
+    relationship = matches[0]
+    if (relationship.get('Type') != _HYPERLINK_REL_TYPE
+            or relationship.get('TargetMode') != 'External'
+            or relationship.get('Target') != filename):
+        raise ValueError('MPN resume link is missing or changed')
+
+
+def _verify_sheet_extent(source, record_count, mpn=None):
     """Refuse data outside the declared administrative sheet extents.
 
     Scans actual worksheet XML on the same locked stream; declared
     dimensions and row iteration alone cannot prove there are no extra rows
-    after gaps or no cells outside the approved columns. ``mpn_row`` is the
-    single validated Ringkasan MPN declaration row, whose approved contract
-    adds column C for the MPN filename/hyperlink; no other out-of-range cell
-    is accepted.
+    after gaps or no cells outside the approved columns. ``mpn`` is the
+    single validated Ringkasan MPN declaration row/filename, whose approved
+    contract adds column C for the MPN filename/hyperlink; no other
+    out-of-range cell is accepted.
     """
     from zipfile import BadZipFile, ZipFile
     from zlib import error as ZlibError
 
+    mpn_row = mpn['row'] if mpn else None
+    mpn_filename = mpn['filename'] if mpn else None
     daftar_last = 4 + record_count
     # Ringkasan layout: labels occupy rows 2-9 (v1) or 4-11 (legacy), fixed
     # rows 1/11/13 are used, counts+mapping occupy from row 14 onward, and an
@@ -229,7 +262,11 @@ def _verify_sheet_extent(source, record_count, mpn_row=None):
     try:
         with ZipFile(source) as archive:
             daftar = _load_sheet_xml(archive, 'Daftar SPT')
-            ringkasan = _load_sheet_xml(archive, 'Ringkasan')
+            ringkasan_part = _sheet_part_name(archive, 'Ringkasan')
+            ringkasan = _zip_xml(archive, ringkasan_part, _MAX_MEMBER_BYTES)
+            if mpn_row is not None:
+                _verify_mpn_hyperlink_xml(archive, ringkasan, ringkasan_part,
+                                         mpn_row, mpn_filename)
     except (BadZipFile, ZlibError, OSError, KeyError) as error:
         raise ValueError('resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.') from error
     _scan_sheet_extent(daftar, last_row=daftar_last, max_column=11)
@@ -303,14 +340,29 @@ def _resume_rows(workbook, record_count):
     return rows
 
 
-def _resume_mpn_row(workbook):
-    """Return the single Ringkasan MPN declaration row, if present."""
+def _read_mpn_declaration(workbook, scope):
+    """Read and validate the bounded Ringkasan MPN declaration values."""
     sheet = workbook['Ringkasan']
-    rows = [row[0].row for row in sheet.iter_rows(min_row=14, min_col=1, max_col=1)
-            if row[0].value == 'MPN']
-    if len(rows) > 1:
+    last_row = 15 + scope['record_count']
+    matches = [row for row in sheet.iter_rows(min_row=14, max_row=last_row,
+                                             min_col=1, max_col=3)
+               if row and row[0].value == 'MPN']
+    if not matches:
+        return None
+    if len(matches) != 1:
         raise ValueError('MPN resume declaration is duplicated')
-    return rows[0] if rows else None
+    cells = matches[0]
+    if len(cells) < 3 or cells[0].row is None:
+        raise ValueError('MPN resume declaration is invalid')
+    status_cell, filename_cell = cells[1], cells[2]
+    filename = filename_cell.value
+    status = status_cell.value
+    expected_filename = f"MPN_{scope['year']}.xlsx"
+    if (filename_cell.data_type != 's' or not isinstance(filename, str)
+            or filename != expected_filename
+            or status not in ('PENDING', 'PARTIAL', 'COMPLETE')):
+        raise ValueError('MPN resume declaration is invalid')
+    return {'row': cells[0].row, 'filename': filename}
 
 
 def _read_verified_rows(npwp, year):
@@ -321,11 +373,7 @@ def _read_verified_rows(npwp, year):
         # so a concurrent replacement cannot slip between the two opens.
         _verify_workbook_bounds(stream)
         stream.seek(0)
-        # Normal (non-read-only) parsing is hyperlink-capable: ReadOnlyCell
-        # exposes no hyperlink object for the validated MPN declaration. The
-        # same locked stream, ZIP member/total bounds, row cap and text cap
-        # remain the resource bound; this worker mode never writes the workbook.
-        workbook = load_workbook(stream, read_only=False)
+        workbook = load_workbook(stream, read_only=True)
         try:
             scope = summary_scope(workbook)
             if scope['npwp'] != npwp or scope['year'] != int(year):
@@ -334,19 +382,14 @@ def _read_verified_rows(npwp, year):
                 raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
             rows = _resume_rows(workbook, scope['record_count'])
             year_basis = scope['year_basis']
-            mpn_row = _resume_mpn_row(workbook)
-            if mpn_row is not None:
-                # Validate the existing MPN declaration contract (status,
-                # filename, scope and hyperlink) before allowing its column C.
-                from coretax_mpn_export import read_resume_mpn
-                read_resume_mpn(workbook)
+            mpn = _read_mpn_declaration(workbook, scope)
         finally:
             workbook.close()
-        # The XML extent scan proves no physical data exists outside the
-        # declared A-K / row range on the exact same locked bytes, including
-        # rows after gaps that row iteration would never visit.
+        # The XML extent/relationship scan proves no physical data exists
+        # outside the declared A-K / row range and validates the MPN hyperlink
+        # on the exact same locked bytes, including rows after gaps.
         stream.seek(0)
-        _verify_sheet_extent(stream, scope['record_count'], mpn_row=mpn_row)
+        _verify_sheet_extent(stream, scope['record_count'], mpn=mpn)
         return rows, year_basis
 
 
