@@ -1142,11 +1142,13 @@ def _observe_dom_rpc_delay(owner, selector, *, stage, ordinal, max_page_size,
                            duration_ms=(_diagnostic_clock()-started)*1000)
 
 
-def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100):
+def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100,
+                  on_page_progress=None):
     """Baca tabel dengan Stop, batas halaman dan batas waktu satu tabel."""
     with ExitStack() as resources:
         result = _capture_table(page, table, ordinal, max_pages, check_cancel,
-                                max_page_size=max_page_size, resources=resources)
+                                max_page_size=max_page_size, resources=resources,
+                                on_page_progress=on_page_progress)
     # Disposal is allowed during Stop, but must not authorize a successful
     # return (or another capture probe) if cancellation arrived during it.
     _check_cancel(check_cancel)
@@ -1948,7 +1950,8 @@ def _capture_table_accept_page(page, table, cursor, container_handle, state, res
     return result['complete'], capture_deadline
 
 
-def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources,
+                   on_page_progress=None):
     prepared = _prepare_table_capture(
         page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
     if prepared is None:
@@ -1978,6 +1981,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     cursor, cursor_started = _capture_table_prepare_cursor(
         container_handle, result, ordinal, max_page_size, passive_rpc_slots,
         resources, capture_deadline, check_cancel)
+    if result['complete'] and on_page_progress is not None:
+        on_page_progress(result)
     while True:
         _check_cancel(check_cancel)
         if not result['complete']:
@@ -2018,6 +2023,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
             seen, check_cancel)
         if not accepted:
             break
+        if on_page_progress is not None:
+            on_page_progress(result)
         _pace_between_pages(page, capture_deadline, check_cancel)
     return _finalize_table_result(result, container_handle, capture_deadline, check_cancel)
 
@@ -2727,14 +2734,16 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
 
 
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                  l9_expected_totals=None, financial_statement=None):
+                  l9_expected_totals=None, financial_statement=None, on_l3b_dom_progress=None):
     return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
                                l9_expected_totals=l9_expected_totals,
-                               financial_statement=financial_statement)
+                               financial_statement=financial_statement,
+                               on_l3b_dom_progress=on_l3b_dom_progress)
 
 
 def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
-                        l9_expected_totals=None, financial_statement=None):
+                        l9_expected_totals=None, financial_statement=None,
+                        on_l3b_dom_progress=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
     with diagnostics.measure('panel_ready', form_ordinal=1):
@@ -2789,11 +2798,16 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                     # must pass the bound check. Cursor renderer cost at
                     # 500 rows stays negligible versus the grid fetch.
                     max_page_size = 500
+                table_progress = None
+                if is_l3b and callable(on_l3b_dom_progress):
+                    def table_progress(table_result):
+                        on_l3b_dom_progress(table_result.get('pages'))
                 with diagnostics.measure('table', form_ordinal=len(sections) + 1, table_ordinal=i + 1) as timing:
                     form_token = _INITIAL_FORM_ORDINAL.set(len(sections) + 1)
                     try:
                         captured = capture_table(page, table, i + 1, max_pages, check_cancel=check_cancel,
-                                                 max_page_size=max_page_size)
+                                                 max_page_size=max_page_size,
+                                                 on_page_progress=table_progress)
                     finally:
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
@@ -4819,14 +4833,15 @@ def _identity_checked_packets(packets, record, scope):
 
 def _report_attachment_fallback(capture, corporate):
     if not corporate or not getattr(capture, 'l3b_api_first', False):
-        return
+        return False
     # Emit the fallback reset only after an actual L3-B attempt or progress
     # event. Earlier-tab refusals and complete DOM fallbacks must not leave a
     # stale reset or stale direct progress behind.
     if not (getattr(capture, '_l3b_api_attempted', False)
             or getattr(capture, '_l3b_api_progress_reported', False)):
-        return
+        return False
     capture.report_attachment_fallback()
+    return True
 
 
 def _masa_direct_detail_fields(manifest, detail_source, source_used, source_reason):
@@ -4982,8 +4997,14 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
-            _report_attachment_fallback(capture, corporate)
+            dom_progress = None
+            if _report_attachment_fallback(capture, corporate):
+                reporter = getattr(capture, 'report_attachment_dom_progress', None)
+                if callable(reporter):
+                    dom_progress = reporter
             options = {'l9_expected_totals': totals} if totals else {}
+            if dom_progress is not None:
+                options['on_l3b_dom_progress'] = dom_progress
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
                                     record=record, folder=folder, **options, **pdf_options)
             _reconcile_l9_dom(result, totals)

@@ -118,10 +118,13 @@ def test_500_row_turn_stop_before_accepting_embedded_rows(context):
         if page.evaluate('moves'):
             raise driver.CaptureCancelled('synthetic operator stop')
 
+    pages = []
     with pytest.raises(driver.CaptureCancelled, match='synthetic operator stop'):
         driver.capture_table(page, table, 1, 1000, max_page_size=500,
-                             check_cancel=stop)
+                             check_cancel=stop,
+                             on_page_progress=lambda result: pages.append(result['pages']))
     assert page.evaluate('moves') == 1
+    assert pages == [1]
     page.close()
 
 
