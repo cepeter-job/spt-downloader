@@ -133,8 +133,13 @@ Rules:
   Generic Masa DOM/observed-JSON page counts remain unproduced until separately
   verified; the protocol modes do not authorize guessed counters.
 - Producer and worker attachment progress messages use reviewed event-message
-  codes (`progress.attachment` / `progress.attachment_unknown_total`) so
-  packaged worker never shows generic unavailable-message fallback.
+  codes (`progress.attachment` / `progress.attachment_unknown_total` for L3-B;
+  `progress.masa_grid` / `progress.masa_grid_unknown_total` for Masa family
+  labels) so packaged worker never shows generic unavailable-message fallback.
+- Recheck cancellation and deadline after seed/page validation and immediately
+  before each Masa callback; an observed Stop or expired deadline suppresses
+  that event. Apply the same cancellation check to the whole-record fallback
+  reset at the existing fallback boundary.
 - Producer callback catches only `(RuntimeError, ValueError)`. Propagate other
   errors. Worker callback catches same pair because
   `Progress.attachment` raises only those for terminal or invalid progress.

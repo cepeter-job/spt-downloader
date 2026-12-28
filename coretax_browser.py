@@ -4817,7 +4817,7 @@ def _identity_checked_packets(packets, record, scope):
         yield packet
 
 
-def _report_attachment_fallback(capture, corporate, masa=False):
+def _report_attachment_fallback(capture, corporate, masa=False, check_cancel=None):
     if corporate:
         if not getattr(capture, 'l3b_api_first', False):
             return
@@ -4827,11 +4827,13 @@ def _report_attachment_fallback(capture, corporate, masa=False):
         if not (getattr(capture, '_l3b_api_attempted', False)
                 or getattr(capture, '_l3b_api_progress_reported', False)):
             return
+        _check_cancel(check_cancel)
         capture.report_attachment_fallback()
         return
     if masa and getattr(capture, 'masa_api_first', False):
         reporter = getattr(capture, 'report_masa_attachment_fallback', None)
         if callable(reporter):
+            _check_cancel(check_cancel)
             reporter()
 
 
@@ -4988,7 +4990,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
-            _report_attachment_fallback(capture, corporate, masa)
+            _report_attachment_fallback(capture, corporate, masa, check_cancel)
             options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
                                     record=record, folder=folder, **options, **pdf_options)

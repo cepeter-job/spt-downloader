@@ -3095,6 +3095,17 @@ def _masa_grid_page_total(q, raw, expected=None):
     return n
 
 
+def _masa_page_progress_reporter(capture, role_token):
+    return lambda pages, planned: capture.report_masa_grid_progress(role_token, pages, planned)
+
+
+def _masa_emit_page_progress(capture, check_cancel, deadline, report_progress, pages, planned):
+    capture._cancel(check_cancel)
+    if time.monotonic() >= deadline or not callable(report_progress):
+        return
+    report_progress(pages, planned)
+
+
 def _masa_wait_marker(capture, guarded_evaluate, spec, total, deadline, check_cancel, set_gate):
     from coretax_json import _paginator_total
 
@@ -3166,8 +3177,8 @@ def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
         _masa_grid_page_total(q, packet, total)
         pages += 1
         set_pages(pages)
-        if callable(report_progress):
-            report_progress(pages, len(queries))
+        _masa_emit_page_progress(
+            capture, check_cancel, deadline, report_progress, pages, len(queries))
     return True, pages
 
 
@@ -3497,11 +3508,9 @@ class _MasaGridMixin:
             queries = [{**seed, 'First': first} for first in offsets]
             pages = 1
             page_total = len(queries)
-
-            def report_page_progress(page_count, planned_pages):
-                self.report_masa_grid_progress(role_token, page_count, planned_pages)
-
-            self.report_masa_grid_progress(role_token, pages, page_total)
+            report_page_progress = _masa_page_progress_reporter(self, role_token)
+            _masa_emit_page_progress(
+                self, check_cancel, deadline, report_page_progress, pages, page_total)
             dispatch_depth = getattr(self, '_masa_dispatch_active', 0)
             self._masa_dispatch_active = dispatch_depth + 1
             try:

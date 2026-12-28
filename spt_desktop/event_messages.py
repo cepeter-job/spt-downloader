@@ -672,17 +672,20 @@ def _values(event: Mapping[str, object], spec: MessageSpec) -> dict[str, str | i
     for field in spec.fields:
         if field == 'label':
             from .ui_state import ATTACHMENT_LABELS
-            value = event.get('attachment')
-            if not isinstance(value, str) or value not in ATTACHMENT_LABELS:
+            label = event.get('attachment')
+            if not isinstance(label, str) or label not in ATTACHMENT_LABELS:
                 return None
-        else:
-            value = event.get('message_version' if field == 'version' else field)
+            values[field] = label
+            continue
+        raw = event.get('message_version' if field == 'version' else field)
         if field == 'version':
-            if not isinstance(value, str) or not VERSION_PATTERN.fullmatch(value):
+            if not isinstance(raw, str) or not VERSION_PATTERN.fullmatch(raw):
                 return None
-        elif field != 'label' and (type(value) is not int or value < 0 or value > 10**12):
+            values[field] = raw
+            continue
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0 or raw > 10**12:
             return None
-        values[field] = value
+        values[field] = raw
     return values
 
 
