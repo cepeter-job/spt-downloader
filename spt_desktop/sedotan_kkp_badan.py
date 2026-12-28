@@ -236,18 +236,33 @@ def _review_badan_inputs(target):
 
 
 def _review_account_formulas(akun):
-    subtotal_checks = {
-        9: 'COUNT(D6:D8)=3', 24: 'COUNT(D12:D23)=12', 25: 'COUNT(D9,D10,D24)=3',
-        31: 'COUNT(D27:D30)=4', 37: 'COUNT(D33:D36)=4', 38: 'COUNT(D31,D37)=2',
-        39: 'COUNT(D25,D38)=2',
+    subtotals = {
+        9: 'COUNT({c}6:{c}8)=3', 24: 'COUNT({c}12:{c}23)=12', 25: 'COUNT({c}9,{c}10,{c}24)=3',
+        31: 'COUNT({c}27:{c}30)=4', 37: 'COUNT({c}33:{c}36)=4', 38: 'COUNT({c}31,{c}37)=2',
+        39: 'COUNT({c}25,{c}38)=2',
     }
+    detail_rows = {15: 148, 21: 149, 22: 150}
     for row in range(6, 40):
-        condition = subtotal_checks.get(row, f'ISNUMBER(D{row + 38})')
-        for column in range(4, 12):
-            _formula_blank(akun.cell(row, column), condition)
-    for row, account in ((148, 53), (149, 59)):
-        for column in 'DEFGHI':
-            _formula_blank(akun[f'{column}{row}'], f'ISNUMBER(D{account})')
+        if row in subtotals:
+            for column in 'DEFGHIK':
+                _formula_blank(akun[f'{column}{row}'], subtotals[row].format(c=column))
+        else:
+            _review_account_leaf(akun, row, detail_rows.get(row))
+
+
+def _review_account_leaf(akun, row, detail):
+    wp = row + 38
+    for column in 'DEF':
+        _formula_blank(akun[f'{column}{row}'], f'ISNUMBER({column}{wp})')
+    for column in 'HI':
+        _formula_blank(akun[f'{column}{row}'], f'ISNUMBER({column}{detail or wp})')
+    _formula_blank(akun[f'G{row}'], f'COUNT(D{row}:F{row})=3')
+    _formula_blank(akun[f'K{row}'], f'COUNT(G{row}:I{row})=3')
+    if detail is not None:
+        _formula_blank(akun[f'D{detail}'], f'ISNUMBER(H{wp})')
+        _formula_blank(akun[f'E{detail}'], f'ISNUMBER(I{wp})')
+        _formula_blank(akun[f'H{detail}'], f'COUNT(D{detail},F{detail})=2')
+        _formula_blank(akun[f'I{detail}'], f'COUNT(E{detail},G{detail})=2')
 
 
 def _review_badan_account_links(target):
@@ -261,7 +276,7 @@ def _review_badan_account_links(target):
     checks = {
         52: 'ISNUMBER(Akun!D9)', 53: 'ISNUMBER(Akun!D24)',
         54: 'COUNT(D52,D53,Akun!D48)=3', 55: 'COUNT(Akun!D69,Akun!D75)=2',
-        56: 'COUNT(D54:D55)=2', 59: 'ISNUMBER(Akun!D39)', 60: 'ISNUMBER(Akun!D39)',
+        56: 'COUNT(D54:D55)=2', 59: 'ISNUMBER(Akun!H39)', 60: 'ISNUMBER(Akun!I39)',
         61: 'COUNT(D56:D60)=5', 62: 'ISNUMBER(Akun!K77)',
     }
     for row, condition in checks.items():

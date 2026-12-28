@@ -31,8 +31,10 @@ template's styles, table slots, and calculations. In the WP/Pemeriksa layout, so
 go into the WP schedules and existing Pemeriksa formulas calculate from those inputs.
 The year-end PPN comparison requires a numeric December balance and does not use earlier
 months in its place. An admitted Badan return can still supply WP Induk values if L1-D is
-absent or lacks required amounts. Account-dependent examiner results stay blank without
-numeric inputs and fiscal totals; a reported zero remains a valid input.
+absent or lacks required amounts. Each account subtotal requires numeric inputs in its
+own column. Examiner fiscal income and tax stay blank when a required commercial,
+non-taxable, final-income or adjustment amount is blank, even if L1-D reports numeric
+totals. A reported zero remains a valid input.
 Missing-period formulas suppress results that would otherwise display zero. The worker
 refuses overflow instead of truncating rows or silently
 changing formula ranges. It also refuses duplicate populated L1-D accounts, populated

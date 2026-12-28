@@ -135,7 +135,7 @@ def test_bundled_badan_examiner_requires_numeric_account_basis(tmp_path, account
         '5317', '5318', '5319', '5320', '5321', '5399', '4501', '4503', '4511', '4599',
         '5405', '5409', '5421', '5499',
     )
-    rows = [(code, 'Synthetic', 0) for code in leaves
+    rows = [(code, 'Synthetic', 0, 0, 0, 0, 0, 0, None, 0) for code in leaves
             if code != '5020' or account_inputs != 'missing-leaf']
     final_income = None if account_inputs == 'missing-total' else 0
     rows.append(('4800', 'Synthetic', 0, 0, final_income, 0, 0, 0, None, 0))
@@ -164,6 +164,56 @@ def test_bundled_badan_examiner_requires_numeric_account_basis(tmp_path, account
         assert induk['F11'].value == '=IF(ISNUMBER(Badan!D17),Badan!D17,"")'
         assert induk['F12'].value == '=IF(ISNUMBER(Badan!D19),Badan!D19,"")'
         assert induk['G11'].value == '=IF(COUNT(E11:F11)=2,F11-E11,"")'
+        assert induk['G12'].value.startswith('=IF(COUNT(E12:F12)=2,')
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize('missing_column', [None, 'E', 'F', 'H', 'I'], ids=[
+    'reported-zero', 'no-non-taxable-income', 'no-final-income', 'no-positive-adjustment', 'no-negative-adjustment',
+])
+def test_bundled_badan_does_not_infer_zero_fiscal_amount_from_commercial_amount(tmp_path, missing_column):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    # 5314 uses a separate examiner adjustment schedule. Every other leaf is present.
+    expense = [0, 0, 0, 0, 0, 0, None, 0]
+    if missing_column:
+        expense['DEFGHIJK'.index(missing_column)] = None
+    other_leaves = (
+        '4013', '5020', '4199', '5311', '5312', '5313', '5315', '5316', '5317', '5318',
+        '5319', '5320', '5321', '5399', '4501', '4503', '4511', '4599', '5405', '5409', '5421', '5499',
+    )
+    rows = [(code, 'Synthetic', 0, 0, 0, 0, 0, 0, None, 0) for code in other_leaves]
+    rows.extend((
+        ('4021', 'Synthetic', 10_000, 0, 0, 10_000, 1_000, 0, None, 11_000),
+        ('4800', 'Synthetic', 10_000, 0, 0, 10_000, 1_000, 0, None, 11_000),
+        ('5314', 'Synthetic', *expense),
+    ))
+    _write_badan(scope, account_rows=rows, fiscal_amount=10_000, tax_amount=2_200)
+    template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    output = tmp_path / 'result.xlsx'
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output, read_only=True)
+    try:
+        akun, badan, induk = (workbook[name] for name in ('Akun', 'Badan', 'Induk'))
+        assert (badan['D61'].value, badan['D62'].value, badan['D63'].value) == (10_000, 10_000, 2_200)
+        assert akun['D53'].value == 0 and akun['H77'].value == 1_000
+        for column, branch in (('E', 'E53'), ('F', 'F53'), ('H', 'H148'), ('I', 'I148')):
+            assert akun[f'{column}53'].value == (None if column == missing_column else 0)
+            assert akun[f'{column}15'].value == f'=IF(ISNUMBER({branch}),{branch},"")'
+            assert akun[f'{column}24'].value == f'=IF(COUNT({column}12:{column}23)=12,SUM({column}12:{column}23),"")'
+            assert akun[f'{column}39'].value == f'=IF(COUNT({column}25,{column}38)=2,SUM({column}25,{column}38),"")'
+        assert akun['D148'].value == '=IF(ISNUMBER(H53),H53,"")'
+        assert akun['E148'].value == '=IF(ISNUMBER(I53),I53,"")'
+        assert akun['H148'].value == '=IF(COUNT(D148,F148)=2,SUM(D148,F148),"")'
+        assert akun['I148'].value == '=IF(COUNT(E148,G148)=2,SUM(E148,G148),"")'
+        assert akun['G15'].value == '=IF(COUNT(D15:F15)=3,D15-SUM(E15:F15),"")'
+        assert akun['K15'].value == '=IF(COUNT(G15:I15)=3,G15-H15+I15,"")'
+        assert badan['D17'].value.startswith('=IF(AND(COUNT(D12:D16)=5,')
         assert induk['G12'].value.startswith('=IF(COUNT(E12:F12)=2,')
     finally:
         workbook.close()
@@ -293,7 +343,7 @@ def _write_ppn(scope, month, balance):
     workbook.close()
 
 
-def _write_badan(scope, *, account_rows=(), loss_rows=(), fiscal_amount=None):
+def _write_badan(scope, *, account_rows=(), loss_rows=(), fiscal_amount=None, tax_amount=None):
     from coretax_exporter import workbook_proof
 
     run = fixture_run()
@@ -307,7 +357,8 @@ def _write_badan(scope, *, account_rows=(), loss_rows=(), fiscal_amount=None):
     sheet['A7'], sheet['B7'] = '2. Nama', 'Synthetic Badan'
     sheet['A17'] = 'Penghasilan Neto Fiskal sebelum Fasilitas Pajak'
     sheet['B17'] = 240 if fiscal_amount is None else fiscal_amount
-    sheet['B18'] = sheet['B19'] = fiscal_amount
+    sheet['B18'] = fiscal_amount
+    sheet['B19'] = fiscal_amount if tax_amount is None else tax_amount
     sheet['A26'], sheet['B26'] = 'PPh yang Kurang/Lebih Bayar', -15
     if account_rows is not None:
         run['records'][0]['sections'].insert(1, {'name': 'L1-D'})
