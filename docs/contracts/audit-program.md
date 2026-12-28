@@ -316,7 +316,9 @@ semicolon-joined caption text, catalog admission skips any technique entry
 whose caption carries the `;` separator (and a persisted catalog with such a
 caption refuses), so a caption string can always be resolved back to exactly
 one code list; the save read-back therefore compares normalized technique
-code lists, never the lossy joined caption string. Version 1 files carry no
+code lists, never the lossy joined caption string, and a readback row with a
+repeated code refuses because its multiplicity could never be verified
+against the posted unique list. Version 1 files carry no
 digest and keep
 their caption resolution unchanged.
 The Lampiran tab is the entry point for the

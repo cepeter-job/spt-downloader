@@ -749,6 +749,35 @@ def test_worker_post_readback_must_match_detail_technique_code_order(
     assert events[-1]['status'] == 'PARTIAL'
 
 
+def test_worker_post_readback_must_refuse_duplicate_detail_codes(
+        tmp_path, monkeypatch):
+    """A repeated readback code loses its multiplicity in the decoded caption
+    text, so the decode refuses it and the outcome stays PARTIAL instead of
+    accepting [A, A, B] as a match for the posted [A, B]."""
+    from spt_desktop.audit_program import AuditDetail
+
+    def duplicate(data):
+        data['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
+            'AuditTechniques1s'] = ['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_14',
+                                    'AUDIT_TECHNIQUES_10']
+
+    loaded_rows = (AuditDetail('Loaded purpose', 'Wawancara; Konfirmasi',
+                               'Loaded procedure'),)
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, detail_rows=loaded_rows,
+        readback_detail_drift=duplicate)
+    assert code == 2 and closed == [True]
+    assert len(saved) == 1 and len(views) == 3
+    assert events[-1]['status'] == 'PARTIAL'
+
+
+def test_decode_techniques_refuses_repeated_codes():
+    from spt_desktop.audit_program_payload import _decode_techniques
+
+    with pytest.raises(Exception, match='mapping'):
+        _decode_techniques(['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_14'])
+
+
 @pytest.mark.parametrize(('changes', 'label'), [
     ({'readback_taxpayer': 'Synthetic changed taxpayer'}, 'taxpayer'),
     ({'readback_tin': '0000000000000001'}, 'tin'),

@@ -138,6 +138,7 @@ def _technique_codes(value, catalog=None):
     _, _, _, techniques = _maps(catalog)
     tokens = [token.strip() for token in re.split(r'[;\n]+', value) if token.strip()]
     codes = []
+    captions = {code_key: caption for caption, code_key in techniques.items()}
     for token in tokens:
         if token in techniques:
             code = techniques[token]
@@ -147,8 +148,9 @@ def _technique_codes(value, catalog=None):
             raise AuditProgramRefused('mapping')
         # A separator-bearing caption can never appear as one token, and a
         # code whose caption carries the separator is refused for the same
-        # ambiguity against multi-technique rows.
-        if ';' in techniques.get(code, ''):
+        # ambiguity against multi-technique rows. _maps maps caption to code,
+        # so the caption lookup needs the explicit reverse map.
+        if ';' in captions.get(code, ''):
             raise AuditProgramRefused('mapping')
         if code not in codes:
             codes.append(code)
@@ -427,6 +429,7 @@ def _decode_techniques(value, catalog=None):
     _, _, _, techniques = _maps(catalog)
     labels = {code: label for label, code in techniques.items()}
     result = []
+    seen = set()
     for code in value:
         if code in labels:
             label = labels[code]
@@ -438,6 +441,11 @@ def _decode_techniques(value, catalog=None):
         # ambiguous against a multi-technique row, so the row refuses.
         if ';' in label:
             raise AuditProgramRefused('mapping')
+        # A repeated code would lose its multiplicity in the decoded caption
+        # text and could never be verified against the posted unique list.
+        if code in seen:
+            raise AuditProgramRefused('mapping')
+        seen.add(code)
         if label not in result:
             result.append(label)
     return '; '.join(result)
