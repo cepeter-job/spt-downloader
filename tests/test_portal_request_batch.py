@@ -2,6 +2,8 @@
 import json
 import time
 
+import pytest
+
 from support_isolated_browser import browser as browser, context as context
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_BROWSER_REQUEST_BATCH,
                                     CORETAX_ORIGIN, CORETAX_SESSION_PREFIX)
@@ -81,6 +83,35 @@ def test_batch_keeps_per_item_origin_guard(context):
     replies = page.evaluate(CORETAX_BROWSER_REQUEST_BATCH, _batch_request(
         [f'{CORETAX_ORIGIN}/api/one', f'{CORETAX_ORIGIN}/api/two']))
     assert replies == [{'error': 'origin'}, {'error': 'origin'}]
+
+
+@pytest.mark.parametrize('body, expected_body, expected_code', [
+    ({}, '{}', 'TwIAAA=='),
+    ({'Name': 'Pajak Penghasilan Pasal 4 Ayat (2) Final é'},
+     '{"Name":"Pajak Penghasilan Pasal 4 Ayat (2) Final é"}', '8DYAAA=='),
+])
+def test_single_request_signs_reviewed_body_vectors(context, body, expected_body, expected_code):
+    captured = []
+
+    def route_all(route):
+        request = route.request
+        if request.url == _PAGE_URL:
+            route.fulfill(content_type='text/html', body='<main>synthetic</main>')
+            return
+        captured.append((request.method, request.post_data, request.headers.get('x-dgt-code')))
+        route.fulfill(status=200, content_type='application/json', body='{"ok":true}')
+
+    context.route('**/*', route_all)
+    page = context.new_page()
+    page.goto(_PAGE_URL)
+    page.evaluate(_TOKEN_JS)
+    reply = page.evaluate(CORETAX_BROWSER_REQUEST, {
+        'origin': CORETAX_ORIGIN, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+        'method': 'POST', 'path': '/api/synthetic', 'body': body,
+        'timeoutMs': 5000, 'maxChars': 100000, 'rawResponse': True,
+    })
+    assert reply == {'status': 200, 'raw': '{"ok":true}'}
+    assert captured == [('POST', expected_body, expected_code)]
 
 
 def test_batch_transport_wraps_the_reviewed_single_request():
