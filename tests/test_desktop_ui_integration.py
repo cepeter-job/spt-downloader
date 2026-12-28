@@ -315,8 +315,9 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     assert editor.fields['period_end'].get().endswith('-12')
     assert editor._snapshot().working_papers == WORKING_PAPERS
     # The working-paper selection is display-only: the disabled listbox keeps
-    # the loaded nonempty subset identical across mouse, keyboard, virtual
-    # selection and scrolling events, in idle and busy phases alike.
+    # the catalog default prefill identical across mouse, keyboard, virtual
+    # selection and scrolling events; the loaded-subset coverage lives in
+    # test_audit_program_display_only_selection_survives_gestures_on_a_loaded_subset.
     assert str(editor.paper_list.cget('state')) == 'disabled'
     editor.notebook.select(2)
     editor.paper_list.focus_set()
@@ -700,6 +701,108 @@ def _commit_loaded_audit_draft(app, url):
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     return editor, draft
+
+
+def test_audit_program_display_only_selection_survives_gestures_on_a_loaded_subset(window):
+    root, app, _controller, _messages = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    root.update()
+    editor, draft = _commit_loaded_audit_draft(app, url)
+    root.update()
+    # The proven selection is the loaded record's own nonempty subset (one
+    # paper), not the all-14 catalog default: <<SelectAll>> widening is
+    # therefore detectable.
+    assert draft.working_papers == ('Kertas Kerja PPh Badan Sektor Umum, '
+                                    'Perdagangan, dan Jasa',)
+    assert str(editor.paper_list.cget('state')) == 'disabled'
+    editor.notebook.select(2)
+    editor.paper_list.focus_set()
+    root.update()
+    assert root.focus_get() is editor.paper_list
+    expected = editor.paper_list.curselection()
+    assert len(expected) == 1
+    assert editor.paper_list.get(expected[0]) == draft.working_papers[0]
+    assert editor._snapshot().working_papers == draft.working_papers
+    for sequence, kwargs in (
+            ('<Button-1>', {}),
+            ('<B1-Motion>', {}),
+            ('<space>', {}),
+            ('<Control-Home>', {}),
+            ('<Control-End>', {}),
+            ('<End>', {}),
+            ('<Select>', {}),
+            ('<MouseWheel>', {'delta': 120})):
+        editor.paper_list.event_generate(sequence, **kwargs)
+    for virtual in ('<<SelectAll>>', '<<SelectNone>>', '<<Invoke>>'):
+        editor.paper_list.event_generate(virtual)
+    root.update()
+    assert editor.paper_list.curselection() == expected
+    assert editor._snapshot().working_papers == draft.working_papers
+    # The same immutability holds in a busy phase.
+    editor._state.begin_load()
+    editor._apply_editor_state()
+    for sequence, kwargs in (('<Button-1>', {}), ('<space>', {}),
+                             ('<Control-Home>', {}), ('<<SelectAll>>', {})):
+        editor.paper_list.event_generate(sequence, **kwargs)
+    root.update()
+    assert editor.paper_list.curselection() == expected
+    assert editor._snapshot().working_papers == draft.working_papers
+    editor._state.end_phase()
+    editor._apply_editor_state()
+    # A programmatic rebuild (the guarded helper) restores the same subset.
+    editor._populate(draft)
+    root.update()
+    assert editor.paper_list.curselection() == expected
+    assert editor._snapshot().working_papers == draft.working_papers
+
+
+def test_audit_program_blank_record_stages_catalog_default_without_automatic_post(window):
+    from spt_desktop.audit_program import (
+        AuditDraft, AuditPosition, WORKING_PAPERS, draft_to_record,
+    )
+
+    root, app, controller, _messages = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    root.update()
+    editor = app._audit_program_window
+    # A blank inbound record: no working papers, no positions.
+    blank = AuditDraft(
+        case_url=url,
+        document_version='Normal',
+        purpose=copy_text('audit_program.purpose.compliance'),
+        period_start='2025-01', period_end='2025-12',
+        working_papers=(), positions=(),
+    )
+    blank_digest = 'b' * 64
+    blank_record = draft_to_record(blank, require_positions=False,
+                                   require_papers=False)
+    assert editor.stage_loaded({'step': 'loaded', 'draft': blank_record,
+                                'digest': blank_digest, 'overlay': {}})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    root.update()
+    # The new-program workflow shows the documented catalog default prefill.
+    assert editor._snapshot().working_papers == WORKING_PAPERS
+    assert tuple(editor.paper_list.get(index)
+                 for index in editor.paper_list.curselection()) == WORKING_PAPERS
+    assert str(editor.paper_list.cget('state')) == 'disabled'
+    # A valid new position makes the draft postable in principle.
+    editor.positions[:] = [AuditPosition(
+        WORKING_PAPERS[0], 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01')]
+    editor._show_positions()
+    root.update()
+    assert editor._snapshot().positions
+    # The stale-write digest stays bound to the original empty record, and
+    # nothing posts automatically: the post action exists but no post draft
+    # was produced, so the operator still runs the controlled first-Simpan gate.
+    assert editor._loaded_digest == blank_digest
+    assert editor.save_button.instate(['!disabled'])
+    assert editor._post_draft is None
+    assert not controller.audit_starts
 
 
 def _begin_audit_post(app, editor, tmp_path, url, job_id):
@@ -3521,11 +3624,18 @@ def test_audit_program_suggestion_reader_errors_keep_the_draft(window):
 
 def test_audit_program_suggestions_are_advisory_and_never_change_the_selection(window):
     root, app, controller, _messages = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
     app.npwp.set(NPWP)
     app.year.set('2025')
     app.show_audit_program()
     root.update()
-    editor = app._audit_program_window
+    editor, _draft = _commit_loaded_audit_draft(app, url)
+    root.update()
+    # The loaded subset excludes the suggested PPN paper, so any widening or
+    # narrowing by the acknowledgement would be visible.
+    assert 'Kertas Kerja Pajak Pertambahan Nilai' not in editor._snapshot().working_papers
+    expected = editor.paper_list.curselection()
     editor._resume_reader = _fake_resume_reader(root, [
         {'tax': 'SPT Masa PPN', 'period': '2025-01'},
         {'tax': 'SPT Masa PPN', 'period': '2025-02', 'amendment': True},
@@ -3539,12 +3649,15 @@ def test_audit_program_suggestions_are_advisory_and_never_change_the_selection(w
     dialog = next(child for child in editor.winfo_children()
                   if child.winfo_class() == 'Toplevel')
     assert dialog.title() == copy_text('audit_program.suggest.title')
-    # The dialog visibly states the source scope the rows were read for.
-    scope_line = format_text(
-        'audit_program.suggest.scope', npwp=NPWP, year='2025',
-        year_basis=copy_text('audit_program.suggest.year_basis.period'),
-        period_start=editor.fields['period_start'].get(),
-        period_end=editor.fields['period_end'].get())
+    # The dialog visibly states the source scope the rows were read for,
+    # including the bound case link.
+    scope_values = {
+        'npwp': NPWP, 'year': '2025',
+        'year_basis': copy_text('audit_program.suggest.year_basis.period'),
+        'period_start': editor.fields['period_start'].get(),
+        'period_end': editor.fields['period_end'].get(),
+        'case_url': url}
+    scope_line = format_text('audit_program.suggest.scope_case', **scope_values)
     labels = [label for child in dialog.winfo_children()
               for label in (child, *child.winfo_children())
               if label.winfo_class() == 'TLabel']
@@ -3561,15 +3674,16 @@ def test_audit_program_suggestions_are_advisory_and_never_change_the_selection(w
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.confirm_required')
-    expected = editor.paper_list.curselection()
-    assert expected
     checkboxes = _dialog_checkboxes(dialog)
     assert len(checkboxes) == 1
     checkboxes[0].invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
-    # The rows are advisory: the display-only selection is untouched.
+    # The rows are advisory: the display-only selection keeps the exact
+    # loaded subset, and the payload-relevant snapshot is unchanged.
     assert editor.paper_list.curselection() == expected
+    assert editor._snapshot().working_papers == (
+        'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa',)
     assert editor.status.get() == copy_text('audit_program.suggest.applied')
     assert not controller.audit_starts
 

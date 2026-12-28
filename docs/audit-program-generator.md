@@ -12,10 +12,11 @@ When the window opens, the editor fills these defaults:
 - **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the app's last
   validated SPT scope year (initialized to the current year), not from an
   editable main-form field. Both fields cannot be changed.
-- **Working Papers**: all 14 working papers are selected by default. The
-  selection is editable: the operator can narrow it to a subset or clear it
-  entirely. An empty selection is a new blank program; saving a draft or
-  posting still requires at least one selected working paper and one position,
+- **Working Papers**: the selection is display-only. It follows the loaded
+  live record; a blank inbound record is a new blank program and shows the
+  catalog default prefill (all 14 working papers). The operator cannot edit
+  the selection. Saving a draft or posting still requires at least one
+  selected working paper and one position,
   and a chosen working paper without positions surfaces through the pre-post
   validation instead of a hard block. The blank-form allowance is inbound
   only: it permits loading and editing a Coretax form that has no rows, never
@@ -87,10 +88,11 @@ The first tab holds the case link and case metadata.
 
 ### Pos-pos SPT yang Akan Diperiksa tab
 
-- **Working Papers**: multi-select list of 14 working papers. All choices are
-  selected by default and the operator can change the selection; an empty
-  selection is a new blank program (see the caveat under Defaults). The
-  selection determines which working papers each position may use. Selection
+- **Working Papers**: multi-select list of 14 working papers, display-only.
+  It follows the loaded live record; a blank inbound record (a new blank
+  program) shows the catalog default prefill (see the caveat under Defaults).
+  The operator cannot change the selection. The selection determines which
+  working papers each position may use. Selection
   order is preserved when a draft is saved and opened again.
 - **Position table** shows Working Paper, SPT Type, and SPT Position columns
   with extended multi-row selection.
@@ -218,7 +220,10 @@ The first tab holds the case link and case metadata.
   allowed), asks before discarding unsaved editor changes, and loads the values
   into the editor. Invalid files leave the editor unchanged. It does not change
   Coretax data or enable **Simpan Draft Lokal**; the save action stays disabled
-  until a successful live load.
+  until a successful live load. The loaded template's own saved working-paper
+  selection is a local preview, not a verified live or default selection: the
+  display-only listbox shows it, loaded provenance is invalidated, and no post
+  can happen until a fresh live load binds the editor to the live record.
 - **Muat Data Live Coretax**: validates the case link, asks for confirmation
   when there are unsaved changes, then starts the application-owned worker. The
   worker uses the **jalankan proses sedot di background** setting: headless
@@ -307,8 +312,10 @@ The first tab holds the case link and case metadata.
   link with the actual case_url and period field values, and the catalog
   object) and refuses a changed scope, edited case link/period, different
   catalog, or missing confirmation with a fixed status message; a fresh
-  successful load of the same case re-validates Apply. Accepting a row only
-  preselects that working paper in the local draft; ignoring changes nothing.
+  successful load of the same case re-validates Apply. The rows are advisory
+  only: acknowledging them never changes the display-only working-paper
+  selection, which follows the loaded live record (or the catalog default
+  prefill on a blank inbound record).
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write

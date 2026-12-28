@@ -471,9 +471,11 @@ acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 ## Draft suggestions
 
 The editor button **Saran dari Data** proposes working papers and return
-types from data the application already downloaded, as advisory prefill only.
-It never posts: the operator accepts or ignores each suggestion row in a
-dialog, and accepting only preselects working papers in the local draft. The
+types from data the application already downloaded, as advisory information
+only. It never posts: the operator reviews each suggestion row in a
+dialog, and acknowledging the rows never changes the display-only
+working-paper selection, which follows the loaded live record (or the
+catalog default prefill on a blank inbound record). The
 suggestion logic (`spt_desktop/audit_program_suggest`) is Tk-free and reads
 no workbook itself: the GUI process is stdlib/Tk-only and must not import
 openpyxl, so the window takes an injectable `resume_reader(receive)`
