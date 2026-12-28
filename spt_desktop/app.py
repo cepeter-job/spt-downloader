@@ -2379,22 +2379,25 @@ class _OverwriteDialogMixin:
         dialog.protocol('WM_DELETE_WINDOW', decline)
         dialog.bind('<Escape>', decline_key)
 
-        def on_decline_mapped(event):
-            if (event.widget is not safe_button or not self._interaction_current(interaction)
-                    or interaction.get('presented') or not safe_button.winfo_viewable()):
-                return
-            interaction['presented'] = True
-            focused = self.root.focus_get()
-            if focused is not None and focused.winfo_toplevel() is self.root:
-                safe_button.focus_force()
-            else:
-                safe_button.focus_set()
-            # A mapped modal is not proof the user acted. No names/paths/IDs.
-            diagnostics.record('consent.dialog_presented', kind='overwrite', count=len(files))
-        token = safe_button.bind('<Map>', on_decline_mapped, add='+')
+        count = len(files)
+        token = safe_button.bind(
+            '<Map>', lambda event: self._overwrite_decline_mapped(event, interaction, safe_button, count), add='+')
         interaction['bindings'].append((safe_button, '<Map>', token))
         request_reflow()
         dialog.lift()
+
+    def _overwrite_decline_mapped(self, event, interaction, safe_button, count):
+        if (event.widget is not safe_button or not self._interaction_current(interaction)
+                or interaction.get('presented') or not safe_button.winfo_viewable()):
+            return
+        interaction['presented'] = True
+        focused = self.root.focus_get()
+        if focused is not None and focused.winfo_toplevel() is self.root:
+            safe_button.focus_force()
+        else:
+            safe_button.focus_set()
+        # A mapped modal is not proof the user acted. No names/paths/IDs.
+        diagnostics.record('consent.dialog_presented', kind='overwrite', count=count)
 
 
 class _SettingsWidgetsMixin:
