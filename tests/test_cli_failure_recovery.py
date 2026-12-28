@@ -78,18 +78,84 @@ def cli(tmp_path, monkeypatch):
     return state
 
 
+def test_console_scope_summary_is_masked_but_private_scope_stays_literal(tmp_path, monkeypatch, capsys):
+    import coretax
+
+    run = scope_run()
+    run['duration_seconds'] = 7
+    # The output folder and workbook path embed the literal NPWP; the console
+    # summary must mask every one of them while private artifacts stay literal.
+    folder = tmp_path / f"{run['npwp']}_2025"
+    folder.mkdir()
+    workbook = folder / 'resume.xlsx'
+    workbook.write_bytes(b'synthetic')
+    run['output_files'] = ['resume.xlsx', f"SPT Masa {run['npwp']}_2025.xlsx"]
+    monkeypatch.setattr(coretax, '_load_resume_run', lambda cli, args: (run, 'dom', folder))
+    monkeypatch.setattr(coretax, '_validate_resume_scope',
+                        lambda cli, args, run, folder: (run['npwp'], run['year']))
+    monkeypatch.setattr(coretax, '_validate_reused_browser', lambda cli, args: None)
+    # Returning None lets _main reach _print_cli_summary.
+    monkeypatch.setattr(coretax, '_run_cli_capture', lambda *a, **k: (None, run, workbook))
+    assert coretax._main(['--resume', str(folder), '--non-interactive']) == 0
+    out = capsys.readouterr().out
+    assert '0000000000000001' not in out and '*' * 16 in out
+    assert str(folder) not in out
+    assert 'Resume Excel:' in out and 'Checkpoints:' in out
+    assert 'Duration: 7 seconds' in out
+    assert run['npwp'] == '0000000000000001'
+
+
+def test_fresh_console_summary_masks_paths_and_names(tmp_path, monkeypatch, capsys):
+    import coretax
+
+    run = scope_run()
+    run['duration_seconds'] = 3
+    folder = tmp_path / f"{run['npwp']}_2025_20260101-000000-000000"
+    folder.mkdir()
+    workbook = folder / 'resume.xlsx'
+    workbook.write_bytes(b'synthetic')
+    run['output_files'] = ['resume.xlsx', f"SPT Masa {run['npwp']}_2025.xlsx"]
+    monkeypatch.setattr(coretax, '_prepare_fresh_run',
+                        lambda cli, args: (run['npwp'], 2025, folder, run))
+    monkeypatch.setattr(coretax, '_validate_reused_browser', lambda cli, args: None)
+    monkeypatch.setattr(coretax, '_run_cli_capture', lambda *a, **k: (None, run, workbook))
+    assert coretax._main(['--npwp', run['npwp'], '--year', '2025',
+                          '--output', str(folder), '--non-interactive']) == 0
+    out = capsys.readouterr().out
+    assert '0000000000000001' not in out and '*' * 16 in out
+    assert str(folder) not in out
+    assert 'Resume Excel:' in out and 'Checkpoints:' in out
+
+
+def test_from_json_console_output_masks_the_taxpayer_identifier(tmp_path, capsys):
+    import coretax
+
+    run = scope_run()
+    folder = tmp_path / f"{run['npwp']}_2025"
+    folder.mkdir()
+    source = folder / 'run.json'
+    import coretax_run_json
+    with source.open('wb') as stream:
+        coretax_run_json.write_run_json(stream, run)
+    assert coretax._main(['--from-json', str(source)]) == 0
+    out = capsys.readouterr().out
+    assert '0000000000000001' not in out and '*' * 16 in out
+
+
 @pytest.mark.parametrize('stop', [False, True])
 def test_capture_failure_checkpoints_partial_without_retrying_export(cli, stop, capsys):
     if stop:
         cli.failures['capture'] = driver.CaptureCancelled(PRIVATE)
     assert cli.invoke() == (130 if stop else 1)
+    out = capsys.readouterr()
+    assert '0000000000000001' not in out.out and '*' * 16 in out.out
     saved = json.loads((cli.folder / 'run.json').read_bytes())
     assert saved['complete'] is False and saved['errors']
     assert saved['npwp'] == '0000000000000001' and saved['year'] == 2025
     assert cli.exports == 0
     assert cli.closed == ['page', 'context', 'driver']
     assert (cli.folder / 'resume.xlsx').read_bytes() == cli.workbook
-    assert PRIVATE not in json.dumps(saved['errors']) + capsys.readouterr().err
+    assert PRIVATE not in json.dumps(saved['errors']) + out.err
 
 
 @pytest.mark.parametrize('kind', ['space', 'permission', 'replace'])

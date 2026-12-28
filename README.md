@@ -154,6 +154,8 @@ When replacement is approved, the desktop uses the previous export folder shown 
 
 Workbooks, checkpoints, and profiles are local confidential data. Workbooks are not encrypted. Do not upload those files, cookies, credentials, or screenshots containing taxpayer data to issues, PRs, public logs, or conversations.
 
+The CLI prints only a non-identifying scope summary: the taxpayer identifier is masked in normal console output, while exports, workbooks, and private checkpoints keep the literal value. Captured transcripts remain private data.
+
 <a id="cakupan-pengambilan"></a>
 ## Retrieval scope
 
