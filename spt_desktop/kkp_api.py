@@ -490,8 +490,7 @@ class KkpApi:
         if timings.get('kkp_renderer_stall') is True and self.on_stall is not None:
             try:
                 self.on_stall()
-            except Exception:
-                # Presentation/emit failure must not alter the authenticated API result.
+            except Exception:  # nosec B110 - Worker presentation is best-effort and cannot change the API result.
                 pass
         if isinstance(result, dict):
             decode_ms = result.get('decodeMs')
