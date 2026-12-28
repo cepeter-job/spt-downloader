@@ -3083,6 +3083,16 @@ def _dialog_buttons(dialog):
             if widget.winfo_class() == 'TButton'}
 
 
+def _dialog_checkboxes(dialog):
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    return [widget for widget in descendants(dialog)
+            if widget.winfo_class() == 'TCheckbutton']
+
+
 def test_audit_program_bulk_apply_updates_only_selected_rows(window):
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
@@ -3513,9 +3523,7 @@ def test_audit_program_suggestions_prefill_working_papers_from_a_fake_reader(win
     root.update()
     assert editor.status.get() == copy_text('audit_program.suggest.confirm_required')
     assert not editor.paper_list.curselection()
-    checkboxes = [w for child in dialog.winfo_children()
-                  for w in (child, *child.winfo_children())
-                  if w.winfo_class() == 'TCheckbutton']
+    checkboxes = _dialog_checkboxes(dialog)
     assert len(checkboxes) == 1
     checkboxes[0].invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
@@ -3574,9 +3582,7 @@ def test_audit_program_suggestion_apply_refuses_a_changed_scope(window):
     listbox.selection_set(0)
     app.npwp.set('0000000000000099')
     root.update()
-    checkbox = next(w for child in dialog.winfo_children()
-                    for w in (child, *child.winfo_children())
-                    if w.winfo_class() == 'TCheckbutton')
+    checkbox = _dialog_checkboxes(dialog)[0]
     checkbox.invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
@@ -3673,9 +3679,7 @@ def test_audit_program_suggestion_apply_refuses_an_edited_case_link(window):
     # marker does not prove the taxpayer, so Apply refuses.
     editor.fields['case_url'].set('https://coretax.example/case/other')
     root.update()
-    checkbox = next(w for child in dialog.winfo_children()
-                    for w in (child, *child.winfo_children())
-                    if w.winfo_class() == 'TCheckbutton')
+    checkbox = _dialog_checkboxes(dialog)[0]
     checkbox.invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
@@ -3714,9 +3718,7 @@ def test_audit_program_suggestion_restored_case_requires_a_fresh_generation(wind
     editor.fields['case_url'].set(original)
     root.update()
     assert editor._suggest_scope_current() is False
-    checkbox = next(w for child in dialog.winfo_children()
-                    for w in (child, *child.winfo_children())
-                    if w.winfo_class() == 'TCheckbutton')
+    checkbox = _dialog_checkboxes(dialog)[0]
     checkbox.invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()
@@ -3729,9 +3731,7 @@ def test_audit_program_suggestion_restored_case_requires_a_fresh_generation(wind
     root.update()
     dialog = next(child for child in editor.winfo_children()
                   if child.winfo_class() == 'Toplevel')
-    checkbox = next(w for child in dialog.winfo_children()
-                    for w in (child, *child.winfo_children())
-                    if w.winfo_class() == 'TCheckbutton')
+    checkbox = _dialog_checkboxes(dialog)[0]
     checkbox.invoke()
     _dialog_buttons(dialog)[copy_text('audit_program.suggest.apply')].invoke()
     root.update()

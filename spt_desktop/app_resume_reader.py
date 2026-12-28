@@ -27,6 +27,29 @@ class _ResumeReadMixin:
                 alive.append(thread)
         self._resume_read_threads = alive
 
+    def _schedule_resume_reap(self):
+        """Keep reaping retiring read threads until none remain or Tk dies."""
+        if getattr(self, '_disposed', False):
+            return
+        if getattr(self, '_resume_reap_after', None) is not None:
+            return
+
+        def tick():
+            self._resume_reap_after = None
+            if getattr(self, '_disposed', False):
+                return
+            self._reap_resume_reads()
+            if getattr(self, '_resume_read_threads', []) and not getattr(self, '_disposed', False):
+                try:
+                    self._resume_reap_after = self.root.after(200, tick)
+                except tk.TclError:
+                    self._resume_reap_after = None
+
+        try:
+            self._resume_reap_after = self.root.after(200, tick)
+        except tk.TclError:
+            self._resume_reap_after = None
+
     def _cancel_resume_read(self):
         """Cancel an in-flight resume read and track it for retirement.
 
@@ -48,11 +71,7 @@ class _ResumeReadMixin:
                     retiring = []
                     self._resume_read_threads = retiring
                 retiring.append(current)
-            if not getattr(self, '_disposed', False):
-                try:
-                    self.root.after(200, self._reap_resume_reads)
-                except tk.TclError:
-                    pass
+            self._schedule_resume_reap()
         self._resume_read_thread = None
         return cancelled
 

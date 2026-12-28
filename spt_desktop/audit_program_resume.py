@@ -321,7 +321,11 @@ def _read_verified_rows(npwp, year):
         # so a concurrent replacement cannot slip between the two opens.
         _verify_workbook_bounds(stream)
         stream.seek(0)
-        workbook = load_workbook(stream, read_only=True)
+        # Normal (non-read-only) parsing is hyperlink-capable: ReadOnlyCell
+        # exposes no hyperlink object for the validated MPN declaration. The
+        # same locked stream, ZIP member/total bounds, row cap and text cap
+        # remain the resource bound; this worker mode never writes the workbook.
+        workbook = load_workbook(stream, read_only=False)
         try:
             scope = summary_scope(workbook)
             if scope['npwp'] != npwp or scope['year'] != int(year):

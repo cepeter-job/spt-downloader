@@ -5,6 +5,7 @@ from pathlib import Path
 import queue
 import re
 import subprocess  # nosec B404 - Reviewed owned process/runtime lifecycle; no untrusted command text.
+import sys
 import threading
 import time
 import uuid
@@ -259,13 +260,24 @@ def _wait_resume_process_exit(job, process):
 
 
 def _retire_resume_reader(reader, lines, process):
-    """Drain the bounded queue, close stdout and join the reader thread."""
+    """Drain the bounded queue, join the reader, then close stdout.
+
+    stdout is closed only after the reader thread is confirmed stopped: closing
+    a TextIOWrapper while another thread is blocked in readline can block in
+    the wrapper. Process termination/kill closes the pipe write end, so the
+    bounded join has an EOF path; a still-live reader is a cleanup failure and
+    leaves the stream with the owned reader/process rather than closing it out
+    from under that thread.
+    """
     deadline = time.monotonic() + 5
     while reader.is_alive() and time.monotonic() < deadline:
         try:
             lines.get_nowait()
         except queue.Empty:
             reader.join(timeout=0.05)
+    reader.join(timeout=0.2)
+    if reader.is_alive():
+        return RuntimeError('resume stdout reader did not exit')
     error = None
     try:
         stdout = getattr(process, 'stdout', None)
@@ -273,9 +285,6 @@ def _retire_resume_reader(reader, lines, process):
             stdout.close()
     except (OSError, ValueError) as exc:
         error = exc
-    reader.join(timeout=0.2)
-    if reader.is_alive():
-        return error or RuntimeError('resume stdout reader did not exit')
     return error
 
 
@@ -299,6 +308,18 @@ def _retire_resume_process(job, process, reader, lines):
         diagnostics.record('operation.failed', level='ERROR', error=cleanup_error,
                            operation='resume_reader', stage='retire')
     return cleanup_error is None
+
+
+def _finish_resume_collection(job, process, reader, lines, stop, active_error):
+    """Stop the reader, close stdin, retire the worker and fail closed on cleanup."""
+    stop.set()
+    try:
+        process.stdin.close()
+    except (OSError, ValueError):
+        pass
+    retired = _retire_resume_process(job, process, reader, lines)
+    if not retired and active_error is None:
+        raise RuntimeError('Pembersihan worker resume tidak selesai.')
 
 
 def _collect_resume_rows(job, process, job_id, deadline, cancelled):
@@ -345,12 +366,7 @@ def _collect_resume_rows(job, process, job_id, deadline, cancelled):
         _verify_resume_terminal(process, terminal, deadline, cancelled)
         _drain_resume_tail(lines, deadline, cancelled)
     finally:
-        stop.set()
-        try:
-            process.stdin.close()
-        except (OSError, ValueError):
-            pass
-        _retire_resume_process(job, process, reader, lines)
+        _finish_resume_collection(job, process, reader, lines, stop, sys.exc_info()[1])
     diagnostics.record('operation.finished', job_id=job_id, operation='resume_reader',
                        status='COMPLETE', processed=len(rows))
     return rows, year_basis

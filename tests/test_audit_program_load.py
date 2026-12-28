@@ -1414,6 +1414,91 @@ def test_collect_resume_rows_cancellation_during_terminal_wait_reaps_worker():
                    for thread in threading.enumerate())
 
 
+def test_retire_resume_process_reports_failed_kill_and_wait():
+    import queue
+    import subprocess
+
+    from spt_desktop.controller import _retire_resume_process
+
+    class _UnkillableProcess:
+        def __init__(self):
+            self.stdin = _FakeStdin()
+            self.stdout = _FakeStdout([None])
+            self._returncode = None
+            self.kill_calls = 0
+            self.wait_calls = []
+
+        def poll(self):
+            return self._returncode
+
+        def wait(self, timeout=None):
+            self.wait_calls.append(timeout)
+            raise subprocess.TimeoutExpired('worker', timeout)
+
+        def kill(self):
+            self.kill_calls += 1
+
+    class _DoneReader:
+        def is_alive(self):
+            return False
+
+        def join(self, timeout=None):
+            pass
+
+    job = _FakeJob()
+    process = _UnkillableProcess()
+    result = _retire_resume_process(job, process, _DoneReader(), queue.Queue())
+    assert result is False
+    assert job.closed
+    assert process.kill_calls == 1
+    assert process.wait_calls == [5, 5]
+    assert process.stdout.closed
+
+
+def test_retire_resume_reader_does_not_close_a_live_reader_stdout(monkeypatch):
+    import queue
+
+    from spt_desktop import controller
+
+    class _AliveReader:
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return True
+
+    class _Stdout:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    class _Process:
+        stdout = _Stdout()
+
+    monotonic = iter([0, 10])
+    monkeypatch.setattr(controller.time, 'monotonic', lambda: next(monotonic))
+    error = controller._retire_resume_reader(_AliveReader(), queue.Queue(), _Process())
+    assert isinstance(error, RuntimeError)
+    assert not _Process.stdout.closed
+
+
+def test_collect_resume_rows_raises_when_retirement_fails(monkeypatch):
+    import time
+
+    from spt_desktop import controller
+    from spt_desktop.controller import _collect_resume_rows
+
+    job_id = 'd' * 32
+    job = _FakeJob()
+    process = _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
+    monkeypatch.setattr(controller, '_retire_resume_process', lambda *args, **kwargs: False)
+    with pytest.raises(RuntimeError, match='Pembersihan'):
+        _collect_resume_rows(job, process, job_id, time.monotonic() + 10, lambda: False)
+    assert process.stdin.closed
+
+
 def test_collect_resume_rows_consumes_the_real_worker_emission(monkeypatch):
     """Run the actual run_resume_reader emit sequence through the collector.
 
