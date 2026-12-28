@@ -29,8 +29,12 @@ qualify, the result contains only the template layout, formulas, and labels for 
 The worker writes a new workbook, keeps the source files and template, and reuses the
 template's styles, table slots, and calculations. In the WP/Pemeriksa layout, source amounts
 go into the WP schedules and existing Pemeriksa formulas calculate from those inputs.
-Missing-period formulas suppress results
-that would otherwise display zero. It refuses overflow instead of truncating rows or silently
+The year-end PPN comparison requires a numeric December balance and does not use earlier
+months in its place. An admitted Badan return can still supply WP Induk values if L1-D is
+absent or lacks required amounts. Account-dependent examiner results stay blank without
+numeric inputs and fiscal totals; a reported zero remains a valid input.
+Missing-period formulas suppress results that would otherwise display zero. The worker
+refuses overflow instead of truncating rows or silently
 changing formula ranges. It also refuses duplicate populated L1-D accounts, populated
 accounts without a matching template slot for every value, duplicate displayed fiscal loss
 years, and losses with amounts outside the four displayed years. Older L7 placeholder rows

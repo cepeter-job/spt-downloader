@@ -313,10 +313,11 @@ def _blank_missing_totals(output, sources, review):
             for column in 'CDEFGH':
                 _formula_blank(unification[f'{column}73'], 'COUNT(C16:C27)')
     ppn = output['PPN']
-    last = 77 if review else 21
-    if ppn[f'O{last}'].value is None and any(('PPN', month) in sources for month in range(1, 13)):
-        for row in (21, 77) if review else (21,):
-            _formula_blank(ppn[f'P{row}'], f'ISNUMBER(O{last})')
+    if review:
+        for row in (21, 77):
+            _formula_blank(ppn[f'P{row}'], 'ISNUMBER(O77)')
+    elif ppn['O21'].value is None and any(('PPN', month) in sources for month in range(1, 13)):
+        _formula_blank(ppn['P21'], 'ISNUMBER(O21)')
 
 
 def _source_entry(record, label, year, month):
@@ -367,10 +368,9 @@ def _induk_comparisons(induk, sources):
 
 def _review_induk_formulas(induk, sources):
     groups = (
-        (range(9, 15), 'PPh Badan', '$C$40'),
         (range(16, 21), 'PPh Pasal 21/26', '$C$4:$C$15'),
         ((*range(22, 26), *range(27, 31), *range(32, 36)), 'PPh Unifikasi', '$C$16:$C$27'),
-        ((*range(37, 41), 44, 45), 'PPN', '$C$28:$C$39'),
+        ((*range(37, 40), 44, 45), 'PPN', '$C$28:$C$39'),
         ((46, 47), 'PPh Badan', '$C$40'),
     )
     for rows, family, marker in groups:
@@ -378,9 +378,21 @@ def _review_induk_formulas(induk, sources):
             for row in rows:
                 for column in 'EFG':
                     _formula_blank(induk[f'{column}{row}'], f'COUNT(Sumber!{marker})')
-    for column, condition in (('E', 'ISNUMBER(Sumber!C40)'), ('F', 'COUNT(Sumber!C28:C39)'),
+    _review_induk_badan(induk)
+    for column, source in (('E', 'P77'), ('F', 'P21')):
+        _formula_blank(induk[f'{column}40'], f'ISNUMBER(PPN!{source})')
+    _formula_blank(induk['G40'], 'COUNT(E40:F40)=2')
+    for column, condition in (('E', 'COUNT(E9:F9)'), ('F', 'ISNUMBER(F37)'),
                               ('G', 'COUNT(E43:F43)=2')):
         _formula_blank(induk[f'{column}43'], condition)
+
+
+def _review_induk_badan(induk):
+    for row, wp, examiner in (
+            (9, 50, 6), (10, 56, 12), (11, 61, 17), (12, 63, 19), (13, 64, 20), (14, 68, 24)):
+        for column, source in (('E', wp), ('F', examiner)):
+            _formula_blank(induk[f'{column}{row}'], f'ISNUMBER(Badan!D{source})')
+        _formula_blank(induk[f'G{row}'], f'COUNT(E{row}:F{row})=2')
 
 
 def populate(output, sources, npwp, year):

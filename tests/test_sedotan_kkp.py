@@ -7,7 +7,7 @@ from openpyxl.styles import Font
 from openpyxl.worksheet.table import Table
 import pytest
 
-from support_runs import fixture_run
+from support_runs import fixture_run, model_run
 
 
 @pytest.mark.parametrize('open_file', [False, True])
@@ -91,6 +91,82 @@ def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_p
         assert with_output['Induk'].protection.sheet
     finally:
         with_output.close()
+
+
+@pytest.mark.parametrize(('december_present', 'december_balance'), [
+    (False, None), (True, None), (True, 0), (True, 75),
+], ids=('january-only', 'december-without-balance', 'december-zero', 'december-nonzero'))
+def test_bundled_ppn_year_end_requires_december_balance(tmp_path, december_present, december_balance):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    _write_ppn(scope, 'Januari', 100)
+    if december_present:
+        _write_ppn(scope, 'Desember', december_balance)
+    template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    output = tmp_path / 'result.xlsx'
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output, read_only=True)
+    try:
+        ppn, induk = workbook['PPN'], workbook['Induk']
+        assert workbook['Sumber']['B39'].value == ('PPN' if december_present else None)
+        assert (ppn['D77'].value, ppn['O77'].value) == (100, december_balance)
+        assert ppn['P62'].value == '=SUM(D62:O62)'
+        assert ppn['P77'].value == '=IF(ISNUMBER(O77),O77,"")'
+        assert ppn['P21'].value == '=IF(ISNUMBER(O77),O21,"")'
+        assert induk['E40'].value == '=IF(ISNUMBER(PPN!P77),PPN!P77,"")'
+        assert induk['F40'].value == '=IF(ISNUMBER(PPN!P21),PPN!P21,"")'
+        assert induk['G40'].value == '=IF(COUNT(E40:F40)=2,F40-E40,"")'
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize('account_inputs', ['absent', 'missing-total', 'missing-leaf', 'zero'])
+def test_bundled_badan_examiner_requires_numeric_account_basis(tmp_path, account_inputs):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    leaves = (
+        '4021', '4013', '5020', '4199', '5311', '5312', '5313', '5314', '5315', '5316',
+        '5317', '5318', '5319', '5320', '5321', '5399', '4501', '4503', '4511', '4599',
+        '5405', '5409', '5421', '5499',
+    )
+    rows = [(code, 'Synthetic', 0) for code in leaves
+            if code != '5020' or account_inputs != 'missing-leaf']
+    final_income = None if account_inputs == 'missing-total' else 0
+    rows.append(('4800', 'Synthetic', 0, 0, final_income, 0, 0, 0, None, 0))
+    _write_badan(scope, account_rows=None if account_inputs == 'absent' else rows, fiscal_amount=0)
+    template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    output = tmp_path / 'result.xlsx'
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output, read_only=True)
+    try:
+        akun, badan, induk = (workbook[name] for name in ('Akun', 'Badan', 'Induk'))
+        assert workbook['Sumber']['B40'].value == 'Badan'
+        assert (badan['D61'].value, badan['D62'].value, badan['D63'].value) == (0, 0, 0)
+        assert akun['D44'].value == (None if account_inputs == 'absent' else 0)
+        assert akun['F77'].value == (None if account_inputs in ('absent', 'missing-total') else 0)
+        assert akun['D46'].value == (None if account_inputs in ('absent', 'missing-leaf') else 0)
+        assert akun['D6'].value == '=IF(ISNUMBER(D44),D44,"")'
+        assert akun['D9'].value == '=IF(COUNT(D6:D8)=3,SUM(D6:D7)-D8,"")'
+        assert akun['D39'].value == '=IF(COUNT(D25,D38)=2,SUM(D25,D38),"")'
+        assert badan['D17'].value == (
+            '=IF(AND(COUNT(D12:D16)=5,COUNT(Akun!D77:F77,Akun!H77:I77)=5),D12-D13-D14+D15-D16,"")')
+        assert badan['D18'].value == '=IF(COUNT(D17,D61:D62)=3,D17+(D62-D61),"")'
+        assert badan['D98'].value.startswith('=IF(ISNUMBER(D18),')
+        assert induk['E11'].value == '=IF(ISNUMBER(Badan!D61),Badan!D61,"")'
+        assert induk['F11'].value == '=IF(ISNUMBER(Badan!D17),Badan!D17,"")'
+        assert induk['F12'].value == '=IF(ISNUMBER(Badan!D19),Badan!D19,"")'
+        assert induk['G11'].value == '=IF(COUNT(E11:F11)=2,F11-E11,"")'
+        assert induk['G12'].value.startswith('=IF(COUNT(E12:F12)=2,')
+    finally:
+        workbook.close()
 
 
 def test_merge_table_replaces_sample_rows_without_changing_format_or_formulas():
@@ -197,24 +273,48 @@ def _write_masa21(scope, model, amount, *, details=0):
     return path
 
 
-def _write_badan(scope, *, account_rows=(), loss_rows=()):
+def _write_ppn(scope, month, balance):
+    from coretax_exporter import workbook_proof
+
+    run = model_run('PPN', f'{month} 2025', models=('Normal',))
+    run['records'][0]['sections'] = [{'name': 'INDUK'}]
+    workbook = Workbook()
+    induk = workbook.active
+    induk.title = 'INDUK'
+    induk['B22'] = 'Jumlah seluruh penyerahan barang dan jasa (I.A + I.B)'
+    induk['B43'] = 'PPN kurang atau (lebih) bayar (III.A - III.B - III.C - III.D)'
+    induk['E22'] = 100
+    induk['E39'] = induk['E40'] = induk['E42'] = 0
+    induk['E43'] = balance
+    workbook.properties.identifier = json.dumps(workbook_proof(run))
+    folder = scope / 'SPT Masa PPN'
+    folder.mkdir(exist_ok=True)
+    workbook.save(folder / f'SPT_PPN_{month} 2025_Normal.xlsx')
+    workbook.close()
+
+
+def _write_badan(scope, *, account_rows=(), loss_rows=(), fiscal_amount=None):
     from coretax_exporter import workbook_proof
 
     run = fixture_run()
     run['records'] = [run['records'][0]]
-    run['records'][0]['sections'].extend({'name': name} for name in ('L1-D', 'L7'))
+    run['records'][0]['sections'].append({'name': 'L7'})
     run['complete'] = True
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = 'Induk'
     sheet['A6'], sheet['B6'] = '1. NPWP', '0000000000000001'
     sheet['A7'], sheet['B7'] = '2. Nama', 'Synthetic Badan'
-    sheet['A17'], sheet['B17'] = 'Penghasilan Neto Fiskal sebelum Fasilitas Pajak', 240
+    sheet['A17'] = 'Penghasilan Neto Fiskal sebelum Fasilitas Pajak'
+    sheet['B17'] = 240 if fiscal_amount is None else fiscal_amount
+    sheet['B18'] = sheet['B19'] = fiscal_amount
     sheet['A26'], sheet['B26'] = 'PPh yang Kurang/Lebih Bayar', -15
-    accounts = workbook.create_sheet('L1-D')
-    accounts.append(('KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL'))
-    for row in account_rows:
-        accounts.append(row)
+    if account_rows is not None:
+        run['records'][0]['sections'].insert(1, {'name': 'L1-D'})
+        accounts = workbook.create_sheet('L1-D')
+        accounts.append(('KODE AKUN', 'NAMA AKUN', 'NILAI KOMERSIAL'))
+        for row in account_rows:
+            accounts.append(row)
     losses = workbook.create_sheet('L7')
     losses['A2'] = 'NO.'
     for number, (year, amount, used, remaining) in enumerate(loss_rows, 1):

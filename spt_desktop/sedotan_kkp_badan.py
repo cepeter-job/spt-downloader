@@ -235,6 +235,59 @@ def _review_badan_inputs(target):
     _put(target['D97'], None)
 
 
+def _review_account_formulas(akun):
+    subtotal_checks = {
+        9: 'COUNT(D6:D8)=3', 24: 'COUNT(D12:D23)=12', 25: 'COUNT(D9,D10,D24)=3',
+        31: 'COUNT(D27:D30)=4', 37: 'COUNT(D33:D36)=4', 38: 'COUNT(D31,D37)=2',
+        39: 'COUNT(D25,D38)=2',
+    }
+    for row in range(6, 40):
+        condition = subtotal_checks.get(row, f'ISNUMBER(D{row + 38})')
+        for column in range(4, 12):
+            _formula_blank(akun.cell(row, column), condition)
+    for row, account in ((148, 53), (149, 59)):
+        for column in 'DEFGHI':
+            _formula_blank(akun[f'{column}{row}'], f'ISNUMBER(D{account})')
+
+
+def _review_badan_account_links(target):
+    examiner_sources = ('D6', 'D8', 'D9', 'D24', 'D25', 'D38', None, 'E39', 'F39', 'H39', 'I39')
+    wp_sources = ('D44', 'D46', 'D47', 'D62', 'D63', 'D76', 'D77', 'E77', 'F77', 'H77', 'I77')
+    for row, source in enumerate(examiner_sources, 6):
+        if source is not None:
+            _formula_blank(target[f'D{row}'], f'ISNUMBER(Akun!{source})')
+    for row, source in enumerate(wp_sources, 50):
+        _formula_blank(target[f'D{row}'], f'ISNUMBER(Akun!{source})')
+    checks = {
+        52: 'ISNUMBER(Akun!D9)', 53: 'ISNUMBER(Akun!D24)',
+        54: 'COUNT(D52,D53,Akun!D48)=3', 55: 'COUNT(Akun!D69,Akun!D75)=2',
+        56: 'COUNT(D54:D55)=2', 59: 'ISNUMBER(Akun!D39)', 60: 'ISNUMBER(Akun!D39)',
+        61: 'COUNT(D56:D60)=5', 62: 'ISNUMBER(Akun!K77)',
+    }
+    for row, condition in checks.items():
+        _formula_blank(target[f'E{row}'], condition)
+        _formula_blank(target[f'F{row}'], f'COUNT(D{row}:E{row})=2')
+
+
+def _review_badan_calculations(target):
+    _review_badan_account_links(target)
+    checks = {
+        'D12': 'COUNT(D10:D11)=2',
+        'D17': 'AND(COUNT(D12:D16)=5,COUNT(Akun!D77:F77,Akun!H77:I77)=5)',
+        'D18': 'COUNT(D17,D61:D62)=3',
+        'D19': 'ISNUMBER(D98)',
+        'E19': 'ISNUMBER(D63)',
+    }
+    for address, condition in checks.items():
+        _formula_blank(target[address], condition)
+    for row in (*range(38, 41), 42, *range(92, 96), 98, 99):
+        _formula_blank(target[f'D{row}'], 'ISNUMBER(D18)')
+    for row in (*range(38, 41), 42, 44):
+        _formula_blank(target[f'E{row}'], 'ISNUMBER(D18)')
+    for row in (*range(6, 20), 24):
+        _formula_blank(target[f'F{row}'], f'COUNT(D{row}:E{row})=2')
+
+
 def populate_badan(output, annual, year, review):
     target = output['Badan']
     row_shift = 44 if review else 0
@@ -249,6 +302,8 @@ def populate_badan(output, annual, year, review):
     _final_and_losses(target, annual, year, row_shift)
     if review:
         _review_badan_inputs(target)
+        _review_account_formulas(output['Akun'])
+        _review_badan_calculations(target)
     for row, source in {17: 17, 18: 18, 19: 19, 20: 21, 21: 22, 22: 23, 23: 24, 24: 26, 26: 14}.items():
         _put(target[f'D{row + row_shift}'], _value(induk, f'B{source}'))
     cost_rows = _matching_rows(debt, 'Biaya Pinjaman Yang Tidak Dapat Diperhitungkan', 'E')
