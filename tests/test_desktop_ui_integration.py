@@ -83,6 +83,9 @@ def window(tmp_path, monkeypatch):
     messages, errors = [], []
     root.report_callback_exception = lambda *args: errors.append(args)
     monkeypatch.setattr(gui.messagebox, 'showerror', lambda *args, **kwargs: messages.append(args))
+    # The live-load success popup must never block a test on a real dialog;
+    # the dedicated popup test overrides this with its own recorder.
+    monkeypatch.setattr(gui.messagebox, 'showinfo', lambda *args, **kwargs: None)
     controller = Controller()
     app = gui.App(root, tmp_path, controller=controller)
     root.geometry('900x700')
