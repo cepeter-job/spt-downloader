@@ -627,6 +627,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp.auth">Selesaikan login Satu Kemenkeu dan verifikasi keamanan di browser aplikasi.</string>
   <string id="worker.kkp.loading">Memuat pilihan Kertas Kerja dari Coretax…</string>
   <string id="worker.kkp.verifying">Memverifikasi Kertas Kerja di Coretax…</string>
+  <string id="worker.kkp.stall_warning">Waktu tunggu browser atau portal Coretax teramati lambat. Biarkan jendela browser aplikasi terlihat dan jangan mengubah data portal selama batch; gunakan Stop jika perlu. Peringatan ini tidak melewati verifikasi atau izin apa pun.</string>
   <string id="worker.kkp.review">Tinjau pilihan dan pratinjau Kertas Kerja.</string>
   <string id="worker.kkp.complete">Semua baris batch Kertas Kerja terverifikasi di Coretax.</string>
   <string id="worker.kkp.delete_complete">Penghapusan seluruh Kertas Kerja terpilih terverifikasi di Coretax.</string>

@@ -461,6 +461,15 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
         send('progress', 'Memverifikasi Kertas Kerja di Coretax…',
              processed=processed, total=total_rows, kkp_create_row=create_row)
 
+    stall_warning_sent = False
+
+    def emit_stall():
+        nonlocal stall_warning_sent
+        if stall_warning_sent:
+            return
+        stall_warning_sent = True
+        send('progress', 'Waktu tunggu browser atau portal Coretax teramati lambat. Biarkan jendela browser aplikasi terlihat dan jangan mengubah data portal selama batch; gunakan Stop jika perlu. Peringatan ini tidak melewati verifikasi atau izin apa pun.')
+
     def finish(status, message, code, *, create_rejected=False):
         diagnostics.record('operation.finished', job_id=job_id, operation='kkp', status=status,
                            processed=processed, total=total_rows)
@@ -495,7 +504,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
                 # All reads and writes then use Coretax's own API in that iframe.
                 portal = (WorkingPaperPage(page, job.url, check_cancel, deletion=True) if deleting or listing
                           else WorkingPaperPage(page, job.url, check_cancel))
-                api = KkpApi(portal, check_cancel, case_id_from_url(job.url))
+                api = KkpApi(portal, check_cancel, case_id_from_url(job.url), on_stall=emit_stall)
                 if catalog_refresh:
                     catalog_entries = read_api_catalog(api, job)
                 elif listing:

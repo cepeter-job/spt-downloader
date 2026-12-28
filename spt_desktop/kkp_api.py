@@ -386,13 +386,14 @@ def build_payload(planned, case, case_id, base_id, owner_id):
 class KkpApi:
     """Reviewed working-paper calls inside the bound, authenticated iframe."""
 
-    def __init__(self, portal, check_cancel, case_id):
+    def __init__(self, portal, check_cancel, case_id, on_stall=None):
         if not re.fullmatch(GUID, case_id):
             raise KkpRefused('route')
         self.portal = portal
         self.check_cancel = check_cancel
         self.case_id = case_id
         self.dispatch_attempted = False
+        self.on_stall = on_stall
         # Live-accepted read transport; exact 0 is the operator rollback.
         self._combined_reads = os.environ.get('SPT_KKP_COMBINED_READ_RPC') != '0'
         # Live-accepted write transport; exact 0 is the operator rollback.
@@ -486,6 +487,12 @@ class KkpApi:
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
                            duration_ms=(time.perf_counter() - started) * 1000, **timings)
+        if timings.get('kkp_renderer_stall') is True and self.on_stall is not None:
+            try:
+                self.on_stall()
+            except Exception:
+                # Presentation/emit failure must not alter the authenticated API result.
+                pass
         if isinstance(result, dict):
             decode_ms = result.get('decodeMs')
             if type(decode_ms) in (int, float) and 0 <= decode_ms <= 604_800_000:
