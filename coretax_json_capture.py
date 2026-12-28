@@ -2426,6 +2426,7 @@ class _ReviewedGridMixin:
         roles = _reviewed_grid_roles()
         role = roles.get(endpoint)
         owner, complete, pages, total = None, False, 0, None
+        table_ordinal = role[3] if role is not None else None
         started = time.monotonic()
         self._cancel(check_cancel)
         try:
@@ -2440,7 +2441,7 @@ class _ReviewedGridMixin:
             owner = table.element_handle(timeout=1000)
             if owner is None:
                 return False
-            form_selector, grid_selector, table_count, table_ordinal, progress_label = role
+            form_selector, grid_selector, table_count, _, progress_label = role
             guard = """(doc, spec) => {
                 const t=spec.table, grid=t?.closest(spec.grid), form=grid?.closest(spec.form);
                 const panel=form?.closest('.p-tabview-panel'), wrap=t?.closest('ui-grid');
@@ -2569,7 +2570,7 @@ class _ReviewedGridMixin:
                 'corporate.l10a_direct_acquisition' if endpoint == CORPORATE_L10A_GRID_URL
                 else 'corporate.l4_direct_acquisition' if endpoint == CORPORATE_L4_GRID_URL
                 else 'corporate.l11a_direct_acquisition',
-                table_ordinal=table_ordinal if role is not None else None,
+                table_ordinal=table_ordinal,
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
 

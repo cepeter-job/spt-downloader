@@ -222,7 +222,7 @@ def test_direct_grid_refuses_unknown_endpoint_before_network(browser,tmp_path,mo
 
 
 
-@pytest.mark.parametrize('defect', ['no-owner','deadline','guard','ambiguous','identity','method',
+@pytest.mark.parametrize('defect', ['disabled-pilot','prior-result','no-owner','deadline','guard','ambiguous','identity','method',
     'seed-missing','payload','empty-null','overflow','pre-dispatch-owner','direct-missing',
     'bytes','final-owner','extra-request','cleanup','driver-error','driver-stop','driver-binding',
     'between-pages','l11-empty-null'])
@@ -289,7 +289,7 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp
         if defect=='driver-binding' and counters['dispatch']:
             raise adapter.JsonSafetyError('synthetic document changed')
     page=object()
-    fake=SimpleNamespace(l3b_api_first=True,_result=None,_reasons=[],_bound_url=route,
+    fake=SimpleNamespace(l3b_api_first=defect!='disabled-pilot',_result={} if defect=='prior-result' else None,_reasons=[],_bound_url=route,
         record_id=record['record_id'],_bound=page,context=SimpleNamespace(_spt_financial_route_policy='service_workers_blocked'),
         _component_document=SimpleNamespace(evaluate=evaluate),_seen=len(obs),_limits={'responses':1024},
         _verify_binding=verify,_cancel=stop,observe_component_lifetime=lambda **kw:{},
@@ -310,7 +310,7 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp
         else:
             assert acquire() is (defect in ('empty-null','cleanup'))
         assert log.flush()
-    assert counters['dispose']==(0 if defect=='no-owner' else 1)
+    assert counters['dispose']==(0 if defect in ('disabled-pilot','prior-result','no-owner') else 1)
     assert counters['dispatch']==(1 if defect in ('direct-missing','bytes','final-owner','extra-request',
         'cleanup','driver-error','driver-stop','driver-binding','between-pages') else 0)
     _assert_reviewed_protocol_reports(defect, reports)
@@ -322,6 +322,34 @@ def test_reviewed_grid_roles_keep_numeric_ordinals():
     roles=_reviewed_grid_roles()
     assert sorted((role[4], role[3]) for role in roles.values())==[
         ('L10-A',1),('L11-A',1),('L11-A',2),('L11-A',3),('L11-A',5),('L4',1)]
+
+
+def test_early_reviewed_grid_refusals_keep_ordinal_diagnostics(tmp_path):
+    """Disowned early refusals still emit their numeric grid ordinal."""
+    from time import monotonic
+    from types import SimpleNamespace
+    from coretax_l3b_native import _reviewed_url
+    from spt_desktop import diagnostics
+    from test_corporate_l10a_projection import selected
+    from test_diagnostics import records as diagnostic_records
+    record=selected()
+    route,_=_reviewed_url(record)
+    page=object()
+    table=SimpleNamespace(page=page,element_handle=lambda **kw:SimpleNamespace(dispose=lambda:None))
+    for defect, attribute, value in (('disabled-pilot','l3b_api_first',False),('prior-result','_result',{})):
+        fake=SimpleNamespace(l3b_api_first=True,_result=None,_reasons=[],_bound_url=route,
+            record_id=record['record_id'],_bound=page,context=SimpleNamespace(_spt_financial_route_policy='service_workers_blocked'),
+            _component_document=SimpleNamespace(),_seen=0,_limits={'responses':1024},
+            _verify_binding=lambda:None,_cancel=lambda *a:None,observe_component_lifetime=lambda **kw:None,
+            request_observations=lambda:[])
+        setattr(fake,attribute,value)
+        root=tmp_path/defect
+        with diagnostics.session(root,'worker') as log:
+            assert DetailJsonCapture.acquire_reviewed_grid(fake,table,record,GRID,1000,None,
+                monotonic()+30) is False
+            assert log.flush()
+        rows=[row for row in diagnostic_records(root) if row['event']=='corporate.l10a_direct_acquisition']
+        assert len(rows)==1 and rows[0]['table_ordinal']==1 and rows[0]['status']=='PARTIAL'
 
 
 def _assert_reviewed_protocol_ordinal(defect, diag_root):
