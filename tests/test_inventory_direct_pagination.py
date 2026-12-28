@@ -237,7 +237,7 @@ def test_pilot_free_cli_baseline_falls_back_on_live_mismatch(browser, monkeypatc
     assert [(row['record_id'], row['meta']) for row in fresh['records']] == [
         (row['record_id'], row['meta']) for row in baseline['records']]
     assert fresh['audit'][0]['direct_pagination'] == {
-        'result': 'dom_fallback', 'reason': 'body_digest_mismatch'}
+        'result': 'dom_fallback', 'pages': 0, 'reason': 'body_digest_mismatch'}
     assert [request['First'] for request in metrics['submitted_requests']] == [0, 2, 4, 6]
 
 
