@@ -12,7 +12,6 @@ case-context update that the form performs, and the working-paper create and
 confirmed single-row delete calls.
 """
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
-import base64
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -59,17 +58,6 @@ _CODE = re.compile(r'[A-Za-z0-9_]{1,80}')
 _PERIOD_CODE = re.compile(r'(0[1-9]|1[0-2])(0[1-9]|1[0-2])([0-9]{4})')
 _CURRENCY = re.compile(r'[A-Z]{3}')
 _TIN = re.compile(r'[0-9]{15,16}')
-
-
-
-def dgt_code(body):
-    """Return Coretax's X-DGT-CODE checksum for a JSON request body string."""
-    key = 'Test'
-    value = 0
-    for index, character in enumerate(body):
-        value ^= 31 * (ord(key[index % len(key)]) + ord(character))
-        value = (value + 2 ** 31) % 2 ** 32 - 2 ** 31
-    return base64.b64encode(value.to_bytes(4, 'little', signed=True)).decode('ascii')
 
 
 def _caption(value):
@@ -383,16 +371,28 @@ def build_payload(planned, case, case_id, base_id, owner_id):
     }
 
 
+def _emit_stall_callback(on_stall, timings):
+    if timings.get('kkp_renderer_stall') is not True:
+        return
+    if on_stall is None:
+        return
+    try:
+        on_stall()
+    except Exception:  # nosec B110 - Worker presentation is best-effort and cannot change the API result.
+        pass
+
+
 class KkpApi:
     """Reviewed working-paper calls inside the bound, authenticated iframe."""
 
-    def __init__(self, portal, check_cancel, case_id):
+    def __init__(self, portal, check_cancel, case_id, on_stall=None):
         if not re.fullmatch(GUID, case_id):
             raise KkpRefused('route')
         self.portal = portal
         self.check_cancel = check_cancel
         self.case_id = case_id
         self.dispatch_attempted = False
+        self.on_stall = on_stall
         # Live-accepted read transport; exact 0 is the operator rollback.
         self._combined_reads = os.environ.get('SPT_KKP_COMBINED_READ_RPC') != '0'
         # Live-accepted write transport; exact 0 is the operator rollback.
@@ -486,6 +486,7 @@ class KkpApi:
         diagnostics.record('kkp.api_call', operation='kkp', kkp_api_route=route, kkp_api_outcome=outcome,
                            kkp_api_status=status if type(status) is int else None,
                            duration_ms=(time.perf_counter() - started) * 1000, **timings)
+        _emit_stall_callback(self.on_stall, timings)
         if isinstance(result, dict):
             decode_ms = result.get('decodeMs')
             if type(decode_ms) in (int, float) and 0 <= decode_ms <= 604_800_000:

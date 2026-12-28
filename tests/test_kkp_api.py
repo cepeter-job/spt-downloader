@@ -13,7 +13,7 @@ from support_kkp_api import (
 )
 from spt_desktop import kkp_api
 from spt_desktop.kkp_api import (
-    REFERENCE_TYPES, KkpApi, build_catalog, case_id_from_url, catalog_entries, dgt_code, parse_case,
+    REFERENCE_TYPES, KkpApi, build_catalog, case_id_from_url, catalog_entries, parse_case,
     parse_reference, read_api_catalog, run_api_batch,
 )
 from spt_desktop.kkp_plan import KkpRefused, parse_input, preview_digest
@@ -43,13 +43,6 @@ def _run(api, job, *, confirm=True, choices=None):
 
     run_api_batch(api, job, request, lambda: None, lambda done, total: progress.append((done, total)))
     return packets, progress
-
-
-def test_dgt_code_matches_coretax_interceptor_vectors():
-    # Vectors computed by the X-DGT-CODE function verified against live Coretax headers.
-    assert dgt_code('{}') == 'TwIAAA=='
-    assert dgt_code(json.dumps({'CaseAggregateIdentifier': CASE_ID}, separators=(',', ':'))) == 'BQsAAA=='
-    assert dgt_code('{"Name":"Pajak Penghasilan Pasal 4 Ayat (2) Final \u00e9"}') == '8DYAAA=='
 
 
 def test_catalog_follows_form_filters_and_normalizes_captions():
@@ -636,6 +629,54 @@ def _api(page, token=None):
     return api
 
 
+def _stall_callback_api(monkeypatch, on_stall):
+    monkeypatch.setattr(kkp_api.diagnostics, "record", lambda *args, **kwargs: None)
+    portal = SimpleNamespace(
+        guard=lambda: None,
+        frame=SimpleNamespace(evaluate=lambda script, request: {
+            "status": 200,
+            "json": {"IsSuccessful": True, "Payload": {}},
+        }),
+    )
+    api = KkpApi(portal, lambda: None, CASE_ID, on_stall=on_stall)
+    api._combined_reads = False
+    api._combined_writes = False
+    return api
+
+
+def test_kkp_stall_callback_fires_for_matched_stall(monkeypatch):
+    calls = []
+    api = _stall_callback_api(monkeypatch, lambda: calls.append(1))
+    monkeypatch.setattr(kkp_api, "stall_fields", lambda timings: {"kkp_renderer_stall": True})
+
+    outcome, status, document = api._call("case", {})
+
+    assert outcome == "ok" and status == 200 and document["IsSuccessful"] is True
+    assert calls == [1]
+
+
+def test_kkp_stall_callback_skipped_without_stall(monkeypatch):
+    calls = []
+    api = _stall_callback_api(monkeypatch, lambda: calls.append(1))
+    monkeypatch.setattr(kkp_api, "stall_fields", lambda timings: {})
+
+    api._call("case", {})
+
+    assert calls == []
+
+
+def test_kkp_stall_callback_failure_does_not_change_api_result(monkeypatch):
+    def fail_callback():
+        raise RuntimeError("presentation failure")
+
+    api = _stall_callback_api(monkeypatch, fail_callback)
+    monkeypatch.setattr(kkp_api, "stall_fields", lambda timings: {"kkp_renderer_stall": True})
+
+    outcome, status, _ = api._call("case", {})
+
+    assert outcome == "ok" and status == 200
+
+
 _TOKEN = {'token_type': 'Bearer', 'access_token': 'synthetic-access-token', 'expires_at': 4102444800}
 
 
@@ -756,7 +797,7 @@ def test_page_call_signs_body_and_never_returns_the_session_token(context):
     method, url, headers, body = captured[0]
     assert (method, body) == ('POST', json.dumps({'CaseAggregateIdentifier': CASE_ID}, separators=(',', ':')))
     assert headers['authorization'] == 'Bearer synthetic-access-token'
-    assert headers['x-dgt-code'] == 'BQsAAA==' == dgt_code(body)
+    assert headers['x-dgt-code'] == 'BQsAAA=='
     assert headers['request_from'] == _FRAME and headers['languageid'] == 'id-ID'
     # Only the requested PERIOD code leaves the page.
     assert [entry.code for entry in api.read_periods({'02022025'})] == ['02022025']
