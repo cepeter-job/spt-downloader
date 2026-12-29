@@ -193,8 +193,10 @@ Jumlah pos: {positions}
 Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?</string>
   <string id="audit_program.post_confirm_drift">Perubahan di Coretax sejak data dimuat: baris ditambah {added}, dihapus {removed}, diubah {changed}.</string>
   <string id="audit_program.post_confirm_checklist">Periksa sebelum posting (tidak menghalangi): pos tanpa metode/prosedur/penanggung jawab: {incomplete_positions}; kertas kerja terpilih tanpa pos: {empty_papers}; rencana peminjaman kosong: {empty_borrow}.</string>
+  <string id="audit_program.post_confirm_detail">Detail Tujuan yang akan dikirim ke Coretax: {count} baris (ditambah {added}, dihapus {removed}, diubah {changed} dari data live yang dimuat).</string>
+  <string id="audit_program.post_confirm_detail_clear">Semua baris Detail Tujuan dari data live akan dihapus.</string>
   <string id="audit_program.post_confirm_lampiran">Baris Lampiran yang akan dihapus dari Coretax saat posting: {count}.</string>
-  <string id="audit_program.post_confirm_local">Catatan Pemahaman Proses Bisnis dan Catatan Lampiran bersifat lokal dan tidak dikirim ke Coretax. Penghapusan baris Lampiran yang dijadwalkan dikirim ke Coretax saat posting.</string>
+  <string id="audit_program.post_confirm_local">Catatan Pemahaman Proses Bisnis dan Catatan Lampiran bersifat lokal dan tidak dikirim ke Coretax. Tabel Detail Tujuan pada tab Pemahaman Proses Bisnis dikirim ke Coretax. Penghapusan baris Lampiran yang dijadwalkan dikirim ke Coretax saat posting.</string>
   <string id="audit_program.section.local_note">Catatan lokal – tidak dikirim ke Coretax.</string>
   <string id="audit_program.save_local">Simpan Draft Lokal</string>
   <string id="audit_program.filetype">Draf Audit Program JSON</string>

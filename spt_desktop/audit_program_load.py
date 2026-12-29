@@ -26,8 +26,8 @@ from coretax_browser import CaptureCancelled
 from coretax_transport import system_ca_manager
 from . import diagnostics
 from .audit_program import (
-    AuditDraftError, draft_from_record, draft_to_record, resolve_borrow_document,
-    valid_lampiran_deletions, validate_case_url,
+    AuditDraftError, catalog_digest, draft_from_record, draft_to_record,
+    resolve_borrow_document, valid_lampiran_deletions, validate_case_url,
 )
 from .audit_program_api import (
     AuditProgramApi, AuditProgramRefused, DATA_KEYS, UPLOAD_EMPTY_GUID, UPLOAD_MAX_BYTES,
@@ -263,7 +263,8 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                                                allow_duplicates=True),
                       'digest': overlay_digest(view_payload),
                       'overlay': overlay_snapshot(view_payload),
-                      'lampirans': _live_lampiran_rows(view_payload)}
+                      'lampirans': _live_lampiran_rows(view_payload),
+                      'catalog_digest': catalog_digest(catalog)}
             reply = requests.request('audit_program', packet, 5)
             if reply == {'received': False}:
                 return None
@@ -408,14 +409,17 @@ def _request_save_confirmation(requests, url, view_payload, diff):
     if reply == {'confirm': False}:
         return None
     if (not isinstance(reply, dict)
-            or set(reply) not in ({'confirm', 'draft'},
-                                  {'confirm', 'draft', 'lampiran_deletions'})
-            or reply.get('confirm') is not True):
+            or set(reply) not in ({'confirm', 'draft', 'catalog_digest'},
+                                  {'confirm', 'draft', 'catalog_digest',
+                                   'lampiran_deletions'})
+            or reply.get('confirm') is not True
+            or not isinstance(reply.get('catalog_digest'), str)
+            or _DIGEST.fullmatch(reply['catalog_digest']) is None):
         raise AuditProgramRefused('consent')
     deletions = reply.get('lampiran_deletions', [])
     if not valid_lampiran_deletions(deletions):
         raise AuditProgramRefused('consent')
-    return reply['draft'], deletions
+    return reply['draft'], deletions, reply['catalog_digest']
 
 
 def _save_outcome(api, envelope):
@@ -487,7 +491,7 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             confirmed = _request_save_confirmation(requests, url, view_payload, diff)
             if confirmed is None:
                 return 'CANCELLED'
-            record, removals = confirmed
+            record, removals, expected_catalog_digest = confirmed
             # Bind staged deletions to the pre-consent read and the complete
             # row fingerprint carried from initial live load before re-reading.
             validate_lampiran_deletion_targets(view_payload, removals)
@@ -495,6 +499,8 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                 catalog = load_catalog(root)
             except AuditCatalogError as error:
                 raise AuditProgramRefused('catalog') from error
+            if catalog_digest(catalog) != expected_catalog_digest:
+                raise AuditProgramRefused('catalog_drift')
             try:
                 draft = draft_from_record(record, catalog=catalog)
             except AuditDraftError as error:
@@ -815,7 +821,7 @@ def _refused_message(save, error, messages):
         return messages['stale']
     if save and error.reason == 'duplicate':
         return messages['duplicate_blocked']
-    if error.reason == 'mapping':
+    if error.reason in ('mapping', 'catalog_drift'):
         return messages.get('mapping_blocked', messages['blocked'])
     return messages['blocked']
 

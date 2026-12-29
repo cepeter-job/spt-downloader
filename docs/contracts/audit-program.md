@@ -409,7 +409,16 @@ original view.
 changed row counts keyed by stable row identity (return type and position code
 for plan and uraian rows, document name for borrow rows, activity purpose for
 Detail Tujuan rows) without ever exposing
-raw row values.
+raw row values. `detail_row_diff` produces the same added/removed/changed counts
+for the draft Detail Tujuan rows against the loaded Detail Tujuan baseline.
+The live load packet also carries the active catalog digest. The editor refuses
+to stage a guarded packet whose catalog digest does not match its own active
+catalog, and the affirmative `audit_program_save` reply carries the editor's
+catalog digest. The controller compares that digest with the active catalog
+before accepting the reply. The worker recomputes the active catalog digest
+after re-reading the catalog and refuses a drifted catalog with the fixed
+`catalog_drift` reason before any dispatch; the user-facing message maps to the
+existing mapping-blocked Sync Data Coretax copy.
 
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
 page and its one reviewed `form-render` iframe for `FC I.02.1_FORM002`. It
@@ -521,15 +530,20 @@ also carries an added/removed/changed row-count diff between the loaded
 overlay-relevant `Data` fields and the fresh record (counts only, never raw
 values), and the confirmation dialog shows that diff line. The dialog also
 summarizes the proposed write scope: case, taxpayer, period, working papers,
-and position count. The dialog also
+and position count. It shows the Detail Tujuan count to be posted together with
+the added/removed/changed counts against the loaded baseline, and appends an
+explicit all-rows-deleted warning when the draft would clear every loaded Detail
+Tujuan row. The dialog also
 shows a non-blocking pre-post checklist of counts only — positions without
 method/procedure/PIC, selected working papers without positions, and an empty
-borrow list — plus a line noting that the business-process and attachment
-notes are local-only and never posted; neither line changes the
+borrow list — plus a line clarifying that the business-process and attachment
+notes are local-only and never posted while the adjacent Detail Tujuan table is
+sent to Coretax; neither line changes the
 confirm/cancel contract or the packet. When Lampiran deletions are staged, the
 dialog also shows their count, and an affirmative reply adds the validated
 `lampiran_deletions` identity list that the worker revalidates against the
-fresh view. Only an affirmative
+fresh view. The affirmative reply also carries `catalog_digest` for the
+controller to compare with the active catalog. Only an affirmative
 confirmation carrying the
 validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
 complete payload built from the loaded record and that draft (with staged
@@ -617,9 +631,10 @@ and **Load Template** beside it reads a local JSON template back into the editor
 after validation and discard confirmation; loading a template invalidates
 loaded provenance, so all those buttons are disabled again until a fresh live
 load. Business-process and attachment text notes are not loaded
-from Coretax and are not part of the payload overlay; borrow-document rows are
-loaded from Coretax and are part of the payload overlay, while live Detail
-Tujuan rows are preserved unchanged but are not displayed or overlaid. Live
+from Coretax and are not part of the payload overlay; borrow-document rows and
+Detail Tujuan rows are loaded from Coretax, decoded into their editors and are
+part of the payload overlay. The editable Detail Tujuan table lives inside the
+Pemahaman Proses Bisnis Wajib Pajak tab beside the local business-process note. Live
 Lampirans identity rows from the load packet populate the Lampiran table; staged
 deletions are local editor state cleared by fresh load or provenance
 invalidation and persisted only through posting. A
@@ -761,7 +776,10 @@ Stop/lost-terminal controller and editor regressions, response classification,
 read-back matching, and editor state after COMPLETE, PARTIAL, BLOCKED, and
 CANCELLED outcomes. Stale-write coverage includes digest stability and
 sensitivity over the guarded scope (including the period and working-paper
-selection fields), overlay diff counts, the worker refusing a changed Coretax
+selection fields), overlay and Detail Tujuan diff counts, confirmation Detail
+Tujuan counts including the all-rows-deleted warning, catalog digest binding
+across live load, save reply, controller validation and worker pre-dispatch
+refusal (`catalog_drift`), the worker refusing a changed Coretax
 record with `BLOCKED` before any confirmation or write, and the worker
 re-checking the record after affirmative confirmation and refusing drift
 during the consent window with `BLOCKED` and no dispatch. They do not

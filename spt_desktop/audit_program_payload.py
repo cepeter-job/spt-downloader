@@ -262,6 +262,15 @@ def overlay_diff(baseline, fresh):
     return {'added': added, 'removed': removed, 'changed': changed}
 
 
+def detail_row_diff(base_rows, details, catalog=None):
+    """Compare loaded Detail Tujuan records with draft rows; counts only."""
+    if type(base_rows) is not list:
+        raise AuditProgramRefused('row')
+    added, removed, changed = _collection_diff(
+        _DETAIL_COLLECTION, base_rows, _detail_records(details, catalog))
+    return {'added': added, 'removed': removed, 'changed': changed}
+
+
 def _validate_draft_binding(view_payload, draft, catalog=None):
     try:
         validate_case_url(draft.case_url)

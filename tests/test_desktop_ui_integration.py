@@ -15,6 +15,11 @@ AUDIT_URL = (
 )
 
 
+def _catalog_digest(catalog):
+    from spt_desktop.audit_program import catalog_digest
+    return catalog_digest(catalog)
+
+
 class Controller:
     def __init__(self):
         self.active = False
@@ -499,7 +504,8 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     assert buttons[copy_text('audit_program.save_template')].instate(['disabled'])
     assert buttons[copy_text('audit_program.load_template')].instate(['disabled'])
     assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
-                                'digest': 'a' * 64, 'overlay': {}})
+                                'digest': 'a' * 64, 'overlay': {},
+                                'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     editor._populate(draft)
@@ -527,7 +533,8 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     assert buttons[copy_text('audit_program.load_template')].instate(['disabled'])
 
     assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
-                                'digest': 'b' * 64, 'overlay': {}})
+                                'digest': 'b' * 64, 'overlay': {},
+                                'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     invalid = tmp_path / 'invalid-template.json'
@@ -548,6 +555,22 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     tool_buttons(editor)[copy_text('audit_program.load_live')].invoke()
     assert controller.audit_starts == [(url, 'msedge', True, '', False)]
     assert editor._load_active
+
+
+def test_audit_program_stage_loaded_refuses_catalog_digest_mismatch(window):
+    from spt_desktop.audit_program import draft_to_record
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    draft = _audit_draft_from_catalog(AUDIT_URL)
+    editor.fields['case_url'].set(AUDIT_URL)
+    assert not editor.stage_loaded({
+        'step': 'loaded', 'draft': draft_to_record(draft),
+        'digest': 'a' * 64, 'overlay': {},
+        'catalog_digest': '0' * 64})
+    assert editor._staged_draft is None
+    assert editor.status.get() == copy_text('audit_program.error.catalog')
 
 
 def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkeypatch):
@@ -584,7 +607,8 @@ def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkey
         app.controller = controller
         editor.fields['case_url'].set(url)
         assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
-                                    'digest': 'a' * 64, 'overlay': {}})
+                                    'digest': 'a' * 64, 'overlay': {},
+                                    'catalog_digest': _catalog_digest(editor._catalog)})
         editor.mark_staged_accepted()
         assert editor.commit_loaded()
         assert editor.post_button.instate(['!disabled'])
@@ -622,7 +646,10 @@ def test_audit_program_posts_core_tax_with_confirmation(window, tmp_path, monkey
         assert prompts[0][2] == {'parent': editor, 'default': 'no'}
         reply = read_message(tmp_path / 'jobs' / controller.job_id, controller.job_id,
                              request_id, reply=True)
-        assert reply == {'confirm': True, 'draft': draft_to_record(draft)}
+        assert reply == {
+            'confirm': True, 'draft': draft_to_record(draft),
+            'catalog_digest': _catalog_digest(editor._catalog),
+        }
         assert 'audit_program_save' in controller.process.stdin.getvalue()
 
         app._on_audit_program_event({
@@ -670,10 +697,66 @@ def test_audit_program_post_confirmation_shows_checklist_and_local_note(
                        taxpayer='PT Uji', period_start='2025-01',
                        period_end='2025-12', papers='; '.join(draft.working_papers),
                        positions=1) in captured['body']
-    assert 'Detail Tujuan' not in captured['body']
+    assert copy_text('audit_program.post_confirm_detail',
+                     count=0, added=0, removed=0, changed=0) in captured['body']
+    assert 'Detail Tujuan' in captured['body']
+    assert copy_text('audit_program.post_confirm_detail_clear') not in captured['body']
     assert copy_text('audit_program.post_confirm_checklist',
                      incomplete_positions=1, empty_papers=1, empty_borrow=1) in captured['body']
     assert copy_text('audit_program.post_confirm_local') in captured['body']
+
+
+def test_audit_program_post_confirmation_counts_loaded_detail_row_changes(
+        window, monkeypatch):
+    from dataclasses import replace
+
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import AuditDetail, draft_to_record
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    rows = (
+        AuditDetail('Tujuan satu', 'Wawancara', 'Prosedur satu'),
+        AuditDetail('Tujuan dua', 'Wawancara', 'Prosedur dua'),
+    )
+    loaded = replace(_audit_draft_from_catalog(AUDIT_URL), detail_rows=rows)
+    editor.fields['case_url'].set(AUDIT_URL)
+    assert editor.stage_loaded({
+        'step': 'loaded', 'draft': draft_to_record(loaded),
+        'digest': 'a' * 64, 'overlay': {},
+        'catalog_digest': _catalog_digest(editor._catalog)})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    root.update()
+    captured = {}
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda title, body, **kwargs:
+                        captured.update(title=title, body=body) or False)
+
+    editor.details[:] = [rows[0], AuditDetail('Tujuan tiga', 'Wawancara', 'Prosedur tiga')]
+    editor._post_draft = editor._snapshot()
+    editor._state.begin_post()
+    assert editor._confirm_save({
+        'diff': {'added': 0, 'removed': 0, 'changed': 0},
+        'tin': '0000000000000000', 'taxpayer': 'Synthetic taxpayer'}) == {'confirm': False}
+    body = captured['body']
+    assert copy_text('audit_program.post_confirm_detail',
+                     count=2, added=1, removed=1, changed=0) in body
+    assert copy_text('audit_program.post_confirm_detail_clear') not in body
+
+    editor._state.end_phase()
+    editor.details[:] = []
+    editor._post_draft = editor._snapshot()
+    editor._state.begin_post()
+    assert editor._confirm_save({
+        'diff': {'added': 0, 'removed': 0, 'changed': 0},
+        'tin': '0000000000000000', 'taxpayer': 'Synthetic taxpayer'}) == {'confirm': False}
+    body = captured['body']
+    assert copy_text('audit_program.post_confirm_detail',
+                     count=0, added=0, removed=2, changed=0) in body
+    assert copy_text('audit_program.post_confirm_detail_clear') in body
+    editor._state.end_phase()
 
 
 def test_audit_program_stages_live_lampiran_delete_until_confirmed_post(
@@ -696,7 +779,8 @@ def test_audit_program_stages_live_lampiran_delete_until_confirmed_post(
     editor.fields['case_url'].set(url)
     assert editor.stage_loaded({
         'step': 'loaded', 'draft': draft_to_record(draft),
-        'digest': 'a' * 64, 'overlay': {}, 'lampirans': [identity]})
+        'digest': 'a' * 64, 'overlay': {}, 'lampirans': [identity],
+        'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     root.update()
@@ -774,7 +858,8 @@ def test_audit_program_blocked_staged_lampiran_post_requires_reload(window):
     editor.fields['case_url'].set(AUDIT_URL)
     assert editor.stage_loaded({
         'step': 'loaded', 'draft': draft_to_record(draft),
-        'digest': 'a' * 64, 'overlay': {}, 'lampirans': [identity]})
+        'digest': 'a' * 64, 'overlay': {}, 'lampirans': [identity],
+        'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     root.update()
@@ -942,7 +1027,8 @@ def test_audit_program_committed_live_load_shows_success_popup(window, monkeypat
     # A committed live load confirms itself with the success dialog.
     draft = _audit_draft_from_catalog(url)
     assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
-                                'digest': 'c' * 64, 'overlay': {}})
+                                'digest': 'c' * 64, 'overlay': {},
+                                'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     editor.update_load({'type': 'terminal', 'status': 'COMPLETE', 'message': 'x'})
     assert len(shown) == 1
@@ -1020,7 +1106,8 @@ def _commit_loaded_audit_draft(app, url):
     editor.fields['case_url'].set(url)
     draft = _audit_draft_from_catalog(url)
     assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
-                                'digest': 'a' * 64, 'overlay': {}})
+                                'digest': 'a' * 64, 'overlay': {},
+                                'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     return editor, draft
@@ -1039,7 +1126,8 @@ def _open_loaded_audit_program(root, app, *, url=AUDIT_URL):
         _audit_draft_from_catalog(url), working_papers=tuple(WORKING_PAPERS))
     editor.fields['case_url'].set(url)
     assert editor.stage_loaded({'step': 'loaded', 'draft': draft_to_record(draft),
-                                'digest': 'a' * 64, 'overlay': {}})
+                                'digest': 'a' * 64, 'overlay': {},
+                                'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     editor.positions[:] = []
@@ -1128,7 +1216,8 @@ def test_audit_program_blank_record_stages_catalog_default_without_automatic_pos
     blank_record = draft_to_record(blank, require_positions=False,
                                    require_papers=False)
     assert editor.stage_loaded({'step': 'loaded', 'draft': blank_record,
-                                'digest': blank_digest, 'overlay': {}})
+                                'digest': blank_digest, 'overlay': {},
+                                'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     root.update()
@@ -1718,6 +1807,7 @@ def test_audit_program_mapping_failure_allows_sync_then_reload(window, tmp_path,
     assert editor.stage_loaded({
         'step': 'loaded', 'draft': draft_to_record(draft, catalog=changed),
         'digest': 'a' * 64, 'overlay': {},
+        'catalog_digest': _catalog_digest(changed),
     })
     editor.mark_staged_accepted()
     app._on_audit_program_event({
@@ -3997,7 +4087,8 @@ def test_audit_program_adds_edits_resets_and_removes_a_detail_row(window):
         _audit_draft_from_catalog(AUDIT_URL), detail_rows=(loaded_detail,))
     assert editor.stage_loaded({
         'step': 'loaded', 'draft': draft_to_record(loaded_draft),
-        'digest': 'b' * 64, 'overlay': {}})
+        'digest': 'b' * 64, 'overlay': {},
+        'catalog_digest': _catalog_digest(editor._catalog)})
     editor.mark_staged_accepted()
     assert editor.commit_loaded()
     root.update()

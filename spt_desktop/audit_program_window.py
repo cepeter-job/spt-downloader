@@ -12,7 +12,7 @@ import tkinter.ttk as ttk
 
 from .audit_program import (
     AuditDetail, AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
-    borrow_document_label, borrow_document_options, draft_to_record,
+    borrow_document_label, borrow_document_options, catalog_digest, draft_to_record,
     duplicate_position_key, load_packet_draft, load_packet_lampirans, load_template,
     next_free_position,
     position_choice_options, position_label, reconcile_draft_catalog,
@@ -20,7 +20,11 @@ from .audit_program import (
     validate_case_url, validate_detail, validate_document, validate_draft,
     validate_position, validate_return_type, validate_template, working_paper_spec,
 )
+from .audit_program_api import AuditProgramRefused
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
+from .audit_program_payload import (
+    _DETAIL_COLLECTION, _detail_records, detail_row_diff,
+)
 from .audit_program_state import AuditProgramEditorState, Phase
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
@@ -1556,6 +1560,10 @@ class _AuditProgramLoad:
         except AuditDraftError:
             self.status.set(copy_text('audit_program.error.load'))
             return False
+        if (isinstance(packet, dict) and packet.get('digest') is not None
+                and packet.get('catalog_digest') != catalog_digest(self._catalog)):
+            self.status.set(copy_text('audit_program.error.catalog'))
+            return False
         self._staged_draft = draft
         self._staged_digest = packet.get('digest')
         self._staged_overlay = packet.get('overlay')
@@ -1645,6 +1653,11 @@ class _AuditProgramPosting:
         if not self._post_active or self._post_draft is None:
             return {'confirm': False}
         draft = self._post_draft
+        try:
+            detail_diff = self._detail_plan_diff(draft)
+        except AuditProgramRefused:
+            self.status.set(copy_text('audit_program.error.mapping'))
+            return {'confirm': False}
         diff = packet['diff']
         body = format_text('audit_program.post_confirm_body',
                            case_url=draft.case_url, tin=packet['tin'],
@@ -1669,6 +1682,13 @@ class _AuditProgramPosting:
                 if not any(position.working_paper == paper
                            for position in draft.positions)),
             empty_borrow=0 if draft.documents_to_borrow else 1)
+        body += '\n\n' + copy_text(
+            'audit_program.post_confirm_detail',
+            count=len(draft.detail_rows),
+            added=detail_diff['added'], removed=detail_diff['removed'],
+            changed=detail_diff['changed'])
+        if not draft.detail_rows and detail_diff['removed']:
+            body += '\n\n' + copy_text('audit_program.post_confirm_detail_clear')
         if self._pending_lampiran_deletions:
             body += '\n\n' + copy_text(
                 'audit_program.post_confirm_lampiran',
@@ -1687,11 +1707,22 @@ class _AuditProgramPosting:
                 self.status.set(copy_text('audit_program.error.save'))
             return {'confirm': False}
         self._post_confirmed = True
-        reply = {'confirm': True, 'draft': record}
+        reply = {'confirm': True, 'draft': record,
+                 'catalog_digest': catalog_digest(self._catalog)}
         if self._pending_lampiran_deletions:
             reply['lampiran_deletions'] = [
                 dict(row) for row in self._pending_lampiran_deletions]
         return reply
+
+    def _detail_plan_diff(self, draft):
+        overlay = self._loaded_overlay
+        if isinstance(overlay, dict) and isinstance(
+                overlay.get(_DETAIL_COLLECTION), list):
+            baseline_rows = overlay[_DETAIL_COLLECTION]
+        else:
+            baseline_rows = _detail_records(
+                self._baseline.detail_rows, self._catalog)
+        return detail_row_diff(baseline_rows, draft.detail_rows, self._catalog)
 
 
 class _AuditProgramUploads:

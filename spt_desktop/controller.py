@@ -21,8 +21,8 @@ from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
 from .audit_program import (
-    AuditDraftError, draft_from_record, load_packet_draft, valid_lampiran_deletions,
-    validate_case_url,
+    AuditDraftError, catalog_digest, draft_from_record, load_packet_draft,
+    valid_lampiran_deletions, validate_case_url,
 )
 from .audit_program_catalog import (
     AuditCatalogError, commit_staged_catalog, discard_staged_catalog,
@@ -689,13 +689,17 @@ def _validate_audit_program_save_reply(payload, request, root, expected_case):
     if payload == {'confirm': False}:
         return 0
     if (not isinstance(payload, dict)
-            or set(payload) not in ({'confirm', 'draft'},
-                                    {'confirm', 'draft', 'lampiran_deletions'})
+            or set(payload) not in ({'confirm', 'draft', 'catalog_digest'},
+                                    {'confirm', 'draft', 'catalog_digest',
+                                     'lampiran_deletions'})
             or payload.get('confirm') is not True
             or not valid_lampiran_deletions(payload.get('lampiran_deletions', []))):
         raise ValueError('Invalid audit program save reply')
+    catalog = load_audit_program_catalog(root)
+    if payload.get('catalog_digest') != catalog_digest(catalog):
+        raise ValueError('Audit program save catalog does not match')
     try:
-        draft = draft_from_record(payload['draft'], catalog=load_audit_program_catalog(root))
+        draft = draft_from_record(payload['draft'], catalog=catalog)
     except (AuditDraftError, AuditCatalogError, TypeError, ValueError) as error:
         raise ValueError('Invalid audit program save draft') from error
     if (expected_case is None or draft.case_url != request['case_url']

@@ -77,7 +77,8 @@ def test_load_packet_round_trips_one_draft():
     original = draft()
     packet = {'step': 'loaded', 'draft': draft_to_record(original)}
     assert load_packet_draft(packet) == original
-    guarded = {**packet, 'digest': 'a' * 64, 'overlay': {}}
+    guarded = {**packet, 'digest': 'a' * 64, 'overlay': {},
+               'catalog_digest': 'b' * 64}
     assert load_packet_draft(guarded) == original
     with pytest.raises(ValueError):
         load_packet_draft({'step': 'other', 'draft': packet['draft']})
@@ -88,9 +89,15 @@ def test_load_packet_round_trips_one_draft():
     with pytest.raises(ValueError):
         load_packet_draft({**packet, 'overlay': {}})
     with pytest.raises(ValueError):
-        load_packet_draft({**packet, 'digest': 'nothex', 'overlay': {}})
+        load_packet_draft({**packet, 'digest': 'nothex', 'overlay': {},
+                           'catalog_digest': 'b' * 64})
     with pytest.raises(ValueError):
         load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': []})
+    with pytest.raises(ValueError):
+        load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': {}})
+    with pytest.raises(ValueError):
+        load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': {},
+                           'catalog_digest': 'nothex'})
 
 
 def test_load_packet_validates_optional_lampiran_identities():
@@ -140,7 +147,10 @@ def _lampiran_identity(row):
 
 
 def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path):
-    from spt_desktop.audit_program import draft_to_record
+    import copy
+
+    from spt_desktop.audit_program import catalog_digest, draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
     from spt_desktop.controller import _validate_audit_program_save_reply
 
     request = {'case_url': CASE_URL}
@@ -152,7 +162,8 @@ def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path
         'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
         'fingerprint': 'a' * 64,
     }
-    base = {'confirm': True, 'draft': record}
+    base = {'confirm': True, 'draft': record,
+            'catalog_digest': catalog_digest(load_bundled_catalog())}
     assert _validate_audit_program_save_reply(base, request, tmp_path, expected_case) == 1
     assert _validate_audit_program_save_reply(
         {**base, 'lampiran_deletions': [identity]}, request, tmp_path, expected_case) == 1
@@ -169,6 +180,15 @@ def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path
         _validate_audit_program_save_reply(
             {**base, 'lampiran_deletions': [identity], 'extra': True},
             request, tmp_path, expected_case)
+    with pytest.raises(ValueError, match='save reply'):
+        _validate_audit_program_save_reply(
+            {'confirm': True, 'draft': record}, request, tmp_path, expected_case)
+    changed = copy.deepcopy(load_bundled_catalog())
+    changed['techniques']['AUDIT_TECHNIQUES_10'] = 'Wawancara'
+    changed['techniques']['AUDIT_TECHNIQUES_14'] = 'Wawancara lama'
+    save_catalog(tmp_path, changed)
+    with pytest.raises(ValueError, match='catalog'):
+        _validate_audit_program_save_reply(base, request, tmp_path, expected_case)
 
 
 def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypatch):
@@ -282,6 +302,8 @@ def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None, view_fac
 
 
 def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkeypatch):
+    from spt_desktop.audit_program import catalog_digest
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
     from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
     from spt_desktop.kkp_plan import preview_digest
     from test_audit_program_payload import view_payload
@@ -294,7 +316,9 @@ def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkey
         ('audit_program', {'step': 'loaded', 'draft': record,
                            'digest': overlay_digest(view_payload()),
                            'overlay': overlay_snapshot(view_payload()),
-                           'lampirans': []}, 5, 600),
+                           'lampirans': [],
+                           'catalog_digest': catalog_digest(load_bundled_catalog())},
+         5, 600),
     ]
     assert closed == [True]
     assert events[-1]['type'] == 'terminal'
@@ -699,14 +723,16 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_taxpayer=None, detail_rows=None,
                      readback_tin=None, readback_protected=False, close_error=None,
                      view_drift=None, consent_drift=None, reply_draft=None,
-                     reply_deletions=None, view_factory=None):
+                     reply_deletions=None, view_factory=None, changed_catalog=None,
+                     reply_catalog_digest=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
         CASE_URL as PAYLOAD_CASE_URL, draft as payload_draft, view_payload,
     )
     from spt_desktop import audit_program_load as load
-    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.audit_program import catalog_digest, draft_to_record
+    from spt_desktop.audit_program_catalog import load_catalog, save_catalog
     from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
 
     assert PAYLOAD_CASE_URL == CASE_URL
@@ -762,10 +788,16 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     ConfiguredApi.view_drift = staticmethod(view_drift) if view_drift is not None else None
     ConfiguredApi.consent_drift = (
         staticmethod(consent_drift) if consent_drift is not None else None)
-    reply_payload = {'confirm': True, 'draft': reply_draft if reply_draft is not None else record} \
-        if confirm else {'confirm': False}
+    reply_payload = {
+        'confirm': True,
+        'draft': reply_draft if reply_draft is not None else record,
+        'catalog_digest': (reply_catalog_digest if reply_catalog_digest is not None
+                           else catalog_digest(load_catalog(tmp_path))),
+    } if confirm else {'confirm': False}
     if confirm and reply_deletions is not None:
         reply_payload['lampiran_deletions'] = reply_deletions
+    if changed_catalog is not None:
+        save_catalog(tmp_path, changed_catalog)
 
     def no_cancel():
         pass
@@ -1048,6 +1080,30 @@ def test_worker_post_preserves_loaded_detail_rows_and_readback_drift_is_partial(
     assert events[-1]['status'] == 'PARTIAL'
 
 
+def test_worker_post_refuses_catalog_drift_before_dispatch(
+        tmp_path, monkeypatch):
+    import copy
+
+    from spt_desktop.audit_program import AuditDetail
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    old_catalog = load_bundled_catalog()
+    changed = copy.deepcopy(old_catalog)
+    changed['techniques']['AUDIT_TECHNIQUES_10'] = 'Wawancara'
+    changed['techniques']['AUDIT_TECHNIQUES_14'] = 'Wawancara lama'
+    loaded_rows = (AuditDetail('Loaded purpose', 'Wawancara', 'Loaded procedure'),)
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, detail_rows=loaded_rows,
+        changed_catalog=changed)
+    assert code == 3 and closed == [True]
+    assert saved == [] and len(views) == 1
+    assert requests_seen[0][0] == 'audit_program_save'
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Jenis SPT atau pilihan referensi tidak dikenal. '
+        'Jalankan Sync Data Coretax untuk memperbarui daftar referensi.')
+
+
 def test_worker_post_readback_must_refuse_duplicate_detail_codes(
         tmp_path, monkeypatch):
     """A repeated readback code loses its multiplicity in the decoded caption
@@ -1245,7 +1301,8 @@ def test_controller_transport_exception_after_save_signal_delivery_fences_termin
         tmp_path, status, exit_code):
     import json
     from types import SimpleNamespace
-    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.audit_program import catalog_digest, draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
     from spt_desktop.controller import JobController
     from spt_desktop.interaction import _write_message
 
@@ -1287,7 +1344,8 @@ def test_controller_transport_exception_after_save_signal_delivery_fences_termin
               'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
               'diff': {'added': 0, 'removed': 0, 'changed': 0}}
     _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
-    reply = {'confirm': True, 'draft': draft_to_record(draft())}
+    reply = {'confirm': True, 'draft': draft_to_record(draft()),
+             'catalog_digest': catalog_digest(load_bundled_catalog())}
     assert controller.respond('audit_program_save', request_id, reply) is False
     assert controller._audit_program_save_consent is True
     assert controller._cancel.is_set()

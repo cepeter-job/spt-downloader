@@ -476,7 +476,8 @@ ENUMS = {
         'frame_binding', 'view_binding', 'sub_process_binding', 'step_binding',
         'component_binding', 'already_dispatched', 'period', 'papers', 'position',
         'mapping', 'text', 'input', 'receipt', 'reference', 'catalog', 'consent',
-        'stale', 'overlay', 'duplicate', 'lampiran', 'upload_file', 'upload_type',
+        'stale', 'catalog_drift', 'overlay', 'duplicate', 'lampiran',
+        'upload_file', 'upload_type',
         'upload_size', 'upload_changed', 'upload_request', 'upload_duplicate'}),
     'audit_program_catalog_source': frozenset({'bundled', 'local'}),
     'audit_program_catalog_section': frozenset({

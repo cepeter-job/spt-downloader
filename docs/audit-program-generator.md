@@ -99,7 +99,8 @@ The first tab holds the case link and case metadata.
   catalog list as the uraian dialog (stored as semicolon-separated draft text
   and mapped back to stable codes in the payload), and the procedure is
   optional free text. Loaded live rows decode into the same editor rows and
-  rebuild identically on Simpan.
+  rebuild identically on Simpan. A live load packet carries the active catalog
+  digest and is refused when it does not match the editor's active catalog.
 
 ### Pos-pos SPT yang Akan Diperiksa tab
 
@@ -374,13 +375,23 @@ The first tab holds the case link and case metadata.
   fresh form record and refuses with
   **Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum
   posting.** when Coretax changed any of those fields after the load, so newer
-  rows from a colleague can never be silently deleted. The confirmation dialog
+  rows from a colleague can never be silently deleted. The live load packet and
+  the affirmative save reply also bind the active catalog digest: the editor
+  refuses a mismatched staged load, the controller compares the reply digest
+  with the active catalog, and the worker refuses a catalog drift with the
+  fixed `catalog_drift` reason before any dispatch, mapped to the existing
+  mapping-blocked Sync Data Coretax message. The confirmation dialog
   also shows how many rows Coretax added, removed, or changed since the load
-  (counts only, never row contents), summarizes the proposed write scope
+  (counts only, never row contents), shows the Detail Tujuan row count to be
+  sent with added/removed/changed counts against the loaded baseline and an
+  explicit all-rows-deleted warning when every loaded Detail Tujuan row is
+  removed, summarizes the proposed write scope
   including the working papers and position count, a non-blocking checklist of counts —
   positions without method/procedure/PIC, selected working papers without
-  positions, and an empty borrow list — and a line noting that the
-  business-process and attachment notes are local-only and are not posted.
+  positions, and an empty borrow list — and a line clarifying that the
+  business-process and attachment notes are local-only while the adjacent
+  Detail Tujuan table is sent to Coretax. The affirmative reply carries the
+  editor's catalog digest.
   Because the dialog can stay open for up to a minute, the worker re-reads the
   form and re-verifies the digest immediately after affirmative confirmation
   and refuses with the same message before any write when Coretax changed
@@ -428,9 +439,12 @@ dispatch, the worker compares a canonical digest of every loaded field the
 posting overwrites (period range, working-paper selections, plan, description,
 borrow-document, Detail Tujuan, revision, and taxpayer-identity fields) against
 the fresh form record, both before the confirmation dialog and again immediately
-after it, and refuses a changed record as BLOCKED; the confirmation dialog
-reports added/removed/changed row counts for the overlay fields and the staged
-Lampiran deletion count. The
+after it, and refuses a changed record as BLOCKED; a catalog digest mismatch
+between live load, save reply and active catalog refuses as `catalog_drift`
+with zero dispatch. The confirmation dialog reports added/removed/changed row
+counts for the overlay fields, the Detail Tujuan count and added/removed/changed
+counts with an all-rows-deleted warning, and the staged Lampiran deletion
+count. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
 **Simpan** call, exposed through **Posting KKP ke Coretax** with explicit
 confirmation, one dispatch, and read-back verification.
