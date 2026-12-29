@@ -137,9 +137,9 @@ def _progress_changes(event: Mapping[str, object], stage: str, percent: int,
     elif stage == 'details':
         if attachment is None:
             changes['details'] = _counters(event)
-    if stage != 'details' or attachment is None:
+    if stage != 'details':
         changes['attachment'] = None
-    else:
+    elif attachment is not None:
         changes['attachment'] = attachment
     return changes
 

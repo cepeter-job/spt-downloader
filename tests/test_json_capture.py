@@ -711,17 +711,19 @@ def test_unowned_or_wrong_record_detail_cannot_be_bound(tmp_path, bad):
 
 
 def test_binding_drift_before_drain_fails_closed_without_reading_body(tmp_path):
+    # Binding loss voids JSON custody only: drain returns an incomplete
+    # manifest (caller falls back to DOM) and never reads the body.
     module = capture_module()
-    from coretax_json import JsonSafetyError
     context = Context()
     page = Page(context, DETAIL_URL)
-    with pytest.raises(JsonSafetyError):
-        with new_capture(module, context, page, tmp_path) as capture:
-            response = exchange(context, page)
-            capture.bind_detail_page(page)
-            page.url = DETAIL_URL.replace(RECORD, 'foreign-record')
-            capture.drain()
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page)
+        capture.bind_detail_page(page)
+        page.url = DETAIL_URL.replace(RECORD, 'foreign-record')
+        result = capture.drain()
     assert response.reads == 0 and not any(context.listeners.values())
+    assert result['complete'] is False and 'binding-lost' in result['reasons']
+    assert result['responses'] == []
 
 
 def test_body_read_failure_is_partial_secret_free_and_cleans_up(tmp_path):
@@ -811,14 +813,14 @@ def test_close_is_idempotent_and_removes_only_capture_owned_listeners(tmp_path):
 
 def test_drain_without_verified_detail_binding_refuses_body_read(tmp_path):
     module = capture_module()
-    from coretax_json import JsonSafetyError
     context = Context()
     page = Page(context, DETAIL_URL)
-    with pytest.raises(JsonSafetyError):
-        with new_capture(module, context, page, tmp_path) as capture:
-            response = exchange(context, page)
-            capture.drain()
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page)
+        result = capture.drain()
     assert response.reads == 0 and not any(context.listeners.values())
+    assert result['complete'] is False and 'binding-lost' in result['reasons']
+    assert result['responses'] == []
 
 
 def test_completed_response_wrappers_are_released_after_drain(tmp_path):

@@ -850,6 +850,11 @@ class _CaptureBindingMixin:
                 or self._bound.context is not self.context or self._bound.url != self._bound_url
                 or not self._detail_matches(self._bound.url)):
             raise JsonSafetyError('Verified detail page binding changed or is missing')
+    def _binding_intact(self):
+        """Non-raising binding check for finalization; loss only voids custody."""
+        return (self._active and self._bound is not None and not self._bound.is_closed()
+                and self._bound.context is self.context and self._bound.url == self._bound_url
+                and self._detail_matches(self._bound.url))
     def _write(self, name, raw, check_cancel=None):
         self._cancel(check_cancel)
         directory = self.folder / self._relative
@@ -1751,13 +1756,23 @@ class _CaptureSealingMixin:
         return lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime
     def drain(self, check_cancel=None):
         self._cancel(check_cancel)
-        self._verify_binding()
         if self._result is not None:
             return json.loads(json.dumps(self._result))
+        if not self._binding_intact():
+            # Binding lost before finalization (redirect/close/navigation):
+            # custody is void, never fatal. The caller falls back to DOM.
+            self._reason('binding-lost')
+            self._counts['pending'] = len(self._requests)
+            self._requests.clear()
+            return self._finalize_manifest(check_cancel, clock_end=None,
+                                           lifetimes=(None, None, None, None, None))
         deadline = time.monotonic() + self._limits['drain_seconds']
         while self._requests:
             self._cancel(check_cancel)
-            self._verify_binding()
+            if not self._binding_intact():
+                self._reason('binding-lost')
+                self._counts['pending'] = len(self._requests)
+                break
             if time.monotonic() >= deadline:
                 self._counts['pending'] = len(self._requests)
                 self._reason('response-pending')
@@ -1772,26 +1787,51 @@ class _CaptureSealingMixin:
                 if entry['state'] == 'failed':
                     self._counts['failed'] += 1
                 else:
-                    self._process(entry, deadline, check_cancel)
+                    try:
+                        self._process(entry, deadline, check_cancel)
+                    except JsonSafetyError:
+                        if self._binding_intact():
+                            raise
+                        self._reason('binding-lost')
+                        self._counts['pending'] = len(self._requests)
+                        self._requests.pop(request, None)
+                        break
             finally:
                 self._requests.pop(request, None)
             del request, entry, ready
         self._requests.clear()
         self._cancel(check_cancel)
-        self._verify_binding()
+        if not self._binding_intact():
+            self._reason('binding-lost')
+            return self._finalize_manifest(check_cancel, clock_end=None,
+                                           lifetimes=(None, None, None, None, None))
         seen_before_clock = self._seen
         clock_end = self._sample_clock(self._bound, check_cancel)
-        lifetime = self.observe_component_lifetime(check_cancel=check_cancel)
-        l8_lifetime = self.observe_l8_lifetime(check_cancel=check_cancel) if self._l8_requested else None
-        l7_lifetime = self.observe_l7_lifetime(check_cancel=check_cancel) if self._l7_requested else None
-        l10b_lifetime = self.observe_l10b_lifetime(check_cancel=check_cancel) if self._l10b_requested else None
-        # Produce every requested child candidate first; the joint snapshot may
-        # only narrow it, never create or repair it, and owns the final clock.
-        l10c_candidate = (self.observe_l10c_lifetime(check_cancel=check_cancel)
-                         if self._l10c_requested else None)
-        lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = self._final_lifetimes(
-            lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_candidate,
-            check_cancel=check_cancel)
+        try:
+            lifetime = self.observe_component_lifetime(check_cancel=check_cancel)
+            l8_lifetime = self.observe_l8_lifetime(check_cancel=check_cancel) if self._l8_requested else None
+            l7_lifetime = self.observe_l7_lifetime(check_cancel=check_cancel) if self._l7_requested else None
+            l10b_lifetime = self.observe_l10b_lifetime(check_cancel=check_cancel) if self._l10b_requested else None
+            # Produce every requested child candidate first; the joint snapshot may
+            # only narrow it, never create or repair it, and owns the final clock.
+            l10c_candidate = (self.observe_l10c_lifetime(check_cancel=check_cancel)
+                             if self._l10c_requested else None)
+        except JsonSafetyError:
+            if self._binding_intact():
+                raise
+            self._reason('binding-lost')
+            return self._finalize_manifest(check_cancel, clock_end=None,
+                                           lifetimes=(None, None, None, None, None))
+        try:
+            lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = self._final_lifetimes(
+                lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_candidate,
+                check_cancel=check_cancel)
+        except JsonSafetyError:
+            if self._binding_intact():
+                raise
+            self._reason('binding-lost')
+            return self._finalize_manifest(check_cancel, clock_end=None,
+                                           lifetimes=(None, None, None, None, None))
         if self._l10c_requested:
             # The joint snapshot owns the final clock. Only an actually offered
             # C fact needs its own last RPC to re-prove that clock; when C was
@@ -1813,7 +1853,11 @@ class _CaptureSealingMixin:
                 # final clock, not a pre-final sample.
                 clock_end = self._final_clock
         self._cancel(check_cancel)
-        self._verify_binding()
+        binding_lost = not self._binding_intact()
+        if binding_lost:
+            self._reason('binding-lost')
+            clock_end = None
+            lifetime = l8_lifetime = l7_lifetime = l10b_lifetime = l10c_lifetime = None
         if self._requests or self._seen != seen_before_clock:
             # Evaluating environment metadata pumps browser events too. A late
             # reply may already be excluded by MIME and absent from _requests.
@@ -1821,6 +1865,12 @@ class _CaptureSealingMixin:
             self._counts['pending'] += len(self._requests)
             self._reason('response-after-final-drain')
             self._requests.clear()
+        return self._finalize_manifest(check_cancel, clock_end=clock_end,
+                                       lifetimes=(lifetime, l8_lifetime, l7_lifetime,
+                                                  l10b_lifetime, l10c_lifetime))
+
+    def _finalize_manifest(self, check_cancel, *, clock_end, lifetimes):
+        lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = lifetimes
         self._record_unconsumed_masa_seeds()
         result = {'version': 1, 'attempt': self.attempt, 'record_id': self.record_id,
                   'scope': list(self.scope), 'source_url': self.source_url, 'detail_url': self._bound_url,
@@ -2050,6 +2100,10 @@ class _CaptureCustodyMixin:
         self._cancel(check_cancel)
         if self._result is None:
             raise JsonSafetyError('Capture must be drained before resolving body references')
+        if not self._result.get('complete', False):
+            # Incomplete custody (e.g. binding-lost): no body is resolved.
+            # The caller classifies from the manifest and falls back to DOM.
+            return iter(())
         try:
             self._hold(self.folder / self._relative)
             with locked_file(self.folder / self._result['manifest']) as stream:

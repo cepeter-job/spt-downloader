@@ -182,10 +182,11 @@ def test_reduce_export_preserves_spt_details_and_clears_attachment_at_boundaries
     assert state.details.processed == 0
     assert state.attachment is not None and state.attachment.done == 1
 
-    # Ordinary details progress replaces attachment state.
+    # Ordinary details progress keeps the last verified grid visible until
+    # the next attachment event or a non-details/terminal boundary.
     ordinary = reduce_export(state, make_event(processed=1, total=2, verified=1),
                              controller_active=True)
-    assert ordinary.attachment is None
+    assert ordinary.attachment is not None and ordinary.attachment.done == 1
     assert ordinary.details is not None and ordinary.details.processed == 1
 
     # Non-details stages clear stale attachment state.
