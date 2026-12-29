@@ -273,7 +273,9 @@ The first tab holds the case link and case metadata.
   default selection: the display-only listbox shows it, and no post can happen
   until a fresh live load binds the editor to the live record.
 - **Muat Data Live Coretax**: validates the case link, asks for confirmation
-  when there are unsaved changes, then starts the application-owned worker. The
+  when there are unsaved draft changes (entering the case link alone does not
+  trigger the discard prompt, so the first live load starts without a warning),
+  then starts the application-owned worker. The
   worker uses the **jalankan proses sedot di background** setting: headless
   when enabled, visible when disabled. The worker logs in through the
   application session, binds the case page and form iframe, reads the record

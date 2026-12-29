@@ -467,16 +467,13 @@ class _AuditProgramSections:
 
     def _make_attachments_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        ttk.Label(panel, text=copy_text('audit_program.section.attachments_note'),
-                  style='SPT.TLabel', wraplength=self._px(640)).grid(
-            row=0, column=0, sticky='nw', pady=(0, self._px(8)))
         ttk.Label(panel, text=copy_text('audit_program.section.live_lampirans'),
-                  style='SPT.TLabel').grid(row=1, column=0, sticky='w', pady=(self._px(6), 0))
+                  style='SPT.TLabel').grid(row=0, column=0, sticky='w', pady=(0, self._px(6)))
         table_frame = ttk.Frame(panel, style='SPT.Card.TFrame')
-        table_frame.grid(row=2, column=0, sticky='nsew', pady=(self._px(6), self._px(8)))
+        table_frame.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), self._px(8)))
         table_frame.columnconfigure(0, weight=1)
         table_frame.rowconfigure(0, weight=1)
-        panel.rowconfigure(2, weight=2)
+        panel.rowconfigure(1, weight=2)
         self.attachment_table = ttk.Treeview(
             table_frame, columns=('document', 'filename'), show='headings',
             selectmode='browse', style='SPT.Dialog.Treeview', height=4)
@@ -494,13 +491,13 @@ class _AuditProgramSections:
         vertical.grid(row=0, column=1, sticky='ns')
         horizontal.grid(row=1, column=0, sticky='ew')
         ttk.Label(panel, text=copy_text('audit_program.field.attachment_number'),
-                  style='SPT.TLabel').grid(row=3, column=0, sticky='w', pady=(self._px(6), 0))
+                  style='SPT.TLabel').grid(row=2, column=0, sticky='w', pady=(self._px(6), 0))
         self.attachment_label_entry = ttk.Entry(
             panel, textvariable=self.attachment_label, width=32, style='SPT.TEntry')
-        self.attachment_label_entry.grid(row=4, column=0, sticky='ew')
+        self.attachment_label_entry.grid(row=3, column=0, sticky='ew')
         self._attachment_inputs = (self.attachment_label_entry,)
         actions = ttk.Frame(panel, style='SPT.Card.TFrame')
-        actions.grid(row=5, column=0, sticky='w', pady=(self._px(8), self._px(8)))
+        actions.grid(row=4, column=0, sticky='w', pady=(self._px(8), self._px(8)))
         self.upload_attachment_button = self._button(
             actions, 'audit_program.upload_attachment', self._upload_attachment)
         self.upload_attachment_button.pack(side='left')
@@ -518,7 +515,7 @@ class _AuditProgramSections:
         self._update_attachment_selection = update_selection
         self.attachment_table.bind('<<TreeviewSelect>>', update_selection)
         update_selection()
-        self.notes['attachments'] = self._text_area(panel, 'attachments', 6, colspan=1)
+        self.notes['attachments'] = self._text_area(panel, 'attachments', 5, colspan=1)
 
 
 class _AuditProgramDocuments:
@@ -2063,7 +2060,11 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
     def allow_discard(self):
         if self._editor_dialog_open():
             return False
-        return (not self._catalog_recovery and self._snapshot() == self._baseline) or (
+        current = self._snapshot()
+        unchanged = (
+            not self._catalog_recovery
+            and replace(current, case_url=self._baseline.case_url) == self._baseline)
+        return unchanged or (
             messagebox.askyesno(self.title(), copy_text('audit_program.discard'),
                                 parent=self, default='no'))
 

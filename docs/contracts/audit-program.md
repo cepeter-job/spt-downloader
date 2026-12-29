@@ -547,7 +547,10 @@ maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
 through the private interaction channel. No Coretax write is sent. The active
 job retains the authorized case URL and UUID, and the controller refuses any
 packet whose draft case does not match before the editor stages it. The editor
-asks before discarding unsaved changes and disables individual case, plan,
+asks before discarding unsaved draft changes, except that entering or changing
+only the case-link scope input does not by itself trigger the discard prompt
+(the first live load from a fresh editor therefore starts without a warning),
+and disables individual case, plan,
 description, borrow-document and note inputs while the load is active. Loaded
 positions may be empty; local draft save still requires at least one position. The editor
 prefills the period range and all 14 working papers. The period fields stay

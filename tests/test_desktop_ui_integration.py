@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from spt_desktop.ui_copy import copy_text, format_text
+from spt_desktop.ui_copy import COPY, copy_text, format_text
 
 
 NPWP = '0000000000000001'
@@ -381,7 +381,7 @@ def test_audit_program_tools_opens_one_maximizable_window(window):
     editor.notebook.select(0)
     root.update()
     attachments_tab = editor.nametowidget(editor.notebook.tabs()[6])
-    assert copy_text('audit_program.section.attachments_note') in [
+    assert copy_text('audit_program.section.live_lampirans') in [
         widget.cget('text') for widget in attachments_tab.winfo_children()
         if widget.winfo_class() == 'TLabel']
     xs = [button.winfo_x() for button in (
@@ -766,6 +766,21 @@ def test_audit_program_stages_live_lampiran_delete_until_confirmed_post(
         controller.active = False
 
 
+def test_audit_program_first_live_load_after_case_url_needs_no_discard_prompt(
+        window, monkeypatch):
+    from spt_desktop import audit_program_window
+
+    root, app, controller, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    editor.fields['case_url'].set(AUDIT_URL)
+    monkeypatch.setattr(
+        audit_program_window.messagebox, 'askyesno',
+        lambda *_args, **_kwargs: pytest.fail('unexpected discard prompt'))
+    editor.load_button.invoke()
+    assert controller.audit_starts == [(AUDIT_URL, 'msedge', True, '', False)]
+
+
 def test_audit_program_declined_post_confirmation_keeps_staged_lampiran_delete(
         window, monkeypatch):
     from spt_desktop import audit_program_window
@@ -809,11 +824,10 @@ def test_audit_program_local_note_tabs_are_labelled_local_only(window):
     marked = [widget for widget in descendants(editor.notebook)
               if isinstance(widget, ttk.Label) and str(widget.cget('text')) == note]
     assert len(marked) == 1
-    attachment_note = copy_text('audit_program.section.attachments_note')
-    attachment_labels = [widget for widget in descendants(editor.notebook)
-                         if isinstance(widget, ttk.Label)
-                         and str(widget.cget('text')) == attachment_note]
-    assert len(attachment_labels) == 1
+    assert 'audit_program.section.attachments_note' not in COPY
+    labels = [str(widget.cget('text')) for widget in descendants(editor.notebook)
+              if isinstance(widget, ttk.Label)]
+    assert not any(text.startswith('Unggah satu berkas') for text in labels)
 
 
 def test_audit_program_section_buttons_follow_the_busy_phase(window):
