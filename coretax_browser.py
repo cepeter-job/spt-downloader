@@ -4872,6 +4872,8 @@ def _report_attachment_fallback(capture, corporate, masa=False, check_cancel=Non
 def _attachment_fallback_progress(capture, corporate, masa=False, check_cancel=None):
     if not _report_attachment_fallback(capture, corporate, masa, check_cancel):
         return None
+    if not corporate:
+        return None  # Masa may reset, but DOM page counts belong to L3-B only.
     reporter = getattr(capture, 'report_attachment_dom_progress', None)
     return reporter if callable(reporter) else None
 
