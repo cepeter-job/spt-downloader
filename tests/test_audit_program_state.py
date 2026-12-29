@@ -42,7 +42,7 @@ def old_control_enabled(control, *, phase, recovery, mapping_recovery, live_load
                    'delete_attachment',
                    'edit_detail', 'remove_detail'):
         return not load_active and not recovery and selected
-    # template, load_template, suggest, add_position,
+    # template, load_template, add_position,
     # add_document, add_detail: locked by the recovery lock after live load.
     return not load_active and not recovery
 
@@ -108,6 +108,12 @@ def test_action_permissions_reproduce_the_previous_guards(
         assert state.action_allowed(action) == old_action_allowed(
             action, phase=phase, recovery=recovery, mapping_recovery=mapping_recovery,
             live_loaded=live_loaded, dialog_open=dialog_open), action
+
+
+def test_suggest_action_is_removed():
+    assert 'suggest' not in ACTIONS
+    assert 'suggest' not in CONTROLS
+    assert not hasattr(Phase, 'RESUME_READING')
 
 
 def test_dialog_open_never_changes_widget_states():

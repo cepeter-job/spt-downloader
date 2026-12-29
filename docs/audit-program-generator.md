@@ -240,14 +240,14 @@ The first tab holds the case link and case metadata.
 
 - **All action buttons wait for live load.** Before a successful **Muat Data
   Live Coretax** commits, every action button (template, load template, sync,
-  suggest, row/document actions, upload, delete attachment, save draft, post)
+  row/document actions, upload, delete attachment, save draft, post)
   and the left section navigator are disabled; only **Muat Data Live Coretax**
   is enabled, plus
   **Hentikan Proses** while a job is active. The sole exception is a live-load
   mapping refusal: when Coretax returns a reference or working-paper type
   missing from the active catalog, the editor preserves the visible draft,
   invalidates live-load provenance and enables only **Sync Data Coretax**
-  alongside **Muat Data Live Coretax**. All edit, template, suggestion,
+  alongside **Muat Data Live Coretax**. All edit, template,
   row/document, upload, save and post actions stay disabled until a successful
   live load; a successful sync exits mapping recovery and the operator runs
   **Muat Data Live Coretax** again. A template load, changed case link, failed
@@ -331,51 +331,6 @@ The first tab holds the case link and case metadata.
   operator to run **Sync Data Coretax** first. After a live-load mapping
   refusal, **Sync Data Coretax** is the only enabled non-load action; after
   the refresh, run **Muat Data Live Coretax** again to bind the editor.
-- **Saran dari Data**: active only after a successful live load; optional
-  advisory suggestions from data the application already downloaded. It never posts. The suggestion logic reads
-  no workbook itself: the GUI process is stdlib/Tk-only and must not import
-  openpyxl, so the window takes an injectable `resume_reader(receive)`
-  callable returning already-parsed resume index rows. In production the
-  callable runs a local read-only resume-reader worker (no browser, no
-  Coretax write) off the Tk thread: the worker derives the
-  `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
-  scope with the shared safe directory checks, inspects the archive's
-  expanded ZIP member sizes on the same locked file stream that openpyxl
-  then parses, verifies its administrative layout against the requested
-  NPWP/year plus the declared record count against the physical rows
-  present and one row past the declared extent (physical data there
-  refuses), and streams the parsed index rows
-  back in verified chunks that carry the workbook's year basis; the
-  collector derives one consistent basis from the chunks (the terminal
-  carries none). The editor's Stop and close paths cancel and reap an
-  in-flight read, shared runtime preparation is serialized with normal
-  jobs through a cancel-aware lock wait that re-checks cancellation after
-  acquiring, the reader re-checks Stop and the deadline after runtime
-  preparation and before spawning, and one overall deadline bounds the
-  whole read including a cancellation-aware terminal wait and drain.
-  Without a
-  resolvable resume.xlsx, a scope mismatch, or any worker failure, the
-  action reports the suggest error as before (a failed read is an explicit
-  failure outcome, not a silent discard). With rows, the dialog lists
-  one suggestion per reviewed tax type (PPh Badan, PPh 21-26, PPN,
-  Unifikasi), present or missing, with the recorded return type and flags
-  for masa with amendments or per-year gaps; submission-basis receipts
-  present no masa gaps, and the mapping is a reviewed heuristic, not Coretax
-  evidence. The dialog is a tracked editor dialog whose lifecycle
-  synchronizes the state machine's dialog flag: while it is open, other
-  editor actions are refused. The dialog visibly states the source scope
-  (local workbook NPWP, year basis, source year, target period, and loaded
-  case link when one is bound) and requires an explicit confirmation
-  checkbox before Apply; the source is the local resume workbook, not a
-  Coretax-verified taxpayer identity. Apply re-verifies the scope captured
-  at suggest time (the operator NPWP/year actually read, the loaded case
-  link with the actual case_url and period field values, and the catalog
-  object) and refuses a changed scope, edited case link/period, different
-  catalog, or missing confirmation with a fixed status message; a fresh
-  successful load of the same case re-validates Apply. The rows are advisory
-  only: acknowledging them never changes the display-only working-paper
-  selection, which follows the loaded live record (or the catalog default
-  prefill on a blank inbound record).
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write

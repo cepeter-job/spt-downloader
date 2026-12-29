@@ -5,8 +5,8 @@ The editor window previously repeated the combined guard
 and re-derived button states in several mixins. This module owns that state
 explicitly so every enable/disable outcome is unit-testable headless.
 
-``Phase`` covers the busy dimension (idle, loading, posting, syncing, and a
-cancellable local resume read). Catalog recovery is a state beside the phase,
+``Phase`` covers the busy dimension (idle, loading, posting, syncing, and
+uploading). Catalog recovery is a state beside the phase,
 not a phase replacement: a confirmed live load may run while recovery is
 active and a refused load keeps recovery, so collapsing both into one enum
 would lose that behavior. The editor dialog is an orthogonal flag: it never
@@ -25,12 +25,11 @@ class Phase(enum.Enum):
     POSTING = 'posting'
     SYNCING = 'syncing'
     UPLOADING = 'uploading'
-    RESUME_READING = 'resume_reading'
 
 
 ACTIONS = frozenset({
     'load_live', 'sync_catalog', 'save_template', 'load_template', 'save_draft',
-    'post', 'upload_attachment', 'delete_attachment', 'suggest', 'add_position',
+    'post', 'upload_attachment', 'delete_attachment', 'add_position',
     'edit_position', 'remove_position',
     'edit_uraian', 'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
@@ -40,7 +39,7 @@ ACTIONS = frozenset({
 CONTROLS = frozenset({
     'load', 'sync', 'template', 'load_template', 'save', 'post', 'upload_attachment',
     'delete_attachment', 'stop',
-    'suggest', 'add_position', 'edit_position', 'remove_position', 'edit_uraian',
+    'add_position', 'edit_position', 'remove_position', 'edit_uraian',
     'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
     'case_inputs', 'notebook', 'tables', 'notes',
@@ -99,9 +98,6 @@ class AuditProgramEditorState:
     def begin_sync(self):
         self._phase = Phase.SYNCING
 
-    def begin_resume_read(self):
-        self._phase = Phase.RESUME_READING
-
     def end_phase(self):
         self._phase = Phase.IDLE
 
@@ -144,8 +140,8 @@ class AuditProgramEditorState:
             return not self.busy and not self._dialog_open
         if action in ('post', 'upload_attachment'):
             return not self.busy and not self._recovery and not self._dialog_open
-        # save_template, load_template, suggest and every row action share the
-        # previous combined guard after live-load provenance.
+        # save_template, load_template and every row action share the previous
+        # combined guard after live-load provenance.
         return not self.busy and not self._recovery and not self._dialog_open
 
     def control_enabled(self, control, *, selected=False):
