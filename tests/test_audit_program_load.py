@@ -1741,6 +1741,9 @@ def test_run_resume_reader_spawns_a_bounded_owned_worker(tmp_path, monkeypatch):
     monkeypatch.setattr(module, 'worker_source', lambda root: root)
     monkeypatch.setattr(module, 'worker_environment', lambda: {})
     monkeypatch.setattr(module, 'ProcessJob', SpawnJob)
+    downloads = tmp_path.parent / f'{tmp_path.name}-downloads'
+    downloads.mkdir()
+    monkeypatch.setattr(module, 'downloads_folder', lambda: downloads)
     class _Uuid:
         hex = job_id
 

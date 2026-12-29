@@ -204,13 +204,53 @@ def test_custom_storage_root_stays_with_the_authorized_job(controlled_worker):
     ctl._prepare_thread.join(2)
     packet = json.loads(child.stdin.getvalue().splitlines()[0])
     destination = ctl.root.parent / 'Custom storage'
-    assert packet['storage_folder'] == str(destination)
+    assert packet['storage_folder']['path'] == str(destination)
+    assert packet['storage_folder']['identities']
     assert str(destination) not in state['argv']
     module('app').save_preferences(ctl.root, {'storage_folder': ''})
     child.returncode = 0
     finish_controller(ctl)
     assert events[-1]['status'] == 'COMPLETE'
     assert Path(events[-1]['output']).parent == destination
+
+
+@pytest.mark.parametrize('controlled_worker', [True], indirect=True)
+def test_replaced_storage_root_cannot_finish_complete(controlled_worker):
+    ctl, child, _, events = controlled_worker
+    ctl._prepare_thread.join(2)
+    destination = ctl.root.parent / 'Custom storage'
+    destination.rename(destination.with_name('Moved'))
+    result = destination / 'SYNTHETIC_RESULT'
+    result.mkdir(parents=True)
+    (result / 'resume.xlsx').touch()
+    child.returncode = 0
+    finish_controller(ctl)
+    assert events[-1]['status'] == 'ERROR'
+    assert events[-1]['output'] is None
+
+
+def test_default_job_uses_pinned_downloads_after_known_folder_changes(controlled_worker, monkeypatch):
+    ctl, child, _, events = controlled_worker
+    ctl._prepare_thread.join(2)
+    other = ctl.root.parent / 'New Downloads'
+    other.mkdir()
+    monkeypatch.setattr(module('controller'), 'downloads_folder', lambda: other)
+    child.returncode = 0
+    finish_controller(ctl)
+    assert events[-1]['status'] == 'COMPLETE'
+    assert Path(events[-1]['output']).parent == ctl.root.parent / 'Downloads'
+
+
+def test_start_frame_bounds_utf8_and_keeps_long_upload_path():
+    controller = module('controller')
+    storage = {'path': 'C:\\' + '界' * 1000, 'identities': [[1, 2]]}
+    upload = {'folder': 'C:\\' + '界' * 4093, 'account': 'SYNTHETIC'}
+    frame = controller._encode_start_frame(controller._worker_start_item(
+        'a' * 32, upload, storage, cancelled=False))
+    assert len(frame.encode('utf-8')) > 8192
+    assert json.loads(frame)['payload'] == upload
+    with pytest.raises(controller.StartFrameError, match='terlalu panjang'):
+        controller._encode_start_frame({'payload': '界' * controller.START_FRAME_LIMIT})
 
 
 def test_stop_precedence_and_fifteen_second_forced_owned_cleanup(controlled_worker,monkeypatch):

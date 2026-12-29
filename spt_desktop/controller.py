@@ -14,9 +14,10 @@ from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, StorageFolderError,
-                    configured_storage_folder, downloads_folder, kkp_ews_case_parts,
-                    publication_folder, valid_kkp_ews_output)
-from .interaction import REQUEST_OPERATIONS, consume_my_cases_result, read_message, select_records, write_reply
+                    downloads_folder, kkp_ews_case_parts, publication_folder,
+                    snapshot_storage_folder, valid_kkp_ews_output)
+from .interaction import (REQUEST_OPERATIONS, START_FRAME_LIMIT, consume_my_cases_result,
+                          read_message, select_records, write_reply)
 from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
@@ -347,7 +348,7 @@ def _finish_resume_collection(job, process, reader, lines, stop):
         raise ResumeRetirementError('Pembersihan worker resume tidak selesai.')
 
 
-def _collect_resume_rows(job, process, job_id, deadline, cancelled):
+def _collect_resume_rows(job, process, job_id, deadline, cancelled, *, start_frame=None):
     """Authorize the worker, collect its row chunks, and close the owned tree.
 
     Ingress is bounded twice: each readline reads at most one protocol line
@@ -385,7 +386,8 @@ def _collect_resume_rows(job, process, job_id, deadline, cancelled):
     reader.start()
     rows = []
     try:
-        process.stdin.write(json.dumps({'command': 'start', 'job_id': job_id}) + '\n')
+        process.stdin.write(start_frame or _encode_start_frame(
+            _worker_start_item(job_id, None, None, cancelled=False)))
         process.stdin.flush()
         terminal, year_basis = _pump_resume_events(lines, job_id, rows, deadline, cancelled)
         _verify_resume_terminal(process, terminal, deadline, cancelled)
@@ -429,6 +431,8 @@ def _run_resume_reader(root, npwp, year, timeout, cancelled):
         raise ValueError('Pembacaan resume dihentikan.')
     if time.monotonic() >= deadline:
         raise ValueError('Pembacaan resume melewati batas waktu.')
+    storage = snapshot_storage_folder(root, downloads_folder)
+    start_frame = _encode_start_frame(_worker_start_item(job_id, None, storage, cancelled=False))
     arguments = [str(python), '-u', '-m', 'spt_desktop.worker', '--resume-reader',
                  '--resume-npwp', npwp, '--resume-year', str(year),
                  '--root', str(root), '--job-id', job_id, '--browser', 'msedge']
@@ -437,7 +441,9 @@ def _run_resume_reader(root, npwp, year, timeout, cancelled):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
                             errors='replace', bufsize=1)
-        return _collect_resume_rows(job, process, job_id, deadline, cancelled)
+        result = _collect_resume_rows(job, process, job_id, deadline, cancelled, start_frame=start_frame)
+    publication_folder(root, storage, downloads_folder)
+    return result
 
 
 def _audit_program_case(operation, start_payload):
@@ -801,8 +807,19 @@ def _worker_start_item(job_id, start_payload, storage_folder, *, cancelled):
         if start_payload is not None:
             item['payload'] = start_payload
         if storage_folder is not None:
-            item['storage_folder'] = str(storage_folder)
+            item['storage_folder'] = storage_folder
     return item
+
+
+class StartFrameError(ValueError):
+    """The private worker start packet exceeds the supported size."""
+
+
+def _encode_start_frame(item):
+    frame = json.dumps(item, ensure_ascii=False, separators=(',', ':')) + '\n'
+    if len(frame.encode('utf-8')) > START_FRAME_LIMIT:
+        raise StartFrameError('Data untuk memulai pekerjaan terlalu panjang.')
+    return frame
 
 
 def _prepare_error(job_id, operation, error, *, cancelled):
@@ -810,6 +827,8 @@ def _prepare_error(job_id, operation, error, *, cancelled):
         message = 'Persiapan dibatalkan.'
     elif isinstance(error, StorageFolderError):
         message = 'Folder penyimpanan tidak tersedia. Periksa Pengaturan.'
+    elif isinstance(error, StartFrameError):
+        message = 'Data untuk memulai pekerjaan terlalu panjang.'
     else:
         message = ('Persiapan gagal. Periksa koneksi/proxy, izin workspace, '
                    'dan kelengkapan resource aplikasi; coba lagi.')
@@ -854,7 +873,6 @@ class _JobLaunchMixin:
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise ValueError('Akun login tidak valid.')
         payload = {'input': config, 'account': account}
-        # Leave room for the command and job ID within the worker's 8192-byte frame.
         if len(json.dumps(payload)) > 8000:
             raise ValueError('Batch Kertas Kerja belum dapat dimulai.')
         return self._start_worker(['--kkp'], browser, headless, 'kkp', start_payload=payload)
@@ -938,7 +956,9 @@ class _JobLaunchMixin:
         def prepare():
             try:
                 if operation in ('export', 'faktur', 'kkp_ews', 'kkp_ews_upload'):
-                    self._storage_folder = configured_storage_folder(self.root)
+                    self._storage_folder = snapshot_storage_folder(self.root, downloads_folder)
+                start_frame = _encode_start_frame(
+                    _worker_start_item(job_id, start_payload, self._storage_folder, cancelled=False))
                 with diagnostics.job_context(job_id):
                     reap_profiles(self.root)
                     # Shared runtime preparation is serialized against the
@@ -994,11 +1014,11 @@ class _JobLaunchMixin:
                     reader.start()
                 # Stop dapat tiba selama persiapan runtime; izin mulai yang
                 # terlambat tidak boleh menghidupkan kembali pekerjaan itu.
-                start_item = _worker_start_item(
-                    job_id, start_payload, self._storage_folder, cancelled=self._cancel.is_set())
-                process.stdin.write(json.dumps(start_item)+'\n')
+                command = 'stop' if self._cancel.is_set() else 'start'
+                process.stdin.write(start_frame if command == 'start' else _encode_start_frame(
+                    _worker_start_item(job_id, None, None, cancelled=True)))
                 process.stdin.flush()
-                diagnostics.record('worker.authorized', job_id=job_id, kind=start_item['command'])
+                diagnostics.record('worker.authorized', job_id=job_id, kind=command)
             except Exception as error:
                 diagnostics.record('operation.failed', job_id=job_id, phase='runtime', level='ERROR', error=error)
                 self._enqueue(_prepare_error(job_id, operation, error, cancelled=self._cancel.is_set()))
@@ -1280,6 +1300,9 @@ class _JobConsentMixin:
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False
+        storage = getattr(self, '_storage_folder', None)
+        if storage is not None and kind in ('overwrite', 'upload'):
+            publication_folder(self.root, storage, downloads_folder)
         write_reply(self.root/'jobs'/job_id,job_id,request_id,payload)
         if not self._request_active(job_id,kind,request_id):return False
         # Consume before signalling: repeated callbacks cannot authorize a second answer.

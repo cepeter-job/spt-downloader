@@ -17,7 +17,7 @@ from coretax_browser import CaptureCancelled
 from coretax_resume_layout import summary_scope
 from . import diagnostics
 from .output_windows import locked_file
-from .paths import configured_storage_folder, downloads_folder, kkp_ews_scope, kkp_ews_taxpayer
+from .paths import configured_storage_folder, downloads_folder, kkp_ews_scope, kkp_ews_taxpayer, publication_folder
 
 # 20 rows keep the worst-case chunk line (tax text capped at 100 characters,
 # JSON escaped to at most six characters per source character) safely below
@@ -417,7 +417,7 @@ def _emit_rows(job_id, rows, year_basis, emit, check_cancel):
               'rows': rows[index * CHUNK_ROWS:(index + 1) * CHUNK_ROWS]})
 
 
-def run_resume_reader(npwp, year, job_id, emit, check_cancel, *, workspace=None):
+def run_resume_reader(npwp, year, job_id, emit, check_cancel, *, workspace=None, storage_folder=None):
     """Run one read-only resume read and emit its bounded terminal protocol.
 
     Locate the scope-derived resume.xlsx, verify its administrative layout
@@ -429,9 +429,13 @@ def run_resume_reader(npwp, year, job_id, emit, check_cancel, *, workspace=None)
     diagnostics.record('operation.started', job_id=job_id, operation='resume_reader')
     try:
         check_cancel()
-        storage = None if workspace is None else configured_storage_folder(workspace)
+        storage = (publication_folder(workspace, storage_folder, downloads_folder)
+                   if storage_folder is not None
+                   else None if workspace is None else configured_storage_folder(workspace))
         rows, year_basis = (_read_verified_rows(npwp, year) if storage is None
                             else _read_verified_rows(npwp, year, storage_folder=storage))
+        if storage_folder is not None:
+            publication_folder(workspace, storage_folder, downloads_folder)
         _emit_rows(job_id, rows, year_basis, emit, check_cancel)
         diagnostics.record('operation.finished', job_id=job_id,
                            operation='resume_reader', status='COMPLETE',

@@ -62,6 +62,7 @@ def _ews_directory(path):
     if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
             or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError('Invalid EWS output directory')
+    return info
 
 
 def kkp_ews_taxpayer(downloads: Path, selected: str | Path, *, allow_missing=False) -> Path:
@@ -249,8 +250,39 @@ def configured_storage_folder(workspace: Path) -> Path | None:
     return None if value == '' else validate_storage_folder(value, workspace)
 
 
+def _storage_identities(path: Path) -> list[list[int]]:
+    identities = []
+    for component in (path, *path.parents):
+        info = _ews_directory(component)
+        if not info.st_ino:
+            raise StorageFolderError('Folder penyimpanan tidak dapat diverifikasi.')
+        identities.append([info.st_dev, info.st_ino])
+    return identities
+
+
+def snapshot_storage_folder(workspace, default):
+    """Pin the selected root and its ancestors before the worker starts."""
+    try:
+        path = configured_storage_folder(workspace)
+        if path is None:
+            path = validate_storage_folder(str(default()), workspace)
+        return {'path': str(path), 'identities': _storage_identities(path)}
+    except (OSError, ValueError):
+        raise StorageFolderError('Folder penyimpanan tidak tersedia. Periksa Pengaturan.') from None
+
+
 def publication_folder(workspace, override, default):
     """Recheck a captured output root at the publication boundary."""
+    if isinstance(override, dict):
+        try:
+            if set(override) != {'path', 'identities'}:
+                raise ValueError('Invalid storage snapshot')
+            path = validate_storage_folder(override['path'], workspace)
+            if _storage_identities(path) == override['identities']:
+                return path
+        except (OSError, ValueError):
+            pass
+        raise StorageFolderError('Folder penyimpanan berubah sejak pekerjaan dimulai.')
     return default() if override is None else validate_storage_folder(
         str(override) if isinstance(override, Path) else override, workspace)
 
