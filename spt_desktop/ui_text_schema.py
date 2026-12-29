@@ -64,4 +64,5 @@ DISPLAY_PARAMETERS = {
     'audit_program.suggest.scope_case': frozenset({'npwp', 'year', 'year_basis', 'period_start', 'period_end', 'case_url'}),
     'audit_program.suggest.confirm': frozenset({'npwp', 'year', 'year_basis', 'period_start', 'period_end'}),
     'audit_program.suggest.confirm_case': frozenset({'npwp', 'year', 'year_basis', 'period_start', 'period_end', 'case_url'}),
+    'resume.prompt_body': frozenset({'job'}),
 }

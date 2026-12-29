@@ -300,7 +300,7 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
                  on_open_result: Callable[[], object], on_faktur: Callable[[], object],
                  on_mpn: Callable[[], object], on_kkp: Callable[[], object],
                  on_kkp_ews: Callable[[], object], on_kkp_ews_upload: Callable[[], object],
-                 on_audit_program: Callable[[], object]):
+                 on_resume: Callable[[], object], on_audit_program: Callable[[], object]):
         super().__init__(master, style='SPT.Shell.TFrame')
         self.window = master.winfo_toplevel()
         configure_theme(self.window)
@@ -367,10 +367,13 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
                                          width=0, style='Action.SPT.TButton')
         self.kkp_ews_upload_button = ttk.Button(self.actions_panel, text=copy_text('tools.kkp_ews_upload'),
                                                 command=on_kkp_ews_upload, width=0, style='Action.SPT.TButton')
+        self.resume_button = ttk.Button(self.actions_panel, text=copy_text('tools.resume'),
+                                        command=on_resume, width=0, style='Action.SPT.TButton')
         self.audit_program_button = ttk.Button(self.actions_panel, text=copy_text('tools.audit_program'),
                                                command=on_audit_program, width=0, style='Action.SPT.TButton')
         self._tool_buttons = (self.faktur_button, self.mpn_button, self.kkp_button,
-                              self.kkp_ews_button, self.kkp_ews_upload_button, self.audit_program_button)
+                              self.kkp_ews_button, self.kkp_ews_upload_button,
+                              self.resume_button, self.audit_program_button)
         for row, button in enumerate(self._tool_buttons, start=3):
             button.grid(row=row, column=0, sticky='ew', pady=(0 if row == 3 else self.px(6), 0))
         self.info_panel = ttk.Frame(self.workspace, style='SPT.Shell.TFrame')

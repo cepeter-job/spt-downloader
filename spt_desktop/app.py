@@ -24,7 +24,7 @@ from .ui_views import MainView
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
-from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
+from .job_maintenance import inspect_job_storage, delete_incomplete_jobs, resumable_jobs
 from .paths import downloads_folder
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog as load_kkp_catalog
@@ -1170,6 +1170,145 @@ class _KkpWindowsMixin:
                 self._kkp_dialog.set_catalog(load_kkp_catalog(self.workspace))
 
 
+class _ResumePickerMixin:
+    def show_resume(self):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None):
+            return
+        if self._resume_dialog is not None:
+            self._resume_dialog.lift()
+            return
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        jobs = resumable_jobs(self.workspace)
+        dialog = tk.Toplevel(self.root)
+        self._resume_dialog = dialog
+        dialog.title(copy_text('tools.resume.title'))
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(720, 420))
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        tree, job_ids = self._resume_tree(body, jobs, px)
+        if tree is None:
+            ttk.Label(body, text=copy_text('tools.resume.empty'), style='SPT.Caption.TLabel',
+                      wraplength=px(640)).grid(row=0, column=0, sticky='w')
+        buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+        buttons.grid(row=1, column=0, sticky='e', pady=(px(12), 0))
+        start_button = ttk.Button(
+            buttons, name='resume_start', text=copy_text('tools.resume.start'),
+            style='SPT.Tools.Primary.TButton',
+            command=lambda: self._start_selected_resume(dialog, tree, job_ids))
+        close_button = ttk.Button(buttons, name='resume_close',
+                                  text=copy_text('tools.resume.close'),
+                                  style='SPT.Tools.TButton', command=self._close_resume)
+        close_button.pack(side='left', padx=(0, px(8)))
+        start_button.pack(side='left')
+        start_button.state(['disabled'])
+        if tree is not None:
+            tree.bind('<<TreeviewSelect>>',
+                      lambda _event: start_button.state(
+                          ['!disabled' if tree.selection() else 'disabled']))
+            tree.bind('<Double-Button-1>',
+                      lambda _event: self._start_selected_resume(dialog, tree, job_ids))
+        dialog.protocol('WM_DELETE_WINDOW', self._close_resume)
+        dialog.bind('<Escape>', lambda _event: (self._close_resume(), 'break')[1])
+        dialog.bind('<Return>', lambda _event: (
+            self._start_selected_resume(dialog, tree, job_ids), 'break')[1])
+        dialog.grab_set()
+        dialog.lift()
+        (tree if tree is not None else close_button).focus_set()
+
+    def _resume_tree(self, body, jobs, px):
+        if not jobs:
+            return None, {}
+        table = ttk.Frame(body, style='SPT.Card.TFrame')
+        table.grid(row=0, column=0, sticky='nsew')
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
+        tree = ttk.Treeview(table, name='resume_jobs',
+                            columns=('npwp', 'year', 'source', 'count'),
+                            show='headings', selectmode='browse', height=10,
+                            style='SPT.Dialog.Treeview')
+        for column, heading, width in (
+                ('npwp', copy_text('tools.resume.column_npwp'), 200),
+                ('year', copy_text('tools.resume.column_year'), 100),
+                ('source', copy_text('tools.resume.column_source'), 140),
+                ('count', copy_text('tools.resume.column_count'), 100)):
+            tree.heading(column, text=heading, anchor='w')
+            tree.column(column, width=px(width), minwidth=px(80),
+                        stretch=(column == 'npwp'),
+                        anchor='e' if column == 'count' else 'w')
+        tree.grid(row=0, column=0, sticky='nsew')
+        vertical = ttk.Scrollbar(table, orient='vertical', command=tree.yview,
+                                 takefocus=False)
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal = ttk.Scrollbar(table, orient='horizontal', command=tree.xview,
+                                   takefocus=False)
+        horizontal.grid(row=1, column=0, sticky='ew')
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        job_ids = {}
+        for index, job in enumerate(jobs):
+            iid = f'resume-{index}'
+            job_ids[iid] = job['job_id']
+            source = DETAIL_SOURCE_LABELS.get(job['detail_source'], job['detail_source'])
+            tree.insert('', 'end', iid=iid, values=(
+                job['npwp'], job['year'], source, job['selected_count']))
+        return tree, job_ids
+
+    def _start_selected_resume(self, dialog, tree, job_ids):
+        if tree is None or self._resume_dialog is not dialog:
+            return
+        selected = tree.selection()
+        if not selected:
+            return
+        job_id = job_ids.get(selected[0])
+        if job_id is None:
+            return
+        self._close_resume()
+        self._start_resume(job_id)
+
+    def _close_resume(self):
+        dialog, self._resume_dialog = self._resume_dialog, None
+        if dialog is None:
+            return
+        try:
+            if dialog.grab_current() is dialog:
+                dialog.grab_release()
+            if dialog.winfo_exists():
+                dialog.destroy()
+            if not self._disposed:
+                self.view.resume_button.focus_set()
+        except tk.TclError:
+            # Closing is best effort: the dialog or its trigger can already be gone.
+            pass
+
+    def _start_resume(self, source_job_id):
+        if self._closing or self._disposed or self._manual_prune_busy:
+            return False
+        try:
+            job_id = self.controller.start_resume(
+                source_job_id, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'])
+        except (RuntimeError, ValueError, OSError):
+            messagebox.showerror(copy_text('tools.resume.title'),
+                                 copy_text('resume.error'), parent=self.root)
+            return False
+        self._interaction_seen.clear()
+        self._interaction_stopped_job = None
+        self._poll_failed = False
+        self._result = None
+        self._ui_state = begin_export(job_id, '', '')
+        self.status.set(copy_text('main.status.menyiapkan.aplikasi.untuk.mengunduh.spt'))
+        self.view.render(self._ui_state, active=True)
+        self.stop_button.focus_set()
+        return True
+
+
 class _KkpEwsUploadMixin:
     def upload_kkp_ews(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
@@ -1625,6 +1764,28 @@ class _JobControlMixin:
                 messagebox.showinfo(copy_text('tools.kkp_ews'),
                                     copy_text('tools.kkp_ews.folder_structure_note'),
                                     parent=self.root)
+            self._prompt_resume_partial()
+
+    def _prompt_resume_partial(self):
+        if (self._closing or self._disposed or self._manual_prune_busy
+                or self.controller.active
+                or getattr(self.controller, 'operation', None) != 'export'
+                or self._ui_state.terminal_status != 'PARTIAL'):
+            return
+        job_id = getattr(self.controller, 'job_id', None)
+        if not isinstance(job_id, str) or not job_id or job_id == self._resume_prompted_job:
+            return
+        try:
+            jobs = resumable_jobs(self.workspace)
+        except (OSError, ValueError):
+            return
+        if not any(isinstance(job, dict) and job.get('job_id') == job_id for job in jobs):
+            return
+        self._resume_prompted_job = job_id
+        if messagebox.askyesno(copy_text('resume.prompt_title'),
+                               format_text('resume.prompt_body', job=job_id),
+                               parent=self.root, default='no'):
+            self._start_resume(job_id)
 
 
 class _LifecycleMixin:
@@ -1673,6 +1834,7 @@ class _LifecycleMixin:
         # pending outcomes are discarded by the poll callback through _disposed.
         self._dispose_resume_reads()
         self._close_tool_scope_dialog()
+        self._close_resume()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
         self._close_audit_program()
@@ -2707,6 +2869,7 @@ class App(
         _IncompleteCleanupMixin,
         _ToolWindowsMixin,
         _KkpWindowsMixin,
+        _ResumePickerMixin,
         _ResumeReadMixin,
         _KkpEwsMixin,
         _KkpEwsCaseMixin,
@@ -2738,6 +2901,8 @@ class App(
         self._tools_dialog = None
         self._tool_scope_dialog = None
         self._tool_scope_trigger = None
+        self._resume_dialog = None
+        self._resume_prompted_job = None
         self._kkp_dialog = None
         self._kkp_catalog_dialog = None
         self._audit_program_window = None
@@ -2777,6 +2942,7 @@ class App(
                             on_faktur=self.download_faktur, on_mpn=self.start_mpn,
                             on_kkp=self.show_kkp, on_kkp_ews=self.download_kkp_ews,
                             on_kkp_ews_upload=self.upload_kkp_ews,
+                            on_resume=self.show_resume,
                             on_audit_program=self.show_audit_program)
         self.view.pack(fill='both', expand=True)
         for name in ('status', 'percent', 'start_button', 'stop_button', 'settings_button',
