@@ -38,6 +38,33 @@ def test_design_b_view_requires_selected_scope_and_keeps_stop_available(shell):
     assert calls[-1] == 'stop'
 
 
+def test_design_b_keeps_results_beside_cards_at_reference_width(shell):
+    from spt_desktop.workspace_view import WorkspaceView
+
+    root, legacy, _ = shell
+    actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+               'audit_program', 'merge_sedotan', 'upload', 'open', 'stop')
+    view = WorkspaceView(root, dict.fromkeys(actions, lambda: None), lambda case, year: None)
+    legacy.pack_forget()
+    view.pack(fill='both', expand=True)
+    for width in (900, 540):
+        root.geometry(f'{view.px(width)}x{view.px(390)}')
+        root.update()
+        body = view.open_button.master
+        first = view.download_buttons['spt']
+        last = view.download_buttons['kkp_ews']
+        assert body.winfo_ismapped()
+        if width == 900:
+            assert body.winfo_rootx() > last.winfo_rootx() + last.winfo_width()
+            assert body.winfo_rooty() < first.winfo_rooty()
+        else:
+            assert body.winfo_rootx() < last.winfo_rootx()
+            assert body.winfo_rooty() > last.winfo_rooty()
+        assert view.stop_button.winfo_ismapped()
+        assert view.stop_button.winfo_rooty() + view.stop_button.winfo_height() <= (
+            view.winfo_rooty() + view.winfo_height())
+
+
 def test_design_b_scope_change_refuses_delayed_result(shell):
     from spt_desktop.workspace_view import WorkspaceView
 

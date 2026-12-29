@@ -145,6 +145,12 @@ clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
 list remains selectable with a visible warning.
 
+The native Design B workspace places its four download cards beside **Folder
+hasil** at reference widths. Narrow windows stack the folder panel below the
+actions. The workspace body scrolls while the progress and Stop dock stays
+visible. **Upload KKP EWS** has a separate preparation panel that explains
+the send and confirmation steps.
+
 SPT, MPN and Faktur receive the selected NPWP and year through the private
 worker start packet. KKP EWS keeps the separate **My Task** selection filtered
 to that taxpayer and year, then verifies the live case scope again. KKP and
