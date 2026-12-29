@@ -51,6 +51,11 @@ DISPLAY_PARAMETERS = {
     'view.metric.caption.processed.total': frozenset({'caption', 'processed', 'total'}),
     'view.metric.lengkap.verified': frozenset({'verified'}),
     'view.metric.lampiran.progress': frozenset({'label', 'done', 'total', 'mode'}),
+    'view.metric.masa_grid.progress': frozenset({'label', 'done', 'total', 'mode'}),
+    'worker.progress.corporate_grid': frozenset({'label', 'attachment_done', 'attachment_total'}),
+    'worker.progress.corporate_grid_unknown_total': frozenset({'label', 'attachment_done'}),
+    'worker.progress.masa_grid': frozenset({'label', 'attachment_done', 'attachment_total'}),
+    'worker.progress.masa_grid_unknown_total': frozenset({'label', 'attachment_done'}),
     'audit_program.post_confirm_body': frozenset({
         'case_url', 'tin', 'taxpayer', 'period_start', 'period_end', 'papers',
         'positions'}),

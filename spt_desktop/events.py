@@ -1,7 +1,7 @@
 """Count-based progress never certifies a partial export as complete."""
 from . import diagnostics
 from .event_messages import DEFAULT_DETAIL_FALLBACK_CODE, DETAIL_FALLBACK_CODES, MESSAGES
-from .ui_state import ATTACHMENT_LABELS, ATTACHMENT_MODES
+from .ui_state import ATTACHMENT_LABELS, ATTACHMENT_MODES, MASA_GRID_LABELS
 
 
 class Progress:
@@ -93,8 +93,9 @@ class Progress:
             values['attachment_total'] = total
         if verified is not None:
             values['attachment_verified'] = verified
-        message = (f'Lampiran {label}: {done}/{total}.' if total is not None
-                   else f'Lampiran {label}: {done} halaman; total belum diketahui.')
+        subject = f'Grid Masa {label}' if label in MASA_GRID_LABELS else f'Lampiran {label}'
+        message = (f'{subject}: {done}/{total}.' if total is not None
+                   else f'{subject}: {done} halaman; total belum diketahui.')
         self._send('details', self.percent, message, **values)
 
     def faktur_publishing(self):

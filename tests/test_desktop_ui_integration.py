@@ -3102,19 +3102,17 @@ def test_kkp_empty_url_inline_validation_precedes_other_choices(window, monkeypa
     assert not starts
 
 
-def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monkeypatch, tmp_path):
+def test_download_kkp_ews_starts_auto_case_scan_and_opens_verified_output(window, monkeypatch, tmp_path):
     root, app, controller, _messages = window
     from spt_desktop import app as gui
     notices = []
     monkeypatch.setattr(gui.messagebox, 'showinfo',
                         lambda title, message, **kwargs: notices.append(
                             (title, message, kwargs.get('parent'))))
-    case = ('https://ews.intranet.pajak.go.id/mytask/11111111-2222-4333-8444-555555555555'
-            '?caseId=0123456789abcdef01234567')
     started = []
 
-    def start(url, browser, headless, *, account, unblock=False):
-        started.append((url, browser, headless, account, unblock))
+    def start(browser, headless, *, account, unblock=False):
+        started.append((browser, headless, account, unblock))
         controller.operation, controller.job_id, controller.active = 'kkp_ews', 'synthetic-ews', True
         return controller.job_id
 
@@ -3122,48 +3120,28 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
-    entry, = tool_scope_entries(dialog)
-    checks = [widget for widget in dialog.winfo_children()[0].winfo_children()
-              if widget.winfo_class() == 'TCheckbutton']
+    assert tool_scope_entries(dialog) == []
+    labels = []
+    checks = []
+
+    def collect(widget):
+        for child in widget.winfo_children():
+            if child.winfo_class() == 'TLabel':
+                labels.append(child.cget('text'))
+            elif child.winfo_class() == 'TCheckbutton':
+                checks.append(child)
+            collect(child)
+
+    collect(dialog)
+    assert copy_text('tools.kkp_ews.case') in labels
     assert len(checks) == 1
     trust_check = checks[0]
     assert str(trust_check.cget('text')) == copy_text('tools.kkp_ews.trust_macro')
     assert not trust_check.instate(['selected'])
-    assert trust_check.winfo_rooty() >= entry.winfo_rooty() + entry.winfo_height()
-    hint, = entry.winfo_children()
-    example = copy_text('tools.kkp_ews.case_hint')
-    shown = str(hint.cget('text'))
-    assert shown == example or (shown.endswith('?') and example.startswith(shown[:-1]))
-    assert hint.winfo_x() >= 0 and hint.winfo_y() >= 0
-    assert hint.winfo_x() + hint.winfo_width() <= entry.winfo_width()
-    assert hint.winfo_y() + hint.winfo_height() <= entry.winfo_height()
-    assert str(hint.cget('foreground')) == 'SystemGrayText'
-    assert hint.winfo_ismapped() and entry.get() == ''
-    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
-    assert entry.instate(['invalid']) and not started
-    dialog.focus_set()
-    root.update()
-    hint.event_generate('<Button-1>')
-    root.update()
-    assert root.focus_get() is entry and not hint.winfo_ismapped()
-    entry.insert(0, 'https://ews.intranet.pajak.go.id/')
-    root.update()
-    assert not hint.winfo_ismapped()
-    tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
-    assert entry.instate(['invalid']) and not started
-    entry.delete(0, 'end')
-    root.update()
-    assert not hint.winfo_ismapped() and entry.get() == ''
-    dialog.focus_set()
-    root.update()
-    assert hint.winfo_ismapped()
-    entry.insert(0, case)
-    root.update()
-    assert not hint.winfo_ismapped()
     tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
     root.update()
     assert app._tool_scope_dialog is None
-    assert started == [(case, app.preferences['browser'], app.preferences['headless'],
+    assert started == [(app.preferences['browser'], app.preferences['headless'],
                         app.preferences['identifier'], False)]
     assert app.stop_button.instate(['!disabled'])
     controller.active = False
@@ -3178,16 +3156,14 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
     app.view.kkp_ews_button.invoke()
     dialog = app._tool_scope_dialog
     root.update()
-    entry, = tool_scope_entries(dialog)
     trust_check, = [widget for widget in dialog.winfo_children()[0].winfo_children()
                     if widget.winfo_class() == 'TCheckbutton']
     assert not trust_check.instate(['selected'])
     trust_check.invoke()
     assert trust_check.instate(['selected'])
-    entry.insert(0, case)
     tool_buttons(dialog)[copy_text('tools.kkp_ews')].invoke()
     root.update()
-    assert started[-1] == (case, app.preferences['browser'], app.preferences['headless'],
+    assert started[-1] == (app.preferences['browser'], app.preferences['headless'],
                            app.preferences['identifier'], True)
     controller.active = False
     app.on_event({'job_id': controller.job_id, 'type': 'terminal', 'status': 'COMPLETE',
@@ -3201,6 +3177,54 @@ def test_download_kkp_ews_takes_case_link_and_opens_verified_output(window, monk
                        if widget.winfo_class() == 'TCheckbutton']
     assert not reopened_check.instate(['selected'])
     tool_buttons(dialog)[copy_text('tools.close')].invoke()
+
+
+def test_case_selection_dialog_replies_selected_url(window, monkeypatch):
+    from spt_desktop.ui_state import begin_export
+
+    root, app, controller, _messages = window
+    controller.job_id = 'a' * 32
+    controller.active = True
+    controller.operation = 'kkp_ews'
+    app._ui_state = begin_export(controller.job_id, '', '')
+    replies = []
+    request_id = 'b' * 32
+    first = ('https://ews.intranet.pajak.go.id/mytask/11111111-2222-4333-8444-555555555555'
+             '?caseId=0123456789abcdef01234567')
+    second = ('https://ews.intranet.pajak.go.id/mytask/22222222-3333-4444-8555-666666666666'
+              '?caseId=111111111111111111111111')
+    payload = {'cases': [
+        {'url': first, 'taxpayer_name': 'PT Synthetic Satu', 'tax_year': '2025', 'case_number': 'C001'},
+        {'url': second, 'taxpayer_name': 'PT Synthetic Dua', 'tax_year': '2024', 'case_number': 'C002'},
+    ]}
+    monkeypatch.setattr(controller, 'read_request', lambda event: payload, raising=False)
+    monkeypatch.setattr(controller, 'respond',
+                        lambda kind, req, reply: replies.append((kind, req, reply)) or True,
+                        raising=False)
+    app.on_event({'job_id': controller.job_id, 'type': 'case_required',
+                  'request_id': request_id, 'stage': 'case', 'percent': 0,
+                  'message': 'Pilih kasus EWS dari daftar My Task.'})
+    root.update()
+    interaction = app._interaction
+    assert interaction is not None and interaction['key'] == (controller.job_id, 'case', request_id)
+    dialog = interaction['dialog']
+    assert dialog.title() == copy_text('tools.kkp_ews.select_case')
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+    tree, = [widget for widget in descendants(dialog) if widget.winfo_class() == 'Treeview']
+    rows = [tree.item(iid, 'values') for iid in tree.get_children()]
+    assert rows == [('PT Synthetic Satu', '2025', 'C001'), ('PT Synthetic Dua', '2024', 'C002')]
+    buttons = tool_buttons(dialog)
+    assert buttons[copy_text('tools.kkp_ews.select_case.confirm')].instate(['disabled'])
+    tree.selection_set('case-1')
+    root.update()
+    assert buttons[copy_text('tools.kkp_ews.select_case.confirm')].instate(['!disabled'])
+    buttons[copy_text('tools.kkp_ews.select_case.confirm')].invoke()
+    root.update()
+    assert replies == [('case', request_id, {'case': second})]
+    assert app._interaction is None
 
 
 @pytest.mark.parametrize('rows', [[], [
@@ -3356,16 +3380,14 @@ def test_kkp_url_placeholder_reveals_caret_on_mouse_and_keyboard_focus(window):
     assert dialog.url.get() == 'synthetic'
 
 
-def test_upload_kkp_ews_dialog_collects_case_and_folder(window, monkeypatch, tmp_path):
+def test_upload_kkp_ews_dialog_collects_folder(window, monkeypatch, tmp_path):
     root, app, controller, _messages = window
-    case = ('https://ews.intranet.pajak.go.id/mytask/11111111-2222-4333-8444-555555555555'
-            '?caseId=0123456789abcdef01234567')
     folder = tmp_path / 'KKP EWS'
     folder.mkdir()
     started = []
 
-    def start_upload(url, selected, browser, headless, *, account):
-        started.append((url, selected, browser, headless, account))
+    def start_upload(selected, browser, headless, *, account):
+        started.append((selected, browser, headless, account))
         controller.operation, controller.job_id, controller.active = 'kkp_ews_upload', 'synthetic-upload', True
         return controller.job_id
 
@@ -3376,17 +3398,12 @@ def test_upload_kkp_ews_dialog_collects_case_and_folder(window, monkeypatch, tmp
     assert dialog.title() == copy_text('tools.kkp_ews_upload')
     entries = [widget for widget in dialog.winfo_children()[0].winfo_children()
                for widget in (widget, *widget.winfo_children()) if widget.winfo_class() == 'TEntry']
-    assert len(entries) == 2
-    url_entry, folder_entry = entries
-    assert url_entry.get() == folder_entry.get() == ''
+    assert len(entries) == 1
+    folder_entry, = entries
+    assert folder_entry.get() == ''
     tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
     root.update()
-    assert url_entry.instate(['invalid']) and not started
-    url_entry.insert(0, 'https://ews.intranet.pajak.go.id/')
-    tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
-    assert url_entry.instate(['invalid']) and not started
-    url_entry.delete(0, 'end')
-    url_entry.insert(0, case)
+    assert folder_entry.instate(['invalid']) and not started
     folder_entry.insert(0, str(tmp_path / 'missing'))
     tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
     assert folder_entry.instate(['invalid']) and not started
@@ -3395,7 +3412,7 @@ def test_upload_kkp_ews_dialog_collects_case_and_folder(window, monkeypatch, tmp
     tool_buttons(dialog)[copy_text('tools.kkp_ews_upload')].invoke()
     root.update()
     assert app._tool_scope_dialog is None
-    assert started == [(case, str(folder), app.preferences['browser'],
+    assert started == [(str(folder), app.preferences['browser'],
                         app.preferences['headless'], app.preferences['identifier'])]
     assert app.status.get() == copy_text('tools.kkp_ews_upload.preparing')
     assert app.view.kkp_ews_upload_button.instate(['disabled'])
