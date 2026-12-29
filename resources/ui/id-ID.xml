@@ -19,6 +19,7 @@
   <string id="my_cases.refresh">Muat ulang</string>
   <string id="my_cases.column.npwp">NPWP</string>
   <string id="my_cases.column.name">Nama WP</string>
+  <string id="my_cases.column.year">Tahun Pajak</string>
   <string id="my_cases.column.number">Nomor Kasus</string>
   <string id="my_cases.column.step">Langkah Alur Kerja</string>
   <string id="my_cases.idle">Pilih Muat ulang untuk melihat daftar kasus.</string>
