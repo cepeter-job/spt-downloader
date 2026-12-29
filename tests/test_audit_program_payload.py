@@ -257,6 +257,77 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
     ]
 
 
+def test_builder_removes_only_exact_staged_lampiran_identities():
+    from spt_desktop.audit_program_payload import build_save_payload
+    from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
+
+    removed = {'DocumentNumber': 'SYNTHETIC-1',
+               'SupportingDocumentName': 'remove.pdf',
+               'SupportingDocumentAggregateIdentifier':
+                   '00000000-0000-4000-8000-0000000000a1'}
+    kept = {'DocumentNumber': 'SYNTHETIC-2',
+            'SupportingDocumentName': 'keep.pdf',
+            'SupportingDocumentAggregateIdentifier':
+                '00000000-0000-4000-8000-0000000000a2'}
+    legacy = {'DocumentNumber': 'SYNTHETIC-3',
+              'SupportingDocumentName': 'legacy.pdf'}
+    from spt_desktop.audit_program_payload import lampiran_row_fingerprint
+
+    identity = {'document_number': removed['DocumentNumber'],
+                'filename': removed['SupportingDocumentName'],
+                'aggregate_id': removed['SupportingDocumentAggregateIdentifier'],
+                'fingerprint': lampiran_row_fingerprint(removed)}
+    loaded = view_payload()
+    loaded['Data']['Lampirans'] = [copy.deepcopy(removed), copy.deepcopy(kept),
+                                   copy.deepcopy(legacy)]
+    envelope = build_save_payload(
+        loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+        remove_attachments=[identity])
+    validate_save_payload(envelope)
+    assert envelope['Data']['Lampirans'] == [kept, legacy]
+    assert loaded['Data']['Lampirans'] == [removed, kept, legacy]
+
+    # Each identity field must match the live row; any mismatch fails closed.
+    for change in (
+            {'document_number': 'OTHER'},
+            {'filename': 'other.pdf'},
+            {'aggregate_id': '00000000-0000-4000-8000-0000000000a9'},
+            {'fingerprint': '0' * 64}):
+        with pytest.raises(AuditProgramRefused, match='lampiran'):
+            build_save_payload(
+                loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+                remove_attachments=[{**identity, **change}])
+
+    # The complete targeted row fingerprint binds SupportingDocument too.
+    changed = copy.deepcopy(loaded)
+    changed['Data']['Lampirans'][0]['SupportingDocument'] = 'changed.pdf'
+    with pytest.raises(AuditProgramRefused, match='lampiran'):
+        build_save_payload(
+            changed, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+            remove_attachments=[identity])
+
+    # Duplicate identities and malformed removal collections fail closed.
+    with pytest.raises(AuditProgramRefused, match='lampiran'):
+        build_save_payload(
+            loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+            remove_attachments=[identity, identity])
+    with pytest.raises(AuditProgramRefused, match='lampiran'):
+        build_save_payload(
+            loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+            remove_attachments='not-a-list')
+    # Ambiguous live rows sharing an identity or aggregate are refused.
+    for second_row in (
+            copy.deepcopy(removed),
+            {**kept, 'SupportingDocumentAggregateIdentifier':
+                removed['SupportingDocumentAggregateIdentifier']}):
+        ambiguous = view_payload()
+        ambiguous['Data']['Lampirans'] = [copy.deepcopy(removed), second_row]
+        with pytest.raises(AuditProgramRefused, match='lampiran'):
+            build_save_payload(
+                ambiguous, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+                remove_attachments=[identity])
+
+
 def test_builder_maps_all_reviewed_working_papers_and_clears_other_normal_rows():
     from spt_desktop.audit_program import AuditPosition
     from spt_desktop.audit_program_api import WORKING_PAPER_SPECS, validate_save_payload

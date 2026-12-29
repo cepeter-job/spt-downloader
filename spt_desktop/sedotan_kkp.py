@@ -20,7 +20,6 @@ from openpyxl.utils.exceptions import InvalidFileException
 from coretax_exporter import read_workbook_proof, workbook_groups
 from coretax_resume_layout import summary_scope
 from spt_desktop import MergeSedotanStatus
-from spt_desktop.audit_program_resume import _period_from_masa
 from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_replace
 from spt_desktop.paths import reject_windows_device_component
 from spt_desktop.sedotan_kkp_mpn import SCHEDULE_STARTS, InvalidMpnInput, integrate_mpn, read_mpn_source
@@ -35,6 +34,33 @@ _FAMILIES = {
 }
 _UNREADABLE = (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError,
                RuntimeError, InvalidFileException, BadZipFile, ZipError, SyntaxError)
+_PERIOD = re.compile(r'([0-9]{4})-(0[1-9]|1[0-2])')
+_MONTHS = ('Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+           'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember')
+_MONTH_TEXT = {name.lower(): number for number, name in enumerate(_MONTHS, 1)}
+_MIGRATION_MONTHS = re.compile(r'(0[1-9]|1[0-2])(0[1-9]|1[0-2])((?:19|20|21)[0-9]{2})')
+
+
+def _period_from_masa(value):
+    """Return one 'YYYY-MM' for an unambiguous single-month masa text.
+
+    Ranges, annual years, migration spans and unknown text return None.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    literal = _PERIOD.fullmatch(text)
+    if literal:
+        return text
+    match = _MIGRATION_MONTHS.fullmatch(text)
+    if match and match[1] == match[2]:
+        return f'{match[3]}-{match[1]}'
+    parts = text.rsplit(' ', 1)
+    if len(parts) == 2 and re.fullmatch(r'(?:19|20|21)[0-9]{2}', parts[1]):
+        month = _MONTH_TEXT.get(parts[0].lower())
+        if month is not None:
+            return f'{parts[1]}-{month:02d}'
+    return None
 
 
 @dataclass

@@ -14,6 +14,7 @@ longer matches the stale-write digest captured at live load.
 """
 from collections import Counter
 from dataclasses import dataclass
+import copy
 import hashlib
 import json
 import os
@@ -26,11 +27,12 @@ from coretax_transport import system_ca_manager
 from . import diagnostics
 from .audit_program import (
     AuditDraftError, draft_from_record, draft_to_record, resolve_borrow_document,
-    validate_case_url,
+    valid_lampiran_deletions, validate_case_url,
 )
 from .audit_program_api import (
     AuditProgramApi, AuditProgramRefused, DATA_KEYS, UPLOAD_EMPTY_GUID, UPLOAD_MAX_BYTES,
     UPLOAD_SUFFIXES, _ATTACHMENT_ROW_ALLOWED_KEYS, attachment_row,
+    upload_row_name_matches,
 )
 from .audit_program_browser import AuditProgramPage
 from .audit_program_catalog import (
@@ -39,8 +41,8 @@ from .audit_program_catalog import (
 )
 from .audit_program_payload import (
     _OVERLAY_KEYS, build_attachment_save_payload, build_save_payload,
-    draft_from_view_payload, overlay_digest, overlay_diff, overlay_snapshot,
-    preserved_data_fields,
+    draft_from_view_payload, lampiran_row_fingerprint, overlay_digest, overlay_diff,
+    overlay_snapshot, preserved_data_fields, validate_lampiran_deletion_targets,
 )
 from .auth import AuthBlocked, authenticate_owned
 from .interaction import ConsentTimeout
@@ -205,6 +207,34 @@ def _receipt_ok(reply, packet):
             and reply.get('digest') == preview_digest(packet))
 
 
+def _live_lampiran_rows(view_payload):
+    """Return uniquely correlated live Lampirans identities for staged deletion."""
+    rows = view_payload['Data']['Lampirans']
+    if type(rows) is not list:
+        return []
+    aggregates = Counter(
+        row['SupportingDocumentAggregateIdentifier'].lower()
+        for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str))
+    result = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        identity = {
+            'document_number': row.get('DocumentNumber'),
+            'filename': row.get('SupportingDocumentName'),
+            'aggregate_id': row.get('SupportingDocumentAggregateIdentifier'),
+            'fingerprint': lampiran_row_fingerprint(row),
+        }
+        if not valid_lampiran_deletions([identity]):
+            continue
+        if aggregates[identity['aggregate_id'].lower()] != 1:
+            continue
+        result.append(identity)
+    return result
+
+
 def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                      requests, playwright_factory, send):
     try:
@@ -232,7 +262,8 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                                                require_papers=False, catalog=catalog,
                                                allow_duplicates=True),
                       'digest': overlay_digest(view_payload),
-                      'overlay': overlay_snapshot(view_payload)}
+                      'overlay': overlay_snapshot(view_payload),
+                      'lampirans': _live_lampiran_rows(view_payload)}
             reply = requests.request('audit_program', packet, 5)
             if reply == {'received': False}:
                 return None
@@ -368,10 +399,15 @@ def _request_save_confirmation(requests, url, view_payload, diff):
     reply = requests.request('audit_program_save', packet, 60, timeout=60)
     if reply == {'confirm': False}:
         return None
-    if (not isinstance(reply, dict) or set(reply) != {'confirm', 'draft'}
+    if (not isinstance(reply, dict)
+            or set(reply) not in ({'confirm', 'draft'},
+                                  {'confirm', 'draft', 'lampiran_deletions'})
             or reply.get('confirm') is not True):
         raise AuditProgramRefused('consent')
-    return reply['draft']
+    deletions = reply.get('lampiran_deletions', [])
+    if not valid_lampiran_deletions(deletions):
+        raise AuditProgramRefused('consent')
+    return reply['draft'], deletions
 
 
 def _save_outcome(api, envelope):
@@ -387,10 +423,12 @@ def _save_outcome(api, envelope):
 
 
 def _verify_save_readback(api, sub_process_id, workflow_step_id, url, draft, catalog,
-                          original_view):
+                          original_view, expected_lampirans=None):
     try:
         expected_identity = (original_view['Data']['Taxpayer'], original_view['Data']['Tin'])
         expected_preserved = preserved_data_fields(original_view)
+        if expected_lampirans is not None:
+            expected_preserved['Lampirans'] = copy.deepcopy(list(expected_lampirans))
         readback = api.view(sub_process_id, workflow_step_id)
         actual = draft_from_view_payload(readback, url, catalog=catalog)
         actual_identity = (readback['Data']['Taxpayer'], readback['Data']['Tin'])
@@ -404,10 +442,11 @@ def _verify_save_readback(api, sub_process_id, workflow_step_id, url, draft, cat
 
 
 def _classify_save_outcome(outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,
-                           original_view):
+                           original_view, expected_lampirans=None):
     if outcome == 'ok':
         return _verify_save_readback(
-            api, sub_process_id, workflow_step_id, url, draft, catalog, original_view)
+            api, sub_process_id, workflow_step_id, url, draft, catalog, original_view,
+            expected_lampirans)
     if outcome in ('rejected', 'token', 'token_expired', 'origin'):
         return 'BLOCKED'
     return 'PARTIAL'
@@ -437,15 +476,19 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             if overlay_digest(view_payload) != payload['digest']:
                 raise AuditProgramRefused('stale')
             diff = overlay_diff(payload['overlay'], overlay_snapshot(view_payload))
-            reply = _request_save_confirmation(requests, url, view_payload, diff)
-            if reply is None:
+            confirmed = _request_save_confirmation(requests, url, view_payload, diff)
+            if confirmed is None:
                 return 'CANCELLED'
+            record, removals = confirmed
+            # Bind staged deletions to the pre-consent read and the complete
+            # row fingerprint carried from initial live load before re-reading.
+            validate_lampiran_deletion_targets(view_payload, removals)
             try:
                 catalog = load_catalog(root)
             except AuditCatalogError as error:
                 raise AuditProgramRefused('catalog') from error
             try:
-                draft = draft_from_record(reply, catalog=catalog)
+                draft = draft_from_record(record, catalog=catalog)
             except AuditDraftError as error:
                 # A duplicate consent draft never reaches Coretax; name the
                 # reason so the operator is told to repair the rows instead of
@@ -459,13 +502,17 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             fresh_view = api.view(sub_process_id, workflow_step_id)
             if overlay_digest(fresh_view) != payload['digest']:
                 raise AuditProgramRefused('stale')
+            validate_lampiran_deletion_targets(fresh_view, removals)
             envelope = build_save_payload(
-                fresh_view, workflow_step_id, component_id, draft, catalog=catalog)
+                fresh_view, workflow_step_id, component_id, draft, catalog=catalog,
+                remove_attachments=removals)
             check_cancel()
             outcome = _save_outcome(api, envelope)
+            expected_lampirans = (
+                envelope['Data']['Lampirans'] if removals else None)
             return _classify_save_outcome(
                 outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,
-                fresh_view)
+                fresh_view, expected_lampirans)
         finally:
             context.close()
 
@@ -605,7 +652,7 @@ def _existing_upload_rows_ambiguous(rows, filename):
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if row.get('SupportingDocumentName') == filename:
+        if upload_row_name_matches(row.get('SupportingDocumentName'), filename):
             return True
         if 'SupportingDocumentAggregateIdentifier' not in row:
             continue
@@ -756,7 +803,7 @@ def _refused_message(save, error, messages):
     # An unmapped reference code means the local catalog is behind the
     # live one; point the operator at Sync Data Coretax instead of the
     # generic blocked copy.
-    if save and error.reason == 'stale':
+    if save and error.reason in ('stale', 'lampiran'):
         return messages['stale']
     if save and error.reason == 'duplicate':
         return messages['duplicate_blocked']
