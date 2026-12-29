@@ -430,5 +430,5 @@ def test_reviewed_grid_fallback_helper_respects_cancellation():
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        driver._report_attachment_fallback(capture, True, stop)
+        driver._report_attachment_fallback(capture, True, check_cancel=stop)
     assert calls == []
