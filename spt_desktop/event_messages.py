@@ -87,6 +87,21 @@ MESSAGES = {
     "kkp_ews.controller_error": MessageSpec(
         "worker.kkp_ews.controller_error", 'terminal', '*', 'ERROR', "kkp_ews", 'none',
         'Worker berakhir tanpa hasil KKP EWS terverifikasi.', (), True),
+    "kkp_ews.my_task": MessageSpec(
+        "worker.kkp_ews.my_task", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Daftar kasus My Task EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews.my_task_empty": MessageSpec(
+        "worker.kkp_ews.my_task_empty", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Tidak ada kasus aktif di My Task EWS.', (), False),
+    "kkp_ews.selection": MessageSpec(
+        "worker.kkp_ews.selection", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Kasus EWS yang dipilih tidak valid.', (), False),
+    "kkp_ews.selection_response": MessageSpec(
+        "worker.kkp_ews.selection_response", 'terminal', 'finished', 'BLOCKED', "kkp_ews", 'none',
+        'Konfirmasi pilihan kasus EWS tidak valid.', (), False),
+    "kkp_ews.select_case": MessageSpec(
+        "worker.kkp_ews.select_case", 'case_required', 'case', None, "kkp_ews", 'none',
+        'Pilih kasus EWS dari daftar My Task.', (), False),
     "kkp_ews_upload.auth": MessageSpec(
         "worker.kkp_ews_upload.auth", 'login_required', 'authentication', None, "kkp_ews_upload", 'none',
         'Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.', (), False),
@@ -174,6 +189,21 @@ MESSAGES = {
     "kkp_ews_upload.controller_error": MessageSpec(
         "worker.kkp_ews_upload.controller_error", 'terminal', '*', 'ERROR', "kkp_ews_upload", 'none',
         'Worker berakhir tanpa hasil unggahan KKP EWS terverifikasi.', (), True),
+    "kkp_ews_upload.my_task": MessageSpec(
+        "worker.kkp_ews_upload.my_task", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Daftar kasus My Task EWS belum dapat diverifikasi.', (), False),
+    "kkp_ews_upload.my_task_empty": MessageSpec(
+        "worker.kkp_ews_upload.my_task_empty", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Tidak ada kasus aktif di My Task EWS.', (), False),
+    "kkp_ews_upload.selection": MessageSpec(
+        "worker.kkp_ews_upload.selection", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Kasus EWS yang dipilih tidak valid.', (), False),
+    "kkp_ews_upload.selection_response": MessageSpec(
+        "worker.kkp_ews_upload.selection_response", 'terminal', 'finished', 'BLOCKED', "kkp_ews_upload", 'none',
+        'Konfirmasi pilihan kasus EWS tidak valid.', (), False),
+    "kkp_ews_upload.select_case": MessageSpec(
+        "worker.kkp_ews_upload.select_case", 'case_required', 'case', None, "kkp_ews_upload", 'none',
+        'Pilih kasus EWS dari daftar My Task.', (), False),
     "consent.upload": MessageSpec(
         "worker.consent.upload", "upload_required", "upload", None, "kkp_ews_upload", "none",
         "Konfirmasi unggahan KKP EWS.", (), False),
@@ -195,6 +225,22 @@ MESSAGES = {
     "progress.attachment_unknown_total": MessageSpec(
         "worker.progress.attachment_unknown_total", "progress", "details", None, "export", "none",
         "Lampiran L3-B: {attachment_done} halaman; total belum diketahui.", ("attachment_done",), False),
+    "progress.corporate_grid": MessageSpec(
+        "worker.progress.corporate_grid", "progress", "details", None, "export", "none",
+        "Lampiran {label}: {attachment_done}/{attachment_total}.",
+        ("label", "attachment_done", "attachment_total"), False),
+    "progress.corporate_grid_unknown_total": MessageSpec(
+        "worker.progress.corporate_grid_unknown_total", "progress", "details", None, "export", "none",
+        "Lampiran {label}: {attachment_done} halaman; total belum diketahui.",
+        ("label", "attachment_done"), False),
+    "progress.masa_grid": MessageSpec(
+        "worker.progress.masa_grid", "progress", "details", None, "export", "none",
+        "Grid Masa {label}: {attachment_done}/{attachment_total}.",
+        ("label", "attachment_done", "attachment_total"), False),
+    "progress.masa_grid_unknown_total": MessageSpec(
+        "worker.progress.masa_grid_unknown_total", "progress", "details", None, "export", "none",
+        "Grid Masa {label}: {attachment_done} halaman; total belum diketahui.",
+        ("label", "attachment_done"), False),
     "progress.mpn_scope": MessageSpec(
         "worker.progress.mpn_scope", "progress", "mpn", None, "export", "none",
         "Memeriksa NPWP sebelum membaca MPN…", (), False),
@@ -666,20 +712,30 @@ VERSION_PATTERN = re.compile(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}')
 def _values(event: Mapping[str, object], spec: MessageSpec) -> dict[str, str | int] | None:
     values: dict[str, str | int] = {}
     for field in spec.fields:
-        value = event.get('message_version' if field == 'version' else field)
-        if field == 'version':
-            if not isinstance(value, str) or not VERSION_PATTERN.fullmatch(value):
+        if field == 'label':
+            from .ui_state import ATTACHMENT_LABELS
+            label = event.get('attachment')
+            if not isinstance(label, str) or label not in ATTACHMENT_LABELS:
                 return None
-        elif type(value) is not int or value < 0 or value > 10**12:
+            values[field] = label
+            continue
+        raw = event.get('message_version' if field == 'version' else field)
+        if field == 'version':
+            if not isinstance(raw, str) or not VERSION_PATTERN.fullmatch(raw):
+                return None
+            values[field] = raw
+            continue
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0 or raw > 10**12:
             return None
-        values[field] = value
+        values[field] = raw
     return values
 
 
-def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool) -> bool:
-    from .ui_state import ATTACHMENT_LABELS, ATTACHMENT_MODES
+def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool,
+                                allowed_labels: frozenset[str]) -> bool:
+    from .ui_state import ATTACHMENT_MODES
     label = event.get('attachment')
-    if not isinstance(label, str) or label not in ATTACHMENT_LABELS:
+    if not isinstance(label, str) or label not in allowed_labels:
         return False
     done = event.get('attachment_done')
     if type(done) is not int or done < 0:
@@ -712,9 +768,21 @@ def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, loc
     if (spec.output == 'none' and output is not None
             or spec.output == 'present' and (not isinstance(output, str) or not output)):
         return False
-    if spec.key in ('worker.progress.attachment', 'worker.progress.attachment_unknown_total'):
+    attachment_keys = {
+        'worker.progress.attachment', 'worker.progress.attachment_unknown_total',
+        'worker.progress.corporate_grid', 'worker.progress.corporate_grid_unknown_total',
+        'worker.progress.masa_grid', 'worker.progress.masa_grid_unknown_total',
+    }
+    if spec.key in attachment_keys:
+        from .ui_state import CORPORATE_REVIEWED_GRID_LABELS, MASA_GRID_LABELS
         unknown_total = spec.key.endswith('unknown_total')
-        if not _attachment_message_matches(event, unknown_total):
+        if spec.key.startswith('worker.progress.corporate_grid'):
+            allowed_labels = CORPORATE_REVIEWED_GRID_LABELS
+        elif spec.key.startswith('worker.progress.masa_grid'):
+            allowed_labels = MASA_GRID_LABELS
+        else:
+            allowed_labels = frozenset({'L3-B'})
+        if not _attachment_message_matches(event, unknown_total, allowed_labels):
             return False
     return _values(event, spec) is not None
 
@@ -727,6 +795,7 @@ def valid_message_code(event: Mapping[str, object], operation: str, *, local: bo
     if code == UNKNOWN_CODE:
         return event.get('type') in ('progress', 'login_required', 'terminal',
                                     'selection_required', 'overwrite_required', 'upload_required',
+                                    'case_required',
                                     'kkp_required', 'audit_program_required',
                                     'audit_program_save_required', 'setup') and (
             local or event.get('type') != 'setup')

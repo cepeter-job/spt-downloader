@@ -12,7 +12,6 @@ import tkinter as tk
 import tkinter.ttk as ttk
 import tkinter.messagebox as messagebox
 import tkinter.filedialog as filedialog
-import tkinter.font as tkfont
 from .controller import JobController,validate_job_scope,validate_detail_source
 from . import diagnostics
 from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
@@ -26,7 +25,7 @@ from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
-from .paths import downloads_folder, kkp_ews_case_parts
+from .paths import downloads_folder
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog as load_kkp_catalog
 from .kkp_plan import preview_digest
@@ -1188,22 +1187,17 @@ class _KkpEwsUploadMixin:
         title = copy_text('tools.kkp_ews_upload')
         dialog.title(title)
         dialog.transient(self.root)
-        configure_dialog(dialog, self.root, size_dip=(640, 340))
+        configure_dialog(dialog, self.root, size_dip=(640, 280))
         px = self.view.px
         body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
         ttk.Label(body, text=copy_text('tools.kkp_ews_upload.case'), style='SPT.Caption.TLabel',
                   wraplength=px(560)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
-        url_entry = ttk.Entry(body)
-        url_entry.grid(row=1, column=0, sticky='ew')
-        ttk.Label(body, text=copy_text('tools.kkp_ews_upload.case_hint'),
-                  style='SPT.Caption.TLabel', wraplength=px(560)).grid(
-            row=2, column=0, sticky='w', pady=(px(2), 0))
         ttk.Label(body, text=copy_text('tools.kkp_ews_upload.folder'), style='SPT.Caption.TLabel',
-                  wraplength=px(560)).grid(row=3, column=0, sticky='w', pady=(px(12), px(4)))
+                  wraplength=px(560)).grid(row=1, column=0, sticky='w', pady=(px(12), px(4)))
         folder_row = ttk.Frame(body, style='SPT.Card.TFrame')
-        folder_row.grid(row=4, column=0, sticky='ew')
+        folder_row.grid(row=2, column=0, sticky='ew')
         folder_row.columnconfigure(0, weight=1)
         folder_entry = ttk.Entry(folder_row)
         folder_entry.grid(row=0, column=0, sticky='ew')
@@ -1213,10 +1207,10 @@ class _KkpEwsUploadMixin:
             row=0, column=1, padx=(px(8), 0))
         error = tk.StringVar(dialog)
         ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
-                  wraplength=px(560)).grid(row=5, column=0, sticky='w', pady=(px(6), 0))
+                  wraplength=px(560)).grid(row=3, column=0, sticky='w', pady=(px(6), 0))
         buttons = ttk.Frame(body, style='SPT.Card.TFrame')
-        buttons.grid(row=6, column=0, sticky='e', pady=(px(12), 0))
-        submit = lambda: self._submit_upload_kkp_ews(dialog, url_entry, folder_entry, error)
+        buttons.grid(row=4, column=0, sticky='e', pady=(px(12), 0))
+        submit = lambda: self._submit_upload_kkp_ews(dialog, folder_entry, error)
         ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                    command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
         ttk.Button(buttons, text=title, style='SPT.Tools.Primary.TButton',
@@ -1226,7 +1220,7 @@ class _KkpEwsUploadMixin:
         dialog.bind('<Return>', lambda _event: (submit(), 'break')[1])
         dialog.grab_set()
         dialog.lift()
-        url_entry.focus_set()
+        folder_entry.focus_set()
 
     def _choose_upload_folder(self, dialog, folder_entry):
         selected = filedialog.askdirectory(parent=dialog, mustexist=True)
@@ -1234,32 +1228,24 @@ class _KkpEwsUploadMixin:
             folder_entry.delete(0, 'end')
             folder_entry.insert(0, selected)
 
-    def _submit_upload_kkp_ews(self, dialog, url_entry, folder_entry, error):
+    def _submit_upload_kkp_ews(self, dialog, folder_entry, error):
         if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
                 or self._disposed or self._manual_prune_busy):
             return
-        url = url_entry.get().strip()
         folder = folder_entry.get().strip()
-        try:
-            kkp_ews_case_parts(url)
-        except ValueError:
-            error.set(copy_text('tools.kkp_ews_upload.invalid_case'))
-            url_entry.state(['invalid'])
-            url_entry.focus_set()
-            return
         if not folder or not os.path.isabs(folder) or not Path(folder).is_dir():
             error.set(copy_text('tools.kkp_ews_upload.invalid_folder'))
             folder_entry.state(['invalid'])
             folder_entry.focus_set()
             return
         self._close_tool_scope_dialog()
-        self._start_kkp_ews_upload(url, folder)
+        self._start_kkp_ews_upload(folder)
 
-    def _start_kkp_ews_upload(self, url, folder):
+    def _start_kkp_ews_upload(self, folder):
         title = copy_text('tools.kkp_ews_upload')
         try:
             job_id = self.controller.start_kkp_ews_upload(
-                url, folder, self.preferences['browser'], self.preferences['headless'],
+                folder, self.preferences['browser'], self.preferences['headless'],
                 account=self.preferences['identifier'])
         except (RuntimeError, ValueError, OSError):
             messagebox.showerror(title, copy_text('tools.kkp_ews_upload.start_failed'), parent=self.root)
@@ -1272,6 +1258,90 @@ class _KkpEwsUploadMixin:
         self.status.set(copy_text('tools.kkp_ews_upload.preparing'))
         self.view.render(self._ui_state, active=True)
         self.stop_button.focus_set()
+
+
+class _KkpEwsCaseMixin:
+    def case_dialog(self, event):
+        request = self._read_interaction(event, 'case')
+        if request is None:
+            return
+        key, payload = request
+        cases = payload.get('cases')
+        if (not isinstance(cases, list) or not cases or len(cases) > 500
+                or any(not isinstance(item, dict)
+                       or set(item) != {'url', 'taxpayer_name', 'tax_year', 'case_number'}
+                       or any(not isinstance(item[field], str) or not item[field]
+                              for field in ('url', 'taxpayer_name', 'tax_year'))
+                       or not isinstance(item['case_number'], str)
+                       for item in cases)
+                or len({item['url'] for item in cases}) != len(cases)):
+            self._interaction_error(key[0], copy_text('tools.kkp_ews.select_case.invalid'))
+            return
+        if not self._consent_job_active(key[0], 'case'):
+            return
+        interaction = self._new_interaction(key, copy_text('tools.kkp_ews.select_case'))
+        dialog = interaction['dialog']
+        configure_dialog(dialog, self.root, size_dip=(760, 480))
+        px = self.view.px
+        frame = ttk.Frame(dialog, padding=px(12), style='SPT.Card.TFrame')
+        frame.pack(fill='both', expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+        ttk.Label(frame, text=copy_text('tools.kkp_ews.select_case.help'), style='SPT.Caption.TLabel',
+                  wraplength=px(700)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
+        table = ttk.Frame(frame, style='SPT.Card.TFrame')
+        table.grid(row=1, column=0, sticky='nsew')
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
+        tree = ttk.Treeview(table, name='cases', columns=('taxpayer', 'year', 'number'),
+                            show='headings', selectmode='browse', height=10,
+                            style='SPT.Dialog.Treeview')
+        for column, heading, width in (
+                ('taxpayer', copy_text('tools.kkp_ews.column.taxpayer'), 380),
+                ('year', copy_text('tools.kkp_ews.column.tax_year'), 110),
+                ('number', copy_text('tools.kkp_ews.column.case_number'), 180)):
+            tree.heading(column, text=heading, anchor='w')
+            tree.column(column, width=px(width), minwidth=px(80), stretch=(column == 'taxpayer'))
+        tree.grid(row=0, column=0, sticky='nsew')
+        vertical = ttk.Scrollbar(table, orient='vertical', command=tree.yview, takefocus=False)
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal = ttk.Scrollbar(table, orient='horizontal', command=tree.xview, takefocus=False)
+        horizontal.grid(row=1, column=0, sticky='ew')
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        urls = {}
+        for index, item in enumerate(cases):
+            iid = f'case-{index}'
+            urls[iid] = item['url']
+            tree.insert('', 'end', iid=iid, values=(
+                item['taxpayer_name'], item['tax_year'], item['case_number']))
+        buttons = ttk.Frame(frame, style='SPT.Card.TFrame')
+        buttons.grid(row=2, column=0, sticky='e', pady=(px(12), 0))
+
+        def decide(url):
+            return self._reply_interaction(interaction, {'case': url})
+
+        def confirm():
+            selected = tree.selection()
+            if selected:
+                decide(urls[selected[0]])
+
+        def selection_changed(_event=None):
+            confirm_button.state(['!disabled' if tree.selection() else 'disabled'])
+
+        ttk.Button(buttons, name='cancel', text=copy_text('tools.kkp_ews.select_case.cancel'),
+                   style='SPT.TButton', command=lambda: decide('')).pack(side='left', padx=(0, px(8)))
+        confirm_button = ttk.Button(buttons, name='confirm',
+                                    text=copy_text('tools.kkp_ews.select_case.confirm'),
+                                    style='SPT.Primary.TButton', command=confirm)
+        confirm_button.pack(side='left')
+        confirm_button.state(['disabled'])
+        tree.bind('<<TreeviewSelect>>', selection_changed)
+        tree.bind('<Double-Button-1>', lambda _event: confirm())
+        dialog.protocol('WM_DELETE_WINDOW', lambda: decide(''))
+        dialog.bind('<Escape>', lambda _event: (decide(''), 'break')[1])
+        dialog.bind('<Return>', lambda _event: (confirm(), 'break')[1])
+        dialog.lift()
+        tree.focus_set()
 
 
 class _KkpEwsUploadConfirmMixin:
@@ -1353,82 +1423,28 @@ class _KkpEwsMixin:
         title = copy_text('tools.kkp_ews')
         dialog.title(title)
         dialog.transient(self.root)
-        configure_dialog(dialog, self.root, size_dip=(600, 290))
+        configure_dialog(dialog, self.root, size_dip=(600, 220))
         px = self.view.px
         body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
         ttk.Label(body, text=copy_text('tools.kkp_ews.case'), style='SPT.Caption.TLabel',
                   wraplength=px(520)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
-        url_value = tk.StringVar(dialog)
-        entry = ttk.Entry(body, textvariable=url_value)
-        entry.grid(row=1, column=0, sticky='ew')
-        # Display the example independently of the actual entry value.
-        # Hide it while focused so the text caret remains visible.
-        hint = ttk.Label(entry, text=copy_text('tools.kkp_ews.case_hint'),
-                         foreground='SystemGrayText', background='SystemWindow',
-                         font=entry.cget('font'), anchor='w', cursor='xterm')
-
-        example = copy_text('tools.kkp_ews.case_hint')
-        hint_font = tkfont.Font(root=dialog, font=entry.cget('font'))
-
-        def refresh_hint(*_args):
-            if url_value.get() or dialog.focus_get() is entry:
-                hint.place_forget()
-                return
-            inset, vertical = px(8), px(2)
-            available = entry.winfo_width() - 2 * inset - px(4)
-            if available <= 0 or entry.winfo_height() <= 2 * vertical:
-                hint.place_forget()
-                return
-            shown = example
-            if hint_font.measure(shown) > available:
-                while shown and hint_font.measure(shown + '?') > available:
-                    shown = shown[:-1]
-                shown = shown + '?' if shown else ''
-            hint.configure(text=shown)
-            hint.place(x=inset, y=vertical, relwidth=1, width=-2 * inset,
-                       relheight=1, height=-2 * vertical)
-
-        def focus_entry(_event):
-            entry.focus_set()
-            entry.icursor(0)
-            hint.place_forget()
-            return 'break'
-
-        entry.bind('<FocusIn>', lambda _event: hint.place_forget(), add='+')
-        entry.bind('<FocusOut>', refresh_hint, add='+')
-        entry.bind('<Configure>', refresh_hint, add='+')
-        hint.bind('<Button-1>', focus_entry)
-        trace = url_value.trace_add('write', refresh_hint)
-        entry.bind('<Destroy>', lambda _event: url_value.trace_remove('write', trace), add='+')
-        refresh_hint()
         unblock_value = tk.BooleanVar(dialog, value=False)
         ttk.Checkbutton(
             body, text=copy_text('tools.kkp_ews.trust_macro'),
             variable=unblock_value,
-        ).grid(row=2, column=0, sticky='w', pady=(px(8), 0))
-        error = tk.StringVar(dialog)
-        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
-                  wraplength=px(520)).grid(row=3, column=0, sticky='w', pady=(px(4), 0))
+        ).grid(row=1, column=0, sticky='w', pady=(px(8), 0))
         buttons = ttk.Frame(body, style='SPT.Card.TFrame')
-        buttons.grid(row=4, column=0, sticky='e', pady=(px(12), 0))
+        buttons.grid(row=2, column=0, sticky='e', pady=(px(12), 0))
 
         def submit():
             if (self._tool_scope_dialog is not dialog or self.controller.active or self._closing
                     or self._disposed or self._manual_prune_busy):
                 return
-            url = entry.get().strip()
-            try:
-                kkp_ews_case_parts(url)
-            except ValueError:
-                error.set(copy_text('tools.kkp_ews.invalid_case'))
-                entry.state(['invalid'])
-                entry.focus_set()
-                return
             unblock = bool(unblock_value.get())
             self._close_tool_scope_dialog()
-            self._start_kkp_ews(url, unblock=unblock)
+            self._start_kkp_ews(unblock=unblock)
 
         ttk.Button(buttons, text=copy_text('tools.close'), style='SPT.Tools.TButton',
                    command=self._close_tool_scope_dialog).pack(side='left', padx=(0, px(8)))
@@ -1440,11 +1456,11 @@ class _KkpEwsMixin:
         dialog.lift()
         dialog.focus_set()
 
-    def _start_kkp_ews(self, url, *, unblock=False):
+    def _start_kkp_ews(self, *, unblock=False):
         title = copy_text('tools.kkp_ews')
         try:
             job_id = self.controller.start_kkp_ews(
-                url, self.preferences['browser'], self.preferences['headless'],
+                self.preferences['browser'], self.preferences['headless'],
                 account=self.preferences['identifier'], unblock=unblock)
         except (RuntimeError, ValueError, OSError):
             messagebox.showerror(title, copy_text('tools.kkp_ews.start_failed'), parent=self.root)
@@ -1568,7 +1584,7 @@ class _JobControlMixin:
         if handler is not None:
             handler(event)
             return
-        if kind in ('selection_required', 'overwrite_required', 'upload_required'):
+        if kind in ('selection_required', 'overwrite_required', 'upload_required', 'case_required'):
             if (not self._consent_job_active(job_id, kind.removesuffix('_required'))
                     or (job_id, event.get('request_id')) in self._interaction_seen):
                 return
@@ -1597,6 +1613,8 @@ class _JobControlMixin:
             self.overwrite_dialog(event)
         elif kind == 'upload_required':
             self.upload_dialog(event)
+        elif kind == 'case_required':
+            self.case_dialog(event)
         elif kind == 'terminal':
             # The result pane may have scrolled the form out of view.
             # Keep keyboard focus on a visible action rather than the hidden input.
@@ -1740,6 +1758,8 @@ class _InteractionMixin:
             allowed = ('export',)
         elif kind == 'upload':
             allowed = ('kkp_ews_upload',)
+        elif kind == 'case':
+            allowed = ('kkp_ews', 'kkp_ews_upload')
         else:
             allowed = ('export', 'faktur', 'kkp_ews', 'kkp_ews_upload')
         return (isinstance(job_id, str) and bool(job_id) and not self._closing
@@ -1842,7 +1862,9 @@ class _InteractionMixin:
         return 'break'
 
     def _interaction_error(self,job_id,message):
-        if self._consent_job_active(job_id, 'overwrite') or self._consent_job_active(job_id, 'upload'):
+        if (self._consent_job_active(job_id, 'overwrite')
+                or self._consent_job_active(job_id, 'upload')
+                or self._consent_job_active(job_id, 'case')):
             self.stop()
             self.status.set(format_text('main.status.value1.menghentikan.unduhan', value1=message))
 
@@ -1860,7 +1882,9 @@ class _InteractionMixin:
                 self._ui_state = record_reply(self._ui_state, job_id=job_id, kind=kind,
                     request_id=request_id,
                     selected_count=len(payload['selected_ids']) if kind == 'selection' else None,
-                    overwrite=payload.get('overwrite'), upload=payload.get('upload'))
+                    overwrite=payload.get('overwrite'), upload=payload.get('upload'),
+                    case=payload.get('case'),
+                    operation=getattr(self.controller, 'operation', None))
                 if kind == 'selection':
                     total = self._ui_state.selected_count
                     self.status.set(format_text('main.status.spt.diproses.0.total.terverifikasi', total=total))
@@ -2685,6 +2709,7 @@ class App(
         _KkpWindowsMixin,
         _ResumeReadMixin,
         _KkpEwsMixin,
+        _KkpEwsCaseMixin,
         _KkpEwsUploadMixin,
         _KkpEwsUploadConfirmMixin,
         _JobControlMixin,

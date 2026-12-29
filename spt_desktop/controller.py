@@ -765,10 +765,9 @@ class _JobLaunchMixin:
             raise ValueError('Batch Kertas Kerja belum dapat dimulai.')
         return self._start_worker(['--kkp'], browser, headless, 'kkp', start_payload=payload)
 
-    def start_kkp_ews(self, url, browser='msedge', headless=True, *, account='', unblock=False):
+    def start_kkp_ews(self, browser='msedge', headless=True, *, account='', unblock=False):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
-        kkp_ews_case_parts(url)
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise ValueError('Akun login tidak valid.')
         if type(headless) is not bool:
@@ -776,12 +775,11 @@ class _JobLaunchMixin:
         if type(unblock) is not bool:
             raise ValueError('Opsi unblock KKP tidak valid.')
         return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
-                                  start_payload={'url': url, 'account': account, 'unblock': unblock})
+                                  start_payload={'account': account, 'unblock': unblock})
 
-    def start_kkp_ews_upload(self, url, folder, browser='msedge', headless=True, *, account=''):
+    def start_kkp_ews_upload(self, folder, browser='msedge', headless=True, *, account=''):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
-        kkp_ews_case_parts(url)
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise ValueError('Akun login tidak valid.')
         if (not isinstance(folder, str) or not folder.strip() or len(folder) > 4096
@@ -793,7 +791,7 @@ class _JobLaunchMixin:
             raise ValueError('Mode browser tidak valid.')
         self._kkp_ews_folder = Path(folder).resolve()
         return self._start_worker(['--kkp-ews-upload'], browser, headless, 'kkp_ews_upload',
-                                  start_payload={'url': url, 'account': account, 'folder': folder})
+                                  start_payload={'account': account, 'folder': folder})
 
     def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
                             sync_catalog=False, save=False, digest=None, overlay=None):
@@ -942,6 +940,39 @@ def _kkp_reply_count(request, payload, inventory_only):
     return 0
 
 
+def _case_request_cases(packet):
+    cases = packet.get('cases') if isinstance(packet, dict) else None
+    if (not isinstance(packet, dict) or set(packet) != {'cases'}
+            or not isinstance(cases, list) or not 1 <= len(cases) <= 500):
+        raise ValueError('Case selection request is invalid')
+    for item in cases:
+        if (not isinstance(item, dict)
+                or set(item) != {'url', 'taxpayer_name', 'tax_year', 'case_number'}
+                or any(not isinstance(item[key], str) or not item[key]
+                       for key in ('url', 'taxpayer_name', 'tax_year'))
+                or not isinstance(item['case_number'], str)
+                or len(item['taxpayer_name']) > 256 or len(item['case_number']) > 64
+                or not re.fullmatch(r'[0-9]{4}', item['tax_year'])):
+            raise ValueError('Case selection request is invalid')
+        kkp_ews_case_parts(item['url'])
+    if len({item['url'] for item in cases}) != len(cases):
+        raise ValueError('Case selection request is invalid')
+    return cases
+
+
+def _upload_request_files(packet):
+    if (set(packet) != {'folder', 'scope', 'files', 'field'}
+            or not isinstance(packet.get('folder'), str) or not packet['folder']
+            or len(packet['folder']) > 4096
+            or not isinstance(packet.get('scope'), str) or not packet['scope']
+            or len(packet['scope']) > 4096
+            or packet.get('field') not in ('firstFile', 'finalFile')
+            or not isinstance(packet.get('files'), list) or not packet['files']
+            or len(packet['files']) > 2000
+            or any(not isinstance(item, str) or not item or len(item) > 512 for item in packet['files'])):
+        raise ValueError('Upload request is invalid')
+
+
 def _valid_audit_program_diff(diff):
     return (isinstance(diff, dict) and set(diff) == {'added', 'removed', 'changed'}
             and all(type(diff[key]) is int and diff[key] >= 0
@@ -1016,22 +1047,15 @@ class _JobConsentMixin:
         if not self._request_active(event.get('job_id'),kind,event.get('request_id')):
             raise ValueError('Consent request is not pending for the active job')
         packet = read_message(self.root/'jobs'/self.job_id,self.job_id,event['request_id'])
-        if kind == 'kkp':
+        if kind == 'case':
+            _case_request_cases(packet)
+        elif kind == 'kkp':
             if self._kkp_inventory_only != (packet.get('step') == 'inventory'):
                 raise ValueError('KKP request does not match the active operation')
             if self._kkp_inventory_only:
                 inventory_display_rows(packet)
         if kind == 'upload':
-            if (set(packet) != {'folder', 'scope', 'files', 'field'}
-                    or not isinstance(packet.get('folder'), str) or not packet['folder']
-                    or len(packet['folder']) > 4096
-                    or not isinstance(packet.get('scope'), str) or not packet['scope']
-                    or len(packet['scope']) > 4096
-                    or packet.get('field') not in ('firstFile', 'finalFile')
-                    or not isinstance(packet.get('files'), list) or not packet['files']
-                    or len(packet['files']) > 2000
-                    or any(not isinstance(item, str) or not item or len(item) > 512 for item in packet['files'])):
-                raise ValueError('Upload request is invalid')
+            _upload_request_files(packet)
         elif kind == 'audit_program':
             self._audit_program_packet(packet)
         elif kind == 'audit_program_save':
@@ -1058,6 +1082,13 @@ class _JobConsentMixin:
             raise ValueError('Invalid upload response')
         return len(request['files']) if payload['upload'] else 0
 
+    def _case_reply_count(self, request, payload):
+        if set(payload) != {'case'} or not isinstance(payload['case'], str):
+            raise ValueError('Invalid case response')
+        if payload['case'] and payload['case'] not in {item['url'] for item in request['cases']}:
+            raise ValueError('Selected case is not in the request')
+        return 1 if payload['case'] else 0
+
     def respond(self,kind,request_id,payload):
         job_id=self.job_id
         if not self._request_active(job_id,kind,request_id):return False
@@ -1070,6 +1101,8 @@ class _JobConsentMixin:
             count = _kkp_reply_count(request, payload, self._kkp_inventory_only)
         elif kind=='upload':
             count = self._upload_reply_count(request, payload)
+        elif kind=='case':
+            count = self._case_reply_count(request, payload)
         elif kind == 'audit_program':
             _validate_audit_program_reply(payload, request)
             count = 0

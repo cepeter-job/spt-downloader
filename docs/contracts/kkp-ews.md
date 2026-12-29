@@ -2,12 +2,24 @@
 
 [Contract index](README.md) · [Repository rules](../../AGENTS.md)
 
-**Download KKP EWS** is a read-only compact tool job limited to operator's exact HTTPS
-EWS My Task URL. Job-owned browser follows configured headless mode, uses existing Satu Kemenkeu sign-in
-with visible manual challenge handling. Use only case-bound EWS detail-assignment
-GET and original download-file GET. Keep URL/case IDs, account, session
+**Download KKP EWS** is a read-only compact tool job. Its job-owned browser follows configured headless mode and uses existing Satu Kemenkeu sign-in with visible manual challenge handling. It opens `https://ews.intranet.pajak.go.id/mytask`, reads the active My Task list through the case-bound `my-task` GET and each case's `detail-assignment` GET (taxpayer name and tax year only), then shows the operator a case selection consisting of the verified WP name and tax year. Only the confirmed My Task URL is opened as the bound case. Use only case-bound EWS detail-assignment GET and original download-file GET. Keep URL/case IDs, account, session
 token, literal filenames and workbook contents out of diagnostics and process
 arguments. Preserve original `.xlsm` bytes, request downloads by exact `originFile` basename, and record literal `originFile` in `monitor.xlsx`; rename each saved workbook on disk to `<Masa Pajak>.xlsm` from parsed `taxPeriodCode` (resolve same-folder collisions by tax label and minimal numeric suffix, keep validated `originFile` if `taxPeriodCode` absent or unparsed).
+
+The My Task scan is the case source. `my-task` pagination must be internally
+consistent: `totalPages` and `totalRows` stay stable across pages, pages equal
+`ceil(totalRows / pageSize)` with the endpoint's explicit empty convention
+(`totalPages == 0` only with `totalRows == 0` and no rows), every page delivers
+its exact promised share, and the collected rows total exactly `totalRows`.
+Each row's canonical UUID (`caseID`) and Mongo id (`caseId`) are unique
+independently after casefolding, so hex case variants and contradictory
+re-pairings are refusals, never candidates. `caseStatus` is shape-validated
+only (non-empty, bounded, no control characters): the endpoint's status
+vocabulary is not contract-verified, so the scan does not filter on it; the
+active-case guarantee comes from the My Task queue itself, and any case whose
+summary cannot be verified is dropped, with an empty verified set refusing the
+scan (`my_task_empty` / `my_task`) rather than being shown as a complete
+inventory.
 Derive eligible EWS captions from shared KKP Generator TAXES and refreshed/bundled object catalog; translate known EWS aliases into fixed tax folders. Never infer Badan currency or duplicate shared PPh 26 object. Preserve final/non-final monitor labels and include PPnBM under PPN. Refuse ambiguous catalog captions, unsafe names and Windows destination collisions before downloading.
 
 Derive taxpayer identity from unique rendered NPWP (16 digits) and Nama WP on bound case. For Informasi Penugasan layout, accept only visible readonly/disabled inputs semantically bound or immediately adjacent to exact labels, with no competing label or duplicate control ID. Require both independently bound controls in that layout. Refuse missing or conflicting identity, guessed 16th digit, or distinct raw names sanitizing to same directory. Diagnostics record fixed field states and source shape without values.
@@ -36,7 +48,7 @@ at most eight retries per job. Redirects, authentication and case-binding
 failures retain existing refusal rules. Repeated download failure
 still yields PARTIAL.
 
-To continue PARTIAL run, resubmit same EWS case URL. Worker
+To continue a PARTIAL run, start the tool again and select the same EWS case. Worker
 checks approved OOXML `monitor.xlsx` index and exact existing
 paths against fresh inventory. It re-reads matching EWS originals and compares hashes
 with saved workbooks.
@@ -68,7 +80,7 @@ files only. Unavailable or failed eligible file makes run PARTIAL. Preserve Wind
 
 ## Upload KKP EWS
 
-**Upload KKP EWS** is the narrowly scoped write tool for one operator-selected KKP EWS folder and one bound HTTPS EWS My Task URL. It is a deliberate exception to the read-only downloader rule and only sends the reviewed `upload-assignment` POST for locally verified files after explicit operator confirmation. Never bypass login, CAPTCHA, MFA or permissions; EWS still authorizes the session request.
+**Upload KKP EWS** is the narrowly scoped write tool for one operator-selected KKP EWS folder and one operator-confirmed EWS My Task case. It uses the same automatic My Task scan and WP-name/tax-year case selection as the downloader before opening the bound case URL. It is a deliberate exception to the read-only downloader rule and only sends the reviewed `upload-assignment` POST for locally verified files after explicit operator confirmation. Never bypass login, CAPTCHA, MFA or permissions; EWS still authorizes the session request.
 
 The tool opens exact bound case in same owned browser and reads case-bound `detail-assignment` inventory. Derive upload field from top-level `result.statusUpdate`: `FIRST_UPDATE` uses `firstFile`; `FINAL_UPDATE` uses `finalFile`. Refuse other status, `targetRole` 0, missing row `_id`, pending rows or empty supported plan before posting. Reuse download catalog routes and `plan_ews_downloads` saved names to map each eligible row to `<selected folder>/<tax folder>/<saved name>`. Bind selected folder to case-verified taxpayer/year from `EwsReader.case_scope`: only `<Downloads>/<verified NPWP> - <verified Nama WP>/<verified year>/KKP EWS` is accepted. Wrong-taxpayer or wrong-year folders block before consent or any POST. Refuse any upload mapping that required a numeric collision suffix (for example repeated tax/period with `(2)`), because inventory reorder can reassign suffix names across row `_id`s without stable provenance. Require selected absolute folder, all its ancestors, every mapped folder and every mapped `.xlsm` as plain non-reparse paths. Verify every mapped `.xlsm` as macro workbook package before consent and record its SHA-256 plus filesystem identity and pinned ancestor identities; for `TAX_SUPERVISORY` also require worksheet named `0_0`. Missing or invalid mapped file blocks before any POST; unrelated files are never uploaded. Selected folder is read-only; tool never writes local files.
 

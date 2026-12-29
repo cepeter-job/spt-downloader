@@ -707,7 +707,8 @@ def _authorized(args):
     kkp_ews_upload = getattr(args, 'kkp_ews_upload', False)
     audit_program = getattr(args, 'audit_program', False)
     operation = _operation_name(args)
-    consent_commands = (('kkp',) if kkp else ('upload',) if kkp_ews_upload
+    consent_commands = (('kkp',) if kkp else ('case', 'overwrite', 'upload') if kkp_ews_upload
+                        else ('case', 'overwrite') if kkp_ews
                         else ('audit_program', 'audit_program_save') if audit_program
                         else ('selection', 'overwrite'))
     start_payload = None

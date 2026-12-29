@@ -2442,6 +2442,55 @@ class _L9GroupMixin:
                                table_ordinal=ordinal, pages=pages, total=total,
                                duration_ms=(time.monotonic() - started) * 1000)
 
+
+def _reviewed_grid_roles():
+    from coretax_corporate_projection_l11a import _L11A_OWNERS
+    from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
+                              CORPORATE_L4_GRID_URL)
+
+    roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 1, 'L10-A'),
+             CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2, 1, 'L4')}
+    roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, i+1, 'L11-A')
+        for i, url in zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True)})
+    return roles
+
+
+def _emit_reviewed_grid_progress(capture, label, pages, page_total):
+    report = getattr(capture, 'report_reviewed_grid_progress', None)
+    if callable(report):
+        report(label, pages, page_total)
+
+
+def _reviewed_grid_progress_or_stop(capture, check_cancel, deadline, label, pages, planned):
+    capture._cancel(check_cancel)
+    if time.monotonic() >= deadline:
+        return False
+    _emit_reviewed_grid_progress(capture, label, pages, planned)
+    return True
+
+
+def _reviewed_grid_page_total(endpoint, q, raw, expected=None):
+    from coretax_corporate_projection import _active_grid_payload
+    from coretax_json import CORPORATE_L10A_GRID_URL, _UnsupportedMetadata, _corporate_integer
+    from coretax_l3b_native import _payload
+
+    payload = _payload(raw)
+    if not _active_grid_payload(payload):
+        raise _UnsupportedMetadata('unsupported_direct_grid_payload')
+    n = _corporate_integer(payload['TotalRecords'])
+    if expected is not None and n != expected:
+        raise JsonSafetyError('Direct grid source total changed within one query')
+    data = payload['Data']
+    if endpoint == CORPORATE_L10A_GRID_URL and n == 0 and data is None:
+        data = []
+    if (not 0 <= n <= 100000 or not isinstance(data, list)
+            or any(not isinstance(row, dict) for row in data)
+            or q['First'] >= max(n, 1)
+            or len(data) != min(q['Rows'], n-q['First'])):
+        raise _UnsupportedMetadata('unsupported_direct_grid_cardinality')
+    return n
+
+
 class _ReviewedGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -2453,21 +2502,14 @@ class _ReviewedGridMixin:
         """
         from playwright.sync_api import Error as PlaywrightError
 
-        from coretax_corporate_projection import (_reviewed_unfiltered_grid_query,
-            _active_grid_payload)
-        from coretax_corporate_projection_l4 import _l4_reviewed_query
-        from coretax_corporate_projection_l11a import _L11A_OWNERS
-        from coretax_json import (CORPORATE_L10A_GRID_URL, CORPORATE_L11A_GRID_URLS,
-                                  CORPORATE_L4_GRID_URL, _UnsupportedMetadata, _corporate_integer)
-        from coretax_l3b_native import _payload, _reviewed_url
+        from coretax_json import CORPORATE_L10A_GRID_URL, CORPORATE_L4_GRID_URL, _UnsupportedMetadata
+        from coretax_l3b_native import _reviewed_url
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
-        roles = {CORPORATE_L10A_GRID_URL: ('rshshr-citr-l10a-form', 'rshshr-citr-l10a-form-grid1', 1, 1),
-                 CORPORATE_L4_GRID_URL: ('rshshr-citr-l4-form', 'rshshr-citr-l4-grid1', 2, 1)}
-        roles.update({url: ('rshshr-citr-l11a-form', _L11A_OWNERS[i], 5, i+1)
-            for i, url in zip((0, 1, 2, 4), CORPORATE_L11A_GRID_URLS, strict=True)})
+        roles = _reviewed_grid_roles()
         role = roles.get(endpoint)
         owner, complete, pages, total = None, False, 0, None
+        table_ordinal = role[3] if role is not None else None
         started = time.monotonic()
         self._cancel(check_cancel)
         try:
@@ -2482,7 +2524,7 @@ class _ReviewedGridMixin:
             owner = table.element_handle(timeout=1000)
             if owner is None:
                 return False
-            form_selector, grid_selector, table_count, _ = role
+            form_selector, grid_selector, table_count, _, progress_label = role
             guard = """(doc, spec) => {
                 const t=spec.table, grid=t?.closest(spec.grid), form=grid?.closest(spec.form);
                 const panel=form?.closest('.p-tabview-panel'), wrap=t?.closest('ui-grid');
@@ -2526,8 +2568,10 @@ class _ReviewedGridMixin:
                 return False
             if endpoint == CORPORATE_L4_GRID_URL:
                 # _reviewed_url already proved an exact annual period.
+                from coretax_corporate_projection_l4 import _l4_reviewed_query
                 seed = _l4_reviewed_query(query, self.record_id, query.get('First'), '0112' + scope[1])
             else:
+                from coretax_corporate_projection import _reviewed_unfiltered_grid_query
                 seed = _reviewed_unfiltered_grid_query(query, self.record_id, query.get('First'),
                                                       reason='unsupported_direct_grid_query')
 
@@ -2535,33 +2579,19 @@ class _ReviewedGridMixin:
                 return self._l3b_take_packet(endpoint, q, 'POST', min(deadline, time.monotonic()+8),
                                              check_cancel, after=after)
 
-            def page_total(q, raw, expected=None):
-                payload = _payload(raw)
-                if not _active_grid_payload(payload):
-                    raise _UnsupportedMetadata('unsupported_direct_grid_payload')
-                n = _corporate_integer(payload['TotalRecords'])
-                if expected is not None and n != expected:
-                    raise JsonSafetyError('Direct grid source total changed within one query')
-                data = payload['Data']
-                if endpoint == CORPORATE_L10A_GRID_URL and n == 0 and data is None:
-                    data = []
-                if (not 0 <= n <= 100000 or not isinstance(data, list)
-                        or any(not isinstance(row, dict) for row in data)
-                        or q['First'] >= max(n, 1)
-                        or len(data) != min(q['Rows'], n-q['First'])):
-                    raise _UnsupportedMetadata('unsupported_direct_grid_cardinality')
-                return n
-
             raw = take(seed, initial['sequence']-1)
             if raw is None or not bound():
                 return False
-            total = page_total(seed, raw)
+            total = _reviewed_grid_page_total(endpoint, seed, raw)
             offsets = range(0, max(total, 1), seed['Rows'])
             if (type(max_pages) is not int or not 1 <= len(offsets) <= min(max_pages, 1000)
                     or self._seen + len(offsets)-1 > self._limits['responses']):
                 return False
             queries = [{**seed, 'First': first} for first in offsets]
             pages = 1
+            if not _reviewed_grid_progress_or_stop(
+                    self, check_cancel, deadline, progress_label, pages, len(queries)):
+                return False
             js = ('async (doc, spec) => {const same = ' + guard + ';'
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
@@ -2591,8 +2621,11 @@ class _ReviewedGridMixin:
                     return False
                 if packet != reply['raw'].encode('utf-8'):
                     raise JsonSafetyError('Direct grid response contradicts original bytes')
-                page_total(q, packet, total)
+                _reviewed_grid_page_total(endpoint, q, packet, total)
                 pages += 1
+                if not _reviewed_grid_progress_or_stop(
+                        self, check_cancel, deadline, progress_label, pages, len(queries)):
+                    return False
             if not bound() or self.observe_component_lifetime(check_cancel=check_cancel) is None or not bound():
                 return False
             # No unplanned request or unexplained duplicate earns a binding.
@@ -2620,7 +2653,7 @@ class _ReviewedGridMixin:
                 'corporate.l10a_direct_acquisition' if endpoint == CORPORATE_L10A_GRID_URL
                 else 'corporate.l4_direct_acquisition' if endpoint == CORPORATE_L4_GRID_URL
                 else 'corporate.l11a_direct_acquisition',
-                table_ordinal=role[3] if role is not None else None,
+                table_ordinal=table_ordinal,
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
 
@@ -2696,18 +2729,62 @@ class _L3bPacketMixin:
                 raise JsonSafetyError('Corporate L3-B catalog snapshot changed')
             original = body
         return original if not self._reasons and sequences() == observed else None
-    def _notify_attachment_progress(self, done, total, mode):
+    def _notify_attachment_progress(self, label, done, total, mode, verified=None):
         callback = getattr(self, 'on_attachment_progress', None)
         if not callable(callback):
             return
         try:
-            callback('L3-B', done, total, None, mode=mode)
+            callback(label, done, total, verified, mode=mode)
         except (RuntimeError, ValueError):  # Progress raises only these when terminal/invalid.
             pass
 
     def report_attachment_fallback(self):
-        """Bounded reset at the verified DOM fallback boundary; no new RPC."""
-        self._notify_attachment_progress(0, None, 'fallback')
+        """Bounded L3-B reset at the verified DOM fallback boundary; no new RPC."""
+        self._notify_attachment_progress('L3-B', 0, None, 'fallback')
+
+    def report_reviewed_grid_progress(self, label, pages, page_total, mode='direct_api'):
+        """Verified Corporate L4/L10-A/L11-A grid page boundary; no row values."""
+        if (label not in ('L4', 'L10-A', 'L11-A') or not getattr(self, 'l3b_api_first', False)
+                or type(pages) is not int or pages < 1
+                or type(page_total) is not int or page_total < pages):
+            return
+        self._reviewed_grid_progress_label = label
+        self._reviewed_grid_progress_reported = True
+        self._corporate_last_progress_family = 'reviewed_grid'
+        self._notify_attachment_progress(label, pages, page_total, mode)
+
+    def report_reviewed_grid_fallback(self):
+        """One independent reset after reviewed-grid progress enters DOM fallback."""
+        label = getattr(self, '_reviewed_grid_progress_label', None)
+        if (not label or not getattr(self, '_reviewed_grid_progress_reported', False)
+                or getattr(self, '_reviewed_grid_fallback_reported', False)):
+            return
+        self._reviewed_grid_fallback_reported = True
+        self._notify_attachment_progress(label, 0, None, 'fallback')
+
+    def report_masa_grid_progress(self, role_token, pages, page_total, mode='direct_api'):
+        """Verified Masa/PPh21 grid page boundary; counts never identify a row."""
+        label = _MASA_FAMILY_ALIASES.get(role_token)
+        if label is None or not getattr(self, 'masa_api_first', False):
+            return
+        if mode not in ('direct_api', 'observed_json', 'dom', 'fallback'):
+            return
+        self._masa_progress_label = label
+        self._masa_progress_reported = True
+        self._notify_attachment_progress(label, pages, page_total, mode)
+
+    def report_masa_attachment_fallback(self):
+        """One reset after visible Masa direct progress enters whole-record DOM fallback."""
+        label = getattr(self, '_masa_progress_label', None)
+        if (not label or not getattr(self, '_masa_progress_reported', False)
+                or getattr(self, '_masa_fallback_reported', False)):
+            return
+        self._masa_fallback_reported = True
+        self._notify_attachment_progress(label, 0, None, 'fallback')
+
+    def report_attachment_dom_progress(self, pages):
+        """Verified DOM fallback page count; the DOM row total is not a page total."""
+        self._notify_attachment_progress('L3-B', pages, None, 'dom')
 
     def _report_l3b_progress(self, pages, total):
         # Counts only; never expose query parameters, identity or source rows.
@@ -2718,8 +2795,9 @@ class _L3bPacketMixin:
             print(f'L3-B API: {pages}/{total} pages ({100 * pages / total:.1f}%)', flush=True)
         except (OSError, ValueError):
             pass
-        self._notify_attachment_progress(pages, total, 'direct_api')
+        self._notify_attachment_progress('L3-B', pages, total, 'direct_api')
         self._l3b_api_progress_reported = True
+        self._corporate_last_progress_family = 'l3b'
 
 class _L3bPaginatorMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
@@ -3158,6 +3236,17 @@ def _masa_grid_page_total(q, raw, expected=None):
     return n
 
 
+def _masa_page_progress_reporter(capture, role_token):
+    return lambda pages, planned: capture.report_masa_grid_progress(role_token, pages, planned)
+
+
+def _masa_emit_page_progress(capture, check_cancel, deadline, report_progress, pages, planned):
+    capture._cancel(check_cancel)
+    if time.monotonic() >= deadline or not callable(report_progress):
+        return
+    report_progress(pages, planned)
+
+
 def _masa_wait_marker(capture, guarded_evaluate, spec, total, deadline, check_cancel, set_gate):
     from coretax_json import _paginator_total
 
@@ -3183,7 +3272,8 @@ def _masa_wait_marker(capture, guarded_evaluate, spec, total, deadline, check_ca
 
 
 def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
-                      guarded_evaluate, deadline, check_cancel, set_gate, set_pages):
+                      guarded_evaluate, deadline, check_cancel, set_gate, set_pages,
+                      report_progress=None):
     from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
     pages = 1
@@ -3228,6 +3318,8 @@ def _masa_fetch_pages(capture, endpoint, queries, seed, spec, total, bound,
         _masa_grid_page_total(q, packet, total)
         pages += 1
         set_pages(pages)
+        _masa_emit_page_progress(
+            capture, check_cancel, deadline, report_progress, pages, len(queries))
     return True, pages
 
 
@@ -3556,12 +3648,16 @@ class _MasaGridMixin:
                 return False
             queries = [{**seed, 'First': first} for first in offsets]
             pages = 1
+            page_total = len(queries)
+            report_page_progress = _masa_page_progress_reporter(self, role_token)
+            _masa_emit_page_progress(
+                self, check_cancel, deadline, report_page_progress, pages, page_total)
             dispatch_depth = getattr(self, '_masa_dispatch_active', 0)
             self._masa_dispatch_active = dispatch_depth + 1
             try:
                 ok, pages = _masa_fetch_pages(
                     self, endpoint, queries, seed, spec, total, bound, guarded_evaluate,
-                    deadline, check_cancel, set_gate, set_pages)
+                    deadline, check_cancel, set_gate, set_pages, report_page_progress)
             finally:
                 self._masa_dispatch_active = dispatch_depth
             if not ok:
@@ -3681,6 +3777,10 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self.l3b_api_first = l3b_api_first is True and corporate
         self._l3b_api_attempted = False
         self._l3b_api_progress_reported = False
+        self._reviewed_grid_progress_label = None
+        self._reviewed_grid_progress_reported = False
+        self._reviewed_grid_fallback_reported = False
+        self._corporate_last_progress_family = None
         self.on_attachment_progress = on_attachment_progress
         self.masa_api_first = tax in _masa_api_families(masa_api_first)
         self._masa_tax = tax if self.masa_api_first else None
@@ -3696,6 +3796,9 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self._masa_direct_sequences = {}
         self._masa_reacquired_sequences = {}
         self._masa_dispatch_active = 0
+        self._masa_progress_label = None
+        self._masa_progress_reported = False
+        self._masa_fallback_reported = False
         self.l9_verified_totals = {}
         self._view_called = False
         self._component_document = None

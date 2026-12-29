@@ -131,8 +131,10 @@ available.
 
 ## Download KKP EWS
 
-Compact **Download KKP EWS** button requests the **My Task** case link and passes it through the private
-start permission. The worker follows the headless setting with an
+Compact **Download KKP EWS** button logs in automatically and opens the **My Task** page through the owned
+browser. The worker reads the active My Task list and each case's taxpayer name and tax year through the
+session API, then asks the operator to confirm one case from the list. The confirmed case URL is kept in
+the job; the worker follows the headless setting with an
 application-owned profile and Satu Kemenkeu login; a visible browser is only
 required for manual login. In the same case tab, detail-assignment binds the
 case identity and the `excelfiles.ewsfiles` list. Download-file fetches
