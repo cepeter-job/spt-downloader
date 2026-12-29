@@ -211,6 +211,89 @@ def _release_empty_staging(held, directories, staging):
     return True
 
 
+@dataclass
+class _RecoveryJob:
+    output: Path
+    held: object
+    directories: dict
+    staging: Path
+    backup: Path
+    staged: Path
+    journal_path: Path
+    old_state: tuple
+    new_state: tuple
+    state: str
+    output_fp: object
+    backup_fp: object
+    staged_fp: object
+
+
+def _recovery_delete_staged(job):
+    if not job.staged.exists():
+        return
+    if job.staged_fp != job.new_state:
+        raise ValueError('Sedotan staged recovery identity changed; recovery retained')
+    _delete_owned(job.staged, job.new_state)
+
+
+def _recovery_installed(job):
+    from spt_desktop.output import _fingerprint
+
+    if not (job.output_fp == job.new_state
+            and (not job.backup.exists() or job.backup_fp == job.old_state)):
+        return False
+    # Hold deny-write/delete custody of the installed output through old
+    # backup/journal cleanup; re-check identity after the lock is acquired.
+    with locked_file(job.output):
+        if _fingerprint(job.output) != job.new_state:
+            raise ValueError('Sedotan installed output changed before recovery cleanup')
+        _recovery_delete_staged(job)
+        if job.backup.exists():
+            _delete_owned(job.backup, job.old_state)
+        _delete_owned(job.journal_path, _fingerprint(job.journal_path))
+    _release_empty_staging(job.held, job.directories, job.staging)
+    return True
+
+
+def _recovery_restore(job):
+    from spt_desktop.output import _fingerprint
+
+    if not (job.output_fp is None and job.backup_fp == job.old_state
+            and job.state in ('prepared', 'displaced', 'installed')):
+        return False
+    _recovery_delete_staged(job)
+    move_no_replace(job.backup, job.output)
+    if _fingerprint(job.output) != job.old_state:
+        raise ValueError('Recovered Sedotan output differs from its backup')
+    _delete_owned(job.journal_path, _fingerprint(job.journal_path))
+    _release_empty_staging(job.held, job.directories, job.staging)
+    raise InterruptedError('Interrupted Sedotan replacement was rolled back; re-run the merge')
+
+
+def _recovery_restored(job):
+    from spt_desktop.output import _fingerprint
+
+    if not (job.output_fp == job.old_state and not job.backup.exists()
+            and job.state in ('displaced', 'installed')):
+        return False
+    _recovery_delete_staged(job)
+    _delete_owned(job.journal_path, _fingerprint(job.journal_path))
+    _release_empty_staging(job.held, job.directories, job.staging)
+    raise InterruptedError('Interrupted Sedotan replacement was rolled back; re-run the merge')
+
+
+def _recovery_prepared(job):
+    from spt_desktop.output import _fingerprint
+
+    if not (job.state == 'prepared' and job.output_fp == job.old_state
+            and not job.backup.exists()):
+        return False
+    _recovery_delete_staged(job)
+    _delete_owned(job.journal_path, _fingerprint(job.journal_path))
+    _release_empty_staging(job.held, job.directories, job.staging)
+    return True
+
+
 def _recover_replacements(parent, output, npwp, year, held, directories):
     from spt_desktop.output import _check_directories, _directories, _fingerprint, _safe_path
 
@@ -230,59 +313,19 @@ def _recover_replacements(parent, output, npwp, year, held, directories):
 
         old_state = tuple(data['old_state'])
         new_state = tuple(data['new_state'])
-        state = data['state']
         output_fp = _fingerprint(output) if output.exists() else None
         backup_fp = _fingerprint(backup) if backup.exists() else None
         staged_fp = _fingerprint(staged) if staged.exists() else None
+        job = _RecoveryJob(
+            output, held, directories, staging, backup, staged, journal_path,
+            old_state, new_state, data['state'], output_fp, backup_fp, staged_fp)
 
-        if output_fp == new_state and (not backup.exists() or backup_fp == old_state):
-            # Hold deny-write/delete custody of the installed output through old
-            # backup/journal cleanup; re-check identity after the lock is acquired.
-            with locked_file(output):
-                if _fingerprint(output) != new_state:
-                    raise ValueError('Sedotan installed output changed before recovery cleanup')
-                if staged.exists():
-                    if staged_fp != new_state:
-                        raise ValueError('Sedotan staged recovery identity changed; recovery retained')
-                    _delete_owned(staged, new_state)
-                if backup.exists():
-                    _delete_owned(backup, old_state)
-                _delete_owned(journal_path, _fingerprint(journal_path))
-            _release_empty_staging(held, directories, staging)
+        if _recovery_installed(job):
             continue
-
-        if (output_fp is None and backup_fp == old_state
-                and state in ('prepared', 'displaced', 'installed')):
-            if staged.exists():
-                if staged_fp != new_state:
-                    raise ValueError('Sedotan staged recovery identity changed; recovery retained')
-                _delete_owned(staged, new_state)
-            move_no_replace(backup, output)
-            if _fingerprint(output) != old_state:
-                raise ValueError('Recovered Sedotan output differs from its backup')
-            _delete_owned(journal_path, _fingerprint(journal_path))
-            _release_empty_staging(held, directories, staging)
-            raise InterruptedError('Interrupted Sedotan replacement was rolled back; re-run the merge')
-
-        if (output_fp == old_state and not backup.exists()
-                and state in ('displaced', 'installed')):
-            if staged.exists():
-                if staged_fp != new_state:
-                    raise ValueError('Sedotan staged recovery identity changed; recovery retained')
-                _delete_owned(staged, new_state)
-            _delete_owned(journal_path, _fingerprint(journal_path))
-            _release_empty_staging(held, directories, staging)
-            raise InterruptedError('Interrupted Sedotan replacement was rolled back; re-run the merge')
-
-        if state == 'prepared' and output_fp == old_state and not backup.exists():
-            if staged.exists():
-                if staged_fp != new_state:
-                    raise ValueError('Sedotan staged recovery identity changed; recovery retained')
-                _delete_owned(staged, new_state)
-            _delete_owned(journal_path, _fingerprint(journal_path))
-            _release_empty_staging(held, directories, staging)
+        _recovery_restore(job)
+        _recovery_restored(job)
+        if _recovery_prepared(job):
             continue
-
         raise ValueError('Interrupted Sedotan replacement conflict; keep recovery files')
 
 
@@ -468,13 +511,113 @@ def _verify_schedule(actual, expected, start):
             raise ValueError('Saved KKP MPN schedule differs from the projection')
 
 
+def _require_publish_consent(output, overwrite, consent_state):
+    from spt_desktop.output import _fingerprint
+
+    if not overwrite:
+        return
+    if consent_state is None or not output.exists() or _fingerprint(output) != consent_state:
+        raise ValueError('Existing merge destination changed after overwrite consent')
+
+
+def _begin_output_replacement(*, output, staged, backup, journal_path, overwrite,
+                             expected_output_digest, consent_state, new_state, npwp, year):
+    from spt_desktop.output import _fingerprint
+
+    if not overwrite:
+        raise ValueError('Existing merge destination requires overwrite consent')
+    if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
+        raise ValueError('Existing merge destination requires a verified consent digest')
+    old_state = _fingerprint(output)
+    if (consent_state is None or old_state != consent_state
+            or old_state[-1] != expected_output_digest):
+        raise ValueError('Existing merge destination changed after overwrite consent')
+    journal = {
+        'schema': 1, 'npwp': npwp, 'year': year, 'output': str(output),
+        'backup': str(backup), 'staged': str(staged),
+        'old_digest': expected_output_digest, 'new_digest': new_state[-1],
+        'old_state': list(old_state), 'new_state': list(new_state),
+        'state': 'prepared',
+    }
+    _write_replace_journal(journal_path, journal)
+    move_no_replace(output, backup)
+    backup_state = _fingerprint(backup)
+    if backup_state != old_state:
+        raise ValueError('Previous output changed during replacement; backup retained')
+    if output.exists():
+        raise FileExistsError('Concurrent output occupied the replacement gap; recovery retained')
+    journal['state'] = 'displaced'
+    _write_replace_journal(journal_path, journal)
+    return old_state, journal
+
+
+def _verify_and_commit_output(output, workbook, journal, journal_path, backup, old_state, new_state):
+    from spt_desktop.output import _fingerprint
+
+    with locked_file(output) as stream:
+        _verify_staged(stream, workbook)
+        if _fingerprint(output) != new_state:
+            raise ValueError('Published output identity changed during verification')
+        if journal is not None:
+            journal['state'] = 'committed'
+            _write_replace_journal(journal_path, journal)
+            try:
+                if backup.exists():
+                    _delete_owned(backup, old_state)
+                _delete_owned(journal_path, _fingerprint(journal_path))
+            except (OSError, ValueError):
+                # Output custody is still held. The verified workbook is committed;
+                # retain locked or changed cleanup evidence for restart recovery.
+                pass
+
+
+def _restore_verified_backup(output, backup, journal_path, old_state):
+    from spt_desktop.output import _fingerprint
+
+    if not backup.exists() or _fingerprint(backup) != old_state:
+        raise ValueError('Verified Sedotan backup is unavailable; recovery retained')
+    move_no_replace(backup, output)
+    if _fingerprint(output) != old_state:
+        raise ValueError('Recovered Sedotan output differs from its backup')
+    try:
+        _delete_owned(journal_path, _fingerprint(journal_path))
+    except (OSError, ValueError):
+        # The restored output is usable; leave the journal for locked cleanup retry.
+        pass
+
+
+def _rollback_failed_install(output, backup, journal_path, old_state, new_state):
+    from spt_desktop.output import _fingerprint
+
+    current = None
+    if output.exists():
+        current = _fingerprint(output)
+    if current is not None and current != new_state:
+        raise ValueError('Concurrent output blocks Sedotan rollback; recovery retained')
+    if current == new_state:
+        _delete_owned(output, new_state)
+    if output.exists():
+        raise ValueError('Sedotan rollback could not remove the installed output; recovery retained')
+    _restore_verified_backup(output, backup, journal_path, old_state)
+
+
+def _finish_publish_staging(held, staging, cleanup, journal_path):
+    held.release(staging)
+    if cleanup:
+        try:
+            staging.rmdir()
+        except OSError:
+            # Keep a locked or partially moved child; recovery owns the journal.
+            pass
+    elif not journal_path.exists():
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_output_digest=None,
               npwp=None, year=None, consent_state=None):
     from spt_desktop.output import _directories, _fingerprint
 
-    if overwrite and (consent_state is None or not output.exists()
-                      or _fingerprint(output) != consent_state):
-        raise ValueError('Existing merge destination changed after overwrite consent')
+    _require_publish_consent(output, overwrite, consent_state)
 
     workbook.properties = DocumentProperties()
     workbook.calculation.fullCalcOnLoad = True
@@ -487,9 +630,9 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
     installed = False
     verified = False
     cleanup = False
-    journal_written = False
     new_state = None
     old_state = None
+    journal = None
     try:
         workbook.save(staged)
         _check_cancel(cancelled)
@@ -498,32 +641,11 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
         _check_cancel(cancelled)
         new_state = _fingerprint(staged)
         if output.exists():
-            if not overwrite:
-                raise ValueError('Existing merge destination requires overwrite consent')
-            if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
-                raise ValueError('Existing merge destination requires a verified consent digest')
-            old_state = _fingerprint(output)
-            if (consent_state is None or old_state != consent_state
-                    or old_state[-1] != expected_output_digest):
-                raise ValueError('Existing merge destination changed after overwrite consent')
-            journal = {
-                'schema': 1, 'npwp': npwp, 'year': year, 'output': str(output),
-                'backup': str(backup), 'staged': str(staged),
-                'old_digest': expected_output_digest, 'new_digest': new_state[-1],
-                'old_state': list(old_state), 'new_state': list(new_state),
-                'state': 'prepared',
-            }
-            _write_replace_journal(journal_path, journal)
-            journal_written = True
-            move_no_replace(output, backup)
-            backup_state = _fingerprint(backup)
-            if backup_state != old_state:
-                raise ValueError('Previous output changed during replacement; backup retained')
-            if output.exists():
-                raise FileExistsError('Concurrent output occupied the replacement gap; recovery retained')
+            old_state, journal = _begin_output_replacement(
+                output=output, staged=staged, backup=backup, journal_path=journal_path,
+                overwrite=overwrite, expected_output_digest=expected_output_digest,
+                consent_state=consent_state, new_state=new_state, npwp=npwp, year=year)
             old_moved = True
-            journal['state'] = 'displaced'
-            _write_replace_journal(journal_path, journal)
         elif overwrite:
             raise ValueError('Existing merge destination changed after overwrite consent')
         move_no_replace(staged, output)
@@ -531,57 +653,20 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
         if output_state != new_state:
             raise ValueError('Published output identity changed during replacement')
         installed = True
-        if journal_written:
+        if journal is not None:
             journal['state'] = 'installed'
             _write_replace_journal(journal_path, journal)
-        with locked_file(output) as stream:
-            _verify_staged(stream, workbook)
-            if _fingerprint(output) != new_state:
-                raise ValueError('Published output identity changed during verification')
-            verified = True
-            if journal_written:
-                journal['state'] = 'committed'
-                _write_replace_journal(journal_path, journal)
-                try:
-                    if backup.exists():
-                        _delete_owned(backup, old_state)
-                    _delete_owned(journal_path, _fingerprint(journal_path))
-                except (OSError, ValueError):
-                    # Output custody is still held. The verified workbook is committed;
-                    # retain locked or changed cleanup evidence for restart recovery.
-                    pass
+        _verify_and_commit_output(output, workbook, journal, journal_path, backup,
+                                 old_state, new_state)
+        verified = True
         cleanup = True
     except BaseException:
         if old_moved and installed and not verified:
-            current = _fingerprint(output) if output.exists() else None
-            if current is not None and current != new_state:
-                raise ValueError('Concurrent output blocks Sedotan rollback; recovery retained')
-            if current == new_state:
-                _delete_owned(output, new_state)
-            if output.exists():
-                raise ValueError('Sedotan rollback could not remove the installed output; recovery retained')
-            if not backup.exists() or _fingerprint(backup) != old_state:
-                raise ValueError('Verified Sedotan backup is unavailable; recovery retained')
-            move_no_replace(backup, output)
-            if _fingerprint(output) != old_state:
-                raise ValueError('Recovered Sedotan output differs from its backup')
-            try:
-                _delete_owned(journal_path, _fingerprint(journal_path))
-            except (OSError, ValueError):
-                # The restored output is usable; leave the journal for locked cleanup retry.
-                pass
+            _rollback_failed_install(output, backup, journal_path, old_state, new_state)
             cleanup = True
         raise
     finally:
-        held.release(staging)
-        if cleanup:
-            try:
-                staging.rmdir()
-            except OSError:
-                # Keep a locked or partially moved child; recovery owns the journal.
-                pass
-        elif not journal_written:
-            shutil.rmtree(staging, ignore_errors=True)
+        _finish_publish_staging(held, staging, cleanup, journal_path)
 
 
 def _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows,
