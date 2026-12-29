@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -282,6 +283,44 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
     backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
     assert len(backups) == 1 and backups[0].read_bytes() == b'old'
     assert list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
+
+
+def test_partial_first_move_retains_duplicate_and_journal(tmp_path, monkeypatch):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+
+    def partial_portable_move(src, dst):
+        os.link(src, dst)
+        raise OSError('Synthetic source unlink failure after backup link')
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.move_no_replace', partial_portable_move)
+
+    with pytest.raises(OSError, match='source unlink failure'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest)
+
+    assert output.read_bytes() == b'old'
+    backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+    journals = list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
+    assert len(backups) == 1 and backups[0].read_bytes() == b'old'
+    assert len(journals) == 1
+
+    from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
+
+    with _transaction_fence(tmp_path) as (held, directories):
+        with pytest.raises(ValueError, match='conflict|retained'):
+            _recover_replacements(tmp_path, output, '0000000000000001', 2025,
+                                  held, directories)
+
+    assert output.read_bytes() == b'old'
+    assert backups[0].read_bytes() == b'old'
+    assert journals[0].exists()
 
 
 def test_journal_recovery_restores_displaced_backup(tmp_path):
