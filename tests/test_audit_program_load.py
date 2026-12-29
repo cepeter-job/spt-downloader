@@ -93,6 +93,84 @@ def test_load_packet_round_trips_one_draft():
         load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': []})
 
 
+def test_load_packet_validates_optional_lampiran_identities():
+    from spt_desktop.audit_program import draft_to_record, load_packet_draft
+
+    original = draft()
+    packet = {'step': 'loaded', 'draft': draft_to_record(original)}
+    identity = {
+        'document_number': 'SYNTHETIC-1',
+        'filename': 'loaded.pdf',
+        'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+        'fingerprint': 'a' * 64,
+    }
+    assert load_packet_draft({**packet, 'lampirans': [identity]}) == original
+    for bad in (
+            None, 'row', [None], [{}], [{'document_number': 'A'}],
+            [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'not-a-guid',
+              'fingerprint': 'a' * 64, 'extra': True}],
+            [{key: value for key, value in identity.items() if key != 'fingerprint'}],
+            [{**identity, 'fingerprint': 'not-a-digest'}],
+            [{'document_number': '', 'filename': 'a.pdf',
+              'aggregate_id': identity['aggregate_id'], 'fingerprint': 'a' * 64}],
+            [{'document_number': 'A', 'filename': '../a.pdf',
+              'aggregate_id': identity['aggregate_id'], 'fingerprint': 'a' * 64}],
+            [identity, {**identity, 'document_number': 'SYNTHETIC-2'}]):
+        with pytest.raises(ValueError):
+            load_packet_draft({**packet, 'lampirans': bad})
+
+
+def _lampiran_row(aggregate, document='SYNTHETIC-1', filename='loaded.pdf'):
+    return {
+        'DocumentNumber': document,
+        'SupportingDocumentName': filename,
+        'SupportingDocumentAggregateIdentifier': aggregate,
+    }
+
+
+def _lampiran_identity(row):
+    from spt_desktop.audit_program_payload import lampiran_row_fingerprint
+
+    return {
+        'document_number': row['DocumentNumber'],
+        'filename': row['SupportingDocumentName'],
+        'aggregate_id': row['SupportingDocumentAggregateIdentifier'],
+        'fingerprint': lampiran_row_fingerprint(row),
+    }
+
+
+def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path):
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.controller import _validate_audit_program_save_reply
+
+    request = {'case_url': CASE_URL}
+    expected_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    record = draft_to_record(draft())
+    identity = {
+        'document_number': 'SYNTHETIC-1',
+        'filename': 'loaded.pdf',
+        'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+        'fingerprint': 'a' * 64,
+    }
+    base = {'confirm': True, 'draft': record}
+    assert _validate_audit_program_save_reply(base, request, tmp_path, expected_case) == 1
+    assert _validate_audit_program_save_reply(
+        {**base, 'lampiran_deletions': [identity]}, request, tmp_path, expected_case) == 1
+    for bad in (
+            'bad', [{}], [{'document_number': 'A'}],
+            [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'bad',
+              'fingerprint': 'a' * 64}],
+            [{**identity, 'fingerprint': 'bad'}],
+            [identity, identity]):
+        with pytest.raises(ValueError, match='save reply'):
+            _validate_audit_program_save_reply(
+                {**base, 'lampiran_deletions': bad}, request, tmp_path, expected_case)
+    with pytest.raises(ValueError, match='save reply'):
+        _validate_audit_program_save_reply(
+            {**base, 'lampiran_deletions': [identity], 'extra': True},
+            request, tmp_path, expected_case)
+
+
 def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypatch):
     from spt_desktop.controller import JobController
 
@@ -141,7 +219,17 @@ def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypa
                                        digest=digest, overlay={})
 
 
-def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None):
+def _load_api_for(view_factory):
+    class _LoadApi(_FakeApi):
+        def view(self, sub_process_id, workflow_step_id):
+            if view_factory is not None:
+                return view_factory()
+            return super().view(sub_process_id, workflow_step_id)
+
+    return _LoadApi
+
+
+def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None, view_factory=None):
     from contextlib import contextmanager
     from spt_desktop import audit_program_load as load
     from spt_desktop.audit_program import draft_to_record
@@ -182,7 +270,7 @@ def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None):
     monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
     monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
-    monkeypatch.setattr(load, 'AuditProgramApi', _FakeApi)
+    monkeypatch.setattr(load, 'AuditProgramApi', _load_api_for(view_factory))
     monkeypatch.setattr(load, 'draft_from_view_payload', fake_draft)
     monkeypatch.setattr(load.diagnostics, 'record', fake_record)
     code = load.run_audit_program_load(
@@ -205,7 +293,8 @@ def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkey
     assert requests_seen == [
         ('audit_program', {'step': 'loaded', 'draft': record,
                            'digest': overlay_digest(view_payload()),
-                           'overlay': overlay_snapshot(view_payload())}, 5, 600),
+                           'overlay': overlay_snapshot(view_payload()),
+                           'lampirans': []}, 5, 600),
     ]
     assert closed == [True]
     assert events[-1]['type'] == 'terminal'
@@ -213,6 +302,43 @@ def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkey
     assert events[-1]['percent'] == 100
     assert events[-1]['stage'] == 'audit_program'
     assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_load_carries_only_well_formed_unique_lampiran_identities(
+        tmp_path, monkeypatch):
+    from test_audit_program_payload import view_payload
+    from spt_desktop.kkp_plan import preview_digest
+
+    first = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+    second = _lampiran_row('00000000-0000-4000-8000-0000000000A2',
+                           document='SYNTHETIC-2', filename='second.pdf')
+    second_lower = {**second, 'SupportingDocumentAggregateIdentifier':
+                    second['SupportingDocumentAggregateIdentifier'].lower()}
+    ambiguous = _lampiran_row('00000000-0000-4000-8000-0000000000a3',
+                              document='SYNTHETIC-3', filename='third.pdf')
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [
+            first,
+            second_lower,
+            ambiguous,
+            {**ambiguous, 'DocumentNumber': 'DUPLICATE-AGGREGATE'},
+            {'DocumentNumber': 'LEGACY-1', 'SupportingDocumentName': 'legacy.pdf'},
+            {'DocumentNumber': 'BAD-GUID', 'SupportingDocumentName': 'bad.pdf',
+             'SupportingDocumentAggregateIdentifier': 'not-a-guid'},
+        ]
+        return payload
+
+    code, events, requests_seen, closed, _ = _run_worker_load(
+        monkeypatch, tmp_path,
+        lambda packet: {'received': True, 'digest': preview_digest(packet)},
+        view_factory=factory)
+    assert code == 0 and closed == [True]
+    assert requests_seen[0][1]['lampirans'] == [
+        _lampiran_identity(first),
+        _lampiran_identity(second_lower),
+    ]
 
 
 def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatch):
@@ -558,7 +684,8 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_document_mismatch=False, readback_detail_drift=None,
                      readback_taxpayer=None, detail_rows=None,
                      readback_tin=None, readback_protected=False, close_error=None,
-                     view_drift=None, consent_drift=None, reply_draft=None):
+                     view_drift=None, consent_drift=None, reply_draft=None,
+                     reply_deletions=None, view_factory=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
@@ -605,9 +732,10 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         view_drift = None
         consent_drift = None
 
+    payload_source = view_factory if view_factory is not None else view_payload
     ConfiguredApi.saved = []
     ConfiguredApi.views = []
-    ConfiguredApi.view_payload = staticmethod(view_payload)
+    ConfiguredApi.view_payload = staticmethod(payload_source)
     ConfiguredApi.readback_mismatch = readback_mismatch
     ConfiguredApi.readback_document_mismatch = readback_document_mismatch
     ConfiguredApi.readback_detail_drift = (
@@ -622,6 +750,8 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         staticmethod(consent_drift) if consent_drift is not None else None)
     reply_payload = {'confirm': True, 'draft': reply_draft if reply_draft is not None else record} \
         if confirm else {'confirm': False}
+    if confirm and reply_deletions is not None:
+        reply_payload['lampiran_deletions'] = reply_deletions
 
     def no_cancel():
         pass
@@ -635,7 +765,7 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
     monkeypatch.setattr(load, 'AuditProgramApi', ConfiguredApi)
     monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
-    baseline = view_payload()
+    baseline = payload_source()
     code = load.run_audit_program_load(
         {'url': CASE_URL, 'account': '', 'mode': 'save',
          'digest': overlay_digest(baseline), 'overlay': overlay_snapshot(baseline)},
@@ -663,6 +793,128 @@ def test_worker_post_saves_confirms_and_reads_back(tmp_path, monkeypatch):
     assert events[-1]['percent'] == 100
     assert events[-1]['message'] == 'Program Pemeriksaan berhasil diposting ke Coretax.'
     assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_post_deletes_staged_lampiran_rows_and_verifies_readback(
+        tmp_path, monkeypatch):
+    from test_audit_program_payload import view_payload
+
+    removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+    kept = _lampiran_row('00000000-0000-4000-8000-0000000000a2',
+                         document='SYNTHETIC-2', filename='kept.pdf')
+    legacy = {'DocumentNumber': 'LEGACY-1', 'SupportingDocumentName': 'legacy.pdf'}
+    other = _lampiran_row('00000000-0000-4000-8000-0000000000a3',
+                          document='SYNTHETIC-3', filename='other.pdf')
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [copy.deepcopy(removed), copy.deepcopy(kept),
+                                         copy.deepcopy(legacy), copy.deepcopy(other)]
+        return payload
+
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, view_factory=factory,
+        reply_deletions=[_lampiran_identity(removed)])
+    assert code == 0 and closed == [True]
+    assert requests_seen[0][1] == {
+        'step': 'confirm_save', 'case_url': CASE_URL,
+        'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+        'diff': {'added': 0, 'removed': 0, 'changed': 0}}
+    assert len(saved) == 1 and len(views) == 3
+    assert saved[0]['Data']['Lampirans'] == [kept, legacy, other]
+    assert events[-1]['status'] == 'COMPLETE'
+
+
+@pytest.mark.parametrize('drift', ['view_drift', 'consent_drift'])
+def test_worker_post_refuses_stale_lampiran_identity_without_write(
+        tmp_path, monkeypatch, drift):
+    from test_audit_program_payload import view_payload
+
+    removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [copy.deepcopy(removed)]
+        return payload
+
+    def rename_after_load(payload):
+        if payload['Data']['Lampirans']:
+            payload['Data']['Lampirans'][0]['SupportingDocumentName'] = 'renamed.pdf'
+
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, view_factory=factory, **{drift: rename_after_load},
+        reply_deletions=[_lampiran_identity(removed)])
+    assert code == 3 and closed == [True]
+    assert saved == []
+    assert len(views) == (1 if drift == 'view_drift' else 2)
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
+
+
+@pytest.mark.parametrize('drift', ['view_drift', 'consent_drift'])
+def test_worker_post_refuses_target_row_supporting_document_change(
+        tmp_path, monkeypatch, drift):
+    from test_audit_program_payload import view_payload
+
+    removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+    removed['SupportingDocument'] = 'loaded.pdf'
+    identity = _lampiran_identity(removed)
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [copy.deepcopy(removed)]
+        return payload
+
+    def change_supporting_document(payload):
+        if payload['Data']['Lampirans']:
+            payload['Data']['Lampirans'][0]['SupportingDocument'] = 'changed.pdf'
+
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, view_factory=factory,
+        **{drift: change_supporting_document}, reply_deletions=[identity])
+    assert code == 3 and closed == [True]
+    assert saved == []
+    assert len(views) == (1 if drift == 'view_drift' else 2)
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
+
+
+@pytest.mark.parametrize('deletions', [
+    'bad', [{}], [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'bad',
+                   'fingerprint': 'a' * 64}],
+    [_lampiran_identity(_lampiran_row('00000000-0000-4000-8000-0000000000a1')),
+     _lampiran_identity(_lampiran_row('00000000-0000-4000-8000-0000000000A1',
+                                      document='SYNTHETIC-2'))],
+])
+def test_worker_post_refuses_malformed_lampiran_deletions_before_write(
+        tmp_path, monkeypatch, deletions):
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, reply_deletions=deletions)
+    assert code == 3 and closed == [True]
+    assert len(requests_seen) == 1 and saved == [] and len(views) == 1
+    assert events[-1]['status'] == 'BLOCKED'
+
+
+def test_worker_post_deletion_readback_drift_is_partial(tmp_path, monkeypatch):
+    from test_audit_program_payload import view_payload
+
+    removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+    kept = _lampiran_row('00000000-0000-4000-8000-0000000000a2',
+                         document='SYNTHETIC-2', filename='kept.pdf')
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [copy.deepcopy(removed), copy.deepcopy(kept)]
+        return payload
+
+    # A readback whose Lampirans differ from the post-removal rows is PARTIAL.
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, view_factory=factory,
+        readback_protected=True, reply_deletions=[_lampiran_identity(removed)])
+    assert code == 2 and events[-1]['status'] == 'PARTIAL'
+    assert len(saved) == 1 and len(views) == 3
 
 
 def test_worker_post_refuses_duplicate_draft_until_repaired(tmp_path, monkeypatch):
@@ -1044,231 +1296,6 @@ def test_controller_transport_exception_after_save_signal_delivery_fences_termin
     assert controller._audit_program_save_consent is False
 
 
-def _resume_chunk(job_id, index, rows, total, chunk_count, basis='period'):
-    import json
-
-    return json.dumps({'job_id': job_id, 'type': 'resume_rows',
-                       'stage': 'audit_program', 'total_rows': total,
-                       'chunk_count': chunk_count, 'index': index,
-                       'year_basis': basis, 'rows': rows}) + '\n'
-
-
-def _resume_terminal(job_id, status='COMPLETE'):
-    import json
-
-    return json.dumps({'job_id': job_id, 'type': 'terminal', 'stage': 'audit_program',
-                       'percent': 100, 'status': status, 'output': None,
-                       'message': 'Selesai'}) + '\n'
-
-
-def test_controller_read_resume_rows_refuses_busy_or_invalid_scope(tmp_path):
-    from spt_desktop.controller import JobController
-
-    controller = JobController(tmp_path, lambda _event: None)
-    controller.active = True
-    with pytest.raises(RuntimeError):
-        controller.read_resume_rows('0000000000000001', '2025')
-    controller.active = False
-    with pytest.raises(ValueError):
-        controller.read_resume_rows('000000000000001', '2025')
-    with pytest.raises(ValueError):
-        controller.read_resume_rows('0000000000000001', '2101')
-
-
-def test_controller_read_resume_rows_runs_the_bounded_worker(tmp_path, monkeypatch):
-    from spt_desktop import controller as module
-    from spt_desktop.controller import JobController
-
-    controller = JobController(tmp_path, lambda _event: None)
-    calls = []
-
-    def run_resume_reader(root, npwp, year, timeout, cancelled):
-        calls.append((root, npwp, year, timeout, cancelled))
-        return [{'tax': 'PPN'}], 'period'
-
-    def cancelled():
-        return True
-
-    monkeypatch.setattr(module, '_run_resume_reader', run_resume_reader)
-    rows, basis = controller.read_resume_rows('0000000000000001', '2025',
-                                              cancelled=cancelled)
-    assert rows == [{'tax': 'PPN'}] and basis == 'period'
-    # One captured callable: two distinct lambda objects never compare equal.
-    assert calls == [(tmp_path, '0000000000000001', 2025, module._RESUME_TIMEOUT,
-                      cancelled)]
-
-
-def test_resume_reader_event_parses_only_the_bounded_protocol():
-    import json
-
-    from spt_desktop.controller import _resume_reader_event
-
-    job_id = 'a' * 32
-    chunk = json.loads(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 1, 1))
-    assert _resume_reader_event(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 1, 1),
-                                job_id) == chunk
-    terminal = json.loads(_resume_terminal(job_id))
-    assert _resume_reader_event(_resume_terminal(job_id), job_id) == terminal
-    assert _resume_reader_event('x' * 16385, job_id) is None
-    assert _resume_reader_event('bukan json', job_id) is None
-    assert _resume_reader_event(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 1, 1),
-                                'b' * 32) is None
-    assert _resume_reader_event(_resume_terminal(job_id, 'UNKNOWN'), job_id) is None
-    for mutation in (
-            {'stage': 'other'}, {'year_basis': 'unknown'}, {'total_rows': -1},
-            {'chunk_count': -1}, {'index': -1}, {'rows': {'tax': 'PPN'}},
-            {'rows': ['PPN']},
-            {'rows': [{'tax': 'PPN'}] * 21},
-            {'total_rows': 'banyak'}, {'chunk_count': None}, {'index': 1.5}):
-        assert _resume_reader_event(json.dumps({**chunk, **mutation}), job_id) is None
-    # Row schema: {tax, period?, amendment?} with strict types.
-    for row in ({}, {'tax': ''}, {'tax': 17}, {'tax': 'PPN', 'period': '2025-13'},
-                {'tax': 'PPN', 'period': 202501}, {'tax': 'PPN', 'amendment': 1},
-                {'tax': 'PPN', 'amendment': False}, {'tax': 'PPN', 'extra': True}):
-        assert _resume_reader_event(
-            json.dumps({**chunk, 'rows': [row]}), job_id) is None
-    assert _resume_reader_event(json.dumps(
-        {**chunk, 'rows': [{'tax': 'PPN', 'period': '2025-01', 'amendment': True}]}),
-        job_id) is not None
-
-
-def test_pump_resume_events_collects_verified_chunks_until_terminal():
-    import queue
-    import time
-
-    from spt_desktop.controller import _pump_resume_events
-
-    job_id = 'a' * 32
-    lines = queue.Queue()
-    lines.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2, basis='submission'))
-    lines.put(_resume_chunk(job_id, 1, [{'tax': 'PPh Badan'}], 2, 2, basis='submission'))
-    lines.put(_resume_terminal(job_id))
-    rows = []
-    terminal, basis = _pump_resume_events(lines, job_id, rows, time.monotonic() + 10,
-                                          lambda: False)
-    # The terminal carries no year basis; the chunks are the only source and
-    # must agree across chunks.
-    assert 'year_basis' not in terminal
-    assert terminal['status'] == 'COMPLETE' and basis == 'submission'
-    assert rows == [{'tax': 'PPN'}, {'tax': 'PPh Badan'}]
-
-
-def test_pump_resume_events_fails_closed_on_protocol_gaps(monkeypatch):
-    import queue
-    import time
-
-    from spt_desktop.controller import _pump_resume_events
-
-    job_id = 'a' * 32
-    deadline = time.monotonic() + 10
-
-    def pump(lines):
-        _pump_resume_events(lines, job_id, [], deadline, lambda: False)
-
-    eof = queue.Queue()
-    eof.put(None)
-    with pytest.raises(ValueError, match='tanpa hasil terminal'):
-        pump(eof)
-    malformed = queue.Queue()
-    malformed.put('bukan json\n')
-    with pytest.raises(ValueError, match='tidak valid'):
-        pump(malformed)
-    oversize = queue.Queue()
-    oversize.put('x' * 16385 + '\n')
-    with pytest.raises(ValueError, match='tidak valid'):
-        pump(oversize)
-    missing = queue.Queue()
-    missing.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
-    missing.put(_resume_terminal(job_id))
-    with pytest.raises(ValueError, match='seluruh baris'):
-        pump(missing)
-    duplicate = queue.Queue()
-    duplicate.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
-    duplicate.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
-    with pytest.raises(ValueError, match='tidak lengkap atau ganda'):
-        pump(duplicate)
-    out_of_order = queue.Queue()
-    out_of_order.put(_resume_chunk(job_id, 1, [{'tax': 'PPN'}], 2, 2))
-    with pytest.raises(ValueError, match='tidak lengkap atau ganda'):
-        pump(out_of_order)
-    changed = queue.Queue()
-    changed.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
-    changed.put(_resume_chunk(job_id, 1, [{'tax': 'PPN'}], 3, 2))
-    with pytest.raises(ValueError, match='deklarasi'):
-        pump(changed)
-    basis_changed = queue.Queue()
-    basis_changed.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 2, 2))
-    basis_changed.put(_resume_chunk(job_id, 1, [{'tax': 'PPN'}], 2, 2,
-                                    basis='submission'))
-    with pytest.raises(ValueError, match='deklarasi'):
-        pump(basis_changed)
-    too_many = queue.Queue()
-    too_many.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 5001, 1))
-    with pytest.raises(ValueError, match='batas yang didukung'):
-        pump(too_many)
-    truncated = queue.Queue()
-    truncated.put(_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 5, 1))
-    truncated.put(_resume_terminal(job_id))
-    with pytest.raises(ValueError, match='seluruh baris'):
-        pump(truncated)
-
-
-def test_pump_resume_events_accepts_one_declared_empty_chunk():
-    import queue
-    import time
-
-    from spt_desktop.controller import _pump_resume_events
-
-    job_id = 'a' * 32
-    lines = queue.Queue()
-    lines.put(_resume_chunk(job_id, 0, [], 0, 1))
-    lines.put(_resume_terminal(job_id))
-    rows = []
-    terminal, basis = _pump_resume_events(lines, job_id, rows, time.monotonic() + 10,
-                                          lambda: False)
-    assert terminal['status'] == 'COMPLETE' and rows == [] and basis == 'period'
-
-
-def test_pump_resume_events_refuses_timeout_and_cancellation():
-    import queue
-    import time
-
-    from spt_desktop.controller import _pump_resume_events
-
-    job_id = 'a' * 32
-    expired = queue.Queue()
-    with pytest.raises(ValueError, match='batas waktu'):
-        _pump_resume_events(expired, job_id, [], time.monotonic() - 1, lambda: False)
-    slow = queue.Queue()
-    with pytest.raises(ValueError, match='dihentikan'):
-        _pump_resume_events(slow, job_id, [], time.monotonic() + 5, lambda: True)
-
-
-def test_drain_resume_tail_requires_eof_and_refuses_later_packets():
-    import queue
-    import time
-
-    from spt_desktop.controller import _drain_resume_tail
-
-    eof = queue.Queue()
-    eof.put(None)
-    _drain_resume_tail(eof, time.monotonic() + 10, lambda: False)
-    packet = queue.Queue()
-    packet.put(_resume_terminal('a' * 32))
-    with pytest.raises(ValueError, match='setelah hasil terminal'):
-        _drain_resume_tail(packet, time.monotonic() + 10, lambda: False)
-    malformed = queue.Queue()
-    malformed.put('bukan json\n')
-    with pytest.raises(ValueError, match='setelah hasil terminal'):
-        _drain_resume_tail(malformed, time.monotonic() + 10, lambda: False)
-    expired = queue.Queue()
-    with pytest.raises(ValueError, match='berakhir setelah'):
-        _drain_resume_tail(expired, time.monotonic() - 1, lambda: False)
-    cancelled = queue.Queue()
-    with pytest.raises(ValueError, match='dihentikan'):
-        _drain_resume_tail(cancelled, time.monotonic() + 10, lambda: True)
-
-
 def test_acquire_runtime_prepare_refuses_when_cancelled():
     """The shared runtime lock wait honors Stop without leaking the lock."""
     from spt_desktop import controller
@@ -1283,548 +1310,6 @@ def test_acquire_runtime_prepare_refuses_when_cancelled():
     controller._RUNTIME_PREPARE_LOCK.release()
 
 
-def test_verify_resume_terminal_observes_cancellation_and_deadline():
-    import subprocess
-    import time
-
-    from spt_desktop.controller import _verify_resume_terminal
-
-    class _Hanging:
-        def poll(self):
-            return None
-
-        def wait(self, timeout=None):
-            raise subprocess.TimeoutExpired('worker', timeout)
-
-    class _Done:
-        def poll(self):
-            return 0
-
-        @property
-        def returncode(self):
-            return 0
-
-    terminal = {'status': 'COMPLETE'}
-    # A Stop during the bounded wait refuses instead of blocking.
-    with pytest.raises(ValueError, match='dihentikan'):
-        _verify_resume_terminal(_Hanging(), terminal, time.monotonic() + 10,
-                                lambda: True)
-    # An expired deadline refuses before any unbounded wait.
-    with pytest.raises(ValueError, match='tidak berakhir'):
-        _verify_resume_terminal(_Hanging(), terminal, time.monotonic() - 1,
-                                lambda: False)
-    # A clean exit with a COMPLETE terminal verifies.
-    _verify_resume_terminal(_Done(), terminal, time.monotonic() + 10,
-                            lambda: False)
-
-
-class _FakeStdin:
-    def __init__(self):
-        self.lines = []
-        self.closed = False
-
-    def write(self, text):
-        self.lines.append(text)
-
-    def flush(self):
-        pass
-
-    def close(self):
-        self.closed = True
-
-
-class _FakeStdout:
-    """Bounded readline semantics like a real text pipe; the None sentinel
-    in the scripted lines means EOF, like a real pipe closing."""
-
-    def __init__(self, lines):
-        self._lines = list(lines)
-        self._index = 0
-        self.closed = False
-
-    def readline(self, limit):
-        if self._index >= len(self._lines):
-            return ''
-        line = self._lines[self._index]
-        self._index += 1
-        if line is None:
-            return ''
-        return line[:limit]
-
-    def close(self):
-        self.closed = True
-
-
-class _FakeProcess:
-    def __init__(self, lines, returncode=0):
-        self.stdin = _FakeStdin()
-        self.stdout = _FakeStdout(lines)
-        self._returncode = returncode
-
-    def poll(self):
-        return self._returncode
-
-    def wait(self, timeout=None):
-        return self._returncode
-
-    @property
-    def returncode(self):
-        return self._returncode
-
-
-class _FakeJob:
-    def __init__(self):
-        self.closed = False
-
-    def close(self):
-        self.closed = True
-
-
-def _resume_lines(job_id, rows, status='COMPLETE', returncode=0, basis='period'):
-    lines = [_resume_chunk(job_id, 0, rows, len(rows), 1, basis=basis)]
-    if status is not None:
-        lines.append(_resume_terminal(job_id, status))
-    lines.append(None)
-    return lines
-
-
-def test_collect_resume_rows_returns_rows_and_closes_the_owned_tree():
-    import time
-
-    from spt_desktop.controller import _collect_resume_rows
-
-    job_id = 'a' * 32
-    job = _FakeJob()
-    process = _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
-    rows, basis = _collect_resume_rows(job, process, job_id,
-                                       time.monotonic() + 10, lambda: False)
-    assert rows == [{'tax': 'PPN'}] and basis == 'period'
-    assert job.closed and process.stdin.closed
-    import json
-
-    assert json.loads(process.stdin.lines[0]) == {'command': 'start', 'job_id': job_id}
-
-
-def test_retire_resume_process_confirms_exit_and_joins_reader_thread():
-    import queue
-    import threading
-
-    from spt_desktop.controller import _retire_resume_process
-
-    class _RunningProcess:
-        def __init__(self):
-            self.wait_calls = []
-            self.killed = False
-            self._polls = 0
-
-        def poll(self):
-            self._polls += 1
-            return None if self._polls < 2 else self.returncode
-
-        @property
-        def returncode(self):
-            return 0
-
-        def wait(self, timeout=None):
-            self.wait_calls.append(timeout)
-            return 0
-
-        def kill(self):
-            self.killed = True
-
-    job = _FakeJob()
-    process = _RunningProcess()
-    stop = threading.Event()
-    lines = queue.Queue()
-
-    def read_lines():
-        while not stop.is_set():
-            try:
-                lines.put('x', timeout=0.01)
-            except queue.Full:
-                # The bounded test queue is full; retry until the collector drains it or stop is set.
-                pass
-
-    reader = threading.Thread(target=read_lines, daemon=True)
-    reader.start()
-    stop.set()
-    _retire_resume_process(job, process, reader, lines)
-    assert job.closed
-    assert process.wait_calls  # confirmed process exit
-    assert not reader.is_alive()
-
-
-@pytest.mark.parametrize('status,returncode', [
-    ('BLOCKED', 3), ('ERROR', 1), (None, 0), ('COMPLETE', 2),
-])
-def test_collect_resume_rows_refuses_unverified_outcomes(status, returncode):
-    import time
-
-    from spt_desktop.controller import _collect_resume_rows
-
-    job_id = 'a' * 32
-    job = _FakeJob()
-    process = _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}],
-                                         status=status, returncode=returncode),
-                           returncode=returncode)
-    with pytest.raises(ValueError):
-        _collect_resume_rows(job, process, job_id, time.monotonic() + 10, lambda: False)
-    assert job.closed
-
-
-def test_collect_resume_rows_refuses_post_terminal_packets():
-    from spt_desktop.controller import _collect_resume_rows
-
-    job_id = 'a' * 32
-    job = _FakeJob()
-    lines = [_resume_chunk(job_id, 0, [{'tax': 'PPN'}], 1, 1),
-             _resume_terminal(job_id),
-             _resume_terminal(job_id), None]
-    with pytest.raises(ValueError, match='setelah hasil terminal'):
-        _collect_resume_rows(job, _FakeProcess(lines), job_id,
-                             __import__('time').monotonic() + 10, lambda: False)
-    assert job.closed
-
-
-def test_collect_resume_rows_cancellation_during_terminal_wait_reaps_worker():
-    import threading
-    import time
-
-    from spt_desktop.controller import _collect_resume_rows
-
-    class _WaitProcess:
-        def __init__(self):
-            self.wait_calls = []
-            self.stdin = _FakeStdin()
-            self.stdout = None
-            self._returncode = None
-            self.killed = False
-
-        def poll(self):
-            return self._returncode
-
-        def wait(self, timeout=None):
-            self.wait_calls.append(timeout)
-            if self._returncode is None:
-                raise __import__('subprocess').TimeoutExpired('worker', timeout)
-            return self._returncode
-
-        def kill(self):
-            self.killed = True
-            self._returncode = -9
-
-        @property
-        def returncode(self):
-            return self._returncode
-
-    job_id = 'b' * 32
-    job = _FakeJob()
-    process = _WaitProcess()
-    # Complete chunk+terminal emitted, then worker never exits (EOF withheld).
-    process.stdout = _FakeStdout(_resume_lines(job_id, [{'tax': 'PPN'}], status='COMPLETE')[:-1])
-
-    cancelled = {'value': False}
-
-    def is_cancelled():
-        # Cancel once collection has entered post-terminal wait.
-        if process.wait_calls:
-            cancelled['value'] = True
-        return cancelled['value']
-
-    with pytest.raises(ValueError, match='dihentikan'):
-        _collect_resume_rows(job, process, job_id, time.monotonic() + 10, is_cancelled)
-    assert job.closed
-    assert process.wait_calls
-    assert process.killed
-    assert process.poll() == -9
-    assert process.stdout.closed
-    assert not any(thread.name == 'spt-resume-stdout' and thread.is_alive()
-                   for thread in threading.enumerate())
-
-
-def test_retire_resume_process_reports_failed_kill_and_wait():
-    import queue
-    import subprocess
-
-    from spt_desktop.controller import _retire_resume_process
-
-    class _UnkillableProcess:
-        def __init__(self):
-            self.stdin = _FakeStdin()
-            self.stdout = _FakeStdout([None])
-            self._returncode = None
-            self.kill_calls = 0
-            self.wait_calls = []
-
-        def poll(self):
-            return self._returncode
-
-        def wait(self, timeout=None):
-            self.wait_calls.append(timeout)
-            raise subprocess.TimeoutExpired('worker', timeout)
-
-        def kill(self):
-            self.kill_calls += 1
-
-    class _DoneReader:
-        def is_alive(self):
-            return False
-
-        def join(self, timeout=None):
-            pass
-
-    job = _FakeJob()
-    process = _UnkillableProcess()
-    result = _retire_resume_process(job, process, _DoneReader(), queue.Queue())
-    assert result is False
-    assert job.closed
-    assert process.kill_calls == 1
-    assert process.wait_calls == [5, 5]
-    assert process.stdout.closed
-
-
-def test_retire_resume_reader_does_not_close_a_live_reader_stdout(monkeypatch):
-    import queue
-
-    from spt_desktop import controller
-
-    class _AliveReader:
-        def join(self, timeout=None):
-            pass
-
-        def is_alive(self):
-            return True
-
-    class _Stdout:
-        def __init__(self):
-            self.closed = False
-
-        def close(self):
-            self.closed = True
-
-    class _Process:
-        stdout = _Stdout()
-
-    monotonic = iter([0, 10])
-    monkeypatch.setattr(controller.time, 'monotonic', lambda: next(monotonic))
-    error = controller._retire_resume_reader(_AliveReader(), queue.Queue(), _Process())
-    assert isinstance(error, RuntimeError)
-    assert not _Process.stdout.closed
-
-
-def test_collect_resume_rows_raises_when_retirement_fails(monkeypatch):
-    import time
-
-    from spt_desktop import controller
-    from spt_desktop.controller import _collect_resume_rows
-
-    job_id = 'd' * 32
-    job = _FakeJob()
-    process = _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
-    monkeypatch.setattr(controller, '_retire_resume_process', lambda *args, **kwargs: False)
-    with pytest.raises(RuntimeError, match='Pembersihan'):
-        _collect_resume_rows(job, process, job_id, time.monotonic() + 10, lambda: False)
-    assert process.stdin.closed
-
-
-def test_collect_resume_rows_wraps_job_close_failure_as_retirement_error():
-    import time
-
-    from spt_desktop.controller import ResumeRetirementError, _collect_resume_rows
-
-    class CloseFailJob(_FakeJob):
-        def close(self):
-            self.closed = True
-            raise OSError('CloseHandle failed')
-
-    job_id = 'f' * 32
-    job = CloseFailJob()
-    process = _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
-    with pytest.raises(ResumeRetirementError, match='Pembersihan'):
-        _collect_resume_rows(job, process, job_id, time.monotonic() + 10, lambda: False)
-    assert job.closed
-    assert process.stdout.closed
-
-
-def test_collect_resume_rows_wraps_persistent_poll_failure_as_retirement_error():
-    import time
-
-    from spt_desktop.controller import ResumeRetirementError, _collect_resume_rows
-
-    class PersistentPollFailProcess(_FakeProcess):
-        def poll(self):
-            raise OSError('process poll unavailable')
-
-    job_id = 'g' * 32
-    job = _FakeJob()
-    process = PersistentPollFailProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
-    with pytest.raises(ResumeRetirementError, match='Pembersihan'):
-        _collect_resume_rows(job, process, job_id, time.monotonic() + 10, lambda: False)
-    assert job.closed
-    assert process.stdout.closed
-
-
-def test_collect_resume_rows_consumes_the_real_worker_emission(monkeypatch):
-    """Run the actual run_resume_reader emit sequence through the collector.
-
-    The worker's real chunk emitter and terminal writer produce the lines;
-    only the workbook read is stubbed, so the hosted test proves the real
-    published protocol (including the chunk boundary and the chunk-carried
-    year basis) is consumable without fabricated envelopes.
-    """
-    import json
-    import time
-
-    from spt_desktop import audit_program_resume as worker
-    from spt_desktop.controller import _collect_resume_rows
-
-    job_id = 'c' * 32
-    rows = [{'tax': 'SPT Masa PPN', 'period': '2025-01'},
-            {'tax': 'SPT Masa PPN', 'period': '2025-02', 'amendment': True}]
-    rows += [{'tax': 'SPT Tahunan PPh Badan', 'period': '2024-12'}
-             for _ in range(worker.CHUNK_ROWS + 3)]
-    monkeypatch.setattr(worker, '_read_verified_rows',
-                        lambda npwp, year: (rows, 'submission'))
-    events = []
-    code = worker.run_resume_reader('0000000000000001', '2025', job_id,
-                                    events.append, lambda: False)
-    assert code == 0
-    lines = [json.dumps(event) + '\n' for event in events]
-    lines.append(None)
-    job = _FakeJob()
-    process = _FakeProcess(lines)
-    collected, basis = _collect_resume_rows(job, process, job_id,
-                                            time.monotonic() + 10, lambda: False)
-    assert collected == rows and basis == 'submission'
-    assert job.closed and process.stdin.closed
-    assert json.loads(process.stdin.lines[0]) == {'command': 'start', 'job_id': job_id}
-
-
-def test_collect_resume_rows_refuses_an_oversize_line_as_fragments():
-    """Bounded ingress: an over-long line is read as fragments that fail
-    protocol validation instead of being consumed whole."""
-    import time
-
-    from spt_desktop.controller import _collect_resume_rows
-
-    job_id = 'a' * 32
-    job = _FakeJob()
-    lines = ['x' * 20000 + '\n', None]
-    with pytest.raises(ValueError, match='tidak valid'):
-        _collect_resume_rows(job, _FakeProcess(lines), job_id,
-                             time.monotonic() + 10, lambda: False)
-    assert job.closed
-
-
-def test_resume_refuses_root_swapped_before_directory_guard(tmp_path, monkeypatch):
-    from spt_desktop import audit_program_resume as worker, paths
-
-    storage = tmp_path / 'Downloads'
-    storage.mkdir()
-    workspace = tmp_path / 'workspace'
-    snapshot = paths.snapshot_storage_folder(workspace, lambda: storage)
-    original = paths._storage_identities
-
-    def replace_after_check(path):
-        identities = original(path)
-        storage.rename(tmp_path / 'Previous Downloads')
-        storage.mkdir()
-        return identities
-
-    def unexpected_read(*args, **kwargs):
-        pytest.fail('Replacement storage reached the workbook reader')
-
-    monkeypatch.setattr(paths, '_storage_identities', replace_after_check)
-    monkeypatch.setattr(worker, '_read_verified_rows', unexpected_read)
-    events = []
-    code = worker.run_resume_reader('0000000000000001', '2025', 'a' * 32,
-                                    events.append, lambda: False, workspace=workspace,
-                                    storage_folder=snapshot)
-    assert code == 1
-    assert [event['status'] for event in events] == ['ERROR']
-
-
-def test_run_resume_reader_spawns_a_bounded_owned_worker(tmp_path, monkeypatch):
-    from pathlib import Path
-
-    from spt_desktop import controller as module
-
-    job_id = 'b' * 32
-    spawned = {}
-
-    class SpawnJob(_FakeJob):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def spawn(self, argv, **kwargs):
-            spawned['argv'] = argv
-            spawned['kwargs'] = kwargs
-            return _FakeProcess(_resume_lines(job_id, [{'tax': 'PPN'}]))
-
-    monkeypatch.setattr(module, 'ensure_runtime',
-                        lambda root, on_status, cancelled: Path('python.exe'))
-    monkeypatch.setattr(module, 'worker_source', lambda root: root)
-    monkeypatch.setattr(module, 'worker_environment', lambda: {})
-    monkeypatch.setattr(module, 'ProcessJob', SpawnJob)
-    downloads = tmp_path.parent / f'{tmp_path.name}-downloads'
-    downloads.mkdir()
-    monkeypatch.setattr(module, 'downloads_folder', lambda: downloads)
-    class _Uuid:
-        hex = job_id
-
-    monkeypatch.setattr(module.uuid, 'uuid4', _Uuid)
-    rows, basis = module._run_resume_reader(tmp_path, '0000000000000001', 2025,
-                                            10, lambda: False)
-    assert rows == [{'tax': 'PPN'}] and basis == 'period'
-    assert spawned['argv'] == [
-        'python.exe', '-u', '-m', 'spt_desktop.worker', '--resume-reader',
-        '--resume-npwp', '0000000000000001', '--resume-year', '2025',
-        '--root', str(tmp_path), '--job-id', job_id, '--browser', 'msedge']
-    assert spawned['kwargs']['cwd'] == tmp_path
-    assert spawned['kwargs']['env'] == {}
-
-
-def test_run_resume_reader_refuses_to_spawn_after_stop_or_deadline(tmp_path, monkeypatch):
-    """Startup re-checks Stop and the deadline after ensure_runtime."""
-    import time
-    from pathlib import Path
-
-    from spt_desktop import controller as module
-
-    monkeypatch.setattr(module, 'worker_source', lambda root: root)
-    monkeypatch.setattr(module, 'worker_environment', lambda: {})
-
-    class _NoSpawn:
-        def __init__(self, *args):
-            raise AssertionError('reader spawned after refusal')
-
-    monkeypatch.setattr(module, 'ProcessJob', _NoSpawn)
-
-    # A Stop that arrives during runtime preparation refuses before spawning.
-    state = {'cancelled': False}
-
-    def ensure_runtime_stop(root, on_status, cancelled):
-        state['cancelled'] = True
-        return Path('python.exe')
-
-    monkeypatch.setattr(module, 'ensure_runtime', ensure_runtime_stop)
-    with pytest.raises(ValueError, match='dihentikan'):
-        module._run_resume_reader(tmp_path, '0000000000000001', 2025,
-                                  10, lambda: state['cancelled'])
-
-    # A deadline overrun during runtime preparation refuses before spawning.
-    def ensure_runtime_slow(root, on_status, cancelled):
-        time.sleep(0.05)
-        return Path('python.exe')
-
-    monkeypatch.setattr(module, 'ensure_runtime', ensure_runtime_slow)
-    with pytest.raises(ValueError, match='melewati batas waktu'):
-        module._run_resume_reader(tmp_path, '0000000000000001', 2025,
-                                  0.01, lambda: False)
-
 class _UploadConfiguredApi:
     saved = []
     uploads = []
@@ -1838,10 +1323,13 @@ class _UploadConfiguredApi:
     routing_changed = False
     post_upload_route_changed = False
     upload_outcome = 'ok'
+    upload_file_name = None
+    upload_document_number = 'DN-SYNTHETIC-1'
     save_outcome = 'ok'
     on_upload = None
 
     def __init__(self, portal, check_cancel, case_id):
+        self.case_id = case_id
         self.upload_attempted = False
         self.dispatch_attempted = False
 
@@ -1873,17 +1361,35 @@ class _UploadConfiguredApi:
         return readback
 
     def upload(self, *, file_bytes, filename, document_number, date_text=None):
+        from spt_desktop.audit_program_api import _upload_response_outcome
+
         self.upload_attempted = True
         self.uploads.append((file_bytes, filename, document_number))
         if self.on_upload is not None:
             self.on_upload()
         if self.upload_outcome != 'ok':
             return self.upload_outcome, None
-        return 'ok', {
-            'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
-            'FileName': filename,
-            'DocumentNumber': 'DN-SYNTHETIC-1',
-        }
+        result = {'status': 200, 'json': {
+            'IsSuccessful': True, 'ErrorType': 0, 'ErrorCode': 0, 'Message': None,
+            'Payload': {
+                'DocumentTypeCode': 'AUD20053',
+                'DocumentTypeConfigurationAggregateIdentifier':
+                    '732d2025-b914-408e-893a-6dcd57225201',
+                'DocumentStatus': 'APPROVED',
+                'DocumentClassification': 'STANDARD',
+                'BusinessProcess': 'AUDIT',
+                'CaseAggregateIdentifier': self.case_id,
+                'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
+                'DocumentNumber': self.upload_document_number,
+                'FileName': self.upload_file_name or filename,
+                'Version': 1,
+                'DocumentOriginality': 'Original',
+                'LanguageId': 'id-ID',
+            },
+        }}
+        outcome, _status, record = _upload_response_outcome(
+            result, self.case_id, filename)
+        return outcome, record
 
     def save(self, envelope):
         self.dispatch_attempted = True
@@ -1914,7 +1420,8 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
                        pre_same_name=False, pre_aggregate_id=None, pre_drift=None,
                        file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
                        label='Nomor Uji', on_request=None, on_upload=None,
-                       close_error=None, check_cancel=None):
+                       close_error=None, check_cancel=None, upload_file_name=None,
+                       upload_document_number='DN-SYNTHETIC-1'):
     from contextlib import contextmanager
     from test_audit_program_payload import CASE_URL as PAYLOAD_CASE_URL
     from spt_desktop import audit_program_load as load
@@ -1954,6 +1461,8 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
     api_class.routing_changed = routing_changed
     api_class.post_upload_route_changed = post_upload_route_changed
     api_class.upload_outcome, api_class.save_outcome = upload_outcome, save_outcome
+    api_class.upload_file_name = upload_file_name
+    api_class.upload_document_number = upload_document_number
     api_class.on_upload = staticmethod(on_upload) if on_upload is not None else None
 
     def reply(packet):
@@ -2130,6 +1639,67 @@ def test_worker_upload_refuses_same_name_before_consent_and_dispatch(
 
     code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
         monkeypatch, tmp_path / 'dispatch', consent_drift=add_same_name)
+    assert code == 3 and closed == [True]
+    assert len(requests_seen) == 1 and uploads == [] and saved == []
+    assert len(views) == 2 and events[-1]['status'] == 'BLOCKED'
+
+
+def test_worker_upload_unrelated_same_suffix_ack_is_partial_without_save(
+        tmp_path, monkeypatch):
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, upload_file_name='Other.pdf')
+    assert code == 2 and len(uploads) == 1 and saved == []
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_worker_upload_nonnumeric_rename_ack_is_partial_without_save(
+        tmp_path, monkeypatch):
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, upload_file_name='Lampiran Uji_DN-SYNTHETIC-1.pdf')
+    assert code == 2 and len(uploads) == 1 and saved == []
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_worker_upload_valid_rename_then_duplicate_refusal_without_uploads(
+        tmp_path, monkeypatch):
+    numeric = 'DN20261798526918574448'
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'first',
+        upload_document_number=numeric,
+        upload_file_name=f'Lampiran Uji_{numeric}.pdf')
+    assert code == 0 and len(uploads) == 1 and len(saved) == 1
+    assert saved[0]['Data']['Lampirans'][-1]['SupportingDocumentName'] == (
+        f'Lampiran Uji_{numeric}.pdf')
+    assert events[-1]['status'] == 'COMPLETE'
+
+    def existing_rename(view):
+        view['Data']['Lampirans'][0]['SupportingDocumentName'] = (
+            f'Lampiran Uji_{numeric}.pdf')
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'duplicate', pre_drift=existing_rename)
+    assert code == 3 and closed == [True]
+    assert requests_seen == [] and uploads == [] and saved == []
+    assert len(views) == 1 and events[-1]['status'] == 'BLOCKED'
+
+
+def _existing_renamed_duplicate(view):
+    view['Data']['Lampirans'][0]['SupportingDocumentName'] = (
+        'Lampiran Uji_DN20261798526918574448.pdf')
+
+
+def test_worker_upload_refuses_previously_renamed_duplicate_before_writes(
+        tmp_path, monkeypatch):
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'before', pre_drift=_existing_renamed_duplicate)
+    assert code == 3 and closed == [True]
+    assert requests_seen == [] and uploads == [] and saved == []
+    assert len(views) == 1 and events[-1]['status'] == 'BLOCKED'
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'dispatch', consent_drift=_existing_renamed_duplicate)
     assert code == 3 and closed == [True]
     assert len(requests_seen) == 1 and uploads == [] and saved == []
     assert len(views) == 2 and events[-1]['status'] == 'BLOCKED'

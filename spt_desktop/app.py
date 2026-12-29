@@ -33,7 +33,6 @@ from .kkp_plan import preview_digest
 from .kkp_window import KkpWindow
 from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .audit_program_window import AuditProgramWindow
-from .app_resume_reader import _ResumeReadMixin
 from . import update_notice
 
 # Maintainer-approved personal OneDrive within the organizational Microsoft 365
@@ -1044,7 +1043,6 @@ class _KkpWindowsMixin:
             editor.lift()
             editor.focus_lastfor().focus_set()
             return
-        self._ensure_resume_scope_traces()
         self._audit_program_window = AuditProgramWindow(
             self.root, self._close_audit_program,
             start_load=self._start_audit_program, stop_load=self.stop,
@@ -1053,9 +1051,7 @@ class _KkpWindowsMixin:
             start_upload=self._start_audit_program_upload,
             catalog=load_audit_program_catalog(self.workspace),
             catalog_loader=lambda: load_audit_program_catalog(self.workspace),
-            year=self.year.get(),
-            resume_reader=self._start_resume_read,
-            resume_scope=self._resume_scope)
+            year=self.year.get())
 
     def _start_audit_program(self, url):
         return self._start_audit_program_job(url, sync_catalog=False)
@@ -1110,8 +1106,6 @@ class _KkpWindowsMixin:
         return True
 
     def _close_audit_program(self):
-        # Closing the editor cancels and reaps an in-flight resume read.
-        self._cancel_resume_read()
         editor = self._audit_program_window
         if (editor is not None and self.controller.active
                 and getattr(self.controller, 'operation', '') == 'audit_program'
@@ -1529,8 +1523,7 @@ class _KkpEwsMixin:
 
 class _JobControlMixin:
     def refresh_my_cases(self):
-        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
-                or self._resume_read_cancel is not None):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy):
             return
         try:
             self.controller.start_my_cases(self.preferences['browser'], self.preferences['headless'],
@@ -1625,14 +1618,10 @@ class _JobControlMixin:
         self.stop_button.focus_set()
 
     def stop(self):
-        # The editor's Stop reaches the controller through this path; an
-        # in-flight resume read is not a controller job, so it is cancelled
-        # and reaped here explicitly.
-        resume_cancelled = self._cancel_resume_read()
         job_id = getattr(self.controller, 'job_id', None)
         if not self.controller.active:
             self._close_interaction()
-            return True if resume_cancelled else None
+            return None
         if getattr(self.controller, 'operation', '') == 'my_cases':
             return self._stop_my_cases()
         if getattr(self.controller, 'operation', '') == 'kkp':
@@ -1764,9 +1753,6 @@ class _LifecycleMixin:
             return
         self._disposed = True
         self._cancel_merge_sedotan()
-        # Cancel/reap resume reads, remove scope traces and cancel Tk callbacks;
-        # pending outcomes are discarded by the poll callback through _disposed.
-        self._dispose_resume_reads()
         self._close_tool_scope_dialog()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
@@ -2535,7 +2521,7 @@ class _SettingsWidgetsMixin:
                 setting.set(selected)
 
         group = ttk.LabelFrame(frame, text=copy_text('settings.storage_folder.label'), padding=10)
-        group.grid(row=12, column=0, columnspan=2, sticky='ew', pady=(12, 4))
+        group.grid(row=12, column=0, columnspan=2, sticky='ew', pady=(8, 4))
         group.columnconfigure(0, weight=1)
         path = ttk.Entry(group, name='storage_folder_path', textvariable=display, state='readonly')
         path.grid(row=0, column=0, sticky='ew', padx=(0, 8))
@@ -2554,7 +2540,7 @@ class _SettingsWidgetsMixin:
         self._settings_dialog=dialog
         dialog.transient(self.root)
         dialog.grab_set()
-        frame=ttk.Frame(dialog,padding=20)
+        frame=ttk.Frame(dialog,padding=(20, 12))
         frame.pack(fill='both',expand=True)
         frame.columnconfigure(1,weight=1)
         identifier=tk.StringVar(dialog,value=self.preferences['identifier'])
@@ -2579,20 +2565,20 @@ class _SettingsWidgetsMixin:
                   (copy_text('settings.field.label.jumlah.cache.job.0.nonaktif'),ttk.Spinbox(frame,from_=0,to=100,
                     textvariable=keep_jobs,width=8))]
         for row,(label,widget) in enumerate(controls):
-            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=5)
-            widget.grid(row=row,column=1,sticky='ew',pady=5)
+            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=2)
+            widget.grid(row=row,column=1,sticky='ew',pady=2)
         ttk.Label(frame,text=copy_text('settings.appportal.shared_password'),wraplength=520).grid(
             row=6,column=0,columnspan=2,sticky='w',pady=5)
         hidden_button=ttk.Checkbutton(frame,text=copy_text('settings.background.label'),variable=hidden)
-        hidden_button.grid(row=7,column=0,sticky='w',pady=8)
-        ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=8)
+        hidden_button.grid(row=7,column=0,sticky='w',pady=4)
+        ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=4)
         buttons=ttk.Frame(frame)
-        buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
-        ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=8)
+        buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=4)
+        ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=4)
         ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=11,column=0,columnspan=2,sticky='w',pady=(4,0))
         folder, folder_trace, folder_buttons = self._storage_folder_widgets(frame, dialog)
         storage_frame=ttk.LabelFrame(frame, text=copy_text('settings.widget.dashboard.penyimpanan.job'), padding=10)
-        storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(12,4))
+        storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(8,4))
         self._storage_vars={
             name:tk.StringVar(dialog, value=copy_text('settings.storage.unavailable'))
             for name in ('total','complete','partial','failed','protected','retained','oversized','size')}
@@ -2601,7 +2587,7 @@ class _SettingsWidgetsMixin:
                 ('partial',copy_text('settings.storage.label.partial')),('failed',copy_text('settings.storage.label.gagal.dibatalkan')),
                 ('protected',copy_text('settings.storage.label.protected.auto.clean')),('size',copy_text('settings.storage.label.ruang.data.privat')),
                 ('retained',copy_text('settings.storage.label.retained')),('oversized',copy_text('settings.storage.label.oversized')))):
-            cell=ttk.Frame(storage_frame, padding=(8,4))
+            cell=ttk.Frame(storage_frame, padding=(8,2))
             cell.grid(row=index // 3,column=index % 3,sticky='w',padx=(0,12))
             ttk.Label(cell,text=caption).pack(anchor='w')
             ttk.Label(cell,textvariable=self._storage_vars[key]).pack(anchor='w')
@@ -2853,7 +2839,6 @@ class App(
         _IncompleteCleanupMixin,
         _ToolWindowsMixin,
         _KkpWindowsMixin,
-        _ResumeReadMixin,
         _SedotanMergeMixin,
         _KkpEwsMixin,
         _KkpEwsCaseMixin,
@@ -2888,7 +2873,6 @@ class App(
         self._kkp_dialog = None
         self._kkp_catalog_dialog = None
         self._audit_program_window = None
-        self._resume_read_cancel = None
         self._settings_dialog=None
         self._credential_status=None
         self._settings_close=None
