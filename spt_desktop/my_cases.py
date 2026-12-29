@@ -3,7 +3,7 @@ from contextlib import suppress
 import json
 import re
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from playwright.sync_api import Error as PlaywrightError
 
@@ -19,6 +19,7 @@ from .profile_lifecycle import temporary_profile
 
 _PAGE_URL = f'{CORETAX_ORIGIN}/case-management/id-ID/my-cases'
 _LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caselist/mycases'
+_PROCESSING_LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caseprocessingrequest/getcaseprocessingrequests'
 _CASE_TYPE = 'Pemeriksaan Lengkap di KPP'
 _CASE_STATUS = 'In Progress'
 _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
@@ -27,6 +28,7 @@ _TIMEOUT_MS = 12_000
 _MAX_PAGE_BYTES = 1024 * 1024
 _REQUEST_TAG = 'SPT-CASE/1 '
 _MAX_REQUEST_BYTES = 4096
+_PROCESSING_MAX_ROWS = MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE
 # Tag only inspected grid POSTs, before the portal can issue its first request.
 # Strip the prefix at the route so the browser's headers and original JSON bytes stay intact.
 _MARK_DOCUMENT = r'''({pageUrl, listUrl, key, tag}) => {
@@ -99,38 +101,248 @@ def _filtered_body(first):
     ])
 
 
-def _project(row):
+def _processing_request_body(case_id, first=0):
+    return {
+        'CaseIdentifier': case_id, 'First': first, 'Rows': MY_CASE_PAGE_SIZE,
+        'SortField': '', 'SortOrder': 1, 'Filters': [], 'LanguageId': 'id-ID',
+    }
+
+
+def _canonical_case_id(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = UUID(value)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if value.lower() != str(parsed):
+        return None
+    return str(parsed)
+
+
+def _tax_year_from_period_code(code):
+    if not isinstance(code, str) or not re.fullmatch(
+            r'(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2}', code):
+        return None
+    return code[-4:]
+
+
+def _embedded_json(value):
+    if not isinstance(value, str):
+        raise MyCasesError('Invalid embedded case form data')
+    result = _decode_case_json(value)
+    if not isinstance(result, dict):
+        raise MyCasesError('Invalid embedded case form object')
+    return result
+
+
+def _extract_case_years(processing_rows):
+    years = set()
+    if not isinstance(processing_rows, list):
+        raise MyCasesError('Invalid processing request list')
+    for request in processing_rows:
+        if not isinstance(request, dict) or not request.get('Data'):
+            continue
+        data = _embedded_json(request['Data'])
+        items = data.get('Items')
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get('Value'), str):
+                continue
+            value = _embedded_json(item['Value'])
+            form_raw = value.get('FormData')
+            if not isinstance(form_raw, str):
+                continue
+            form = _embedded_json(form_raw)
+            year = _tax_year_from_period_code(form.get('TaxPeriodCode'))
+            if year:
+                years.add(year)
+    return sorted(years)
+
+
+def _processing_page_identity(processing_rows, canonical_id, seen_processing_ids):
+    page_ids = set()
+    stable = True
+    for processing_row in processing_rows:
+        if not isinstance(processing_row, dict):
+            raise MyCasesError('Processing response identity is missing')
+        response_case_id = processing_row.get('CaseAggregateIdentifier')
+        if _canonical_case_id(response_case_id) != canonical_id:
+            raise MyCasesError('Processing response belongs to another case')
+        processing_id = processing_row.get('ProcessingRequestIdentifier')
+        if (not isinstance(processing_id, str) or not processing_id
+                or processing_id in seen_processing_ids or processing_id in page_ids):
+            stable = False
+        else:
+            page_ids.add(processing_id)
+    return page_ids, stable
+
+
+def _processing_page_valid(page_total, processing_rows, first, total):
+    return (type(page_total) is int
+            and 0 <= len(processing_rows) <= MY_CASE_PAGE_SIZE
+            and page_total >= 0
+            and page_total >= first + len(processing_rows)
+            and (total is None or total == page_total))
+
+
+def _processing_advance(page_total, processing_rows, first, total, stable, valid):
+    if not stable or not valid:
+        return total, False, None
+    if total is None:
+        total = page_total
+    if total > _PROCESSING_MAX_ROWS:
+        return total, False, None
+    end = first + len(processing_rows)
+    if len(processing_rows) < MY_CASE_PAGE_SIZE:
+        return total, end == total, None
+    if end >= total:
+        return total, True, None
+    next_first = first + MY_CASE_PAGE_SIZE
+    if next_first >= _PROCESSING_MAX_ROWS:
+        return total, False, None
+    return total, True, next_first
+
+
+def _processing_years_for_case(document, row, check_cancel):
+    case_id = row.get('AggregateIdentifier')
+    canonical_id = _canonical_case_id(case_id)
+    if canonical_id is None:
+        raise MyCasesError('Case aggregate identifier is invalid')
+    years = set()
+    seen_processing_ids = set()
+    total = None
+    first = 0
+    complete = True
+    while True:
+        check_cancel()
+        response = _bounded_response(
+            document, _processing_request_body(case_id, first), '', check_cancel,
+            path=_PROCESSING_LIST_URL)
+        page_total, processing_rows = _response_page(response)
+        check_cancel()
+        if processing_rows is None and page_total == 0:
+            processing_rows = []
+        if not isinstance(processing_rows, list):
+            raise MyCasesError('Invalid processing request list')
+        page_ids, stable = _processing_page_identity(
+            processing_rows, canonical_id, seen_processing_ids)
+        valid = _processing_page_valid(page_total, processing_rows, first, total)
+        years.update(_extract_case_years(processing_rows))
+        seen_processing_ids.update(page_ids)
+        total, page_complete, next_first = _processing_advance(
+            page_total, processing_rows, first, total, stable, valid)
+        if not page_complete:
+            complete = False
+        if next_first is None:
+            break
+        first = next_first
+    return sorted(years), complete
+
+
+def _enrich_case_years(document, rows, check_cancel):
+    all_complete = True
+    for row in rows:
+        check_cancel()
+        if not isinstance(row, dict):
+            raise MyCasesError('Invalid case list row')
+        years, complete = _processing_years_for_case(document, row, check_cancel)
+        row['_case_tax_year'] = ', '.join(years)
+        if not complete:
+            all_complete = False
+    return all_complete
+
+
+def _admit_case_row(row):
     if (not isinstance(row, dict) or row.get('CaseTypeName') != _CASE_TYPE
             or row.get('CaseStatus') != _CASE_STATUS or not all(key in row for key in _COLUMNS)):
         raise MyCasesError('Case row does not match the observed filters or fields')
+    case_id = _canonical_case_id(row.get('AggregateIdentifier'))
+    if case_id is None:
+        raise MyCasesError('Case aggregate identifier is invalid')
+    return case_id
+
+
+def _project(row, year=None):
+    if (not isinstance(row, dict) or row.get('CaseTypeName') != _CASE_TYPE
+            or row.get('CaseStatus') != _CASE_STATUS or not all(key in row for key in _COLUMNS)):
+        raise MyCasesError('Case row does not match the observed filters or fields')
+    if year is None:
+        year = row.get('_case_tax_year', '')
+    if not isinstance(year, str):
+        raise MyCasesError('Case tax year is invalid')
     projected = [row[key] for key in _COLUMNS]
+    projected.insert(2, year)
     validate_my_case_row(projected)
     return projected
 
 
-def collect_my_cases(read_page, check_cancel):
+def _valid_case_list_page(page_total, data, first):
+    return (type(page_total) is int
+            and isinstance(data, list)
+            and 0 <= len(data) <= MY_CASE_PAGE_SIZE
+            and page_total >= 0
+            and page_total >= first + len(data))
+
+
+def _admit_case_page(data, seen_numbers, seen_ids):
+    admitted = []
+    page_numbers = set()
+    page_ids = set()
+    for raw in data:
+        case_id = _admit_case_row(raw)
+        projected = _project(raw, '')
+        number = projected[3]
+        if (number in page_numbers or case_id in page_ids
+                or number in seen_numbers or case_id in seen_ids):
+            return admitted, page_numbers, page_ids, True
+        page_numbers.add(number)
+        page_ids.add(case_id)
+        admitted.append((raw, case_id, projected))
+    return admitted, page_numbers, page_ids, False
+
+
+def _project_admitted_page(admitted):
+    page_rows = []
+    for raw, _case_id, _base in admitted:
+        year = raw.get('_case_tax_year', '')
+        if not isinstance(year, str):
+            raise MyCasesError('Case tax year is invalid')
+        page_rows.append(_project(raw, year))
+    return page_rows
+
+
+def collect_my_cases(read_page, check_cancel, enrich_page=None):
     rows = []
-    seen = set()
+    seen_numbers = set()
+    seen_ids = set()
     total = None
+    years_complete = True
     for first in range(0, MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE, MY_CASE_PAGE_SIZE):
         check_cancel()
         page_total, data = read_page(first)
         check_cancel()
-        if (type(page_total) is not int or not isinstance(data, list)
-                or not 0 <= len(data) <= MY_CASE_PAGE_SIZE or page_total < first + len(data)):
+        if not _valid_case_list_page(page_total, data, first):
             raise MyCasesError('Invalid case list page')
         if total is not None and total != page_total:
             break
         total = page_total
-        page_rows = [_project(row) for row in data]
-        numbers = {row[2] for row in page_rows}
-        if len(numbers) != len(page_rows) or seen.intersection(numbers):
+        admitted, page_numbers, page_ids, duplicate = _admit_case_page(
+            data, seen_numbers, seen_ids)
+        if duplicate:
             break
-        rows.extend(page_rows)
-        seen.update(numbers)
+        if enrich_page is not None and admitted:
+            page_complete = enrich_page(
+                [raw for raw, _case_id, _projected in admitted], check_cancel)
+            if page_complete is False:
+                years_complete = False
+        rows.extend(_project_admitted_page(admitted))
+        seen_numbers.update(page_numbers)
+        seen_ids.update(page_ids)
         if len(rows) == total or len(data) < MY_CASE_PAGE_SIZE:
             break
-    return {'partial': len(rows) != total, 'rows': rows}
+    return {'partial': len(rows) != total or not years_complete, 'rows': rows}
 
 
 def _reject_json_constant(_):
@@ -171,11 +383,12 @@ def _response_page(response):
     return data.get('TotalRecords'), data.get('Data')
 
 
-def _bounded_response(document, body, correlation, check_cancel, *, dispatch_id='', document_key=''):
+def _bounded_response(document, body, correlation, check_cancel, *, dispatch_id='', document_key='',
+                      path=_LIST_URL):
     check_cancel()
     deadline = time.monotonic() + _TIMEOUT_MS / 1000
     state = document.evaluate_handle(_START_READ, {
-        'origin': CORETAX_ORIGIN, 'documentUrl': _PAGE_URL, 'path': _LIST_URL,
+        'origin': CORETAX_ORIGIN, 'documentUrl': _PAGE_URL, 'path': path,
         'tokenPrefix': CORETAX_SESSION_PREFIX, 'method': 'POST', 'body': body,
         'rawResponse': True, 'maxChars': _MAX_PAGE_BYTES, 'timeoutMs': _TIMEOUT_MS,
         'correlationId': correlation, 'dispatchId': dispatch_id, 'documentKey': document_key,
@@ -324,7 +537,10 @@ def _read_live(page, check_cancel):
     page.on('framenavigated', navigation)
     try:
         page.route(_LIST_URL, intercept)
-        result = collect_my_cases(grid.read, check_cancel)
+        result = collect_my_cases(
+            grid.read, check_cancel,
+            lambda admitted_rows, _cancel: _enrich_case_years(
+                grid.document, admitted_rows, grid.check_document))
         grid.check_document()
         return result
     finally:
