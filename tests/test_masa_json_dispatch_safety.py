@@ -14,21 +14,38 @@ from masa_json_fixtures import FOREIGN, SCOPE, packet, payload, selected
 
 
 class Capture:
-    def __init__(self, packets=(), observations=(), late=()):
+    def __init__(self, packets=(), observations=(), late=(), manifest=None):
         self.packets = list(packets)
         self.observations = list(observations)
         self.late = list(late)
         self.drained = False
+        self.manifest = manifest or {'complete': True, 'reasons': []}
 
     def request_observations(self):
         return deepcopy(self.observations + (self.late if self.drained else []))
 
     def drain(self, **kwargs):
         self.drained = True
-        return {'complete': True, 'reasons': []}
+        return dict(self.manifest)
 
     def iter_bodies(self, **kwargs):
         return iter(self.packets)
+
+
+class _Page:
+    """Minimal live-page double for DOM re-verification in hybrid tests."""
+    def __init__(self, url):
+        self.url = url
+
+
+def _valid_detail_url(tax):
+    from masa_json_fixtures import RECORD, TAXPAYER
+    return ORIGIN + '/returnsheets/id-ID/synthetic-masa/' + TAXPAYER + '/' + RECORD
+
+
+def _foreign_detail_url(tax):
+    from masa_json_fixtures import FOREIGN, TAXPAYER
+    return ORIGIN + '/returnsheets/id-ID/synthetic-masa/' + TAXPAYER + '/' + FOREIGN
 
 
 def collect(monkeypatch, tax, capture, calls, record=None):
@@ -37,7 +54,8 @@ def collect(monkeypatch, tax, capture, calls, record=None):
         return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
                 'attachments': [], 'errors': []}
     monkeypatch.setattr(browser, 'capture_detail', dom)
-    return browser._hybrid_detail(None, selected(tax) if record is None else record,
+    return browser._hybrid_detail(_Page(_valid_detail_url(tax)),
+                                  selected(tax) if record is None else record,
                                   SCOPE, None, capture, 10, None)
 
 
@@ -109,6 +127,61 @@ def test_safe_masa_without_projection_still_uses_dom_and_reports_native_ineligib
     assert 'unverified_masa_form_projection' in audit['reason']
     assert audit['coverage']['complete'] is False
     assert len(audit['json']['events']) == 1
+
+
+@pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
+def test_binding_lost_manifest_with_safe_packets_falls_back_only_after_reverify(monkeypatch, tax):
+    # Binding loss voids custody; safe accepted packets still validate, and
+    # DOM runs only because the live page re-verifies as the selected return.
+    manifest = {'complete': False, 'reasons': ['binding-lost']}
+    calls = []
+    def dom(*args, **kwargs):
+        calls.append('dom')
+        return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
+                'attachments': [], 'errors': []}
+    monkeypatch.setattr(browser, 'capture_detail', dom)
+    result = browser._hybrid_detail(_Page(_valid_detail_url(tax)), selected(tax), SCOPE,
+                                    None, Capture([packet(tax)], manifest=manifest), 10, None)
+    assert calls == ['dom']
+    assert result['detail_source']['used'] == 'dom'
+    # Stub never runs the observer, so forms stay unavailable; the binding
+    # loss itself is recorded in the capture manifest reasons.
+    assert result['detail_source']['source_reason'] == 'forms_unavailable'
+    assert 'binding-lost' in result['detail_source']['capture']['reasons']
+
+
+@pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
+def test_binding_lost_manifest_never_reads_dom_of_foreign_page(monkeypatch, tax):
+    # Same-page re-navigation to another return must never be captured as
+    # the selected record: per-record partial, no DOM call.
+    manifest = {'complete': False, 'reasons': ['binding-lost']}
+    calls = []
+    def dom(*args, **kwargs):
+        calls.append('dom')
+        return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
+                'attachments': [], 'errors': []}
+    monkeypatch.setattr(browser, 'capture_detail', dom)
+    result = browser._hybrid_detail(_Page(_foreign_detail_url(tax)), selected(tax), SCOPE,
+                                    None, Capture([packet(tax)], manifest=manifest), 10, None)
+    assert calls == []
+    assert result['capture_complete'] is False
+    assert result['sections'] == []
+    assert result['detail_source']['source_reason'] == 'forms_unavailable'
+    assert 'binding-lost' in result['detail_source']['capture']['reasons']
+
+
+@pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
+def test_binding_lost_manifest_with_contradictory_packet_stays_fatal(monkeypatch, tax):
+    # Accepted packet with foreign TIN must remain fatal even when custody
+    # is incomplete for an unrelated binding loss.
+    manifest = {'complete': False, 'reasons': ['binding-lost']}
+    data = payload(tax)
+    data['TIN'] = '0000000000000099'
+    calls = []
+    with pytest.raises(JsonSafetyError):
+        result = browser._hybrid_detail(_Page(_valid_detail_url(tax)), selected(tax), SCOPE,
+                                        None, Capture([packet(tax, data)], manifest=manifest), 10, None)
+    assert calls == []
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])

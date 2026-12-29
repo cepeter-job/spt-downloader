@@ -4877,11 +4877,17 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         _check_corporate_request_identities(observations, record, scope)
     if any(item.get('status') in (401, 403) for item in observations):
         raise JsonSafetyError('Detail HTTP authorization was rejected')
+    # Pre-drain detached checks already ran above (observations). Post-drain
+    # checks here use detached metadata only and never consult the live page;
+    # foreign identity evidence stays fatal even on a binding-lost attempt.
     manifest = capture.drain(check_cancel=check_cancel)
+    post_observations = capture.request_observations()
     if masa:
-        check_masa_request_identities(capture.request_observations(), record, scope)
+        check_masa_request_identities(post_observations, record, scope)
     if corporate:
-        _check_corporate_request_identities(capture.request_observations(), record, scope)
+        _check_corporate_request_identities(post_observations, record, scope)
+    if any(item.get('status') in (401, 403) for item in post_observations):
+        raise JsonSafetyError('Detail HTTP authorization was rejected')
     # Kegagalan privasi atau identitas menghentikan jalur hybrid; hasil DOM
     # tidak boleh menutupi bukti sumber yang sudah dinyatakan tidak aman.
     if any(reason in manifest['reasons'] for reason in (
@@ -4982,6 +4988,19 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
+            # DOM fallback reads the live page: re-verify the selected return
+            # first. A closed/replaced/foreign page is never captured as this
+            # record; binding loss here stays a per-record partial error.
+            try:
+                verify_detail_url(page.url, list_taxpayer_id(record['list_url']),
+                                  record['record_id'])
+            except RuntimeError as exc:
+                result = {'sections': [], 'capture_complete': False, 'attachments': [],
+                          'errors': [{'object': 'Detail DOM',
+                                      'message': 'Detail page binding lost before DOM fallback; return not recaptured.'}],
+                          'detail_source': audit}
+                diagnostics.record('capture.partial', level='WARNING', error=exc)
+                return result
             _report_attachment_fallback(capture, corporate)
             options = {'l9_expected_totals': totals} if totals else {}
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,

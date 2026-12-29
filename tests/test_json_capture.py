@@ -726,6 +726,24 @@ def test_binding_drift_before_drain_fails_closed_without_reading_body(tmp_path):
     assert result['responses'] == []
 
 
+def test_incomplete_non_binding_custody_still_resolves_bodies(tmp_path):
+    # Only binding-lost short-circuits iteration. Other incompleteness
+    # (e.g. body-read-failed on a later response) keeps custody/hash checks
+    # and negative identity validation over accepted packets.
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page)
+        capture.bind_detail_page(page)
+        result = capture.drain()
+        assert result['complete'] is True
+        capture._result = {**result, 'complete': False}
+        capture._reasons.append('body-read-failed')
+        bodies = list(capture.iter_bodies())
+    assert len(bodies) == 1 and bodies[0]['body'] == RAW
+
+
 def test_body_read_failure_is_partial_secret_free_and_cleans_up(tmp_path):
     module = capture_module()
     context = Context()

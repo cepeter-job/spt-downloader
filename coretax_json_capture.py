@@ -21,7 +21,7 @@ from urllib.parse import parse_qsl, unquote, urlparse
 from uuid import uuid4
 
 from spt_desktop.json_policy import SECRET_KEYS as _SECRET_KEYS, SECRET_TEXT as _SECRET_TEXT
-from coretax_json import (JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
+from coretax_json import (BindingLostError, JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
                           CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS,
                           CORPORATE_L4_REFERENCE_URLS, L10A_CATALOG_MAX_BYTES, L4_CATALOG_MAX_BYTES,
                           CORPORATE_REFERENCE_REQUESTS, CORPORATE_INDUK_REFERENCE_URLS,
@@ -849,7 +849,7 @@ class _CaptureBindingMixin:
         if (not self._active or self._bound is None or self._bound.is_closed()
                 or self._bound.context is not self.context or self._bound.url != self._bound_url
                 or not self._detail_matches(self._bound.url)):
-            raise JsonSafetyError('Verified detail page binding changed or is missing')
+            raise BindingLostError('Verified detail page binding changed or is missing')
     def _binding_intact(self):
         """Non-raising binding check for finalization; loss only voids custody."""
         return (self._active and self._bound is not None and not self._bound.is_closed()
@@ -972,8 +972,28 @@ class _CaptureBindingMixin:
 
     def request_observations(self):
         """Expose detached bounded metadata for this attempt, including excluded replies."""
+        try:
+            snapshots = self._bound_observations()
+        except BindingLostError:
+            # Previously bound, detached metadata only: negative identity
+            # checks still run on a refused attempt without touching the
+            # lost page. No live page state is consulted here.
+            if self._result is None or self._bound is None:
+                raise
+            bound = self._bound
+            snapshots = []
+            for item in self._observations:
+                if item['target'] is not bound:
+                    continue
+                request_json = item.get('request_json')
+                if not isinstance(request_json, (_FrozenDict, _FrozenList)):
+                    request_json = _freeze_observation_value(request_json)
+                snapshots.append({
+                    'url': item.get('url'), 'method': item.get('method'),
+                    'frame_url': item.get('frame_url'), 'sequence': item.get('sequence'),
+                    'request_json': request_json, 'status': item.get('status')})
         return [{key: _copy_observation_value(item.get(key)) for key in _OBSERVATION_KEYS}
-                for item in self._bound_observations()]
+                for item in snapshots]
 
 class _ComponentLifetimeMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
@@ -1780,7 +1800,17 @@ class _CaptureSealingMixin:
             ready = next(((request, entry) for request, entry in self._requests.items()
                           if entry['state'] in ('finished', 'failed')), None)
             if ready is None:
-                self._bound.wait_for_timeout(100)
+                try:
+                    self._bound.wait_for_timeout(100)
+                except Exception:
+                    # Closed/navigated page during wait: availability loss,
+                    # never a driver-text leak. Stop still wins via _cancel.
+                    self._cancel(check_cancel)
+                    if self._binding_intact():
+                        raise
+                    self._reason('binding-lost')
+                    self._counts['pending'] = len(self._requests)
+                    break
                 continue
             request, entry = ready
             try:
@@ -1789,9 +1819,7 @@ class _CaptureSealingMixin:
                 else:
                     try:
                         self._process(entry, deadline, check_cancel)
-                    except JsonSafetyError:
-                        if self._binding_intact():
-                            raise
+                    except BindingLostError:
                         self._reason('binding-lost')
                         self._counts['pending'] = len(self._requests)
                         self._requests.pop(request, None)
@@ -1816,9 +1844,7 @@ class _CaptureSealingMixin:
             # only narrow it, never create or repair it, and owns the final clock.
             l10c_candidate = (self.observe_l10c_lifetime(check_cancel=check_cancel)
                              if self._l10c_requested else None)
-        except JsonSafetyError:
-            if self._binding_intact():
-                raise
+        except BindingLostError:
             self._reason('binding-lost')
             return self._finalize_manifest(check_cancel, clock_end=None,
                                            lifetimes=(None, None, None, None, None))
@@ -1826,9 +1852,7 @@ class _CaptureSealingMixin:
             lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = self._final_lifetimes(
                 lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_candidate,
                 check_cancel=check_cancel)
-        except JsonSafetyError:
-            if self._binding_intact():
-                raise
+        except BindingLostError:
             self._reason('binding-lost')
             return self._finalize_manifest(check_cancel, clock_end=None,
                                            lifetimes=(None, None, None, None, None))
@@ -1840,7 +1864,12 @@ class _CaptureSealingMixin:
             if self._l10c_offered:
                 clock_end = None
                 if lifetime is not None and self._final_clock is not None:
-                    l10c_final = self.observe_l10c_lifetime(check_cancel=check_cancel, _final=True)
+                    try:
+                        l10c_final = self.observe_l10c_lifetime(check_cancel=check_cancel, _final=True)
+                    except BindingLostError:
+                        self._reason('binding-lost')
+                        return self._finalize_manifest(check_cancel, clock_end=None,
+                                                       lifetimes=(None, None, None, None, None))
                     if l10c_final is not None:
                         l10c_lifetime = l10c_final
                         clock_end = self._final_clock
@@ -2100,9 +2129,10 @@ class _CaptureCustodyMixin:
         self._cancel(check_cancel)
         if self._result is None:
             raise JsonSafetyError('Capture must be drained before resolving body references')
-        if not self._result.get('complete', False):
-            # Incomplete custody (e.g. binding-lost): no body is resolved.
-            # The caller classifies from the manifest and falls back to DOM.
+        if not self._result.get('complete', False) and 'binding-lost' in self._result.get('reasons', []):
+            # Narrow binding refusal only: custody void, no body resolved.
+            # Every other incompleteness keeps full custody/hash/privacy and
+            # negative identity validation over accepted packets below.
             return iter(())
         try:
             self._hold(self.folder / self._relative)
