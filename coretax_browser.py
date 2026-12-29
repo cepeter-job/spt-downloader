@@ -4988,13 +4988,24 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
-            # DOM fallback reads the live page: re-verify the selected return
-            # first. A closed/replaced/foreign page is never captured as this
-            # record; binding loss here stays a per-record partial error.
+            # DOM fallback reads the live page: refuse closed/unowned pages
+            # and re-verify the selected return. URL alone is insufficient
+            # (a closed page keeps its last URL; a remounted page at the same
+            # URL is not the fresh selected document). Recovery goes through
+            # the collector's verified View boundary on the next attempt;
+            # here the record stays PARTIAL with used='none'.
+            page_closed = False
             try:
+                page_closed = bool(page.is_closed())
+            except Exception:
+                page_closed = True
+            try:
+                if page_closed:
+                    raise RuntimeError('Detail page is closed; DOM fallback refused')
                 verify_detail_url(page.url, list_taxpayer_id(record['list_url']),
                                   record['record_id'])
             except RuntimeError as exc:
+                audit = {**audit, 'used': 'none'}
                 result = {'sections': [], 'capture_complete': False, 'attachments': [],
                           'errors': [{'object': 'Detail DOM',
                                       'message': 'Detail page binding lost before DOM fallback; return not recaptured.'}],

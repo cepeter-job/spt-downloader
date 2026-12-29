@@ -34,8 +34,12 @@ class Capture:
 
 class _Page:
     """Minimal live-page double for DOM re-verification in hybrid tests."""
-    def __init__(self, url):
+    def __init__(self, url, *, closed=False):
         self.url = url
+        self._closed = closed
+
+    def is_closed(self):
+        return self._closed
 
 
 def _valid_detail_url(tax):
@@ -166,8 +170,28 @@ def test_binding_lost_manifest_never_reads_dom_of_foreign_page(monkeypatch, tax)
     assert calls == []
     assert result['capture_complete'] is False
     assert result['sections'] == []
+    assert result['detail_source']['used'] == 'none'
     assert result['detail_source']['source_reason'] == 'forms_unavailable'
     assert 'binding-lost' in result['detail_source']['capture']['reasons']
+
+
+@pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
+def test_binding_lost_closed_page_at_matching_url_never_reads_dom(monkeypatch, tax):
+    # A closed Playwright page keeps its last (matching) URL; DOM must still
+    # be refused and the audit must report used='none', never 'dom'.
+    manifest = {'complete': False, 'reasons': ['binding-lost']}
+    calls = []
+    def dom(*args, **kwargs):
+        calls.append('dom')
+        return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
+                'attachments': [], 'errors': []}
+    monkeypatch.setattr(browser, 'capture_detail', dom)
+    result = browser._hybrid_detail(_Page(_valid_detail_url(tax), closed=True), selected(tax), SCOPE,
+                                    None, Capture([packet(tax)], manifest=manifest), 10, None)
+    assert calls == []
+    assert result['capture_complete'] is False
+    assert result['sections'] == []
+    assert result['detail_source']['used'] == 'none'
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])

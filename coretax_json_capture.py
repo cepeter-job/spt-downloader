@@ -2129,11 +2129,10 @@ class _CaptureCustodyMixin:
         self._cancel(check_cancel)
         if self._result is None:
             raise JsonSafetyError('Capture must be drained before resolving body references')
-        if not self._result.get('complete', False) and 'binding-lost' in self._result.get('reasons', []):
-            # Narrow binding refusal only: custody void, no body resolved.
-            # Every other incompleteness keeps full custody/hash/privacy and
-            # negative identity validation over accepted packets below.
-            return iter(())
+        # Binding-lost (and every other incompleteness) still resolves held
+        # bytes below for custody/hash/privacy and negative identity checks.
+        # Native eligibility stays false because manifest['complete'] is
+        # False; resolving refused bodies never grants projection.
         try:
             self._hold(self.folder / self._relative)
             with locked_file(self.folder / self._result['manifest']) as stream:

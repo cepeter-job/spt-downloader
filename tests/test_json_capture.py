@@ -727,9 +727,9 @@ def test_binding_drift_before_drain_fails_closed_without_reading_body(tmp_path):
 
 
 def test_incomplete_non_binding_custody_still_resolves_bodies(tmp_path):
-    # Only binding-lost short-circuits iteration. Other incompleteness
-    # (e.g. body-read-failed on a later response) keeps custody/hash checks
-    # and negative identity validation over accepted packets.
+    # Other incompleteness (e.g. a later body-read failure) keeps custody,
+    # hash and privacy checks plus negative identity validation over the
+    # previously accepted packets.
     module = capture_module()
     context = Context()
     page = Page(context, DETAIL_URL)
@@ -742,6 +742,27 @@ def test_incomplete_non_binding_custody_still_resolves_bodies(tmp_path):
         capture._reasons.append('body-read-failed')
         bodies = list(capture.iter_bodies())
     assert len(bodies) == 1 and bodies[0]['body'] == RAW
+
+
+def test_binding_lost_after_accepted_body_still_resolves_held_bytes(tmp_path):
+    # A body accepted during drain, followed by binding loss, stays
+    # resolvable for negative-only validation. Native eligibility remains
+    # false: resolving refused custody never grants projection.
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page)
+        capture.bind_detail_page(page)
+        # Simulate accepted-then-lost: drain fully, then lose binding and
+        # mark the manifest incomplete as drain() would on late loss.
+        result = capture.drain()
+        assert result['complete'] is True and len(result['responses']) == 1
+        capture._result = {**capture._result, 'complete': False}
+        capture._reasons.append('binding-lost')
+        bodies = list(capture.iter_bodies())
+    assert len(bodies) == 1 and bodies[0]['body'] == RAW
+    assert bodies[0]['context']['url'] == API_URL
 
 
 def test_body_read_failure_is_partial_secret_free_and_cleans_up(tmp_path):
