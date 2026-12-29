@@ -102,7 +102,12 @@
   <string id="audit_program.tab.borrow">Rencana Peminjaman</string>
   <string id="audit_program.tab.attachments">Lampiran</string>
   <string id="audit_program.section.general_note">Editor lokal saat ini hanya mengedit profil Normal. Section General and amendment items belum dapat diedit; data yang tersedia dari rekaman Coretax tetap dipertahankan saat posting.</string>
-  <string id="audit_program.section.attachments_note">Unggah satu berkas Lampiran (PDF, DOC, atau DOCX, maksimal 512 MB) ke formulir Coretax. Operator mengonfirmasi kasus, wajib pajak, nama berkas, ukuran, dan SHA-256 sebelum satu unggahan dan penyimpanan baris Lampiran dikirim. Catatan Lampiran tetap lokal dan tidak dikirim ke Coretax.</string>
+  <string id="audit_program.section.attachments_note">Unggah satu berkas Lampiran (PDF, DOC, atau DOCX, maksimal 512 MB) ke formulir Coretax. Operator mengonfirmasi kasus, wajib pajak, nama berkas, ukuran, dan SHA-256 sebelum satu unggahan dan penyimpanan baris Lampiran dikirim. Baris Lampiran live dapat dipilih untuk dihapus; penghapusan baru dikirim saat Posting KKP ke Coretax. Catatan Lampiran tetap lokal dan tidak dikirim ke Coretax.</string>
+  <string id="audit_program.section.live_lampirans">Baris Lampiran Live Coretax</string>
+  <string id="audit_program.attachment.document">Nomor/Nama Dokumen</string>
+  <string id="audit_program.attachment.filename">Nama Berkas</string>
+  <string id="audit_program.delete_attachment">Hapus Lampiran</string>
+  <string id="audit_program.delete_staged">Penghapusan {count} baris Lampiran dijadwalkan dan akan dikirim saat Posting KKP ke Coretax.</string>
   <string id="audit_program.field.attachment_number">Nomor/Nama Dokumen</string>
   <string id="audit_program.upload_attachment">Unggah Lampiran</string>
   <string id="audit_program.upload_loading">Menyiapkan unggahan Lampiran ke Coretax…</string>
@@ -197,7 +202,8 @@ Jumlah pos: {positions}
 Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?</string>
   <string id="audit_program.post_confirm_drift">Perubahan di Coretax sejak data dimuat: baris ditambah {added}, dihapus {removed}, diubah {changed}.</string>
   <string id="audit_program.post_confirm_checklist">Periksa sebelum posting (tidak menghalangi): pos tanpa metode/prosedur/penanggung jawab: {incomplete_positions}; kertas kerja terpilih tanpa pos: {empty_papers}; rencana peminjaman kosong: {empty_borrow}.</string>
-  <string id="audit_program.post_confirm_local">Catatan Pemahaman Proses Bisnis dan Lampiran bersifat lokal dan tidak dikirim ke Coretax.</string>
+  <string id="audit_program.post_confirm_lampiran">Baris Lampiran yang akan dihapus dari Coretax saat posting: {count}.</string>
+  <string id="audit_program.post_confirm_local">Catatan Pemahaman Proses Bisnis dan Catatan Lampiran bersifat lokal dan tidak dikirim ke Coretax. Penghapusan baris Lampiran yang dijadwalkan dikirim ke Coretax saat posting.</string>
   <string id="audit_program.section.local_note">Catatan lokal – tidak dikirim ke Coretax.</string>
   <string id="audit_program.save_local">Simpan Draft Lokal</string>
   <string id="audit_program.filetype">Draf Audit Program JSON</string>

@@ -30,14 +30,16 @@ class Phase(enum.Enum):
 
 ACTIONS = frozenset({
     'load_live', 'sync_catalog', 'save_template', 'load_template', 'save_draft',
-    'post', 'upload_attachment', 'suggest', 'add_position', 'edit_position', 'remove_position',
+    'post', 'upload_attachment', 'delete_attachment', 'suggest', 'add_position',
+    'edit_position', 'remove_position',
     'edit_uraian', 'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
     'stop',
 })
 
 CONTROLS = frozenset({
-    'load', 'sync', 'template', 'load_template', 'save', 'post', 'upload_attachment', 'stop',
+    'load', 'sync', 'template', 'load_template', 'save', 'post', 'upload_attachment',
+    'delete_attachment', 'stop',
     'suggest', 'add_position', 'edit_position', 'remove_position', 'edit_uraian',
     'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
@@ -47,6 +49,7 @@ CONTROLS = frozenset({
 _SELECTION_CONTROLS = frozenset({
     'edit_position', 'remove_position', 'edit_uraian',
     'duplicate_position', 'edit_document', 'remove_document',
+    'delete_attachment',
 })
 
 

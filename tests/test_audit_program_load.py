@@ -93,6 +93,75 @@ def test_load_packet_round_trips_one_draft():
         load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': []})
 
 
+def test_load_packet_validates_optional_lampiran_identities():
+    from spt_desktop.audit_program import draft_to_record, load_packet_draft
+
+    original = draft()
+    packet = {'step': 'loaded', 'draft': draft_to_record(original)}
+    identity = {
+        'document_number': 'SYNTHETIC-1',
+        'filename': 'loaded.pdf',
+        'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+    }
+    assert load_packet_draft({**packet, 'lampirans': [identity]}) == original
+    for bad in (
+            None, 'row', [None], [{}], [{'document_number': 'A'}],
+            [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'not-a-guid',
+              'extra': True}],
+            [{'document_number': '', 'filename': 'a.pdf',
+              'aggregate_id': identity['aggregate_id']}],
+            [{'document_number': 'A', 'filename': '../a.pdf',
+              'aggregate_id': identity['aggregate_id']}],
+            [identity, {**identity, 'document_number': 'SYNTHETIC-2'}]):
+        with pytest.raises(ValueError):
+            load_packet_draft({**packet, 'lampirans': bad})
+
+
+def _lampiran_row(aggregate, document='SYNTHETIC-1', filename='loaded.pdf'):
+    return {
+        'DocumentNumber': document,
+        'SupportingDocumentName': filename,
+        'SupportingDocumentAggregateIdentifier': aggregate,
+    }
+
+
+def _lampiran_identity(row):
+    return {
+        'document_number': row['DocumentNumber'],
+        'filename': row['SupportingDocumentName'],
+        'aggregate_id': row['SupportingDocumentAggregateIdentifier'],
+    }
+
+
+def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path):
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.controller import _validate_audit_program_save_reply
+
+    request = {'case_url': CASE_URL}
+    expected_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    record = draft_to_record(draft())
+    identity = {
+        'document_number': 'SYNTHETIC-1',
+        'filename': 'loaded.pdf',
+        'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+    }
+    base = {'confirm': True, 'draft': record}
+    assert _validate_audit_program_save_reply(base, request, tmp_path, expected_case) == 1
+    assert _validate_audit_program_save_reply(
+        {**base, 'lampiran_deletions': [identity]}, request, tmp_path, expected_case) == 1
+    for bad in (
+            'bad', [{}], [{'document_number': 'A'}],
+            [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'bad'}],
+            [identity, identity]):
+        with pytest.raises(ValueError, match='save reply'):
+            _validate_audit_program_save_reply(
+                {**base, 'lampiran_deletions': bad}, request, tmp_path, expected_case)
+    with pytest.raises(ValueError, match='save reply'):
+        _validate_audit_program_save_reply(
+            {**base, 'lampiran_deletions': [identity], 'extra': True},
+            request, tmp_path, expected_case)
+
+
 def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypatch):
     from spt_desktop.controller import JobController
 
@@ -141,7 +210,7 @@ def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypa
                                        digest=digest, overlay={})
 
 
-def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None):
+def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None, view_factory=None):
     from contextlib import contextmanager
     from spt_desktop import audit_program_load as load
     from spt_desktop.audit_program import draft_to_record
@@ -181,8 +250,14 @@ def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None):
     monkeypatch.setattr(load, 'temporary_profile', fake_profile)
     monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
     monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
+    class _LoadApi(_FakeApi):
+        def view(self, sub_process_id, workflow_step_id):
+            if view_factory is not None:
+                return view_factory()
+            return super().view(sub_process_id, workflow_step_id)
+
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
-    monkeypatch.setattr(load, 'AuditProgramApi', _FakeApi)
+    monkeypatch.setattr(load, 'AuditProgramApi', _LoadApi)
     monkeypatch.setattr(load, 'draft_from_view_payload', fake_draft)
     monkeypatch.setattr(load.diagnostics, 'record', fake_record)
     code = load.run_audit_program_load(
@@ -205,7 +280,8 @@ def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkey
     assert requests_seen == [
         ('audit_program', {'step': 'loaded', 'draft': record,
                            'digest': overlay_digest(view_payload()),
-                           'overlay': overlay_snapshot(view_payload())}, 5, 600),
+                           'overlay': overlay_snapshot(view_payload()),
+                           'lampirans': []}, 5, 600),
     ]
     assert closed == [True]
     assert events[-1]['type'] == 'terminal'
@@ -213,6 +289,43 @@ def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkey
     assert events[-1]['percent'] == 100
     assert events[-1]['stage'] == 'audit_program'
     assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_load_carries_only_well_formed_unique_lampiran_identities(
+        tmp_path, monkeypatch):
+    from test_audit_program_payload import view_payload
+    from spt_desktop.kkp_plan import preview_digest
+
+    first = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+    second = _lampiran_row('00000000-0000-4000-8000-0000000000A2',
+                           document='SYNTHETIC-2', filename='second.pdf')
+    ambiguous = _lampiran_row('00000000-0000-4000-8000-0000000000a3',
+                              document='SYNTHETIC-3', filename='third.pdf')
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [
+            first,
+            {**second, 'SupportingDocumentAggregateIdentifier':
+                second['SupportingDocumentAggregateIdentifier'].lower()},
+            ambiguous,
+            {**ambiguous, 'DocumentNumber': 'DUPLICATE-AGGREGATE'},
+            {'DocumentNumber': 'LEGACY-1', 'SupportingDocumentName': 'legacy.pdf'},
+            {'DocumentNumber': 'BAD-GUID', 'SupportingDocumentName': 'bad.pdf',
+             'SupportingDocumentAggregateIdentifier': 'not-a-guid'},
+        ]
+        return payload
+
+    code, events, requests_seen, closed, _ = _run_worker_load(
+        monkeypatch, tmp_path,
+        lambda packet: {'received': True, 'digest': preview_digest(packet)},
+        view_factory=factory)
+    assert code == 0 and closed == [True]
+    assert requests_seen[0][1]['lampirans'] == [
+        _lampiran_identity(first),
+        {**_lampiran_identity(second),
+         'aggregate_id': second['SupportingDocumentAggregateIdentifier'].lower()},
+    ]
 
 
 def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatch):
@@ -558,7 +671,8 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_document_mismatch=False, readback_detail_drift=None,
                      readback_taxpayer=None, detail_rows=None,
                      readback_tin=None, readback_protected=False, close_error=None,
-                     view_drift=None, consent_drift=None, reply_draft=None):
+                     view_drift=None, consent_drift=None, reply_draft=None,
+                     reply_deletions=None, view_factory=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
@@ -605,9 +719,10 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         view_drift = None
         consent_drift = None
 
+    payload_source = view_factory if view_factory is not None else view_payload
     ConfiguredApi.saved = []
     ConfiguredApi.views = []
-    ConfiguredApi.view_payload = staticmethod(view_payload)
+    ConfiguredApi.view_payload = staticmethod(payload_source)
     ConfiguredApi.readback_mismatch = readback_mismatch
     ConfiguredApi.readback_document_mismatch = readback_document_mismatch
     ConfiguredApi.readback_detail_drift = (
@@ -622,6 +737,8 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
         staticmethod(consent_drift) if consent_drift is not None else None)
     reply_payload = {'confirm': True, 'draft': reply_draft if reply_draft is not None else record} \
         if confirm else {'confirm': False}
+    if confirm and reply_deletions is not None:
+        reply_payload['lampiran_deletions'] = reply_deletions
 
     def no_cancel():
         pass
@@ -635,7 +752,7 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
     monkeypatch.setattr(load, 'AuditProgramApi', ConfiguredApi)
     monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
-    baseline = view_payload()
+    baseline = payload_source()
     code = load.run_audit_program_load(
         {'url': CASE_URL, 'account': '', 'mode': 'save',
          'digest': overlay_digest(baseline), 'overlay': overlay_snapshot(baseline)},
@@ -663,6 +780,95 @@ def test_worker_post_saves_confirms_and_reads_back(tmp_path, monkeypatch):
     assert events[-1]['percent'] == 100
     assert events[-1]['message'] == 'Program Pemeriksaan berhasil diposting ke Coretax.'
     assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_post_deletes_staged_lampiran_rows_and_verifies_readback(
+        tmp_path, monkeypatch):
+    from test_audit_program_payload import view_payload
+
+    removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+    kept = _lampiran_row('00000000-0000-4000-8000-0000000000a2',
+                         document='SYNTHETIC-2', filename='kept.pdf')
+    legacy = {'DocumentNumber': 'LEGACY-1', 'SupportingDocumentName': 'legacy.pdf'}
+    other = _lampiran_row('00000000-0000-4000-8000-0000000000a3',
+                          document='SYNTHETIC-3', filename='other.pdf')
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [copy.deepcopy(removed), copy.deepcopy(kept),
+                                         copy.deepcopy(legacy), copy.deepcopy(other)]
+        return payload
+
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, view_factory=factory,
+        reply_deletions=[_lampiran_identity(removed)])
+    assert code == 0 and closed == [True]
+    assert requests_seen[0][1] == {
+        'step': 'confirm_save', 'case_url': CASE_URL,
+        'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+        'diff': {'added': 0, 'removed': 0, 'changed': 0}}
+    assert len(saved) == 1 and len(views) == 3
+    assert saved[0]['Data']['Lampirans'] == [kept, legacy, other]
+    assert events[-1]['status'] == 'COMPLETE'
+
+
+def test_worker_post_refuses_stale_lampiran_identity_without_write(tmp_path, monkeypatch):
+    from test_audit_program_payload import view_payload
+
+    removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [copy.deepcopy(removed)]
+        return payload
+
+    def rename_after_load(payload):
+        if payload['Data']['Lampirans']:
+            payload['Data']['Lampirans'][0]['SupportingDocumentName'] = 'renamed.pdf'
+
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, view_factory=factory, view_drift=rename_after_load,
+        reply_deletions=[_lampiran_identity(removed)])
+    assert code == 3 and closed == [True]
+    assert saved == [] and len(views) == 2
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
+
+
+@pytest.mark.parametrize('deletions', [
+    'bad', [{}], [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'bad'}],
+    [_lampiran_identity(_lampiran_row('00000000-0000-4000-8000-0000000000a1')),
+     _lampiran_identity(_lampiran_row('00000000-0000-4000-8000-0000000000A1',
+                                      document='SYNTHETIC-2'))],
+])
+def test_worker_post_refuses_malformed_lampiran_deletions_before_write(
+        tmp_path, monkeypatch, deletions):
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, reply_deletions=deletions)
+    assert code == 3 and closed == [True]
+    assert len(requests_seen) == 1 and saved == [] and len(views) == 1
+    assert events[-1]['status'] == 'BLOCKED'
+
+
+def test_worker_post_deletion_readback_drift_is_partial(tmp_path, monkeypatch):
+    from test_audit_program_payload import view_payload
+
+    removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+    kept = _lampiran_row('00000000-0000-4000-8000-0000000000a2',
+                         document='SYNTHETIC-2', filename='kept.pdf')
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [copy.deepcopy(removed), copy.deepcopy(kept)]
+        return payload
+
+    # A readback whose Lampirans differ from the post-removal rows is PARTIAL.
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, view_factory=factory,
+        readback_protected=True, reply_deletions=[_lampiran_identity(removed)])
+    assert code == 2 and events[-1]['status'] == 'PARTIAL'
+    assert len(saved) == 1 and len(views) == 3
 
 
 def test_worker_post_refuses_duplicate_draft_until_repaired(tmp_path, monkeypatch):

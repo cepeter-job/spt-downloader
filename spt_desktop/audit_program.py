@@ -35,6 +35,10 @@ _CASE_URL = re.compile(
 )
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
 _PACKET_DIGEST = re.compile(r'[0-9a-f]{64}')
+_LAMPIRAN_IDENTITY_KEYS = frozenset({'document_number', 'filename', 'aggregate_id'})
+_LAMPIRAN_GUID = re.compile(
+    r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+_MAX_LAMPIRAN_DELETIONS = 2000
 _MAX_DRAFT_BYTES = 2 * 1024 * 1024
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
@@ -616,6 +620,44 @@ def draft_from_record(record, *, require_positions: bool = True,
     return draft
 
 
+def load_packet_lampirans(packet):
+    """Validate and return the optional live Lampirans identity rows."""
+    if not isinstance(packet, dict):
+        raise AuditDraftError('file')
+    rows = packet.get('lampirans', [])
+    if not valid_lampiran_deletions(rows):
+        raise AuditDraftError('file')
+    return tuple({key: row[key] for key in _LAMPIRAN_IDENTITY_KEYS} for row in rows)
+
+
+def valid_lampiran_deletions(value):
+    """Accept only unique, well-formed Lampirans identities for staged deletion."""
+    if not isinstance(value, list) or len(value) > _MAX_LAMPIRAN_DELETIONS:
+        return False
+    seen = set()
+    for row in value:
+        if not _valid_lampiran_identity(row):
+            return False
+        key = row['aggregate_id'].lower()
+        if key in seen:
+            return False
+        seen.add(key)
+    return True
+
+
+def _valid_lampiran_identity(row):
+    if (not isinstance(row, dict) or frozenset(row) != _LAMPIRAN_IDENTITY_KEYS
+            or not isinstance(row.get('aggregate_id'), str)
+            or _LAMPIRAN_GUID.fullmatch(row['aggregate_id']) is None):
+        return False
+    for key in ('document_number', 'filename'):
+        text = row.get(key)
+        if (not _valid_text(text) or not text.strip() or len(text) > 512
+                or any(ord(ch) < 32 for ch in text)):
+            return False
+    return '/' not in row['filename'] and '\\' not in row['filename']
+
+
 def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
     """Validate the private live-load packet and return its draft.
 
@@ -624,9 +666,11 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
     whole load; posting still refuses until the duplicates are removed.
     """
     if (not isinstance(packet, dict)
-            or not {'step', 'draft'} <= frozenset(packet) <= {'step', 'draft', 'digest', 'overlay'}
+            or not {'step', 'draft'} <= frozenset(packet)
+            <= {'step', 'draft', 'digest', 'overlay', 'lampirans'}
             or packet.get('step') != 'loaded'):
         raise AuditDraftError('file')
+    load_packet_lampirans(packet)
     digest = packet.get('digest')
     overlay = packet.get('overlay')
     # The stale-write guard fields travel together; the editor refuses to post

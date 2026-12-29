@@ -26,6 +26,13 @@ permits only:
   An upload route is not authorized until live request evidence exists and the
   implementation pins it; never guess an endpoint or reuse an unrelated upload
   API.
+- operator-staged **Lampiran** deletion only through the same captured Simpan
+  call. The live UI trash action is a local Angular row removal with zero
+  network requests; persistence is the normal
+  `POST /casemanagement/api/generichandler/save` with the remaining
+  `Data.Lampirans` list and `RequestingAction: "Save"`. No dedicated delete
+  endpoint exists or is authorized, and staging a deletion in the editor sends
+  no request; only **Posting KKP ke Coretax** persists it.
 
 The same owned, authenticated form iframe may call three reviewed read routes:
 
@@ -119,10 +126,51 @@ remains a separate local-file action.
   two-key legacy attachment rows are accepted on load; optional
   `SupportingDocument`/`SupportingDocumentAggregateIdentifier` row keys are
   validated when present.
-- The Simpan payload builder continues to preserve loaded `Lampirans` rows; it
-  never overlays unverified local attachments. The upload workflow adds only
-  the row verified from the captured upload response after operator
+- The Simpan payload builder preserves loaded `Lampirans` rows; it never
+  overlays unverified local attachments and removes only rows staged for
+  deletion by exact live identity under the boundary below. The upload workflow
+  adds only the row verified from the captured upload response after operator
   confirmation.
+
+## Lampiran staged deletion boundary
+
+- Live capture of the Coretax Lampiran trash control showed zero network
+  requests on the click, then one normal Simpan request
+  (`POST /casemanagement/api/generichandler/save`, `RequestingAction: "Save"`)
+  with `Data.Lampirans: []`, HTTP 200 `IsSuccessful: true`, and a reload
+  form-load read-back with zero `Lampirans` rows. No dedicated delete endpoint
+  exists, so deletion is never dispatched as its own write.
+- A live-load packet may carry an optional `lampirans` list of unique,
+  well-formed identities (`document_number`, `filename`, `aggregate_id`) taken
+  from the loaded `Lampirans` rows. Only rows with a non-empty
+  `DocumentNumber`/`SupportingDocumentName` and a well-formed GUID
+  `SupportingDocumentAggregateIdentifier` are carried; malformed, legacy and
+  duplicate-aggregate rows are preserved untouched and cannot be staged for
+  deletion. Loading never writes to Coretax.
+- The editor lists the carried live rows in the Lampiran tab and stages a
+  selected row's deletion locally; the row disappears from the table and the
+  status reports the staged count. Staging sends no request. Fresh live load,
+  template load, changed case link or provenance invalidation clears staged
+  deletions; a declined post confirmation keeps them staged.
+- **Posting KKP ke Coretax** remains the only persistence path. When deletions
+  are staged, the confirmation dialog shows their count, and an affirmative
+  reply may include `lampiran_deletions` as a list of
+  `{document_number, filename, aggregate_id}` identities; otherwise the reply
+  shape is unchanged. The controller validates the same bounded identity shape
+  before signalling the worker.
+- Immediately before building the Simpan payload, the worker validates the
+  identities against the fresh form view and removes only exact matching rows
+  (all three identity fields, GUID compared case-insensitively) with exactly
+  one match per identity. Ambiguous matches, stale or missing identity, or a
+  malformed deletion list refuses with `AuditProgramRefused('lampiran')` before
+  any dispatch, mapped to the existing stale-form `BLOCKED` message and
+  requiring a fresh live load. Every other loaded row, including malformed or
+  legacy rows, stays unchanged.
+- After an acknowledged Simpan, read-back must equal the preserved loaded
+  fields with `Lampirans` replaced by the exact post-removal rows; any
+  resurrected, removed or altered row is `PARTIAL`. On confirmed `COMPLETE` the
+  editor clears staged deletions and removes them from the displayed live list;
+  confirmed failure or cancellation invalidates loaded provenance as above.
 
 ## Captured evidence
 
@@ -200,6 +248,13 @@ The authorized Lampiran upload capture from the served
   `<stem>_DN<digits>.<suffix>` (the server-generated `DocumentNumber` shape
   observed live), alongside the existing unverifiable-aggregate checks.
   Post-upload aggregate collision remains a separate check.
+- Authorized Lampiran deletion capture: clicking the page trash icon produced
+  zero network requests (the served Angular form removed the row locally from
+  `Data.Lampirans`). Clicking Simpan then sent the normal captured
+  `POST /casemanagement/api/generichandler/save` with `RequestingAction: "Save"`
+  and `Data.Lampirans: []`; the response was HTTP 200 `IsSuccessful: true`, and
+  a reload form-load returned zero `Lampirans` rows. No delete route was
+  observed.
 
 The live form-load response wraps `Payload` with `CaseAggregateIdentifier`,
 `CaseSubProcessIdentifier`, `FormId`, `Data` and `Portal: false`. Its `Data`
@@ -274,9 +329,11 @@ plan/uraian rows, and the borrow-document rows
 remark, with an empty remark mapped to `None`). A borrow-document caption or
 code from the active `AUDIT_DATA_REQUEST` catalog resolves to its canonical
 code; legacy free text outside the catalog passes through unchanged. Loaded
-identity, attachments, `DetailTujuanTeknikDanProsedurPemeriksaans`, other rows
-and revision collections stay as returned by Coretax; the validator still
-refuses a non-empty revision collection because this flow is Normal-only.
+identity, non-deleted attachments, `DetailTujuanTeknikDanProsedurPemeriksaans`,
+other rows and revision collections stay as returned by Coretax; only
+Lampirans rows staged for deletion by exact live identity are removed, and the
+validator still refuses a non-empty revision collection because this flow is
+Normal-only.
 The local draft never replaces the whole `Data` object, and the builder refuses
 unknown working-paper, return-type, position, method or technique mappings
 instead of guessing codes. The `EWS_<prefix>_TOTnn_ACCnn` position rule and the
@@ -407,8 +464,12 @@ private confirmation packet (`case_url`, `taxpayer`, `tin`, `filename`, `size`,
 `sha256`, `document_number`) and confirms. The worker starts in
 `mode: "upload"`, revalidates the pinned file bytes and live baseline, performs
 one captured upload request, then one captured Simpan request and the required
-read-back. The tab keeps **Attachment Notes** as a local draft note; existing
-Coretax attachment rows are preserved when building the Simpan payload. The
+read-back. The tab also lists live `Lampirans` identities from the load packet
+and stages a selected row's deletion locally; the staged rows are removed only
+when **Posting KKP ke Coretax** builds and confirms the normal Simpan payload,
+with the fresh-view exact-identity and read-back controls above. The tab keeps
+**Attachment Notes** as a local draft note; non-deleted Coretax attachment rows
+are preserved when building the Simpan payload. The
 desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating
@@ -437,10 +498,14 @@ shows a non-blocking pre-post checklist of counts only — positions without
 method/procedure/PIC, selected working papers without positions, and an empty
 borrow list — plus a line noting that the business-process and attachment
 notes are local-only and never posted; neither line changes the
-confirm/cancel contract or the packet. Only an affirmative
+confirm/cancel contract or the packet. When Lampiran deletions are staged, the
+dialog also shows their count, and an affirmative reply adds the validated
+`lampiran_deletions` identity list that the worker revalidates against the
+fresh view. Only an affirmative
 confirmation carrying the
 validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
-complete payload built from the loaded record and that draft. Because the
+complete payload built from the loaded record and that draft (with staged
+Lampiran rows removed only after exact fresh-view identity matching). Because the
 consent dialog can stay open for up to a minute, the worker re-reads the bound
 record immediately after affirmative confirmation, re-verifies the guarded-scope
 digest against the baseline, and refuses with the same `BLOCKED` stale-write
@@ -498,8 +563,8 @@ a successful live load commits, every action button and the section navigator
 are disabled; only **Muat Data Live Coretax** is available (and **Hentikan
 Proses** while a job is active). This includes **Simpan Template**, **Load
 Template**, **Sync Data Coretax**, **Saran dari Data**, all position, description
-and borrow-document row buttons, **Unggah Lampiran**, **Simpan Draft Lokal**,
-and **Posting KKP ke Coretax**. The sole exception is a live-load mapping
+and borrow-document row buttons, **Unggah Lampiran**, **Hapus Lampiran**,
+**Simpan Draft Lokal**, and **Posting KKP ke Coretax**. The sole exception is a live-load mapping
 refusal: when the loaded record contains a reference or working-paper type
 absent from the active catalog and the worker reports the fixed
 `audit_program.mapping_blocked` terminal, the editor preserves the visible
@@ -524,7 +589,10 @@ loaded provenance, so all those buttons are disabled again until a fresh live
 load. Business-process and attachment text notes are not loaded
 from Coretax and are not part of the payload overlay; borrow-document rows are
 loaded from Coretax and are part of the payload overlay, while live Detail
-Tujuan rows are preserved unchanged but are not displayed or overlaid. A
+Tujuan rows are preserved unchanged but are not displayed or overlaid. Live
+Lampirans identity rows from the load packet populate the Lampiran table; staged
+deletions are local editor state cleared by fresh load or provenance
+invalidation and persisted only through posting. A
 committed live load
 confirms itself with a visible info dialog (**Muat data live berhasil**). Each successful live
 load also records a stale-write baseline with the staged draft: the canonical

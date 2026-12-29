@@ -13,7 +13,8 @@ import tkinter.ttk as ttk
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
     borrow_document_label, borrow_document_options, draft_to_record,
-    duplicate_position_key, load_packet_draft, load_template, next_free_position,
+    duplicate_position_key, load_packet_draft, load_packet_lampirans, load_template,
+    next_free_position,
     position_choice_options, position_label, reconcile_draft_catalog,
     resolve_borrow_document, resolve_position_value, save_draft, save_template,
     validate_case_url, validate_document, validate_draft,
@@ -422,7 +423,8 @@ class _AuditProgramLayout:
         self.notebook.state(editor_state)
         # The paper listbox is display-only for its whole life (disabled at
         # creation); no phase changes that.
-        for table in (self.position_table, self.uraian_table, self.document_table):
+        for table in (self.position_table, self.uraian_table, self.document_table,
+                      self.attachment_table):
             table.state(editor_state)
         for box in self.notes.values():
             box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
@@ -434,6 +436,7 @@ class _AuditProgramLayout:
         self._update_position_selection()
         self._update_uraian_selection()
         self._update_document_selection()
+        self._update_attachment_selection()
 
     def _set_loading(self, active):
         if active:
@@ -467,18 +470,55 @@ class _AuditProgramSections:
         ttk.Label(panel, text=copy_text('audit_program.section.attachments_note'),
                   style='SPT.TLabel', wraplength=self._px(640)).grid(
             row=0, column=0, sticky='nw', pady=(0, self._px(8)))
-        ttk.Label(panel, text=copy_text('audit_program.field.attachment_number'),
+        ttk.Label(panel, text=copy_text('audit_program.section.live_lampirans'),
                   style='SPT.TLabel').grid(row=1, column=0, sticky='w', pady=(self._px(6), 0))
+        table_frame = ttk.Frame(panel, style='SPT.Card.TFrame')
+        table_frame.grid(row=2, column=0, sticky='nsew', pady=(self._px(6), self._px(8)))
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+        panel.rowconfigure(2, weight=2)
+        self.attachment_table = ttk.Treeview(
+            table_frame, columns=('document', 'filename'), show='headings',
+            selectmode='browse', style='SPT.Dialog.Treeview', height=4)
+        for name, width in (('document', 200), ('filename', 400)):
+            self.attachment_table.heading(
+                name, text=copy_text(f'audit_program.attachment.{name}'))
+            self.attachment_table.column(
+                name, width=self._px(width), minwidth=self._px(100))
+        vertical = ttk.Scrollbar(table_frame, command=self.attachment_table.yview)
+        horizontal = ttk.Scrollbar(table_frame, orient='horizontal',
+                                   command=self.attachment_table.xview)
+        self.attachment_table.configure(yscrollcommand=vertical.set,
+                                        xscrollcommand=horizontal.set)
+        self.attachment_table.grid(row=0, column=0, sticky='nsew')
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        ttk.Label(panel, text=copy_text('audit_program.field.attachment_number'),
+                  style='SPT.TLabel').grid(row=3, column=0, sticky='w', pady=(self._px(6), 0))
         self.attachment_label_entry = ttk.Entry(
             panel, textvariable=self.attachment_label, width=32, style='SPT.TEntry')
-        self.attachment_label_entry.grid(row=2, column=0, sticky='ew')
+        self.attachment_label_entry.grid(row=4, column=0, sticky='ew')
         self._attachment_inputs = (self.attachment_label_entry,)
         actions = ttk.Frame(panel, style='SPT.Card.TFrame')
-        actions.grid(row=3, column=0, sticky='w', pady=(self._px(8), self._px(8)))
+        actions.grid(row=5, column=0, sticky='w', pady=(self._px(8), self._px(8)))
         self.upload_attachment_button = self._button(
             actions, 'audit_program.upload_attachment', self._upload_attachment)
         self.upload_attachment_button.pack(side='left')
-        self.notes['attachments'] = self._text_area(panel, 'attachments', 4, colspan=1)
+        self.delete_attachment_button = self._button(
+            actions, 'audit_program.delete_attachment', self._delete_selected_attachment)
+        self.delete_attachment_button.pack(side='left', padx=(self._px(8), 0))
+
+        def update_selection(_event=None):
+            enabled = self._state.control_enabled(
+                'delete_attachment',
+                selected=bool(self.attachment_table.selection()))
+            self.delete_attachment_button.state(
+                ['!disabled'] if enabled else ['disabled'])
+
+        self._update_attachment_selection = update_selection
+        self.attachment_table.bind('<<TreeviewSelect>>', update_selection)
+        update_selection()
+        self.notes['attachments'] = self._text_area(panel, 'attachments', 6, colspan=1)
 
 
 class _AuditProgramDocuments:
@@ -1137,6 +1177,7 @@ class _AuditProgramLoadControl:
             if self._post_draft is not None:
                 self._paper_order = self._post_draft.working_papers
                 self._baseline = self._post_draft
+            self._drop_staged_lampirans()
         elif status in ('PARTIAL', 'ERROR') or (
                 status == 'CANCELLED' and self._post_confirmed):
             self._invalidate_loaded()
@@ -1503,6 +1544,9 @@ class _AuditProgramLoad:
         self._loaded_case_url = None
         self._loaded_digest = None
         self._loaded_overlay = None
+        self._live_lampirans = []
+        self._pending_lampiran_deletions = []
+        self._show_attachments()
         self._apply_editor_state()
 
     def _enter_mapping_recovery(self):
@@ -1613,17 +1657,20 @@ class _AuditProgramLoad:
         self._staged_accepted = False
         self._staged_digest = None
         self._staged_overlay = None
+        self._staged_lampirans = ()
         self._load_start_snapshot = None
 
     def stage_loaded(self, packet):
         try:
             draft = load_packet_draft(packet, catalog=self._catalog)
+            lampirans = load_packet_lampirans(packet)
         except AuditDraftError:
             self.status.set(copy_text('audit_program.error.load'))
             return False
         self._staged_draft = draft
         self._staged_digest = packet.get('digest')
         self._staged_overlay = packet.get('overlay')
+        self._staged_lampirans = lampirans
         self._staged_accepted = False
         return True
 
@@ -1657,6 +1704,9 @@ class _AuditProgramLoad:
             # new-program workflow keeps a valid postable draft.
             draft = replace(draft, working_papers=self._working_papers())
         self._populate(draft)
+        self._live_lampirans = [dict(row) for row in self._staged_lampirans]
+        self._pending_lampiran_deletions = []
+        self._show_attachments()
         self._state.set_live_loaded(True)
         self._loaded_case_url = draft.case_url
         self._loaded_digest = self._staged_digest
@@ -1734,6 +1784,10 @@ class _AuditProgramPosting:
                 if not any(position.working_paper == paper
                            for position in draft.positions)),
             empty_borrow=0 if draft.documents_to_borrow else 1)
+        if self._pending_lampiran_deletions:
+            body += '\n\n' + copy_text(
+                'audit_program.post_confirm_lampiran',
+                count=len(self._pending_lampiran_deletions))
         body += '\n\n' + copy_text('audit_program.post_confirm_local')
         if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
                                    parent=self, default='no'):
@@ -1748,11 +1802,62 @@ class _AuditProgramPosting:
                 self.status.set(copy_text('audit_program.error.save'))
             return {'confirm': False}
         self._post_confirmed = True
-        return {'confirm': True, 'draft': record}
+        reply = {'confirm': True, 'draft': record}
+        if self._pending_lampiran_deletions:
+            reply['lampiran_deletions'] = [
+                dict(row) for row in self._pending_lampiran_deletions]
+        return reply
 
 
 class _AuditProgramUploads:
-    """Operator-selected Lampiran upload with private hash confirmation."""
+    """Operator-selected Lampiran upload and staged live-row deletion."""
+    def _show_attachments(self):
+        self.attachment_table.delete(*self.attachment_table.get_children())
+        pending = {
+            row['aggregate_id'].lower()
+            for row in self._pending_lampiran_deletions}
+        for index, row in enumerate(self._live_lampirans):
+            if row['aggregate_id'].lower() in pending:
+                continue
+            self.attachment_table.insert(
+                '', 'end', iid=str(index),
+                values=(row['document_number'], row['filename']))
+        self._update_attachment_selection()
+
+    def _delete_selected_attachment(self):
+        if not self._allowed('delete_attachment'):
+            return
+        selected = self.attachment_table.selection()
+        if not selected:
+            return
+        try:
+            index = int(selected[0])
+        except (TypeError, ValueError):
+            return
+        if not 0 <= index < len(self._live_lampirans):
+            return
+        row = self._live_lampirans[index]
+        key = row['aggregate_id'].lower()
+        if any(item['aggregate_id'].lower() == key
+               for item in self._pending_lampiran_deletions):
+            return
+        self._pending_lampiran_deletions.append(dict(row))
+        self._show_attachments()
+        self.status.set(copy_text(
+            'audit_program.delete_staged',
+            count=len(self._pending_lampiran_deletions)))
+
+    def _drop_staged_lampirans(self):
+        if self._pending_lampiran_deletions:
+            dropped = {
+                row['aggregate_id'].lower()
+                for row in self._pending_lampiran_deletions}
+            self._live_lampirans[:] = [
+                row for row in self._live_lampirans
+                if row['aggregate_id'].lower() not in dropped]
+            self._pending_lampiran_deletions = []
+        self._show_attachments()
+
     def _upload_attachment(self):
         if not self._allowed('upload_attachment'):
             return
@@ -1844,6 +1949,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._staged_accepted = False
         self._staged_digest = None
         self._staged_overlay = None
+        self._staged_lampirans = ()
+        self._live_lampirans = []
+        self._pending_lampiran_deletions = []
         self._load_start_snapshot = None
         self.protocol('WM_DELETE_WINDOW', self._close_requested)
         self.status = tk.StringVar(self)

@@ -39,6 +39,7 @@ def old_control_enabled(control, *, phase, recovery, mapping_recovery, live_load
     if control in ('edit_position', 'remove_position', 'edit_uraian',
                    'duplicate_position',
                    'edit_document', 'remove_document',
+                   'delete_attachment',
                    'edit_detail', 'remove_detail'):
         return not load_active and not recovery and selected
     # template, load_template, suggest, add_position,

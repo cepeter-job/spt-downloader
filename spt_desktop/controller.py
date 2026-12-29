@@ -20,7 +20,10 @@ from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
-from .audit_program import AuditDraftError, draft_from_record, load_packet_draft, validate_case_url
+from .audit_program import (
+    AuditDraftError, draft_from_record, load_packet_draft, valid_lampiran_deletions,
+    validate_case_url,
+)
 from .audit_program_catalog import (
     AuditCatalogError, commit_staged_catalog, discard_staged_catalog,
     load_catalog as load_audit_program_catalog,
@@ -1060,8 +1063,11 @@ def _validate_audit_program_reply(payload, request):
 def _validate_audit_program_save_reply(payload, request, root, expected_case):
     if payload == {'confirm': False}:
         return 0
-    if (not isinstance(payload, dict) or set(payload) != {'confirm', 'draft'}
-            or payload.get('confirm') is not True):
+    if (not isinstance(payload, dict)
+            or set(payload) not in ({'confirm', 'draft'},
+                                    {'confirm', 'draft', 'lampiran_deletions'})
+            or payload.get('confirm') is not True
+            or not valid_lampiran_deletions(payload.get('lampiran_deletions', []))):
         raise ValueError('Invalid audit program save reply')
     try:
         draft = draft_from_record(payload['draft'], catalog=load_audit_program_catalog(root))

@@ -442,7 +442,8 @@ def test_audit_program_disables_all_buttons_until_live_load(window):
     action_buttons = (
         editor.template_button, editor.load_template_button, editor.sync_button,
         editor.suggest_button, editor.save_button, editor.post_button,
-        editor.upload_attachment_button, editor.add_button, editor.edit_button,
+        editor.upload_attachment_button, editor.delete_attachment_button,
+        editor.add_button, editor.edit_button,
         editor.remove_button, editor.duplicate_button, editor.edit_uraian_button,
         editor.document_add_button, editor.document_edit_button,
         editor.document_remove_button,
@@ -682,6 +683,114 @@ def test_audit_program_post_confirmation_shows_checklist_and_local_note(
     assert copy_text('audit_program.post_confirm_checklist',
                      incomplete_positions=1, empty_papers=1, empty_borrow=1) in captured['body']
     assert copy_text('audit_program.post_confirm_local') in captured['body']
+
+
+def test_audit_program_stages_live_lampiran_delete_until_confirmed_post(
+        window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.interaction import _write_message, read_message
+
+    root, app, _, _ = window
+    url = AUDIT_URL
+    identity = {
+        'document_number': 'SYNTHETIC-1',
+        'filename': 'remove.pdf',
+        'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+    }
+    app.show_audit_program()
+    editor = app._audit_program_window
+    draft = _audit_draft_from_catalog(url)
+    editor.fields['case_url'].set(url)
+    assert editor.stage_loaded({
+        'step': 'loaded', 'draft': draft_to_record(draft),
+        'digest': 'a' * 64, 'overlay': {}, 'lampirans': [identity]})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    root.update()
+    assert len(editor.attachment_table.get_children()) == 1
+    assert editor.attachment_table.item('0', 'values') == (
+        'SYNTHETIC-1', 'remove.pdf')
+    assert editor.delete_attachment_button.instate(['disabled'])
+    editor.attachment_table.selection_set('0')
+    editor.attachment_table.event_generate('<<TreeviewSelect>>')
+    root.update()
+    assert editor.delete_attachment_button.instate(['!disabled'])
+    editor.delete_attachment_button.invoke()
+    assert editor.attachment_table.get_children() == ()
+    assert editor._pending_lampiran_deletions == [identity]
+    assert editor._live_lampirans == [identity]
+    assert editor.status.get() == copy_text(
+        'audit_program.delete_staged', count=1)
+
+    captured = {}
+
+    def confirm(title, body, **kwargs):
+        captured['body'] = body
+        return True
+
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno', confirm)
+    controller, process, stdin = _begin_audit_post(
+        app, editor, tmp_path, url, 'synthetic-post-lampiran-delete')
+    try:
+        request_id = 'c' * 32
+        packet = {'step': 'confirm_save', 'case_url': url,
+                  'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+                  'diff': {'added': 0, 'removed': 0, 'changed': 0}}
+        _write_message(tmp_path / 'jobs' / controller.job_id, controller.job_id,
+                       request_id, packet)
+        controller._pending_request = (
+            controller.job_id, 'audit_program_save', request_id)
+        app._on_audit_program_event({
+            'job_id': controller.job_id, 'type': 'audit_program_save_required',
+            'request_id': request_id, 'stage': 'audit_program_save', 'percent': 60,
+            'message': copy_text('worker.audit_program.post_review')})
+        assert copy_text('audit_program.post_confirm_lampiran', count=1) in captured['body']
+        assert controller._audit_program_save_consent is True
+        reply = read_message(
+            tmp_path / 'jobs' / controller.job_id, controller.job_id,
+            request_id, reply=True)
+        assert reply['confirm'] is True
+        assert reply['lampiran_deletions'] == [identity]
+        assert 'audit_program_save' in stdin.getvalue()
+        _finish_audit_post(controller, process, 0, terminal={
+            'status': 'COMPLETE', 'percent': 100,
+            'message': copy_text('worker.audit_program.post_complete'),
+        })
+        assert editor.status.get() == copy_text('worker.audit_program.post_complete')
+        assert editor._pending_lampiran_deletions == []
+        assert editor._live_lampirans == []
+        assert editor.attachment_table.get_children() == ()
+        assert not editor._post_active and editor._live_loaded
+    finally:
+        controller.active = False
+
+
+def test_audit_program_declined_post_confirmation_keeps_staged_lampiran_delete(
+        window, monkeypatch):
+    from spt_desktop import audit_program_window
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    identity = {
+        'document_number': 'SYNTHETIC-1',
+        'filename': 'remove.pdf',
+        'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+    }
+    editor._pending_lampiran_deletions = [identity]
+    editor._post_draft = _audit_draft_from_catalog(AUDIT_URL)
+    editor._state.begin_post()
+    monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
+                        lambda *_args, **_kwargs: False)
+    reply = editor._confirm_save({
+        'diff': {'added': 0, 'removed': 0, 'changed': 0},
+        'tin': '0000000000000000', 'taxpayer': 'Synthetic taxpayer'})
+    assert reply == {'confirm': False}
+    assert editor._pending_lampiran_deletions == [identity]
+    assert editor._post_confirmed is False
+    editor._state.end_phase()
+    editor._apply_editor_state()
 
 
 def test_audit_program_local_note_tabs_are_labelled_local_only(window):
@@ -1495,6 +1604,7 @@ def test_audit_program_mapping_failure_allows_sync_then_reload(window, tmp_path,
     blocking_buttons = (
         editor.template_button, editor.load_template_button, editor.suggest_button,
         editor.save_button, editor.post_button, editor.upload_attachment_button,
+        editor.delete_attachment_button,
         editor.add_button, editor.edit_button, editor.remove_button,
         editor.duplicate_button, editor.edit_uraian_button,
         editor.document_add_button, editor.document_edit_button,
