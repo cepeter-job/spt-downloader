@@ -1050,14 +1050,16 @@ class _KkpWindowsMixin:
         return self._start_audit_program_job(url, sync_catalog=False, save=True,
                                              digest=digest, overlay=overlay)
 
-    def _start_audit_program_upload(self, url, path, document_number, digest, overlay):
+    def _start_audit_program_upload(self, url, path, document_number, digest, overlay,
+                                    upload_fields=None):
         return self._start_audit_program_job(
             url, sync_catalog=False, upload=True, file=path,
-            document_number=document_number, digest=digest, overlay=overlay)
+            document_number=document_number, digest=digest, overlay=overlay,
+            upload_fields=upload_fields)
 
     def _start_audit_program_job(self, url, *, sync_catalog, save=False, upload=False,
                                  file=None, document_number=None,
-                                 digest=None, overlay=None):
+                                 digest=None, overlay=None, upload_fields=None):
         if self._closing or self._disposed or self._manual_prune_busy or self.controller.active:
             return False
         try:
@@ -1071,10 +1073,14 @@ class _KkpWindowsMixin:
                     account=self.preferences['identifier'], save=True,
                     digest=digest, overlay=overlay)
             elif upload:
+                arguments = {'upload': True, 'file': file,
+                             'document_number': document_number,
+                             'digest': digest, 'overlay': overlay}
+                if upload_fields is not None:
+                    arguments['upload_fields'] = upload_fields
                 self.controller.start_audit_program(
                     url, self.preferences['browser'], self.preferences['headless'],
-                    account=self.preferences['identifier'], upload=True, file=file,
-                    document_number=document_number, digest=digest, overlay=overlay)
+                    account=self.preferences['identifier'], **arguments)
             else:
                 self.controller.start_audit_program(
                     url, self.preferences['browser'], self.preferences['headless'],

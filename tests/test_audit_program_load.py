@@ -77,7 +77,8 @@ def test_load_packet_round_trips_one_draft():
     original = draft()
     packet = {'step': 'loaded', 'draft': draft_to_record(original)}
     assert load_packet_draft(packet) == original
-    guarded = {**packet, 'digest': 'a' * 64, 'overlay': {}}
+    guarded = {**packet, 'digest': 'a' * 64, 'overlay': {},
+               'catalog_digest': 'b' * 64}
     assert load_packet_draft(guarded) == original
     with pytest.raises(ValueError):
         load_packet_draft({'step': 'other', 'draft': packet['draft']})
@@ -88,9 +89,15 @@ def test_load_packet_round_trips_one_draft():
     with pytest.raises(ValueError):
         load_packet_draft({**packet, 'overlay': {}})
     with pytest.raises(ValueError):
-        load_packet_draft({**packet, 'digest': 'nothex', 'overlay': {}})
+        load_packet_draft({**packet, 'digest': 'nothex', 'overlay': {},
+                           'catalog_digest': 'b' * 64})
     with pytest.raises(ValueError):
         load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': []})
+    with pytest.raises(ValueError):
+        load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': {}})
+    with pytest.raises(ValueError):
+        load_packet_draft({**packet, 'digest': 'a' * 64, 'overlay': {},
+                           'catalog_digest': 'nothex'})
 
 
 def test_load_packet_validates_optional_lampiran_identities():
@@ -140,7 +147,10 @@ def _lampiran_identity(row):
 
 
 def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path):
-    from spt_desktop.audit_program import draft_to_record
+    import copy
+
+    from spt_desktop.audit_program import catalog_digest, draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog, save_catalog
     from spt_desktop.controller import _validate_audit_program_save_reply
 
     request = {'case_url': CASE_URL}
@@ -152,7 +162,8 @@ def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path
         'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
         'fingerprint': 'a' * 64,
     }
-    base = {'confirm': True, 'draft': record}
+    base = {'confirm': True, 'draft': record,
+            'catalog_digest': catalog_digest(load_bundled_catalog())}
     assert _validate_audit_program_save_reply(base, request, tmp_path, expected_case) == 1
     assert _validate_audit_program_save_reply(
         {**base, 'lampiran_deletions': [identity]}, request, tmp_path, expected_case) == 1
@@ -169,6 +180,15 @@ def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path
         _validate_audit_program_save_reply(
             {**base, 'lampiran_deletions': [identity], 'extra': True},
             request, tmp_path, expected_case)
+    with pytest.raises(ValueError, match='save reply'):
+        _validate_audit_program_save_reply(
+            {'confirm': True, 'draft': record}, request, tmp_path, expected_case)
+    changed = copy.deepcopy(load_bundled_catalog())
+    changed['techniques']['AUDIT_TECHNIQUES_10'] = 'Wawancara'
+    changed['techniques']['AUDIT_TECHNIQUES_14'] = 'Wawancara lama'
+    save_catalog(tmp_path, changed)
+    with pytest.raises(ValueError, match='catalog'):
+        _validate_audit_program_save_reply(base, request, tmp_path, expected_case)
 
 
 def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypatch):
@@ -282,6 +302,8 @@ def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None, view_fac
 
 
 def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkeypatch):
+    from spt_desktop.audit_program import catalog_digest
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
     from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
     from spt_desktop.kkp_plan import preview_digest
     from test_audit_program_payload import view_payload
@@ -294,7 +316,9 @@ def test_worker_load_delivers_one_validated_draft_without_write(tmp_path, monkey
         ('audit_program', {'step': 'loaded', 'draft': record,
                            'digest': overlay_digest(view_payload()),
                            'overlay': overlay_snapshot(view_payload()),
-                           'lampirans': []}, 5, 600),
+                           'lampirans': [],
+                           'catalog_digest': catalog_digest(load_bundled_catalog())},
+         5, 600),
     ]
     assert closed == [True]
     assert events[-1]['type'] == 'terminal'
@@ -350,6 +374,20 @@ def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatc
     assert events[-1]['type'] == 'terminal'
     assert events[-1]['status'] == 'CANCELLED'
     assert events[-1]['percent'] == 5
+
+
+def test_worker_load_progress_message_uses_reviewed_code(tmp_path, monkeypatch):
+    from spt_desktop.event_messages import annotate_message
+    from spt_desktop.kkp_plan import preview_digest
+
+    code, events, _, closed, _ = _run_worker_load(
+        monkeypatch, tmp_path,
+        lambda packet: {'received': True, 'digest': preview_digest(packet)})
+    assert code == 0 and closed == [True]
+    progress = next(event for event in events if event['type'] == 'progress')
+    assert progress['message'] == 'Memuat data Program Pemeriksaan dari Coretax…'
+    assert annotate_message(progress, 'audit_program')['message_code'] == (
+        'audit_program.loading')
 
 
 def test_worker_load_mapping_refusal_points_operator_at_sync(tmp_path, monkeypatch):
@@ -685,14 +723,16 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
                      readback_taxpayer=None, detail_rows=None,
                      readback_tin=None, readback_protected=False, close_error=None,
                      view_drift=None, consent_drift=None, reply_draft=None,
-                     reply_deletions=None, view_factory=None):
+                     reply_deletions=None, view_factory=None, changed_catalog=None,
+                     reply_catalog_digest=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     from contextlib import contextmanager
     from test_audit_program_payload import (
         CASE_URL as PAYLOAD_CASE_URL, draft as payload_draft, view_payload,
     )
     from spt_desktop import audit_program_load as load
-    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.audit_program import catalog_digest, draft_to_record
+    from spt_desktop.audit_program_catalog import load_catalog, save_catalog
     from spt_desktop.audit_program_payload import overlay_digest, overlay_snapshot
 
     assert PAYLOAD_CASE_URL == CASE_URL
@@ -748,10 +788,16 @@ def _run_worker_save(monkeypatch, tmp_path, *, confirm=True, save_outcome='ok',
     ConfiguredApi.view_drift = staticmethod(view_drift) if view_drift is not None else None
     ConfiguredApi.consent_drift = (
         staticmethod(consent_drift) if consent_drift is not None else None)
-    reply_payload = {'confirm': True, 'draft': reply_draft if reply_draft is not None else record} \
-        if confirm else {'confirm': False}
+    reply_payload = {
+        'confirm': True,
+        'draft': reply_draft if reply_draft is not None else record,
+        'catalog_digest': (reply_catalog_digest if reply_catalog_digest is not None
+                           else catalog_digest(load_catalog(tmp_path))),
+    } if confirm else {'confirm': False}
     if confirm and reply_deletions is not None:
         reply_payload['lampiran_deletions'] = reply_deletions
+    if changed_catalog is not None:
+        save_catalog(tmp_path, changed_catalog)
 
     def no_cancel():
         pass
@@ -1014,8 +1060,8 @@ def test_worker_post_readback_must_match_detail_rows(
 
 def test_worker_post_preserves_loaded_detail_rows_and_readback_drift_is_partial(
         tmp_path, monkeypatch):
-    """Detail rows are outside the editor and the payload overlay: posting
-    preserves the loaded rows unchanged, and any readback drift is PARTIAL."""
+    """Loaded Detail Tujuan rows round-trip through the editable draft and
+    payload overlay; any readback drift is PARTIAL."""
     from spt_desktop.audit_program import AuditDetail
 
     def reorder(data):
@@ -1030,8 +1076,32 @@ def test_worker_post_preserves_loaded_detail_rows_and_readback_drift_is_partial(
     assert code == 2 and closed == [True]
     assert len(saved) == 1 and len(views) == 3
     assert saved[0]['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
-        'AuditTechniques1s'] == ['AUDIT_TECHNIQUES_14']
+        'AuditTechniques1s'] == ['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_10']
     assert events[-1]['status'] == 'PARTIAL'
+
+
+def test_worker_post_refuses_catalog_drift_before_dispatch(
+        tmp_path, monkeypatch):
+    import copy
+
+    from spt_desktop.audit_program import AuditDetail
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    old_catalog = load_bundled_catalog()
+    changed = copy.deepcopy(old_catalog)
+    changed['techniques']['AUDIT_TECHNIQUES_10'] = 'Wawancara'
+    changed['techniques']['AUDIT_TECHNIQUES_14'] = 'Wawancara lama'
+    loaded_rows = (AuditDetail('Loaded purpose', 'Wawancara', 'Loaded procedure'),)
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, detail_rows=loaded_rows,
+        changed_catalog=changed)
+    assert code == 3 and closed == [True]
+    assert saved == [] and len(views) == 1
+    assert requests_seen[0][0] == 'audit_program_save'
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Jenis SPT atau pilihan referensi tidak dikenal. '
+        'Jalankan Sync Data Coretax untuk memperbarui daftar referensi.')
 
 
 def test_worker_post_readback_must_refuse_duplicate_detail_codes(
@@ -1231,7 +1301,8 @@ def test_controller_transport_exception_after_save_signal_delivery_fences_termin
         tmp_path, status, exit_code):
     import json
     from types import SimpleNamespace
-    from spt_desktop.audit_program import draft_to_record
+    from spt_desktop.audit_program import catalog_digest, draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
     from spt_desktop.controller import JobController
     from spt_desktop.interaction import _write_message
 
@@ -1273,7 +1344,8 @@ def test_controller_transport_exception_after_save_signal_delivery_fences_termin
               'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
               'diff': {'added': 0, 'removed': 0, 'changed': 0}}
     _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
-    reply = {'confirm': True, 'draft': draft_to_record(draft())}
+    reply = {'confirm': True, 'draft': draft_to_record(draft()),
+             'catalog_digest': catalog_digest(load_bundled_catalog())}
     assert controller.respond('audit_program_save', request_id, reply) is False
     assert controller._audit_program_save_consent is True
     assert controller._cancel.is_set()
@@ -1360,11 +1432,13 @@ class _UploadConfiguredApi:
             self.readback_drift(readback)
         return readback
 
-    def upload(self, *, file_bytes, filename, document_number, date_text=None):
+    def upload(self, *, file_bytes, filename, document_number, date_text=None,
+               upload_fields=None):
         from spt_desktop.audit_program_api import _upload_response_outcome
 
         self.upload_attempted = True
         self.uploads.append((file_bytes, filename, document_number))
+        self.upload_field_calls.append(upload_fields)
         if self.on_upload is not None:
             self.on_upload()
         if self.upload_outcome != 'ok':
@@ -1419,7 +1493,7 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
                        routing_changed=False, post_upload_route_changed=False,
                        pre_same_name=False, pre_aggregate_id=None, pre_drift=None,
                        file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
-                       label='Nomor Uji', on_request=None, on_upload=None,
+                       label='Nomor Uji', upload_fields=None, on_request=None, on_upload=None,
                        close_error=None, check_cancel=None, upload_file_name=None,
                        upload_document_number='DN-SYNTHETIC-1'):
     from contextlib import contextmanager
@@ -1451,6 +1525,7 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
 
     api_class = _UploadConfiguredApi
     api_class.saved, api_class.uploads, api_class.views, api_class.routes = [], [], [], []
+    api_class.upload_field_calls = []
     api_class.baseline = baseline
     api_class.view_drift = staticmethod(view_drift) if view_drift is not None else None
     api_class.consent_drift = staticmethod(consent_drift) if consent_drift is not None else None
@@ -1482,10 +1557,14 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
     monkeypatch.setattr(load, 'AuditProgramApi', api_class)
     monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
+    upload_payload = {'url': CASE_URL, 'account': '', 'mode': 'upload',
+                      'digest': overlay_digest(baseline),
+                      'overlay': overlay_snapshot(baseline),
+                      'file': str(source), 'document_number': label}
+    if upload_fields is not None:
+        upload_payload['upload_fields'] = upload_fields
     code = load.run_audit_program_load(
-        {'url': CASE_URL, 'account': '', 'mode': 'upload',
-         'digest': overlay_digest(baseline), 'overlay': overlay_snapshot(baseline),
-         'file': str(source), 'document_number': label},
+        upload_payload,
         tmp_path, 'synthetic-upload', 'msedge', True, events.append,
         check_cancel or no_cancel, _FakeRequests(folder, requests_seen, reply),
         playwright_factory=fake_playwright)
@@ -1525,6 +1604,50 @@ def test_worker_upload_confirms_uploads_saves_and_reads_back(tmp_path, monkeypat
     assert not (tmp_path / 'requests').exists()
 
 
+def test_worker_upload_forwards_dialog_fields_to_api(tmp_path, monkeypatch):
+    fields = {
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+
+    def bound_reply(packet):
+        assert packet['upload_fields'] == fields
+        return {'confirm': True, 'upload_fields': dict(fields)}
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, upload_fields=fields, on_request=bound_reply)
+    assert code == 0 and events[-1]['status'] == 'COMPLETE'
+    assert requests_seen[0][1]['upload_fields'] == fields
+    assert _UploadConfiguredApi.upload_field_calls == [fields]
+    assert uploads == [(b'%PDF synthetic', 'Lampiran Uji.pdf', 'Nomor Uji')]
+
+
+def test_worker_upload_refuses_changed_confirmation_metadata(tmp_path, monkeypatch):
+    fields = {
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+
+    def changed_reply(packet):
+        changed = dict(packet['upload_fields'])
+        changed['document_no'] = 'Nomor Berubah'
+        return {'confirm': True, 'upload_fields': changed}
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, upload_fields=fields, on_request=changed_reply)
+    assert code == 3 and uploads == [] and saved == [] and closed == [True]
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == 'Unggah Lampiran belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.'
+
+
 def test_worker_upload_declines_without_upload_or_save(tmp_path, monkeypatch):
     code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
         monkeypatch, tmp_path, confirm=False)
@@ -1560,6 +1683,19 @@ def test_worker_upload_refuses_bad_type_size_and_changed_file(tmp_path, monkeypa
     assert events[-1]['status'] == 'BLOCKED'
 
 
+def test_worker_upload_refuses_stale_view_before_confirmation(tmp_path, monkeypatch):
+    def view_drift(payload):
+        payload['Data']['StartTaxablePeriod'] = '01012024'
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'view-drift', view_drift=view_drift)
+    assert code == 3 and closed == [True]
+    assert requests_seen == [] and uploads == [] and saved == [] and len(views) == 1
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.')
+
+
 def test_worker_upload_refuses_stale_or_changed_consent_view(tmp_path, monkeypatch):
     def consent_drift(payload):
         payload['Data']['StartTaxablePeriod'] = '01012024'
@@ -1568,6 +1704,8 @@ def test_worker_upload_refuses_stale_or_changed_consent_view(tmp_path, monkeypat
         monkeypatch, tmp_path, consent_drift=consent_drift)
     assert code == 3 and requests_seen and uploads == [] and saved == [] and len(views) == 2
     assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.')
 
 
 @pytest.mark.parametrize('upload_outcome,expected', [
@@ -1872,3 +2010,105 @@ def test_controller_upload_confirmation_and_uncertain_preservation(tmp_path, mon
     controller._finish(1)
     assert events[-1]['status'] == 'PARTIAL'
     assert events[-1]['message_code'] == 'audit_program.upload_controller.partial'
+
+
+def test_controller_upload_start_payload_with_dialog_fields(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    started = []
+    controller = JobController(tmp_path, lambda _event: None)
+    monkeypatch.setattr(
+        controller, '_start_worker',
+        lambda args, browser, headless, operation, *, start_payload:
+        started.append(start_payload) or 'synthetic-upload')
+    source = tmp_path / 'Lampiran Uji.pdf'
+    source.write_bytes(b'%PDF')
+    fields = {
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+    assert controller.start_audit_program(
+        CASE_URL, 'msedge', True, upload=True, file=str(source),
+        document_number='Nomor Uji', digest='a' * 64, overlay={},
+        upload_fields=fields) == 'synthetic-upload'
+    assert started[-1]['upload_fields'] == fields
+    with pytest.raises(ValueError):
+        controller.start_audit_program(
+            CASE_URL, 'msedge', True, upload=True, file=str(source),
+            document_number='Nomor Uji', digest='a' * 64, overlay={},
+            upload_fields={**fields, 'document_date': '29-12-2026'})
+
+
+def test_controller_upload_confirmation_binds_upload_fields(tmp_path):
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.controller import JobController
+    from spt_desktop.interaction import _write_message
+
+    fields = {
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+    job_id, request_id = 'd' * 32, 'e' * 32
+    controller = JobController(tmp_path, lambda _event: None)
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller.process = SimpleNamespace(
+        returncode=None, poll=lambda: None, stdin=io.StringIO(),
+        stdout=None, stderr=None)
+    controller._prepare_operation_state('audit_program', {
+        'url': CASE_URL, 'account': '', 'mode': 'upload', 'digest': 'a' * 64,
+        'overlay': {}, 'file': str(tmp_path / 'Lampiran Uji.pdf'),
+        'document_number': 'Nomor Uji', 'upload_fields': fields})
+    controller._audit_program_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    packet = {'step': 'confirm_upload', 'case_url': CASE_URL,
+              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+              'filename': 'Lampiran Uji.pdf', 'size': 4, 'sha256': 'a' * 64,
+              'document_number': 'Nomor Uji', 'upload_fields': dict(fields)}
+    changed = dict(fields)
+    changed['document_no'] = 'Nomor Berubah'
+    bad_request = 'f' * 32
+    _write_message(tmp_path / 'jobs' / job_id, job_id, bad_request,
+                   {**packet, 'upload_fields': changed})
+    controller._pending_request = (job_id, 'audit_program_upload', bad_request)
+    with pytest.raises(ValueError):
+        controller.read_request({'job_id': job_id,
+                                 'type': 'audit_program_upload_required',
+                                 'request_id': bad_request})
+    for index, malformed in enumerate((
+            {**fields, 'language': []},
+            {**fields, 'tax_month': {'bulan': 'Juni'}}), 1):
+        bad_field_request = str(index) * 32
+        _write_message(tmp_path / 'jobs' / job_id, job_id, bad_field_request,
+                       {**packet, 'upload_fields': malformed})
+        controller._pending_request = (
+            job_id, 'audit_program_upload', bad_field_request)
+        with pytest.raises(ValueError):
+            controller.read_request({
+                'job_id': job_id, 'type': 'audit_program_upload_required',
+                'request_id': bad_field_request})
+    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
+    controller._pending_request = (job_id, 'audit_program_upload', request_id)
+    with pytest.raises(ValueError):
+        controller.respond('audit_program_upload', request_id,
+                           {'confirm': True, 'upload_fields': changed})
+    assert controller._audit_program_upload_consent is False
+    for malformed in ({**fields, 'language': ['id-ID']},
+                      {**fields, 'tax_month': []}):
+        with pytest.raises(ValueError):
+            controller.respond('audit_program_upload', request_id,
+                               {'confirm': True, 'upload_fields': malformed})
+        assert controller._audit_program_upload_consent is False
+    assert controller.process.stdin.getvalue() == ''
+    assert controller.respond('audit_program_upload', request_id,
+                              {'confirm': True, 'upload_fields': dict(fields)}) is True
+    assert controller._audit_program_upload_consent is True

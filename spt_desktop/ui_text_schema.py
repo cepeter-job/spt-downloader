@@ -21,6 +21,8 @@ COUNT_PARAMETERS = {
     'audit_program.post_confirm_drift': frozenset({'added', 'removed', 'changed'}),
     'audit_program.post_confirm_checklist': frozenset(
         {'incomplete_positions', 'empty_papers', 'empty_borrow'}),
+    'audit_program.post_confirm_detail': frozenset(
+        {'count', 'added', 'removed', 'changed'}),
     'audit_program.post_confirm_lampiran': frozenset({'count'}),
     'audit_program.delete_staged': frozenset({'count'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),

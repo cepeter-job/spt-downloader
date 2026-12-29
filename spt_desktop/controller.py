@@ -21,9 +21,10 @@ from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
 from .audit_program import (
-    AuditDraftError, draft_from_record, load_packet_draft, valid_lampiran_deletions,
-    validate_case_url,
+    AuditDraftError, catalog_digest, draft_from_record, load_packet_draft,
+    valid_lampiran_deletions, validate_case_url,
 )
+from .audit_program_api import valid_upload_fields
 from .audit_program_catalog import (
     AuditCatalogError, commit_staged_catalog, discard_staged_catalog,
     load_catalog as load_audit_program_catalog,
@@ -110,7 +111,7 @@ def _audit_program_upload_input(file, document_number):
 
 def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
                                  upload=False, file=None, document_number=None,
-                                 digest=None, overlay=None):
+                                 digest=None, overlay=None, upload_fields=None):
     try:
         validate_case_url(url)
     except AuditDraftError as error:
@@ -131,8 +132,12 @@ def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
     elif upload:
         _audit_program_save_guard(digest, overlay)
         _audit_program_upload_input(file, document_number)
+        if upload_fields is not None and not valid_upload_fields(upload_fields):
+            raise ValueError('Kolom unggahan Lampiran tidak valid.')
         payload.update({'mode': 'upload', 'digest': digest, 'overlay': overlay,
                         'file': file, 'document_number': document_number})
+        if upload_fields is not None:
+            payload['upload_fields'] = dict(upload_fields)
     return payload
 
 
@@ -414,6 +419,11 @@ def _reset_operation_state(controller, operation, start_payload):
     controller._audit_program_upload = (
         operation == 'audit_program' and isinstance(start_payload, dict)
         and start_payload.get('mode') == 'upload')
+    controller._audit_program_upload_fields = (
+        dict(start_payload['upload_fields'])
+        if controller._audit_program_upload
+        and isinstance(start_payload.get('upload_fields'), dict)
+        and valid_upload_fields(start_payload['upload_fields']) else None)
     controller._audit_program_save_consent = False
     controller._audit_program_upload_consent = False
     controller._kkp_write_consent = False
@@ -491,13 +501,14 @@ class _JobLaunchMixin:
 
     def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
                             sync_catalog=False, save=False, upload=False, file=None,
-                            document_number=None, digest=None, overlay=None):
+                            document_number=None, digest=None, overlay=None,
+                            upload_fields=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         payload = _audit_program_start_payload(
             url, account, headless=headless, sync_catalog=sync_catalog, save=save,
             upload=upload, file=file, document_number=document_number,
-            digest=digest, overlay=overlay)
+            digest=digest, overlay=overlay, upload_fields=upload_fields)
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
 
@@ -689,13 +700,17 @@ def _validate_audit_program_save_reply(payload, request, root, expected_case):
     if payload == {'confirm': False}:
         return 0
     if (not isinstance(payload, dict)
-            or set(payload) not in ({'confirm', 'draft'},
-                                    {'confirm', 'draft', 'lampiran_deletions'})
+            or set(payload) not in ({'confirm', 'draft', 'catalog_digest'},
+                                    {'confirm', 'draft', 'catalog_digest',
+                                     'lampiran_deletions'})
             or payload.get('confirm') is not True
             or not valid_lampiran_deletions(payload.get('lampiran_deletions', []))):
         raise ValueError('Invalid audit program save reply')
+    catalog = load_audit_program_catalog(root)
+    if payload.get('catalog_digest') != catalog_digest(catalog):
+        raise ValueError('Audit program save catalog does not match')
     try:
-        draft = draft_from_record(payload['draft'], catalog=load_audit_program_catalog(root))
+        draft = draft_from_record(payload['draft'], catalog=catalog)
     except (AuditDraftError, AuditCatalogError, TypeError, ValueError) as error:
         raise ValueError('Invalid audit program save draft') from error
     if (expected_case is None or draft.case_url != request['case_url']
@@ -724,15 +739,22 @@ def _valid_upload_request_packet(packet):
                     for item in packet['files']))
 
 
-def _valid_audit_program_upload_packet(packet, expected_case):
+def _valid_audit_program_upload_packet(packet, expected_case, expected_fields=None):
+    expected_keys = {'step', 'case_url', 'taxpayer', 'tin', 'filename',
+                     'size', 'sha256', 'document_number'}
+    if expected_fields is not None:
+        expected_keys.add('upload_fields')
     if (not isinstance(packet, dict)
-            or set(packet) != {'step', 'case_url', 'taxpayer', 'tin', 'filename',
-                               'size', 'sha256', 'document_number'}
+            or set(packet) != expected_keys
             or packet.get('step') != 'confirm_upload'
             or expected_case is None or packet.get('case_url') != expected_case[0]
             or not _valid_audit_program_upload_text(packet.get('taxpayer'))
             or not _valid_audit_program_upload_text(packet.get('tin'))
             or not _valid_audit_program_upload_text(packet.get('document_number'))):
+        return False
+    if expected_fields is not None and (
+            not valid_upload_fields(packet.get('upload_fields'))
+            or packet.get('upload_fields') != expected_fields):
         return False
     filename = packet.get('filename')
     if (not isinstance(filename, str) or not filename or len(filename) > 255
@@ -750,9 +772,16 @@ def _valid_audit_program_upload_packet(packet, expected_case):
 def _validate_audit_program_upload_reply(payload, request, expected_case):
     if payload == {'confirm': False}:
         return 0
-    if (not isinstance(payload, dict) or set(payload) != {'confirm'}
+    expected_fields = request.get('upload_fields')
+    expected_keys = {'confirm'} if expected_fields is None else {
+        'confirm', 'upload_fields'}
+    if (not isinstance(payload, dict) or set(payload) != expected_keys
             or payload.get('confirm') is not True):
         raise ValueError('Invalid audit program upload reply')
+    if expected_fields is not None and (
+            not valid_upload_fields(payload.get('upload_fields'))
+            or payload.get('upload_fields') != expected_fields):
+        raise ValueError('Audit program upload reply metadata does not match')
     if (expected_case is None or request.get('case_url') != expected_case[0]
             or request['case_url'].rsplit('/', 1)[-1].lower() != expected_case[1]):
         raise ValueError('Audit program upload case does not match the active job')
@@ -830,7 +859,9 @@ class _JobConsentMixin:
                 raise ValueError('Audit program save request is invalid')
         elif kind == 'audit_program_upload':
             if (not self._audit_program_upload
-                    or not _valid_audit_program_upload_packet(packet, self._audit_program_case)):
+                    or not _valid_audit_program_upload_packet(
+                        packet, self._audit_program_case,
+                        self._audit_program_upload_fields)):
                 raise ValueError('Audit program upload request is invalid')
 
     def read_request(self,event):
@@ -1151,6 +1182,7 @@ class _JobLifecycleMixin:
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_upload=False
+        self._audit_program_upload_fields=None
         self._audit_program_save_consent=False
         self._audit_program_upload_consent=False
         self._kkp_write_consent=False
@@ -1241,6 +1273,7 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_upload=False
+        self._audit_program_upload_fields=None
         self._audit_program_save_consent=False
         self._audit_program_upload_consent=False
         self._kkp_write_consent=False

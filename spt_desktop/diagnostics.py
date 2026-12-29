@@ -476,7 +476,8 @@ ENUMS = {
         'frame_binding', 'view_binding', 'sub_process_binding', 'step_binding',
         'component_binding', 'already_dispatched', 'period', 'papers', 'position',
         'mapping', 'text', 'input', 'receipt', 'reference', 'catalog', 'consent',
-        'stale', 'overlay', 'duplicate', 'lampiran', 'upload_file', 'upload_type',
+        'stale', 'catalog_drift', 'overlay', 'duplicate', 'lampiran',
+        'upload_file', 'upload_type',
         'upload_size', 'upload_changed', 'upload_request', 'upload_duplicate'}),
     'audit_program_catalog_source': frozenset({'bundled', 'local'}),
     'audit_program_catalog_section': frozenset({
@@ -489,6 +490,13 @@ ENUMS = {
     'audit_program_api_outcome': frozenset({'ok', 'rejected', 'http_error', 'malformed',
                                              'token', 'token_expired', 'origin', 'timeout',
                                              'transport', 'too_large', 'response', 'uncertain'}),
+    'audit_program_upload_malformed_reason': frozenset({
+        'result', 'response', 'is_successful', 'error_code', 'error_type',
+        'payload', 'document_type', 'document_type_configuration',
+        'business_process', 'document_status', 'document_classification',
+        'document_originality', 'language', 'version', 'case_binding',
+        'aggregate_identifier', 'document_number', 'file_name',
+    }),
     'audit_program_load_step': frozenset({'navigation', 'frame', 'view', 'routing', 'save', 'readback'}),
     'kkp_api_route': frozenset({'case', 'context', 'list', 'create', 'delete', 'reference', 'period'}),
     'kkp_api_outcome': frozenset({'ok', 'rejected', 'http_error', 'malformed', 'token', 'token_expired',
