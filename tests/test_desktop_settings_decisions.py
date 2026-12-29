@@ -81,6 +81,23 @@ def persisted(path):
     return json.loads((path / 'preferences.json').read_text(encoding='utf-8'))
 
 
+def test_storage_folder_picker_saves_and_resets(settings, monkeypatch):
+    _, app, _, dialog, workspace, _, errors = settings
+    destination = workspace.with_name(workspace.name + '-output')
+    destination.mkdir()
+    monkeypatch.setattr(gui.filedialog, 'askdirectory', lambda **_: str(destination))
+    pick = button(dialog, copy_text('settings.storage_folder.choose'))
+    save = button(dialog, copy_text('settings.widget.simpan'))
+    pick.invoke()
+    assert persisted(workspace)['storage_folder'] == ''
+    save.invoke()
+    assert app.preferences['storage_folder'] == persisted(workspace)['storage_folder'] == str(destination)
+    button(dialog, copy_text('settings.storage_folder.reset')).invoke()
+    save.invoke()
+    assert app.preferences['storage_folder'] == persisted(workspace)['storage_folder'] == ''
+    assert destination.is_dir() and not errors
+
+
 def test_settings_shows_requested_cache_and_login_copy(settings):
     root, app, ctl, dialog, path, writes, errors = settings
     labels = [str(w.cget('text')) for w in widgets(dialog)

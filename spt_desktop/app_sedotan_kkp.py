@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import MergeSedotanStatus
-from .paths import downloads_folder
+from .paths import configured_storage_folder, downloads_folder
 from .runtime import resource_root
 from .ui_copy import copy_text
 from .ui_theme import configure_dialog
@@ -43,8 +43,14 @@ class _SedotanMergeMixin:
     def show_merge_sedotan(self):
         if not self._prepare_tool_scope():
             return
+        try:
+            directory = configured_storage_folder(self.workspace) or downloads_folder()
+        except (OSError, ValueError):
+            messagebox.showerror(copy_text('tools.merge_sedotan'), copy_text('settings.storage_folder.invalid'),
+                                 parent=self.root)
+            return
         scope = filedialog.askdirectory(parent=self.root, title=copy_text('merge_sedotan.scope'),
-                                        initialdir=downloads_folder(), mustexist=True)
+                                        initialdir=directory, mustexist=True)
         if not scope:
             return
         excel = ((copy_text('merge_sedotan.workbook'), '*.xlsx'),)

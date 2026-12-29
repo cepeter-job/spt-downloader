@@ -47,6 +47,7 @@ def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
 
     class App(app_sedotan_kkp._SedotanMergeMixin):
         root = object()
+        workspace = tmp_path / 'private'
 
         def _prepare_tool_scope(self):
             return True

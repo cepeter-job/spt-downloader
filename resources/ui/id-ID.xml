@@ -2,7 +2,14 @@
 <resources language="id-ID">
   <string id="app.title">Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang</string>
   <string id="settings.background.label">jalankan proses sedot di background</string>
-  <string id="results.location_hint">Hasil Sedot berada di folder Downloads Windows</string>
+  <string id="settings.storage_folder.label">Folder Penyimpanan</string>
+  <string id="settings.storage_folder.default">Downloads (bawaan Windows)</string>
+  <string id="settings.storage_folder.choose">Pilih folder…</string>
+  <string id="settings.storage_folder.reset">Gunakan Downloads</string>
+  <string id="settings.storage_folder.help">Berlaku untuk hasil berikutnya. Berkas lama tetap di folder asal.</string>
+  <string id="settings.storage_folder.invalid">Pilih folder penyimpanan yang tersedia di luar folder data privat, atau gunakan Downloads.</string>
+  <string id="settings.storage_folder.unavailable">Folder penyimpanan tidak tersedia. Periksa Pengaturan.</string>
+  <string id="results.location_hint">Hasil sedot disimpan di folder penyimpanan yang dipilih di Pengaturan.</string>
   <string id="app.subtitle">for personal use only</string>
   <string id="app.bugreport">bugreport : sharmila@kemenkeu.go.id</string>
   <string id="selection.confirm">Sedot SPT terpilih</string>
@@ -71,7 +78,7 @@
   <string id="worker.kkp_ews.taxpayer">NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.</string>
   <string id="worker.kkp_ews.period">Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.</string>
   <string id="worker.kkp_ews.collision">Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.</string>
-  <string id="worker.kkp_ews.error">Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.</string>
+  <string id="worker.kkp_ews.error">Unduhan KKP EWS gagal. Periksa akses EWS dan folder penyimpanan.</string>
   <string id="worker.kkp_ews.controller_error">Worker berakhir tanpa hasil KKP EWS terverifikasi.</string>
   <string id="worker.kkp_ews.my_task">Daftar kasus My Task EWS belum dapat diverifikasi.</string>
   <string id="worker.kkp_ews.my_task_empty">Tidak ada kasus aktif di My Task EWS.</string>
@@ -634,7 +641,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.terminal.faktur_partial">PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.</string>
   <string id="worker.terminal.faktur_cancelled">Unduhan detail faktur dihentikan.</string>
   <string id="worker.terminal.faktur_refused">Hasil pencarian atau unduhan Appportal tidak dapat diverifikasi. Proses dihentikan.</string>
-  <string id="worker.terminal.faktur_error">Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.</string>
+  <string id="worker.terminal.faktur_error">Unduhan detail faktur gagal. Periksa akses Appportal dan folder penyimpanan.</string>
   <string id="worker.terminal.start_permission">Worker tidak menerima izin mulai dari GUI.</string>
   <string id="worker.terminal.auth.browser_choice">Pilih Microsoft Edge atau Chrome.</string>
   <string id="worker.terminal.auth.browser_open">Browser tidak dapat dibuka. Pastikan Edge/Chrome terpasang dan profil tidak dipakai.</string>

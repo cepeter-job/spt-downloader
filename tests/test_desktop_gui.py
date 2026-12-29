@@ -91,6 +91,10 @@ def test_storage_folder_persists_and_can_reset_to_downloads(tmp_path):
     app.save_preferences(private, {'storage_folder': str(destination)})
     assert app.load_preferences(private)['storage_folder'] == str(destination)
     assert paths.configured_storage_folder(private) == destination
+    with pytest.raises(paths.StorageFolderError):
+        paths.validate_storage_folder(str(private), private)
+    with pytest.raises(paths.StorageFolderError):
+        paths.validate_storage_folder(str(private.parent), private)
 
     destination.rmdir()
     with pytest.raises(ValueError, match='Folder penyimpanan'):
@@ -100,7 +104,7 @@ def test_storage_folder_persists_and_can_reset_to_downloads(tmp_path):
 
 
 @pytest.fixture
-def controlled_worker(tmp_path,monkeypatch):
+def controlled_worker(tmp_path,monkeypatch,request):
     import io,time,sys
     controller=module('controller')
     state={}
@@ -118,7 +122,12 @@ def controlled_worker(tmp_path,monkeypatch):
     monkeypatch.setenv('HTTPS_PROXY', 'http://proxy.invalid:8080')
     monkeypatch.setenv('SSL_CERT_FILE', str(tmp_path / 'synthetic-corporate-ca.pem'))
     downloads=tmp_path/'Downloads'
-    final=downloads/'SYNTHETIC_RESULT';final.mkdir(parents=True)
+    workspace = tmp_path / 'workspace'
+    custom = getattr(request, 'param', False)
+    destination = tmp_path / 'Custom storage' if custom else downloads
+    final=destination/'SYNTHETIC_RESULT';final.mkdir(parents=True)
+    if custom:
+        module('app').save_preferences(workspace, {'storage_folder': str(destination)})
     (final/'resume.xlsx').write_bytes(b'SYNTHETIC TRANSPORT FIXTURE ONLY, NOT AN EXCEL EXPORT')
     monkeypatch.setattr(controller,'downloads_folder',lambda:downloads)
     monkeypatch.setattr(controller,'ensure_runtime',lambda *a:Path(sys.executable))
@@ -150,7 +159,7 @@ def controlled_worker(tmp_path,monkeypatch):
         assert threading.get_ident()==main_thread
         if event['type']=='terminal':assert state['closed']
         events.append(event)
-    ctl=controller.JobController(tmp_path/'workspace',on_event)
+    ctl=controller.JobController(workspace,on_event)
     ctl.start('0000000000000001','2025')
     deadline=time.monotonic()+2
     while ctl.process is None and time.monotonic()<deadline:
@@ -187,6 +196,21 @@ def test_complete_is_held_until_exit_and_owned_cleanup(controlled_worker):
     assert events[-1]['status']=='COMPLETE' and events[-1]['percent']==100
     assert 'SYNTHETIC_SECRET_STDERR_MUST_NOT_LEAK' not in str(events)
     assert '--npwp' in state['argv'] and 'password' not in str(state['argv'])
+
+
+@pytest.mark.parametrize('controlled_worker', [True], indirect=True)
+def test_custom_storage_root_stays_with_the_authorized_job(controlled_worker):
+    ctl, child, state, events = controlled_worker
+    ctl._prepare_thread.join(2)
+    packet = json.loads(child.stdin.getvalue().splitlines()[0])
+    destination = ctl.root.parent / 'Custom storage'
+    assert packet['storage_folder'] == str(destination)
+    assert str(destination) not in state['argv']
+    module('app').save_preferences(ctl.root, {'storage_folder': ''})
+    child.returncode = 0
+    finish_controller(ctl)
+    assert events[-1]['status'] == 'COMPLETE'
+    assert Path(events[-1]['output']).parent == destination
 
 
 def test_stop_precedence_and_fifteen_second_forced_owned_cleanup(controlled_worker,monkeypatch):

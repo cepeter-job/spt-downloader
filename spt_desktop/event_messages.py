@@ -83,7 +83,7 @@ MESSAGES = {
         'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.', (), False),
     "kkp_ews.error": MessageSpec(
         "worker.kkp_ews.error", 'terminal', 'finished', 'ERROR', "kkp_ews", 'none',
-        'Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.', (), False),
+        'Unduhan KKP EWS gagal. Periksa akses EWS dan folder penyimpanan.', (), False),
     "kkp_ews.controller_error": MessageSpec(
         "worker.kkp_ews.controller_error", 'terminal', '*', 'ERROR', "kkp_ews", 'none',
         'Worker berakhir tanpa hasil KKP EWS terverifikasi.', (), True),
@@ -333,7 +333,7 @@ MESSAGES = {
         "Checkpoint faktur tidak dapat diperbarui.", (), False),
     "terminal.faktur_error": MessageSpec(
         "worker.terminal.faktur_error", "terminal", "finished", "ERROR", "faktur", "none",
-        "Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.", (), False),
+        "Unduhan detail faktur gagal. Periksa akses Appportal dan folder penyimpanan.", (), False),
     "terminal.start_permission": MessageSpec(
         "worker.terminal.start_permission", "terminal", "finished", "BLOCKED", "*", "none",
         "Worker tidak menerima izin mulai dari GUI.", (), False),
@@ -463,6 +463,9 @@ MESSAGES = {
     "controller.setup_failed": MessageSpec(
         "worker.controller.setup_failed", "terminal", "*", "ERROR", "*", "none",
         "Persiapan gagal. Periksa koneksi/proxy, izin workspace, dan kelengkapan resource aplikasi; coba lagi.", (), True),
+    "controller.storage_folder_unavailable": MessageSpec(
+        "settings.storage_folder.unavailable", "terminal", "*", "ERROR", "*", "none",
+        "Folder penyimpanan tidak tersedia. Periksa Pengaturan.", (), True),
     "controller.cancelled": MessageSpec(
         "worker.controller.cancelled", "terminal", "*", "CANCELLED", "*", "none",
         "Dihentikan. Checkpoint lokal dipertahankan.", (), True),

@@ -13,8 +13,9 @@ from . import MergeSedotanStatus, diagnostics
 from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
-                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
-                    kkp_ews_case_parts, valid_kkp_ews_output)
+                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, StorageFolderError,
+                    configured_storage_folder, downloads_folder, kkp_ews_case_parts,
+                    publication_folder, valid_kkp_ews_output)
 from .interaction import REQUEST_OPERATIONS, consume_my_cases_result, read_message, select_records, write_reply
 from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
@@ -887,9 +888,34 @@ class _JobLaunchMixin:
     def _prepare_operation_state(self, operation, start_payload):
         _reset_operation_state(self, operation, start_payload)
 
+    def _worker_start_item(self, job_id, start_payload):
+        command = 'stop' if self._cancel.is_set() else 'start'
+        item = {'command': command, 'job_id': job_id}
+        if command == 'start':
+            if start_payload is not None:
+                item['payload'] = start_payload
+            if self._storage_folder is not None:
+                item['storage_folder'] = str(self._storage_folder)
+        return item
+
+    def _prepare_error(self, job_id, operation, error):
+        cancelled = self._cancel.is_set()
+        if cancelled:
+            message = 'Persiapan dibatalkan.'
+        elif isinstance(error, StorageFolderError):
+            message = 'Folder penyimpanan tidak tersedia. Periksa Pengaturan.'
+        else:
+            message = ('Persiapan gagal. Periksa koneksi/proxy, izin workspace, '
+                       'dan kelengkapan resource aplikasi; coba lagi.')
+        self._enqueue(annotate_message({
+            'job_id': job_id, 'type': 'terminal', 'status': 'CANCELLED' if cancelled else 'ERROR',
+            'percent': 0, 'output': None, 'message': message,
+        }, operation, local=True))
+
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
         self._prepare_operation_state(operation, start_payload)
+        self._storage_folder = None
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -910,6 +936,8 @@ class _JobLaunchMixin:
                                            operation, local=True))
         def prepare():
             try:
+                if operation in ('export', 'faktur', 'kkp_ews', 'kkp_ews_upload'):
+                    self._storage_folder = configured_storage_folder(self.root)
                 with diagnostics.job_context(job_id):
                     reap_profiles(self.root)
                     # Shared runtime preparation is serialized against the
@@ -965,19 +993,13 @@ class _JobLaunchMixin:
                     reader.start()
                 # Stop dapat tiba selama persiapan runtime; izin mulai yang
                 # terlambat tidak boleh menghidupkan kembali pekerjaan itu.
-                command='stop' if self._cancel.is_set() else 'start'
-                start_item = {'command': command, 'job_id': job_id}
-                if command == 'start' and start_payload is not None:
-                    start_item['payload'] = start_payload
+                start_item = self._worker_start_item(job_id, start_payload)
                 process.stdin.write(json.dumps(start_item)+'\n')
                 process.stdin.flush()
-                diagnostics.record('worker.authorized', job_id=job_id, kind=command)
+                diagnostics.record('worker.authorized', job_id=job_id, kind=start_item['command'])
             except Exception as error:
                 diagnostics.record('operation.failed', job_id=job_id, phase='runtime', level='ERROR', error=error)
-                cancelled=self._cancel.is_set()
-                self._enqueue(annotate_message({'job_id':job_id,'type':'terminal','status':'CANCELLED' if cancelled else 'ERROR',
-                    'percent':0,'output':None,'message':'Persiapan dibatalkan.' if cancelled else 'Persiapan gagal. Periksa koneksi/proxy, izin workspace, dan kelengkapan resource aplikasi; coba lagi.'},
-                    operation, local=True))
+                self._prepare_error(job_id, operation, error)
             finally:self._preparing=False
         self._prepare_thread=threading.Thread(target=prepare,daemon=True)
         self._prepare_thread.start()
@@ -1291,7 +1313,8 @@ def _validated_terminal_output(controller, event):
     try:
         path = Path(event['output'])
         output = path if controller.operation == 'kkp_ews' else path.resolve()
-        downloads = downloads_folder().resolve()
+        storage = getattr(controller, '_storage_folder', None)
+        downloads = publication_folder(controller.root, storage, downloads_folder).resolve()
         if controller.operation == 'faktur':
             valid = (_valid_faktur_output(output, downloads, controller.job_id, controller._faktur_scope)
                      and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))

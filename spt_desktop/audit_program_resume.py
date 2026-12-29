@@ -17,7 +17,7 @@ from coretax_browser import CaptureCancelled
 from coretax_resume_layout import summary_scope
 from . import diagnostics
 from .output_windows import locked_file
-from .paths import downloads_folder, kkp_ews_scope, kkp_ews_taxpayer
+from .paths import configured_storage_folder, downloads_folder, kkp_ews_scope, kkp_ews_taxpayer
 
 # 20 rows keep the worst-case chunk line (tax text capped at 100 characters,
 # JSON escaped to at most six characters per source character) safely below
@@ -73,8 +73,8 @@ def _period_from_masa(value):
     return None
 
 
-def resolve_resume_path(npwp, year):
-    """Locate Downloads/<16-digit npwp> - */<year>/resume.xlsx.
+def resolve_resume_path(npwp, year, *, storage_folder=None):
+    """Locate a verified taxpayer/year folder under the desktop output root.
 
     Refuse a missing or ambiguous taxpayer directory and a missing workbook
     instead of guessing which capture the operator meant. The derived
@@ -83,11 +83,11 @@ def resolve_resume_path(npwp, year):
     """
     if not _valid_scope(npwp, year):
         raise ValueError('Lingkup resume tidak valid.')
-    downloads = downloads_folder()
+    downloads = downloads_folder() if storage_folder is None else storage_folder
     matches = [entry for entry in downloads.iterdir()
                if entry.is_dir() and re.fullmatch(re.escape(npwp) + r' - .+', entry.name)]
     if len(matches) != 1:
-        raise ValueError('Folder wajib pajak tidak ditemukan atau ambigu di Downloads.')
+        raise ValueError('Folder wajib pajak tidak ditemukan atau ambigu di folder penyimpanan.')
     taxpayer = kkp_ews_taxpayer(downloads, matches[0])
     scope = kkp_ews_scope(downloads, taxpayer / year)
     path = scope / 'resume.xlsx'
@@ -364,9 +364,10 @@ def _read_mpn_declaration(workbook, scope):
     return {'row': cells[0].row, 'filename': filename}
 
 
-def _read_verified_rows(npwp, year):
+def _read_verified_rows(npwp, year, *, storage_folder=None):
     """Prove the workbook scope, then parse its bounded index rows."""
-    path = resolve_resume_path(npwp, year)
+    path = (resolve_resume_path(npwp, year) if storage_folder is None
+            else resolve_resume_path(npwp, year, storage_folder=storage_folder))
     with locked_file(path) as stream:
         # The ZIP preflight runs on the same locked stream the parse uses,
         # so a concurrent replacement cannot slip between the two opens.
@@ -416,7 +417,7 @@ def _emit_rows(job_id, rows, year_basis, emit, check_cancel):
               'rows': rows[index * CHUNK_ROWS:(index + 1) * CHUNK_ROWS]})
 
 
-def run_resume_reader(npwp, year, job_id, emit, check_cancel):
+def run_resume_reader(npwp, year, job_id, emit, check_cancel, *, workspace=None):
     """Run one read-only resume read and emit its bounded terminal protocol.
 
     Locate the scope-derived resume.xlsx, verify its administrative layout
@@ -428,7 +429,9 @@ def run_resume_reader(npwp, year, job_id, emit, check_cancel):
     diagnostics.record('operation.started', job_id=job_id, operation='resume_reader')
     try:
         check_cancel()
-        rows, year_basis = _read_verified_rows(npwp, year)
+        storage = None if workspace is None else configured_storage_folder(workspace)
+        rows, year_basis = (_read_verified_rows(npwp, year) if storage is None
+                            else _read_verified_rows(npwp, year, storage_folder=storage))
         _emit_rows(job_id, rows, year_basis, emit, check_cancel)
         diagnostics.record('operation.finished', job_id=job_id,
                            operation='resume_reader', status='COMPLETE',
@@ -444,5 +447,5 @@ def run_resume_reader(npwp, year, job_id, emit, check_cancel):
         diagnostics.record('operation.failed', job_id=job_id,
                            operation='resume_reader', level='ERROR', error=error)
         _terminal(emit, job_id, 'ERROR',
-                  'resume.xlsx tidak dapat dibaca. Periksa folder Downloads lalu coba lagi.')
+                  'resume.xlsx tidak dapat dibaca. Periksa folder penyimpanan lalu coba lagi.')
         return 1

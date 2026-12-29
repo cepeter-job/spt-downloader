@@ -1,6 +1,7 @@
 """Resolve Windows user folders without assuming where Downloads lives."""
 import ctypes
 import ctypes.wintypes as wintypes
+import json
 from pathlib import Path
 import re
 import stat
@@ -205,6 +206,53 @@ def workspace_root() -> Path:
 
 def downloads_folder() -> Path:
     return _known_folder(DOWNLOADS)
+
+
+class StorageFolderError(ValueError):
+    """A saved or selected desktop output folder cannot be used."""
+
+
+def validate_storage_folder(value: str, workspace: Path | None = None) -> Path:
+    """Require an existing directory outside the private workspace."""
+    message = 'Folder penyimpanan harus berupa folder yang tersedia dan bukan folder data privat.'
+    if (not isinstance(value, str) or not value or len(value) > 1024
+            or any(ord(char) < 32 for char in value)):
+        raise StorageFolderError(message)
+    path = Path(value)
+    if not path.is_absolute() or '..' in path.parts:
+        raise StorageFolderError(message)
+    try:
+        for component in (path, *path.parents):
+            _ews_directory(component)
+        if workspace is not None:
+            private = Path(workspace).resolve()
+            resolved = path.resolve(strict=True)
+            if resolved.is_relative_to(private) or private.is_relative_to(resolved):
+                raise StorageFolderError(message)
+    except (OSError, ValueError):
+        raise StorageFolderError(message) from None
+    return path
+
+
+def configured_storage_folder(workspace: Path) -> Path | None:
+    """Read the local override. A missing setting uses Windows Downloads."""
+    try:
+        with (Path(workspace) / 'preferences.json').open(encoding='utf-8') as file:
+            preferences = json.load(file)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        raise StorageFolderError('Pengaturan folder penyimpanan tidak dapat dibaca.') from None
+    if not isinstance(preferences, dict):
+        raise StorageFolderError('Pengaturan folder penyimpanan tidak dapat dibaca.')
+    value = preferences.get('storage_folder', '')
+    return None if value == '' else validate_storage_folder(value, workspace)
+
+
+def publication_folder(workspace, override, default):
+    """Recheck a captured output root at the publication boundary."""
+    return default() if override is None else validate_storage_folder(
+        str(override) if isinstance(override, Path) else override, workspace)
 
 
 def safe_taxpayer_name(name: str, max_length: int = 100) -> str:
