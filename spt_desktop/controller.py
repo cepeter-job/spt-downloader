@@ -744,6 +744,25 @@ class _JobLaunchMixin:
             arguments.append('--mpn-scoped-only')
         return self._start_worker(arguments,browser,headless,'export')
 
+    def start_resume(self, source_job_id, browser='msedge', headless=True, *, account=''):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        if browser not in ('msedge', 'chrome'):
+            raise ValueError('Browser tidak valid.')
+        if not isinstance(account, str) or (account and (not account.strip() or len(account) > 256 or '\0' in account)):
+            raise ValueError('Akun login tidak valid; simpan ulang Pengaturan.')
+        if not isinstance(source_job_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', source_job_id):
+            raise ValueError('ID pekerjaan tidak valid.')
+        source = self.root / 'jobs' / source_job_id
+        if not source.is_dir():
+            raise ValueError('Folder pekerjaan tidak ditemukan.')
+        if not (source / 'inventory.json').is_file() or not (source / 'selection.json').is_file():
+            raise ValueError('Berkas pekerjaan tidak lengkap.')
+        arguments = ['--resume-job', source_job_id]
+        if account:
+            arguments.extend(['--account', account])
+        return self._start_worker(arguments, browser, headless, 'export')
+
     def start_faktur(self, npwp, year, browser='msedge', headless=True):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
