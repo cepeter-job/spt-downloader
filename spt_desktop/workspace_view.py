@@ -32,6 +32,7 @@ class WorkspaceView(ttk.Frame):
         self._cases = ()
         self._folder = False
         self._busy = False
+        self.results_generation = 0
 
         header = ttk.Frame(self, style='SPT.Shell.TFrame')
         header.grid(row=0, column=0, sticky='ew', pady=(0, gap))
@@ -121,6 +122,7 @@ class WorkspaceView(ttk.Frame):
         self.stop_button.grid(row=0, column=2, rowspan=2, sticky='e')
 
     def set_cases(self, cases, *, partial, selected_case=None, year=''):
+        self._invalidate_scope()
         self._cases = tuple(cases)
         self.case_picker.configure(values=[label for _, label, _ in self._cases])
         self.case_picker.set('')
@@ -141,6 +143,7 @@ class WorkspaceView(ttk.Frame):
         index = self.case_picker.current()
         if self._busy or index < 0:
             return
+        self._invalidate_scope()
         case, _, hints = self._cases[index]
         self.year.set('')
         self.year_picker.configure(values=tuple(dict.fromkeys((*hints, *_YEARS))))
@@ -150,13 +153,25 @@ class WorkspaceView(ttk.Frame):
     def _year_changed(self, _event):
         index = self.case_picker.current()
         if not self._busy and index >= 0 and self.year.get():
+            self._invalidate_scope()
             self._on_scope(self._cases[index][0], self.year.get())
 
     def _set_scope_controls(self):
         self.case_picker.configure(state='readonly' if self._cases and not self._busy else 'disabled')
         self.year_picker.configure(state='readonly' if self.case_picker.current() >= 0 and not self._busy else 'disabled')
 
-    def set_results(self, folder, statuses):
+    def invalidate_results(self):
+        self.results_generation += 1
+        self.set_results(None, {})
+
+    def _invalidate_scope(self):
+        self.invalidate_results()
+        for button in self.download_buttons.values():
+            button.state(['disabled'])
+
+    def set_results(self, folder, statuses, *, generation=None):
+        if generation is not None and generation != self.results_generation:
+            return
         self._folder = folder is not None
         self.output_path.set(str(folder) if self._folder else copy_text('workspace.outputs_unverified'))
         for key, badge in self.badges.items():
