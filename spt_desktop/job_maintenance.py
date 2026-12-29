@@ -187,6 +187,65 @@ def recent_catalog_facts(root, current_job, year, check_cancel=lambda: None):
     return None
 
 
+def _resume_checkpoints(folder):
+    """Read one candidate's checkpoints under its directory guard."""
+    # Keep worker checkpoint dependencies out of the GUI job-maintenance startup path.
+    from coretax_run_json import RUN_JSON_MAX_BYTES, read_json_checkpoint
+
+    with DirectoryGuard() as guard:
+        guard.include(pruning._checked_ancestors(folder))
+        values = []
+        for name in ('inventory.json', 'selection.json', 'run.json'):
+            with locked_file(folder / name) as handle:
+                value, _ = read_json_checkpoint(
+                    handle, filename=name, max_bytes=RUN_JSON_MAX_BYTES,
+                    other_too_large='Resume checkpoint exceeds the supported size')
+            if not isinstance(value, dict):
+                raise ValueError('Invalid resume checkpoint')
+            values.append(value)
+        return (*values, os.path.getmtime(folder))
+
+
+def _resume_entry(job_id, folder):
+    """Build one resumable-job summary; raise when the folder is ineligible."""
+    inventory, selection, run, checkpoint_time = _resume_checkpoints(folder)
+    if run.get('complete') is True:
+        raise ValueError('Completed job is not resumable')
+    npwp, year = inventory['npwp'], inventory['year']
+    detail_source, selected_ids = selection['detail_source'], selection['selected_ids']
+    if (not isinstance(npwp, str) or type(year) not in (str, int)
+            or not isinstance(detail_source, str)
+            or not isinstance(selected_ids, list)):
+        raise ValueError('Invalid resume checkpoint values')
+    return {'job_id': job_id, 'npwp': npwp, 'year': str(year),
+            'detail_source': detail_source,
+            'selected_count': len(selected_ids),
+            'checkpoint_time': checkpoint_time}
+
+
+def resumable_jobs(root, *, limit=20):
+    """List private job folders whose saved checkpoints can continue detail capture.
+
+    Newest first per the job inventory order. A candidate qualifies only when
+    inventory.json and selection.json exist and run.json is readable with
+    complete not True. Missing, unreadable or malformed evidence skips the
+    candidate; this scan never raises for one job.
+    """
+    try:
+        recent, _ = _job_directories(root)
+    except (OSError, ValueError):
+        return []
+    found = []
+    for _, job_id, folder in recent:
+        if len(found) >= limit:
+            break
+        try:
+            found.append(_resume_entry(job_id, folder))
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            continue
+    return found
+
+
 def _terminal_status(job, deadline, *, evidence=None):
     path = job / TERMINAL
     try:
