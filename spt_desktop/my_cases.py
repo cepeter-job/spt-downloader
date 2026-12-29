@@ -3,9 +3,12 @@ from contextlib import suppress
 import json
 import re
 import time
+from uuid import uuid4
+
+from playwright.sync_api import Error as PlaywrightError
 
 from coretax_browser import CaptureCancelled
-from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX, dispose_owned_document
 from coretax_transport import system_ca_manager
 from .auth import AuthBlocked, CORETAX_ORIGIN, authenticate_owned
 from .interaction import MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, validate_my_case_row, write_my_cases_result
@@ -21,11 +24,44 @@ _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
 _NEXT = 'csm-my-cases-list-grid p-paginator button.p-paginator-next'
 _TIMEOUT_MS = 12_000
 _MAX_PAGE_BYTES = 1024 * 1024
-_START_READ = '''args => {
+_OWNER_HEADER = 'x-spt-case-document'
+_DISPATCH_HEADER = 'x-spt-case-dispatch'
+# Tag only inspected grid POSTs, before the portal can issue its first request.
+# The route holds natural POSTs and strips both local headers from the one forwarded read.
+_MARK_DOCUMENT = '''({pageUrl, listUrl, key, header}) => {
+    if (window !== window.top || location.href !== pageUrl) return;
+    const owner = crypto.randomUUID();
+    Object.defineProperty(document, key, {value: owner});
+    const matches = (method, url) => String(method).toUpperCase() === 'POST' &&
+        new URL(String(url), location.href).href === listUrl;
+    const fetch = window.fetch;
+    window.fetch = function(input, init) {
+        const request = input instanceof Request ? input : null;
+        if (!matches(init?.method ?? request?.method ?? 'GET', request?.url ?? input))
+            return fetch.apply(this, arguments);
+        const headers = new Headers(init?.headers ?? request?.headers);
+        headers.set(header, owner);
+        return fetch.call(this, input, {...init, headers});
+    };
+    const xhr = XMLHttpRequest.prototype;
+    const open = xhr.open, send = xhr.send, setHeader = xhr.setRequestHeader;
+    const listRequests = new WeakSet();
+    xhr.open = function(method, url) {
+        open.apply(this, arguments);
+        if (matches(method, url)) listRequests.add(this);
+        else listRequests.delete(this);
+    };
+    xhr.send = function() {
+        if (listRequests.has(this)) setHeader.call(this, header, owner);
+        return send.apply(this, arguments);
+    };
+}'''
+_START_READ = '''(doc, args) => {
+    if (doc !== document) throw new Error('Case document changed');
     const state = {controller: new AbortController(), result: null};
     const read = (''' + CORETAX_BROWSER_REQUEST + ''');
-    read(args, state.controller).then(result => state.result = result,
-                                     () => state.result = {error: 'transport'});
+    state.pending = read(args, state.controller).then(result => state.result = result,
+                                                    () => state.result = {error: 'transport'});
     return state;
 }'''
 
@@ -104,99 +140,175 @@ def _response_page(response):
     return data.get('TotalRecords'), data.get('Data')
 
 
-def _bounded_response(page, body, correlation, check_cancel):
+def _bounded_response(document, body, correlation, check_cancel, *, dispatch_id=''):
     check_cancel()
     deadline = time.monotonic() + _TIMEOUT_MS / 1000
-    state = page.evaluate_handle(_START_READ, {
+    state = document.evaluate_handle(_START_READ, {
         'origin': CORETAX_ORIGIN, 'documentUrl': _PAGE_URL, 'path': _LIST_URL,
         'tokenPrefix': CORETAX_SESSION_PREFIX, 'method': 'POST', 'body': body,
         'rawResponse': True, 'maxChars': _MAX_PAGE_BYTES, 'timeoutMs': _TIMEOUT_MS,
-        'correlationId': correlation,
+        'correlationId': correlation, 'localCaseDispatch': dispatch_id,
     })
     try:
         while True:
             check_cancel()
             if time.monotonic() >= deadline:
                 raise MyCasesError('Case list response timed out')
-            response = state.evaluate('state => state.result')
+            response = state.evaluate('''async state => {
+                await Promise.race([state.pending, new Promise(resolve => setTimeout(resolve, 25))]);
+                return state.result;
+            }''')
             if response is not None:
                 if response.get('error') == 'timeout':
                     raise MyCasesError('Case list response timed out')
                 return response
-            page.wait_for_timeout(25)
     finally:
-        try:
+        with suppress(Exception):
             state.evaluate('state => state.controller.abort()')
-            state.dispose()
-        except Exception:  # nosec B110 - Navigation already discards the owned document and stream.
-            pass
+        dispose_owned_document(state)
 
 
-def _wait_for_grid_request(page, first, held_request, check_cancel):
-    check_cancel()
-    if first == 0:
-        page.goto(_PAGE_URL, wait_until='domcontentloaded', timeout=_TIMEOUT_MS)
-    else:
-        page.locator(_NEXT).click(timeout=_TIMEOUT_MS)
-    deadline = time.monotonic() + _TIMEOUT_MS / 1000
-    while held_request() is None:
-        check_cancel()
-        if time.monotonic() >= deadline:
-            raise MyCasesError('Owned case list request was not observed')
-        page.wait_for_timeout(25)
+class _CaseGrid:
+    def __init__(self, page, check_cancel):
+        self.page = page
+        self.check_cancel = check_cancel
+        self.key = uuid4().hex
+        self.document = None
+        self.document_id = None
+        self.committed = False
+        self.invalid = False
+        self.first = None
+        self.held = None
+        self.dispatch_id = None
+        self.forwarded = False
+
+    def on_navigation(self, frame):
+        if frame != self.page.main_frame:
+            return
+        if self.committed or frame.url != _PAGE_URL:
+            self.invalid = True
+        self.committed = True
+
+    def check(self):
+        self.check_cancel()
+        if self.invalid:
+            raise MyCasesError('Case list document or request changed')
+
+    def check_document(self):
+        self.check()
+        try:
+            owner = self.document.evaluate(
+                "(doc, key) => doc === document ? doc[key] : null", self.key)
+        except PlaywrightError:
+            self.check()
+            raise MyCasesError('Case list document is unavailable') from None
+        self.check()
+        if not owner or owner != self.document_id:
+            raise MyCasesError('Case list request is from another document')
+
+    def _accept(self, route):
+        self.check()
+        request = route.request
+        headers = request.headers
+        owner = headers.get(_OWNER_HEADER)
+        if (self.first is None or not self.committed or not owner or request.url != _LIST_URL
+                or request.method != 'POST' or request.frame != self.page.main_frame
+                or self.page.url != _PAGE_URL or request.redirected_from is not None
+                or request.resource_type not in ('xhr', 'fetch')):
+            raise MyCasesError('Unsupported case list request')
+        if self.document_id is not None and owner != self.document_id:
+            raise MyCasesError('Case list request is from another document')
+        dispatch_id = headers.get(_DISPATCH_HEADER)
+        body = request.post_data_json
+        if self.held is None and dispatch_id is None and body == _request_body(self.first, []):
+            self.held = route
+            self.document_id = owner
+        elif (self.held is not None and not self.forwarded and self.dispatch_id is not None
+              and dispatch_id == self.dispatch_id and body == _filtered_body(self.first)):
+            self.forwarded = True
+            forwarded_headers = request.all_headers()
+            self.check_document()
+            route.fallback(headers={key: value for key, value in forwarded_headers.items()
+                                    if key not in (_OWNER_HEADER, _DISPATCH_HEADER)})
+        else:
+            raise MyCasesError('Ambiguous case list requests')
+
+    def intercept(self, route):
+        try:
+            self._accept(route)
+        except (CaptureCancelled, PlaywrightError, ValueError):
+            self.invalid = True
+            with suppress(PlaywrightError):
+                route.abort()
+
+    def _wait_for_request(self):
+        deadline = time.monotonic() + _TIMEOUT_MS / 1000
+        while self.held is None:
+            self.check()
+            if time.monotonic() >= deadline:
+                raise MyCasesError('Owned case list request was not observed')
+            self.page.wait_for_timeout(25)
+        self.check_document()
+
+    def read(self, first):
+        self.check()
+        self.first = first
+        self.forwarded = False
+        try:
+            if first == 0:
+                self.page.goto(_PAGE_URL, wait_until='domcontentloaded', timeout=_TIMEOUT_MS)
+                self.check()
+                self.document = self.page.evaluate_handle('() => document')
+            else:
+                self.check_document()
+                self.page.locator(_NEXT).click(timeout=_TIMEOUT_MS)
+            self._wait_for_request()
+            correlation = self.held.request.headers.get('x-correlation-id', '')
+            if correlation and not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', correlation):
+                raise MyCasesError('Invalid case list correlation header')
+            self.dispatch_id = uuid4().hex
+            response = _bounded_response(self.document, _filtered_body(first), correlation,
+                                         self.check_document, dispatch_id=self.dispatch_id)
+            self.check()
+            result = _response_page(response)
+            self.check_document()
+            if not self.forwarded:
+                raise MyCasesError('Case list response is not bound to the owned request')
+            self.held.fulfill(status=200, content_type='application/json', body=response['raw'])
+            self.held = None
+            self.check()
+            return result
+        except PlaywrightError:
+            self.check()
+            raise MyCasesError('Case list browser interaction failed') from None
+        finally:
+            self.first = self.dispatch_id = None
+            if self.held is not None:
+                with suppress(PlaywrightError):
+                    self.held.abort()
+                self.held = None
 
 
 def _read_live(page, check_cancel):
-    def read_page(first):
-        held = None
-        dispatched = False
-        filtered = _filtered_body(first)
-
-        def filter_request(route):
-            nonlocal held, dispatched
-            request = route.request
-            try:
-                check_cancel()
-                if (request.url == _LIST_URL and request.frame == page.main_frame
-                        and page.url == _PAGE_URL and request.method == 'POST'
-                        and request.redirected_from is None):
-                    body = request.post_data_json
-                    if held is None and body == _request_body(first, []):
-                        held = route
-                        return
-                    if held is not None and not dispatched and body == filtered:
-                        dispatched = True
-                        route.fallback()
-                        return
-            except (CaptureCancelled, ValueError):
-                route.abort()
-                return
-            route.abort()
-
-        page.route(_LIST_URL, filter_request)
+    grid = _CaseGrid(page, check_cancel)
+    config = json.dumps({'pageUrl': _PAGE_URL, 'listUrl': _LIST_URL, 'key': grid.key, 'header': _OWNER_HEADER})
+    page.add_init_script(f'({_MARK_DOCUMENT})({config})')
+    navigation, intercept = grid.on_navigation, grid.intercept
+    page.on('framenavigated', navigation)
+    try:
+        page.route(_LIST_URL, intercept)
         try:
-            _wait_for_grid_request(page, first, lambda: held, check_cancel)
-            check_cancel()
-            correlation = held.request.headers.get('x-correlation-id', '')
-            if correlation and not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', correlation):
-                raise MyCasesError('Invalid case list correlation header')
-            # Rebuild the changed body's portal header and stream in the same owned document.
-            response = _bounded_response(page, filtered, correlation, check_cancel)
-            result = _response_page(response)
-            check_cancel()
-            if not dispatched or page.url != _PAGE_URL:
-                raise MyCasesError('Case list response is not bound to the owned request')
-            held.fulfill(status=200, content_type='application/json', body=response['raw'])
-            held = None
+            result = collect_my_cases(grid.read, check_cancel)
+            grid.check_document()
             return result
         finally:
-            if held is not None:
-                with suppress(Exception):
-                    held.abort()
-            page.unroute(_LIST_URL, filter_request)
-            check_cancel()
-
-    return collect_my_cases(read_page, check_cancel)
+            with suppress(PlaywrightError):
+                page.unroute(_LIST_URL, intercept)
+    finally:
+        try:
+            page.remove_listener('framenavigated', navigation)
+        finally:
+            dispose_owned_document(grid.document)
 
 
 def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, playwright_factory):

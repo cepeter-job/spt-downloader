@@ -66,6 +66,7 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
     const headers = {'Accept': 'application/json, text/plain, */*', 'Authorization': type + ' ' + token,
                      'request_from': location.href};
     if (request.correlationId) headers['X-Correlation-Id'] = request.correlationId;
+    if (request.localCaseDispatch) headers['X-SPT-Case-Dispatch'] = request.localCaseDispatch;
     const language = document.cookie.split('; ').find(item => item.startsWith('selectedLanguage='));
     if (language) headers.languageId = language.slice('selectedLanguage='.length);
     let body;

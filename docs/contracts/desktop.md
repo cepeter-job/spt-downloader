@@ -122,7 +122,12 @@ It does not supply or change the scope of an SPT or other tool job.
 
 The worker opens `/case-management/id-ID/my-cases`, applies exact filters
 to each observed list POST, and uses the same document's authenticated
-transport for `/casemanagement/api/caselist/mycases`. It streams up to 1 MiB
+transport for `/casemanagement/api/caselist/mycases`. Each natural request
+must belong to the pinned document. The worker forwards only its uniquely
+marked read, strips the local markers before dispatch, and rechecks document
+ownership before supplying the response to the grid. Navigation, including
+a reload at the same URL, and competing list requests invalidate the refresh.
+The worker streams up to 1 MiB
 per page with a read deadline and honors Stop during the read. It rejects
 access refusals, invalid UTF-8, and ambiguous JSON. The exact `CaseStatus`
 filter value is `In Progress`. Pagination uses the returned total and the

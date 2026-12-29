@@ -48,7 +48,8 @@ def test_refresh_accepts_verified_empty_result():
     }
 
 
-def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser):
+@pytest.mark.parametrize("transport", ["fetch", "xhr"])
+def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, transport):
     cases = importlib.import_module("spt_desktop.my_cases")
     seen = []
     with isolated_context(browser) as context:
@@ -65,26 +66,36 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser):
                     sessionStorage.setItem('cats-angular-clientuser:synthetic',
                         JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
                     const next = document.querySelector('button');
+                    const post = (url, headers, body) => {
+                        if (TRANSPORT === 'fetch')
+                            return fetch(url, {method: 'POST', headers, body}).then(r => r.json());
+                        return new Promise(resolve => {
+                            const xhr = new XMLHttpRequest();
+                            xhr.open('POST', url);
+                            for (const [name, value] of Object.entries(headers))
+                                xhr.setRequestHeader(name, value);
+                            xhr.onload = () => resolve(JSON.parse(xhr.responseText));
+                            xhr.send(body);
+                        });
+                    };
                     async function load(First) {
                         next.disabled = true;
-                        const response = await fetch('/casemanagement/api/caselist/mycases', {
-                            method: 'POST',
-                            headers: {'Content-Type': 'application/json', 'X-Correlation-Id': 'synthetic'},
-                            body: JSON.stringify({First, Rows: 10, SortField: '', SortOrder: 1,
-                                                  Filters: [], LanguageId: 'id-ID'})
-                        });
-                        const {Payload} = await response.json();
+                        const {Payload} = await post('/casemanagement/api/caselist/mycases',
+                            {'Content-Type': 'application/json', 'X-Correlation-Id': 'synthetic'},
+                            JSON.stringify({First, Rows: 10, SortField: '', SortOrder: 1,
+                                            Filters: [], LanguageId: 'id-ID'}));
                         next.disabled = First + 10 >= Payload.TotalRecords;
                     }
                     next.onclick = () => load(10);
                     load(0);
                     </script>
-                """)
+                """.replace("TRANSPORT", json.dumps(transport)))
             elif request.url == cases._LIST_URL:
                 body = request.post_data_json
                 seen.append((body, request.headers.get("x-correlation-id"),
                              request.header_value("authorization") is not None,
-                             request.headers.get("x-dgt-code") is not None))
+                             request.headers.get("x-dgt-code") is not None,
+                             not any(key.startswith("x-spt-case-") for key in request.headers)))
                 rows = [_source_row(f"TEST-{i:03d}") for i in range(body["First"], min(11, body["First"] + 10))]
                 route.fulfill(json={"IsSuccessful": True, "Payload": {"Data": rows, "TotalRecords": 11}})
             else:
@@ -100,9 +111,88 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser):
     ]
     assert seen == [({"First": first, "Rows": 10, "SortField": "", "SortOrder": 1,
                       "Filters": expected_filters, "LanguageId": "id-ID"},
-                     "synthetic", True, True) for first in (0, 10)]
+                     "synthetic", True, True, True) for first in (0, 10)]
     assert result["partial"] is False
     assert [row[2] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(11)]
+
+
+@pytest.mark.parametrize("interruption", ["reload", "duplicate-natural", "competing-filtered"])
+def test_refresh_refuses_interrupted_grid_request(browser, monkeypatch, interruption):
+    from spt_desktop import my_cases as cases
+
+    sent = []
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            if route.request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    window.loadCases = filters => fetch('/casemanagement/api/caselist/mycases', {
+                        method: 'POST', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                              Filters: filters, LanguageId: 'id-ID'})
+                    }).catch(() => {});
+                    window.natural = window.loadCases([]);
+                    </script>
+                """)
+            else:
+                sent.append(route.request.post_data_json)
+                route.fulfill(json={"IsSuccessful": True, "Payload": {"Data": [], "TotalRecords": 0}})
+
+        read = cases._bounded_response
+
+        def interrupt_before_dispatch(*args, **kwargs):
+            if interruption == "reload":
+                page.reload(wait_until="domcontentloaded")
+            else:
+                raced = page.evaluate_handle("filters => ({request: window.loadCases(filters)})",
+                                             [] if interruption == "duplicate-natural"
+                                             else cases._filtered_body(0)["Filters"])
+                try:
+                    raced.evaluate("async state => { await state.request; }")
+                finally:
+                    raced.dispose()
+            return read(*args, **kwargs)
+
+        context.route("**/*", serve)
+        monkeypatch.setattr(cases, "_bounded_response", interrupt_before_dispatch)
+        with pytest.raises(cases.MyCasesError):
+            cases._read_live(page, lambda: None)
+        assert page.evaluate("""() => Promise.race([
+            window.natural.then(() => true),
+            new Promise(resolve => setTimeout(() => resolve(false), 2000)),
+        ])""")
+    assert sent == []
+
+
+def test_abort_failure_still_disposes_handle_and_preserves_stop():
+    from spt_desktop import my_cases as cases
+
+    disposed = []
+    stopped = cases.CaptureCancelled()
+
+    def fail_abort(_):
+        raise RuntimeError("synthetic evaluation failure")
+
+    state = SimpleNamespace(evaluate=fail_abort, dispose=lambda: disposed.append(True))
+    started = []
+
+    def start(*_):
+        started.append(True)
+        return state
+
+    def check_cancel():
+        if started:
+            raise stopped
+
+    document = SimpleNamespace(evaluate_handle=start)
+    with pytest.raises(cases.CaptureCancelled) as caught:
+        cases._bounded_response(document, {}, "", check_cancel)
+    assert caught.value is stopped
+    assert disposed == [True]
 
 
 @pytest.mark.parametrize("status", ["COMPLETE", "CANCELLED", "PARTIAL"])
@@ -143,6 +233,7 @@ def test_owned_case_body_stream_is_bounded_even_without_content_length(browser, 
         context.route("**/*", lambda route: route.fulfill(status=200, body="<html></html>"))
         page = context.new_page()
         page.goto(cases._PAGE_URL)
+        document = page.evaluate_handle("() => document")
         page.evaluate("""mode => {
             sessionStorage.setItem('cats-angular-clientuser:synthetic',
                 JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
@@ -172,12 +263,12 @@ def test_owned_case_body_stream_is_bounded_even_without_content_length(browser, 
 
         if mode == "stopped":
             with pytest.raises(cases.CaptureCancelled):
-                cases._bounded_response(page, {}, "", check_cancel)
+                cases._bounded_response(document, {}, "", check_cancel)
         elif mode == "stalled":
             with pytest.raises(cases.MyCasesError, match="timed out"):
-                cases._bounded_response(page, {}, "", check_cancel)
+                cases._bounded_response(document, {}, "", check_cancel)
         else:
-            result = cases._bounded_response(page, {}, "", check_cancel)
+            result = cases._bounded_response(document, {}, "", check_cancel)
             assert result.get("error") == error
             if error is None:
                 assert result["raw"] == '{"IsSuccessful":true}'
