@@ -305,6 +305,7 @@ def test_main_window_tools_are_direct_buttons(window):
         copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
         copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
         copy_text('tools.audit_program'): app.view.audit_program_button,
+        copy_text('tools.merge_sedotan'): app.view.merge_sedotan_button,
     }
     assert tuple(app.view._tool_buttons) == tuple(expected.values())
     assert all(button.cget('text') in expected for button in app.view._tool_buttons)
