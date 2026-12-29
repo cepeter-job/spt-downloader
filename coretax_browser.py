@@ -5055,18 +5055,22 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
-            # DOM fallback reads the live page: refuse closed/unowned pages
-            # and re-verify the selected return. URL alone is insufficient
-            # (a closed page keeps its last URL; a remounted page at the same
-            # URL is not the fresh selected document). Recovery goes through
-            # the collector's verified View boundary on the next attempt;
-            # here the record stays PARTIAL with used='none'.
+            # DOM fallback reads the live page. Refuse closed/unowned pages,
+            # foreign URLs, and every binding-lost manifest: URL alone cannot
+            # prove the original selected document is still bound (a closed
+            # page keeps its last URL; a remounted same-URL page is a new
+            # document). Recovery goes through the collector's verified View
+            # boundary on a fresh attempt; here the record stays PARTIAL
+            # with used='none' and later records continue.
             page_closed = False
             try:
                 page_closed = bool(page.is_closed())
             except Exception:
                 page_closed = True
+            binding_lost = 'binding-lost' in manifest.get('reasons', [])
             try:
+                if binding_lost:
+                    raise RuntimeError('Detail page binding lost before DOM fallback; refused')
                 if page_closed:
                     raise RuntimeError('Detail page is closed; DOM fallback refused')
                 verify_detail_url(page.url, list_taxpayer_id(record['list_url']),
@@ -5079,7 +5083,6 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                           'detail_source': audit}
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 return result
-            _report_attachment_fallback(capture, corporate)
             dom_progress = _attachment_fallback_progress(capture, corporate, masa, check_cancel)
             options = {'l9_expected_totals': totals} if totals else {}
             if dom_progress is not None:

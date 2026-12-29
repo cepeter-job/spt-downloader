@@ -134,9 +134,11 @@ def test_safe_masa_without_projection_still_uses_dom_and_reports_native_ineligib
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
-def test_binding_lost_manifest_with_safe_packets_falls_back_only_after_reverify(monkeypatch, tax):
-    # Binding loss voids custody; safe accepted packets still validate, and
-    # DOM runs only because the live page re-verifies as the selected return.
+def test_binding_lost_manifest_never_falls_back_even_at_matching_url(monkeypatch, tax):
+    # Binding loss voids custody. Even an open page back at the matching
+    # URL does not prove the original selected document is still bound, so
+    # DOM is refused: PARTIAL with used='none', no capture_detail call.
+    # Safe accepted packets still ran negative validation on the way here.
     manifest = {'complete': False, 'reasons': ['binding-lost']}
     calls = []
     def dom(*args, **kwargs):
@@ -146,8 +148,10 @@ def test_binding_lost_manifest_with_safe_packets_falls_back_only_after_reverify(
     monkeypatch.setattr(browser, 'capture_detail', dom)
     result = browser._hybrid_detail(_Page(_valid_detail_url(tax)), selected(tax), SCOPE,
                                     None, Capture([packet(tax)], manifest=manifest), 10, None)
-    assert calls == ['dom']
-    assert result['detail_source']['used'] == 'dom'
+    assert calls == []
+    assert result['capture_complete'] is False
+    assert result['sections'] == []
+    assert result['detail_source']['used'] == 'none'
     # Stub never runs the observer, so forms stay unavailable; the binding
     # loss itself is recorded in the capture manifest reasons.
     assert result['detail_source']['source_reason'] == 'forms_unavailable'
@@ -192,6 +196,29 @@ def test_binding_lost_closed_page_at_matching_url_never_reads_dom(monkeypatch, t
     assert result['capture_complete'] is False
     assert result['sections'] == []
     assert result['detail_source']['used'] == 'none'
+
+
+def test_stop_at_hybrid_fallback_boundary_emits_no_reset_and_no_dom(monkeypatch):
+    # Single cancellation-aware dispatch: Stop at the fallback boundary
+    # raises before any reset reporter or DOM read.
+    class Stop(Exception):
+        pass
+    def stop():
+        raise Stop
+    calls = []
+    def dom(*args, **kwargs):
+        calls.append('dom')
+        return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
+                'attachments': [], 'errors': []}
+    monkeypatch.setattr(browser, 'capture_detail', dom)
+    resets = []
+    capture = Capture([packet('PPN')])
+    capture.masa_api_first = True
+    capture.report_masa_attachment_fallback = lambda: resets.append('masa')
+    with pytest.raises(Stop):
+        browser._hybrid_detail(_Page(_valid_detail_url('PPN')), selected('PPN'), SCOPE,
+                               None, capture, 10, stop)
+    assert resets == [] and calls == []
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
