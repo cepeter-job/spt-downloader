@@ -765,7 +765,8 @@ def test_my_task_scan_refuses_empty_and_invalid_lists():
         def evaluate(self, script, payload):
             return self.reply
 
-    with pytest.raises(EwsRefused, match='my_task_empty'):
+    # One declared page with no rows contradicts the pagination convention.
+    with pytest.raises(EwsRefused, match='my_task'):
         kkp_ews.list_my_task_cases(Page({'result': [], 'totalPages': 1, 'totalRows': 0}), lambda: None)
     with pytest.raises(EwsRefused, match='my_task_empty'):
         kkp_ews.list_my_task_cases(Page({'result': [], 'totalPages': 0, 'totalRows': 0}), lambda: None)
@@ -820,6 +821,45 @@ def test_my_task_scan_refuses_pagination_drift_and_malformed_years():
             {'result': [row(CASE_ID)], 'totalPages': 2, 'totalRows': 2},
             {'result': [row('b' * 24)], 'totalPages': 2, 'totalRows': 3},
         ]), lambda: None, page_size=1)
+    # Two full pages cannot satisfy a declared single row: pages must equal
+    # ceil(totalRows / pageSize), so this counterexample is refused outright.
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [row(CASE_ID), row('b' * 24)], 'totalPages': 2, 'totalRows': 1},
+        ]), lambda: None, page_size=2)
+    # A page count that cannot hold the declared rows is refused.
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [row(CASE_ID), row('b' * 24)], 'totalPages': 2, 'totalRows': 5},
+        ]), lambda: None, page_size=2)
+    # The explicit empty convention (pages == 0, totalRows == 0, no rows)
+    # verifies but is reported as an empty My Task list.
+    with pytest.raises(EwsRefused, match='my_task_empty'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [], 'totalPages': 0, 'totalRows': 0},
+        ]), lambda: None)
+    # A declared empty list that still carries rows is refused.
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [row(CASE_ID)], 'totalPages': 0, 'totalRows': 0},
+        ]), lambda: None)
+    # Hex case variants of the same identity are duplicates.
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [row(CASE_ID), row('B' * 24, CASE_UUID.upper())],
+             'totalPages': 1, 'totalRows': 2},
+        ]), lambda: None)
+    # A repeated UUID paired with a different Mongo id is a contradiction.
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [row(CASE_ID), row('c' * 24)], 'totalPages': 1, 'totalRows': 2},
+        ]), lambda: None)
+    # A repeated Mongo id paired with a different UUID is a contradiction.
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [row(CASE_ID), row(CASE_ID, '22222222-3333-4444-8555-666666666666')],
+             'totalPages': 1, 'totalRows': 2},
+        ]), lambda: None)
     # A summary with a mismatched case identity is never offered.
     page = Page([
         {'result': [row(CASE_ID)], 'totalPages': 1, 'totalRows': 1},

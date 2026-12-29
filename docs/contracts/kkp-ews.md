@@ -5,6 +5,21 @@
 **Download KKP EWS** is a read-only compact tool job. Its job-owned browser follows configured headless mode and uses existing Satu Kemenkeu sign-in with visible manual challenge handling. It opens `https://ews.intranet.pajak.go.id/mytask`, reads the active My Task list through the case-bound `my-task` GET and each case's `detail-assignment` GET (taxpayer name and tax year only), then shows the operator a case selection consisting of the verified WP name and tax year. Only the confirmed My Task URL is opened as the bound case. Use only case-bound EWS detail-assignment GET and original download-file GET. Keep URL/case IDs, account, session
 token, literal filenames and workbook contents out of diagnostics and process
 arguments. Preserve original `.xlsm` bytes, request downloads by exact `originFile` basename, and record literal `originFile` in `monitor.xlsx`; rename each saved workbook on disk to `<Masa Pajak>.xlsm` from parsed `taxPeriodCode` (resolve same-folder collisions by tax label and minimal numeric suffix, keep validated `originFile` if `taxPeriodCode` absent or unparsed).
+
+The My Task scan is the case source. `my-task` pagination must be internally
+consistent: `totalPages` and `totalRows` stay stable across pages, pages equal
+`ceil(totalRows / pageSize)` with the endpoint's explicit empty convention
+(`totalPages == 0` only with `totalRows == 0` and no rows), every page delivers
+its exact promised share, and the collected rows total exactly `totalRows`.
+Each row's canonical UUID (`caseID`) and Mongo id (`caseId`) are unique
+independently after casefolding, so hex case variants and contradictory
+re-pairings are refusals, never candidates. `caseStatus` is shape-validated
+only (non-empty, bounded, no control characters): the endpoint's status
+vocabulary is not contract-verified, so the scan does not filter on it; the
+active-case guarantee comes from the My Task queue itself, and any case whose
+summary cannot be verified is dropped, with an empty verified set refusing the
+scan (`my_task_empty` / `my_task`) rather than being shown as a complete
+inventory.
 Derive eligible EWS captions from shared KKP Generator TAXES and refreshed/bundled object catalog; translate known EWS aliases into fixed tax folders. Never infer Badan currency or duplicate shared PPh 26 object. Preserve final/non-final monitor labels and include PPnBM under PPN. Refuse ambiguous catalog captions, unsafe names and Windows destination collisions before downloading.
 
 Derive taxpayer identity from unique rendered NPWP (16 digits) and Nama WP on bound case. For Informasi Penugasan layout, accept only visible readonly/disabled inputs semantically bound or immediately adjacent to exact labels, with no competing label or duplicate control ID. Require both independently bound controls in that layout. Refuse missing or conflicting identity, guessed 16th digit, or distinct raw names sanitizing to same directory. Diagnostics record fixed field states and source shape without values.

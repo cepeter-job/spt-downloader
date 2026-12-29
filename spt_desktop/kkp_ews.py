@@ -1262,8 +1262,38 @@ def _my_task_year(reply):
     return None
 
 
+def _my_task_row(row):
+    """Validate one My Task row and return its case URL with canonical keys."""
+    if (not isinstance(row, dict) or not isinstance(row.get('caseStatus'), str)
+            or not row['caseStatus'].strip() or len(row['caseStatus']) > 64
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in row['caseStatus'])
+            or not isinstance(row.get('caseID'), str)
+            or not isinstance(row.get('caseId'), str)):
+        raise EwsRefused('my_task')
+    url = _my_task_case_url(row['caseID'], row['caseId'])
+    return url, row['caseID'].casefold(), row['caseId'].casefold()
+
+
+def _my_task_page_reply(reply, page_size, total_pages, total_rows):
+    """Validate one my-task page reply and return its consistent totals."""
+    pages, rows = reply.get('totalPages'), reply.get('result')
+    count = reply.get('totalRows')
+    if (type(pages) is not int or not 0 <= pages <= _MAX_MYTASK_PAGES
+            or type(count) is not int or not 0 <= count <= _MAX_MYTASK_CASES
+            or not isinstance(rows, list) or len(rows) > page_size
+            or (total_pages > 1 and pages != total_pages)
+            or (total_rows is not None and count != total_rows)):
+        raise EwsRefused('my_task')
+    # The endpoint declares an empty list as pages == 0; otherwise pages
+    # must be exactly ceil(count / page_size), so partial or contradictory
+    # listings never verify.
+    if (count == 0) != (pages == 0) or (pages and pages != -(-count // page_size)):
+        raise EwsRefused('my_task')
+    return max(pages, 1), count, rows
+
+
 def _my_task_case_refs(page, page_size, check_cancel):
-    cases, seen = [], set()
+    cases, uuids, ids = [], {}, {}
     total_pages, total_rows, number = 1, None, 1
     while number <= total_pages:
         if number > _MAX_MYTASK_PAGES:
@@ -1272,31 +1302,25 @@ def _my_task_case_refs(page, page_size, check_cancel):
             'caseUrl': _MYTASK_URL, 'page': number, 'pageSize': page_size,
             'byteLimit': _MYTASK_BYTE_LIMIT, 'timeout': _REQUEST_TIMEOUT_MS,
         }, check_cancel)
-        pages, rows = reply.get('totalPages'), reply.get('result')
-        count = reply.get('totalRows')
-        if (type(pages) is not int or not 0 <= pages <= _MAX_MYTASK_PAGES
-                or type(count) is not int or not 0 <= count <= _MAX_MYTASK_CASES
-                or not isinstance(rows, list) or len(rows) > page_size
-                or (pages == 0 and rows) or (total_pages > 1 and pages != total_pages)
-                or (total_rows is not None and count != total_rows)):
-            raise EwsRefused('my_task')
-        total_pages, total_rows = max(pages, 1), count
-        expected = page_size if number < total_pages else max(count - (total_pages - 1) * page_size, 0)
+        total_pages, total_rows, rows = _my_task_page_reply(
+            reply, page_size, total_pages, total_rows)
+        expected = page_size if number < total_pages else max(total_rows - (total_pages - 1) * page_size, 0)
         if len(rows) != expected:
             raise EwsRefused('my_task')
         for row in rows:
-            if (not isinstance(row, dict) or not isinstance(row.get('caseStatus'), str)
-                    or not row['caseStatus'].strip() or len(row['caseStatus']) > 64
-                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in row['caseStatus'])):
+            url, uuid_key, id_key = _my_task_row(row)
+            # Canonical UUID and Mongo id uniqueness are enforced
+            # independently, so hex case variants and contradictory
+            # re-pairings of the same identity cannot pass twice.
+            if uuid_key in uuids or id_key in ids:
                 raise EwsRefused('my_task')
-            url = _my_task_case_url(row.get('caseID'), row.get('caseId'))
-            if url in seen:
-                raise EwsRefused('my_task')
-            seen.add(url)
-            if len(seen) > _MAX_MYTASK_CASES:
+            uuids[uuid_key], ids[id_key] = id_key, uuid_key
+            if len(ids) > _MAX_MYTASK_CASES:
                 raise EwsRefused('my_task')
             cases.append((url, row.get('assignmentDocNumber')))
         number += 1
+    if len(cases) != total_rows:
+        raise EwsRefused('my_task')
     if not cases:
         raise EwsRefused('my_task_empty')
     return cases
