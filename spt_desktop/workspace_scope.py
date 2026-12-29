@@ -34,16 +34,11 @@ def _require_idle(active):
         raise RuntimeError('Lingkup kerja tidak dapat diubah selama pekerjaan berjalan.')
 
 
-def _case_values(row):
-    if isinstance(row, list) and len(row) == 5:
-        npwp, name, years, number, step = row
-        if not isinstance(years, str) or len(years) > 512:
-            raise ValueError('Invalid case year hints')
-        candidates = tuple(years.split(', ')) if years else ()
-        if any(scope_errors(npwp, year) for year in candidates):
-            raise ValueError('Invalid case year hints')
-        return [npwp, name, number, step], tuple(dict.fromkeys(candidates))
-    return row, ()
+def _normalize_case_row(row):
+    if isinstance(row, list) and len(row) == 4:
+        npwp, name, number, step = row
+        return [npwp, name, '', number, step]
+    return row
 
 
 @dataclass(frozen=True)
@@ -58,9 +53,10 @@ class WorkspaceSelection:
             raise ValueError('Invalid verified case result')
         if set(result) != {'rows', 'partial'}:
             raise ValueError('Invalid verified case result')
-        entries = [_case_values(row) for row in result['rows']]
-        validate_my_cases_result({'rows': [row for row, _ in entries], 'partial': result['partial']})
-        cases = tuple(WorkspaceCase(*row, years) for row, years in entries)
+        rows = [_normalize_case_row(row) for row in result['rows']]
+        validate_my_cases_result({'rows': rows, 'partial': result['partial']})
+        cases = tuple(WorkspaceCase(npwp, name, number, step, tuple(years.split(', ')) if years else ())
+                      for npwp, name, years, number, step in rows)
         scope = self.scope if self.scope and self.scope.case in cases else None
         return WorkspaceSelection(cases, result['partial'], scope)
 
