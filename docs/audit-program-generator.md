@@ -192,11 +192,18 @@ The first tab holds the case link and case metadata.
   local `.pdf`, `.doc` or `.docx` file (max 512 MB), review the private
   confirmation (case, taxpayer, filename, size, SHA-256, label) and confirm.
   The upload button is disabled while the editor is not live-loaded or a job is
-  active. Existing Coretax attachment rows are preserved when posting.
+  active. Live Coretax attachment identities from the load packet appear in the
+  table above the label field; malformed, legacy and duplicate-aggregate rows
+  are preserved untouched and not listed. Select one listed row and click
+  **Hapus Lampiran** to stage its deletion locally (enabled only after a
+  successful live load and a row selection). The row disappears from the table
+  and the status reports the staged count; no request is sent and existing
+  Coretax attachment rows are preserved when posting unless staged for deletion.
 - The worker pins and re-reads the selected file by handle, refuses a
-  pre-existing same-name `Lampirans` row or an unverifiable existing aggregate
-  identifier (present-but-empty or duplicated) before confirmation and again
-  before dispatch (`BLOCKED`, zero writes), sends one captured
+  pre-existing `Lampirans` row for the selected file (same basename or the
+  server-renamed `<stem>_DN<digits>.<suffix>` name) or an unverifiable existing
+  aggregate identifier (present-but-empty or duplicated) before confirmation and
+  again before dispatch (`BLOCKED`, zero writes), sends one captured
   `POST /documentmanagement/api/upload/newupload` request from the bound form
   iframe, and on acknowledgement re-reads and rebinds the record immediately
   before Simpan. The full pre-upload `Data`, identity, and route must be
@@ -205,27 +212,47 @@ The first tab holds the case link and case metadata.
   sends one complete Simpan call appending the new response-correlated
   `Lampirans` row, then reads the form back and requires exactly one uniquely
   correlated new row with all pre-existing rows and protected fields unchanged.
+  A completed upload invalidates loaded provenance so the Lampiran table and
+  posting baseline refresh only through a fresh live load.
 - The uploaded bytes, local path, and session token never reach logs, events,
   diagnostics or Python diagnostics; only the fixed confirmation fields cross
   the worker/controller packet. A clear server refusal is `BLOCKED`; uncertain
   or post-acknowledgement failures are `PARTIAL` with a do-not-reupload
   caution. No upload endpoint is guessed.
+- Staged deletions are persisted only through **Posting KKP ke Coretax**. The
+  captured Coretax trash action itself sends zero requests and removes the row
+  locally; the normal Simpan call with the remaining `Lampirans` list is the
+  only write. When deletions are staged, the post confirmation dialog shows
+  their count and the affirmative reply carries their exact identities
+  (`document_number`, `filename`, `aggregate_id`, `fingerprint` for the complete
+  row). The worker verifies those identities against both the pre-consent and
+  post-consent form reads, then removes only rows matching all three fields,
+  the case-insensitive GUID and the complete-row fingerprint with exactly one
+  match; a stale, changed-field or ambiguous identity refuses before dispatch
+  with the stale-form `BLOCKED` message. A refused staged-deletion post
+  invalidates loaded provenance and requires a fresh live load before another
+  post. Read-back must equal the post-removal rows and all other preserved
+  fields; mismatch is `PARTIAL`. Successful posting clears the staged deletions;
+  a fresh live load, template load, changed case link or provenance
+  invalidation also clears them, while declining the confirmation keeps them
+  staged.
 - **Attachment Notes** is still a local draft note, introduced by the tab's
   **Catatan lokal** banner copy. The payload builder does not
-  send it; original Coretax rows are preserved when the payload is built. Live
-  load does not fill this text area.
+  send it; non-deleted Coretax rows are preserved when the payload is built.
+  Live load does not fill this text area.
 
 ### Bottom buttons
 
 - **All action buttons wait for live load.** Before a successful **Muat Data
   Live Coretax** commits, every action button (template, load template, sync,
-  suggest, row/document actions, upload, save draft, post) and the left section
-  navigator are disabled; only **Muat Data Live Coretax** is enabled, plus
+  row/document actions, upload, delete attachment, save draft, post)
+  and the left section navigator are disabled; only **Muat Data Live Coretax**
+  is enabled, plus
   **Hentikan Proses** while a job is active. The sole exception is a live-load
   mapping refusal: when Coretax returns a reference or working-paper type
   missing from the active catalog, the editor preserves the visible draft,
   invalidates live-load provenance and enables only **Sync Data Coretax**
-  alongside **Muat Data Live Coretax**. All edit, template, suggestion,
+  alongside **Muat Data Live Coretax**. All edit, template,
   row/document, upload, save and post actions stay disabled until a successful
   live load; a successful sync exits mapping recovery and the operator runs
   **Muat Data Live Coretax** again. A template load, changed case link, failed
@@ -251,7 +278,9 @@ The first tab holds the case link and case metadata.
   default selection: the display-only listbox shows it, and no post can happen
   until a fresh live load binds the editor to the live record.
 - **Muat Data Live Coretax**: validates the case link, asks for confirmation
-  when there are unsaved changes, then starts the application-owned worker. The
+  when there are unsaved draft changes (entering the case link alone does not
+  trigger the discard prompt, so the first live load starts without a warning),
+  then starts the application-owned worker. The
   worker uses the **jalankan proses sedot di background** setting: headless
   when enabled, visible when disabled. The worker logs in through the
   application session, binds the case page and form iframe, reads the record
@@ -307,51 +336,6 @@ The first tab holds the case link and case metadata.
   operator to run **Sync Data Coretax** first. After a live-load mapping
   refusal, **Sync Data Coretax** is the only enabled non-load action; after
   the refresh, run **Muat Data Live Coretax** again to bind the editor.
-- **Saran dari Data**: active only after a successful live load; optional
-  advisory suggestions from data the application already downloaded. It never posts. The suggestion logic reads
-  no workbook itself: the GUI process is stdlib/Tk-only and must not import
-  openpyxl, so the window takes an injectable `resume_reader(receive)`
-  callable returning already-parsed resume index rows. In production the
-  callable runs a local read-only resume-reader worker (no browser, no
-  Coretax write) off the Tk thread: the worker derives the
-  `Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
-  scope with the shared safe directory checks, inspects the archive's
-  expanded ZIP member sizes on the same locked file stream that openpyxl
-  then parses, verifies its administrative layout against the requested
-  NPWP/year plus the declared record count against the physical rows
-  present and one row past the declared extent (physical data there
-  refuses), and streams the parsed index rows
-  back in verified chunks that carry the workbook's year basis; the
-  collector derives one consistent basis from the chunks (the terminal
-  carries none). The editor's Stop and close paths cancel and reap an
-  in-flight read, shared runtime preparation is serialized with normal
-  jobs through a cancel-aware lock wait that re-checks cancellation after
-  acquiring, the reader re-checks Stop and the deadline after runtime
-  preparation and before spawning, and one overall deadline bounds the
-  whole read including a cancellation-aware terminal wait and drain.
-  Without a
-  resolvable resume.xlsx, a scope mismatch, or any worker failure, the
-  action reports the suggest error as before (a failed read is an explicit
-  failure outcome, not a silent discard). With rows, the dialog lists
-  one suggestion per reviewed tax type (PPh Badan, PPh 21-26, PPN,
-  Unifikasi), present or missing, with the recorded return type and flags
-  for masa with amendments or per-year gaps; submission-basis receipts
-  present no masa gaps, and the mapping is a reviewed heuristic, not Coretax
-  evidence. The dialog is a tracked editor dialog whose lifecycle
-  synchronizes the state machine's dialog flag: while it is open, other
-  editor actions are refused. The dialog visibly states the source scope
-  (local workbook NPWP, year basis, source year, target period, and loaded
-  case link when one is bound) and requires an explicit confirmation
-  checkbox before Apply; the source is the local resume workbook, not a
-  Coretax-verified taxpayer identity. Apply re-verifies the scope captured
-  at suggest time (the operator NPWP/year actually read, the loaded case
-  link with the actual case_url and period field values, and the catalog
-  object) and refuses a changed scope, edited case link/period, different
-  catalog, or missing confirmation with a fixed status message; a fresh
-  successful load of the same case re-validates Apply. The rows are advisory
-  only: acknowledging them never changes the display-only working-paper
-  selection, which follows the loaded live record (or the catalog default
-  prefill on a blank inbound record).
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write
@@ -416,16 +400,18 @@ Both working-paper selection lists must match; known codes are mapped back to
 display labels, and unknown codes are refused. A non-empty Normal plan or
 description collection for an unselected working paper, or a malformed
 borrow-document collection, is also refused so mapping does not silently lose
-rows. General position rows, change rows, taxpayer identity, attachments, and
-the business-process/attachment local notes are not changed by this mapping.
-The Coretax **Simpan** payload is built only from the loaded record and overlays
-the reviewed draft fields, including borrow-document rows. Before dispatch, the
-worker compares a canonical digest of every loaded field the posting overwrites
-(period range, working-paper selections, plan, description, borrow-document,
-revision, and taxpayer-identity fields) against the fresh form record, both
-before the confirmation dialog and again immediately after it, and refuses a
-changed record as BLOCKED; the confirmation dialog reports
-added/removed/changed row counts for the overlay fields. The
+rows. General position rows, change rows, taxpayer identity, non-deleted
+attachments, and the business-process/attachment local notes are not changed by
+this mapping. The Coretax **Simpan** payload is built only from the loaded record
+and overlays the reviewed draft fields, including borrow-document rows, while
+removing only Lampirans rows staged for deletion by exact live identity. Before
+dispatch, the worker compares a canonical digest of every loaded field the
+posting overwrites (period range, working-paper selections, plan, description,
+borrow-document, revision, and taxpayer-identity fields) against the fresh form
+record, both before the confirmation dialog and again immediately after it, and
+refuses a changed record as BLOCKED; the confirmation dialog reports
+added/removed/changed row counts for the overlay fields and the staged Lampiran
+deletion count. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
 **Simpan** call, exposed through **Posting KKP ke Coretax** with explicit
 confirmation, one dispatch, and read-back verification.

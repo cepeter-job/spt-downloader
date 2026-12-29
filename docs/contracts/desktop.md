@@ -140,17 +140,43 @@ headers; the worker never reads Authorization or Cookie headers. The worker
 rechecks document ownership before supplying the response to the grid.
 Navigation, including a reload at the same URL, and competing list requests
 invalidate the refresh.
+
+Only after a list page passes cardinality, total, exact-filter, required-field,
+case-number, and canonical unique `AggregateIdentifier` admission may the same
+owned document issue read-only
+`/casemanagement/api/caseprocessingrequest/getcaseprocessingrequests` queries
+for that page's rows. Its `CaseIdentifier` is the admitted list row's
+`AggregateIdentifier`; the body uses empty `Filters`, `Rows: 10`, empty sort
+fields, `SortOrder: 1`, `LanguageId: id-ID`, and bounded `First` offsets. Each
+processing response row must bind `CaseAggregateIdentifier` to the requested
+case identifier; a missing or mismatched identity refuses the refresh. The
+worker reads the embedded processing-request form's `TaxPeriodCode`, validates
+the observed 8-digit DDMMYYYY period shape, and keeps its final four-digit year.
+It follows stable processing totals and offsets and unique
+`ProcessingRequestIdentifier` values; short, inconsistent, duplicate, or
+over-bound inventories mark the result PARTIAL instead of COMPLETE. Detail
+queries run sequentially and honor Stop and document ownership. Year stays
+blank when no processing request or valid period is available. Processing
+identifiers, full period codes, AggregateIdentifier values, and detail response
+values never cross the private result channel.
+
 The worker streams up to 1 MiB
 per page with a read deadline and honors Stop during the read. It rejects
-access refusals, invalid UTF-8, and ambiguous JSON. The exact `CaseStatus`
-filter value is `In Progress`. Pagination uses the returned total and the
-portal's Next control. Only the four displayed fields cross the job-bound private channel:
-`MainTaxpayerTIN`, `MainTaxpayerName`, `CaseNumber`, and `WorkflowStep`.
-Preserve their literal values and portal order. Require a 16-digit NPWP,
-distinct case numbers, and bounded, nonblank captions without control
-characters. If the response count does not reconcile with the total, show
-verified rows with an incomplete status.
-An empty list is verified only when the bound response reports zero.
+access refusals, invalid UTF-8, ambiguous JSON, identity mismatches, and
+document-ownership changes. The exact `CaseStatus` filter value is
+`In Progress`. List pagination uses the returned total and the portal's
+Next control; an off-filter, oversized, duplicate, or invalid-identifier
+page is not enriched. Only the five displayed values cross the job-bound
+private channel, in panel order: `MainTaxpayerTIN`, `MainTaxpayerName`,
+derived tax year, `CaseNumber`, and `WorkflowStep`. Preserve the four list
+values literally and their portal order; the year is derived only from a
+validated `TaxPeriodCode` suffix or is blank. Require a 16-digit NPWP,
+distinct case numbers and canonical case identifiers, bounded captions,
+and nonblank values except the optional year, without control characters.
+A nonblank year must be `YYYY` or comma-separated unique `YYYY` values.
+If list or processing inventory cannot be completely reconciled, show
+verified rows with an incomplete status. An empty list is verified only
+when the bound response reports zero.
 
 Display results after worker exit and cleanup. Cap each refresh at 50 pages
 of 10 rows and mark limited results incomplete. Keep case values out of command

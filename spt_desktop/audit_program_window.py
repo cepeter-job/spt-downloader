@@ -13,7 +13,8 @@ import tkinter.ttk as ttk
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
     borrow_document_label, borrow_document_options, draft_to_record,
-    duplicate_position_key, load_packet_draft, load_template, next_free_position,
+    duplicate_position_key, load_packet_draft, load_packet_lampirans, load_template,
+    next_free_position,
     position_choice_options, position_label, reconcile_draft_catalog,
     resolve_borrow_document, resolve_position_value, save_draft, save_template,
     validate_case_url, validate_document, validate_draft,
@@ -21,7 +22,6 @@ from .audit_program import (
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .audit_program_state import AuditProgramEditorState, Phase
-from .audit_program_suggest import suggest_from_resume
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_dialog, dip_to_px
 
@@ -398,7 +398,6 @@ class _AuditProgramLayout:
         for widget, control, selected in (
                 (self.load_button, 'load', False),
                 (self.sync_button, 'sync', False),
-                (self.suggest_button, 'suggest', False),
                 (self.template_button, 'template', False),
                 (self.load_template_button, 'load_template', False),
                 (self.save_button, 'save', False),
@@ -422,7 +421,8 @@ class _AuditProgramLayout:
         self.notebook.state(editor_state)
         # The paper listbox is display-only for its whole life (disabled at
         # creation); no phase changes that.
-        for table in (self.position_table, self.uraian_table, self.document_table):
+        for table in (self.position_table, self.uraian_table, self.document_table,
+                      self.attachment_table):
             table.state(editor_state)
         for box in self.notes.values():
             box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
@@ -434,6 +434,7 @@ class _AuditProgramLayout:
         self._update_position_selection()
         self._update_uraian_selection()
         self._update_document_selection()
+        self._update_attachment_selection()
 
     def _set_loading(self, active):
         if active:
@@ -464,21 +465,55 @@ class _AuditProgramSections:
 
     def _make_attachments_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        ttk.Label(panel, text=copy_text('audit_program.section.attachments_note'),
-                  style='SPT.TLabel', wraplength=self._px(640)).grid(
-            row=0, column=0, sticky='nw', pady=(0, self._px(8)))
+        ttk.Label(panel, text=copy_text('audit_program.section.live_lampirans'),
+                  style='SPT.TLabel').grid(row=0, column=0, sticky='w', pady=(0, self._px(6)))
+        table_frame = ttk.Frame(panel, style='SPT.Card.TFrame')
+        table_frame.grid(row=1, column=0, sticky='nsew', pady=(self._px(6), self._px(8)))
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+        panel.rowconfigure(1, weight=2)
+        self.attachment_table = ttk.Treeview(
+            table_frame, columns=('document', 'filename'), show='headings',
+            selectmode='browse', style='SPT.Dialog.Treeview', height=4)
+        for name, width in (('document', 200), ('filename', 400)):
+            self.attachment_table.heading(
+                name, text=copy_text(f'audit_program.attachment.{name}'))
+            self.attachment_table.column(
+                name, width=self._px(width), minwidth=self._px(100))
+        vertical = ttk.Scrollbar(table_frame, command=self.attachment_table.yview)
+        horizontal = ttk.Scrollbar(table_frame, orient='horizontal',
+                                   command=self.attachment_table.xview)
+        self.attachment_table.configure(yscrollcommand=vertical.set,
+                                        xscrollcommand=horizontal.set)
+        self.attachment_table.grid(row=0, column=0, sticky='nsew')
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
         ttk.Label(panel, text=copy_text('audit_program.field.attachment_number'),
-                  style='SPT.TLabel').grid(row=1, column=0, sticky='w', pady=(self._px(6), 0))
+                  style='SPT.TLabel').grid(row=2, column=0, sticky='w', pady=(self._px(6), 0))
         self.attachment_label_entry = ttk.Entry(
             panel, textvariable=self.attachment_label, width=32, style='SPT.TEntry')
-        self.attachment_label_entry.grid(row=2, column=0, sticky='ew')
+        self.attachment_label_entry.grid(row=3, column=0, sticky='ew')
         self._attachment_inputs = (self.attachment_label_entry,)
         actions = ttk.Frame(panel, style='SPT.Card.TFrame')
-        actions.grid(row=3, column=0, sticky='w', pady=(self._px(8), self._px(8)))
+        actions.grid(row=4, column=0, sticky='w', pady=(self._px(8), self._px(8)))
         self.upload_attachment_button = self._button(
             actions, 'audit_program.upload_attachment', self._upload_attachment)
         self.upload_attachment_button.pack(side='left')
-        self.notes['attachments'] = self._text_area(panel, 'attachments', 4, colspan=1)
+        self.delete_attachment_button = self._button(
+            actions, 'audit_program.delete_attachment', self._delete_selected_attachment)
+        self.delete_attachment_button.pack(side='left', padx=(self._px(8), 0))
+
+        def update_selection(_event=None):
+            enabled = self._state.control_enabled(
+                'delete_attachment',
+                selected=bool(self.attachment_table.selection()))
+            self.delete_attachment_button.state(
+                ['!disabled'] if enabled else ['disabled'])
+
+        self._update_attachment_selection = update_selection
+        self.attachment_table.bind('<<TreeviewSelect>>', update_selection)
+        update_selection()
+        self.notes['attachments'] = self._text_area(panel, 'attachments', 5, colspan=1)
 
 
 class _AuditProgramDocuments:
@@ -750,7 +785,7 @@ class _AuditProgramPositions:
 
     def _editor_dialog_open(self):
         open_dialog = (self._position_editor_open() or self._uraian_editor_open())
-        for tracked in (self._document_dialog, self._suggestion_dialog):
+        for tracked in (self._document_dialog,):
             if not open_dialog and tracked is not None:
                 tracked.lift()
                 tracked.focus_lastfor().focus_set()
@@ -1081,19 +1116,6 @@ class _AuditProgramLoadControl:
     """Own accepted/refused Stop and terminal receipt reconciliation."""
 
     def _stop_loading(self):
-        if self._state.phase is Phase.RESUME_READING:
-            accepted = False
-            if self._stop_load is not None:
-                try:
-                    accepted = self._stop_load() is True
-                except (OSError, RuntimeError, ValueError):
-                    accepted = False
-            if accepted:
-                self._set_loading(False)
-                self.status.set(copy_text('audit_program.suggest.cancelled'))
-                return True
-            self.stop_button.state(['!disabled'])
-            return False
         if not self._load_active:
             return False
         accepted = False
@@ -1137,8 +1159,13 @@ class _AuditProgramLoadControl:
             if self._post_draft is not None:
                 self._paper_order = self._post_draft.working_papers
                 self._baseline = self._post_draft
+            self._drop_staged_lampirans()
         elif status in ('PARTIAL', 'ERROR') or (
                 status == 'CANCELLED' and self._post_confirmed):
+            self._invalidate_loaded()
+        elif status == 'BLOCKED' and self._pending_lampiran_deletions:
+            # A refused staged deletion is stale or ambiguous; require a fresh
+            # live load before another post instead of retrying the same stage.
             self._invalidate_loaded()
         self._post_draft = None
         self._post_confirmed = False
@@ -1147,8 +1174,10 @@ class _AuditProgramLoadControl:
 
     def _finish_upload(self, event, message):
         status = event.get('status')
-        if status in ('PARTIAL', 'ERROR') or (
+        if status == 'COMPLETE' or status in ('PARTIAL', 'ERROR') or (
                 status == 'CANCELLED' and self._upload_confirmed):
+            # A completed upload adds a live Lampirans row; reload to refresh
+            # displayed identities and the stale-write baseline.
             self._invalidate_loaded()
         self._upload_confirmed = False
         if isinstance(message, str):
@@ -1241,259 +1270,6 @@ class _AuditProgramTemplates:
         self.status.set(copy_text('audit_program.template_loaded'))
 
 
-class _AuditProgramSuggestions:
-    """Suggest Pos-pos SPT rows from the captured resume data.
-
-    The reader runs off the Tk thread: ``_resume_reader(receive)`` starts
-    one bounded read and later delivers ``receive(npwp, year, rows,
-    year_basis)`` exactly once on the Tk thread — ``(npwp, year, rows,
-    year_basis)`` on success or ``(npwp, year, None, None)`` as an explicit
-    failure outcome that is reported as the suggest error. The pending read
-    and the opened dialog are bound to the editor provenance captured at
-    suggest time: the operator NPWP/year actually read (via the scope
-    probe), the loaded case link with the actual case_url and period field
-    values, the catalog object, and monotonic scope/provenance generations.
-    The case URL alone never proves the taxpayer — a changed operator scope,
-    an edited case link or period, a different catalog, or an intervening
-    reload refuse; restoring an old value does not roll back its generation.
-    The received NPWP/year must also match the captured read scope. Stale
-    arrivals and stale Apply refuse instead of touching a draft that moved on.
-    """
-
-    def _suggest_from_data(self):
-        if not self._allowed('suggest'):
-            return
-        if self._resume_reader is None:
-            self.status.set(copy_text('audit_program.suggest_unavailable'))
-            return
-        self.status.set('')
-        self._state.begin_resume_read()
-        self._apply_editor_state()
-        try:
-            scope = self._resume_reader(self._receive_suggestions)
-        except (OSError, ValueError):
-            self._set_loading(False)
-            self.status.set(copy_text('audit_program.suggest.error'))
-            return
-        # year_basis is added when the verified rows arrive (_receive_suggestions).
-        scope_generation = scope[2] if len(scope) > 2 else 0
-        self._suggest_scope = (scope[0], scope[1], self._case_provenance(),
-                               self._catalog, None, scope_generation,
-                               self._provenance_generation)
-
-    def _case_provenance(self):
-        """Return the case identity the suggestions were produced for.
-
-        The loaded case link alone does not prove the taxpayer: the actual
-        case_url and period field values are bound too. Every write to those
-        fields advances the provenance generation, so editing a value and
-        restoring it, or reloading the same case, still refuses the old
-        suggestion until a fresh read and confirmation are made.
-        """
-        return (self._loaded_case_url, self.fields['case_url'].get(),
-                self.fields['period_start'].get(), self.fields['period_end'].get())
-
-    def _suggest_scope_current(self):
-        """Return whether the scope bound at suggest time still matches."""
-        scope = self._suggest_scope
-        if scope is None:
-            return False
-        if self._resume_scope is not None:
-            current_scope = self._resume_scope()
-            if (current_scope[0], current_scope[1]) != scope[:2]:
-                return False
-            if len(current_scope) >= 3 and len(scope) >= 6 and current_scope[2] != scope[5]:
-                return False
-        if len(scope) >= 7 and scope[6] != self._provenance_generation:
-            return False
-        return scope[2] == self._case_provenance() and scope[3] is self._catalog
-
-    def _receive_suggestions(self, npwp, year, rows, year_basis):
-        try:
-            alive = self.winfo_exists()
-        except tk.TclError:
-            return
-        if not alive:
-            return
-        if self._state.phase is Phase.RESUME_READING:
-            self._set_loading(False)
-        scope = self._suggest_scope
-        if scope is None or (npwp, year) != scope[:2]:
-            return
-        if self._state.busy or not self._suggest_scope_current():
-            # Stale result: the editor closed, the scope moved, or another
-            # phase started.
-            return
-        if rows is None:
-            # Explicit failure outcome from the reader: report the error
-            # instead of silently treating it as a stale arrival.
-            self.status.set(copy_text('audit_program.suggest.error'))
-            return
-        if scope is not None:
-            self._suggest_scope = (*scope[:4], year_basis, *scope[5:])
-        suggestions = suggest_from_resume(rows, catalog=self._catalog,
-                                          year_basis=year_basis)
-        if not suggestions:
-            self.status.set(copy_text('audit_program.suggest.none'))
-            return
-        self._show_suggestions(suggestions)
-
-
-class _AuditProgramSuggestionDialog:
-    """Render suggestion rows, source confirmation and Apply behavior."""
-
-    def _suggestion_note(self, suggestion):
-        parts = []
-        if not suggestion.present:
-            parts.append(copy_text('audit_program.suggest.note.missing'))
-        if suggestion.return_type:
-            parts.append(format_text('audit_program.suggest.note.return',
-                                     return_type=suggestion.return_type))
-        if suggestion.amendments:
-            parts.append(copy_text('audit_program.suggest.note.amendments'))
-        if suggestion.gaps:
-            parts.append(copy_text('audit_program.suggest.note.gaps'))
-        return '; '.join(parts)
-
-    def _suggestion_scope_values(self):
-        """Return the visible source/target scope values for the dialog."""
-        scope = self._suggest_scope
-        if scope is None:
-            return None
-        npwp, year, provenance, _catalog, year_basis, _scope_generation, _provenance_generation = scope
-        loaded_case_url, case_url, period_start, period_end = provenance
-        basis_key = 'audit_program.suggest.year_basis.' + (year_basis or 'period')
-        return {
-            'npwp': npwp,
-            'year': year,
-            'year_basis': copy_text(basis_key),
-            'period_start': period_start,
-            'period_end': period_end,
-            'case_url': case_url or loaded_case_url or '',
-        }
-
-    def _suggestion_scope_line(self):
-        """Return the visible source-scope confirmation for the dialog.
-
-        Built from the scope recorded at suggest time: the operator NPWP/year
-        the rows were read for, plus the loaded case link when one was bound.
-        """
-        values = self._suggestion_scope_values()
-        if values is None:
-            return ''
-        if values['case_url']:
-            return format_text('audit_program.suggest.scope_case', **values)
-        scope_values = {key: value for key, value in values.items() if key != 'case_url'}
-        return format_text('audit_program.suggest.scope', **scope_values)
-
-    def _bind_suggestion_dialog_close(self, dialog):
-        def release_editor(event):
-            if event.widget is dialog:
-                self._suggestion_dialog = None
-                try:
-                    self._editor_dialog_open()
-                except tk.TclError:
-                    # Root teardown may already have destroyed the editor.
-                    pass
-
-        dialog.bind('<Destroy>', release_editor)
-
-    def _apply_suggestions(self, dialog, confirmed):
-        # Like every tracked dialog, Apply re-verifies the captured scope
-        # against the CURRENT editor state: the same main-window NPWP/year,
-        # the same loaded case link, the same catalog object and an idle
-        # phase. Any drift refuses the apply and closes the dialog.
-        if self._state.busy or not self._suggest_scope_current():
-            self.status.set(copy_text('audit_program.suggest.stale'))
-            dialog.destroy()
-            return
-        # The source is the operator's local resume workbook (NPWP/year
-        # basis), not a Coretax-verified taxpayer identity. Applying is a
-        # local draft action only, but it still requires an explicit
-        # confirmation that the shown source and target period match.
-        if not confirmed.get():
-            self.status.set(copy_text('audit_program.suggest.confirm_required'))
-            return
-        # The selection is display-only: the suggestion rows are advisory and
-        # never change the working-paper selection, which follows the loaded
-        # live record (or the catalog default before a live load).
-        self.status.set(copy_text('audit_program.suggest.applied'))
-        dialog.destroy()
-
-    def _suggestion_listbox(self, body, suggestions):
-        listbox = tk.Listbox(body, width=1, height=6, selectmode='multiple',
-                             exportselection=False, font='SPTBody')
-        for suggestion in suggestions:
-            listbox.insert('end', format_text(
-                'audit_program.suggest.row', tax=suggestion.tax,
-                paper=suggestion.working_paper,
-                note=self._suggestion_note(suggestion)))
-        for index in range(len(suggestions)):
-            listbox.selection_set(index)
-        listbox.grid(row=2, column=0, sticky='nsew', pady=(self._px(6), 0))
-        return listbox
-
-    def _show_suggestions(self, suggestions):
-        dialog = tk.Toplevel(self)
-        self._suggestion_dialog = dialog
-        # Like every tracked dialog, creation and destruction synchronize the
-        # state machine's dialog flag so action_allowed assertions hold.
-        self._editor_dialog_open()
-        self._bind_suggestion_dialog_close(dialog)
-        dialog.transient(self)
-        dialog.title(copy_text('audit_program.suggest.title'))
-        configure_dialog(dialog, self, size_dip=(620, 430))
-        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
-        body.pack(fill='both', expand=True)
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(2, weight=1)
-        ttk.Label(body, text=copy_text('audit_program.suggest.note'), style='SPT.TLabel',
-                  wraplength=self._px(460)).grid(row=0, column=0, sticky='w')
-        # The operator sees the provenance the suggestions were produced for;
-        # Apply re-validates it against the current window state below.
-        ttk.Label(body, text=self._suggestion_scope_line(), style='SPT.TLabel',
-                  wraplength=self._px(460)).grid(row=1, column=0, sticky='w')
-        listbox = self._suggestion_listbox(body, suggestions)
-        scope_values = self._suggestion_scope_values() or {}
-        confirmed = tk.BooleanVar(self, False)
-        has_case_url = bool(scope_values.get('case_url'))
-        confirm_key = ('audit_program.suggest.confirm_case'
-                       if has_case_url
-                       else 'audit_program.suggest.confirm')
-        confirm_values = {
-            'npwp': scope_values.get('npwp', ''),
-            'year': scope_values.get('year', ''),
-            'year_basis': scope_values.get('year_basis', ''),
-            'period_start': scope_values.get('period_start', ''),
-            'period_end': scope_values.get('period_end', ''),
-            'case_url': scope_values.get('case_url', ''),
-        }
-        if not has_case_url:
-            confirm_values.pop('case_url', None)
-        confirm_frame = ttk.Frame(body, style='SPT.Card.TFrame')
-        confirm_frame.grid(row=3, column=0, sticky='we', pady=(self._px(8), 0))
-        confirm_frame.columnconfigure(1, weight=1)
-        confirm_check = ttk.Checkbutton(confirm_frame, variable=confirmed,
-                                        style='SPT.TCheckbutton')
-        confirm_check.grid(row=0, column=0, sticky='nw')
-        confirm_label = ttk.Label(
-            confirm_frame,
-            text=format_text(confirm_key, **confirm_values),
-            style='SPT.TLabel', wraplength=self._px(430))
-        confirm_label.grid(row=0, column=1, sticky='w', padx=(self._px(6), 0))
-        confirm_label.bind('<Button-1>',
-                           lambda _event: confirmed.set(not confirmed.get()))
-
-        controls = ttk.Frame(body, style='SPT.Card.TFrame')
-        controls.grid(row=4, column=0, sticky='e', pady=(self._px(8), 0))
-        self._button(controls, 'tools.close', dialog.destroy).pack(
-            side='left', padx=(0, self._px(8)))
-        self._button(controls, 'audit_program.suggest.apply',
-                     lambda: self._apply_suggestions(dialog, confirmed),
-                     primary=True).pack(side='left')
-        dialog.bind('<Escape>', lambda _event: dialog.destroy())
-
-
 class _AuditProgramLoad:
     """Stage, verify and commit one live-loaded draft."""
 
@@ -1503,16 +1279,15 @@ class _AuditProgramLoad:
         self._loaded_case_url = None
         self._loaded_digest = None
         self._loaded_overlay = None
+        self._live_lampirans = []
+        self._pending_lampiran_deletions = []
+        self._show_attachments()
         self._apply_editor_state()
 
     def _enter_mapping_recovery(self):
         self._invalidate_loaded()
         self._state.enter_mapping_recovery()
         self._apply_editor_state()
-
-    def _provenance_changed(self, *_args):
-        self._provenance_generation += 1
-        self._case_changed(*_args)
 
     def _case_changed(self, *_args):
         if self._live_loaded and self.fields['case_url'].get() != self._loaded_case_url:
@@ -1613,17 +1388,20 @@ class _AuditProgramLoad:
         self._staged_accepted = False
         self._staged_digest = None
         self._staged_overlay = None
+        self._staged_lampirans = ()
         self._load_start_snapshot = None
 
     def stage_loaded(self, packet):
         try:
             draft = load_packet_draft(packet, catalog=self._catalog)
+            lampirans = load_packet_lampirans(packet)
         except AuditDraftError:
             self.status.set(copy_text('audit_program.error.load'))
             return False
         self._staged_draft = draft
         self._staged_digest = packet.get('digest')
         self._staged_overlay = packet.get('overlay')
+        self._staged_lampirans = lampirans
         self._staged_accepted = False
         return True
 
@@ -1647,16 +1425,15 @@ class _AuditProgramLoad:
         self._state.exit_recovery()
         self._state.exit_mapping_recovery()
         self._draft_catalog = self._catalog
-        # A live reload repopulates the same visible values, but it is still
-        # a new provenance generation: an old suggestion dialog/checkbox must
-        # not be re-accepted against the freshly loaded draft.
-        self._provenance_generation += 1
         if not draft.working_papers:
             # A blank inbound record is a new program: the display-only
             # selection shows the documented catalog default prefill, so the
             # new-program workflow keeps a valid postable draft.
             draft = replace(draft, working_papers=self._working_papers())
         self._populate(draft)
+        self._live_lampirans = [dict(row) for row in self._staged_lampirans]
+        self._pending_lampiran_deletions = []
+        self._show_attachments()
         self._state.set_live_loaded(True)
         self._loaded_case_url = draft.case_url
         self._loaded_digest = self._staged_digest
@@ -1734,6 +1511,10 @@ class _AuditProgramPosting:
                 if not any(position.working_paper == paper
                            for position in draft.positions)),
             empty_borrow=0 if draft.documents_to_borrow else 1)
+        if self._pending_lampiran_deletions:
+            body += '\n\n' + copy_text(
+                'audit_program.post_confirm_lampiran',
+                count=len(self._pending_lampiran_deletions))
         body += '\n\n' + copy_text('audit_program.post_confirm_local')
         if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
                                    parent=self, default='no'):
@@ -1748,11 +1529,62 @@ class _AuditProgramPosting:
                 self.status.set(copy_text('audit_program.error.save'))
             return {'confirm': False}
         self._post_confirmed = True
-        return {'confirm': True, 'draft': record}
+        reply = {'confirm': True, 'draft': record}
+        if self._pending_lampiran_deletions:
+            reply['lampiran_deletions'] = [
+                dict(row) for row in self._pending_lampiran_deletions]
+        return reply
 
 
 class _AuditProgramUploads:
-    """Operator-selected Lampiran upload with private hash confirmation."""
+    """Operator-selected Lampiran upload and staged live-row deletion."""
+    def _show_attachments(self):
+        self.attachment_table.delete(*self.attachment_table.get_children())
+        pending = {
+            row['aggregate_id'].lower()
+            for row in self._pending_lampiran_deletions}
+        for index, row in enumerate(self._live_lampirans):
+            if row['aggregate_id'].lower() in pending:
+                continue
+            self.attachment_table.insert(
+                '', 'end', iid=str(index),
+                values=(row['document_number'], row['filename']))
+        self._update_attachment_selection()
+
+    def _delete_selected_attachment(self):
+        if not self._allowed('delete_attachment'):
+            return
+        selected = self.attachment_table.selection()
+        if not selected:
+            return
+        try:
+            index = int(selected[0])
+        except (TypeError, ValueError):
+            return
+        if not 0 <= index < len(self._live_lampirans):
+            return
+        row = self._live_lampirans[index]
+        key = row['aggregate_id'].lower()
+        if any(item['aggregate_id'].lower() == key
+               for item in self._pending_lampiran_deletions):
+            return
+        self._pending_lampiran_deletions.append(dict(row))
+        self._show_attachments()
+        self.status.set(copy_text(
+            'audit_program.delete_staged',
+            count=len(self._pending_lampiran_deletions)))
+
+    def _drop_staged_lampirans(self):
+        if self._pending_lampiran_deletions:
+            dropped = {
+                row['aggregate_id'].lower()
+                for row in self._pending_lampiran_deletions}
+            self._live_lampirans[:] = [
+                row for row in self._live_lampirans
+                if row['aggregate_id'].lower() not in dropped]
+            self._pending_lampiran_deletions = []
+        self._show_attachments()
+
     def _upload_attachment(self):
         if not self._allowed('upload_attachment'):
             return
@@ -1812,11 +1644,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
                          _AuditProgramPositionDialogs, _AuditProgramUraian,
                          _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramUploads,
                          _AuditProgramTemplates,
-                         _AuditProgramSuggestions, _AuditProgramSuggestionDialog,
                          _AuditProgramLoad, tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
-                 start_save=None, start_upload=None, catalog=None, catalog_loader=None, year=None,
-                 resume_reader=None, resume_scope=None):
+                 start_save=None, start_upload=None, catalog=None, catalog_loader=None, year=None):
         super().__init__(root)
         self.title(copy_text('tools.audit_program'))
         self.scale = configure_dialog(self, root, size_dip=(990, 650))
@@ -1829,10 +1659,6 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._catalog = catalog or load_bundled_catalog()
         self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader
-        self._resume_reader = resume_reader
-        self._resume_scope = resume_scope
-        self._suggest_scope = None
-        self._provenance_generation = 0
         self._state = AuditProgramEditorState()
         self._post_draft = None
         self._post_confirmed = False
@@ -1844,6 +1670,9 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._staged_accepted = False
         self._staged_digest = None
         self._staged_overlay = None
+        self._staged_lampirans = ()
+        self._live_lampirans = []
+        self._pending_lampiran_deletions = []
         self._load_start_snapshot = None
         self.protocol('WM_DELETE_WINDOW', self._close_requested)
         self.status = tk.StringVar(self)
@@ -1855,7 +1684,6 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._position_dialog = None
         self._uraian_dialog = None
         self._document_dialog = None
-        self._suggestion_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
@@ -1874,9 +1702,6 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.load_template_button.pack(side='left', padx=(0, self._px(8)))
         self.sync_button = self._button(buttons, 'audit_program.sync_catalog', self._sync_catalog)
         self.sync_button.pack(side='left')
-        self.suggest_button = self._button(buttons, 'audit_program.suggest',
-                                           self._suggest_from_data)
-        self.suggest_button.pack(side='left', padx=(self._px(8), 0))
         self.stop_button = self._button(buttons, 'action.stop', self._stop_loading)
         self.save_button = self._button(buttons, 'audit_program.save', self._save, primary=True)
         self.save_button.state(['disabled'])
@@ -1905,11 +1730,10 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.notebook.pack(side='left', fill='both', expand=True)
         self.notebook.enable_traversal()
         self._provenance_traces = []
-        for field_name in ('case_url', 'period_start', 'period_end'):
-            variable = self.fields[field_name]
-            token = variable.trace_add('write', self._provenance_changed)
-            self._provenance_traces.append((variable, token))
-        self._case_trace = self._provenance_traces[0][1]
+        variable = self.fields['case_url']
+        token = variable.trace_add('write', self._case_changed)
+        self._provenance_traces.append((variable, token))
+        self._case_trace = token
         self.bind('<Destroy>', self._release_case_trace, add='+')
         default_year = (str(year) if isinstance(year, (str, int))
                         and re.fullmatch(r'[0-9]{4}', str(year)) else str(date.today().year))
@@ -1955,7 +1779,11 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
     def allow_discard(self):
         if self._editor_dialog_open():
             return False
-        return (not self._catalog_recovery and self._snapshot() == self._baseline) or (
+        current = self._snapshot()
+        unchanged = (
+            not self._catalog_recovery
+            and replace(current, case_url=self._baseline.case_url) == self._baseline)
+        return unchanged or (
             messagebox.askyesno(self.title(), copy_text('audit_program.discard'),
                                 parent=self, default='no'))
 
