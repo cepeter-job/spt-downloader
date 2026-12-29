@@ -36,6 +36,7 @@ from .kkp_catalog import save_catalog
 from .kkp_ews import run_kkp_ews, run_kkp_ews_upload
 from .kkp_runtime_probe import monitor as kkp_runtime_monitor
 from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
+from .my_cases import run_my_cases
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
@@ -629,6 +630,7 @@ def main(argv=None):
     tool.add_argument('--kkp-ews', action='store_true')
     tool.add_argument('--kkp-ews-upload', action='store_true')
     tool.add_argument('--audit-program', action='store_true')
+    tool.add_argument('--my-cases', action='store_true')
     tool.add_argument('--resume-reader', action='store_true')
     parser.add_argument('--resume-npwp')
     parser.add_argument('--resume-year')
@@ -644,7 +646,7 @@ def main(argv=None):
         parser.error('--resume-npwp/--resume-year require --resume-reader')
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
-    if not (args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program
+    if not (args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program or args.my_cases
             or args.resume_reader):
         try:validate_scope(args.npwp,args.year)
         except ValueError:return 1
@@ -653,6 +655,8 @@ def main(argv=None):
 
 
 def _operation_name(args):
+    if getattr(args, 'my_cases', False):
+        return 'my_cases'
     if getattr(args, 'resume_reader', False):
         return 'resume_reader'
     if getattr(args, 'audit_program', False):
@@ -669,6 +673,9 @@ def _operation_name(args):
 
 
 def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled):
+    if getattr(args, 'my_cases', False):
+        return run_my_cases(start_payload, args.root, args.job_id, args.browser, not args.visible,
+                            emit, check_cancel, playwright_factory)
     if getattr(args, 'resume_reader', False):
         return run_resume_reader(args.resume_npwp, args.resume_year, args.job_id,
                                  emit, check_cancel)
@@ -711,6 +718,7 @@ def _authorized(args):
                         else ('case', 'overwrite') if kkp_ews
                         else ('audit_program', 'audit_program_save',
                               'audit_program_upload') if audit_program
+                        else () if operation == 'my_cases'
                         else ('selection', 'overwrite'))
     start_payload = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
@@ -736,7 +744,7 @@ def _authorized(args):
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
             if item.get('command')=='start':
-                if (kkp or kkp_ews or kkp_ews_upload or audit_program) and not started.is_set():
+                if (kkp or kkp_ews or kkp_ews_upload or audit_program or operation == 'my_cases') and not started.is_set():
                     start_payload = item.get('payload')
                 started.set()
             elif item.get('command')=='stop':

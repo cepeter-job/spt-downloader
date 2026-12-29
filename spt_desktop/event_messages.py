@@ -469,6 +469,9 @@ MESSAGES = {
     "controller.unverified_exit": MessageSpec(
         "worker.controller.unverified_exit", "terminal", "*", "ERROR", "*", "none",
         "Worker berakhir tanpa hasil terverifikasi; checkpoint lokal dipertahankan.", (), True),
+    "controller.my_cases_result_invalid": MessageSpec(
+        "my_cases.error", "terminal", "*", "ERROR", "my_cases", "none",
+        "Daftar kasus belum dapat dimuat. Coba lagi.", (), True),
     "controller.output_invalid": MessageSpec(
         "worker.controller.output_invalid", "terminal", "*", "ERROR", "*", "none",
         "Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.", (), True),
@@ -805,7 +808,7 @@ def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool
 
 
 def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, local: bool) -> bool:
-    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program')
+    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program', 'my_cases')
             or spec.local != local or spec.operation not in ('*', operation)):
         return False
     if (event.get('type') != spec.kind or event.get('status') != spec.status

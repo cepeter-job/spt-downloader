@@ -35,7 +35,8 @@ def shell():
             on_faktur=lambda: calls.append('faktur'), on_mpn=lambda: calls.append('mpn'),
             on_kkp=lambda: calls.append('kkp'), on_kkp_ews=lambda: calls.append('kkp_ews'),
             on_kkp_ews_upload=lambda: calls.append('kkp_ews_upload'),
-            on_audit_program=lambda: calls.append('audit_program'))
+            on_audit_program=lambda: calls.append('audit_program'),
+            on_my_cases=lambda: calls.append('my_cases'))
         view.pack(fill='both', expand=True)
         root.geometry('1120x800')
         settle(root)
@@ -76,6 +77,26 @@ def test_shell_has_one_real_heading_and_action_buttons(shell):
     assert calls == ['kkp_ews_upload']
     view.start_button.invoke()
     assert calls == ['kkp_ews_upload', 'start']
+
+
+def test_my_cases_reflows_with_literal_rows_and_refresh_is_locked_during_jobs(shell):
+    root, view, calls = shell
+    root.geometry(f'{view.px(1120)}x{view.px(800)}')
+    settle(root)
+    assert int(view.my_cases_panel.grid_info()['column']) == 2
+    view.my_cases_refresh.invoke()
+    assert calls == ['my_cases']
+    view.set_busy(True)
+    view.my_cases_refresh.invoke()
+    assert calls == ['my_cases']
+    view.show_my_cases('partial', [['0000000000001234', 'Synthetic', 'TEST-001', 'Synthetic step']])
+    root.geometry(f'{view.px(620)}x{view.px(640)}')
+    settle(root)
+    assert int(view.my_cases_panel.grid_info()['row']) == 2
+    assert int(view.my_cases_panel.grid_info()['column']) == 0
+    tree = view.my_cases_tree
+    assert tree.set(tree.get_children()[0], 'npwp') == '0000000000001234'
+    assert view.my_cases_status_label.cget('text') == 'Daftar belum lengkap. 1 kasus ditampilkan.'
 
 
 def test_kkp_replacement_preview_replaces_rows_and_requests_consent_again(shell):
