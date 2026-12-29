@@ -89,7 +89,7 @@ def test_my_cases_reflows_with_literal_rows_and_refresh_is_locked_during_jobs(sh
     view.set_busy(True)
     view.my_cases_refresh.invoke()
     assert calls == ['my_cases']
-    view.show_my_cases('partial', [['0000000000001234', 'Synthetic', 'TEST-001', 'Synthetic step']])
+    view.show_my_cases('partial', [['0000000000001234', 'Synthetic', '2025', 'TEST-001', 'Synthetic step']])
     root.geometry(f'{view.px(620)}x{view.px(640)}')
     settle(root)
     assert int(view.my_cases_panel.grid_info()['row']) == 2

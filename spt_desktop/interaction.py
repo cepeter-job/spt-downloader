@@ -145,10 +145,12 @@ def read_message(folder, job_id, request_id, *, reply=False):
 
 
 def validate_my_case_row(row):
-    if (not isinstance(row, list) or len(row) != 4
-            or any(not isinstance(value, str) or len(value) > 512 or not value.strip()
+    if (not isinstance(row, list) or len(row) != 5
+            or any(not isinstance(value, str) or len(value) > 512
                    or any(category(char) in ('Cc', 'Cf', 'Cs') for char in value) for value in row)
-            or not re.fullmatch(r'[0-9]{16}', row[0])):
+            or not re.fullmatch(r'[0-9]{16}', row[0])
+            or any(not row[index].strip() for index in (0, 1, 3, 4))
+            or (row[2] and not re.fullmatch(r'(?:19|20)\d{2}(?:, (?:19|20)\d{2})*', row[2]))):
         raise ValueError('Invalid case list row')
 
 
@@ -160,7 +162,7 @@ def validate_my_cases_result(result):
         raise ValueError('Invalid case list result')
     for row in result['rows']:
         validate_my_case_row(row)
-    if len({row[2] for row in result['rows']}) != len(result['rows']):
+    if len({row[3] for row in result['rows']}) != len(result['rows']):
         raise ValueError('Duplicate case list identity')
 
 

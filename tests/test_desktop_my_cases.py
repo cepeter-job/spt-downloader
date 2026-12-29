@@ -6,8 +6,14 @@ import pytest
 from support_isolated_browser import browser as browser, isolated_context
 
 
+def _case_aggregate_id(number):
+    digits = "".join(char for char in number if char.isdigit())[-12:].rjust(12, "0")
+    return f"11111111-2222-4333-8444-{digits}"
+
+
 def _source_row(number="TEST-001", *, status="In Progress"):
     return {
+        "AggregateIdentifier": _case_aggregate_id(number),
         "CaseNumber": number,
         "MainTaxpayerTIN": "0000000000001234",
         "MainTaxpayerName": "Synthetic Taxpayer",
@@ -29,7 +35,7 @@ def test_refresh_projects_literal_columns_and_marks_short_final_page_partial():
     assert result["partial"] is True
     assert len(result["rows"]) == 21
     assert result["rows"][-1] == [
-        "0000000000001234", "Synthetic Taxpayer", "TEST-020", "Synthetic step",
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-020", "Synthetic step",
     ]
 
 
@@ -46,6 +52,38 @@ def test_refresh_accepts_verified_empty_result():
     assert cases.collect_my_cases(lambda _: (0, []), lambda: None) == {
         "partial": False, "rows": [],
     }
+
+
+def test_processing_period_code_projects_year_and_skips_absent_forms():
+    cases = importlib.import_module("spt_desktop.my_cases")
+
+    assert cases._tax_year_from_period_code("01122025") == "2025"
+    assert cases._tax_year_from_period_code("02022024") == "2024"
+    assert cases._tax_year_from_period_code("2025") is None
+    assert cases._tax_year_from_period_code("01121899") is None
+
+    detail_rows = [
+        {"Data": json.dumps({"Items": [
+            {"Value": json.dumps({"FormData": json.dumps({"TaxPeriodCode": "01122024"})})},
+            {"Value": json.dumps({"FormData": json.dumps({"TaxPeriodCode": "01122025"})})},
+        ]})},
+        {"Data": None},
+        {"Data": json.dumps({"Items": []})},
+        {"Data": json.dumps({})},
+    ]
+
+    assert cases._extract_case_years(detail_rows) == ["2024", "2025"]
+
+
+def test_case_row_validation_allows_blank_year_but_rejects_bad_year():
+    from spt_desktop.interaction import validate_my_case_row
+
+    validate_my_case_row(["0000000000001234", "Synthetic", "", "TEST-001", "Step"])
+    validate_my_case_row(["0000000000001234", "Synthetic", "2024, 2025", "TEST-001", "Step"])
+    with pytest.raises(ValueError):
+        validate_my_case_row(["0000000000001234", "Synthetic", "2024/2025", "TEST-001", "Step"])
+    with pytest.raises(ValueError):
+        validate_my_case_row(["0000000000001234", "Synthetic", "2025", "", "Step"])
 
 
 class _CaseRequestWithoutHeaders:
@@ -71,6 +109,7 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, m
 
     monkeypatch.setattr(cases._CaseGrid, "intercept", deny_worker_header_access)
     seen = []
+    processing = []
     with isolated_context(browser) as context:
         context.add_cookies([{"url": cases.CORETAX_ORIGIN, "name": "synthetic_session",
                               "value": "owned", "httpOnly": True, "secure": True}])
@@ -111,6 +150,24 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, m
                     load(0);
                     </script>
                 """.replace("TRANSPORT", json.dumps(transport)))
+            elif request.url == cases._PROCESSING_LIST_URL:
+                body = request.post_data_json
+                processing.append(body)
+                case_id = body.get("CaseIdentifier")
+                if not isinstance(case_id, str) or not case_id:
+                    route.abort()
+                    return
+                form_data = json.dumps({"TaxType": "ICT_RCIT", "TaxPeriodCode": "01122025"})
+                value = json.dumps({"FormData": form_data})
+                data = json.dumps({"Items": [
+                    {"Key": "synthetic", "Value": value, "IsMerge": False},
+                ], "SubProcessIdentifier": None})
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "TotalRecords": 1,
+                    "Data": [{"ProcessingRequestIdentifier": "synthetic-pr",
+                              "CaseAggregateIdentifier": case_id, "Data": data}],
+                    "Index": 0,
+                }})
             elif request.url == cases._LIST_URL:
                 body = request.post_data_json
                 headers = request.all_headers()
@@ -144,8 +201,18 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, m
                                 "Filters": expected_filters, "LanguageId": "id-ID"},
                                ensure_ascii=False, separators=(",", ":")),
                      "synthetic", True, True, True, True) for first in (0, 10)]
+    expected_ids = {_source_row(f"TEST-{i:03d}")["AggregateIdentifier"] for i in range(11)}
+    assert len(processing) == 11
+    assert {body["CaseIdentifier"] for body in processing} == expected_ids
+    assert all(body["First"] == 0 and body["Rows"] == 10 and body["SortField"] == ""
+               and body["SortOrder"] == 1 and body["Filters"] == []
+               and body["LanguageId"] == "id-ID" for body in processing)
     assert result["partial"] is False
-    assert [row[2] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(11)]
+    assert [row[3] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(11)]
+    assert result["rows"] == [
+        ["0000000000001234", "Synthetic Taxpayer", "2025", f"TEST-{i:03d}", "Synthetic step"]
+        for i in range(11)
+    ]
 
 
 @pytest.mark.parametrize("interruption", ["reload", "duplicate-natural", "competing-filtered"])
@@ -233,7 +300,7 @@ def test_private_result_is_consumed_once_and_requires_matching_terminal(tmp_path
 
     job_id = "a" * 32
     folder = tmp_path / job_id
-    result = {"partial": False, "rows": [["0000000000001234", "Synthetic", "TEST-001", "Step"]]}
+    result = {"partial": False, "rows": [["0000000000001234", "Synthetic", "2025", "TEST-001", "Step"]]}
     write_my_cases_result(folder, job_id, result)
     if status == "PARTIAL":
         with pytest.raises(ValueError, match="exit status"):
@@ -341,7 +408,7 @@ def test_controller_retires_case_worker_with_unverified_result(tmp_path, defect)
     folder = tmp_path / "jobs" / job_id
     packet = folder / f".interaction-{job_id}.request.json"
     if defect != "missing":
-        row = ["0000000000001234", "Synthetic", "TEST-001", "Step"]
+        row = ["0000000000001234", "Synthetic", "2025", "TEST-001", "Step"]
         if defect == "tin":
             row[0] = "1234"
         if defect == "control":

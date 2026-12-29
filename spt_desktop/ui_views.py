@@ -446,9 +446,9 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
         self.my_cases_refresh.pack(side='right')
         self.my_cases_filters = ttk.Label(panel, text=copy_text('my_cases.filters'), style='SPT.Caption.TLabel')
         self.my_cases_filters.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(self.px(4), self.px(8)))
-        columns = ('npwp', 'name', 'number', 'step')
+        columns = ('npwp', 'name', 'year', 'number', 'step')
         tree = self.my_cases_tree = ttk.Treeview(panel, columns=columns, show='headings', height=7)
-        for column, width in zip(columns, (120, 90, 95, 128)):
+        for column, width in zip(columns, (120, 90, 70, 95, 128)):
             tree.heading(column, text=copy_text(f'my_cases.column.{column}'))
             tree.column(column, width=self.px(width), minwidth=self.px(80), stretch=False)
         tree.grid(row=2, column=0, sticky='nsew')

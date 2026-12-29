@@ -19,6 +19,7 @@ from .profile_lifecycle import temporary_profile
 
 _PAGE_URL = f'{CORETAX_ORIGIN}/case-management/id-ID/my-cases'
 _LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caselist/mycases'
+_PROCESSING_LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caseprocessingrequest/getcaseprocessingrequests'
 _CASE_TYPE = 'Pemeriksaan Lengkap di KPP'
 _CASE_STATUS = 'In Progress'
 _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
@@ -99,11 +100,78 @@ def _filtered_body(first):
     ])
 
 
+def _processing_request_body(case_id):
+    return {
+        'CaseIdentifier': case_id, 'First': 0, 'Rows': MY_CASE_PAGE_SIZE,
+        'SortField': '', 'SortOrder': 1, 'Filters': [], 'LanguageId': 'id-ID',
+    }
+
+
+def _tax_year_from_period_code(code):
+    if not isinstance(code, str) or not re.fullmatch(
+            r'(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2}', code):
+        return None
+    return code[-4:]
+
+
+def _embedded_json(value):
+    if not isinstance(value, str):
+        raise MyCasesError('Invalid embedded case form data')
+    result = _decode_case_json(value)
+    if not isinstance(result, dict):
+        raise MyCasesError('Invalid embedded case form object')
+    return result
+
+
+def _extract_case_years(processing_rows):
+    years = set()
+    if not isinstance(processing_rows, list):
+        raise MyCasesError('Invalid processing request list')
+    for request in processing_rows:
+        if not isinstance(request, dict) or not request.get('Data'):
+            continue
+        data = _embedded_json(request['Data'])
+        items = data.get('Items')
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get('Value'), str):
+                continue
+            value = _embedded_json(item['Value'])
+            form_raw = value.get('FormData')
+            if not isinstance(form_raw, str):
+                continue
+            form = _embedded_json(form_raw)
+            year = _tax_year_from_period_code(form.get('TaxPeriodCode'))
+            if year:
+                years.add(year)
+    return sorted(years)
+
+
+def _enrich_case_years(document, rows, check_cancel):
+    for row in rows:
+        check_cancel()
+        if not isinstance(row, dict):
+            raise MyCasesError('Invalid case list row')
+        case_id = row.get('AggregateIdentifier')
+        if not isinstance(case_id, str) or not re.fullmatch(r'[0-9a-f-]{36}', case_id):
+            row['_case_tax_year'] = ''
+            continue
+        response = _bounded_response(document, _processing_request_body(case_id), '', check_cancel,
+                                     path=_PROCESSING_LIST_URL)
+        _total, processing_rows = _response_page(response)
+        row['_case_tax_year'] = ', '.join(_extract_case_years(processing_rows))
+
+
 def _project(row):
     if (not isinstance(row, dict) or row.get('CaseTypeName') != _CASE_TYPE
             or row.get('CaseStatus') != _CASE_STATUS or not all(key in row for key in _COLUMNS)):
         raise MyCasesError('Case row does not match the observed filters or fields')
+    year = row.get('_case_tax_year', '')
+    if not isinstance(year, str):
+        raise MyCasesError('Case tax year is invalid')
     projected = [row[key] for key in _COLUMNS]
+    projected.insert(2, year)
     validate_my_case_row(projected)
     return projected
 
@@ -123,7 +191,7 @@ def collect_my_cases(read_page, check_cancel):
             break
         total = page_total
         page_rows = [_project(row) for row in data]
-        numbers = {row[2] for row in page_rows}
+        numbers = {row[3] for row in page_rows}
         if len(numbers) != len(page_rows) or seen.intersection(numbers):
             break
         rows.extend(page_rows)
@@ -171,11 +239,12 @@ def _response_page(response):
     return data.get('TotalRecords'), data.get('Data')
 
 
-def _bounded_response(document, body, correlation, check_cancel, *, dispatch_id='', document_key=''):
+def _bounded_response(document, body, correlation, check_cancel, *, dispatch_id='', document_key='',
+                      path=_LIST_URL):
     check_cancel()
     deadline = time.monotonic() + _TIMEOUT_MS / 1000
     state = document.evaluate_handle(_START_READ, {
-        'origin': CORETAX_ORIGIN, 'documentUrl': _PAGE_URL, 'path': _LIST_URL,
+        'origin': CORETAX_ORIGIN, 'documentUrl': _PAGE_URL, 'path': path,
         'tokenPrefix': CORETAX_SESSION_PREFIX, 'method': 'POST', 'body': body,
         'rawResponse': True, 'maxChars': _MAX_PAGE_BYTES, 'timeoutMs': _TIMEOUT_MS,
         'correlationId': correlation, 'dispatchId': dispatch_id, 'documentKey': document_key,
@@ -304,6 +373,8 @@ class _CaseGrid:
             self.held.fulfill(status=200, content_type='application/json', body=response['raw'])
             self.held = None
             self.check()
+            _total, data = result
+            _enrich_case_years(self.document, data, self.check_document)
             return result
         except PlaywrightError:
             self.check()
