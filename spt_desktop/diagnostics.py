@@ -195,7 +195,7 @@ ENUMS = {
         'seed_guard', 'seed_structure', 'footer_request', 'page_plan', 'seed_packet', 'footer_packet',
         'catalog_packet', 'clock', 'catalog_projection', 'seed_projection', 'seed_mismatch',
         'footer_mismatch', 'page_guard', 'page_transport', 'page_packet', 'page_projection',
-        'final_snapshot', 'final_lifetime', 'verified'}),
+        'eta_exceeded', 'final_snapshot', 'final_lifetime', 'verified'}),
     'job_metadata_context': frozenset({'storage_inventory', 'seal_verification', 'prune_eligibility'}),
     'portal_block_reason': frozenset({'automation_blocked'}),
     'portal_block_point': frozenset({'table_failure', 'panel_failure', 'detail_failure',

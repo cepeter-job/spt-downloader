@@ -158,7 +158,7 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
                 or request['LanguageId'] != 'id-ID'
                 or not isinstance(period, str) or request['PeriodYear'] != period[-4:]
                 or type(request['First']) is not int or request['First'] < 0
-                or type(request['Rows']) is not int or request['Rows'] != 10
+                or type(request['Rows']) is not int or request['Rows'] not in (10, 100, 50)
                 or request['SortField'] != 'WithholdingSlipsDate'
                 or type(request['SortOrder']) is not int or request['SortOrder'] != 1
                 or request['Filters'] != []):
@@ -277,6 +277,16 @@ def _l3_initialization_partition(requests, proof):
             or any(not isinstance(q, dict) for q in requests)):
         raise _UnsupportedMetadata('invalid_corporate_l3_pagination_initialization')
     extra = [q for q in requests if q.get('Rows') != 10]
+    if extra == initialization and extra:
+        # A page-size probe (Rows 100/50 at First 0) replaces the 10-row plan:
+        # the seed stays an explicit dependency and the probe pages publish.
+        if (len({q.get('Rows') for q in extra}) == 1
+                and all(q.get('Rows') in (100, 50) and type(q.get('First')) is int
+                        and q['First'] >= 0 and q['First'] % q['Rows'] == 0 for q in extra)):
+            seed = [q for q in requests if q.get('Rows') == 10]
+            if len(seed) == 1 and seed[0].get('First') == 0:
+                return extra, seed
+            raise _UnsupportedMetadata('unbound_corporate_l3_pagination_initialization')
     if extra != initialization:
         raise _UnsupportedMetadata('unbound_corporate_l3_pagination_initialization')
     return [q for q in requests if q.get('Rows') == 10], extra
@@ -289,11 +299,12 @@ def _l3_initialization_receipts(initialization, requests, pages, page_sources, a
         raise _UnsupportedMetadata('missing_corporate_l3_initialization_seed')
     total = pages[0]['total']
     seed = requests[0]
+    canonical_size = pages[0]['rows']
     receipts = []
     for query in initialization:
         size, offset = query.get('Rows'), query.get('First')
         if (set(query) != set(seed) or type(size) is not int or not 1 <= size <= 500
-                or size == 10 or type(offset) is not int or offset < 0 or offset % size
+                or type(offset) is not int or offset < 0 or offset % size
                 or offset >= max(total, 1)
                 or any(query[k] != seed[k] for k in seed if k not in ('Rows', 'First'))):
             raise _UnsupportedMetadata('unsupported_corporate_l3_initialization_query')
@@ -308,8 +319,9 @@ def _l3_initialization_receipts(initialization, requests, pages, page_sources, a
         if not isinstance(rows, list) or len(rows) != min(size, total - offset):
             raise _UnsupportedMetadata('incomplete_corporate_l3_initialization_packet')
         for position, row in enumerate(rows, offset):
-            canonical_page = pages[position // 10]
-            canonical = canonical_page['data'][position % 10]
+            page_index, local = divmod(position, canonical_size)
+            canonical_page = pages[page_index]
+            canonical = canonical_page['data'][local]
             if (not isinstance(row, dict) or not isinstance(canonical, dict)
                     or set(row) != set(canonical)
                     or any(type(value) is not type(canonical[k]) or value != canonical[k]
@@ -415,6 +427,7 @@ def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sour
                         source='grid', sequence=sequence, page_index=page_index,
                         rule='non-displayed-domestic-row-metadata')
         page_contracts.append({'sequence': sequence, 'offset': offset, 'rows': len(page['data']),
+            'page_size': source_event['request_json']['Rows'],
             'total': page['total'], 'has_index': page['has_index'],
             'query_digest': _corporate_contract_digest(source_event['request_json']),
             'body_digest': body.hexdigest()})
@@ -575,6 +588,9 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
                     or not bound(receipt['sequence'], CORPORATE_L3_GRID_URL, receipt['query_digest'])):
                 return False
         cursor = 0
+        page_size = requests[0].get('Rows')
+        if type(page_size) is not int or page_size not in (10, 100, 50):
+            return False
         for page, request in zip(pages, requests, strict=True):
             if not isinstance(page, dict) or not isinstance(request, dict):
                 return False
@@ -583,8 +599,9 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
                     or type(total) is not int or total != totals[1]
                     or type(page.get('has_index')) is not bool
                     or type(request.get('First')) is not int or request['First'] != cursor
-                    or type(request.get('Rows')) is not int or request['Rows'] != 10
-                    or not 0 <= count == min(10, total - cursor)
+                    or type(request.get('Rows')) is not int or request['Rows'] != page_size
+                    or page.get('page_size') != page_size
+                    or not 0 <= count == min(page_size, total - cursor)
                     or count == 0 and (total != 0 or len(pages) != 1)
                     or _corporate_contract_digest(request) != page.get('query_digest')
                     or not bound(page.get('sequence'), CORPORATE_L3_GRID_URL, page.get('query_digest'))

@@ -14,9 +14,11 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import random
 import re
 import stat
 import time
+from time import sleep as _sleep
 from urllib.parse import parse_qsl, unquote, urlparse
 from uuid import uuid4
 
@@ -2918,8 +2920,10 @@ class _L3bPagesMixin:
             _NATIVE_CAPTURE_SECONDS, _NATIVE_REQUEST_MS, _payload, _reviewed_url,
             native_l3b_plan, native_l3b_rows, native_l3b_first_page_matches,
         )
-        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX, send_with_retry
 
+        # Pacing between direct page reads (API-5); mirrors the DOM path's jitter.
+        _L3B_PAGE_JITTER_MS = (50, 250)
         self._cancel(check_cancel)
         self._verify_binding()
         if (not self.l3b_api_first or self._l3b_api_attempted or self._result is not None
@@ -3046,19 +3050,64 @@ class _L3bPagesMixin:
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
                   'return same(doc,spec) ? reply : null;}')
-            for query in plan[1:]:
+
+            def send(query, remaining):
+                request = {**spec, 'origin': ORIGIN, 'method': 'POST',
+                    'path': urlparse(CORPORATE_L3_GRID_URL).path, 'body': query,
+                    'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+                    'timeoutMs': min(_NATIVE_REQUEST_MS, remaining), 'maxChars': 4 * 1024 * 1024,
+                    'retry': True}
+                before = [self._seen]
+
+                def fetch(_request=None):
+                    before[0] = self._seen
+                    return self._component_document.evaluate(js, request)
+                return send_with_retry(fetch, request, check_cancel=check_cancel), before[0]
+
+            # One larger-page probe after the verified seed; failure keeps size 10.
+            from coretax_l3b_native import _NATIVE_PROBE_SIZES, native_l3b_probe_matches, native_l3b_probe_query
+            page_size = plan[0]['Rows']
+            if total > page_size and total >= 100:
+                gate = 'page_size_probe'
+                remaining = int((deadline - time.monotonic()) * 1000)
+                for size in _NATIVE_PROBE_SIZES:
+                    probe_query = native_l3b_probe_query(seed_observation['request_json'], self.record_id, scope[1], size)
+                    larger = native_l3b_plan(seed_observation['request_json'], total, self.record_id, scope[1], max_pages, size)
+                    if (probe_query is None or larger is None or remaining <= 0
+                            or self._seen + len(larger) > self._limits['responses']):
+                        continue
+                    reply, _ = send(probe_query, remaining)
+                    self._cancel(check_cancel)
+                    if isinstance(reply, dict) and reply.get('status') in (401, 403):
+                        self._reason('authorization-rejected')
+                        return False
+                    if not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
+                        continue
+                    if native_l3b_probe_matches(reply['raw'], seed_observation['request_json'], seed,
+                                                total, self.record_id, scope[1], size):
+                        plan, page_size = larger, size
+                        break
+            for index, query in enumerate(plan[1:]):
                 gate = 'page_guard'
                 if not check():
                     return False
+                if index and _L3B_PAGE_JITTER_MS[1] > 0:
+                    # Pacing between direct reads mirrors the DOM path (API-5).
+                    _sleep(random.uniform(*_L3B_PAGE_JITTER_MS) / 1000)
                 before = self._seen
                 remaining = int((deadline - time.monotonic()) * 1000)
                 if remaining <= 0:
                     return False
+                if pages >= 5:
+                    # SCR-1: measure throughput early; abandon the native path
+                    # when the measured ETA cannot fit the remaining budget.
+                    elapsed = time.monotonic() - started
+                    if elapsed > 0 and remaining < elapsed / pages * (len(plan) - pages) * 1000:
+                        gate = 'eta_exceeded'
+                        self._reason('eta-exceeded')
+                        return False
                 gate = 'page_transport'
-                reply = self._component_document.evaluate(js, {**spec, 'origin': ORIGIN,
-                    'method': 'POST', 'path': urlparse(CORPORATE_L3_GRID_URL).path,
-                    'body': query, 'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
-                    'timeoutMs': min(_NATIVE_REQUEST_MS, remaining), 'maxChars': 4 * 1024 * 1024})
+                reply, before = send(query, remaining)
                 self._cancel(check_cancel)
                 if isinstance(reply, dict) and reply.get('status') in (401, 403):
                     self._reason('authorization-rejected')

@@ -108,6 +108,42 @@ def test_untrusted_page_request_falls_back_instead_of_raising(page_request):
         'result': 'dom_fallback', 'reason': 'invalid_response', 'compared_pages': 0}
 
 
+def test_dgt_code_calibration_refuses_direct_tail_on_checksum_mismatch():
+    """A portal checksum our function cannot reproduce refuses direct mode early."""
+    from types import SimpleNamespace
+
+    from coretax_browser import ListObserver, _verified_direct_tail
+    from coretax_portal_request import _dgt_code_matches, dgt_code
+
+    # Vectors verified against live Coretax headers (see test_kkp_api.py).
+    assert dgt_code('{}') == 'TwIAAA=='
+    assert _dgt_code_matches('TwIAAA==', '{}')
+    assert not _dgt_code_matches('TwIAAA==', '{ }')
+
+    class Probe(ListObserver):
+        def __init__(self):
+            self.dgt_code_check = 'unobserved'
+
+    def request_with(headers, body):
+        return SimpleNamespace(all_headers=lambda: headers, post_data=body)
+
+    probe = Probe()
+    probe._calibrate_dgt_code(request_with({'x-dgt-code': 'AAAA'}, '{}'))
+    assert probe.dgt_code_check == 'mismatch'
+    observer = SimpleNamespace(dgt_code_check='mismatch')
+    assert _verified_direct_tail(observer, {}, None, None, None, None, 0, None) == (
+        None, 'dgt_code_mismatch')
+
+    probe = Probe()
+    probe._calibrate_dgt_code(request_with({'x-dgt-code': dgt_code('{}')}, '{}'))
+    assert probe.dgt_code_check == 'verified'
+
+    # Plain page traffic without the header never judges the gate.
+    probe = Probe()
+    probe._calibrate_dgt_code(request_with({}, '{}'))
+    assert probe.dgt_code_check == 'unobserved'
+
+
 @pytest.mark.parametrize('defect,expected,reason', [
     (None, 'direct_api', 'exact_match'),
     ('ids', 'dom_fallback', 'body_digest_mismatch'),
