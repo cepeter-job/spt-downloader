@@ -74,7 +74,9 @@ detail period within the selected year, including both endpoints; annual totals
 and comparisons that depend on those blank amounts also stay blank. Rows already
 reconciled through MPN detail (the B-1/DBP/Faktur PPN LN match and the
 `CF`/`AIP`/`BT`/`NOTC` adjustment and notice codes) keep their existing
-provenance and are not re-defaulted by the KJS rule.
+provenance and are not re-defaulted by the KJS rule. The full KAP/KJS list,
+repeated KJS suffix patterns, and the unmapped-code extension workflow are in
+the [KAP/KJS Coretax reference](../kap-kjs-coretax.md).
 
 The WP/Pemeriksa layout also appends reconciliation sections to Induk, Badan,
 PPh 21, PPh 23, PPh 4(2), PPh 26, and PPN. The legacy layout receives the MPN sheet.
