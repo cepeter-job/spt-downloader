@@ -927,25 +927,27 @@ def test_audit_program_declined_post_confirmation_keeps_staged_lampiran_delete(
     editor._apply_editor_state()
 
 
-def test_audit_program_local_note_tabs_are_labelled_local_only(window):
-    import tkinter.ttk as ttk
-
+def test_audit_program_business_tab_has_only_detail_editor_without_local_note(window):
     root, app, _, _ = window
     app.show_audit_program()
     editor = app._audit_program_window
-    note = copy_text('audit_program.section.local_note')
 
     def descendants(widget):
         for child in widget.winfo_children():
             yield child
             yield from descendants(child)
 
-    marked = [widget for widget in descendants(editor.notebook)
-              if isinstance(widget, ttk.Label) and str(widget.cget('text')) == note]
-    assert len(marked) == 1
+    business_tab = editor.nametowidget(editor.notebook.tabs()[1])
+    widgets = tuple(descendants(business_tab))
+    assert editor.detail_table in widgets
+    assert all(widget.winfo_class() != 'Text' for widget in widgets)
+    assert 'business_process' not in editor.notes
+    assert 'audit_program.section.local_note' not in COPY
+    assert 'audit_program.field.business_process' not in COPY
+    assert editor.notes['attachments'] in tuple(descendants(editor.notebook))
     assert 'audit_program.section.attachments_note' not in COPY
     labels = [str(widget.cget('text')) for widget in descendants(editor.notebook)
-              if isinstance(widget, ttk.Label)]
+              if widget.winfo_class() == 'TLabel']
     assert not any(text.startswith('Unggah satu berkas') for text in labels)
 
 
@@ -3959,7 +3961,7 @@ def test_audit_program_removes_bulk_and_csv_controls_and_keeps_detail_in_busines
     business_tab = editor.nametowidget(editor.notebook.tabs()[1])
     business_widgets = tuple(descendants(business_tab))
     assert editor.detail_table in business_widgets
-    assert editor.notes['business_process'] in business_widgets
+    assert 'business_process' not in editor.notes
     assert editor.detail_table.heading('purpose', 'text') == 'Tujuan Kegiatan'
     assert editor.detail_table.heading('technique', 'text') == 'Teknik Pemeriksaan'
     assert editor.detail_table.heading('procedure', 'text') == 'Prosedur Pemeriksaan'

@@ -364,6 +364,7 @@ class _AuditProgramLayout:
             working_papers=self._selected_papers(), positions=tuple(self.positions),
             documents_to_borrow=tuple(self.documents),
             detail_rows=tuple(self.details),
+            business_process=self._business_process,
             **{name: box.get('1.0', 'end-1c') for name, box in self.notes.items()},
         )
 
@@ -388,6 +389,7 @@ class _AuditProgramLayout:
             box.configure(state=box_state)
         self._populate_documents(draft)
         self._populate_details(draft)
+        self._business_process = draft.business_process
         self._baseline = draft
 
     def _set_error(self, code):
@@ -461,11 +463,7 @@ class _AuditProgramSections:
 
     def _make_business_tab(self, panel):
         panel.columnconfigure(0, weight=1)
-        ttk.Label(panel, text=copy_text('audit_program.section.local_note'),
-                  style='SPT.TLabel', wraplength=self._px(640)).grid(
-            row=0, column=0, sticky='nw')
-        self.notes['business_process'] = self._text_area(panel, 'business_process', 1)
-        self._make_detail_section(panel, row=3)
+        self._make_detail_section(panel, row=0)
 
     def _make_general_tab(self, panel):
         panel.columnconfigure(0, weight=1)
@@ -1867,6 +1865,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.status = tk.StringVar(self)
         self.fields = {name: tk.StringVar(self) for name in _HEADER}
         self.attachment_label = tk.StringVar(self)
+        self._business_process = ''
         self.notes = {}
         self.positions = []
         self.documents = []

@@ -22,8 +22,8 @@ When the window opens, the editor fills these defaults:
   only: it permits loading and editing a Coretax form that has no rows, never
   relaxing the outbound validation of a draft save, template save, payload
   build, or post.
-- **Positions**, **description rows**, local notes, and the borrow-document
-  table: empty.
+- **Positions**, **description rows**, the attachment local note, and the
+  borrow-document table: empty.
 
 This matches the Coretax KKP Generator default (`01`-`12` for the same
 app-provided scope year, or the current year). The Audit Program tool is
@@ -82,11 +82,11 @@ The first tab holds the case link and case metadata.
 
 ### Pemahaman Proses Bisnis Wajib Pajak tab
 
-- The **Taxpayer Business Process Understanding** text area is a local draft
-  note and is labelled **Catatan lokal – tidak dikirim ke Coretax**. The
-  payload builder does not send it; original Coretax rows are preserved when
-  the payload is built. Live load does not fill this text area.
-- The same tab contains the **Detail Tujuan Teknik dan Prosedur Pemeriksaan**
+- The business-process local note text area and its **Catatan lokal** banner
+  are not displayed. The payload builder never sends the legacy local
+  `business_process` value; original Coretax rows are preserved when the
+  payload is built.
+- The tab contains the **Detail Tujuan Teknik dan Prosedur Pemeriksaan**
   row editor, matching the Coretax form section and its live popup. The table
   shows **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and **Prosedur
   Pemeriksaan** columns for each row and maps to the
@@ -251,10 +251,9 @@ The first tab holds the case link and case metadata.
   a fresh live load, template load, changed case link or provenance
   invalidation also clears them, while declining the confirmation keeps them
   staged.
-- **Attachment Notes** is still a local draft note, introduced by the tab's
-  **Catatan lokal** banner copy. The payload builder does not
-  send it; non-deleted Coretax rows are preserved when the payload is built.
-  Live load does not fill this text area.
+- **Catatan Lampiran** is still a local draft note. The payload builder does
+  not send it; non-deleted Coretax rows are preserved when the payload is
+  built. Live load does not fill this text area.
 
 ### Bottom buttons
 
@@ -389,9 +388,8 @@ The first tab holds the case link and case metadata.
   including the working papers and position count, a non-blocking checklist of counts —
   positions without method/procedure/PIC, selected working papers without
   positions, and an empty borrow list — and a line clarifying that the
-  business-process and attachment notes are local-only while the adjacent
-  Detail Tujuan table is sent to Coretax. The affirmative reply carries the
-  editor's catalog digest.
+  Lampiran note is local-only while the Detail Tujuan table is sent to
+  Coretax. The affirmative reply carries the editor's catalog digest.
   Because the dialog can stay open for up to a minute, the worker re-reads the
   form and re-verifies the digest immediately after affirmative confirmation
   and refuses with the same message before any write when Coretax changed
@@ -429,8 +427,8 @@ display labels, and unknown codes are refused. A non-empty Normal plan or
 description collection for an unselected working paper, or a malformed
 borrow-document or Detail Tujuan collection, is also refused so mapping does not
 silently lose rows. General position rows, change rows, taxpayer identity,
-non-deleted attachments, and the business-process/attachment local notes are not
-changed by this mapping. The Coretax **Simpan** payload is built only from the
+non-deleted attachments, and the attachment local note are not changed by this
+mapping. The Coretax **Simpan** payload is built only from the
 loaded record and overlays the reviewed draft fields, including the
 borrow-document and Detail Tujuan rows (technique captions map back to stable
 codes and an empty procedure maps to `None`), while removing only Lampirans rows

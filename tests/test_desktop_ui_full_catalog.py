@@ -198,8 +198,10 @@ def test_pr313_catalog_keys_are_preserved_without_frozen_values(key):
 def test_audit_program_checklist_and_local_note_copy_keys_exist():
     keys = {'audit_program.post_confirm_checklist', 'audit_program.post_confirm_detail',
             'audit_program.post_confirm_detail_clear',
-            'audit_program.post_confirm_local', 'audit_program.section.local_note'}
+            'audit_program.post_confirm_local'}
     assert keys <= COPY.keys()
+    assert 'audit_program.section.local_note' not in COPY
+    assert 'audit_program.field.business_process' not in COPY
     source = load_strings()
     assert all(COPY[key] == source[key] for key in keys)
     assert copy_text('audit_program.post_confirm_checklist', incomplete_positions=1,

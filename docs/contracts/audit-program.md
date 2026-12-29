@@ -457,10 +457,12 @@ SPT. The Program Uraian tab presents Audit Technique as a multi-select catalog
 list, matching the live form's list-valued `AuditTechnique*s` fields; selected
 captions are stored as semicolon-separated draft text and unknown tokens are
 still refused by payload mapping. The **Pemahaman Proses Bisnis Wajib Pajak**
-tab hosts the **Detail Tujuan Teknik dan Prosedur Pemeriksaan** table and
-**Tambah Data / Ubah Data / Hapus Data** actions beside the local business-process
-note, matching the live form section and popup instead of adding a separate
-tab. The row dialog presents **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
+tab hosts only the **Detail Tujuan Teknik dan Prosedur Pemeriksaan** table and
+**Tambah Data / Ubah Data / Hapus Data** actions, matching the live form section
+and popup instead of adding a separate tab. The former business-process local
+note text area and banner are not displayed; the legacy `business_process`
+draft field stays only for local draft/template compatibility and is never
+overlaid. The row dialog presents **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
 **Prosedur Audit** with **Simpan** and **Atur Ulang**; a row requires a
 non-empty activity purpose, technique choices use the multi-select catalog list
 (stored as semicolon-separated draft text and mapped back to stable codes in the
@@ -536,9 +538,8 @@ explicit all-rows-deleted warning when the draft would clear every loaded Detail
 Tujuan row. The dialog also
 shows a non-blocking pre-post checklist of counts only — positions without
 method/procedure/PIC, selected working papers without positions, and an empty
-borrow list — plus a line clarifying that the business-process and attachment
-notes are local-only and never posted while the adjacent Detail Tujuan table is
-sent to Coretax; neither line changes the
+borrow list — plus a line clarifying that the Lampiran note is local-only and
+never posted while the Detail Tujuan table is sent to Coretax; neither line changes the
 confirm/cancel contract or the packet. When Lampiran deletions are staged, the
 dialog also shows their count, and an affirmative reply adds the validated
 `lampiran_deletions` identity list that the worker revalidates against the
@@ -630,11 +631,13 @@ is discarded. **Simpan Template** writes the current editor values to a local JS
 and **Load Template** beside it reads a local JSON template back into the editor
 after validation and discard confirmation; loading a template invalidates
 loaded provenance, so all those buttons are disabled again until a fresh live
-load. Business-process and attachment text notes are not loaded
-from Coretax and are not part of the payload overlay; borrow-document rows and
-Detail Tujuan rows are loaded from Coretax, decoded into their editors and are
-part of the payload overlay. The editable Detail Tujuan table lives inside the
-Pemahaman Proses Bisnis Wajib Pajak tab beside the local business-process note. Live
+load. The attachment text note is not loaded from Coretax
+and is not part of the payload overlay; the former business-process note text
+area is no longer displayed, while its legacy draft field stays for local file
+compatibility and is never overlaid. Borrow-document rows and Detail Tujuan
+rows are loaded from Coretax, decoded into their editors and are part of the
+payload overlay. The editable Detail Tujuan table lives inside the Pemahaman
+Proses Bisnis Wajib Pajak tab. Live
 Lampirans identity rows from the load packet populate the Lampiran table; staged
 deletions are local editor state cleared by fresh load or provenance
 invalidation and persisted only through posting. A
