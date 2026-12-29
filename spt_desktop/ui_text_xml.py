@@ -9,10 +9,11 @@ from .ui_text_schema import COUNT_PARAMETERS, DISPLAY_PARAMETERS
 
 
 CATALOG_FILE = Path(__file__).resolve().parent.parent / 'resources' / 'ui' / 'id-ID.xml'
-# Raised from 71680/640 for the APG-12 bulk/CSV/picker and APG-13 suggestion
-# copy; the catalog stays a bounded, reviewed developer file.
-_MAX_BYTES = 81920
-_MAX_ENTRIES = 704
+# Raised from 71680/640 for the APG-12 bulk/CSV/picker, APG-13 suggestion and
+# EWS My Task case-selection copy; the catalog stays a bounded, reviewed
+# developer file.
+_MAX_BYTES = 90112
+_MAX_ENTRIES = 768
 _KEY_PATTERN = re.compile(r'[a-z][a-z0-9_.]*\Z')
 _FIELD_PATTERN = re.compile(r'[a-z][a-z0-9_]*\Z')
 _REQUIRED_KEYS = frozenset({'app.title', 'action.start'})

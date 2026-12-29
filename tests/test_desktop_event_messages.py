@@ -35,8 +35,8 @@ def test_event_message_catalog_contract(code, monkeypatch):
         event.update(status=spec.status, output='synthetic-output' if spec.output == 'present' else None)
         if spec.status == 'COMPLETE':
             event['percent'] = 100
-    if spec.kind in ('selection_required', 'overwrite_required', 'upload_required', 'kkp_required',
-                     'audit_program_required', 'audit_program_save_required'):
+    if spec.kind in ('selection_required', 'overwrite_required', 'upload_required', 'case_required',
+                     'kkp_required', 'audit_program_required', 'audit_program_save_required'):
         event['request_id'] = 'a' * 32
     if spec.key in attachment_labels:
         event.update(attachment=attachment_labels[spec.key], attachment_mode='direct_api')
