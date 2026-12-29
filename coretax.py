@@ -1267,14 +1267,31 @@ def _portal_path_summary(run):
     if not isinstance(audit, list):
         return None
     counts, reasons = {}, {}
-    for entry in audit:
-        if not isinstance(entry, dict) or not entry.get('used_source'):
-            continue
-        used = entry['used_source']
-        counts[used] = counts.get(used, 0) + 1
-        if entry.get('fallback_reason'):
-            key = used + ':' + entry['fallback_reason']
+
+    def count(name, reason=None):
+        counts[name] = counts.get(name, 0) + 1
+        if reason:
+            key = name + ':' + reason
             reasons[key] = reasons.get(key, 0) + 1
+
+    for entry in audit:
+        if not isinstance(entry, dict):
+            continue
+        pages = entry.get('metadata_pages')
+        if isinstance(pages, list):
+            # Per-page evidence is authoritative: one record can mix paths.
+            for page in pages:
+                if isinstance(page, dict) and page.get('used_source'):
+                    count(page['used_source'],
+                          page.get('reason') if page['used_source'] == 'dom-fallback' else None)
+        elif entry.get('used_source'):
+            count(entry['used_source'], entry.get('fallback_reason'))
+    records = run.get('records') if isinstance(run, dict) else None
+    if isinstance(records, list):
+        for record in records:
+            detail = record.get('detail_source') if isinstance(record, dict) else None
+            if isinstance(detail, dict) and detail.get('used'):
+                count('detail:' + str(detail['used']))
     if not counts:
         return None
     parts = [name + '=' + str(total) for name, total in sorted(counts.items())]

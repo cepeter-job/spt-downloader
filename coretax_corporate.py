@@ -1350,6 +1350,30 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
     return capture.request_observations()
 
 
+def _l3b_initialization_proof(requests, sequences):
+    """Separate adopted probe pages from old-size initialization evidence.
+
+    An adopted page-size probe plan is one uniform 100/50 sequence of
+    contiguous canonical pages read strictly after the verified 10-row seed;
+    any other non-10 request stays legacy initialization evidence. The
+    projection partition consumes the same distinction, so a legacy old-size
+    packet can never be misread as the canonical plan."""
+    non10 = [q for q in requests if q.get('Rows') != 10]
+    sizes = {q.get('Rows') for q in non10}
+    ordered = sorted(non10, key=lambda q: q.get('First'))
+    seed = next((q for q in requests if q.get('Rows') == 10 and q.get('First') == 0), None)
+    seed_key = json.dumps(seed, sort_keys=True) if seed is not None else None
+    adopted = (seed is not None
+               and sum(1 for q in requests if q.get('Rows') == 10) == 1
+               and len(sizes) == 1 and next(iter(sizes)) in (100, 50)
+               and all(type(q.get('First')) is int and q['First'] == index * q['Rows']
+                       for index, q in enumerate(ordered))
+               and all(sequences[json.dumps(q, sort_keys=True)] > sequences[seed_key]
+                       for q in non10))
+    return {'pagination_initialization':
+            [q for q in requests if q.get('Rows') == 10] if adopted else non10}
+
+
 def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *, reason_out=None):
     """Inspect source providers/structure and turn only the owned B paginator."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
@@ -1449,6 +1473,7 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         elif observed_tables != tables:
             return refuse('stable_table_metadata')
     requests, seen, footer = [], set(), False
+    sequences = {}
     observations = capture.request_observations()
     for item in observations:
         if item['method'] != 'POST' or item['url'] not in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL):
@@ -1468,6 +1493,7 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         key = json.dumps(request, sort_keys=True)
         if key not in seen:
             requests.append(request)
+            sequences[key] = item['sequence']
             seen.add(key)
     if not requests or not footer:
         return refuse('grid_or_footer_missing')
@@ -1492,7 +1518,7 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         'projection': {'kind': 'corporate-l3-v1', 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
               **environment, 'tables': tables, 'references': references,
-              **({'pagination_initialization': [q for q in requests if q.get('Rows') != 10]}
+              **(_l3b_initialization_proof(requests, sequences)
                  if getattr(capture, 'l3b_api_first', False)
                  and any(q.get('Rows') != 10 for q in requests) else {}),
               **({'standalone_layout': 'overseas-controls-v1'} if standalone else {})}}

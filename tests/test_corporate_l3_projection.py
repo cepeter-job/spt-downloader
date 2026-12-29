@@ -419,3 +419,54 @@ def test_l3_final_saved_export_preserves_all_footers_and_maps_overseas_controls(
     report, = [r for r in run['template_mapping'] if r['form'] == 'L3']
     assert report['unmapped_fields'] == 0 and report['complete']
     assert report['unmapped_rows'] == report['unmapped_tables'] == 0
+
+
+def test_l3_initialization_partition_adopted_probe_plan_publishes_pages():
+    # The observer proved one uniform 100-row page sequence read strictly
+    # after the single verified 10-row seed: pages publish, seed stays a
+    # dependency.
+    seed = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}
+    pages = [{'ReturnSheetRecordId': 'R', 'First': index * 100, 'Rows': 100}
+             for index in range(3)]
+    published, initialization = l3_slice._l3_initialization_partition(
+        pages + [seed], {'pagination_initialization': [seed]})
+    assert published == pages and initialization == [seed]
+
+
+def test_l3_initialization_partition_legacy_old_size_stays_dependency():
+    # A prior UI old-size packet (Rows 500 at First 4500) is an explicit
+    # dependency, never a published page.
+    old = {'ReturnSheetRecordId': 'R', 'First': 4500, 'Rows': 500}
+    seed = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}
+    published, initialization = l3_slice._l3_initialization_partition(
+        [seed, old], {'pagination_initialization': [old]})
+    assert published == [seed] and initialization == [old]
+
+
+def test_l3_initialization_partition_historical_checkpoint_replay_without_proof():
+    # Historical 10-row checkpoints carry no pagination_initialization key;
+    # every request is a canonical page.
+    seeds = [{'ReturnSheetRecordId': 'R', 'First': index * 10, 'Rows': 10}
+             for index in range(2)]
+    published, initialization = l3_slice._l3_initialization_partition(seeds, {})
+    assert published == seeds and initialization == []
+
+
+@pytest.mark.parametrize('proof,requests', [
+    # Mixed page sizes in the adopted branch are never a uniform plan.
+    ({'pagination_initialization': [{'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}]},
+     [{'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 100},
+      {'ReturnSheetRecordId': 'R', 'First': 100, 'Rows': 50}]),
+    # Misaligned offsets cannot publish.
+    ({'pagination_initialization': [{'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}]},
+     [{'ReturnSheetRecordId': 'R', 'First': 30, 'Rows': 100}]),
+    # A 500-row packet is not an adopted probe size.
+    ({'pagination_initialization': [{'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}]},
+     [{'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 500}]),
+    # The seed dependency must be the verified First-0 10-row request.
+    ({'pagination_initialization': [{'ReturnSheetRecordId': 'R', 'First': 10, 'Rows': 10}]},
+     [{'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 100}]),
+])
+def test_l3_initialization_partition_refuses_unproved_adoptions(proof, requests):
+    with pytest.raises(_UnsupportedMetadata):
+        l3_slice._l3_initialization_partition(requests, proof)

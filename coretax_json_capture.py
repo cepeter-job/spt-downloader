@@ -3060,33 +3060,72 @@ class _L3bPagesMixin:
                 before = [self._seen]
 
                 def fetch(_request=None):
+                    # Recompute the remaining budget immediately before every
+                    # dispatch so a retry never runs past the acquisition
+                    # deadline with a stale timeout.
+                    left = int((deadline - time.monotonic()) * 1000)
+                    if left <= 0:
+                        return None
+                    request['timeoutMs'] = min(_NATIVE_REQUEST_MS, left)
                     before[0] = self._seen
                     return self._component_document.evaluate(js, request)
                 return send_with_retry(fetch, request, check_cancel=check_cancel), before[0]
 
             # One larger-page probe after the verified seed; failure keeps size 10.
-            from coretax_l3b_native import _NATIVE_PROBE_SIZES, native_l3b_probe_matches, native_l3b_probe_query
+            from coretax_l3b_native import (_NATIVE_PROBE_MIN_TOTAL, _NATIVE_PROBE_SIZES,
+                native_l3b_probe_matches, native_l3b_probe_query)
             page_size = plan[0]['Rows']
-            if total > page_size and total >= 100:
+            if total > page_size and total >= _NATIVE_PROBE_MIN_TOTAL:
                 gate = 'page_size_probe'
-                remaining = int((deadline - time.monotonic()) * 1000)
                 for size in _NATIVE_PROBE_SIZES:
+                    remaining = int((deadline - time.monotonic()) * 1000)
                     probe_query = native_l3b_probe_query(seed_observation['request_json'], self.record_id, scope[1], size)
                     larger = native_l3b_plan(seed_observation['request_json'], total, self.record_id, scope[1], max_pages, size)
                     if (probe_query is None or larger is None or remaining <= 0
                             or self._seen + len(larger) > self._limits['responses']):
                         continue
-                    reply, _ = send(probe_query, remaining)
+                    reply, before = send(probe_query, remaining)
                     self._cancel(check_cancel)
                     if isinstance(reply, dict) and reply.get('status') in (401, 403):
                         self._reason('authorization-rejected')
                         return False
                     if not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
                         continue
-                    if native_l3b_probe_matches(reply['raw'], seed_observation['request_json'], seed,
-                                                total, self.record_id, scope[1], size):
-                        plan, page_size = larger, size
-                        break
+                    if not native_l3b_probe_matches(reply['raw'], seed_observation['request_json'], seed,
+                                                    total, self.record_id, scope[1], size):
+                        continue
+                    # Bind the successful probe into captured custody and
+                    # validate every adopted row before the larger plan wins.
+                    gate = 'probe_packet'
+                    probe_raw = take(CORPORATE_L3_GRID_URL, probe_query, after=before)
+                    if probe_raw is None:
+                        continue
+                    if probe_raw != reply['raw'].encode('utf-8'):
+                        raise JsonSafetyError('Direct L3-B response contradicts captured original bytes')
+                    gate = 'probe_projection'
+                    try:
+                        probe_projected, probe_keys, probe_last = native_l3b_rows(
+                            probe_raw, probe_query, total, labels, set(), None)
+                        probe_rows = _payload(probe_raw)['Data'] or []
+                        seed_rows = _payload(seed)['Data'] or []
+                        prefix = len(seed_rows)
+                        # Rows past the seed prefix must be new identities that
+                        # continue the seed's date order; the prefix itself is
+                        # already raw-equal to the seed rows.
+                        if any(row.get('RecordId') in seen for row in probe_rows[prefix:]):
+                            continue
+                        if probe_rows[prefix:] and last_date is not None:
+                            first_extra = probe_projected[prefix][7]
+                            if tuple(reversed(first_extra.split('-'))) < last_date:
+                                continue
+                    except _UnsupportedMetadata:
+                        continue
+                    plan, page_size = larger, size
+                    seen.update(probe_keys)
+                    last_date = probe_last
+                    pages = 1
+                    self._report_l3b_progress(pages, len(plan))
+                    break
             for index, query in enumerate(plan[1:]):
                 gate = 'page_guard'
                 if not check():

@@ -3163,18 +3163,20 @@ class _ListObserverResponseMixin:
             return
 
     def _calibrate_dgt_code(self, request):
-        """Compare our checksum with the portal's own first POST; stop at first mismatch."""
+        """Compare our checksum with the portal's own first POST; stop at first mismatch.
+
+        Reads only the nonsecret checksum header by name; the credential-bearing
+        header dictionary is never transferred into Python."""
         if self.dgt_code_check != 'unobserved':
             return
         try:
-            headers = request.all_headers()
-            sent = headers.get('x-dgt-code')
+            sent = request.header_value('x-dgt-code')
             body = request.post_data
         except Exception:
             return
         # Only the portal's own POSTs carry the checksum; plain page traffic
         # without the header stays unobserved instead of failing the gate.
-        if not isinstance(headers, dict) or not isinstance(body, str) or not sent:
+        if not isinstance(sent, str) or not isinstance(body, str) or not sent:
             return
         self.dgt_code_check = 'verified' if _dgt_code_matches(sent, body) else 'mismatch'
 
@@ -4443,6 +4445,13 @@ def _stage_inventory_direct_tail(observer, response, adapted, npwp, year, basis,
     finally:
         if filter_route is not None:
             observer.request_filter = source_routes.enter_context(filter_route)
+    if reason == 'token_expired':
+        # The session ends mid-tail: stop at the dispatch outcome, before any
+        # page write, DOM fallback or paginator advance.
+        raise SessionExpiring('session_expiring')
+    if reason == 'authorization_rejected':
+        # A confirmed 401/403 is an access refusal, not a fallback condition.
+        raise PortalAccessBlocked('authorization_rejected')
     observer._check_state()
     entry['direct_pagination']['reason'] = reason
     if staged:

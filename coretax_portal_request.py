@@ -32,22 +32,34 @@ def configure_max_rps(rps):
     if rps and not _MIN_RPS <= rps <= _MAX_RPS:
         raise ValueError(f'max-rps must be 0 or between {_MIN_RPS} and {_MAX_RPS}')
     with _rate_lock:
-        _rate_state.update(rps=float(rps), tokens=float(rps), updated=time.monotonic())
+        _rate_state.update(rps=float(rps), tokens=float(min(rps, 1.0)) if rps else 0.0,
+                           updated=time.monotonic())
 
 
-def rate_limit_acquire():
-    """Block until one read token is available; return immediately when disabled."""
+def rate_limit_acquire(count=1, check_cancel=None):
+    """Block until `count` read tokens are available; return when disabled.
+
+    The bucket capacity is at least one token, so sub-1 RPS ceilings still
+    admit one read per refill interval instead of deadlocking. Waits run in
+    bounded slices and honor the caller's Stop callback, so cancellation is
+    never delayed by the ceiling."""
+    if type(count) is not int or not 1 <= count <= 1000:
+        raise ValueError('rate_limit_acquire count must be an integer in 1..1000')
     while True:
         with _rate_lock:
             rps = _rate_state['rps']
             if not rps:
                 return
             now = time.monotonic()
-            _rate_state['tokens'] = min(rps, _rate_state['tokens'] + (now - _rate_state['updated']) * rps)
+            capacity = max(1.0, rps)
+            _rate_state['tokens'] = min(capacity,
+                                        _rate_state['tokens'] + (now - _rate_state['updated']) * rps)
             _rate_state['updated'] = now
-            if _rate_state['tokens'] >= 1:
-                _rate_state['tokens'] -= 1
+            if _rate_state['tokens'] >= count:
+                _rate_state['tokens'] -= count
                 return
+        if check_cancel is not None:
+            check_cancel()
         time.sleep(0.05)
 
 
@@ -99,13 +111,15 @@ def send_with_retry(fetch, request, *, attempts=3, sleep=time.sleep, check_cance
 
     fetch(request) returns one in-page reply. Only a request that opts in with
     retry=True may repeat; a non-retryable outcome or the last attempt returns
-    unchanged, so callers keep their existing validation.
+    unchanged, so callers keep their existing validation. Stop is honored
+    before every dispatch and between backoff slices, so cancellation is never
+    delayed by a retry wait.
     """
     reply = None
     for attempt in range(attempts):
         if check_cancel is not None:
             check_cancel()
-        rate_limit_acquire()
+        rate_limit_acquire(check_cancel=check_cancel)
         reply = fetch(request)
         if (request.get('retry') is not True
                 or _outcome_kind(reply) != 'retryable' or attempt + 1 == attempts):
@@ -114,17 +128,32 @@ def send_with_retry(fetch, request, *, attempts=3, sleep=time.sleep, check_cance
         if delay is None:
             return reply
         if sleep is not None:
-            sleep(delay / 1000)
+            # Bounded slices keep Stop responsive during the backoff wait.
+            waited = 0
+            while waited < delay / 1000:
+                if check_cancel is not None:
+                    check_cancel()
+                step = min(0.05, delay / 1000 - waited)
+                sleep(step)
+                waited += step
     return reply
 
 
 def dgt_code(body, key='Test'):
-    """X-DGT-CODE the portal expects for one JSON body; mirrors the inline JS."""
+    """X-DGT-CODE the portal expects for one JSON body; mirrors the inline JS.
+
+    The JS checksum iterates UTF-16 code units (charCodeAt), so non-BMP
+    characters hash as their surrogate pair, not as one code point."""
     if not isinstance(body, str) or not isinstance(key, str) or not key:
         return None
+    units = body.encode('utf-16-le')
+    key_units = key.encode('utf-16-le')
     value = 0
-    for index, char in enumerate(body):
-        value ^= 31 * (ord(key[index % len(key)]) + ord(char))
+    for index in range(0, len(units), 2):
+        unit = units[index] | (units[index + 1] << 8)
+        key_index = (index // 2) % (len(key_units) // 2) * 2
+        key_unit = key_units[key_index] | (key_units[key_index + 1] << 8)
+        value ^= 31 * (key_unit + unit)
     value &= 0xFFFFFFFF
     if value >= 0x80000000:
         value -= 0x100000000

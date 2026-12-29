@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from coretax_browser import PortalAccessBlocked, SessionExpiring
 from support_isolated_browser import browser as browser
 from test_json_inventory import EXPECTED_META, api_row, synthetic_listing_browser
 
@@ -120,27 +121,34 @@ def test_dgt_code_calibration_refuses_direct_tail_on_checksum_mismatch():
     assert _dgt_code_matches('TwIAAA==', '{}')
     assert not _dgt_code_matches('TwIAAA==', '{ }')
 
-    class Probe(ListObserver):
+    class Probe:
         def __init__(self):
             self.dgt_code_check = 'unobserved'
 
     def request_with(headers, body):
-        return SimpleNamespace(all_headers=lambda: headers, post_data=body)
+        # Calibration must read the checksum header by name only; the full
+        # credential-bearing header dictionary is never transferred.
+        def forbidden_all_headers():
+            raise AssertionError('full header dictionary access is forbidden')
+
+        return SimpleNamespace(all_headers=forbidden_all_headers,
+                               header_value=lambda name: headers.get(name.lower()),
+                               post_data=body)
 
     probe = Probe()
-    probe._calibrate_dgt_code(request_with({'x-dgt-code': 'AAAA'}, '{}'))
+    ListObserver._calibrate_dgt_code(probe, request_with({'x-dgt-code': 'AAAA'}, '{}'))
     assert probe.dgt_code_check == 'mismatch'
     observer = SimpleNamespace(dgt_code_check='mismatch')
     assert _verified_direct_tail(observer, {}, None, None, None, None, 0, None) == (
         None, 'dgt_code_mismatch')
 
     probe = Probe()
-    probe._calibrate_dgt_code(request_with({'x-dgt-code': dgt_code('{}')}, '{}'))
+    ListObserver._calibrate_dgt_code(probe, request_with({'x-dgt-code': dgt_code('{}')}, '{}'))
     assert probe.dgt_code_check == 'verified'
 
     # Plain page traffic without the header never judges the gate.
     probe = Probe()
-    probe._calibrate_dgt_code(request_with({}, '{}'))
+    ListObserver._calibrate_dgt_code(probe, request_with({}, '{}'))
     assert probe.dgt_code_check == 'unobserved'
 
 
@@ -713,3 +721,83 @@ def test_direct_tail_verification_preserves_ownership_failures():
 
     with pytest.raises(OwnershipChanged):
         _verify_canned_tail(fixture, _OwnershipTransport())
+
+
+@pytest.mark.parametrize('reply,reason', [
+    ({'error': 'token_expired'}, 'token_expired'),
+    ({'status': 401}, 'authorization_rejected'),
+])
+def test_direct_tail_session_and_access_failures_stop_the_tail(reply, reason):
+    """Expiry or a confirmed 401/403 ends the tail at the dispatch outcome."""
+    fixture = _canned_direct_tail(row_count=5, page_size=2, sequence_base=7)
+    transport = _CannedReplyTransport({**fixture['replies'], 2: reply})
+    staged, tail_reason = _verify_canned_tail(fixture, transport)
+    assert staged is None and tail_reason == reason
+    assert transport.single_calls == [2]
+
+
+class _StageObserver:
+    """Minimal observer seam for _stage_inventory_direct_tail."""
+
+    def __init__(self):
+        self.request_filter = None
+        self.check_cancel = lambda: None
+        self.sequence = 5
+        self.state_checked = False
+
+    def direct_requests(self):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def _check_state(self):
+        self.state_checked = True
+
+
+@pytest.mark.parametrize('reason,error', [
+    ('token_expired', SessionExpiring),
+    ('authorization_rejected', PortalAccessBlocked),
+])
+def test_stage_inventory_direct_tail_raises_before_any_page_write(monkeypatch, reason, error):
+    import contextlib
+
+    import coretax_browser as browser_module
+
+    class _StubVerifier:
+        def __init__(self, _transport, **_kwargs):
+            pass
+
+        def verify(self, *_args):
+            return None, reason
+
+    monkeypatch.setattr(browser_module, 'DirectTailVerification', _StubVerifier)
+    observer = _StageObserver()
+    staged_input = [('kept', None)]
+    with pytest.raises(error):
+        browser_module._stage_inventory_direct_tail(
+            observer, {}, {'eligible': True}, '0000000000000001', 2024, 'period', 'TAXPAYER',
+            {'url': 'https://coretax.example/returnsheets', 'label': 'SPT Dilaporkan'},
+            (2, []), 100, contextlib.ExitStack(), {'total': 5}, 0, staged_input)
+    # The dispatch outcome unwinds before the paginator or state check runs.
+    assert not observer.state_checked
+
+
+def test_stage_inventory_direct_tail_keeps_staged_on_verified_tail(monkeypatch):
+    import contextlib
+
+    import coretax_browser as browser_module
+
+    class _StubVerifier:
+        def __init__(self, _transport, **_kwargs):
+            pass
+
+        def verify(self, *_args):
+            return [('page', None)], 'exact_match'
+
+    monkeypatch.setattr(browser_module, 'DirectTailVerification', _StubVerifier)
+    observer = _StageObserver()
+    staged = browser_module._stage_inventory_direct_tail(
+        observer, {}, {'eligible': True}, '0000000000000001', 2024, 'period', 'TAXPAYER',
+        {'url': 'https://coretax.example/returnsheets', 'label': 'SPT Dilaporkan'},
+        (2, []), 100, contextlib.ExitStack(), {'total': 5, 'direct_pagination': {}}, 0, None)
+    assert staged == [('page', None)]
+    assert observer.state_checked
