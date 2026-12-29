@@ -219,7 +219,9 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                     if resume_job is None:
                         run = _collect_selected_inventory(
                             page, requests, root, folder, npwp, year, detail_source, progress, check_cancel)
-                    run['started_at']=datetime.now().astimezone().isoformat()
+                    started_at = run.get('started_at')
+                    if not isinstance(started_at, str) or not started_at.strip():
+                        run['started_at'] = datetime.now().astimezone().isoformat()
                     verified=0
                     reported_fallbacks=set()
                     def details_progress(data,ordinal):

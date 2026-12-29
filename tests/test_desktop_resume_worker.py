@@ -95,6 +95,7 @@ def test_resume_uses_saved_detail_source_and_skips_selection_request(tmp_path, m
     def details(page, data, target, on_progress, check_cancel, **kwargs):
         captured['folder'] = target
         captured['ids'] = [record['record_id'] for record in data['records']]
+        captured['started_at'] = data.get('started_at')
         captured.update(kwargs)
         for ordinal, record in enumerate(data['records'], 1):
             record['capture_complete'] = True
@@ -126,6 +127,7 @@ def test_resume_uses_saved_detail_source_and_skips_selection_request(tmp_path, m
     assert requested == []
     assert captured['folder'] == folder
     assert captured['ids'] == ['21-january', 'unifikasi']
+    assert captured['started_at'] == 'fixture'
     assert captured['detail_source'] == 'json-first'
     assert captured['masa_api_first'] == 'all'
     assert captured['l3b_api_first'] is False
