@@ -17,16 +17,18 @@ def scope(tmp_path):
     return year
 
 
-@pytest.mark.parametrize('ambiguous', [False, True])
-def test_merge_reads_verified_mpn_and_keeps_literal_cells(scope, tmp_path, ambiguous):
+@pytest.mark.parametrize('ambiguous_period', [None, '01012025', '01032025'])
+def test_merge_reads_verified_mpn_and_keeps_literal_cells(scope, tmp_path, ambiguous_period):
     from coretax_mpn_export import export_mpn_workbook
     from spt_desktop import MergeSedotanStatus
     from spt_desktop.sedotan_kkp import merge_sedotan
 
     run = mpn_run()
     payment = run['mpn']['rows'][0]
-    if ambiguous:
+    if ambiguous_period:
         payment.update(revenue_code='411127', accounting_type='TaxReturn', accounting_detail='N')
+        if ambiguous_period == '01032025':
+            payment.update(period_code=ambiguous_period, period_label='Januari - Maret 2025')
     else:
         payment['revenue_code'] = '411212'
     source = scope / 'MPN_2025.xlsx'
@@ -44,10 +46,17 @@ def test_merge_reads_verified_mpn_and_keeps_literal_cells(scope, tmp_path, ambig
         assert mpn['C77'].value == '01012025'
         assert mpn['L121'].value == -1250.5
         assert (mpn['M121'].value, mpn['M121'].data_type) == ('=SYNTHETIC-REFERENCE', 's')
-        assert mpn['Q121'].value == ('Tidak dialokasikan' if ambiguous else 'PPN LN')
+        assert mpn['C121'].value == (ambiguous_period or '01012025')
+        assert mpn['Q121'].value == ('Tidak dialokasikan' if ambiguous_period else 'PPN LN')
         assert mpn['R121'].value == '=IF(ISNUMBER(L121),-L121,"")'
-        assert mpn['T121'].value == (None if ambiguous else 'Periksa')
-        assert '"411127"' in mpn['F17'].value and '"411127"' in mpn['F53'].value
+        assert mpn['T121'].value == (None if ambiguous_period else 'Periksa')
+        if ambiguous_period == '01032025':
+            for row in (*range(17, 29), *range(53, 65)):
+                formula = mpn[f'F{row}'].value
+                assert '$O$121:$O$628="411127"' in formula
+                assert f'RIGHT($C$121:$C$628,4)=RIGHT(C{row},4)' in formula
+                assert f'LEFT($C$121:$C$628,2)<=LEFT(C{row},2)' in formula
+                assert f'MID($C$121:$C$628,3,2)>=LEFT(C{row},2)' in formula
         assert workbook['Badan']['D106'].value == '=IF(COUNT(D65,D24)=2,D21+MAX(0,D24),"")'
         assert workbook['PPh 21']['D69'].value.startswith('=IF(ISNUMBER(MPN!F17),')
         assert workbook['PPN']['D127'].value == '=IF(ISNUMBER(D69),D69,"")'

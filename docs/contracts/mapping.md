@@ -58,8 +58,10 @@ Amounts that cannot be represented exactly as Excel numbers stay literal and
 suppress nominal totals. Category totals use literal KAP, accounting type,
 accounting detail, and period. Cross-year detail and payments with no supported
 classification remain visible under `Tidak dialokasikan`. KAP `411127` does not
-identify the owning SPT. The worker keeps it unallocated and leaves the two
-monthly PPh 26 MPN amounts blank when the month contains such a payment.
+identify the owning SPT. The workbook keeps the payment unallocated and leaves
+both PPh 26 MPN amounts blank for every month in its detail period within the
+selected year, including both endpoints of a multi-month period. Annual
+totals and comparisons that depend on those blank amounts also stay blank.
 
 The WP/Pemeriksa layout also appends reconciliation sections to Induk, Badan,
 PPh 21, PPh 23, PPh 4(2), PPh 26, and PPN. The legacy layout receives the MPN sheet.
