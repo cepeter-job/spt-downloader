@@ -23,37 +23,7 @@ _YEARS = tuple(str(year) for year in (*range(_CURRENT_YEAR, 1899, -1), *range(_C
 _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
 
 
-class WorkspaceView(ttk.Frame):
-    def __init__(self, master, actions, on_scope):
-        self.scale = effective_scale(master)
-        gap = self.px(12)
-        super().__init__(master, style='SPT.Shell.TFrame', padding=gap)
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
-        self._on_scope = on_scope
-        self._cases = ()
-        self._folder = False
-        self._busy = False
-        self._scoped = False
-        self.results_generation = 0
-        self._compact = None
-        self._scroll_controls = []
-
-        header = ttk.Frame(self, style='SPT.Shell.TFrame')
-        header.grid(row=0, column=0, sticky='ew', pady=(0, gap))
-        header.columnconfigure(0, weight=1)
-        ttk.Label(header, text=copy_text('app.title'), style='Title.TLabel').grid(row=0, column=0, sticky='w')
-        self.settings_button = ttk.Button(
-            header, text=copy_text('settings.title'), command=actions['settings'], style='SPT.TButton')
-        self.settings_button.grid(row=0, column=1)
-        self._build_body(actions)
-        self._build_dock(actions['stop'])
-        self._render_results(None, {})
-        self.set_job_state(active=False, scoped=False, stopping=False)
-
-    def px(self, dip):
-        return dip_to_px(dip, self.scale)
-
+class _WorkspaceBodyMixin:
     def _build_body(self, actions):
         viewport = ttk.Frame(self, style='SPT.Shell.TFrame')
         viewport.grid(row=1, column=0, sticky='nsew')
@@ -185,6 +155,38 @@ class WorkspaceView(ttk.Frame):
         prepare.grid(row=0, column=1, sticky='e')
         self.editor_buttons.append(prepare)
         self._scroll_controls.extend(self.editor_buttons)
+
+
+class WorkspaceView(_WorkspaceBodyMixin, ttk.Frame):
+    def __init__(self, master, actions, on_scope):
+        self.scale = effective_scale(master)
+        gap = self.px(12)
+        super().__init__(master, style='SPT.Shell.TFrame', padding=gap)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+        self._on_scope = on_scope
+        self._cases = ()
+        self._folder = False
+        self._busy = False
+        self._scoped = False
+        self.results_generation = 0
+        self._compact = None
+        self._scroll_controls = []
+
+        header = ttk.Frame(self, style='SPT.Shell.TFrame')
+        header.grid(row=0, column=0, sticky='ew', pady=(0, gap))
+        header.columnconfigure(0, weight=1)
+        ttk.Label(header, text=copy_text('app.title'), style='Title.TLabel').grid(row=0, column=0, sticky='w')
+        self.settings_button = ttk.Button(
+            header, text=copy_text('settings.title'), command=actions['settings'], style='SPT.TButton')
+        self.settings_button.grid(row=0, column=1)
+        self._build_body(actions)
+        self._build_dock(actions['stop'])
+        self._render_results(None, {})
+        self.set_job_state(active=False, scoped=False, stopping=False)
+
+    def px(self, dip):
+        return dip_to_px(dip, self.scale)
 
     def _build_dock(self, stop):
         dock = ttk.Frame(self, style='SPT.Shell.TFrame')
