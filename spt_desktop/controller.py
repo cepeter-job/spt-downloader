@@ -476,12 +476,25 @@ def read_workspace_results(root, npwp, year, cancelled):
         return None
     publication_folder(root, storage, downloads_folder)
     result = json.loads(output)
-    if (not isinstance(result, dict)
-            or set(result) != {'folder', 'candidate', 'spt', 'mpn', 'faktur', 'kkp_ews'}
-            or any(result[key] is not None and not isinstance(result[key], str) for key in ('folder', 'candidate'))
-            or any(not isinstance(result[key], str) for key in ('spt', 'mpn', 'faktur', 'kkp_ews'))):
-        raise ValueError('Invalid workspace inventory response')
+    _validate_workspace_results(result)
     return result, storage
+
+
+def _validate_workspace_results(result):
+    unknown = ('missing', 'unverified')
+    if (not isinstance(result, dict)
+            or set(result) != {'folder', 'proof', 'spt', 'mpn', 'faktur', 'kkp_ews'}
+            or result['spt'] not in (*unknown, 'receipt')
+            or result['mpn'] not in (*unknown, 'partial', 'complete')
+            or any(result[key] not in unknown for key in ('faktur', 'kkp_ews'))):
+        raise ValueError('Invalid workspace inventory response')
+    if result['folder'] is None and result['proof'] is None:
+        return
+    if (not isinstance(result['folder'], str) or not isinstance(result['proof'], str)
+            or not re.fullmatch(r'[0-9a-f]{64}', result['proof'])
+            or 'unverified' in (result['spt'], result['mpn'])
+            or (result['spt'], result['mpn']) == ('missing', 'missing')):
+        raise ValueError('Invalid workspace inventory response')
 
 
 def _collect_workspace_results(child, packet, expired):

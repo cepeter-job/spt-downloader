@@ -1727,7 +1727,7 @@ class _JobControlMixin:
             self.case_dialog(event)
         elif kind == 'terminal':
             if isinstance(self.view, WorkspaceMainView):
-                self.view.record_result(getattr(self.controller, 'operation', None), self._ui_state)
+                self.view.refresh_after_job(getattr(self.controller, 'operation', None))
             # The result pane may have scrolled the form out of view.
             # Keep keyboard focus on a visible action rather than the hidden input.
             target = self.open_button if self.open_button.instate(['!disabled']) else self.start_button
@@ -2665,7 +2665,7 @@ def _apply_saved_preferences(app, preferences):
         app.view.show_my_cases('idle', [])
     app.preferences = preferences
     if storage_changed and isinstance(app.view, WorkspaceMainView):
-        app.view.storage_changed()
+        app.view.refresh_results()
 
 
 def _remove_saved_coretax_login(app):

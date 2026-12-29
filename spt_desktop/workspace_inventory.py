@@ -20,17 +20,17 @@ from .interaction import START_FRAME_LIMIT
 from .paths import (FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
                     downloads_folder, held_storage_folder)
 from .sedotan_kkp_package import check_package
+from .workspace_evidence import YEAR_ENTRY_LIMIT, hold_workspace_evidence
 
 
 ResultStatus = Literal['missing', 'unverified', 'receipt', 'partial', 'complete']
 _READ_FAILURES = (OSError, ValueError, KeyError, ParseError, BadZipFile, InvalidFileException)
-_YEAR_ENTRY_LIMIT = 256
 
 
 @dataclass(frozen=True)
 class WorkspaceInventory:
     folder: Path | None = field(default=None, repr=False)
-    candidate: Path | None = field(default=None, repr=False)
+    proof: str | None = field(default=None, repr=False)
     spt: ResultStatus = 'missing'
     mpn: ResultStatus = 'missing'
     faktur: ResultStatus = 'missing'
@@ -64,7 +64,7 @@ def _read_period_receipt(path, npwp, year):
 def _spt_status(folder, npwp, year) -> ResultStatus:
     try:
         receipts = _year_receipts(folder, npwp, year, read_receipt=_read_period_receipt,
-                                  entry_limit=_YEAR_ENTRY_LIMIT)
+                                  entry_limit=YEAR_ENTRY_LIMIT)
         if receipts:
             return 'receipt'
         for child in folder.iterdir():
@@ -113,7 +113,10 @@ def inspect_workspace(storage_folder, npwp, year) -> WorkspaceInventory:
         if len(roots) != 1:
             return invalid
         folder = _safe_path(roots[0] / str(year))
-        scope = _inspect_year(folder, npwp, year)
+        with hold_workspace_evidence(folder) as proof:
+            scope = _inspect_year(folder, npwp, year)
+            if scope.folder is not None:
+                scope = replace(scope, proof=proof)
     except FileNotFoundError:
         return WorkspaceInventory()
     except _READ_FAILURES:
@@ -122,7 +125,6 @@ def inspect_workspace(storage_folder, npwp, year) -> WorkspaceInventory:
 
 
 def _inspect_year(folder, npwp, year):
-    folder.lstat()
     spt = _spt_status(folder, npwp, year)
     mpn = _mpn_status(folder / f'MPN_{year}.xlsx', npwp, year)
     results = WorkspaceInventory(
@@ -130,7 +132,6 @@ def _inspect_year(folder, npwp, year):
         kkp_ews=_result_hint(folder / KKP_EWS_OUTPUT_FOLDER))
     if 'unverified' in (spt, mpn):
         return results
-    results = replace(results, candidate=folder)
     if spt == 'receipt' or mpn in ('complete', 'partial'):
         return replace(results, folder=folder)
     return results
@@ -153,7 +154,7 @@ def read_workspace_inventory(root):
         return 1
     print(json.dumps({
         'folder': str(inventory.folder) if inventory.folder is not None else None,
-        'candidate': str(inventory.candidate) if inventory.candidate is not None else None,
+        'proof': inventory.proof,
         'spt': inventory.spt, 'mpn': inventory.mpn, 'faktur': inventory.faktur, 'kkp_ews': inventory.kkp_ews,
     }, ensure_ascii=False))
     return 0

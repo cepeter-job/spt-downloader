@@ -147,14 +147,18 @@ worker start packet. KKP EWS keeps the separate **My Task** selection filtered
 to that taxpayer and year, then verifies the live case scope again. KKP and
 Audit Program keep their own verification and consent.
 
-The results cards distinguish selected SPT receipts, scoped MPN workbook proof,
-and Faktur or KKP EWS terminal results from the current session. Folder existence
-does not prove completion. SPT receipts do not prove annual coverage. The offline
-reader rejects ambiguous roots and contradictory tax-period receipts before
-enabling **Buka folder hasil**. Workbook inspection stays in the owned worker.
-Scope or storage changes clear the visible evidence and discard older reader
-responses. Open Folder rechecks the current storage selection and the requested
-taxpayer/year path.
+The results cards distinguish selected SPT receipts and scoped MPN workbook
+proof. Existing Faktur and KKP EWS folders show as unverified until a tool-specific
+offline receipt can prove their contents. Live job outcomes still appear in job
+status. SPT receipts do not prove annual coverage.
+
+The offline reader rejects ambiguous roots and contradictory tax-period receipts
+before enabling **Buka folder hasil**. Workbook inspection stays in the owned
+worker. Scope or storage changes clear the visible evidence and discard older
+reader responses. Open Folder rechecks the chosen storage, exact taxpayer/year
+directory identities, and the names, identities, and bytes of the receipts used
+for the current result. On Windows it holds those directories and files until
+the shell dispatch returns.
 
 The panel scope is the signed-in operator's assigned **Kasus Saya** list, with
 exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**.

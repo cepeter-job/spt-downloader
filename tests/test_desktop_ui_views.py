@@ -75,6 +75,45 @@ def test_design_b_scope_change_refuses_delayed_result(shell):
     assert view.download_buttons['spt'].instate(['disabled'])
 
 
+def test_design_b_terminal_status_does_not_override_fresh_badges(shell, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from spt_desktop import app_workspace
+    from spt_desktop.app import App
+    from spt_gui import _SelfTestController
+
+    root, legacy, _ = shell
+    legacy.pack_forget()
+    folder = tmp_path / '0000000000000001 - Synthetic WP' / '2025'
+    receipt = {
+        'folder': str(folder), 'proof': 'a' * 64,
+        'spt': 'missing', 'mpn': 'complete', 'faktur': 'unverified', 'kkp_ews': 'missing',
+    }
+    monkeypatch.setattr(app_workspace, 'read_workspace_results',
+                        lambda *_: (receipt.copy(), {}))
+    app = App(root, tmp_path / 'private', controller=_SelfTestController(), design_b=True)
+    try:
+        view = app.view
+        view.show_my_cases('complete', [['0000000000000001', 'Synthetic WP', '', 'A', 'Review']])
+        view._select_scope('A', '2025')
+        view._future[1].result(timeout=5)
+        view.poll_results()
+        assert view.badges['mpn'].cget('text') == copy_text('workspace.result.complete')
+
+        receipt['mpn'] = 'partial'
+        app.controller.operation = 'faktur'
+        app._ui_state = replace(app._ui_state, terminal_status='COMPLETE',
+                                output=str(folder / 'Detail Faktur'))
+        app._dispatch_event_followup('terminal', {})
+        view._future[1].result(timeout=5)
+        view.poll_results()
+        assert view.badges['faktur'].cget('text') == copy_text('workspace.result.unverified')
+        assert view.badges['mpn'].cget('text') == copy_text('workspace.result.partial')
+    finally:
+        app._dispose()
+        app.view.destroy()
+
+
 def settle(root):
     import tkinter as tk
     finished = tk.BooleanVar(root)

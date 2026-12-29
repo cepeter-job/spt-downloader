@@ -12,6 +12,7 @@ from .controller import read_workspace_results
 from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_theme
+from .workspace_evidence import hold_workspace_evidence
 from .workspace_scope import WorkspaceSelection
 from .workspace_view import WorkspaceView
 
@@ -24,9 +25,8 @@ class WorkspaceMainView(WorkspaceView):
         self._cancel = threading.Event()
         self._future = None
         self._verified_folder = None
+        self._folder_proof = None
         self._storage = None
-        self._verified_jobs = {}
-        self._mpn_only = False
         configure_theme(app.root)
         actions = {
             'settings': app.settings, 'cases': app.refresh_my_cases,
@@ -58,7 +58,6 @@ class WorkspaceMainView(WorkspaceView):
             return
         self.selection = (self.selection.select(case_number, year) if year
                           else replace(self.selection, scope=None))
-        self._verified_jobs.clear()
         self.refresh_results()
         self.set_busy(False)
 
@@ -67,7 +66,6 @@ class WorkspaceMainView(WorkspaceView):
             return
         if tool == 'kkp_ews':
             return self.app.download_kkp_ews()
-        self._mpn_only = tool == 'mpn'
         return self.app._start_scope(self.scope.npwp, self.scope.year, mpn_only=tool == 'mpn',
                                      faktur=tool == 'faktur', case_bound=True)
 
@@ -85,7 +83,6 @@ class WorkspaceMainView(WorkspaceView):
             self._cancel_results()
         if status in ('idle', 'cancelled', 'error') and not self.app.controller.active:
             self.selection = self.selection.account_changed()
-            self._verified_jobs.clear()
             self.set_cases([], partial=False)
             self.refresh_results()
         if status in ('complete', 'partial', 'empty'):
@@ -99,44 +96,22 @@ class WorkspaceMainView(WorkspaceView):
                  for case in self.selection.cases), partial=self.selection.partial,
                 selected_case=self.scope.case_number if self.scope else None,
                 year=self.scope.year if self.scope else '')
-            if self.scope is None:
-                self._verified_jobs.clear()
             self.refresh_results()
         if status in ('complete', 'partial'):
             self.status.set(format_text(f'my_cases.{status}', count=len(self.selection.cases)))
         else:
             self.status.set(copy_text(f'my_cases.{status}'))
 
-    def record_result(self, operation, state):
-        key = {'export': 'mpn' if self._mpn_only else 'spt', 'faktur': 'faktur', 'kkp_ews': 'kkp_ews'}.get(operation)
-        if key is None or self.scope is None:
-            return
-        self._verified_jobs.pop(key, None)
-        folder = self._scoped_job_folder(key, state.output)
-        if folder is not None and state.terminal_status in ('COMPLETE', 'PARTIAL'):
-            status = 'partial' if state.terminal_status == 'PARTIAL' else 'complete'
-            self._verified_jobs[key] = (folder, 'receipt' if key == 'spt' and status == 'complete' else status)
-        self.refresh_results()
-
-    def _scoped_job_folder(self, key, output):
-        if not output:
-            return None
-        path = Path(output)
-        if key in ('faktur', 'kkp_ews'):
-            path = path.parent
-        if path.name == self.scope.year and path.parent.name.startswith(self.scope.npwp + ' - '):
-            return path
-        return None
-
-    def storage_changed(self):
-        self._verified_jobs.clear()
-        self.refresh_results()
+    def refresh_after_job(self, operation):
+        if operation in ('export', 'faktur', 'kkp_ews'):
+            self.refresh_results()
 
     def _cancel_results(self):
         self._cancel.set()
         if self._future is not None:
             self._future[1].cancel()
         self._verified_folder = None
+        self._folder_proof = None
         self._storage = None
         self._future = None
         self.invalidate_results()
@@ -163,18 +138,14 @@ class WorkspaceMainView(WorkspaceView):
         if result is None:
             return
         evidence, self._storage = result
-        folder = evidence['folder']
-        candidate = evidence['candidate']
-        statuses = {key: value for key, value in evidence.items() if key not in ('folder', 'candidate')}
-        for key, (job_folder, status) in self._verified_jobs.items():
-            if candidate and Path(candidate) == job_folder and statuses.get(key) != 'missing':
-                statuses[key] = status
-                folder = candidate
-        self._verified_folder = folder
-        self.set_results(folder, statuses, generation=generation)
+        self._verified_folder = evidence['folder']
+        self._folder_proof = evidence['proof']
+        statuses = {key: evidence[key] for key in self.download_buttons}
+        self.set_results(self._verified_folder, statuses, generation=generation)
 
     def open_verified_folder(self):
-        if self.scope is None or not self._verified_folder or self.app.controller.active:
+        if (self.scope is None or not self._verified_folder or not self._folder_proof
+                or self.app.controller.active or self.open_button.instate(['disabled'])):
             return
         try:
             if snapshot_storage_folder(self.app.workspace, downloads_folder) != self._storage:
@@ -183,7 +154,8 @@ class WorkspaceMainView(WorkspaceView):
                 folder = kkp_ews_scope(storage, Path(self._verified_folder))
                 if not folder.parent.name.startswith(self.scope.npwp + ' - ') or folder.name != self.scope.year:
                     raise ValueError('Workspace output differs from selected scope')
-                os.startfile(str(folder))  # nosec B606 - Opens the verified results directory.
+                with hold_workspace_evidence(folder, expected=self._folder_proof):
+                    os.startfile(str(folder))  # nosec B606 - Opens the verified results directory.
         except (OSError, ValueError):
             self.refresh_results()
             messagebox.showerror(copy_text('workspace.open'), copy_text('workspace.outputs_unverified'), parent=self)

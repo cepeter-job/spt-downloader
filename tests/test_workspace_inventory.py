@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from openpyxl import Workbook
 
@@ -89,3 +91,37 @@ def test_ambiguous_taxpayer_folder_is_never_openable(scope):
     results = inventory.inspect_workspace(root, NPWP, YEAR)
     assert results.folder is None
     assert results.spt == results.mpn == results.faktur == results.kkp_ews == 'unverified'
+
+
+@pytest.mark.parametrize('change', ['folder', 'removed', 'changed', 'added'])
+def test_open_evidence_changes_with_folder_or_receipt(scope, change):
+    from spt_desktop.workspace_evidence import hold_workspace_evidence
+
+    root = scope.parent.parent
+    receipt = scope / 'resume.xlsx'
+    write_resume(receipt)
+    result = inventory.inspect_workspace(root, NPWP, YEAR)
+    assert result.folder == scope
+    with hold_workspace_evidence(scope, expected=result.proof) as proof:
+        assert proof == result.proof
+
+    if change == 'folder':
+        prior = scope.with_name('prior')
+        scope.rename(prior)
+        scope.mkdir()
+        (prior / 'resume.xlsx').replace(receipt)
+    elif change == 'removed':
+        receipt.unlink()
+    elif change == 'added':
+        historical = scope / '20250101-120000-000000-synthetic'
+        historical.mkdir()
+        write_resume(historical / 'resume.xlsx', year=YEAR - 1)
+    else:
+        info = receipt.stat()
+        with receipt.open('r+b') as stream:
+            stream.write(b'XX')
+        os.utime(receipt, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    with pytest.raises(ValueError, match='Workspace receipts changed'), hold_workspace_evidence(
+            scope, expected=result.proof):
+        pytest.fail('Changed evidence must be refused before opening the folder')
