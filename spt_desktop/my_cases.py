@@ -8,7 +8,8 @@ from uuid import uuid4
 from playwright.sync_api import Error as PlaywrightError
 
 from coretax_browser import CaptureCancelled
-from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX, dispose_owned_document
+from coretax_portal_request import (CORETAX_BROWSER_REQUEST_ABORTABLE, CORETAX_SESSION_PREFIX,
+                                    dispose_owned_document)
 from coretax_transport import system_ca_manager
 from .auth import AuthBlocked, CORETAX_ORIGIN, authenticate_owned
 from .interaction import MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, validate_my_case_row, write_my_cases_result
@@ -59,7 +60,7 @@ _MARK_DOCUMENT = '''({pageUrl, listUrl, key, header}) => {
 _START_READ = '''(doc, args) => {
     if (doc !== document) throw new Error('Case document changed');
     const state = {controller: new AbortController(), result: null};
-    const read = (''' + CORETAX_BROWSER_REQUEST + ''');
+    const read = (''' + CORETAX_BROWSER_REQUEST_ABORTABLE + ''');
     state.pending = read(args, state.controller).then(result => state.result = result,
                                                     () => state.result = {error: 'transport'});
     return state;
@@ -198,7 +199,8 @@ class _CaseGrid:
         self.check()
         try:
             owner = self.document.evaluate(
-                "(doc, key) => doc === document ? doc[key] : null", self.key)
+                "(doc, args) => doc === document && location.href === args.url ? doc[args.key] : null",
+                {'key': self.key, 'url': _PAGE_URL})
         except PlaywrightError:
             self.check()
             raise MyCasesError('Case list document is unavailable') from None
@@ -297,18 +299,18 @@ def _read_live(page, check_cancel):
     page.on('framenavigated', navigation)
     try:
         page.route(_LIST_URL, intercept)
-        try:
-            result = collect_my_cases(grid.read, check_cancel)
-            grid.check_document()
-            return result
-        finally:
-            with suppress(PlaywrightError):
-                page.unroute(_LIST_URL, intercept)
+        result = collect_my_cases(grid.read, check_cancel)
+        grid.check_document()
+        return result
     finally:
+        # The init script lives until the owned page closes. Keep its route
+        # closed to further traffic so a late request cannot carry local markers.
+        grid.invalid = True
         try:
             page.remove_listener('framenavigated', navigation)
         finally:
             dispose_owned_document(grid.document)
+            grid.document = None
 
 
 def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, playwright_factory):

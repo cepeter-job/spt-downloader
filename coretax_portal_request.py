@@ -190,7 +190,8 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
 }"""
 
 # The body keeps the arrow function's own closing brace, so no suffix is added.
-CORETAX_BROWSER_REQUEST = 'async (request, controller = new AbortController()) => {' + _CORETAX_BROWSER_REQUEST_BODY
+CORETAX_BROWSER_REQUEST = 'async (request) => { const controller = new AbortController();' + _CORETAX_BROWSER_REQUEST_BODY
+CORETAX_BROWSER_REQUEST_ABORTABLE = 'async (request, controller) => {' + _CORETAX_BROWSER_REQUEST_BODY
 
 # Bounded in-page fan-out of the same reviewed transport. Every element keeps
 # the full single-request guards (origin, token, timeout, size, redirect);

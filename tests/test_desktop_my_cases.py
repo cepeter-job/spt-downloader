@@ -103,6 +103,14 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, t
 
         context.route("**/*", serve)
         result = cases._read_live(page, lambda: None)
+        assert page.evaluate("""async () => {
+            try {
+                await fetch('/casemanagement/api/caselist/mycases', {method: 'POST', body: '{}'});
+                return false;
+            } catch {
+                return true;
+            }
+        }""")
     expected_filters = [
         {"PropertyName": "CaseTypeName", "Value": "Pemeriksaan Lengkap di KPP",
          "MatchMode": "equals", "CaseSensitive": True, "AsString": False},
