@@ -4,8 +4,9 @@ The local draft never replaces the whole ``Data`` object. The caller first
 loads the current record through the reviewed ``generichandler/view`` route;
 this module preserves every loaded field and overlays only the reviewed draft
 fields: header, periods, working-paper selection, the Normal plan/uraian rows,
-and the borrow-document rows. Revision collections, identity, attachments and
-other loaded rows stay as returned by Coretax.
+and the borrow-document rows. Revision collections, identity, other attached
+rows and the remaining loaded Lampirans stay as returned by Coretax; only
+Lampirans rows staged for deletion by exact live identity are removed.
 """
 import copy
 import json
@@ -15,8 +16,8 @@ from hashlib import sha256
 
 from .audit_program import (
     AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
-    resolve_borrow_document, validate_case_url, validate_draft,
-    validate_position_code, validate_return_type,
+    resolve_borrow_document, valid_lampiran_deletions, validate_case_url,
+    validate_draft, validate_position_code, validate_return_type,
 )
 from .audit_program_api import (
     _BORROW_ROW_KEYS, _REVISION_COLLECTIONS, _record_data_drift,
@@ -323,7 +324,70 @@ def _document_records(documents, catalog=None):
     return records
 
 
-def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None):
+def lampiran_row_fingerprint(row):
+    """Return the canonical sha256 fingerprint of one complete Lampirans row."""
+    if type(row) is not dict:
+        raise AuditProgramRefused('lampiran')
+    try:
+        encoded = _canonical_json(row).encode('ascii')
+    except (TypeError, ValueError) as error:
+        raise AuditProgramRefused('lampiran') from error
+    return sha256(encoded).hexdigest()
+
+
+def _lampiran_drop_indexes(rows, removals):
+    """Return indexes of rows matching every identity field and row fingerprint."""
+    if not isinstance(removals, (list, tuple)):
+        raise AuditProgramRefused('lampiran')
+    if not removals:
+        return set()
+    items = list(removals)
+    if not valid_lampiran_deletions(items):
+        raise AuditProgramRefused('lampiran')
+    if type(rows) is not list:
+        raise AuditProgramRefused('collection')
+    aggregates = Counter(
+        row['SupportingDocumentAggregateIdentifier'].lower()
+        for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str))
+    drop = set()
+    for item in items:
+        aggregate = item['aggregate_id'].lower()
+        if aggregates[aggregate] != 1:
+            raise AuditProgramRefused('lampiran')
+        matches = [
+            index for index, row in enumerate(rows)
+            if isinstance(row, dict)
+            and row.get('DocumentNumber') == item['document_number']
+            and row.get('SupportingDocumentName') == item['filename']
+            and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str)
+            and row['SupportingDocumentAggregateIdentifier'].lower() == aggregate
+            and lampiran_row_fingerprint(row) == item['fingerprint']]
+        if len(matches) != 1:
+            raise AuditProgramRefused('lampiran')
+        drop.add(matches[0])
+    return drop
+
+
+def validate_lampiran_deletion_targets(view_payload, removals):
+    """Verify staged deletions against one complete loaded form view."""
+    _validate_view_payload(view_payload)
+    _lampiran_drop_indexes(view_payload['Data'].get('Lampirans'), removals)
+
+
+def _remove_lampiran_rows(data, removals):
+    """Drop exactly the fingerprinted Lampirans rows staged for deletion."""
+    if removals is None:
+        return
+    drop = _lampiran_drop_indexes(data.get('Lampirans'), removals)
+    if drop:
+        data['Lampirans'] = [
+            row for index, row in enumerate(data['Lampirans']) if index not in drop]
+
+
+def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None,
+                       remove_attachments=()):
     """Overlay only reviewed draft fields onto one complete loaded record."""
     _validate_view_payload(view_payload)
     # The loaded record was already accepted on the inbound side, so a blank
@@ -354,6 +418,7 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft, cata
         draft.documents_to_borrow, catalog)
     for position in draft.positions:
         _apply_position(data, position, papers, catalog)
+    _remove_lampiran_rows(data, remove_attachments)
     envelope = {
         'CaseAggregateIdentifier': view_payload['CaseAggregateIdentifier'],
         'CaseSubProcessIdentifier': view_payload['CaseSubProcessIdentifier'],

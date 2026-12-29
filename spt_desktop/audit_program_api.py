@@ -35,7 +35,6 @@ UPLOAD_TYPE_CONFIG_ID = '732d2025-b914-408e-893a-6dcd57225201'
 UPLOAD_BUSINESS_PROCESS = 'AUDIT'
 UPLOAD_CLASSIFICATION = 'STANDARD'
 UPLOAD_LANGUAGE = 'id-ID'
-UPLOAD_SENDER = 'Auditor'
 UPLOAD_ORIGINALITY = 'Original'
 UPLOAD_ACTION = 'AddDocument'
 UPLOAD_EMPTY_GUID = '00000000-0000-0000-0000-000000000000'
@@ -236,6 +235,7 @@ _ATTACHMENT_ROW_KEYS = frozenset({'DocumentNumber', 'SupportingDocumentName'})
 _ATTACHMENT_ROW_ALLOWED_KEYS = _ATTACHMENT_ROW_KEYS | frozenset({
     'SupportingDocument', 'SupportingDocumentAggregateIdentifier',
 })
+_UPLOAD_RENAME_DOCUMENT_NUMBER = re.compile(r'DN[0-9]+')
 _EXTRA_ROW_KEYS = {
     'DetailTujuanTeknikDanProsedurPemeriksaans': _DETAIL_ROW_KEYS,
     'NamaBukuCatatanDanDokumenYangDipinjams': _BORROW_ROW_KEYS,
@@ -490,8 +490,8 @@ def _routing_binding_from_rows(rows, sub_process_id):
 
 
 def upload_date():
-    """Return the captured default WIB document/receipt date (DD-MM-YYYY)."""
-    return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime('%d-%m-%Y')
+    """Return the captured default WIB document/receipt date (ISO YYYY-MM-DD)."""
+    return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime('%Y-%m-%d')
 
 
 def attachment_row(document_number, filename, aggregate_id):
@@ -504,33 +504,33 @@ def attachment_row(document_number, filename, aggregate_id):
     }
 
 
-def _upload_form_fields(case_id, filename, date_text):
-    # Exact field order of the served upload-document-form processToDMS.
-    # The modal's optional DocumentNo and taxpayer aggregate fields have no
-    # reviewed value in this workflow, so they are present but empty. The
-    # Lampirans row label travels only in the Simpan row.
+def _upload_form_fields(case_id, filename, date_text, document_number):
+    # Exact field order of the served upload-document-form processToDMS, with
+    # the live captured values: the operator label travels in DocumentNo,
+    # File.DocumentNumber, DocumentSender, DocumentDescription, DocumentTag and
+    # NotesAndComments; the taxpayer aggregate field stays present but empty.
     return [
         ['DocumentTypeName', UPLOAD_TYPE_CODE],
-        ['DocumentNo', ''],
+        ['DocumentNo', document_number],
         ['DocumentDate', date_text],
         ['DocumentSubject', UPLOAD_TYPE_TITLE],
         ['DocumentOriginality', UPLOAD_ORIGINALITY],
-        ['DocumentDescription', ''],
+        ['DocumentDescription', document_number],
         ['Recipient', ''],
-        ['DocumentTag', ''],
-        ['NotesAndComments', ''],
+        ['DocumentTag', document_number],
+        ['NotesAndComments', document_number],
         ['Language', UPLOAD_LANGUAGE],
         ['DocumentReceiptDate', date_text],
         ['IsTaxpayerDocument', 'false'],
         ['PicTinNik', ''],
         ['Action', UPLOAD_ACTION],
         ['RelatedDocumentAggregate', UPLOAD_EMPTY_GUID],
-        ['DocumentSender', UPLOAD_SENDER],
+        ['DocumentSender', document_number],
         ['Classification', UPLOAD_CLASSIFICATION],
         ['IsPhysicalDocument', 'false'],
         ['PhysicalDocStatus', ''],
         ['UnitCode', ''],
-        ['File.DocumentNumber', ''],
+        ['File.DocumentNumber', document_number],
         ['File.FileName', filename],
         ['File.File', {'file': True}],
         ['File.VersionNumber', ''],
@@ -542,6 +542,45 @@ def _upload_form_fields(case_id, filename, date_text):
         ['DocumentTypeConfigurationAggregateIdentifier', UPLOAD_TYPE_CONFIG_ID],
         ['TaxpayerAggregateIdentifier', ''],
     ]
+
+
+def _upload_renamed_name(filename, document_number):
+    """Return the one admitted server-renamed basename, or None."""
+    if (not isinstance(document_number, str)
+            or _UPLOAD_RENAME_DOCUMENT_NUMBER.fullmatch(document_number) is None):
+        return None
+    stem, _, suffix = filename.rpartition('.')
+    return f'{stem}_{document_number}.{suffix}'
+
+
+def upload_row_name_matches(stored_name, filename):
+    """Match an existing Lampirans name against the selected original file.
+
+    The live server stores an upload as ``<stem>_<DocumentNumber>.<suffix>``
+    with a generated ``DN<digits>`` number (captured ``Temp0.pdf`` became
+    ``Temp0_DN20261798526918574448.pdf``). Only the exact original name or that
+    captured rename pattern count as the same file.
+    """
+    if not isinstance(stored_name, str):
+        return False
+    if stored_name == filename:
+        return True
+    stem, _, suffix = filename.rpartition('.')
+    pattern = (re.escape(stem) + '_' + _UPLOAD_RENAME_DOCUMENT_NUMBER.pattern
+               + re.escape('.' + suffix))
+    return re.fullmatch(pattern, stored_name) is not None
+
+
+def _upload_stored_name_valid(filename, document_number, name):
+    if (not isinstance(name, str) or not name.strip() or len(name) > 512
+            or '/' in name or '\\' in name or '\x00' in name
+            or any(ord(ch) < 32 for ch in name)):
+        return False
+    # The live response renames the stored file (captured `Temp0.pdf` became
+    # `Temp0_DN<generated>.pdf`). Admit only the original basename or that
+    # exact rename tied to the response DocumentNumber under the same grammar
+    # used by upload_row_name_matches.
+    return name == filename or name == _upload_renamed_name(filename, document_number)
 
 
 def _upload_payload_valid(payload, case_id, filename):
@@ -558,11 +597,15 @@ def _upload_payload_valid(payload, case_id, filename):
             or payload.get('Version') != 1
             or not _same_guid(payload.get('CaseAggregateIdentifier'), case_id)
             or not isinstance(payload.get('AggregateIdentifier'), str)
-            or _GUID.fullmatch(payload['AggregateIdentifier']) is None
-            or payload.get('FileName') != filename):
+            or _GUID.fullmatch(payload['AggregateIdentifier']) is None):
         return False
+    # The live response renames the stored file (e.g. `Temp0_DN<generated>.pdf`);
+    # accept the original basename or the exact rename tied to DocumentNumber.
     number = payload.get('DocumentNumber')
-    return isinstance(number, str) and bool(number.strip()) and len(number) <= 512
+    if (not isinstance(number, str) or not number.strip() or len(number) > 512
+            or any(ord(ch) < 32 or ch in '/\\' for ch in number)):
+        return False
+    return _upload_stored_name_valid(filename, number, payload.get('FileName'))
 
 
 def _upload_response_outcome(result, case_id, filename):
@@ -780,7 +823,8 @@ class AuditProgramApi(_AuditProgramReads):
         _guard(self.portal, self.check_cancel)
         self.upload_attempted = True
         fields = _upload_form_fields(self.case_id, filename,
-                                     date_text if isinstance(date_text, str) else upload_date())
+                                     date_text if isinstance(date_text, str) else upload_date(),
+                                     document_number)
         request = {
             'origin': _ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX,
             'path': UPLOAD_PATH, 'fileName': filename,

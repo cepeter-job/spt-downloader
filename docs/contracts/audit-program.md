@@ -26,6 +26,13 @@ permits only:
   An upload route is not authorized until live request evidence exists and the
   implementation pins it; never guess an endpoint or reuse an unrelated upload
   API.
+- operator-staged **Lampiran** deletion only through the same captured Simpan
+  call. The live UI trash action is a local Angular row removal with zero
+  network requests; persistence is the normal
+  `POST /casemanagement/api/generichandler/save` with the remaining
+  `Data.Lampirans` list and `RequestingAction: "Save"`. No dedicated delete
+  endpoint exists or is authorized, and staging a deletion in the editor sends
+  no request; only **Posting KKP ke Coretax** persists it.
 
 The same owned, authenticated form iframe may call three reviewed read routes:
 
@@ -119,10 +126,59 @@ remains a separate local-file action.
   two-key legacy attachment rows are accepted on load; optional
   `SupportingDocument`/`SupportingDocumentAggregateIdentifier` row keys are
   validated when present.
-- The Simpan payload builder continues to preserve loaded `Lampirans` rows; it
-  never overlays unverified local attachments. The upload workflow adds only
-  the row verified from the captured upload response after operator
+- The Simpan payload builder preserves loaded `Lampirans` rows; it never
+  overlays unverified local attachments and removes only rows staged for
+  deletion by exact live identity under the boundary below. The upload workflow
+  adds only the row verified from the captured upload response after operator
   confirmation.
+
+## Lampiran staged deletion boundary
+
+- Live capture of the Coretax Lampiran trash control showed zero network
+  requests on the click, then one normal Simpan request
+  (`POST /casemanagement/api/generichandler/save`, `RequestingAction: "Save"`)
+  with `Data.Lampirans: []`, HTTP 200 `IsSuccessful: true`, and a reload
+  form-load read-back with zero `Lampirans` rows. No dedicated delete endpoint
+  exists, so deletion is never dispatched as its own write.
+- A live-load packet may carry an optional `lampirans` list of unique,
+  well-formed identities (`document_number`, `filename`, `aggregate_id`,
+  `fingerprint`) taken from the loaded `Lampirans` rows. `fingerprint` is the
+  canonical SHA-256 of the complete live row. Only rows with a non-empty
+  `DocumentNumber`/`SupportingDocumentName` and a well-formed GUID
+  `SupportingDocumentAggregateIdentifier` are carried; malformed, legacy and
+  duplicate-aggregate rows are preserved untouched and cannot be staged for
+  deletion. Loading never writes to Coretax.
+- The editor lists the carried live rows in the Lampiran tab and stages a
+  selected row's deletion locally; the row disappears from the table and the
+  status reports the staged count. Staging sends no request. Fresh live load,
+  template load, changed case link or provenance invalidation clears staged
+  deletions; a declined post confirmation keeps them staged.
+- **Posting KKP ke Coretax** remains the only persistence path. When deletions
+  are staged, the confirmation dialog shows their count, and an affirmative
+  reply may include `lampiran_deletions` as a list of
+  `{document_number, filename, aggregate_id, fingerprint}` identities; otherwise
+  the reply shape is unchanged. The controller validates the same bounded
+  identity shape before signalling the worker.
+- The worker validates the staged identities against both the pre-consent view
+  and the fresh post-consent form view, then again while building the Simpan
+  payload. A row is removable only when all three identity fields, the
+  case-insensitive GUID and the complete-row `fingerprint` match, with exactly
+  one match per identity. Ambiguous matches, stale or missing identity, any
+  other field change such as a changed `SupportingDocument`, or a malformed
+  deletion list refuses with `AuditProgramRefused('lampiran')` before any
+  dispatch, mapped to the existing stale-form `BLOCKED` message and requiring a
+  fresh live load. Every other loaded row, including malformed or legacy rows,
+  stays unchanged.
+- A refused staged-deletion post invalidates loaded provenance, clears the
+  staged deletion list and requires a fresh live load before another post. A
+  successful upload also invalidates loaded provenance so the displayed live
+  attachment rows and stale-write baseline refresh only through a new live
+  load.
+- After an acknowledged Simpan, read-back must equal the preserved loaded
+  fields with `Lampirans` replaced by the exact post-removal rows; any
+  resurrected, removed or altered row is `PARTIAL`. On confirmed `COMPLETE` the
+  editor clears staged deletions and removes them from the displayed live list;
+  confirmed failure or cancellation invalidates loaded provenance as above.
 
 ## Captured evidence
 
@@ -167,10 +223,17 @@ The authorized Lampiran upload capture from the served
 - Fixed captured Lampiran values: document type `AUD20053` / title
   `[AUD20053] Lampiran Pemberitahuan Pemeriksaan` / configuration
   `732d2025-b914-408e-893a-6dcd57225201`, `Action: AddDocument`,
-  `DocumentOriginality: Original`, `DocumentSender: Auditor`,
-  `Classification: STANDARD`, `Language: id-ID`, `IsTaxpayerDocument: false`,
-  `IsPhysicalDocument: false`, empty related-document GUID, empty optional
-  fields, and the WIB date formatted `DD-MM-YYYY` for both dates. The selected
+  `DocumentOriginality: Original`, `Classification: STANDARD`,
+  `Language: id-ID`, `IsTaxpayerDocument: false`,
+  `IsPhysicalDocument: false`, and the empty related-document GUID. The
+  operator label travels in `DocumentNo`, `File.DocumentNumber`,
+  `DocumentSender`, `DocumentDescription`, `DocumentTag` and
+  `NotesAndComments`, matching the live capture where the served form sent the
+  operator-entered values in those fields. Both dates use the WIB date
+  formatted ISO `YYYY-MM-DD` as captured on the wire. `TaxYear`, `TaxMonth`
+  and `CaseNumber` stay empty: the live UI sent `2025`, `TD.00706` and a
+  literal `"undefined"` there, but the tool has no reviewed source for those
+  values, and the deviation is recorded here instead of guessed. The selected
   file bytes travel only as `File.File` with `File.FileName` matching the
   selected basename; local paths never travel to the page.
 - Accepted upload acknowledgement: HTTP 200 JSON with `IsSuccessful: true`,
@@ -178,10 +241,30 @@ The authorized Lampiran upload capture from the served
   `DocumentTypeCode: AUD20053`, configuration identifier, `BusinessProcess:
   AUDIT`, `DocumentStatus: APPROVED`, `DocumentClassification: STANDARD`,
   `DocumentOriginality: Original`, `LanguageId: id-ID`, `Version: 1`, a GUID
-  `AggregateIdentifier`, non-empty generated `DocumentNumber`, and `FileName`
-  equal to the selected filename. `IsSuccessful: false` is an explicit
+  `AggregateIdentifier`, non-empty generated `DocumentNumber`, and a `FileName`
+  equal to the selected basename or the captured numeric rename tied to that
+  response number: `<stem>_<DocumentNumber>.<suffix>` only when `DocumentNumber`
+  matches `DN[0-9]+` (captured `Temp0.pdf` acknowledged as
+  `Temp0_DN20261798526918574448.pdf`). Any unrelated name, matching nonnumeric
+  document-number rename, wrong number, wrong suffix, path separator or control
+  character is treated as malformed. A response that cannot be correlated stays
+  `PARTIAL` with no Simpan.
+  `IsSuccessful: false` is an explicit
   rejection (`BLOCKED`); malformed, empty, transport-loss or uncertain
   responses remain `PARTIAL` and never trigger Simpan or retry.
+- Duplicate preflight before consent and again before dispatch refuses a
+  pre-existing `Lampirans` row whose `SupportingDocumentName` equals the
+  selected basename or matches the captured rename pattern
+  `<stem>_DN<digits>.<suffix>` (the server-generated `DocumentNumber` shape
+  observed live), alongside the existing unverifiable-aggregate checks.
+  Post-upload aggregate collision remains a separate check.
+- Authorized Lampiran deletion capture: clicking the page trash icon produced
+  zero network requests (the served Angular form removed the row locally from
+  `Data.Lampirans`). Clicking Simpan then sent the normal captured
+  `POST /casemanagement/api/generichandler/save` with `RequestingAction: "Save"`
+  and `Data.Lampirans: []`; the response was HTTP 200 `IsSuccessful: true`, and
+  a reload form-load returned zero `Lampirans` rows. No delete route was
+  observed.
 
 The live form-load response wraps `Payload` with `CaseAggregateIdentifier`,
 `CaseSubProcessIdentifier`, `FormId`, `Data` and `Portal: false`. Its `Data`
@@ -256,9 +339,11 @@ plan/uraian rows, and the borrow-document rows
 remark, with an empty remark mapped to `None`). A borrow-document caption or
 code from the active `AUDIT_DATA_REQUEST` catalog resolves to its canonical
 code; legacy free text outside the catalog passes through unchanged. Loaded
-identity, attachments, `DetailTujuanTeknikDanProsedurPemeriksaans`, other rows
-and revision collections stay as returned by Coretax; the validator still
-refuses a non-empty revision collection because this flow is Normal-only.
+identity, non-deleted attachments, `DetailTujuanTeknikDanProsedurPemeriksaans`,
+other rows and revision collections stay as returned by Coretax; only
+Lampirans rows staged for deletion by exact live identity are removed, and the
+validator still refuses a non-empty revision collection because this flow is
+Normal-only.
 The local draft never replaces the whole `Data` object, and the builder refuses
 unknown working-paper, return-type, position, method or technique mappings
 instead of guessing codes. The `EWS_<prefix>_TOTnn_ACCnn` position rule and the
@@ -389,8 +474,12 @@ private confirmation packet (`case_url`, `taxpayer`, `tin`, `filename`, `size`,
 `sha256`, `document_number`) and confirms. The worker starts in
 `mode: "upload"`, revalidates the pinned file bytes and live baseline, performs
 one captured upload request, then one captured Simpan request and the required
-read-back. The tab keeps **Attachment Notes** as a local draft note; existing
-Coretax attachment rows are preserved when building the Simpan payload. The
+read-back. The tab also lists live `Lampirans` identities from the load packet
+and stages a selected row's deletion locally; the staged rows are removed only
+when **Posting KKP ke Coretax** builds and confirms the normal Simpan payload,
+with the fresh-view exact-identity and read-back controls above. The tab keeps
+**Attachment Notes** as a local draft note; non-deleted Coretax attachment rows
+are preserved when building the Simpan payload. The
 desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating
@@ -419,10 +508,14 @@ shows a non-blocking pre-post checklist of counts only — positions without
 method/procedure/PIC, selected working papers without positions, and an empty
 borrow list — plus a line noting that the business-process and attachment
 notes are local-only and never posted; neither line changes the
-confirm/cancel contract or the packet. Only an affirmative
+confirm/cancel contract or the packet. When Lampiran deletions are staged, the
+dialog also shows their count, and an affirmative reply adds the validated
+`lampiran_deletions` identity list that the worker revalidates against the
+fresh view. Only an affirmative
 confirmation carrying the
 validated draft reply authorizes one `AuditProgramApi.save` dispatch for the
-complete payload built from the loaded record and that draft. Because the
+complete payload built from the loaded record and that draft (with staged
+Lampiran rows removed only after exact fresh-view identity matching). Because the
 consent dialog can stay open for up to a minute, the worker re-reads the bound
 record immediately after affirmative confirmation, re-verifies the guarded-scope
 digest against the baseline, and refuses with the same `BLOCKED` stale-write
@@ -464,7 +557,10 @@ maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
 through the private interaction channel. No Coretax write is sent. The active
 job retains the authorized case URL and UUID, and the controller refuses any
 packet whose draft case does not match before the editor stages it. The editor
-asks before discarding unsaved changes and disables individual case, plan,
+asks before discarding unsaved draft changes, except that entering or changing
+only the case-link scope input does not by itself trigger the discard prompt
+(the first live load from a fresh editor therefore starts without a warning),
+and disables individual case, plan,
 description, borrow-document and note inputs while the load is active. Loaded
 positions may be empty; local draft save still requires at least one position. The editor
 prefills the period range and all 14 working papers. The period fields stay
@@ -472,23 +568,22 @@ locked; the working-paper selection is display-only — it follows the loaded
 live record (a blank inbound record is a new program and shows the catalog
 default prefill) and the operator cannot edit it, so a chosen working paper
 without positions surfaces through the pre-post validation instead of a hard
-block. The **Saran dari Data** dialog is advisory only: its rows never change
-the selection, and the Simpan payload builder refuses a draft whose
-working-paper selection differs from the loaded record's own non-empty
-selection, so the posted selection is always the verified source selection. Before
+block. The Simpan payload builder refuses a draft whose working-paper selection
+differs from the loaded record's own non-empty selection, so the posted selection
+is always the verified source selection. Before
 a successful live load commits, every action button and the section navigator
 are disabled; only **Muat Data Live Coretax** is available (and **Hentikan
 Proses** while a job is active). This includes **Simpan Template**, **Load
-Template**, **Sync Data Coretax**, **Saran dari Data**, all position, description
-and borrow-document row buttons, **Unggah Lampiran**, **Simpan Draft Lokal**,
-and **Posting KKP ke Coretax**. The sole exception is a live-load mapping
+Template**, **Sync Data Coretax**, all position, description
+and borrow-document row buttons, **Unggah Lampiran**, **Hapus Lampiran**,
+**Simpan Draft Lokal**, and **Posting KKP ke Coretax**. The sole exception is a live-load mapping
 refusal: when the loaded record contains a reference or working-paper type
 absent from the active catalog and the worker reports the fixed
 `audit_program.mapping_blocked` terminal, the editor preserves the visible
 draft, invalidates live-load provenance and enters a read-only mapping-recovery
 state. Only **Sync Data Coretax** (plus **Muat Data Live Coretax** and
 **Hentikan Proses** while busy) is enabled until the reviewed reference read
-refreshes the catalog; all editing, template, suggestion, row/document, upload,
+refreshes the catalog; all editing, template, row/document, upload,
 local-save and posting actions stay disabled, and a successful sync exits
 mapping recovery so the operator must run **Muat Data Live Coretax** again.
 If the refreshed catalog conflicts with the preserved draft, the explicit
@@ -506,7 +601,10 @@ loaded provenance, so all those buttons are disabled again until a fresh live
 load. Business-process and attachment text notes are not loaded
 from Coretax and are not part of the payload overlay; borrow-document rows are
 loaded from Coretax and are part of the payload overlay, while live Detail
-Tujuan rows are preserved unchanged but are not displayed or overlaid. A
+Tujuan rows are preserved unchanged but are not displayed or overlaid. Live
+Lampirans identity rows from the load packet populate the Lampiran table; staged
+deletions are local editor state cleared by fresh load or provenance
+invalidation and persisted only through posting. A
 committed live load
 confirms itself with a visible info dialog (**Muat data live berhasil**). Each successful live
 load also records a stale-write baseline with the staged draft: the canonical
@@ -603,97 +701,6 @@ The exact
 live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
 `AUDIT_TECHNIQUES_*` are recorded.
-
-## Draft suggestions
-
-The editor button **Saran dari Data** is available only after a successful
-live load. It proposes working papers and return
-types from data the application already downloaded, as advisory information
-only. It never posts: the operator reviews each suggestion row in a
-dialog, and acknowledging the rows never changes the display-only
-working-paper selection, which follows the loaded live record (or the
-catalog default prefill on a blank inbound record). The
-suggestion logic (`spt_desktop/audit_program_suggest`) is Tk-free and reads
-no workbook itself: the GUI process is stdlib/Tk-only and must not import
-openpyxl, so the window takes an injectable `resume_reader(receive)`
-callable that starts one read and later delivers already-parsed resume index
-rows plus the workbook's year basis on the Tk thread; synthetic tests cover
-the scaffold with a fake reader. In production the callable runs the
-read-only `--resume-reader` worker mode (`spt_desktop/audit_program_resume`)
-off the Tk thread: the app validates the operator scope, spawns one
-short-lived owned worker on a daemon thread outside the main job lifecycle
-(refusing while a job is active; the pending read is a cancellable editor
-phase whose visible Stop button reaches the same cancellation path as
-close/disposal; Stop, close or disposal cancels it, stale outcomes are
-discarded, and a replacement read is fenced until the cancelled outer
-read/retirement thread is reaped),
-and the worker derives the
-`Downloads/<NPWP> - <nama>/<tahun>/resume.xlsx` location from the operator
-scope with the shared safe directory checks (never an arbitrary path,
-refusing missing or ambiguous folders), inspects the archive's expanded ZIP
-member sizes against fixed bounds on the same locked file stream that
-openpyxl then parses — the preflight and the parse share one locked open, so
-a concurrent replacement cannot slip between them — verifies the
-administrative layout with `summary_scope` against the requested NPWP/year,
-the declared record count against the physical rows actually present, and
-one row past the declared extent (physical data there refuses instead of
-being silently truncated by the bounded range), scans the same locked
-worksheet XML for `Daftar SPT` and `Ringkasan` physical extents (the only
-approved `Ringkasan` column-C extension is the single bounded MPN declaration
-row; its literal filename/status/scope and exact external hyperlink target,
-relationship and `'MPN'!A1` location are validated on the same locked archive
-without normal-mode workbook materialization; unrelated out-of-range cells
-refuse), and streams parsed `Daftar SPT` index rows in self-describing chunks — every chunk declares the
-total row count, chunk count, its own index and the year basis, each row
-must match the reviewed `{tax, period?, amendment?}` schema, and the
-controller fails closed on malformed, oversize, duplicate, out-of-order,
-missing or truncated chunks, a changed declaration or year basis between
-chunks, a total above the supported row cap, rows outside the schema, and
-any packet after the terminal (valid or malformed), accepting exactly one
-terminal after the final complete chunk. The terminal carries no year
-basis: the collector derives one consistent basis from the verified chunks
-only. Ingress is bounded twice — each pipe read takes at most one protocol
-line plus one character, and the hand-off queue is bounded — so a hostile
-worker cannot exhaust memory ahead of the consumer. Shared runtime
-preparation is serialized between normal jobs and resume readers through a
-cancel-aware lock wait that re-checks cancellation after acquiring (a Stop
-that arrives while waiting or just before the acquire completes refuses and
-releases the just-acquired lock), and the single overall deadline covers
-runtime preparation (its remaining budget is part of the runtime
-cancellation predicate; after `ensure_runtime` returns, the reader re-checks
-both Stop and the deadline and refuses before spawning), collection, the
-terminal wait (bounded and cancellation-aware: a Stop during the wait
-refuses instead of blocking), the post-terminal drain (which also observes
-cancellation) and exit. Retirement closes stdin, kills and re-waits after a
-timeout, drains and joins the stdout reader before closing its pipe on the
-background read thread, records cleanup failure instead of silently
-swallowing it, and confirms process/reader termination. A failed retirement
-fails the collector instead of recording `COMPLETE`; the app fences an
-overlapping replacement read until the cancelled outer read/retirement
-thread is reaped.
-Masa text becomes a period only for unambiguous single-month
-forms; ranges, annual years and multi-year text are omitted, and
-submission-basis receipts present no masa gaps. A failed read delivers an
-explicit failure outcome that is reported as the suggest error, not
-silently discarded. The suggestion dialog is a tracked editor
-dialog whose creation and destruction synchronize the state machine's
-dialog flag: while it is open every editor action is refused, and both the
-pending read and Apply are bound to the scope captured at suggest time
-(the operator NPWP/year actually read and returned by the worker, the loaded
-case link with the actual case_url and period field values, the catalog
-object, and monotonic scope/provenance generations) — the dialog
-visibly states that source scope (local workbook NPWP, year basis, source year, target period,
-plus the loaded case link when one is bound) so the operator sees the
-association before applying. The source is the operator's local resume workbook, not a Coretax-verified taxpayer identity. Apply requires an explicit confirmation checkbox stating the source/target period match, then re-verifies the captured scope, including the received NPWP/year and
-current generations; a changed and restored operator scope/case/period, an
-intervening reload, a different catalog, or missing confirmation refuses
-Apply with a fixed status message. Restoring visible values does not roll
-back a generation; the operator must start a fresh suggestion and confirm
-it. The tax-type to working-paper
-mapping is a reviewed
-heuristic, not Coretax evidence, and covers PPh Badan, PPh 21-26, PPN and
-Unifikasi present or missing, aggregating every matching observed label and
-flagging masa with amendments or per-year gaps between observed periods.
 
 ## Transport and response
 
