@@ -395,3 +395,44 @@ def test_write_after_receipt_refusal_is_not_write_not_sent(context):
     with pytest.raises(AuditProgramRefused, match='frame_changed') as error:
         portal.evaluate_write(CORETAX_BROWSER_REQUEST, _request('/synthetic-write'))
     assert type(error.value) is AuditProgramRefused
+
+def test_multipart_upload_runs_in_bound_frame_with_exact_fields_and_file_bytes(context):
+    import base64
+    from coretax_portal_request import CORETAX_MULTIPART_UPLOAD
+
+    captured = []
+
+    def receive(route):
+        headers = route.request.headers
+        captured.append((route.request.url, headers, route.request.post_data_buffer))
+        route.fulfill(content_type='application/json',
+                      body='{"IsSuccessful":true,"ErrorType":0,"ErrorCode":0,"Message":null,"Payload":{}}')
+
+    _serve(context)
+    context.route('**/documentmanagement/api/upload/newupload', receive)
+    portal = AuditProgramPage(context.new_page(), _CASE, lambda: None)
+    _token(portal)
+    portal.require_routing(SUB_PROCESS_ID, COMPONENT_ID)
+    raw = b'%PDF-1.4 synthetic upload'
+    request = {
+        'origin': CORETAX_ORIGIN, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+        'path': '/documentmanagement/api/upload/newupload',
+        'fileName': 'Lampiran Uji.pdf', 'mimeType': 'application/pdf',
+        'fileBase64': base64.b64encode(raw).decode('ascii'),
+        'fields': [['DocumentTypeName', 'AUD20053'], ['File.FileName', 'Lampiran Uji.pdf'],
+                   ['File.File', {'file': True}], ['CaseAggregateIdentifier', 'synthetic-case']],
+        'timeoutMs': 5000, 'maxChars': 100000,
+    }
+    assert portal.evaluate_write(CORETAX_MULTIPART_UPLOAD, request) == {
+        'status': 200, 'json': {'IsSuccessful': True, 'ErrorType': 0, 'ErrorCode': 0,
+                                'Message': None, 'Payload': {}},
+    }
+    assert len(captured) == 1
+    url, headers, body = captured[0]
+    assert url == CORETAX_ORIGIN + '/documentmanagement/api/upload/newupload'
+    assert headers['authorization'] == 'Bearer synthetic-token'
+    assert headers['content-disposition'] == 'multipart/form-data'
+    assert headers['content-type'].startswith('multipart/form-data; boundary=')
+    assert b'name="DocumentTypeName"' in body and b'AUD20053' in body
+    assert b'name="File.File"; filename="Lampiran Uji.pdf"' in body
+    assert raw in body

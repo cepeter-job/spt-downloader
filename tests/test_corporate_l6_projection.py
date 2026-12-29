@@ -451,12 +451,16 @@ def test_l6_field_contract_refusal_preserves_whole_record_source_dispatch(monkey
         monkeypatch.setattr(coretax_json, 'has_audit_dump_tables', unexpected_gate)
         monkeypatch.setattr(browser, '_corporate_contract_complete', unexpected_gate)
 
+    record = corpus.selected_record()
+    held_url = corpus.held_detail_url(record)
+    page = corpus.HeldDetailPage(held_url)
+
     class Capture:
         def request_observations(self):
             return []
 
         def drain(self, **kwargs):
-            return {'complete': True, 'reasons': []}
+            return {'complete': True, 'reasons': [], 'detail_url': held_url}
 
         def iter_bodies(self, **kwargs):
             return iter(())
@@ -478,7 +482,7 @@ def test_l6_field_contract_refusal_preserves_whole_record_source_dispatch(monkey
     monkeypatch.setattr(browser, 'capture_financial_detail', unexpected_financial)
     events = []
     monkeypatch.setattr(browser.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
-    result = browser._hybrid_detail(None, corpus.selected_record(), corpus.SCOPE,
+    result = browser._hybrid_detail(page, record, corpus.SCOPE,
                                     None, Capture(), 1, None, detail_source=mode)
     audit = result['detail_source']
     assert audit['used'] == used

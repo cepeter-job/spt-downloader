@@ -5094,6 +5094,46 @@ def _detail_source_eligibility(corporate, masa, forms, manifest, decoded):
     return eligible, projection_complete
 
 
+def _dom_fallback_refusal(page, record, manifest):
+    """Return the DOM-fallback refusal, or None when the live page is safe."""
+    page_closed = False
+    try:
+        page_closed = bool(page.is_closed())
+    except Exception:
+        page_closed = True
+    try:
+        if 'binding-lost' in manifest.get('reasons', []):
+            raise RuntimeError('Detail page binding lost before DOM fallback; refused')
+        if page_closed:
+            raise RuntimeError('Detail page is closed; DOM fallback refused')
+        verify_detail_url(page.url, list_taxpayer_id(record['list_url']),
+                          record['record_id'])
+    except RuntimeError as exc:
+        return exc
+    return None
+
+
+def _hybrid_source_and_refusal(eligible, strict, page, record, manifest, check_cancel):
+    if eligible:
+        return 'json', None
+    _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
+    if strict:
+        return 'none', None
+    refusal = _dom_fallback_refusal(page, record, manifest)
+    return ('none' if refusal is not None else 'dom'), refusal
+
+
+def _refused_hybrid_dom_result(page, manifest, audit, refusal):
+    """Build the settled PARTIAL result after refusing DOM fallback."""
+    result = {'sections': [], 'capture_complete': False, 'attachments': [],
+              'errors': [{'object': 'Detail DOM',
+                          'message': 'Detail page binding lost before DOM fallback; return not recaptured.'}],
+              'detail_url': manifest.get('detail_url') or page.url,
+              'detail_source': audit}
+    diagnostics.record('capture.partial', level='WARNING', error=refusal)
+    return result
+
+
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
     if detail_source not in ('json-first', 'json-only'):
         raise ValueError('JSON detail capture requires json-first or json-only')
@@ -5124,11 +5164,17 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         _check_corporate_request_identities(observations, record, scope)
     if any(item.get('status') in (401, 403) for item in observations):
         raise JsonSafetyError('Detail HTTP authorization was rejected')
+    # Pre-drain detached checks already ran above (observations). Post-drain
+    # checks here use detached metadata only and never consult the live page;
+    # foreign identity evidence stays fatal even on a binding-lost attempt.
     manifest = capture.drain(check_cancel=check_cancel)
+    post_observations = capture.request_observations()
     if masa:
-        check_masa_request_identities(capture.request_observations(), record, scope)
+        check_masa_request_identities(post_observations, record, scope)
     if corporate:
-        _check_corporate_request_identities(capture.request_observations(), record, scope)
+        _check_corporate_request_identities(post_observations, record, scope)
+    if any(item.get('status') in (401, 403) for item in post_observations):
+        raise JsonSafetyError('Detail HTTP authorization was rejected')
     # Kegagalan privasi atau identitas menghentikan jalur hybrid; hasil DOM
     # tidak boleh menutupi bukti sumber yang sudah dinyatakan tidak aman.
     if any(reason in manifest['reasons'] for reason in (
@@ -5165,9 +5211,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                                           forms=forms, manifest=manifest, decoded=decoded,
                                           projection_complete=projection_complete)
     strict = detail_source == 'json-only'
-    if not eligible:
-        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
-    source_used = 'json' if eligible else 'none' if strict else 'dom'
+    source_used, refusal = _hybrid_source_and_refusal(
+        eligible, strict, page, record, manifest, check_cancel)
     detail_source_fields = _masa_direct_detail_fields(
         manifest, detail_source, source_used, source_reason)
     diagnostics.record('detail.source', **detail_source_fields)
@@ -5201,9 +5246,21 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         if strict:
             # Never upgrade incomplete/unsupported JSON by reading DOM values.
             # Preserve the audited JSON body manifest for diagnosis and resume.
+            # Keep the held bound URL so checkpoint replay matches the
+            # capture manifest exactly; never store a navigated live URL.
             result = {'sections': [], 'capture_complete': False, 'attachments': [],
+                      'detail_url': manifest.get('detail_url') or page.url,
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
+        elif refusal is not None:
+            # DOM fallback reads the live page. Refuse closed/unowned pages,
+            # foreign URLs, and every binding-lost manifest: URL alone cannot
+            # prove the original selected document is still bound (a closed
+            # page keeps its last URL; a remounted same-URL page is a new
+            # document). Recovery goes through the collector's verified View
+            # boundary on a fresh attempt; here the record stays PARTIAL
+            # with used='none' and later records continue.
+            return _refused_hybrid_dom_result(page, manifest, audit, refusal)
         else:
             dom_progress = _attachment_fallback_progress(capture, corporate, masa, check_cancel)
             options = {'l9_expected_totals': totals} if totals else {}
@@ -5329,7 +5386,7 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
             raise JsonSafetyError('Checkpoint strict JSON mode does not match the requested mode')
         if detail_source == 'json-only' and audit['used'] == 'dom':
             raise JsonSafetyError('DOM checkpoint cannot be reused in strict JSON mode')
-        if audit['used'] == 'none' and (audit['requested'] != 'json-only'
+        if audit['used'] == 'none' and (audit['requested'] not in ('json-only', 'json-first')
                 or saved.get('capture_complete') or saved.get('sections') or saved.get('attachments')):
             raise JsonSafetyError('Incomplete JSON checkpoint cannot contain completed detail')
         if audit['used'] == 'json' and (audit['requested'] not in ('json-first', 'json-only')
@@ -5785,7 +5842,10 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 timing['source_used'] = capture.get('detail_source', {}).get('used', 'dom')
                                 if 'detail_source' in capture:
                                     record['detail_source'] = capture['detail_source']
-                                record.update({'detail_url': detail.url, 'sections': capture['sections'], 'capture_complete': capture['capture_complete'], 'scope': [run['npwp'], run['year'], run['year_basis']]})
+                                # Refused records carry the held attempt URL in
+                                # the capture result; never overwrite it with
+                                # the live (possibly navigated) page URL.
+                                record.update({'detail_url': capture.get('detail_url') or detail.url, 'sections': capture['sections'], 'capture_complete': capture['capture_complete'], 'scope': [run['npwp'], run['year'], run['year_basis']]})
                                 record['attachments'] = capture.get('attachments', [])
                                 for error in capture['errors']:
                                     _check_cancel(check_cancel)

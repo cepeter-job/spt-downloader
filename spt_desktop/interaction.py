@@ -7,6 +7,7 @@ import re
 import stat
 import threading
 import time
+from unicodedata import category
 import uuid
 
 from . import diagnostics
@@ -21,11 +22,14 @@ class ConsentTimeout(TimeoutError):
 
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+MY_CASE_PAGE_LIMIT = 50
+MY_CASE_PAGE_SIZE = 10
 REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
                       'upload': ('kkp_ews_upload',), 'case': ('kkp_ews', 'kkp_ews_upload'),
                       'kkp': ('kkp',),
                       'audit_program': ('audit_program',),
-                      'audit_program_save': ('audit_program',)}
+                      'audit_program_save': ('audit_program',),
+                      'audit_program_upload': ('audit_program',)}
 _REQUEST_MESSAGES = {
     'selection': 'Pilih SPT yang akan disedot.',
     'overwrite': 'Hasil sebelumnya ditemukan; konfirmasi penggantian berkas.',
@@ -34,6 +38,7 @@ _REQUEST_MESSAGES = {
     'kkp': 'Tinjau pilihan dan pratinjau Kertas Kerja.',
     'audit_program': 'Data Program Pemeriksaan dari Coretax siap dimuat ke editor.',
     'audit_program_save': 'Konfirmasi posting Program Pemeriksaan ke Coretax.',
+    'audit_program_upload': 'Konfirmasi unggah Lampiran Program Pemeriksaan ke Coretax.',
 }
 
 
@@ -139,6 +144,59 @@ def read_message(folder, job_id, request_id, *, reply=False):
     return packet['payload']
 
 
+def _valid_my_case_years(value):
+    if not value:
+        return True
+    years = value.split(', ')
+    return (len(years) == len(set(years))
+            and all(re.fullmatch(r'(?:19|20)\d{2}', year) for year in years))
+
+
+def validate_my_case_row(row):
+    if (not isinstance(row, list) or len(row) != 5
+            or any(not isinstance(value, str) or len(value) > 512
+                   or any(category(char) in ('Cc', 'Cf', 'Cs') for char in value) for value in row)
+            or not re.fullmatch(r'[0-9]{16}', row[0])
+            or any(not row[index].strip() for index in (0, 1, 3, 4))
+            or not _valid_my_case_years(row[2])):
+        raise ValueError('Invalid case list row')
+
+
+def validate_my_cases_result(result):
+    if (not isinstance(result, dict) or set(result) != {'partial', 'rows'}
+            or type(result['partial']) is not bool
+            or not isinstance(result['rows'], list)
+            or len(result['rows']) > MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE):
+        raise ValueError('Invalid case list result')
+    for row in result['rows']:
+        validate_my_case_row(row)
+    if len({row[3] for row in result['rows']}) != len(result['rows']):
+        raise ValueError('Duplicate case list identity')
+
+
+def write_my_cases_result(folder, job_id, result):
+    validate_my_cases_result(result)
+    _write_message(folder, job_id, job_id, result)
+
+
+def consume_my_cases_result(folder, job_id, status):
+    path = _message_path(folder, job_id, job_id, False)
+    try:
+        if status in ('COMPLETE', 'PARTIAL'):
+            result = read_message(folder, job_id, job_id)
+            validate_my_cases_result(result)
+            if result['partial'] != (status == 'PARTIAL'):
+                raise ValueError('Case list result does not match worker exit status')
+            return result
+        return None
+    finally:
+        path.unlink(missing_ok=True)
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass
+
+
 class Requests:
     def __init__(self, folder, job_id, emit, check_cancel):
         self.folder, self.job_id = Path(folder), job_id
@@ -192,7 +250,8 @@ class Requests:
         finally:
             with self._lock:
                 self._pending = None
-            if kind in ('kkp', 'upload', 'case', 'audit_program', 'audit_program_save'):
+            if kind in ('kkp', 'upload', 'case', 'audit_program', 'audit_program_save',
+                        'audit_program_upload'):
                 for is_reply in (False, True):
                     try:
                         _message_path(self.folder, self.job_id, request_id, is_reply).unlink(missing_ok=True)

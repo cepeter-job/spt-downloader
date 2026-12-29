@@ -9,18 +9,21 @@ import threading
 import time
 import uuid
 from .runtime import SetupCancelled,ensure_runtime,worker_source,worker_environment
-from . import diagnostics
+from . import MergeSedotanStatus, diagnostics
 from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
                     kkp_ews_case_parts, valid_kkp_ews_output)
-from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
+from .interaction import REQUEST_OPERATIONS, consume_my_cases_result, read_message, select_records, write_reply
 from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
 )
-from .audit_program import AuditDraftError, draft_from_record, load_packet_draft, validate_case_url
+from .audit_program import (
+    AuditDraftError, draft_from_record, load_packet_draft, valid_lampiran_deletions,
+    validate_case_url,
+)
 from .audit_program_catalog import (
     AuditCatalogError, commit_staged_catalog, discard_staged_catalog,
     load_catalog as load_audit_program_catalog,
@@ -32,27 +35,8 @@ from coretax_detail_source import validate_detail_source
 
 
 _AUDIT_PROGRAM_DIGEST = re.compile(r'[0-9a-f]{64}')
-# Overall deadline: runtime preparation, collection, the terminal wait and
-# the post-terminal exit/drain all share one bounded budget.
-_RESUME_TIMEOUT = 120.0
-# Poll slice so a cancellation request is observed between line waits.
-_RESUME_POLL = 0.2
-# Must match the worker's audit_program_resume.CHUNK_ROWS envelope contract;
-# equality is locked by tests/test_shared_audit_contracts.py.
-_RESUME_CHUNK_LIMIT = 20
-# Must match the worker's audit_program_resume.MAX_ROWS cap; equality is
-# locked by tests/test_shared_audit_contracts.py.
-_RESUME_MAX_ROWS = 5000
-# One protocol line plus one character: an over-long line arrives as
-# fragments that fail protocol validation instead of being read whole.
-_RESUME_LINE_LIMIT = 16384
-_RESUME_TERMINAL = frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR'})
-_RESUME_YEAR_BASES = frozenset({'period', 'submission'})
-# Advisory row schema: {tax, period?, amendment?} with strict types.
-_RESUME_ROW_KEYS = frozenset({'tax', 'period', 'amendment'})
-_RESUME_PERIOD = re.compile(r'[0-9]{4}-(0[1-9]|1[0-2])')
-# ensure_runtime mutates the shared managed runtime directory; a normal job
-# and a resume reader (or two readers) must never prepare it concurrently.
+# ensure_runtime mutates the shared managed runtime directory; concurrent
+# jobs must never prepare it at the same time.
 _RUNTIME_PREPARE_LOCK = threading.Lock()
 
 
@@ -83,362 +67,6 @@ def validate_job_scope(npwp,year):
     return npwp,int(text)
 
 
-def _verify_resume_row(row):
-    """Validate one advisory row's actual schema: {tax, period?, amendment?}."""
-    if not isinstance(row, dict) or not row.keys() <= _RESUME_ROW_KEYS:
-        return False
-    tax = row.get('tax')
-    if not isinstance(tax, str) or not tax.strip():
-        return False
-    period = row.get('period')
-    if period is not None and (not isinstance(period, str)
-                               or _RESUME_PERIOD.fullmatch(period) is None):
-        return False
-    amendment = row.get('amendment')
-    return amendment is None or amendment is True
-
-
-def _resume_reader_event(line, job_id):
-    """Parse one bounded resume-reader protocol line; reject everything else."""
-    if len(line) > _RESUME_LINE_LIMIT:
-        return None
-    try:
-        event = json.loads(line)
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(event, dict) or event.get('job_id') != job_id:
-        return None
-    kind = event.get('type')
-    if kind == 'resume_rows':
-        rows = event.get('rows')
-        if (event.get('stage') != 'audit_program'
-                or event.get('year_basis') not in _RESUME_YEAR_BASES
-                or type(event.get('total_rows')) is not int or event['total_rows'] < 0
-                or type(event.get('chunk_count')) is not int or event['chunk_count'] < 0
-                or type(event.get('index')) is not int or event['index'] < 0
-                or not isinstance(rows, list) or len(rows) > _RESUME_CHUNK_LIMIT
-                or any(not _verify_resume_row(row) for row in rows)):
-            return None
-        return event
-    if kind == 'terminal' and event.get('status') in _RESUME_TERMINAL:
-        return event
-    return None
-
-
-def _verify_resume_chunk(event, rows, progress):
-    """Verify one chunk against the declared envelope; extend ``rows``.
-
-    The first chunk fixes the declared total, chunk count and year basis;
-    every chunk must carry the next expected index, repeat the same
-    declaration, stay inside the chunk limit and the supported row cap, and
-    the accumulated rows may never exceed the declared total.
-    """
-    if progress['chunk_count'] is None:
-        progress['chunk_count'] = event['chunk_count']
-        progress['total_rows'] = event['total_rows']
-        progress['year_basis'] = event['year_basis']
-    elif (progress['chunk_count'] != event['chunk_count']
-            or progress['total_rows'] != event['total_rows']
-            or progress['year_basis'] != event['year_basis']):
-        raise ValueError('Worker pembaca resume mengubah deklarasi yang sudah dikirim.')
-    if progress['total_rows'] > _RESUME_MAX_ROWS:
-        raise ValueError('Jumlah baris resume melebihi batas yang didukung.')
-    if (event['index'] != progress['next_index']
-            or progress['next_index'] >= progress['chunk_count']
-            or len(rows) + len(event['rows']) > progress['total_rows']):
-        raise ValueError('Worker pembaca resume mengirim baris resume yang tidak lengkap atau ganda.')
-    rows.extend(event['rows'])
-    progress['next_index'] = event['index'] + 1
-
-
-def _pump_resume_events(lines, job_id, rows, deadline, cancelled):
-    """Collect verified resume_rows chunks until exactly one terminal event.
-
-    Malformed, oversize, duplicate, out-of-order, missing or truncated
-    chunks, a changed declaration, EOF without a terminal, the deadline and
-    a cancellation request all fail closed with ValueError; only a terminal
-    after the final chunk with the declared row count complete returns.
-    Returns ``(terminal, year_basis)``: the terminal event plus the year
-    basis proven identical across every verified chunk (the terminal itself
-    carries no basis; the chunks are the only source).
-    """
-    progress = {'chunk_count': None, 'total_rows': None, 'next_index': 0,
-                'year_basis': None}
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ValueError('Pembacaan resume melewati batas waktu.')
-        if cancelled():
-            raise ValueError('Pembacaan resume dihentikan.')
-        try:
-            line = lines.get(timeout=min(remaining, _RESUME_POLL))
-        except queue.Empty:
-            continue
-        if line is None:
-            raise ValueError('Worker pembaca resume berakhir tanpa hasil terminal.')
-        event = _resume_reader_event(line, job_id)
-        if event is None:
-            raise ValueError('Worker pembaca resume mengirim paket protokol yang tidak valid.')
-        if event['type'] == 'terminal':
-            if (progress['next_index'] != progress['chunk_count']
-                    or len(rows) != progress['total_rows']):
-                raise ValueError('Worker pembaca resume tidak mengirim seluruh baris resume.')
-            return event, progress['year_basis']
-        _verify_resume_chunk(event, rows, progress)
-
-
-def _drain_resume_tail(lines, deadline, cancelled):
-    """Require EOF after the terminal; any later packet, valid or malformed,
-    refuses instead of being ignored. Cancellation stops the drain instead
-    of blocking until EOF."""
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ValueError('Worker pembaca resume tidak berakhir setelah hasil terminal.')
-        if cancelled():
-            raise ValueError('Pembacaan resume dihentikan.')
-        try:
-            line = lines.get(timeout=min(remaining, _RESUME_POLL))
-        except queue.Empty:
-            continue
-        if line is None:
-            return
-        raise ValueError('Worker pembaca resume mengirim paket setelah hasil terminal.')
-
-
-def _verify_resume_terminal(process, terminal, deadline, cancelled):
-    """Require one COMPLETE terminal and a matching clean worker exit.
-
-    The wait is bounded by the shared deadline and observes cancellation:
-    a Stop during the wait refuses, and the collector's owned-tree close
-    reaps the worker instead of waiting for it.
-    """
-    if terminal.get('status') != 'COMPLETE':
-        raise ValueError('resume.xlsx tidak dapat dibaca oleh worker.')
-    while process.poll() is None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ValueError('Worker pembaca resume tidak berakhir setelah hasil terminal.')
-        if cancelled():
-            raise ValueError('Pembacaan resume dihentikan.')
-        try:
-            process.wait(timeout=min(remaining, _RESUME_POLL))
-        except subprocess.TimeoutExpired:
-            continue
-    if process.returncode != 0:
-        raise ValueError('Worker pembaca resume berakhir tanpa kode keluar yang terverifikasi.')
-
-
-class ResumeRetirementError(RuntimeError):
-    """Owned resume worker/stdout retirement could not be proven complete."""
-
-    resume_retirement_failed = True
-
-
-def _kill_resume_process(process):
-    """Kill a timed-out owned process and wait for its exit."""
-    error = None
-    try:
-        process.kill()
-    except OSError as exc:
-        error = exc
-    try:
-        process.wait(timeout=5)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        if error is None:
-            error = exc
-    return error
-
-
-def _wait_resume_process_exit(job, process):
-    """Close the Job Object and bound wait/kill/wait for process exit."""
-    error = None
-    try:
-        job.close()
-    except OSError as exc:
-        # ProcessJob.close can clear its handle before CloseHandle reports an
-        # error. Keep the owned process/wait/reader cleanup path alive and let
-        # the caller fail closed instead of skipping retirement entirely.
-        error = exc
-    try:
-        if process.poll() is None:
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                kill_error = _kill_resume_process(process)
-                if error is None:
-                    error = kill_error
-            except OSError as wait_exc:
-                if error is None:
-                    error = wait_exc
-    except OSError as poll_exc:
-        if error is None:
-            error = poll_exc
-    return error
-
-
-def _retire_resume_reader(reader, lines, process):
-    """Drain the bounded queue, join the reader, then close stdout.
-
-    stdout is closed only after the reader thread is confirmed stopped: closing
-    a TextIOWrapper while another thread is blocked in readline can block in
-    the wrapper. Process termination/kill closes the pipe write end, so the
-    bounded join has an EOF path; a still-live reader is a cleanup failure and
-    leaves the stream with the owned reader/process rather than closing it out
-    from under that thread.
-    """
-    deadline = time.monotonic() + 5
-    while reader.is_alive() and time.monotonic() < deadline:
-        try:
-            lines.get_nowait()
-        except queue.Empty:
-            reader.join(timeout=0.05)
-    reader.join(timeout=0.2)
-    if reader.is_alive():
-        return RuntimeError('resume stdout reader did not exit')
-    error = None
-    try:
-        stdout = getattr(process, 'stdout', None)
-        if stdout is not None:
-            stdout.close()
-    except (OSError, ValueError) as exc:
-        error = exc
-    return error
-
-
-def _retire_resume_process(job, process, reader, lines):
-    """Close the owned worker tree and confirm the reader thread retired.
-
-    ``job.close()`` initiates termination of the owned Job Object; this
-    then confirms the process actually exited and joins the stdout reader
-    thread with bounded waits. It runs on the background read thread (never
-    the Tk thread), so bounded waits do not block the UI. The bounded queue
-    is drained while joining so the reader cannot remain blocked on a final
-    put after the collector stopped consuming.
-    """
-    cleanup_error = _wait_resume_process_exit(job, process)
-    reader_error = _retire_resume_reader(reader, lines, process)
-    if cleanup_error is None:
-        cleanup_error = reader_error
-    try:
-        process_running = process.poll() is None
-    except OSError as exc:
-        process_running = False
-        if cleanup_error is None:
-            cleanup_error = exc
-    if process_running:
-        cleanup_error = cleanup_error or subprocess.TimeoutExpired('worker', 5)
-    if cleanup_error is not None:
-        diagnostics.record('operation.failed', level='ERROR', error=cleanup_error,
-                           operation='resume_reader', stage='retire')
-    return cleanup_error is None
-
-
-def _finish_resume_collection(job, process, reader, lines, stop):
-    """Stop the reader, close stdin, retire the worker and fail closed on cleanup."""
-    stop.set()
-    try:
-        process.stdin.close()
-    except (OSError, ValueError):
-        # The worker may already have closed stdin; retirement still reaps it.
-        pass
-    if not _retire_resume_process(job, process, reader, lines):
-        raise ResumeRetirementError('Pembersihan worker resume tidak selesai.')
-
-
-def _collect_resume_rows(job, process, job_id, deadline, cancelled):
-    """Authorize the worker, collect its row chunks, and close the owned tree.
-
-    Ingress is bounded twice: each readline reads at most one protocol line
-    plus one character, so an over-long line only arrives as fragments that
-    fail protocol validation, and the hand-off queue is bounded so a hostile
-    worker cannot exhaust memory ahead of the consumer. ``stop`` releases
-    the reader thread when the collector fails closed.
-    """
-    lines = queue.Queue(maxsize=64)
-    stop = threading.Event()
-
-    def read_lines():
-        try:
-            while not stop.is_set():
-                line = process.stdout.readline(_RESUME_LINE_LIMIT + 1)
-                if not line:
-                    break
-                while not stop.is_set():
-                    try:
-                        lines.put(line, timeout=_RESUME_POLL)
-                        break
-                    except queue.Full:
-                        continue
-            while not stop.is_set():
-                try:
-                    lines.put(None, timeout=_RESUME_POLL)
-                    break
-                except queue.Full:
-                    continue
-        except (OSError, ValueError):
-            # Best-effort reader: collector enforces terminal/EOF contract.
-            pass
-
-    reader = threading.Thread(target=read_lines, name='spt-resume-stdout', daemon=True)
-    reader.start()
-    rows = []
-    try:
-        process.stdin.write(json.dumps({'command': 'start', 'job_id': job_id}) + '\n')
-        process.stdin.flush()
-        terminal, year_basis = _pump_resume_events(lines, job_id, rows, deadline, cancelled)
-        _verify_resume_terminal(process, terminal, deadline, cancelled)
-        _drain_resume_tail(lines, deadline, cancelled)
-    finally:
-        _finish_resume_collection(job, process, reader, lines, stop)
-    diagnostics.record('operation.finished', job_id=job_id, operation='resume_reader',
-                       status='COMPLETE', processed=len(rows))
-    return rows, year_basis
-
-
-def _run_resume_reader(root, npwp, year, timeout, cancelled):
-    """Run one bounded read-only resume-reader worker and return its rows.
-
-    This helper never touches the main job lifecycle: it spawns its own
-    short-lived owned process (no browser, no Coretax access). The single
-    deadline covers runtime preparation, collection, the terminal wait and
-    the post-terminal exit; ``cancelled`` is honored across all of them and
-    the remaining budget is part of the runtime preparation's cancellation
-    predicate, so startup can neither overrun nor launch after the deadline.
-    Shared runtime preparation is serialized against normal jobs and
-    concurrent readers. Failures surface as OSError/ValueError for the
-    editor's error handling.
-    """
-    deadline = time.monotonic() + timeout
-    job_id = uuid.uuid4().hex
-    diagnostics.record('operation.started', job_id=job_id, operation='resume_reader')
-
-    def expired():
-        return cancelled() or time.monotonic() >= deadline
-
-    if not _acquire_runtime_prepare(expired):
-        raise ValueError('Pembacaan resume melewati batas waktu.')
-    try:
-        python = ensure_runtime(root, lambda message: None, expired)
-    finally:
-        _RUNTIME_PREPARE_LOCK.release()
-    # Startup must neither overrun the deadline nor launch after a Stop:
-    # re-check the shared predicate before spawning the owned worker.
-    if cancelled():
-        raise ValueError('Pembacaan resume dihentikan.')
-    if time.monotonic() >= deadline:
-        raise ValueError('Pembacaan resume melewati batas waktu.')
-    arguments = [str(python), '-u', '-m', 'spt_desktop.worker', '--resume-reader',
-                 '--resume-npwp', npwp, '--resume-year', str(year),
-                 '--root', str(root), '--job-id', job_id, '--browser', 'msedge']
-    with ProcessJob() as job:
-        process = job.spawn(arguments, cwd=worker_source(root), env=worker_environment(),
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
-                            errors='replace', bufsize=1)
-        return _collect_resume_rows(job, process, job_id, deadline, cancelled)
-
-
 def _audit_program_case(operation, start_payload):
     if operation != 'audit_program' or not isinstance(start_payload, dict):
         return None
@@ -448,14 +76,16 @@ def _audit_program_case(operation, start_payload):
     return (url, url.rsplit('/', 1)[-1].lower())
 
 
-def _audit_program_mode_error(sync_catalog, save, digest, overlay):
+def _audit_program_mode_error(sync_catalog, save, upload, digest, overlay):
     if type(sync_catalog) is not bool:
         raise ValueError('Mode sinkronisasi tidak valid.')
     if type(save) is not bool:
         raise ValueError('Mode posting tidak valid.')
-    if sync_catalog and save:
+    if type(upload) is not bool:
+        raise ValueError('Mode unggahan tidak valid.')
+    if sum((sync_catalog, save, upload)) > 1:
         raise ValueError('Mode audit program tidak valid.')
-    if (digest is not None or overlay is not None) and not save:
+    if (digest is not None or overlay is not None) and not (save or upload):
         raise ValueError('Mode audit program tidak valid.')
 
 
@@ -465,8 +95,22 @@ def _audit_program_save_guard(digest, overlay):
         raise ValueError('Basis posting Program Pemeriksaan tidak valid.')
 
 
+def _audit_program_upload_input(file, document_number):
+    if (not isinstance(file, str) or not file or len(file) > 4096
+            or '\0' in file or not os.path.isabs(file) or '..' in Path(file).parts):
+        raise ValueError('Berkas lampiran tidak valid.')
+    suffix = Path(file).suffix.lower()
+    if suffix not in ('.pdf', '.doc', '.docx'):
+        raise ValueError('Berkas lampiran tidak valid.')
+    if (not isinstance(document_number, str) or not document_number.strip()
+            or len(document_number) > 512 or '\0' in document_number
+            or any(ord(ch) < 32 or 0xD800 <= ord(ch) <= 0xDFFF for ch in document_number)):
+        raise ValueError('Nomor/Nama Dokumen lampiran tidak valid.')
+
+
 def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
-                                 digest, overlay):
+                                 upload=False, file=None, document_number=None,
+                                 digest=None, overlay=None):
     try:
         validate_case_url(url)
     except AuditDraftError as error:
@@ -475,7 +119,7 @@ def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
         raise ValueError('Akun login tidak valid.')
     if type(headless) is not bool:
         raise ValueError('Mode browser tidak valid.')
-    _audit_program_mode_error(sync_catalog, save, digest, overlay)
+    _audit_program_mode_error(sync_catalog, save, upload, digest, overlay)
     payload = {'url': url, 'account': account}
     if sync_catalog:
         payload['mode'] = 'sync_catalog'
@@ -484,6 +128,11 @@ def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
         payload['mode'] = 'save'
         payload['digest'] = digest
         payload['overlay'] = overlay
+    elif upload:
+        _audit_program_save_guard(digest, overlay)
+        _audit_program_upload_input(file, document_number)
+        payload.update({'mode': 'upload', 'digest': digest, 'overlay': overlay,
+                        'file': file, 'document_number': document_number})
     return payload
 
 
@@ -571,6 +220,30 @@ def _preserved_audit_save_terminal(controller, event, exit_mismatch=False):
     if (status in ('CANCELLED', 'ERROR') or event is None or exit_mismatch
             or controller._cancel.is_set()):
         return _audit_save_uncertain_event(controller), True, True
+    return event, False, False
+
+
+def _audit_upload_uncertain_event(controller):
+    return annotate_message({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'audit_program',
+        'status': 'PARTIAL', 'percent': min(controller._percent, 99), 'output': None,
+        'message': ('Hasil unggah Lampiran belum dapat dipastikan. Periksa formulir '
+                    'di Coretax; jangan unggah ulang berkas sebelum statusnya dipastikan.'),
+    }, controller.operation, local=True)
+
+
+def _preserved_audit_upload_terminal(controller, event, exit_mismatch=False):
+    if (controller.operation != 'audit_program' or not controller._audit_program_upload
+            or not controller._audit_program_upload_consent):
+        return event, False, False
+    status = event.get('status') if isinstance(event, dict) else None
+    if status == 'COMPLETE' and not exit_mismatch:
+        return event, True, False
+    if status == 'PARTIAL':
+        return event, True, True
+    if (status in ('CANCELLED', 'ERROR') or event is None or exit_mismatch
+            or controller._cancel.is_set()):
+        return _audit_upload_uncertain_event(controller), True, True
     return event, False, False
 
 
@@ -673,7 +346,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program') or not _valid_attachment_event(event, operation, kind):return None
+    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program', 'my_cases') or not _valid_attachment_event(event, operation, kind):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']
         if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')
@@ -690,7 +363,7 @@ def parse_event(line,job_id,operation='export'):
         if (status=='COMPLETE')!=(percent==100):return None
         output=event.get('output')
         if output is not None and (not isinstance(output,str) or len(output)>4096):return None
-        if operation in ('kkp', 'audit_program'):
+        if operation in ('kkp', 'audit_program', 'my_cases'):
             if output is not None:return None
         elif status=='COMPLETE' and not output:return None
     elif percent==100:return None
@@ -723,6 +396,29 @@ def _worker_argv(python, arguments, root, job_id, browser, headless):
           '--root',str(root),'--job-id',job_id,'--browser',browser]
     if not headless:argv.append('--visible')
     return argv
+
+
+def _reset_operation_state(controller, operation, start_payload):
+    """Reset the per-operation job state for one new worker launch."""
+    controller.operation = operation
+    controller._kkp_inventory_only = (
+        operation == 'kkp' and start_payload is not None
+        and start_payload['input'].get('list_existing') is True)
+    controller._audit_program_case = _audit_program_case(operation, start_payload)
+    controller._audit_program_sync = (
+        operation == 'audit_program' and isinstance(start_payload, dict)
+        and start_payload.get('mode') == 'sync_catalog')
+    controller._audit_program_save = (
+        operation == 'audit_program' and isinstance(start_payload, dict)
+        and start_payload.get('mode') == 'save')
+    controller._audit_program_upload = (
+        operation == 'audit_program' and isinstance(start_payload, dict)
+        and start_payload.get('mode') == 'upload')
+    controller._audit_program_save_consent = False
+    controller._audit_program_upload_consent = False
+    controller._kkp_write_consent = False
+    controller._kkp_processed = None
+    controller._kkp_total = None
 
 
 class _JobLaunchMixin:
@@ -794,29 +490,30 @@ class _JobLaunchMixin:
                                   start_payload={'account': account, 'folder': folder})
 
     def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
-                            sync_catalog=False, save=False, digest=None, overlay=None):
+                            sync_catalog=False, save=False, upload=False, file=None,
+                            document_number=None, digest=None, overlay=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         payload = _audit_program_start_payload(
             url, account, headless=headless, sync_catalog=sync_catalog, save=save,
+            upload=upload, file=file, document_number=document_number,
             digest=digest, overlay=overlay)
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
 
+    def start_my_cases(self, browser='msedge', headless=True, *, account=''):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        self._my_cases_result = None
+        return self._start_worker(['--my-cases'], browser, headless, 'my_cases',
+                                  start_payload={'account': account})
+
+    def take_my_cases_result(self):
+        result, self._my_cases_result = self._my_cases_result, None
+        return result
+
     def _prepare_operation_state(self, operation, start_payload):
-        """Reset the per-operation job state for one new worker launch."""
-        self.operation=operation
-        self._kkp_inventory_only = (operation == 'kkp' and start_payload is not None
-                                    and start_payload['input'].get('list_existing') is True)
-        self._audit_program_case = _audit_program_case(operation, start_payload)
-        self._audit_program_sync = (operation == 'audit_program' and isinstance(start_payload, dict)
-                                    and start_payload.get('mode') == 'sync_catalog')
-        self._audit_program_save = (operation == 'audit_program' and isinstance(start_payload, dict)
-                                    and start_payload.get('mode') == 'save')
-        self._audit_program_save_consent = False
-        self._kkp_write_consent = False
-        self._kkp_processed = None
-        self._kkp_total = None
+        _reset_operation_state(self, operation, start_payload)
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
@@ -991,8 +688,11 @@ def _validate_audit_program_reply(payload, request):
 def _validate_audit_program_save_reply(payload, request, root, expected_case):
     if payload == {'confirm': False}:
         return 0
-    if (not isinstance(payload, dict) or set(payload) != {'confirm', 'draft'}
-            or payload.get('confirm') is not True):
+    if (not isinstance(payload, dict)
+            or set(payload) not in ({'confirm', 'draft'},
+                                    {'confirm', 'draft', 'lampiran_deletions'})
+            or payload.get('confirm') is not True
+            or not valid_lampiran_deletions(payload.get('lampiran_deletions', []))):
         raise ValueError('Invalid audit program save reply')
     try:
         draft = draft_from_record(payload['draft'], catalog=load_audit_program_catalog(root))
@@ -1003,6 +703,60 @@ def _validate_audit_program_save_reply(payload, request, root, expected_case):
             or draft.case_url.rsplit('/', 1)[-1].lower() != expected_case[1]):
         raise ValueError('Audit program save case does not match the active job')
     return len(draft.positions)
+
+
+def _valid_audit_program_upload_text(value):
+    return (isinstance(value, str) and bool(value.strip()) and len(value) <= 512
+            and not any(ord(ch) < 32 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value))
+
+
+def _valid_upload_request_packet(packet):
+    return (isinstance(packet, dict)
+            and set(packet) == {'folder', 'scope', 'files', 'field'}
+            and isinstance(packet.get('folder'), str) and bool(packet['folder'])
+            and len(packet['folder']) <= 4096
+            and isinstance(packet.get('scope'), str) and bool(packet['scope'])
+            and len(packet['scope']) <= 4096
+            and packet.get('field') in ('firstFile', 'finalFile')
+            and isinstance(packet.get('files'), list) and bool(packet['files'])
+            and len(packet['files']) <= 2000
+            and all(isinstance(item, str) and bool(item) and len(item) <= 512
+                    for item in packet['files']))
+
+
+def _valid_audit_program_upload_packet(packet, expected_case):
+    if (not isinstance(packet, dict)
+            or set(packet) != {'step', 'case_url', 'taxpayer', 'tin', 'filename',
+                               'size', 'sha256', 'document_number'}
+            or packet.get('step') != 'confirm_upload'
+            or expected_case is None or packet.get('case_url') != expected_case[0]
+            or not _valid_audit_program_upload_text(packet.get('taxpayer'))
+            or not _valid_audit_program_upload_text(packet.get('tin'))
+            or not _valid_audit_program_upload_text(packet.get('document_number'))):
+        return False
+    filename = packet.get('filename')
+    if (not isinstance(filename, str) or not filename or len(filename) > 255
+            or '/' in filename or '\\' in filename or '\x00' in filename
+            or filename in ('.', '..')
+            or Path(filename).suffix.lower() not in ('.pdf', '.doc', '.docx')
+            or any(ord(ch) < 32 or 0xD800 <= ord(ch) <= 0xDFFF for ch in filename)):
+        return False
+    size = packet.get('size')
+    sha256 = packet.get('sha256')
+    return (type(size) is int and 0 < size <= 512 * 1024 * 1024
+            and isinstance(sha256, str) and _AUDIT_PROGRAM_DIGEST.fullmatch(sha256) is not None)
+
+
+def _validate_audit_program_upload_reply(payload, request, expected_case):
+    if payload == {'confirm': False}:
+        return 0
+    if (not isinstance(payload, dict) or set(payload) != {'confirm'}
+            or payload.get('confirm') is not True):
+        raise ValueError('Invalid audit program upload reply')
+    if (expected_case is None or request.get('case_url') != expected_case[0]
+            or request['case_url'].rsplit('/', 1)[-1].lower() != expected_case[1]):
+        raise ValueError('Audit program upload case does not match the active job')
+    return 1
 
 
 class _JobConsentMixin:
@@ -1040,6 +794,45 @@ class _JobConsentMixin:
             raise ValueError('Audit program packet case does not match the active job')
         return packet
 
+    def _audit_program_save_request_valid(self, packet):
+        expected = self._audit_program_case
+        return (self._audit_program_save and isinstance(packet, dict)
+                and set(packet) == {'step', 'case_url', 'taxpayer', 'tin', 'diff'}
+                and packet.get('step') == 'confirm_save'
+                and expected is not None and packet.get('case_url') == expected[0]
+                and all(isinstance(packet[key], str) and packet[key].strip()
+                        and len(packet[key]) <= 512 and '\0' not in packet[key]
+                        for key in ('taxpayer', 'tin'))
+                and _valid_audit_program_diff(packet.get('diff')))
+
+    def _validate_kkp_request(self, packet):
+        if self._kkp_inventory_only != (packet.get('step') == 'inventory'):
+            raise ValueError('KKP request does not match the active operation')
+        if self._kkp_inventory_only:
+            inventory_display_rows(packet)
+
+    def _validate_upload_request(self, packet):
+        if _valid_upload_request_packet(packet):
+            return
+        raise ValueError('Upload request is invalid')
+
+    def _validate_request_packet(self, kind, packet):
+        if kind == 'case':
+            _case_request_cases(packet)
+        elif kind == 'kkp':
+            self._validate_kkp_request(packet)
+        elif kind == 'upload':
+            self._validate_upload_request(packet)
+        elif kind == 'audit_program':
+            self._audit_program_packet(packet)
+        elif kind == 'audit_program_save':
+            if not self._audit_program_save_request_valid(packet):
+                raise ValueError('Audit program save request is invalid')
+        elif kind == 'audit_program_upload':
+            if (not self._audit_program_upload
+                    or not _valid_audit_program_upload_packet(packet, self._audit_program_case)):
+                raise ValueError('Audit program upload request is invalid')
+
     def read_request(self,event):
         event_type = event.get('type', '')
         kind = (event_type.removesuffix('_required')
@@ -1047,28 +840,7 @@ class _JobConsentMixin:
         if not self._request_active(event.get('job_id'),kind,event.get('request_id')):
             raise ValueError('Consent request is not pending for the active job')
         packet = read_message(self.root/'jobs'/self.job_id,self.job_id,event['request_id'])
-        if kind == 'case':
-            _case_request_cases(packet)
-        elif kind == 'kkp':
-            if self._kkp_inventory_only != (packet.get('step') == 'inventory'):
-                raise ValueError('KKP request does not match the active operation')
-            if self._kkp_inventory_only:
-                inventory_display_rows(packet)
-        if kind == 'upload':
-            _upload_request_files(packet)
-        elif kind == 'audit_program':
-            self._audit_program_packet(packet)
-        elif kind == 'audit_program_save':
-            expected = self._audit_program_case
-            if (not self._audit_program_save or not isinstance(packet, dict)
-                    or set(packet) != {'step', 'case_url', 'taxpayer', 'tin', 'diff'}
-                    or packet.get('step') != 'confirm_save'
-                    or expected is None or packet.get('case_url') != expected[0]
-                    or any(not isinstance(packet[key], str) or not packet[key].strip()
-                           or len(packet[key]) > 512 or '\0' in packet[key]
-                           for key in ('taxpayer', 'tin'))
-                    or not _valid_audit_program_diff(packet.get('diff'))):
-                raise ValueError('Audit program save request is invalid')
+        self._validate_request_packet(kind, packet)
         return packet
 
     def _selection_reply_count(self, request, payload):
@@ -1109,6 +881,9 @@ class _JobConsentMixin:
         elif kind == 'audit_program_save':
             count = _validate_audit_program_save_reply(
                 payload, request, self.root, self._audit_program_case)
+        elif kind == 'audit_program_upload':
+            count = _validate_audit_program_upload_reply(
+                payload, request, self._audit_program_case)
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False
@@ -1120,6 +895,8 @@ class _JobConsentMixin:
         # membuktikan worker tidak sempat menerima command afirmatif.
         if kind == 'audit_program_save' and payload.get('confirm') is True:
             self._audit_program_save_consent = True
+        if kind == 'audit_program_upload' and payload.get('confirm') is True:
+            self._audit_program_upload_consent = True
         if (kind == 'kkp' and request.get('step') in ('confirm', 'delete')
                 and payload.get('confirm') is True):
             self._kkp_write_consent = True
@@ -1183,10 +960,30 @@ def _publish_audit_catalog(controller, event):
         }, controller.operation, local=True)
     return event
 
+def _consume_my_cases_terminal(controller, event):
+    if controller.operation != 'my_cases':
+        return event
+    status = event['status']
+    try:
+        controller._my_cases_result = consume_my_cases_result(
+            controller.root / 'jobs' / controller.job_id, controller.job_id, status)
+    except (OSError, ValueError):
+        controller._my_cases_result = None
+        if status in ('COMPLETE', 'PARTIAL'):
+            return annotate_message(
+                {**event, 'status': 'ERROR', 'percent': min(99, controller._percent),
+                 'message': 'Daftar kasus belum dapat dimuat. Coba lagi.',
+                 'message_code': 'controller.my_cases_result_invalid'},
+                controller.operation, local=True)
+    return event
+
+
 def _cancel_message(controller):
     if controller.operation == 'audit_program':
         if controller._audit_program_save:
             return 'Posting Program Pemeriksaan dihentikan.'
+        if controller._audit_program_upload:
+            return 'Unggah Lampiran dihentikan.'
         if controller._audit_program_sync:
             return 'Pembaruan daftar referensi Program Pemeriksaan dihentikan.'
         return 'Pemuatan data Program Pemeriksaan dihentikan.'
@@ -1201,6 +998,8 @@ def _worker_error_message(controller):
     if controller.operation == 'audit_program':
         if controller._audit_program_save:
             return 'Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.'
+        if controller._audit_program_upload:
+            return 'Worker berakhir tanpa hasil unggahan Lampiran terverifikasi.'
         if controller._audit_program_sync:
             return ('Worker berhenti tanpa hasil pembaruan daftar referensi '
                     'Program Pemeriksaan terverifikasi.')
@@ -1232,10 +1031,12 @@ def _decide_terminal(controller, event, exit_code):
         controller, event, exit_mismatch)
     event, preserve_audit_save, forced_audit_uncertain = _preserved_audit_save_terminal(
         controller, event, exit_mismatch)
+    event, preserve_audit_upload, forced_audit_upload_uncertain = (
+        _preserved_audit_upload_terminal(controller, event, exit_mismatch))
     event, preserve_kkp, forced_kkp_uncertain = _preserved_kkp_terminal(
         controller, event, exit_mismatch)
     if (controller._cancel.is_set() and not preserve_upload and not preserve_audit_save
-            and not preserve_kkp):
+            and not preserve_audit_upload and not preserve_kkp):
         event = annotate_message(
             {'job_id': controller.job_id, 'type': 'terminal', 'status': 'CANCELLED',
              'percent': controller._percent, 'output': None,
@@ -1245,7 +1046,7 @@ def _decide_terminal(controller, event, exit_code):
     elif ((event is None or (controller.process is not None
                              and expected.get(event['status']) != exit_code))
           and not forced_upload_uncertain and not forced_audit_uncertain
-          and not forced_kkp_uncertain):
+          and not forced_audit_upload_uncertain and not forced_kkp_uncertain):
         event = annotate_message(
             {'job_id': controller.job_id, 'type': 'terminal', 'status': 'ERROR',
              'percent': controller._percent, 'output': None,
@@ -1337,6 +1138,7 @@ class _JobLifecycleMixin:
                     try:stream.close()
                     except OSError:pass
         event = _decide_terminal(self, self._terminal, exit_code)
+        event = _consume_my_cases_terminal(self, event)
         self.process=None
         self._terminal=None
         self._kkp_create_row=0
@@ -1348,7 +1150,9 @@ class _JobLifecycleMixin:
         self._audit_program_case=None
         self._audit_program_sync=False
         self._audit_program_save=False
+        self._audit_program_upload=False
         self._audit_program_save_consent=False
+        self._audit_program_upload_consent=False
         self._kkp_write_consent=False
         self._kkp_processed=None
         self._kkp_total=None
@@ -1357,7 +1161,7 @@ class _JobLifecycleMixin:
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.
-        if self.operation not in ('kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program'):
+        if self.operation not in ('kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program', 'my_cases'):
             record_terminal_status(self.root, self.job_id, event.get('status'))
         diagnostics.record('worker.finished', job_id=self.job_id, operation=self.operation,
                            status=event.get('status'), exit_code=exit_code)
@@ -1415,6 +1219,7 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._faktur_scope=None
         self._kkp_ews_folder=None
         self._kkp_ews_upload_counts=None
+        self._my_cases_result=None
         self.job_id=None
         self.process=None
         self._job=None
@@ -1435,20 +1240,48 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._audit_program_case=None
         self._audit_program_sync=False
         self._audit_program_save=False
+        self._audit_program_upload=False
         self._audit_program_save_consent=False
+        self._audit_program_upload_consent=False
         self._kkp_write_consent=False
         self._kkp_processed=None
         self._kkp_total=None
 
-    def read_resume_rows(self, npwp, year, *, cancelled=lambda: False):
-        """Run one bounded read-only resume-reader worker for the suggest action.
+    def merge_sedotan(self, scope, template, output, *, cancelled):
+        deadline = time.monotonic() + 600
 
-        The caller runs this off the Tk thread: it refuses while a job is
-        active, never sets self.active or touches the main job lifecycle,
-        honors ``cancelled`` across preparation and collection, and returns
-        ``(rows, year_basis)``. Failures surface as OSError/ValueError.
-        """
-        if self.active:
-            raise RuntimeError('Pekerjaan masih berjalan.')
-        npwp, year = validate_job_scope(npwp, year)
-        return _run_resume_reader(self.root, npwp, year, _RESUME_TIMEOUT, cancelled)
+        def expired():
+            return cancelled() or time.monotonic() >= deadline
+
+        if self.active or not _acquire_runtime_prepare(expired):
+            return MergeSedotanStatus.FAILED
+        try:
+            python = ensure_runtime(self.root, lambda message: None, expired)
+        finally:
+            _RUNTIME_PREPARE_LOCK.release()
+        if expired():
+            return MergeSedotanStatus.FAILED
+        arguments = [str(python), '-m', 'spt_desktop.sedotan_kkp', '--watch-parent', '--',
+                     str(scope), str(template), str(output)]
+        with ProcessJob() as job:
+            process = job.spawn(arguments, cwd=worker_source(self.root), env=worker_environment(),
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with process.stdin:
+                while not expired():
+                    try:
+                        return self._merge_sedotan_status(process.wait(timeout=0.2))
+                    except subprocess.TimeoutExpired:
+                        continue
+            # EOF requests cancellation. Let the worker remove its staging files
+            # before the owned Job Object enforces the final deadline.
+            try:
+                return self._merge_sedotan_status(process.wait(timeout=5))
+            except subprocess.TimeoutExpired:
+                return MergeSedotanStatus.FAILED
+
+    @staticmethod
+    def _merge_sedotan_status(exit_code):
+        try:
+            return MergeSedotanStatus(exit_code)
+        except ValueError:
+            return MergeSedotanStatus.FAILED

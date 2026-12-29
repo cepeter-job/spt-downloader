@@ -3,6 +3,8 @@
 COUNT_PARAMETERS = {
     'selection.summary': frozenset({'selected', 'visible', 'inventory'}),
     'overwrite.files_count': frozenset({'count'}),
+    'my_cases.complete': frozenset({'count'}),
+    'my_cases.partial': frozenset({'count'}),
     'download.details.body': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.detail_fallback': frozenset({'processed', 'total', 'verified'}),
@@ -19,6 +21,8 @@ COUNT_PARAMETERS = {
     'audit_program.post_confirm_drift': frozenset({'added', 'removed', 'changed'}),
     'audit_program.post_confirm_checklist': frozenset(
         {'incomplete_positions', 'empty_papers', 'empty_borrow'}),
+    'audit_program.post_confirm_lampiran': frozenset({'count'}),
+    'audit_program.delete_staged': frozenset({'count'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.progress': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.partial': frozenset({'verified', 'total'}),
@@ -57,11 +61,8 @@ DISPLAY_PARAMETERS = {
     'worker.progress.masa_grid': frozenset({'label', 'attachment_done', 'attachment_total'}),
     'worker.progress.masa_grid_unknown_total': frozenset({'label', 'attachment_done'}),
     'audit_program.post_confirm_body': frozenset({
-        'case_url', 'tin', 'taxpayer', 'period_start', 'period_end', 'papers', 'positions'}),
-    'audit_program.suggest.row': frozenset({'tax', 'paper', 'note'}),
-    'audit_program.suggest.note.return': frozenset({'return_type'}),
-    'audit_program.suggest.scope': frozenset({'npwp', 'year', 'year_basis', 'period_start', 'period_end'}),
-    'audit_program.suggest.scope_case': frozenset({'npwp', 'year', 'year_basis', 'period_start', 'period_end', 'case_url'}),
-    'audit_program.suggest.confirm': frozenset({'npwp', 'year', 'year_basis', 'period_start', 'period_end'}),
-    'audit_program.suggest.confirm_case': frozenset({'npwp', 'year', 'year_basis', 'period_start', 'period_end', 'case_url'}),
+        'case_url', 'tin', 'taxpayer', 'period_start', 'period_end', 'papers',
+        'positions'}),
+    'audit_program.upload_confirm_body': frozenset({
+        'case_url', 'tin', 'taxpayer', 'document_number', 'filename', 'size', 'sha256'}),
 }

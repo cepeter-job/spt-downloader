@@ -2,6 +2,74 @@
 
 [Contract index](README.md) · [Repository rules](../../AGENTS.md)
 
+## Merge Sedotan SPT
+
+This offline desktop tool uses the sanitized 19-sheet KKP Gabungan WP/Pemeriksa layout in
+[`resources/sedotan_spt.xlsx`](../../resources/sedotan_spt.xlsx) and a canonical
+`<NPWP> - <Name>/<Year>/` download folder. The worker command also accepts the original
+19-sheet layout through its explicit template argument. It uses the supported Badan form sheets
+and PPh 21/26, Unifikasi (23, 4(2), and 26), and PPN monthly forms. Unifikasi 15 and 22
+appear only in the template's existing source controls. It does not use PDFs or transfer
+values into unlisted forms.
+
+Each admitted workbook must pass XLSX integrity checks and match the original exporter
+filename, a single complete return with physical form proof, the taxpayer, and the tax period.
+Before openpyxl loads a workbook, the worker checks the locked XML-only package. It bounds
+declared dimensions, physical rows and cells, expanded ranges, table extents, and workbook
+totals. An out-of-bounds template or resume index stops the merge. An out-of-bounds source
+return counts as unreadable; exceeding the combined source budget stops the merge.
+If `resume.xlsx` exists, it must have the same scope. The selected return must agree with any
+matching index entry on form type, receipt number, submission date, and successful capture.
+A missing, damaged, incomplete, or ambiguous latest amendment leaves its period blank. The
+worker also leaves the period blank if the required Induk layout or a present Badan L1-D
+header does not match the supported layout. It leaves those returns out of `Sumber` and
+keeps dependent formulas blank. The merge never substitutes an older amendment. If no returns
+qualify, the result contains only the template layout, formulas, and labels for the selected year.
+
+The worker writes a new workbook, keeps the source files and template, and reuses the
+template's styles, table slots, and calculations. In the WP/Pemeriksa layout, source amounts
+go into the WP schedules and existing Pemeriksa formulas calculate from those inputs.
+The year-end PPN comparison requires a numeric December balance and does not use earlier
+months in its place. An admitted Badan return can still supply WP Induk values if L1-D is
+absent or lacks required amounts. Each account subtotal requires numeric inputs in its
+own column. Examiner fiscal income and tax stay blank when a required commercial,
+non-taxable, final-income or adjustment amount is blank, even if L1-D reports numeric
+totals. A reported zero remains a valid input.
+Missing-period formulas suppress results that would otherwise display zero. The worker
+refuses overflow instead of truncating rows or silently
+changing formula ranges. It also refuses duplicate populated L1-D accounts, populated
+accounts without a matching template slot for every value, duplicate displayed fiscal loss
+years, and losses with amounts outside the four displayed years. Older L7 placeholder rows
+with only blank or zero amounts are skipped. The `Sumber` table lists admitted workbooks.
+The desktop reports success after the new file is published and opens it only on **Yes**.
+
+### Optional MPN reconciliation
+
+The worker checks for `MPN_<year>.xlsx` directly in the selected year folder. A
+present export must pass locked package and physical proof checks, match the selected
+NPWP and period-based tax year, be `COMPLETE`, and fit the 508 payment slots in
+[`resources/sedotan_spt_mpn.xlsx`](../../resources/sedotan_spt_mpn.xlsx).
+An unreadable, mismatched, partial, or oversized export blocks publication.
+An absent export leaves the original 19-sheet layout and shows
+`Merge Berhasil, MPN belum di download, apabila ingin integrasi MPN, download MPN dan remerge ulang`.
+
+Payment detail starts at `MPN!B121` and preserves the 15 source columns in order.
+Amounts that cannot be represented exactly as Excel numbers stay literal and
+suppress nominal totals. Category totals use literal KAP, accounting type,
+accounting detail, and period. Cross-year detail and payments with no supported
+classification remain visible under `Tidak dialokasikan`. KAP `411127` does not
+identify the owning SPT. The workbook keeps the payment unallocated and leaves
+both PPh 26 MPN amounts blank for every month in its detail period within the
+selected year, including both endpoints of a multi-month period. Annual
+totals and comparisons that depend on those blank amounts also stay blank.
+
+The WP/Pemeriksa layout also appends reconciliation sections to Induk, Badan,
+PPh 21, PPh 23, PPh 4(2), PPh 26, and PPN. The legacy layout receives the MPN sheet.
+MPN stays separate from the `Sumber` SPT counts. A PPN LN payment links to `Faktur`
+only on a unique one-to-one match of month, literal reference, and numeric PPN
+amount with the source debit sign reversed. Unmatched payments remain visible
+for review. The worker reads back the MPN and appended schedules before publishing.
+
 ## Corporate approved templates, controls and footer bindings
 
 Approved L7 year header accepts only exact literal annual `0112YYYY` source code or existing exact `Januari - Desember YYYY` caption, reconciled with single captured table's complete header set. Monthly/partial-year and malformed periods do not qualify. Preserve literal period/model and captured body/footer values; footer ownership, accounting and PARTIAL gates unchanged.

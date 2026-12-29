@@ -4,8 +4,9 @@ The local draft never replaces the whole ``Data`` object. The caller first
 loads the current record through the reviewed ``generichandler/view`` route;
 this module preserves every loaded field and overlays only the reviewed draft
 fields: header, periods, working-paper selection, the Normal plan/uraian rows,
-and the borrow-document rows. Revision collections, identity, attachments and
-other loaded rows stay as returned by Coretax.
+and the borrow-document rows. Revision collections, identity, other attached
+rows and the remaining loaded Lampirans stay as returned by Coretax; only
+Lampirans rows staged for deletion by exact live identity are removed.
 """
 import copy
 import json
@@ -14,12 +15,14 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 
 from .audit_program import (
-    AuditDocument, AuditDraft, AuditDraftError, AuditPosition, validate_case_url, validate_draft,
-    validate_position_code, validate_return_type,
+    AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
+    resolve_borrow_document, valid_lampiran_deletions, validate_case_url,
+    validate_draft, validate_position_code, validate_return_type,
 )
 from .audit_program_api import (
-    _BORROW_ROW_KEYS, _REVISION_COLLECTIONS, _record_data_drift, AuditProgramRefused, DATA_KEYS,
-    FORM_ID, VIEW_PAYLOAD_KEYS, WORKING_PAPER_SPECS, validate_loaded_profile, validate_save_payload,
+    _BORROW_ROW_KEYS, _REVISION_COLLECTIONS, _record_data_drift,
+    AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS, WORKING_PAPER_SPECS,
+    validate_loaded_profile, validate_save_payload,
 )
 from .audit_program_catalog import load_bundled_catalog
 
@@ -135,12 +138,19 @@ def _technique_codes(value, catalog=None):
     _, _, _, techniques = _maps(catalog)
     tokens = [token.strip() for token in re.split(r'[;\n]+', value) if token.strip()]
     codes = []
+    captions = {code_key: caption for caption, code_key in techniques.items()}
     for token in tokens:
         if token in techniques:
             code = techniques[token]
         elif token in techniques.values():
             code = token
         else:
+            raise AuditProgramRefused('mapping')
+        # A separator-bearing caption can never appear as one token, and a
+        # code whose caption carries the separator is refused for the same
+        # ambiguity against multi-technique rows. _maps maps caption to code,
+        # so the caption lookup needs the explicit reverse map.
+        if ';' in captions.get(code, ''):
             raise AuditProgramRefused('mapping')
         if code not in codes:
             codes.append(code)
@@ -300,18 +310,84 @@ def _apply_position(data, position, papers, catalog=None):
     })
 
 
-def _document_records(documents):
+def _document_records(documents, catalog=None):
     records = []
     for item in documents:
         if (not isinstance(item, AuditDocument) or not _text(item.document)
                 or not item.document.strip() or not _text(item.remark)):
             raise AuditProgramRefused('row')
-        records.append({'DocumentRequiredBasedOnAuditProgram': item.document,
-                        'Remark': _optional_text(item.remark)})
+        records.append({
+            'DocumentRequiredBasedOnAuditProgram':
+                resolve_borrow_document(item.document, catalog),
+            'Remark': _optional_text(item.remark),
+        })
     return records
 
 
-def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None):
+def lampiran_row_fingerprint(row):
+    """Return the canonical sha256 fingerprint of one complete Lampirans row."""
+    if type(row) is not dict:
+        raise AuditProgramRefused('lampiran')
+    try:
+        encoded = _canonical_json(row).encode('ascii')
+    except (TypeError, ValueError) as error:
+        raise AuditProgramRefused('lampiran') from error
+    return sha256(encoded).hexdigest()
+
+
+def _lampiran_drop_indexes(rows, removals):
+    """Return indexes of rows matching every identity field and row fingerprint."""
+    if not isinstance(removals, (list, tuple)):
+        raise AuditProgramRefused('lampiran')
+    if not removals:
+        return set()
+    items = list(removals)
+    if not valid_lampiran_deletions(items):
+        raise AuditProgramRefused('lampiran')
+    if type(rows) is not list:
+        raise AuditProgramRefused('collection')
+    aggregates = Counter(
+        row['SupportingDocumentAggregateIdentifier'].lower()
+        for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str))
+    drop = set()
+    for item in items:
+        aggregate = item['aggregate_id'].lower()
+        if aggregates[aggregate] != 1:
+            raise AuditProgramRefused('lampiran')
+        matches = [
+            index for index, row in enumerate(rows)
+            if isinstance(row, dict)
+            and row.get('DocumentNumber') == item['document_number']
+            and row.get('SupportingDocumentName') == item['filename']
+            and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str)
+            and row['SupportingDocumentAggregateIdentifier'].lower() == aggregate
+            and lampiran_row_fingerprint(row) == item['fingerprint']]
+        if len(matches) != 1:
+            raise AuditProgramRefused('lampiran')
+        drop.add(matches[0])
+    return drop
+
+
+def validate_lampiran_deletion_targets(view_payload, removals):
+    """Verify staged deletions against one complete loaded form view."""
+    _validate_view_payload(view_payload)
+    _lampiran_drop_indexes(view_payload['Data'].get('Lampirans'), removals)
+
+
+def _remove_lampiran_rows(data, removals):
+    """Drop exactly the fingerprinted Lampirans rows staged for deletion."""
+    if removals is None:
+        return
+    drop = _lampiran_drop_indexes(data.get('Lampirans'), removals)
+    if drop:
+        data['Lampirans'] = [
+            row for index, row in enumerate(data['Lampirans']) if index not in drop]
+
+
+def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None,
+                       remove_attachments=()):
     """Overlay only reviewed draft fields onto one complete loaded record."""
     _validate_view_payload(view_payload)
     # The loaded record was already accepted on the inbound side, so a blank
@@ -321,6 +397,13 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft, cata
     validate_loaded_profile(view_payload['Data'], allow_blank=True)
     _validate_draft_binding(view_payload, draft, catalog)
     papers = _draft_papers(draft, catalog)
+    # The working-paper selection is display-only: the overlay posts the
+    # loaded record's own selection, so a draft that narrowed or widened it
+    # is refused before dispatch instead of silently replacing it. A blank
+    # inbound record keeps the reviewed new-program allowance above.
+    loaded_papers = view_payload['Data'].get('WorkingPaperTypeSelectionNormals')
+    if loaded_papers and papers != list(loaded_papers):
+        raise AuditProgramRefused('papers')
     _validate_draft_period(draft)
     data = copy.deepcopy(view_payload['Data'])
     data['StartTaxablePeriod'] = _period_code(draft.period_start)
@@ -332,9 +415,37 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft, cata
     for key in _URAIAN_COLLECTIONS.values():
         data[key] = []
     data['NamaBukuCatatanDanDokumenYangDipinjams'] = _document_records(
-        draft.documents_to_borrow)
+        draft.documents_to_borrow, catalog)
     for position in draft.positions:
         _apply_position(data, position, papers, catalog)
+    _remove_lampiran_rows(data, remove_attachments)
+    envelope = {
+        'CaseAggregateIdentifier': view_payload['CaseAggregateIdentifier'],
+        'CaseSubProcessIdentifier': view_payload['CaseSubProcessIdentifier'],
+        'FormId': FORM_ID,
+        'Data': data,
+        'RequestingAction': 'Save',
+        'workflowComponentIdentifier': component_id,
+        'WorkflowStepIdentifier': workflow_step_id,
+        'IsReadOnlyForm': False,
+        'RequiresValidationEditableForm': True,
+        'RequiresValidationReadOnlyForm': False,
+    }
+    validate_save_payload(envelope)
+    return envelope
+
+
+def build_attachment_save_payload(view_payload, workflow_step_id, component_id, attachment):
+    """Preserve the fresh record and append one verified uploaded Lampirans row."""
+    _validate_view_payload(view_payload)
+    validate_loaded_profile(view_payload['Data'])
+    if type(attachment) is not dict or not attachment:
+        raise AuditProgramRefused('row')
+    data = copy.deepcopy(view_payload['Data'])
+    rows = data.get('Lampirans')
+    if type(rows) is not list:
+        raise AuditProgramRefused('collection')
+    rows.append(copy.deepcopy(attachment))
     envelope = {
         'CaseAggregateIdentifier': view_payload['CaseAggregateIdentifier'],
         'CaseSubProcessIdentifier': view_payload['CaseSubProcessIdentifier'],
@@ -394,6 +505,7 @@ def _decode_techniques(value, catalog=None):
     _, _, _, techniques = _maps(catalog)
     labels = {code: label for label, code in techniques.items()}
     result = []
+    seen = set()
     for code in value:
         if code in labels:
             label = labels[code]
@@ -401,6 +513,15 @@ def _decode_techniques(value, catalog=None):
             label = code
         else:
             raise AuditProgramRefused('mapping')
+        # A separator-bearing caption would make the decoded semicolon text
+        # ambiguous against a multi-technique row, so the row refuses.
+        if ';' in label:
+            raise AuditProgramRefused('mapping')
+        # A repeated code would lose its multiplicity in the decoded caption
+        # text and could never be verified against the posted unique list.
+        if code in seen:
+            raise AuditProgramRefused('mapping')
+        seen.add(code)
         if label not in result:
             result.append(label)
     return '; '.join(result)
@@ -537,6 +658,7 @@ def draft_from_view_payload(view_payload, case_url, catalog=None):
         positions=tuple(positions),
         documents_to_borrow=_decode_documents(
             data['NamaBukuCatatanDanDokumenYangDipinjams']),
+        detail_rows=(),
     )
     # Tolerant read-side mapping: a live form that already contains duplicate
     # rows must load into the editor for repair, so the strict duplicate

@@ -116,8 +116,9 @@ def test_overlay_digest_ignores_preserved_fields_outside_guarded_scope():
     loaded = view_payload()
     baseline = overlay_digest(loaded)
     loaded['Data']['Lampirans'] = []
-    loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] = []
     loaded['Data']['IdentifikasiMasalahDanPosYangDiperiksas'] = []
+    loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
+        'AuditProcedures1'] = 'Synthetic changed procedure'
     assert overlay_digest(loaded) == baseline
 
 
@@ -141,7 +142,7 @@ def test_overlay_digest_detects_drift_in_guarded_scope(change):
         ][0]['AuditMethods2A'] = 'AUDIT_METHODS_01'
     elif change == 'borrow_row':
         loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'].append(
-            {'DocumentRequiredBasedOnAuditProgram': 'Synthetic newer document', 'Remark': None})
+            {'DocumentRequiredBasedOnAuditProgram': 'Synthetic extra', 'Remark': None})
     elif change == 'revision_row':
         loaded['Data']['WorkingPaperTypeSelectionReviseds'] = ['WP_VAT_VAT']
     elif change == 'taxpayer':
@@ -189,7 +190,7 @@ def test_overlay_diff_refuses_malformed_snapshots():
 
 
 def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
-    from spt_desktop.audit_program import AuditDocument
+    from spt_desktop.audit_program import AuditDetail, AuditDocument
     from spt_desktop.audit_program_payload import build_save_payload
     from spt_desktop.audit_program_api import validate_save_payload
 
@@ -208,6 +209,9 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
             AuditDocument('Synthetic book', 'Synthetic remark'),
             AuditDocument('Synthetic note'),
         ),
+        # Legacy draft detail rows are ignored: the live Detail Tujuan rows
+        # are preserved unchanged by the overlay.
+        detail_rows=(AuditDetail('Changed purpose', 'Konfirmasi', 'Changed procedure'),),
     )
     envelope = build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, updated)
     validate_save_payload(envelope)
@@ -253,6 +257,77 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
     ]
 
 
+def test_builder_removes_only_exact_staged_lampiran_identities():
+    from spt_desktop.audit_program_payload import build_save_payload
+    from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
+
+    removed = {'DocumentNumber': 'SYNTHETIC-1',
+               'SupportingDocumentName': 'remove.pdf',
+               'SupportingDocumentAggregateIdentifier':
+                   '00000000-0000-4000-8000-0000000000a1'}
+    kept = {'DocumentNumber': 'SYNTHETIC-2',
+            'SupportingDocumentName': 'keep.pdf',
+            'SupportingDocumentAggregateIdentifier':
+                '00000000-0000-4000-8000-0000000000a2'}
+    legacy = {'DocumentNumber': 'SYNTHETIC-3',
+              'SupportingDocumentName': 'legacy.pdf'}
+    from spt_desktop.audit_program_payload import lampiran_row_fingerprint
+
+    identity = {'document_number': removed['DocumentNumber'],
+                'filename': removed['SupportingDocumentName'],
+                'aggregate_id': removed['SupportingDocumentAggregateIdentifier'],
+                'fingerprint': lampiran_row_fingerprint(removed)}
+    loaded = view_payload()
+    loaded['Data']['Lampirans'] = [copy.deepcopy(removed), copy.deepcopy(kept),
+                                   copy.deepcopy(legacy)]
+    envelope = build_save_payload(
+        loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+        remove_attachments=[identity])
+    validate_save_payload(envelope)
+    assert envelope['Data']['Lampirans'] == [kept, legacy]
+    assert loaded['Data']['Lampirans'] == [removed, kept, legacy]
+
+    # Each identity field must match the live row; any mismatch fails closed.
+    for change in (
+            {'document_number': 'OTHER'},
+            {'filename': 'other.pdf'},
+            {'aggregate_id': '00000000-0000-4000-8000-0000000000a9'},
+            {'fingerprint': '0' * 64}):
+        with pytest.raises(AuditProgramRefused, match='lampiran'):
+            build_save_payload(
+                loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+                remove_attachments=[{**identity, **change}])
+
+    # The complete targeted row fingerprint binds SupportingDocument too.
+    changed = copy.deepcopy(loaded)
+    changed['Data']['Lampirans'][0]['SupportingDocument'] = 'changed.pdf'
+    with pytest.raises(AuditProgramRefused, match='lampiran'):
+        build_save_payload(
+            changed, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+            remove_attachments=[identity])
+
+    # Duplicate identities and malformed removal collections fail closed.
+    with pytest.raises(AuditProgramRefused, match='lampiran'):
+        build_save_payload(
+            loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+            remove_attachments=[identity, identity])
+    with pytest.raises(AuditProgramRefused, match='lampiran'):
+        build_save_payload(
+            loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+            remove_attachments='not-a-list')
+    # Ambiguous live rows sharing an identity or aggregate are refused.
+    for second_row in (
+            copy.deepcopy(removed),
+            {**kept, 'SupportingDocumentAggregateIdentifier':
+                removed['SupportingDocumentAggregateIdentifier']}):
+        ambiguous = view_payload()
+        ambiguous['Data']['Lampirans'] = [copy.deepcopy(removed), second_row]
+        with pytest.raises(AuditProgramRefused, match='lampiran'):
+            build_save_payload(
+                ambiguous, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+                remove_attachments=[identity])
+
+
 def test_builder_maps_all_reviewed_working_papers_and_clears_other_normal_rows():
     from spt_desktop.audit_program import AuditPosition
     from spt_desktop.audit_program_api import WORKING_PAPER_SPECS, validate_save_payload
@@ -265,6 +340,10 @@ def test_builder_maps_all_reviewed_working_papers_and_clears_other_normal_rows()
     assert set(_WORKING_PAPER_CODES.values()) == set(_PLAN_COLLECTIONS) == set(_URAIAN_COLLECTIONS)
     for label, code in _WORKING_PAPER_CODES.items():
         loaded = view_payload()
+        # The display-only selection posts the loaded record's own selection,
+        # so each scenario loads a record whose selection is that paper.
+        loaded['Data']['WorkingPaperTypeSelectionNormals'] = [code]
+        loaded['Data']['WorkingPaperTypeSelection001s'] = [code]
         position = AuditPosition(
             label, 'ICT_RCITR', f'EWS_{account_prefixes[code]}_TOT01_ACC01',
         )
@@ -298,6 +377,28 @@ def test_builder_maps_empty_optional_fields_to_none_and_empty_list():
     assert row['AuditProcedures2A'] is None
     assert row['PersonInCharge2A'] is None
     assert envelope['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == []
+    assert envelope['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] == [
+        {'ActivityPurpose': 'Loaded purpose',
+         'AuditTechniques1s': ['AUDIT_TECHNIQUES_14'],
+         'AuditProcedures1': 'Loaded procedure'},
+    ]
+
+
+def test_detail_rows_stay_out_of_the_editable_draft_and_payload_unchanged():
+    from spt_desktop.audit_program_api import validate_save_payload
+    from spt_desktop.audit_program_payload import (
+        build_save_payload, draft_from_view_payload,
+    )
+
+    loaded = view_payload()
+    expected = copy.deepcopy(
+        loaded['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'])
+    draft = draft_from_view_payload(loaded, CASE_URL)
+    assert draft.detail_rows == ()
+    envelope = build_save_payload(
+        loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft)
+    validate_save_payload(envelope)
+    assert envelope['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'] == expected
 
 
 @pytest.mark.parametrize(('changes', 'reason'), [
@@ -491,6 +592,34 @@ def test_builder_refuses_blank_borrow_document():
         )
 
 
+def test_borrow_document_captions_map_to_canonical_codes_and_load_back_unchanged():
+    from spt_desktop.audit_program import AuditDocument, borrow_document_label
+    from spt_desktop.audit_program_api import validate_save_payload
+    from spt_desktop.audit_program_payload import (
+        build_save_payload, draft_from_view_payload,
+    )
+
+    code = 'AUDIT_DATA_REQUEST_ADR01'
+    caption = borrow_document_label(code)
+    assert caption != code
+    loaded = view_payload()
+    loaded['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] = [
+        {'DocumentRequiredBasedOnAuditProgram': code, 'Remark': None},
+    ]
+    result = draft_from_view_payload(loaded, CASE_URL)
+    assert result.documents_to_borrow == (AuditDocument(code, ''),)
+    envelope = build_save_payload(
+        loaded, WORKFLOW_STEP_ID, COMPONENT_ID,
+        draft(documents_to_borrow=(
+            AuditDocument(caption, 'Synthetic remark'),)),
+    )
+    validate_save_payload(envelope)
+    assert envelope['Data']['NamaBukuCatatanDanDokumenYangDipinjams'] == [
+        {'DocumentRequiredBasedOnAuditProgram': code,
+         'Remark': 'Synthetic remark'},
+    ]
+
+
 def test_loader_allows_empty_positions_and_refuses_bad_bindings():
     from spt_desktop.audit_program_api import AuditProgramRefused
     from spt_desktop.audit_program_payload import draft_from_view_payload
@@ -546,6 +675,17 @@ def test_blank_form_start_builds_a_payload_but_refuses_an_empty_draft():
     # before APG-02.
     with pytest.raises(AuditProgramRefused, match='position'):
         build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(positions=()))
+
+
+def test_builder_refuses_a_draft_selection_that_differs_from_the_loaded_record():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    # The display-only selection posts the loaded record's own selection: a
+    # draft that narrowed or widened it is refused before dispatch.
+    with pytest.raises(AuditProgramRefused, match='papers'):
+        build_save_payload(view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID,
+                           draft(working_papers=('Kertas Kerja Pajak Pertambahan Nilai',)))
 
 
 def test_loader_refuses_contradictory_selection_lists():

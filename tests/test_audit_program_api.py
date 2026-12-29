@@ -908,16 +908,30 @@ def test_save_token_refusal_rolls_back_attempt_marker(outcome):
 
 
 def reference_groups():
-    from spt_desktop.audit_program_catalog import REFERENCE_TYPES, load_bundled_catalog
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
+    from spt_desktop.audit_program_catalog import (
+        POSITION_REFERENCE_TYPES, REFERENCE_TYPES, load_bundled_catalog,
+    )
 
     entries = load_bundled_catalog()
-    return [
+    groups = [
         {'ReferenceDataType': kind, 'Details': [
             {'Code': code, 'CodeDescription': caption, 'ValidTo': None, 'ParameterData': None}
             for code, caption in entries[section].items()
         ]}
         for section, kind in REFERENCE_TYPES.items()
     ]
+    prefixes = {spec.code: f'EWS_{spec.account_prefix}_'
+                for spec in WORKING_PAPER_SPECS}
+    for paper, kind in POSITION_REFERENCE_TYPES.items():
+        prefix = prefixes[paper]
+        groups.append({'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
+             'ParameterData': None}
+            for code, caption in entries['position_codes'].items()
+            if code.startswith(prefix)
+        ]})
+    return groups
 
 
 def test_read_reference_uses_reviewed_get_route():
@@ -929,7 +943,11 @@ def test_read_reference_uses_reviewed_get_route():
     })
     api = AuditProgramApi(portal, lambda: None, CASE_ID)
     groups = api.read_reference()
-    assert set(groups) == {group['ReferenceDataType'] for group in reference_groups()}
+    expected_types = {group['ReferenceDataType'] for group in reference_groups()}
+    assert set(groups) == expected_types
+    assert len(expected_types) == 21
+    assert 'AUDIT_DATA_REQUEST' in expected_types
+    assert 'VALUE_ADDED_TAX_RETURN_ACCOUNT' in expected_types
     script, request = portal.reads[0]
     assert script
     assert request['method'] == 'GET'
@@ -954,3 +972,242 @@ def test_read_reference_refuses_unavailable_or_malformed_catalog(result):
     with pytest.raises(AuditProgramRefused, match='reference'):
         api.read_reference()
     assert portal.calls == []
+
+def upload_response(**changes):
+    payload = {
+        'DocumentTypeCode': 'AUD20053',
+        'DocumentTitle': '[AUD20053] Lampiran Pemberitahuan Pemeriksaan',
+        'DocumentTypeConfigurationAggregateIdentifier': '732d2025-b914-408e-893a-6dcd57225201',
+        'DocumentStatus': 'APPROVED',
+        'DocumentClassification': 'STANDARD',
+        'BusinessProcess': 'AUDIT',
+        'CaseAggregateIdentifier': CASE_ID,
+        'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
+        'DocumentNumber': 'DN-SYNTHETIC-1',
+        'FileName': 'Lampiran Uji.pdf',
+        'Version': 1,
+        'DocumentOriginality': 'Original',
+        'LanguageId': 'id-ID',
+        'ApprovalType': 'Without Approval',
+        'Sender': 'Auditor',
+    }
+    payload.update(changes)
+    return {
+        'status': 200,
+        'json': {'IsSuccessful': True, 'ErrorType': 0, 'ErrorCode': 0,
+                 'Message': None, 'Payload': payload},
+    }
+
+
+def test_upload_uses_bound_write_transport_and_exact_captured_multipart_fields():
+    import base64
+    from spt_desktop.audit_program_api import UPLOAD_PATH
+
+    portal = Portal(result=upload_response())
+    api = ready_api(portal)
+    assert api.upload(file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
+                      document_number='Nomor Uji', date_text='2026-12-28') == (
+        'ok', {'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
+               'FileName': 'Lampiran Uji.pdf', 'DocumentNumber': 'DN-SYNTHETIC-1'})
+    assert api.upload_attempted is True and api.dispatch_attempted is False
+    script, request = portal.calls[0]
+    assert script and 'FormData' in script  # transport is checked by browser tests
+    assert request['origin'] == 'https://coretax.intranet.pajak.go.id'
+    assert request['tokenPrefix'] == 'cats-angular-clientuser:'
+    assert request['path'] == UPLOAD_PATH
+    assert request['fileName'] == 'Lampiran Uji.pdf'
+    assert request['mimeType'] == 'application/pdf'
+    assert request['fileBase64'] == base64.b64encode(b'%PDF synthetic').decode('ascii')
+    assert request['fields'] == [
+        ['DocumentTypeName', 'AUD20053'], ['DocumentNo', 'Nomor Uji'],
+        ['DocumentDate', '2026-12-28'],
+        ['DocumentSubject', '[AUD20053] Lampiran Pemberitahuan Pemeriksaan'],
+        ['DocumentOriginality', 'Original'], ['DocumentDescription', 'Nomor Uji'],
+        ['Recipient', ''], ['DocumentTag', 'Nomor Uji'],
+        ['NotesAndComments', 'Nomor Uji'],
+        ['Language', 'id-ID'], ['DocumentReceiptDate', '2026-12-28'],
+        ['IsTaxpayerDocument', 'false'], ['PicTinNik', ''], ['Action', 'AddDocument'],
+        ['RelatedDocumentAggregate', '00000000-0000-0000-0000-000000000000'],
+        ['DocumentSender', 'Nomor Uji'], ['Classification', 'STANDARD'],
+        ['IsPhysicalDocument', 'false'], ['PhysicalDocStatus', ''], ['UnitCode', ''],
+        ['File.DocumentNumber', 'Nomor Uji'], ['File.FileName', 'Lampiran Uji.pdf'],
+        ['File.File', {'file': True}], ['File.VersionNumber', ''],
+        ['CaseAggregateIdentifier', CASE_ID], ['CaseNumber', ''], ['TaxType', ''],
+        ['TaxYear', ''], ['TaxMonth', ''],
+        ['DocumentTypeConfigurationAggregateIdentifier',
+         '732d2025-b914-408e-893a-6dcd57225201'],
+        ['TaxpayerAggregateIdentifier', ''],
+    ]
+    assert api.save(payload()) == 'ok'  # the form save after upload stays available
+
+
+@pytest.mark.parametrize(('kwargs', 'reason'), [
+    ({'file_bytes': b'', 'filename': 'Lampiran.pdf', 'document_number': 'x'}, 'upload_file'),
+    ({'file_bytes': b'x', 'filename': '../Lampiran.pdf', 'document_number': 'x'}, 'upload_file'),
+    ({'file_bytes': b'x', 'filename': 'Lampiran.txt', 'document_number': 'x'}, 'upload_type'),
+    ({'file_bytes': b'x', 'filename': 'Lampiran.pdf', 'document_number': ' '}, 'upload_file'),
+])
+def test_upload_refuses_invalid_file_or_label_before_transport(kwargs, reason):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    portal = Portal(result=upload_response())
+    api = ready_api(portal)
+    with pytest.raises(AuditProgramRefused, match=reason):
+        api.upload(**kwargs)
+    assert portal.calls == [] and api.upload_attempted is False
+
+
+def test_upload_requires_bound_evidence_and_is_one_shot():
+    from spt_desktop.audit_program_api import (
+        AuditProgramApi, AuditProgramRefused, AuditProgramWriteNotSent,
+    )
+
+    portal = Portal(result=upload_response())
+    api = AuditProgramApi(portal, lambda: None, CASE_ID)
+    with pytest.raises(AuditProgramRefused, match='binding'):
+        api.upload(file_bytes=b'x', filename='Lampiran.pdf', document_number='x')
+    api = ready_api(portal)
+    portal.write_not_sent = AuditProgramWriteNotSent('frame_changed')
+    with pytest.raises(AuditProgramWriteNotSent, match='frame_changed'):
+        api.upload(file_bytes=b'x', filename='Lampiran.pdf', document_number='x')
+    assert api.upload_attempted is False
+    portal.write_not_sent = None
+    assert api.upload(file_bytes=b'x', filename='Lampiran Uji.pdf',
+                      document_number='x')[0] == 'ok'
+    with pytest.raises(AuditProgramRefused, match='already_dispatched'):
+        api.upload(file_bytes=b'x', filename='Lampiran Uji.pdf', document_number='x')
+    assert len(portal.calls) == 2
+
+
+@pytest.mark.parametrize('outcome', ['token', 'token_expired', 'origin'])
+def test_upload_token_refusal_rolls_back_attempt_marker(outcome):
+    portal = Portal(result={'error': outcome})
+    api = ready_api(portal)
+    assert api.upload(file_bytes=b'x', filename='Lampiran.pdf',
+                      document_number='x') == (outcome, None)
+    assert api.upload_attempted is False
+    portal.result = upload_response()
+    assert api.upload(file_bytes=b'x', filename='Lampiran Uji.pdf',
+                      document_number='x')[0] == 'ok'
+
+
+@pytest.mark.parametrize('result', [
+    {'status': 200, 'json': {'IsSuccessful': False, 'ErrorCode': 1}},
+    {'status': 500, 'json': {}},
+    {'status': 200, 'json': {'IsSuccessful': True, 'ErrorType': 1, 'ErrorCode': 0,
+                             'Payload': upload_response()['json']['Payload']}},
+    {'status': 200, 'json': {'IsSuccessful': True, 'ErrorType': 0, 'ErrorCode': 0,
+                             'Payload': None}},
+    {'error': 'timeout', 'sent': True},
+    {'error': 'transport', 'sent': True},
+    {'error': 'response'},
+])
+def test_upload_response_classification_never_retries(result):
+    from spt_desktop.audit_program_api import UPLOAD_PATH
+
+    portal = Portal(result=result)
+    api = ready_api(portal)
+    outcome, record = api.upload(file_bytes=b'x', filename='Lampiran Uji.pdf',
+                                 document_number='x', date_text='2026-12-28')
+    expected = 'rejected' if (isinstance(result.get('json'), dict)
+                              and result['json'].get('IsSuccessful') is False) else (
+        result.get('error', 'http_error' if result.get('status') != 200 else 'malformed'))
+    assert outcome == expected and record is None
+    assert len(portal.calls) == 1
+    assert portal.calls[0][1]['path'] == UPLOAD_PATH
+
+
+@pytest.mark.parametrize('change', [
+    {'CaseAggregateIdentifier': '00000000-0000-4000-8000-000000000098'},
+    {'DocumentTypeCode': 'OTHER'},
+    {'DocumentTypeConfigurationAggregateIdentifier':
+        '00000000-0000-4000-8000-000000000098'},
+    {'BusinessProcess': 'OTHER'},
+    {'DocumentStatus': 'REJECTED'},
+    {'DocumentClassification': 'SECRET'},
+    {'DocumentOriginality': 'Copy'},
+    {'LanguageId': 'en-EN'},
+    {'Version': 2},
+    {'AggregateIdentifier': 'not-a-guid'},
+    {'FileName': 'Other.pdf'},
+    {'FileName': 'Other.txt'},
+    {'FileName': 'Lampiran Uji_DN-SYNTHETIC-1.pdf'},
+    {'FileName': 'Lampiran Uji_DN-SYNTHETIC-2.pdf'},
+    {'FileName': 'Lampiran Uji_DN-SYNTHETIC-1.txt'},
+    {'FileName': '../Lampiran Uji_DN-SYNTHETIC-1.pdf'},
+    {'FileName': ''},
+    {'DocumentNumber': ''},
+])
+def test_upload_success_requires_exact_captured_payload_evidence(change):
+    from spt_desktop.audit_program_api import _upload_response_outcome
+
+    result = upload_response(**change)
+    outcome, _status, record = _upload_response_outcome(
+        result, CASE_ID, 'Lampiran Uji.pdf')
+    assert outcome == 'malformed' and record is None
+
+
+def test_upload_accepts_verified_rename_tied_to_response_document_number():
+    from spt_desktop.audit_program_api import _upload_response_outcome
+
+    result = upload_response(
+        DocumentNumber='DN20261798526918574448',
+        FileName='Lampiran Uji_DN20261798526918574448.pdf')
+    outcome, _status, record = _upload_response_outcome(
+        result, CASE_ID, 'Lampiran Uji.pdf')
+    assert outcome == 'ok'
+    assert record == {
+        'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
+        'FileName': 'Lampiran Uji_DN20261798526918574448.pdf',
+        'DocumentNumber': 'DN20261798526918574448',
+    }
+
+
+@pytest.mark.parametrize(('stored', 'expected'), [
+    ('Lampiran Uji.pdf', True),
+    ('Lampiran Uji_DN20261798526918574448.pdf', True),
+    ('Other.pdf', False),
+    ('Lampiran Uji_other.pdf', False),
+    ('Lampiran Uji_DN-SYNTHETIC-1.pdf', False),
+    ('Lampiran Uji_DNabc.pdf', False),
+    ('Lampiran Uji_DN20261798526918574448.txt', False),
+    (None, False),
+])
+def test_upload_row_name_matches_only_original_or_captured_rename(stored, expected):
+    from spt_desktop.audit_program_api import upload_row_name_matches
+
+    assert upload_row_name_matches(stored, 'Lampiran Uji.pdf') is expected
+
+
+def test_upload_script_errors_before_fetch_refuse_without_dispatch_marker():
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    for error in ('file', 'request'):
+        portal = Portal(result={'error': error})
+        api = ready_api(portal)
+        with pytest.raises(AuditProgramRefused, match='upload_request'):
+            api.upload(file_bytes=b'x', filename='Lampiran.pdf', document_number='x')
+        assert api.upload_attempted is False
+
+
+def test_lampiran_row_accepts_legacy_and_upload_identities_only():
+    from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
+
+    for row in (
+            {'DocumentNumber': 'Synthetic-1', 'SupportingDocumentName': 'Synthetic.pdf'},
+            {'DocumentNumber': 'Synthetic-1', 'SupportingDocument': 'Synthetic.pdf',
+             'SupportingDocumentName': 'Synthetic.pdf',
+             'SupportingDocumentAggregateIdentifier':
+                 '00000000-0000-4000-8000-000000000099'}):
+        record = payload()
+        record['Data']['Lampirans'] = [row]
+        validate_save_payload(record)
+    for row in (
+            {'DocumentNumber': 'Synthetic-1'},
+            {'DocumentNumber': 'Synthetic-1', 'SupportingDocumentName': 'Synthetic.pdf',
+             'Unexpected': 'x'},
+            {'DocumentNumber': 'Synthetic-1', 'SupportingDocumentName': 7}):
+        record = payload()
+        record['Data']['Lampirans'] = [row]
+        with pytest.raises(AuditProgramRefused, match='row'):
+            validate_save_payload(record)

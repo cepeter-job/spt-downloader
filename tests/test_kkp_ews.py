@@ -14,6 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 import openpyxl
+from playwright.sync_api import Error as PlaywrightError
 
 
 def _monitor(path):
@@ -27,6 +28,27 @@ from spt_desktop.paths import KKP_EWS_FOLDERS, kkp_ews_output, kkp_ews_scope, va
 from spt_desktop.kkp_ews import (
     EwsCase, EwsReader, EwsRefused, collect_ews, plan_ews_downloads, plan_ews_uploads,
 )
+
+
+@pytest.fixture
+def fake_clock(monkeypatch):
+    """Deterministic fast clock for the My Task settle/evaluate gates.
+
+    The real quiet window, settle deadline and retry sleeps stay in place;
+    fake sleep advances an in-memory clock, so polling, timeouts and delayed
+    href changes are exercised without real waits. Opt in per test instead of
+    globally zeroing the delay constants for every test.
+    """
+    clock = {'t': 0.0}
+
+    def monotonic():
+        return clock['t']
+
+    def sleep(seconds):
+        clock['t'] += seconds
+
+    monkeypatch.setattr(kkp_ews, 'time', SimpleNamespace(monotonic=monotonic, sleep=sleep))
+    return clock
 
 CASE_UUID = '11111111-2222-4333-8444-555555555555'
 CASE_ID = '0123456789abcdef01234567'
@@ -757,12 +779,349 @@ def test_my_task_scan_reads_active_cases_and_verified_taxpayer_year(context):
     ]
 
 
-def test_my_task_scan_refuses_empty_and_invalid_lists():
+def test_ews_auth_shell_waits_for_satu_before_consuming_saved_login(monkeypatch):
+    # The EWS /auth/login shell bootstraps a client-side Satu redirect. The
+    # one-shot saved-login offer must survive the shell: it is consumed only
+    # once the real Satu origin has committed. page.url stays stale at
+    # /mytask throughout, so the document href drives every decision.
+    calls = {'n': 0, 'logins': 0}
+    offers = []
+
     class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
+        def goto(self, *args, **kwargs):
+            pass
+
+        def wait_for_timeout(self, ms):
+            pass
+
+        def evaluate(self, script, payload=None):
+            calls['n'] += 1
+            if calls['logins']:
+                return f'{kkp_ews.EWS_ORIGIN}/mytask'
+            # First poll iteration: ready + advance both see the EWS shell.
+            if calls['n'] <= 2:
+                return f'{kkp_ews.EWS_ORIGIN}/auth/login'
+            return f'{kkp_ews.LOGIN_ORIGIN}/login'
+
+    def saved_login(page, check_cancel, *, account=None):
+        offers.append(account)
+        calls['logins'] += 1
+        return True
+
+    monkeypatch.setattr(kkp_ews, 'try_saved_login', saved_login)
+    kkp_ews.open_ews_mytask(Page(), '0000000000000001', lambda: None, lambda: None,
+                            wait_seconds=3, allow_manual=False)
+    # No offer was consumed on the EWS shell; exactly one Satu saved login.
+    assert offers == ['0000000000000001']
+    assert calls['logins'] == 1
+
+
+def test_satu_saved_login_failure_raises_manual_and_keeps_account(monkeypatch):
+    page = SimpleNamespace(url=f'{kkp_ews.LOGIN_ORIGIN}/login')
+    page.evaluate = lambda script, payload=None: f'{kkp_ews.LOGIN_ORIGIN}/login'
+    calls = []
+
+    def saved_login(candidate, check_cancel, *, account=None):
+        calls.append(account)
+        return False
+
+    monkeypatch.setattr(kkp_ews, 'try_saved_login', saved_login)
+    state = {'offered': False, 'notified': False, 'reopened': False}
+    with pytest.raises(kkp_ews.EwsManualLoginRequired):
+        kkp_ews._advance_ews_page(
+            page, f'{kkp_ews.EWS_ORIGIN}/mytask', '0000000000000001',
+            lambda: None, lambda: None, False, state)
+    assert calls == ['0000000000000001']
+    # The failed offer is consumed; a later Satu appearance cannot retry it.
+    assert state['offered'] is True
+
+
+def test_offer_login_falls_back_to_saved_credential_without_account(monkeypatch):
+    offered = []
+    monkeypatch.setattr(kkp_ews, 'try_saved_login',
+                        lambda page, check_cancel, *, account=None: offered.append(account) or True)
+    state = {'offered': False, 'notified': False, 'reopened': False}
+    assert kkp_ews._offer_ews_login(
+        SimpleNamespace(), '', lambda: None, lambda: None, False, state) is True
+    assert offered == [None]
+
+
+def test_mytask_readiness_requires_exact_document_href():
+    # Trailing slash / query / fragment are not the bound My Task URL; the JS
+    # gates would refuse them, so readiness must not false-accept either.
+    class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
+        def __init__(self, href):
+            self.href = href
+
+        def goto(self, *args, **kwargs):
+            pass
+
+        def wait_for_timeout(self, ms):
+            pass
+
+        def evaluate(self, script, payload=None):
+            return self.href
+
+    for variant in ('/mytask/', '/mytask?tab=1', '/mytask#x'):
+        page = Page(f'{kkp_ews.EWS_ORIGIN}{variant}')
+        with pytest.raises(AuthBlocked, match='EWS login'):
+            kkp_ews.open_ews_mytask(page, '0000000000000001', lambda: None, lambda: None,
+                                    wait_seconds=0, allow_manual=False)
+
+
+def test_my_task_scan_recovers_expired_session_with_one_relogin(monkeypatch):
+    old_page, new_page = SimpleNamespace(name='old'), SimpleNamespace(name='new')
+    recovery = []
+    monkeypatch.setattr(kkp_ews, 'open_ews_mytask', lambda *a, **k: None)
+
+    def fake_relaunch(launch, context, account, check_cancel, login_required):
+        recovery.append(account)
+        return SimpleNamespace(name='new-context'), new_page
+
+    monkeypatch.setattr(kkp_ews, '_manual_login_relaunch', fake_relaunch)
+    scanned = []
+
+    def scan(page, check_cancel):
+        scanned.append(page)
+        if len(scanned) == 1:
+            raise AuthBlocked('case_binding')
+        return [MY_TASK_OPTION]
+
+    monkeypatch.setattr(kkp_ews, 'list_my_task_cases', scan)
+    launch = lambda hidden: (SimpleNamespace(), SimpleNamespace())
+    context, page, cases = kkp_ews._scan_my_task_cases(
+        launch, SimpleNamespace(), old_page, '0000000000000001', lambda: None, lambda: None)
+    assert recovery == ['0000000000000001']
+    assert scanned == [old_page, new_page]
+    assert context.name == 'new-context'
+    assert page is new_page and cases == [MY_TASK_OPTION]
+
+
+def test_my_task_scan_does_not_recover_verification_refusal(monkeypatch):
+    monkeypatch.setattr(kkp_ews, '_manual_login_relaunch',
+                        lambda *a, **k: pytest.fail('verification refusal is not auth drift'))
+
+    def refuse(page, check_cancel):
+        raise EwsRefused('my_task')
+
+    monkeypatch.setattr(kkp_ews, 'list_my_task_cases', refuse)
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews._scan_my_task_cases(
+            lambda hidden: (None, None), None, SimpleNamespace(), '', lambda: None, None)
+
+
+def test_my_task_relaunch_retires_active_context_before_next_launch(monkeypatch):
+    # P1 ownership: a manual relaunch from _open_my_task replaces the context
+    # and page. A late scan drift must close that ACTIVE context (holding the
+    # persistent profile lock) before launching again, not the stale original.
+    events = []
+    contexts = {}
+
+    def make_context(cid):
+        ctx = SimpleNamespace(id=cid)
+
+        def close():
+            events.append(('close', cid))
+
+        ctx.close = close
+        contexts[cid] = ctx
+        return ctx
+
+    def make_page(pid, cid):
+        page = SimpleNamespace(id=pid)
+        page.context = contexts[cid]
+        return page
+
+    c0 = make_context('C0'); p0 = make_page('P0', 'C0')
+    c1 = make_context('C1'); p1 = make_page('P1', 'C1')
+    c2 = make_context('C2'); p2 = make_page('P2', 'C2')
+    c3 = make_context('C3'); p3 = make_page('P3', 'C3')
+    c4 = make_context('C4'); p4 = make_page('P4', 'C4')
+
+    # Initial hidden launch raises manual login; the real relaunch consumes
+    # visible C1/P1 then hidden C2/P2; late scan drift consumes C3/P3, C4/P4.
+    launches = [
+        (False, c1, p1),
+        (True, c2, p2),
+        (False, c3, p3),
+        (True, c4, p4),
+    ]
+
+    def launch(hidden):
+        expected_hidden, ctx, page = launches.pop(0)
+        assert hidden is expected_hidden
+        events.append(('launch', hidden, ctx.id))
+        return ctx, page
+
+    def fake_open(page, account, on_login, check_cancel, **kwargs):
+        if page is p0:
+            raise kkp_ews.EwsManualLoginRequired('EWS manual login')
+
+    monkeypatch.setattr(kkp_ews, 'open_ews_mytask', fake_open)
+
+    scans = []
+
+    def fake_list(page, check_cancel):
+        scans.append(page.id)
+        if page is p2:
+            raise AuthBlocked('case_binding')
+        return [MY_TASK_OPTION]
+
+    monkeypatch.setattr(kkp_ews, 'list_my_task_cases', fake_list)
+
+    check_cancel = lambda: None
+    login_required = lambda *a, **k: None
+
+    # Initial hidden browser C0/P0 needs manual login; _open_my_task returns
+    # the relaunched hidden context C2/P2, not the stale C0.
+    context, page = kkp_ews._open_my_task(
+        launch, c0, p0, '0000000000000001', True, check_cancel, login_required)
+    assert (context, page) == (c2, p2)
+
+    # Late auth drift during the scan recovers once on the active context.
+    context, page, cases = kkp_ews._scan_my_task_cases(
+        launch, context, page, '0000000000000001', check_cancel, login_required)
+    assert (context, page) == (c4, p4)
+    assert cases == [MY_TASK_OPTION]
+    assert scans == ['P2', 'P4']
+
+    # Every active context is retired before the next persistent-profile
+    # launch; the stale original C0 is never closed a second time.
+    assert events == [
+        ('close', 'C0'),
+        ('launch', False, 'C1'),
+        ('close', 'C1'),
+        ('launch', True, 'C2'),
+        ('close', 'C2'),
+        ('launch', False, 'C3'),
+        ('close', 'C3'),
+        ('launch', True, 'C4'),
+    ]
+    assert launches == []
+
+
+def test_my_task_evaluate_retries_destroyed_context_and_refuses_persistent_navigation(fake_clock):
+    class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
+        def __init__(self, failures):
+            self.failures = list(failures)
+            self.evaluations = 0
+
+        def evaluate(self, script, payload=None):
+            if script == '() => location.href':
+                return self.url
+            self.evaluations += 1
+            failure = self.failures.pop(0) if self.failures else None
+            if failure is not None:
+                raise PlaywrightError(failure)
+            return {'ok': True}
+
+    # One destroyed-context navigation, then the settled page reads fine.
+    page = Page(['Page.evaluate: Execution context was destroyed, most likely '
+                 'because of a navigation'])
+    assert kkp_ews._my_task_evaluate(page, 'script', {}, lambda: None) == {'ok': True}
+    assert page.evaluations == 2
+
+    # Unrelated evaluation errors are never retried.
+    page = Page(['Page.evaluate: something else'])
+    with pytest.raises(PlaywrightError, match='something else'):
+        kkp_ews._my_task_evaluate(page, 'script', {}, lambda: None)
+    assert page.evaluations == 1
+
+    # A page that keeps navigating can never look verified.
+    page = Page([None] * 0 + ['Page.evaluate: Execution context was destroyed'] * 3)
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews._my_task_evaluate(page, 'script', {}, lambda: None)
+    assert page.evaluations == 3
+
+
+def test_wait_url_quiet_settles_on_exact_mytask(fake_clock):
+    href = f'{kkp_ews.EWS_ORIGIN}/mytask'
+    page = SimpleNamespace(url=href)
+    page.evaluate = lambda script, payload=None: href
+    assert kkp_ews._wait_url_quiet(page, lambda: None) == href
+    assert fake_clock['t'] >= kkp_ews._URL_QUIET_SECONDS
+
+
+@pytest.mark.parametrize('auth_href', [
+    f'{kkp_ews.EWS_ORIGIN}/auth/login',
+    f'{kkp_ews.LOGIN_ORIGIN}/login',
+])
+def test_wait_url_quiet_classifies_delayed_auth_route_as_session_drift(fake_clock, auth_href):
+    mytask = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
+    class Page:
+        url = mytask
+
+        def evaluate(self, script, payload=None):
+            if script != '() => location.href':
+                return {'ok': True}
+            # The expired-session redirect lands after the shell loaded.
+            return mytask if fake_clock['t'] < 0.3 else auth_href
+
+    with pytest.raises(AuthBlocked, match='EWS session'):
+        kkp_ews._wait_url_quiet(Page(), lambda: None)
+
+
+def test_wait_url_quiet_refuses_persistent_generic_navigation(fake_clock):
+    class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
+        def evaluate(self, script, payload=None):
+            raise PlaywrightError(
+                'Page.evaluate: Execution context was destroyed, most likely because of a navigation')
+
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews._wait_url_quiet(Page(), lambda: None)
+    # Bounded by the settle limit on the fake clock, not an infinite wait.
+    assert fake_clock['t'] >= kkp_ews._URL_SETTLE_LIMIT_SECONDS
+
+
+def test_wait_url_quiet_does_not_widen_auth_origins(fake_clock):
+    # Only the real Satu origin and the EWS /auth shell are auth drift; an
+    # unrelated settled route is generic refusal, never a credential offer.
+    class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
+        def evaluate(self, script, payload=None):
+            return 'https://other.example.invalid/somewhere'
+
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews._wait_url_quiet(Page(), lambda: None)
+
+
+def test_my_task_evaluate_checks_stop_after_gate_before_dispatch(monkeypatch):
+    # A cancellation during the settle wait must not dispatch the list read:
+    # Stop is checked again immediately before page.evaluate.
+    monkeypatch.setattr(kkp_ews, '_wait_url_quiet', lambda page, check_cancel: None)
+
+    def must_not_evaluate(script, payload=None):
+        pytest.fail('page.evaluate must not run after Stop')
+
+    page = SimpleNamespace(evaluate=must_not_evaluate)
+
+    def check_cancel():
+        raise RuntimeError('stopped')
+
+    with pytest.raises(RuntimeError, match='stopped'):
+        kkp_ews._my_task_evaluate(page, 'script', {}, check_cancel)
+
+
+def test_my_task_scan_refuses_empty_and_invalid_lists(fake_clock):
+    class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
         def __init__(self, reply):
             self.reply = reply
 
-        def evaluate(self, script, payload):
+        def evaluate(self, script, payload=None):
+            if script == '() => location.href':
+                return self.url
             return self.reply
 
     # One declared page with no rows contradicts the pagination convention.
@@ -778,12 +1137,16 @@ def test_my_task_scan_refuses_empty_and_invalid_lists():
         kkp_ews.list_my_task_cases(Page({'error': 'case_binding'}), lambda: None)
 
 
-def test_my_task_scan_refuses_pagination_drift_and_malformed_years():
+def test_my_task_scan_refuses_pagination_drift_and_malformed_years(fake_clock):
     class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
         def __init__(self, replies):
             self.replies = list(replies)
 
-        def evaluate(self, script, payload):
+        def evaluate(self, script, payload=None):
+            if script == '() => location.href':
+                return self.url
             return self.replies.pop(0)
 
     def row(case_id, uuid=CASE_UUID):

@@ -249,7 +249,8 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         observeVisibility('End');
         return profiling ? {...result, profile: {...profile, scriptMs: performance.now() - scriptStarted}} : result;
     };
-    if (location.origin !== request.origin) return finish({error: 'origin'});
+    if (location.origin !== request.origin || (request.documentUrl && location.href !== request.documentUrl))
+        return finish({error: 'origin'});
     const keys = Object.keys(sessionStorage).filter(key => key.startsWith(request.tokenPrefix));
     if (keys.length !== 1) return finish({error: 'token'});
     let user;
@@ -268,6 +269,7 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         return finish({error: 'token_expired', expiresInMs: Math.max(0, user.expires_at * 1000 - Date.now())});
     const headers = {'Accept': 'application/json, text/plain, */*', 'Authorization': type + ' ' + token,
                      'request_from': location.href};
+    if (request.correlationId) headers['X-Correlation-Id'] = request.correlationId;
     const language = document.cookie.split('; ').find(item => item.startsWith('selectedLanguage='));
     if (language) headers.languageId = language.slice('selectedLanguage='.length);
     let body;
@@ -289,7 +291,9 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         const value = Number(header);
         return Number.isFinite(value) && value >= 0 ? Math.min(value * 1000, 30000) : null;
     };
-    const controller = new AbortController();
+    // The controller is provided by the wrapper prefix for the normal and
+    // abortable variants (see CORETAX_BROWSER_REQUEST*); the abortable variant
+    // also injects fetch, so late case traffic stays blockable.
     let timer = setTimeout(() => controller.abort(), limits.headersTimeoutMs);
     let fetchStarted = profiling ? performance.now() : 0;
     const arm = ms => {
@@ -414,7 +418,97 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
 }"""
 
 # The body keeps the arrow function's own closing brace, so no suffix is added.
-CORETAX_BROWSER_REQUEST = 'async (request) => {' + _CORETAX_BROWSER_REQUEST_BODY
+CORETAX_BROWSER_REQUEST = 'async (request) => { const controller = new AbortController();' + _CORETAX_BROWSER_REQUEST_BODY
+CORETAX_BROWSER_REQUEST_ABORTABLE = 'async (request, controller, fetch) => {' + _CORETAX_BROWSER_REQUEST_BODY
+
+# Reviewed in-iframe multipart upload for Audit Program Lampiran. The session
+# token stays in the page; only the fixed status/JSON envelope returns.
+CORETAX_MULTIPART_UPLOAD = r"""async (request) => {
+    if (location.origin !== request.origin) return {error: 'origin'};
+    const keys = Object.keys(sessionStorage).filter(key => key.startsWith(request.tokenPrefix));
+    if (keys.length !== 1) return {error: 'token'};
+    let user;
+    try { user = JSON.parse(sessionStorage.getItem(keys[0])); } catch { return {error: 'token'}; }
+    const type = user?.token_type, token = user?.access_token;
+    if (typeof type !== 'string' || !/^[A-Za-z]{1,20}$/.test(type) || typeof token !== 'string'
+            || !token || token.length > 65536 || /\s/.test(token)) return {error: 'token'};
+    if (typeof user.expires_at === 'number' && user.expires_at * 1000 < Date.now() + 60000)
+        return {error: 'token_expired'};
+    if (!Array.isArray(request.fields) || request.fields.length > 64
+            || typeof request.fileName !== 'string' || !request.fileName
+            || typeof request.fileBase64 !== 'string') return {error: 'request'};
+    let bytes;
+    try {
+        const binary = atob(request.fileBase64);
+        bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    } catch { return {error: 'file'}; }
+    let file;
+    try { file = new File([bytes], request.fileName, {type: request.mimeType || 'application/octet-stream'}); }
+    catch { return {error: 'file'}; }
+    const form = new FormData();
+    let fileParts = 0;
+    for (const item of request.fields) {
+        if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== 'string'
+                || !item[0] || item[0].length > 128) return {error: 'request'};
+        const value = item[1];
+        if (value && typeof value === 'object' && value.file === true) {
+            if (++fileParts !== 1) return {error: 'request'};
+            form.append(item[0], file);
+        } else if (typeof value === 'string') {
+            form.append(item[0], value);
+        } else {
+            return {error: 'request'};
+        }
+    }
+    if (fileParts !== 1) return {error: 'request'};
+    const headers = {'Accept': 'application/json, text/plain, */*',
+                     'Authorization': type + ' ' + token,
+                     'request_from': location.href,
+                     'Content-Disposition': 'multipart/form-data'};
+    const language = document.cookie.split('; ').find(item => item.startsWith('selectedLanguage='));
+    if (language) headers.languageId = language.slice('selectedLanguage='.length);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), request.timeoutMs);
+    let response, text;
+    try {
+        response = await fetch(request.path, {method: 'POST', headers, body: form,
+            credentials: 'include', redirect: 'error', cache: 'no-store',
+            signal: controller.signal});
+        if (response.url !== new URL(request.path, request.origin).href)
+            return {error: 'response', status: response.status};
+        if (!response.body) {
+            text = await response.text();
+        } else {
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            const parts = [];
+            let chars = 0, aborted = false;
+            while (true) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                const chunk = decoder.decode(value, {stream: true});
+                chars += chunk.length;
+                parts.push(chunk);
+                if (chars > request.maxChars) {
+                    aborted = true;
+                    controller.abort();
+                    break;
+                }
+            }
+            if (!aborted) parts.push(decoder.decode());
+            text = parts.join('');
+        }
+    } catch {
+        return {error: controller.signal.aborted ? 'timeout' : 'transport', sent: true};
+    } finally {
+        clearTimeout(timer);
+    }
+    if (text.length > request.maxChars) return {error: 'too_large', status: response.status};
+    let json = null;
+    try { json = JSON.parse(text); } catch {}
+    return {status: response.status, json};
+}"""
 
 # Bounded in-page fan-out of the same reviewed transport. Every element keeps
 # the full single-request guards (origin, token, timeout, size, redirect);

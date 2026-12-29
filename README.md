@@ -44,6 +44,7 @@ The main window has direct buttons under **Tools** beside the scope/progress sum
 
 - **Coretax KKP Generator** opens the case and period editor; any generation or deletion must follow the verified inventory and explicit consent in the [KKP contract](docs/contracts/kkp.md).
 - **Audit Program Generator** opens the [editor](docs/audit-program-generator.md) for reference catalog sync, read-only live load, and local JSON draft/template saving. Desktop **Simpan** does not POST the draft to Coretax.
+- **Merge Sedotan SPT** fills the bundled KKP Gabungan WP/Pemeriksa template from existing SPT workbooks. Select the taxpayer-year download folder and a new `.xlsx` filename. Missing or unreadable returns are left blank. After the merge, **Yes** opens the saved workbook and **No** dismisses the prompt. See [supported sources and limits](docs/contracts/mapping.md#merge-sedotan-spt).
 - **Upload KKP EWS** selects one EWS case from the My Task list and one verified taxpayer-year KKP EWS folder. Review the private file/scope consent before any POST. Uncertain outcomes require read-only reconciliation, never automatic retry; see the [upload contract](docs/contracts/kkp-ews.md#upload-kkp-ews). Packaged live upload acceptance remains a separate operator-confirmed gate.
 
 Fill in **Username Appportal** in **Pengaturan**. Appportal automatic login uses the Coretax/Satu password stored in Windows Credential Manager. The application browser remains available for manual login or completing challenges.

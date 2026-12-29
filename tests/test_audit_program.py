@@ -23,19 +23,35 @@ def synthetic_sections():
         'techniques': {'TECH_A': 'Teknik Sintetis'},
         'document_versions': {'Normal': 'Normal'},
         'audit_purposes': {'COMPLIANCE': 'Menguji Kepatuhan'},
+        'position_codes': {'EWS_ICT_CI_GTS_TOT01_ACC01': 'Pos sintetis'},
+        'borrow_documents': {'AUDIT_DATA_REQUEST_ADR01': 'Dokumen sintetis'},
     }
 
 
 def synthetic_reference(sections):
-    from spt_desktop.audit_program_catalog import REFERENCE_TYPES
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
+    from spt_desktop.audit_program_catalog import (
+        POSITION_REFERENCE_TYPES, REFERENCE_TYPES,
+    )
 
-    return [
+    payload = [
         {'ReferenceDataType': kind, 'Details': [
             {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
              'ParameterData': None}
             for code, caption in sections[section].items()]}
         for section, kind in REFERENCE_TYPES.items()
     ]
+    prefixes = {spec.code: f'EWS_{spec.account_prefix}_'
+                for spec in WORKING_PAPER_SPECS}
+    position_codes = sections.get('position_codes', {})
+    for paper, kind in POSITION_REFERENCE_TYPES.items():
+        prefix = prefixes[paper]
+        payload.append({'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
+             'ParameterData': None}
+            for code, caption in position_codes.items() if code.startswith(prefix)
+        ]})
+    return payload
 
 
 def draft():
@@ -118,6 +134,68 @@ def test_v2_round_trip_resolves_captions_by_code(tmp_path):
     assert loaded.document_version == 'Normal'
     assert loaded.working_papers == ('Kertas Kerja Bea Meterai',)
     assert loaded == original
+
+
+def test_v2_detail_rows_round_trip_through_technique_code_pairs(tmp_path):
+    import copy
+
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDetail, load_draft, save_draft
+
+    path = tmp_path / 'draft.json'
+    original = replace(draft(), detail_rows=(
+        AuditDetail('Tujuan sintetis', 'Wawancara; Konfirmasi', 'Prosedur sintetis'),))
+    save_draft(path, original)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    assert record['detail_rows'] == [
+        {'purpose': 'Tujuan sintetis',
+         'technique': [
+             {'code': 'AUDIT_TECHNIQUES_14', 'caption': 'Wawancara'},
+             {'code': 'AUDIT_TECHNIQUES_10', 'caption': 'Konfirmasi'}],
+         'procedure': 'Prosedur sintetis'}]
+    # A stale stored caption still resolves by its authoritative code.
+    renamed = copy.deepcopy(record)
+    renamed['detail_rows'][0]['technique'][0]['caption'] = 'Caption lama'
+    path.write_text(json.dumps(renamed), encoding='utf-8')
+    assert load_draft(path) == original
+
+
+def test_v2_load_refuses_detail_techniques_without_stable_codes(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDetail, AuditDraftError, load_draft, save_draft,
+    )
+
+    path = tmp_path / 'draft.json'
+    save_draft(path, replace(draft(), detail_rows=(
+        AuditDetail('Tujuan sintetis', 'Wawancara', ''),)))
+    record = json.loads(path.read_text(encoding='utf-8'))
+    # A stored non-null code that left the catalog refuses the load.
+    record['detail_rows'][0]['technique'] = [
+        {'code': 'AUDIT_TECHNIQUES_REMOVED', 'caption': 'Wawancara'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='detail'):
+        load_draft(path)
+
+    # A caption-only pair could silently remap after catalog drift, so it
+    # refuses too even when the caption matches no current entry.
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['detail_rows'][0]['technique'] = [{'code': None, 'caption': 'Wawancara'}]
+    path.write_text(json.dumps(record), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='detail'):
+        load_draft(path)
+
+
+def test_v2_save_refuses_detail_technique_tokens_outside_the_catalog(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDetail, AuditDraftError, save_draft
+
+    with pytest.raises(AuditDraftError, match='detail'):
+        save_draft(tmp_path / 'draft.json', replace(draft(), detail_rows=(
+            AuditDetail('Tujuan sintetis', 'Teknik tak dikenal', ''),)))
 
 
 def test_v2_load_refuses_codes_missing_from_catalog(tmp_path):
@@ -349,6 +427,35 @@ def test_persisted_catalog_refuses_caption_matching_a_different_active_key(tmp_p
     # local section falls back to the bundled defaults instead of resolving
     # canonical TYPE_A to TYPE_B through the caption table.
     assert load_catalog(tmp_path)['techniques'] == load_bundled_catalog()['techniques']
+
+
+def test_catalog_admission_refuses_separator_technique_captions(
+        monkeypatch, tmp_path):
+    from datetime import datetime
+
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import (
+        AuditCatalogError, catalog_entries, parse_reference, save_catalog,
+    )
+
+    sections = synthetic_sections()
+    sections['techniques'] = {
+        'TECH_A': 'Teknik Sintetis', 'TECH_B': 'Teknik; Gabungan',
+    }
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    result = catalog_entries(
+        parse_reference(synthetic_reference(sections)), now=datetime(2026, 1, 1))
+    # The separator-bearing caption is skipped at admission: a technique
+    # selection is stored as '; '-joined caption text, so such a caption could
+    # never resolve back to one code.
+    assert result['techniques'] == {'TECH_A': 'Teknik Sintetis'}
+    assert records[0][0] == 'audit_program.catalog_entry_skipped'
+    assert records[0][1]['audit_program_catalog_section'] == 'techniques'
+
+    with pytest.raises(AuditCatalogError, match='catalog'):
+        save_catalog(tmp_path, sections)
 
 
 def test_raw_return_code_round_trips_through_draft_load_and_post(tmp_path):
