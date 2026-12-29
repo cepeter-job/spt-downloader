@@ -1006,7 +1006,7 @@ def test_upload_uses_bound_write_transport_and_exact_captured_multipart_fields()
     portal = Portal(result=upload_response())
     api = ready_api(portal)
     assert api.upload(file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
-                      document_number='Nomor Uji', date_text='28-12-2026') == (
+                      document_number='Nomor Uji', date_text='2026-12-28') == (
         'ok', {'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
                'FileName': 'Lampiran Uji.pdf', 'DocumentNumber': 'DN-SYNTHETIC-1'})
     assert api.upload_attempted is True and api.dispatch_attempted is False
@@ -1019,17 +1019,18 @@ def test_upload_uses_bound_write_transport_and_exact_captured_multipart_fields()
     assert request['mimeType'] == 'application/pdf'
     assert request['fileBase64'] == base64.b64encode(b'%PDF synthetic').decode('ascii')
     assert request['fields'] == [
-        ['DocumentTypeName', 'AUD20053'], ['DocumentNo', ''],
-        ['DocumentDate', '28-12-2026'],
+        ['DocumentTypeName', 'AUD20053'], ['DocumentNo', 'Nomor Uji'],
+        ['DocumentDate', '2026-12-28'],
         ['DocumentSubject', '[AUD20053] Lampiran Pemberitahuan Pemeriksaan'],
-        ['DocumentOriginality', 'Original'], ['DocumentDescription', ''],
-        ['Recipient', ''], ['DocumentTag', ''], ['NotesAndComments', ''],
-        ['Language', 'id-ID'], ['DocumentReceiptDate', '28-12-2026'],
+        ['DocumentOriginality', 'Original'], ['DocumentDescription', 'Nomor Uji'],
+        ['Recipient', ''], ['DocumentTag', 'Nomor Uji'],
+        ['NotesAndComments', 'Nomor Uji'],
+        ['Language', 'id-ID'], ['DocumentReceiptDate', '2026-12-28'],
         ['IsTaxpayerDocument', 'false'], ['PicTinNik', ''], ['Action', 'AddDocument'],
         ['RelatedDocumentAggregate', '00000000-0000-0000-0000-000000000000'],
-        ['DocumentSender', 'Auditor'], ['Classification', 'STANDARD'],
+        ['DocumentSender', 'Nomor Uji'], ['Classification', 'STANDARD'],
         ['IsPhysicalDocument', 'false'], ['PhysicalDocStatus', ''], ['UnitCode', ''],
-        ['File.DocumentNumber', ''], ['File.FileName', 'Lampiran Uji.pdf'],
+        ['File.DocumentNumber', 'Nomor Uji'], ['File.FileName', 'Lampiran Uji.pdf'],
         ['File.File', {'file': True}], ['File.VersionNumber', ''],
         ['CaseAggregateIdentifier', CASE_ID], ['CaseNumber', ''], ['TaxType', ''],
         ['TaxYear', ''], ['TaxMonth', ''],
@@ -1107,7 +1108,7 @@ def test_upload_response_classification_never_retries(result):
     portal = Portal(result=result)
     api = ready_api(portal)
     outcome, record = api.upload(file_bytes=b'x', filename='Lampiran Uji.pdf',
-                                 document_number='x', date_text='28-12-2026')
+                                 document_number='x', date_text='2026-12-28')
     expected = 'rejected' if (isinstance(result.get('json'), dict)
                               and result['json'].get('IsSuccessful') is False) else (
         result.get('error', 'http_error' if result.get('status') != 200 else 'malformed'))
@@ -1128,7 +1129,8 @@ def test_upload_response_classification_never_retries(result):
     {'LanguageId': 'en-EN'},
     {'Version': 2},
     {'AggregateIdentifier': 'not-a-guid'},
-    {'FileName': 'Other.pdf'},
+    {'FileName': 'Other.txt'},
+    {'FileName': ''},
     {'DocumentNumber': ''},
 ])
 def test_upload_success_requires_exact_captured_payload_evidence(change):
@@ -1138,6 +1140,20 @@ def test_upload_success_requires_exact_captured_payload_evidence(change):
     outcome, _status, record = _upload_response_outcome(
         result, CASE_ID, 'Lampiran Uji.pdf')
     assert outcome == 'malformed' and record is None
+
+
+def test_upload_accepts_server_renamed_filename_with_same_suffix():
+    from spt_desktop.audit_program_api import _upload_response_outcome
+
+    result = upload_response(FileName='Lampiran Uji_DN-SYNTHETIC-1.pdf')
+    outcome, _status, record = _upload_response_outcome(
+        result, CASE_ID, 'Lampiran Uji.pdf')
+    assert outcome == 'ok'
+    assert record == {
+        'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
+        'FileName': 'Lampiran Uji_DN-SYNTHETIC-1.pdf',
+        'DocumentNumber': 'DN-SYNTHETIC-1',
+    }
 
 
 def test_upload_script_errors_before_fetch_refuse_without_dispatch_marker():

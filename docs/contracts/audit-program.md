@@ -167,10 +167,17 @@ The authorized Lampiran upload capture from the served
 - Fixed captured Lampiran values: document type `AUD20053` / title
   `[AUD20053] Lampiran Pemberitahuan Pemeriksaan` / configuration
   `732d2025-b914-408e-893a-6dcd57225201`, `Action: AddDocument`,
-  `DocumentOriginality: Original`, `DocumentSender: Auditor`,
-  `Classification: STANDARD`, `Language: id-ID`, `IsTaxpayerDocument: false`,
-  `IsPhysicalDocument: false`, empty related-document GUID, empty optional
-  fields, and the WIB date formatted `DD-MM-YYYY` for both dates. The selected
+  `DocumentOriginality: Original`, `Classification: STANDARD`,
+  `Language: id-ID`, `IsTaxpayerDocument: false`,
+  `IsPhysicalDocument: false`, and the empty related-document GUID. The
+  operator label travels in `DocumentNo`, `File.DocumentNumber`,
+  `DocumentSender`, `DocumentDescription`, `DocumentTag` and
+  `NotesAndComments`, matching the live capture where the served form sent the
+  operator-entered values in those fields. Both dates use the WIB date
+  formatted ISO `YYYY-MM-DD` as captured on the wire. `TaxYear`, `TaxMonth`
+  and `CaseNumber` stay empty: the live UI sent `2025`, `TD.00706` and a
+  literal `"undefined"` there, but the tool has no reviewed source for those
+  values, and the deviation is recorded here instead of guessed. The selected
   file bytes travel only as `File.File` with `File.FileName` matching the
   selected basename; local paths never travel to the page.
 - Accepted upload acknowledgement: HTTP 200 JSON with `IsSuccessful: true`,
@@ -178,8 +185,11 @@ The authorized Lampiran upload capture from the served
   `DocumentTypeCode: AUD20053`, configuration identifier, `BusinessProcess:
   AUDIT`, `DocumentStatus: APPROVED`, `DocumentClassification: STANDARD`,
   `DocumentOriginality: Original`, `LanguageId: id-ID`, `Version: 1`, a GUID
-  `AggregateIdentifier`, non-empty generated `DocumentNumber`, and `FileName`
-  equal to the selected filename. `IsSuccessful: false` is an explicit
+  `AggregateIdentifier`, non-empty generated `DocumentNumber`, and a non-empty
+  `FileName` that keeps the selected file's suffix. The live server renames
+  the stored file (captured `Temp0.pdf` acknowledged as
+  `Temp0_DN<generated>.pdf`), so an exact-name match is not required.
+  `IsSuccessful: false` is an explicit
   rejection (`BLOCKED`); malformed, empty, transport-loss or uncertain
   responses remain `PARTIAL` and never trigger Simpan or retry.
 
