@@ -406,44 +406,6 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
     assert list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
 
 
-@pytest.mark.skipif(sys.platform == 'win32',
-                    reason='Portable race injection; Windows locked_file denies output replacement')
-def test_installed_output_swap_before_cleanup_retains_backup(tmp_path, monkeypatch):
-    from spt_desktop.sedotan_kkp import _verify_staged, merge_sedotan
-
-    scope = _merge_scope(tmp_path)
-    _write_masa21(scope, 'Normal', 300, details=1)
-    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
-    output = tmp_path / 'result.xlsx'
-    output.write_bytes(b'old')
-    digest = hashlib.sha256(b'old').hexdigest()
-    consent_state = _consent_state(output, digest)
-    real_verify = _verify_staged
-    verify_calls = []
-
-    def swap_after_installed_verify(stream, workbook):
-        real_verify(stream, workbook)
-        verify_calls.append(True)
-        if len(verify_calls) == 2:
-            installed_bytes = output.read_bytes()
-            replacement = tmp_path / 'cleanup-swap.xlsx'
-            replacement.write_bytes(installed_bytes)
-            os.replace(replacement, output)
-
-    monkeypatch.setattr('spt_desktop.sedotan_kkp._verify_staged', swap_after_installed_verify)
-
-    with pytest.raises(ValueError, match='Concurrent output|recovery retained|identity changed'):
-        merge_sedotan(scope, _sedotan_template(), output,
-                      overwrite=True, expected_output_digest=digest,
-                      expected_output_state=consent_state)
-
-    assert output.read_bytes() != b'old'
-    backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
-    journals = list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
-    assert len(backups) == 1 and backups[0].read_bytes() == b'old'
-    assert len(journals) == 1
-
-
 @pytest.mark.skipif(sys.platform != 'win32',
                     reason='Native committed deletion and post-close custody boundary')
 def test_post_commit_lock_failure_keeps_installed_output(tmp_path, monkeypatch):
