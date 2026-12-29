@@ -63,7 +63,7 @@ class WorkspaceMainView(WorkspaceView):
 
     def start(self, tool):
         if self.scope is None or self.app.controller.active:
-            return
+            return None
         if tool == 'kkp_ews':
             return self.app.download_kkp_ews()
         return self.app._start_scope(self.scope.npwp, self.scope.year, mpn_only=tool == 'mpn',
@@ -90,7 +90,8 @@ class WorkspaceMainView(WorkspaceView):
                 self.selection = self.selection.with_cases(
                     {'rows': rows, 'partial': status == 'partial'}, active=self.app.controller.active)
             except ValueError:
-                return self.show_my_cases('error')
+                self.show_my_cases('error')
+                return
             self.set_cases(
                 ((case.case_number, f'{case.name} · {case.npwp} · {case.case_number}', case.suggested_years)
                  for case in self.selection.cases), partial=self.selection.partial,
