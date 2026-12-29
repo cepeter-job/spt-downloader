@@ -79,6 +79,26 @@ def test_settings_preferences_never_accept_password_fields(tmp_path):
     assert app.load_preferences(tmp_path)['browser']=='msedge'
 
 
+def test_storage_folder_persists_and_can_reset_to_downloads(tmp_path):
+    app = module('app')
+    paths = module('paths')
+    private = tmp_path / 'workspace'
+    destination = tmp_path / 'Output folder'
+    destination.mkdir()
+
+    assert app.load_preferences(private)['storage_folder'] == ''
+    assert paths.configured_storage_folder(private) is None
+    app.save_preferences(private, {'storage_folder': str(destination)})
+    assert app.load_preferences(private)['storage_folder'] == str(destination)
+    assert paths.configured_storage_folder(private) == destination
+
+    destination.rmdir()
+    with pytest.raises(ValueError, match='Folder penyimpanan'):
+        paths.configured_storage_folder(private)
+    app.save_preferences(private, {'storage_folder': ''})
+    assert paths.configured_storage_folder(private) is None
+
+
 @pytest.fixture
 def controlled_worker(tmp_path,monkeypatch):
     import io,time,sys
