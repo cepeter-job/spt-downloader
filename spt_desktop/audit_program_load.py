@@ -539,7 +539,8 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             context.close()
 
 
-def _request_upload_confirmation(requests, url, view_payload, pin, document_number):
+def _request_upload_confirmation(requests, url, view_payload, pin, document_number,
+                                 upload_fields=None):
     data = view_payload['Data']
     packet = {
         'step': 'confirm_upload', 'case_url': url,
@@ -547,10 +548,15 @@ def _request_upload_confirmation(requests, url, view_payload, pin, document_numb
         'filename': pin.filename, 'size': pin.size, 'sha256': pin.sha256,
         'document_number': document_number,
     }
+    if upload_fields is not None:
+        packet['upload_fields'] = dict(upload_fields)
     reply = requests.request('audit_program_upload', packet, 40, timeout=60)
     if reply == {'confirm': False}:
         return False
-    if reply != {'confirm': True}:
+    expected = {'confirm': True}
+    if upload_fields is not None:
+        expected['upload_fields'] = dict(upload_fields)
+    if reply != expected:
         raise AuditProgramRefused('consent')
     return True
 
@@ -778,7 +784,7 @@ def _upload_live_file(payload, root, browser, headless, auth_event, check_cancel
                               label, pin.filename)
             check_cancel()
             if not _request_upload_confirmation(
-                    requests, url, view_payload, pin, label):
+                    requests, url, view_payload, pin, label, upload_fields):
                 return 'CANCELLED'
             check_cancel()
             file_bytes = _read_pinned_upload(pin)

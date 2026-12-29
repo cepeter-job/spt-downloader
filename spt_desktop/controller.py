@@ -419,6 +419,11 @@ def _reset_operation_state(controller, operation, start_payload):
     controller._audit_program_upload = (
         operation == 'audit_program' and isinstance(start_payload, dict)
         and start_payload.get('mode') == 'upload')
+    controller._audit_program_upload_fields = (
+        dict(start_payload['upload_fields'])
+        if controller._audit_program_upload
+        and isinstance(start_payload.get('upload_fields'), dict)
+        and valid_upload_fields(start_payload['upload_fields']) else None)
     controller._audit_program_save_consent = False
     controller._audit_program_upload_consent = False
     controller._kkp_write_consent = False
@@ -734,15 +739,22 @@ def _valid_upload_request_packet(packet):
                     for item in packet['files']))
 
 
-def _valid_audit_program_upload_packet(packet, expected_case):
+def _valid_audit_program_upload_packet(packet, expected_case, expected_fields=None):
+    expected_keys = {'step', 'case_url', 'taxpayer', 'tin', 'filename',
+                     'size', 'sha256', 'document_number'}
+    if expected_fields is not None:
+        expected_keys.add('upload_fields')
     if (not isinstance(packet, dict)
-            or set(packet) != {'step', 'case_url', 'taxpayer', 'tin', 'filename',
-                               'size', 'sha256', 'document_number'}
+            or set(packet) != expected_keys
             or packet.get('step') != 'confirm_upload'
             or expected_case is None or packet.get('case_url') != expected_case[0]
             or not _valid_audit_program_upload_text(packet.get('taxpayer'))
             or not _valid_audit_program_upload_text(packet.get('tin'))
             or not _valid_audit_program_upload_text(packet.get('document_number'))):
+        return False
+    if expected_fields is not None and (
+            not valid_upload_fields(packet.get('upload_fields'))
+            or packet.get('upload_fields') != expected_fields):
         return False
     filename = packet.get('filename')
     if (not isinstance(filename, str) or not filename or len(filename) > 255
@@ -760,9 +772,16 @@ def _valid_audit_program_upload_packet(packet, expected_case):
 def _validate_audit_program_upload_reply(payload, request, expected_case):
     if payload == {'confirm': False}:
         return 0
-    if (not isinstance(payload, dict) or set(payload) != {'confirm'}
+    expected_fields = request.get('upload_fields')
+    expected_keys = {'confirm'} if expected_fields is None else {
+        'confirm', 'upload_fields'}
+    if (not isinstance(payload, dict) or set(payload) != expected_keys
             or payload.get('confirm') is not True):
         raise ValueError('Invalid audit program upload reply')
+    if expected_fields is not None and (
+            not valid_upload_fields(payload.get('upload_fields'))
+            or payload.get('upload_fields') != expected_fields):
+        raise ValueError('Audit program upload reply metadata does not match')
     if (expected_case is None or request.get('case_url') != expected_case[0]
             or request['case_url'].rsplit('/', 1)[-1].lower() != expected_case[1]):
         raise ValueError('Audit program upload case does not match the active job')
@@ -840,7 +859,9 @@ class _JobConsentMixin:
                 raise ValueError('Audit program save request is invalid')
         elif kind == 'audit_program_upload':
             if (not self._audit_program_upload
-                    or not _valid_audit_program_upload_packet(packet, self._audit_program_case)):
+                    or not _valid_audit_program_upload_packet(
+                        packet, self._audit_program_case,
+                        self._audit_program_upload_fields)):
                 raise ValueError('Audit program upload request is invalid')
 
     def read_request(self,event):
@@ -1161,6 +1182,7 @@ class _JobLifecycleMixin:
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_upload=False
+        self._audit_program_upload_fields=None
         self._audit_program_save_consent=False
         self._audit_program_upload_consent=False
         self._kkp_write_consent=False
@@ -1251,6 +1273,7 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._audit_program_sync=False
         self._audit_program_save=False
         self._audit_program_upload=False
+        self._audit_program_upload_fields=None
         self._audit_program_save_consent=False
         self._audit_program_upload_consent=False
         self._kkp_write_consent=False

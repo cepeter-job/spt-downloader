@@ -72,8 +72,13 @@ remains a separate local-file action.
   snapshot from the reviewed form-load response.
 - The operator opens one **Unggah Lampiran** dialog, fills the captured live
   fields, explicitly selects each local file and receives private confirmation
-  showing the verified case, taxpayer, filename, size, SHA-256 and upload
-  action. Templates, drafts and folder scans never trigger automatic upload.
+  showing the verified case, taxpayer, filename, size, SHA-256, upload action
+  and the immutable validated `upload_fields` snapshot (document number, dates,
+  subject, sender, originality, description, notes, tag, language, tax year and
+  month). The controller verifies the confirmation packet against the job-start
+  `upload_fields`; the affirmative reply echoes that same snapshot, and any
+  mismatch refuses agreement before dispatch. Templates, drafts and folder scans
+  never trigger automatic upload.
 - Before confirmation and before dispatch, verify the selected absolute file and
   every ancestor path are regular non-reparse paths with pinned filesystem
   identities, within live-verified type and size limits. After confirmation and
@@ -129,7 +134,10 @@ remains a separate local-file action.
 - A stale form view refuses upload and staged-deletion save before dispatch with
   reviewed reload guidance (`worker.audit_program.upload_stale` or
   `worker.audit_program.post_stale`); the operator must run **Muat Data Live
-  Coretax** again before starting another upload or post.
+  Coretax** again before starting another upload or post. Both stale terminal
+  codes clear loaded authority and disable write actions while preserving the
+  editable draft; duplicate-draft and declined-consent refusals keep current
+  provenance.
 - The Simpan payload builder preserves loaded `Lampirans` rows; it never
   overlays unverified local attachments and removes only rows staged for
   deletion by exact live identity under the boundary below. The upload workflow
@@ -235,6 +243,12 @@ The authorized Lampiran upload capture from the served
   Dokumen *` stays the pinned `[AUD20053] Lampiran Pemberitahuan Pemeriksaan`
   configuration `732d2025-b914-408e-893a-6dcd57225201`, `Klasifikasi *` stays
   `Biasa` (`STANDARD`), and `Dokumen Wajib Pajak`/`Dokumen Fisik` stay false.
+- The upload dialog is tracked with the other editor dialogs, so load, sync,
+  post, upload and row actions are refused while it is open. Opening pins the
+  exact loaded `case_url`, stale-write digest and overlay scope; submitting
+  rechecks idle phase, live provenance, current case link and that pinned
+  binding, refuses with zero worker launch on any drift or stale close, and
+  closing clears the binding.
 - Captured wire mapping for the operator dialog: top `Nomor/Nama Dokumen` is
   stored in the new `Lampirans.DocumentNumber` row; `Nomor Dokumen` travels in
   `DocumentNo` and `File.DocumentNumber`; `Tanggal Dokumen *` and `Tanda Terima

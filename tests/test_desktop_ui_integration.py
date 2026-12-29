@@ -953,6 +953,12 @@ def test_audit_program_business_tab_has_only_detail_editor_without_local_note(wi
               if widget.winfo_class() == 'TLabel']
     assert not any(text.startswith('Unggah satu berkas') for text in labels)
     assert 'Catatan Lampiran' not in labels
+    from dataclasses import replace
+    legacy = replace(_audit_draft_from_catalog(AUDIT_URL),
+                     business_process='Catatan lokal lama',
+                     attachments='Catatan lampiran lama')
+    editor._populate(legacy)
+    assert editor._snapshot() == legacy
 
 
 def test_audit_program_section_buttons_follow_the_busy_phase(window):
@@ -4209,26 +4215,34 @@ def test_audit_program_upload_confirmation_and_completion(window, tmp_path, monk
     assert dialog_fields['document_no'].get() == 'Nomor Uji'
     assert dialog_fields['subject'].get() == (
         '[AUD20053] Lampiran Pemberitahuan Pemeriksaan')
+    dialog_fields['document_no'].set('Nomor Dokumen Uji')
+    dialog_fields['document_date'].set('29-12-2026')
+    dialog_fields['receipt_date'].set('30-12-2026')
+    dialog_fields['subject'].set('Perihal Uji')
+    dialog_fields['sender'].set('Pengirim Uji')
+    dialog_fields['originality'].set('Copy')
+    dialog_fields['description'].set('Deskripsi Uji')
+    dialog_fields['notes'].set('Catatan Uji')
+    dialog_fields['tag'].set('Tag Uji')
+    dialog_fields['language'].set('English')
     dialog_fields['tax_year'].set('2025')
     dialog_fields['tax_month'].set('Juni')
     editor._upload_dialog_choose_button.invoke()
     assert editor._upload_dialog_file.get() == str(source)
     editor._upload_dialog_save_button.invoke()
     assert editor._upload_dialog is None
-    # The dialog uses WIB (UTC+7); compare against the same helper date.
-    from spt_desktop.audit_program_api import upload_date
-    iso_today = upload_date()
+    expected_fields = {
+        'document_no': 'Nomor Dokumen Uji',
+        'document_date': '2026-12-29', 'receipt_date': '2026-12-30',
+        'subject': 'Perihal Uji', 'sender': 'Pengirim Uji',
+        'originality': 'Copy', 'description': 'Deskripsi Uji',
+        'notes': 'Catatan Uji', 'tag': 'Tag Uji', 'language': 'en-EN',
+        'tax_year': '2025', 'tax_month': 'TD.00706'}
     assert starts == [{
         'target': url, 'browser': 'msedge', 'headless': True, 'account': '',
         'sync': False, 'save': False, 'upload': True, 'file': str(source),
         'document_number': 'Nomor Uji', 'digest': 'a' * 64, 'overlay': {},
-        'upload_fields': {
-            'document_no': 'Nomor Uji',
-            'document_date': iso_today, 'receipt_date': iso_today,
-            'subject': '[AUD20053] Lampiran Pemberitahuan Pemeriksaan',
-            'sender': 'Nomor Uji', 'originality': 'Original',
-            'description': 'Nomor Uji', 'notes': 'Nomor Uji', 'tag': 'Nomor Uji',
-            'language': 'id-ID', 'tax_year': '2025', 'tax_month': 'TD.00706'}}]
+        'upload_fields': expected_fields}]
     assert editor._upload_active and editor._load_active
     assert editor.upload_attachment_button.instate(['disabled'])
     assert app.status.get() == copy_text('audit_program.upload_loading')
@@ -4244,7 +4258,8 @@ def test_audit_program_upload_confirmation_and_completion(window, tmp_path, monk
               'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
               'filename': 'Lampiran Uji.pdf', 'size': 14,
               'sha256': hashlib.sha256(b'%PDF synthetic').hexdigest(),
-              'document_number': 'Nomor Uji'}
+              'document_number': 'Nomor Uji', 'upload_fields': expected_fields}
+    controller._audit_program_upload_fields = dict(expected_fields)
     _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
     controller._pending_request = (job_id, 'audit_program_upload', request_id)
     app._on_audit_program_event({
@@ -4257,9 +4272,14 @@ def test_audit_program_upload_confirmation_and_completion(window, tmp_path, monk
     assert body.count(url) == 1 and 'Synthetic taxpayer' in body
     assert '0000000000000000' in body and 'Lampiran Uji.pdf' in body
     assert '14 byte' in body and packet['sha256'] in body and 'Nomor Uji' in body
+    for shown in ('Nomor Dokumen Uji', '29-12-2026', '30-12-2026',
+                  'Perihal Uji', 'Pengirim Uji', 'Copy', 'Deskripsi Uji',
+                  'Catatan Uji', 'Tag Uji', 'English', '2025', 'Juni'):
+        assert shown in body
     assert prompts[0][2] == {'parent': editor, 'default': 'no'}
     assert read_message(tmp_path / 'jobs' / job_id, job_id, request_id,
-                        reply=True) == {'confirm': True}
+                        reply=True) == {
+        'confirm': True, 'upload_fields': expected_fields}
     assert controller._audit_program_upload_consent is True
     assert 'audit_program_upload' in controller.process.stdin.getvalue()
     app._on_audit_program_event({
@@ -4340,6 +4360,108 @@ def test_audit_program_upload_dialog_layout_and_validation(window, tmp_path, mon
     assert editor._upload_dialog is None
 
 
+def test_audit_program_upload_dialog_scope_drift_blocks_launch(
+        window, tmp_path, monkeypatch):
+    from spt_desktop import audit_program_window
+
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    url_b = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+             '00000000-0000-4000-8000-000000000002')
+    app.show_audit_program()
+    editor, _draft = _commit_loaded_audit_draft(app, url)
+    starts = []
+
+    def fake_start(*args, **kwargs):
+        starts.append((args, kwargs))
+        return 'synthetic-upload'
+
+    editor._start_upload = fake_start
+    source = tmp_path / 'Lampiran Uji.pdf'
+    source.write_bytes(b'%PDF synthetic')
+    monkeypatch.setattr(audit_program_window.filedialog, 'askopenfilename',
+                        lambda **_: str(source))
+    editor.upload_attachment_button.invoke()
+    assert editor._upload_dialog is not None
+    assert not editor._allowed('load_live')
+    assert not editor._allowed('post')
+    fields = editor._upload_dialog_fields
+    fields['label'].set('Nomor Uji')
+    editor._upload_dialog_choose_button.invoke()
+    _commit_loaded_audit_draft(app, url_b)
+    editor._upload_dialog_save_button.invoke()
+    assert starts == []
+    assert editor._upload_dialog_error.get() == copy_text(
+        'audit_program.error.upload_start')
+    dialog = editor._upload_dialog
+    dialog.destroy()
+    root.update()
+    assert editor._upload_dialog is None and editor._upload_dialog_binding is None
+    assert not editor._state.dialog_open
+
+    editor._loaded_case_url = url_b
+    editor._loaded_digest = 'c' * 64
+    editor._loaded_overlay = {}
+    editor._state.set_live_loaded(True)
+    editor.upload_attachment_button.invoke()
+    assert editor._upload_dialog is not None
+    fields = editor._upload_dialog_fields
+    fields['label'].set('Nomor Uji')
+    editor._upload_dialog_choose_button.invoke()
+    editor._state.begin_load()
+    editor._upload_dialog_save_button.invoke()
+    assert starts == []
+    assert editor._upload_dialog_error.get() == copy_text(
+        'audit_program.error.upload_start')
+    editor._state.end_phase()
+    editor._upload_dialog.destroy()
+    root.update()
+
+
+@pytest.mark.parametrize(('code', 'message_key', 'begin'), [
+    ('audit_program.upload_stale', 'worker.audit_program.upload_stale', 'begin_upload'),
+    ('audit_program.post_stale', 'worker.audit_program.post_stale', 'begin_post'),
+])
+def test_audit_program_stale_terminal_invalidates_provenance_and_keeps_draft(
+        window, code, message_key, begin):
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _draft = _commit_loaded_audit_draft(app, url)
+    editor.fields['period_start'].set('2025-02')
+    before = editor._snapshot()
+    getattr(editor._state, begin)()
+    editor._apply_editor_state()
+    editor.update_load({
+        'type': 'terminal', 'status': 'BLOCKED', 'percent': 10,
+        'message': copy_text(message_key), 'message_code': code})
+    assert not editor._live_loaded and not editor._load_active
+    assert editor._snapshot() == before
+    assert editor.status.get() == copy_text(message_key)
+    assert editor.load_button.instate(['!disabled'])
+    for button in (editor.save_button, editor.post_button,
+                   editor.upload_attachment_button):
+        assert button.instate(['disabled'])
+
+
+def test_audit_program_post_duplicate_refusal_keeps_live_provenance(window):
+    root, app, _, _ = window
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    app.show_audit_program()
+    editor, _draft = _commit_loaded_audit_draft(app, url)
+    editor._state.begin_post()
+    editor._apply_editor_state()
+    editor.update_load({
+        'type': 'terminal', 'status': 'BLOCKED', 'percent': 10,
+        'message': copy_text('worker.audit_program.post_duplicate'),
+        'message_code': 'audit_program.post_duplicate'})
+    assert editor._live_loaded and not editor._load_active
+    assert editor.post_button.instate(['!disabled'])
+
+
 def test_audit_program_upload_partial_invalidates_live_provenance(window, tmp_path):
     root, app, _, _ = window
     url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
@@ -4366,13 +4488,28 @@ def test_audit_program_upload_confirmation_decline_is_not_confirmed(window, monk
     app.show_audit_program()
     editor, _draft = _commit_loaded_audit_draft(app, url)
     editor._state.begin_upload()
+    fields = {
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+    editor._active_upload_fields = dict(fields)
     packet = {'step': 'confirm_upload', 'case_url': url,
               'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
               'filename': 'Lampiran Uji.pdf', 'size': 14, 'sha256': 'a' * 64,
-              'document_number': 'Nomor Uji'}
+              'document_number': 'Nomor Uji', 'upload_fields': dict(fields)}
     captured = {}
     monkeypatch.setattr(audit_program_window.messagebox, 'askyesno',
                         lambda title, body, **kwargs: captured.update(body=body) or False)
+    changed = dict(fields)
+    changed['document_no'] = 'Nomor Berubah'
+    assert editor._confirm_upload({**packet, 'upload_fields': changed}) == {
+        'confirm': False}
+    assert not captured
     assert editor._confirm_upload(packet) == {'confirm': False}
     assert editor._upload_confirmed is False
     assert 'Lampiran Uji.pdf' in captured['body']
+    assert 'Nomor Dokumen Uji' in captured['body']

@@ -1606,18 +1606,46 @@ def test_worker_upload_confirms_uploads_saves_and_reads_back(tmp_path, monkeypat
 
 def test_worker_upload_forwards_dialog_fields_to_api(tmp_path, monkeypatch):
     fields = {
-        'document_no': 'Nomor Uji', 'document_date': '2026-12-29',
-        'receipt_date': '2026-12-29', 'subject': 'Perihal Uji',
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
         'sender': 'Pengirim Uji', 'originality': 'Original',
         'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
         'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
         'tax_month': 'TD.00706',
     }
+
+    def bound_reply(packet):
+        assert packet['upload_fields'] == fields
+        return {'confirm': True, 'upload_fields': dict(fields)}
+
     code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
-        monkeypatch, tmp_path, upload_fields=fields)
+        monkeypatch, tmp_path, upload_fields=fields, on_request=bound_reply)
     assert code == 0 and events[-1]['status'] == 'COMPLETE'
+    assert requests_seen[0][1]['upload_fields'] == fields
     assert _UploadConfiguredApi.upload_field_calls == [fields]
     assert uploads == [(b'%PDF synthetic', 'Lampiran Uji.pdf', 'Nomor Uji')]
+
+
+def test_worker_upload_refuses_changed_confirmation_metadata(tmp_path, monkeypatch):
+    fields = {
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+
+    def changed_reply(packet):
+        changed = dict(packet['upload_fields'])
+        changed['document_no'] = 'Nomor Berubah'
+        return {'confirm': True, 'upload_fields': changed}
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, upload_fields=fields, on_request=changed_reply)
+    assert code == 3 and uploads == [] and saved == [] and closed == [True]
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == 'Unggah Lampiran belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.'
 
 
 def test_worker_upload_declines_without_upload_or_save(tmp_path, monkeypatch):
@@ -2013,3 +2041,55 @@ def test_controller_upload_start_payload_with_dialog_fields(tmp_path, monkeypatc
             CASE_URL, 'msedge', True, upload=True, file=str(source),
             document_number='Nomor Uji', digest='a' * 64, overlay={},
             upload_fields={**fields, 'document_date': '29-12-2026'})
+
+
+def test_controller_upload_confirmation_binds_upload_fields(tmp_path):
+    import io
+    from types import SimpleNamespace
+    from spt_desktop.controller import JobController
+    from spt_desktop.interaction import _write_message
+
+    fields = {
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+    job_id, request_id = 'd' * 32, 'e' * 32
+    controller = JobController(tmp_path, lambda _event: None)
+    controller.active = True
+    controller.operation = 'audit_program'
+    controller.job_id = job_id
+    controller.process = SimpleNamespace(
+        returncode=None, poll=lambda: None, stdin=io.StringIO(),
+        stdout=None, stderr=None)
+    controller._prepare_operation_state('audit_program', {
+        'url': CASE_URL, 'account': '', 'mode': 'upload', 'digest': 'a' * 64,
+        'overlay': {}, 'file': str(tmp_path / 'Lampiran Uji.pdf'),
+        'document_number': 'Nomor Uji', 'upload_fields': fields})
+    controller._audit_program_case = (CASE_URL, CASE_URL.rsplit('/', 1)[-1].lower())
+    packet = {'step': 'confirm_upload', 'case_url': CASE_URL,
+              'taxpayer': 'Synthetic taxpayer', 'tin': '0000000000000000',
+              'filename': 'Lampiran Uji.pdf', 'size': 4, 'sha256': 'a' * 64,
+              'document_number': 'Nomor Uji', 'upload_fields': dict(fields)}
+    changed = dict(fields)
+    changed['document_no'] = 'Nomor Berubah'
+    bad_request = 'f' * 32
+    _write_message(tmp_path / 'jobs' / job_id, job_id, bad_request,
+                   {**packet, 'upload_fields': changed})
+    controller._pending_request = (job_id, 'audit_program_upload', bad_request)
+    with pytest.raises(ValueError):
+        controller.read_request({'job_id': job_id,
+                                 'type': 'audit_program_upload_required',
+                                 'request_id': bad_request})
+    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
+    controller._pending_request = (job_id, 'audit_program_upload', request_id)
+    with pytest.raises(ValueError):
+        controller.respond('audit_program_upload', request_id,
+                           {'confirm': True, 'upload_fields': changed})
+    assert controller._audit_program_upload_consent is False
+    assert controller.respond('audit_program_upload', request_id,
+                              {'confirm': True, 'upload_fields': dict(fields)}) is True
+    assert controller._audit_program_upload_consent is True

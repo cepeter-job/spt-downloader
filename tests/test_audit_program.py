@@ -756,7 +756,7 @@ def test_template_saves_and_loads_partial_editor_values(tmp_path):
 
     path = tmp_path / 'template.json'
     partial = AuditDraft(purpose='Menguji Kepatuhan', period_start='2025-01', period_end='2025-12',
-                         business_process='Catatan template')
+                         business_process='Catatan template', attachments='Lampiran template')
     save_template(path, partial)
     record = json.loads(path.read_text(encoding='utf-8'))
     assert record['schema_version'] == 2

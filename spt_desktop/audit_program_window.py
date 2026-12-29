@@ -22,9 +22,8 @@ from .audit_program import (
 )
 from .audit_program_api import (
     AuditProgramRefused, UPLOAD_ACTION_DISPLAY, UPLOAD_CLASSIFICATION_DISPLAY,
-    UPLOAD_LANGUAGE, UPLOAD_LANGUAGE_OPTIONS, UPLOAD_MONTH_OPTIONS,
-    UPLOAD_ORIGINALITY, UPLOAD_ORIGINALITY_OPTIONS, UPLOAD_TYPE_TITLE, upload_date,
-    valid_upload_fields,
+    UPLOAD_LANGUAGE_OPTIONS, UPLOAD_MONTH_OPTIONS, UPLOAD_ORIGINALITY,
+    UPLOAD_ORIGINALITY_OPTIONS, UPLOAD_TYPE_TITLE, upload_date, valid_upload_fields,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .audit_program_payload import (
@@ -936,7 +935,8 @@ class _AuditProgramPositions:
 
     def _editor_dialog_open(self):
         open_dialog = (self._position_editor_open() or self._uraian_editor_open())
-        for tracked in (self._document_dialog, self._detail_dialog):
+        for tracked in (self._document_dialog, self._detail_dialog,
+                        self._upload_dialog):
             if not open_dialog and tracked is not None:
                 tracked.lift()
                 tracked.focus_lastfor().focus_set()
@@ -1314,9 +1314,11 @@ class _AuditProgramLoadControl:
         elif status in ('PARTIAL', 'ERROR') or (
                 status == 'CANCELLED' and self._post_confirmed):
             self._invalidate_loaded()
-        elif status == 'BLOCKED' and self._pending_lampiran_deletions:
-            # A refused staged deletion is stale or ambiguous; require a fresh
-            # live load before another post instead of retrying the same stage.
+        elif status == 'BLOCKED' and (
+                event.get('message_code') == 'audit_program.post_stale'
+                or self._pending_lampiran_deletions):
+            # A refused staged deletion or stale refusal requires a fresh live
+            # load before another post instead of retrying the same baseline.
             self._invalidate_loaded()
         self._post_draft = None
         self._post_confirmed = False
@@ -1326,10 +1328,14 @@ class _AuditProgramLoadControl:
     def _finish_upload(self, event, message):
         status = event.get('status')
         if status == 'COMPLETE' or status in ('PARTIAL', 'ERROR') or (
-                status == 'CANCELLED' and self._upload_confirmed):
+                status == 'CANCELLED' and self._upload_confirmed) or (
+                status == 'BLOCKED'
+                and event.get('message_code') == 'audit_program.upload_stale'):
             # A completed upload adds a live Lampirans row; reload to refresh
-            # displayed identities and the stale-write baseline.
+            # displayed identities and the stale-write baseline. A stale
+            # refusal also invalidates the known-stale loaded provenance.
             self._invalidate_loaded()
+        self._active_upload_fields = None
         self._upload_confirmed = False
         if isinstance(message, str):
             self.status.set(message)
@@ -1823,6 +1829,19 @@ def _sync_upload_label(variables, last_label, new):
 def _release_upload_dialog(editor, dialog, event):
     if event.widget is dialog:
         editor._upload_dialog = None
+        editor._upload_dialog_binding = None
+        editor._state.set_dialog_open(False)
+
+
+def _upload_binding_current(editor, binding):
+    if (not isinstance(binding, tuple) or len(binding) != 3
+            or not editor._live_loaded or editor._state.phase is not Phase.IDLE):
+        return False
+    case_url, digest, overlay = binding
+    return (editor._loaded_case_url == case_url
+            and editor._loaded_digest == digest
+            and editor._loaded_overlay == overlay
+            and editor.fields['case_url'].get() == case_url)
 
 
 def _choose_upload_file(editor, dialog, file_path, file_name):
@@ -1836,6 +1855,10 @@ def _choose_upload_file(editor, dialog, file_path, file_name):
 
 
 def _submit_upload_dialog(editor, dialog, variables, file_path, error):
+    binding = getattr(editor, '_upload_dialog_binding', None)
+    if not _upload_binding_current(editor, binding):
+        error.set(copy_text('audit_program.error.upload_start'))
+        return
     fields, error_key = _upload_fields_from_variables(variables, file_path.get())
     if error_key is not None:
         error.set(copy_text(error_key))
@@ -1844,7 +1867,7 @@ def _submit_upload_dialog(editor, dialog, variables, file_path, error):
     path = file_path.get()
     editor.attachment_label.set(label)
     dialog.destroy()
-    editor._start_upload_flow(path, label, fields)
+    editor._start_upload_flow(path, label, fields, binding)
 
 
 def _build_upload_inputs(editor, dialog, body, variables):
@@ -1932,9 +1955,34 @@ def _build_upload_footer(editor, dialog, body, variables):
     editor._upload_dialog_save_button = save_button
 
 
+def _upload_confirmation_text(fields):
+    months = {code: name for name, code in UPLOAD_MONTH_OPTIONS}
+    languages = {code: name for name, code in UPLOAD_LANGUAGE_OPTIONS}
+    def shown_date(value):
+        return f'{value[8:10]}-{value[5:7]}-{value[:4]}'
+    lines = (
+        ('audit_program.upload.document_no', fields['document_no']),
+        ('audit_program.upload.document_date', shown_date(fields['document_date'])),
+        ('audit_program.upload.receipt_date', shown_date(fields['receipt_date'])),
+        ('audit_program.upload.subject', fields['subject']),
+        ('audit_program.upload.sender', fields['sender']),
+        ('audit_program.upload.originality', fields['originality']),
+        ('audit_program.upload.description', fields['description']),
+        ('audit_program.upload.notes', fields['notes']),
+        ('audit_program.upload.tag', fields['tag']),
+        ('audit_program.upload.language', languages.get(fields['language'], '')),
+        ('audit_program.upload.tax_year', fields['tax_year']),
+        ('audit_program.upload.tax_month', months.get(fields['tax_month'], '')),
+    )
+    return '\n'.join(f'{copy_text(key)}: {value}' for key, value in lines)
+
+
 def _open_upload_dialog(editor):
     dialog = tk.Toplevel(editor)
     editor._upload_dialog = dialog
+    editor._upload_dialog_binding = (
+        editor._loaded_case_url, editor._loaded_digest, editor._loaded_overlay)
+    editor._state.set_dialog_open(True)
     dialog.bind('<Destroy>', lambda event: _release_upload_dialog(editor, dialog, event))
     dialog.transient(editor)
     dialog.title(copy_text('audit_program.upload_attachment'))
@@ -2018,18 +2066,22 @@ class _AuditProgramUploads:
             return
         _open_upload_dialog(self)
 
-    def _start_upload_flow(self, path, label, upload_fields):
+    def _start_upload_flow(self, path, label, upload_fields, binding):
+        if not _upload_binding_current(self, binding):
+            self.status.set(copy_text('audit_program.error.upload_start'))
+            return
         self.status.set(copy_text('audit_program.upload_loading'))
         try:
+            case_url, digest, overlay = binding
             started = self._start_upload(
-                self._loaded_case_url, path, label,
-                self._loaded_digest, self._loaded_overlay,
+                case_url, path, label, digest, overlay,
                 upload_fields=upload_fields)
         except (OSError, RuntimeError, TypeError, ValueError):
             started = False
         if not started:
             self.status.set(copy_text('audit_program.error.upload_start'))
             return
+        self._active_upload_fields = dict(upload_fields)
         self._upload_confirmed = False
         self._state.begin_upload()
         self.discard_staged()
@@ -2040,17 +2092,22 @@ class _AuditProgramUploads:
             return {'confirm': False}
         if packet.get('case_url') != self._loaded_case_url:
             return {'confirm': False}
+        fields = packet.get('upload_fields')
+        if (not valid_upload_fields(fields)
+                or fields != getattr(self, '_active_upload_fields', None)):
+            return {'confirm': False}
         body = format_text(
             'audit_program.upload_confirm_body',
             case_url=packet['case_url'], taxpayer=packet['taxpayer'], tin=packet['tin'],
             filename=packet['filename'], size=packet['size'], sha256=packet['sha256'],
             document_number=packet['document_number'])
+        body += '\n\n' + _upload_confirmation_text(fields)
         if not messagebox.askyesno(
                 copy_text('audit_program.upload_attachment'), body,
                 parent=self, default='no'):
             return {'confirm': False}
         self._upload_confirmed = True
-        return {'confirm': True}
+        return {'confirm': True, 'upload_fields': dict(fields)}
 
 
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSectionNav, _AuditProgramSections,
@@ -2102,6 +2159,8 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._document_dialog = None
         self._detail_dialog = None
         self._upload_dialog = None
+        self._upload_dialog_binding = None
+        self._active_upload_fields = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')

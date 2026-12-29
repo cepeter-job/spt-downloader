@@ -212,12 +212,18 @@ The first tab holds the case link and case metadata.
   `Klasifikasi *` is `Biasa`, `Dokumen Wajib Pajak`/`Dokumen Fisik` stay false,
   dates use `dd-mm-yyyy` display and ISO wire format, `Bulan Pajak` maps the
   captured month codes (`Juni` = `TD.00706`), and `Tahun Pajak` accepts a
-  4-digit year. Defaults mirror the captured live values; the operator reviews
-  the private confirmation (case, taxpayer, filename, size, SHA-256, label) and
-  confirms. If Coretax changed since the live load, the worker refuses before
-  confirmation with `worker.audit_program.upload_stale`; run **Muat Data Live
-  Coretax** again before retrying. The upload button is disabled while the
-  editor is not live-loaded or a job is active. Live Coretax attachment
+  4-digit year. Defaults mirror the captured live values; the dialog pins the
+  loaded case, digest and scope and refuses submit if provenance changes or a
+  job becomes busy, while open it blocks other editor actions. The operator
+  reviews the private confirmation (case, taxpayer, filename, size, SHA-256,
+  label and every metadata field snapshot) and confirms with the same bound
+  snapshot. If Coretax changed since the live load, the worker refuses before
+  confirmation with `worker.audit_program.upload_stale`; the terminal
+  invalidates loaded authority and keeps the draft, so run **Muat Data Live
+  Coretax** again before retrying. The same stale invalidation applies to
+  `audit_program.post_stale`; duplicate and declined outcomes keep provenance.
+  The upload button is disabled while the editor is not live-loaded or a job is
+  active. Live Coretax attachment
   identities from the load packet appear in the table; malformed, legacy and
   duplicate-aggregate rows are preserved untouched and not listed. Select one
   listed row and click **Hapus Lampiran** to stage its deletion locally
