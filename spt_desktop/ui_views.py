@@ -98,7 +98,7 @@ class _MainViewRenderMixin:
         self.request_reflow()
 
     def set_busy(self, active: bool, *, stopping: bool = False) -> None:
-        for widget in (self.start_button, self.settings_button, *self._tool_buttons):
+        for widget in (self.start_button, self.settings_button, self.my_cases_refresh, *self._tool_buttons):
             widget.state(['disabled' if active else '!disabled'])
         self.stop_button.state(['!disabled' if active and not stopping else 'disabled'])
 
@@ -194,12 +194,17 @@ class _MainViewReflowMixin:
             action_content_width = content_width
             self.workspace.columnconfigure(0, weight=1, minsize=0)
             self.workspace.columnconfigure(1, weight=0, minsize=0)
+            self.workspace.columnconfigure(2, weight=0, minsize=0)
+            cases_width = available
         else:
-            info_width = max(self.px(160), available - action_width - gap)
+            remaining = max(self.px(320), available - action_width - 2 * gap)
+            info_width = max(self.px(222), round(remaining * 0.35))
+            cases_width = remaining - info_width
             content_width = max(self.px(160), info_width - self.px(32))
             action_content_width = max(self.px(160), action_width - self.px(32))
-            self.workspace.columnconfigure(0, weight=0, minsize=action_width)
-            self.workspace.columnconfigure(1, weight=1, minsize=0)
+            self.workspace.columnconfigure(0, weight=0, minsize=action_width + gap)
+            self.workspace.columnconfigure(1, weight=1, minsize=info_width + gap)
+            self.workspace.columnconfigure(2, weight=1, minsize=cases_width)
         content_policy = layout_policy(self.window.winfo_width() / self.scale, content_width / self.scale)
         geometry = (self.winfo_width(), self.winfo_height())
         if (self._last_geometry is not None
@@ -212,12 +217,15 @@ class _MainViewReflowMixin:
         self.scope_panel.configure(padding=self.px(8 if content_policy.compact and policy.compact else 16))
         self.progress_panel.configure(padding=panel_padding)
         self.result_panel.configure(padding=panel_padding)
+        self.my_cases_panel.configure(padding=panel_padding)
         if policy.compact:
-            self.actions_panel.grid(row=0, column=0, sticky='ew', pady=(0, gap))
-            self.info_panel.grid(row=1, column=0, sticky='ew')
+            self.actions_panel.grid(row=0, column=0, sticky='ew', padx=0, pady=(0, gap))
+            self.info_panel.grid(row=1, column=0, sticky='ew', padx=0, pady=(0, gap))
+            self.my_cases_panel.grid(row=2, column=0, sticky='ew')
         else:
-            self.actions_panel.grid(row=0, column=0, sticky='nsew', padx=(0, gap))
-            self.info_panel.grid(row=0, column=1, sticky='nsew')
+            self.actions_panel.grid(row=0, column=0, sticky='nsew', padx=(0, gap), pady=0)
+            self.info_panel.grid(row=0, column=1, sticky='nsew', padx=(0, gap), pady=0)
+            self.my_cases_panel.grid(row=0, column=2, sticky='nsew')
         compact_summary = policy.compact and content_policy.compact
         self.scope_title.grid_configure(pady=(0, self.px(4 if compact_summary else 12)))
         for column in range(3):
@@ -228,6 +236,8 @@ class _MainViewReflowMixin:
                         padx=(0, self.px(8)) if compact_summary and ordinal < 2 else (0, 0),
                         pady=(0, 0) if compact_summary else (0, self.px(8)))
         self._wrap(self.tools_hint, action_content_width)
+        for label in (self.my_cases_filters, self.my_cases_status_label):
+            self._wrap(label, cases_width - 2 * panel_padding)
         for label in (self.progress_title_label, self.progress_help_label,
                        self.metrics_label, self.status_label, self.setup_hint,
                        self.result_title_label, self.result_status_label):
@@ -252,6 +262,8 @@ class _MainViewReflowMixin:
 
 class _MainViewLifecycleMixin:
     def _wheel(self, event) -> str | None:
+        if event.widget is self.my_cases_tree:
+            return None
         if not self._disposed and (event.widget is self.canvas or str(event.widget).startswith(str(self.workspace))):
             self.canvas.yview_scroll(-int(event.delta / 120), 'units')
             return 'break'
@@ -300,7 +312,8 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
                  on_open_result: Callable[[], object], on_faktur: Callable[[], object],
                  on_mpn: Callable[[], object], on_kkp: Callable[[], object],
                  on_kkp_ews: Callable[[], object], on_kkp_ews_upload: Callable[[], object],
-                 on_audit_program: Callable[[], object], on_merge_sedotan: Callable[[], object]):
+                 on_audit_program: Callable[[], object], on_my_cases: Callable[[], object],
+                 on_merge_sedotan: Callable[[], object]):
         super().__init__(master, style='SPT.Shell.TFrame')
         self.window = master.winfo_toplevel()
         configure_theme(self.window)
@@ -405,6 +418,7 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
         self.open_button = ttk.Button(self.action_bar, text=copy_text('action.open_result'), command=on_open_result,
                                       state='disabled', width=0, style='SPT.TButton')
         self.open_button.grid(row=0, column=2)
+        self._build_my_cases(on_my_cases)
         self.footer = ttk.Frame(self, style='SPT.Shell.TFrame')
         self.footer.grid(row=2, column=0, sticky='ew', pady=(self.px(12), 0))
         self.footer.columnconfigure(0, weight=1)
@@ -423,6 +437,47 @@ class MainView(_MainViewRenderMixin, _MainViewReflowMixin, _MainViewLifecycleMix
 
     def px(self, value: float) -> int:
         return dip_to_px(value, self.scale)
+
+    def _build_my_cases(self, on_my_cases):
+        panel = self.my_cases_panel = ttk.Frame(self.workspace, style='SPT.Card.TFrame', padding=self.px(16))
+        panel.columnconfigure(0, weight=1)
+        panel.rowconfigure(2, weight=1)
+        header = ttk.Frame(panel, style='SPT.Card.TFrame')
+        header.grid(row=0, column=0, columnspan=2, sticky='ew')
+        ttk.Label(header, text=copy_text('my_cases.title'), style='SPT.Heading.TLabel').pack(side='left')
+        self.my_cases_refresh = ttk.Button(header, text=copy_text('my_cases.refresh'),
+                                           command=on_my_cases, style='SPT.Tools.TButton')
+        self.my_cases_refresh.pack(side='right')
+        self.my_cases_filters = ttk.Label(panel, text=copy_text('my_cases.filters'), style='SPT.Caption.TLabel')
+        self.my_cases_filters.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(self.px(4), self.px(8)))
+        columns = ('npwp', 'name', 'number', 'step')
+        tree = self.my_cases_tree = ttk.Treeview(panel, columns=columns, show='headings', height=7)
+        for column, width in zip(columns, (120, 90, 95, 128)):
+            tree.heading(column, text=copy_text(f'my_cases.column.{column}'))
+            tree.column(column, width=self.px(width), minwidth=self.px(80), stretch=False)
+        tree.grid(row=2, column=0, sticky='nsew')
+        vertical = ttk.Scrollbar(panel, orient='vertical', command=tree.yview)
+        horizontal = ttk.Scrollbar(panel, orient='horizontal', command=tree.xview)
+        vertical.grid(row=2, column=1, sticky='nse')
+        horizontal.grid(row=3, column=0, sticky='ew')
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        tree.bind('<Shift-Left>', lambda _: tree.xview_scroll(-1, 'units'))
+        tree.bind('<Shift-Right>', lambda _: tree.xview_scroll(1, 'units'))
+        self.my_cases_status_label = ttk.Label(panel, style='SPT.Caption.TLabel')
+        self.my_cases_status_label.grid(row=4, column=0, columnspan=2, sticky='ew', pady=(self.px(8), 0))
+        self.show_my_cases('idle')
+
+    def show_my_cases(self, status, rows=None):
+        if rows is not None:
+            tree = self.my_cases_tree
+            tree.delete(*tree.get_children())
+            for row in rows:
+                tree.insert('', 'end', values=row)
+            tree.xview_moveto(0)
+            tree.yview_moveto(0)
+        key = f'my_cases.{status}'
+        text = copy_text(key, count=len(rows)) if status in ('complete', 'partial') else copy_text(key)
+        self.my_cases_status_label.configure(text=text)
 
     def _build_status(self):
         self.progress_panel = ttk.Frame(self.info_panel, style='SPT.Card.TFrame', padding=self.px(16))

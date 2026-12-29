@@ -141,12 +141,16 @@ def test_induk_missing_reviewed_amount_refuses_whole_record(monkeypatch, mode, u
     assert not adapter.has_audit_dump_tables(result['sections'], provenance=result['provenance'])
     assert not complete(result, forms)
 
+    record = selected()
+    held_url = corpus.held_detail_url(record)
+    page = corpus.HeldDetailPage(held_url)
+
     class Capture:
         def request_observations(self):
             return []
 
         def drain(self, **kwargs):
-            return {'complete': True, 'reasons': []}
+            return {'complete': True, 'reasons': [], 'detail_url': held_url}
 
         def iter_bodies(self, **kwargs):
             return iter(())
@@ -166,7 +170,7 @@ def test_induk_missing_reviewed_amount_refuses_whole_record(monkeypatch, mode, u
     monkeypatch.setattr(driver, 'capture_detail', dom)
     monkeypatch.setattr(driver, 'capture_financial_detail', unexpected_financial)
     monkeypatch.setattr(driver.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
-    actual = driver._hybrid_detail(None, selected(), corpus.SCOPE, None, Capture(), 1, None, detail_source=mode)
+    actual = driver._hybrid_detail(page, record, corpus.SCOPE, None, Capture(), 1, None, detail_source=mode)
     audit = actual['detail_source']
     assert audit['used'] == used and audit['coverage']['complete'] is True
     assert audit['projection']['complete'] is False

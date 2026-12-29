@@ -116,6 +116,43 @@ or recovery decoupling; filesystem, source and completion gates are unchanged.
 - Application-owned CLI and desktop download contexts explicitly use browser locale `id-ID` and timezone `Asia/Jakarta`, matching the reviewed Indonesian display/date consumers. Keep service workers blocked and native observer environment checks strict. External reused browsers retain their own environment and unsupported environments use explicit whole-record DOM fallback; never infer the browser locale from the workstation or portal URL.
 - Exercise both source and frozen GUI self-tests without real accounts. The Windows CI artifact must be read back by exact run/commit/artifact ID before reporting build success. Do not include private diagnostic logs or local test tax output in artifacts. Preserve source-level COMPLETE/PARTIAL checks and relative Excel links when staging/publishing to Known Folder Downloads.
 
+### Coretax case panel
+
+**Kasus Saya** is the third main-window panel on wide windows. In compact
+windows it follows the existing action and progress panels. **Muat ulang**
+starts a read-only refresh through the owned worker and respects Stop.
+The panel scope is the signed-in operator's assigned **Kasus Saya** list, with
+exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**.
+It does not supply or change the scope of an SPT or other tool job.
+
+The worker opens `/case-management/id-ID/my-cases`, applies exact filters
+to each observed list POST, and uses the same document's authenticated
+transport for `/casemanagement/api/caselist/mycases`. Each natural request
+must belong to the pinned document. The worker forwards only its uniquely
+marked read. It removes the local prefix from the body and forwards the exact
+JSON bytes used to compute the request checksum. The browser sends its own
+headers; the worker never reads Authorization or Cookie headers. The worker
+rechecks document ownership before supplying the response to the grid.
+Navigation, including a reload at the same URL, and competing list requests
+invalidate the refresh.
+The worker streams up to 1 MiB
+per page with a read deadline and honors Stop during the read. It rejects
+access refusals, invalid UTF-8, and ambiguous JSON. The exact `CaseStatus`
+filter value is `In Progress`. Pagination uses the returned total and the
+portal's Next control. Only the four displayed fields cross the job-bound private channel:
+`MainTaxpayerTIN`, `MainTaxpayerName`, `CaseNumber`, and `WorkflowStep`.
+Preserve their literal values and portal order. Require a 16-digit NPWP,
+distinct case numbers, and bounded, nonblank captions without control
+characters. If the response count does not reconcile with the total, show
+verified rows with an incomplete status.
+An empty list is verified only when the bound response reports zero.
+
+Display results after worker exit and cleanup. Cap each refresh at 50 pages
+of 10 rows and mark limited results incomplete. Keep case values out of command
+arguments, process events, diagnostics, exports, and saved preferences.
+Use only normal Coretax sign-in inside the owned browser, including manual
+challenges when required.
+
 ## Overwrite consent timeouts
 
 Issue #143 overwrite follow-up: classify a time-bounded operator selection

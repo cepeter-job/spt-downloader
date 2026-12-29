@@ -52,7 +52,8 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         observeVisibility('End');
         return profiling ? {...result, profile: {...profile, scriptMs: performance.now() - scriptStarted}} : result;
     };
-    if (location.origin !== request.origin) return finish({error: 'origin'});
+    if (location.origin !== request.origin || (request.documentUrl && location.href !== request.documentUrl))
+        return finish({error: 'origin'});
     const keys = Object.keys(sessionStorage).filter(key => key.startsWith(request.tokenPrefix));
     if (keys.length !== 1) return finish({error: 'token'});
     let user;
@@ -64,6 +65,7 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         return finish({error: 'token_expired'});
     const headers = {'Accept': 'application/json, text/plain, */*', 'Authorization': type + ' ' + token,
                      'request_from': location.href};
+    if (request.correlationId) headers['X-Correlation-Id'] = request.correlationId;
     const language = document.cookie.split('; ').find(item => item.startsWith('selectedLanguage='));
     if (language) headers.languageId = language.slice('selectedLanguage='.length);
     let body;
@@ -76,7 +78,6 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         headers['Content-Type'] = 'application/json';
         headers['X-DGT-CODE'] = btoa(String.fromCharCode(...bytes));
     }
-    const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), request.timeoutMs);
     let response, text;
     const fetchStarted = profiling ? performance.now() : 0;
@@ -188,7 +189,8 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
 }"""
 
 # The body keeps the arrow function's own closing brace, so no suffix is added.
-CORETAX_BROWSER_REQUEST = 'async (request) => {' + _CORETAX_BROWSER_REQUEST_BODY
+CORETAX_BROWSER_REQUEST = 'async (request) => { const controller = new AbortController();' + _CORETAX_BROWSER_REQUEST_BODY
+CORETAX_BROWSER_REQUEST_ABORTABLE = 'async (request, controller, fetch) => {' + _CORETAX_BROWSER_REQUEST_BODY
 
 # Bounded in-page fan-out of the same reviewed transport. Every element keeps
 # the full single-request guards (origin, token, timeout, size, redirect);

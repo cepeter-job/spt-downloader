@@ -119,6 +119,10 @@ Reducer rules:
 - Ignore inconsistent counts. Never clamp.
 - Never reuse `details` counters for attachment progress.
 - Change SPT-level percent through existing stage mapping only.
+- Ordinary `details` progress (per-SPT counts) never clears the last verified
+  attachment/grid. The last grid stays visible until the next attachment
+  event, a non-`details` stage, stopping, or terminal state. SPT counts keep
+  advancing from ordinary events; attachment events never overwrite them.
 
 ## Worker contract
 
