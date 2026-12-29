@@ -63,9 +63,10 @@ class _SelfTestController:
     operation = 'export'
     job_id = None
 
-    def start(self, npwp, year, browser, headless, *, detail_source='dom', account=''):
+    def start(self, npwp, year, browser, headless, *, detail_source='dom', account='', case_bound=False):
         self.detail_source = detail_source
         self.account = account
+        self.workspace_start = (npwp, year) if case_bound else None
         self.job_id = 'synthetic-self-test'
         self.active = True
         return self.job_id
@@ -404,6 +405,35 @@ def _self_test_progress(app):
     require(app.percent.get() == '42%', "progress percentage rendered")
 
 
+def _self_test_workspace(root, folder):
+    app = App(root, folder, controller=_SelfTestController(), design_b=True)
+    view = app.view
+    try:
+        view.refresh_results = lambda: None
+        view.show_my_cases('partial', [['0000000000000001', 'Synthetic WP', 'CASE-1', 'Review']])
+        root.deiconify()
+        root.update()
+        require(view.case_warning.winfo_ismapped(), 'workspace partial cases warning')
+        view.case_picker.current(0)
+        view.case_picker.event_generate('<<ComboboxSelected>>')
+        require(view.year.get() == '' and view.start_button.instate(['disabled']), 'workspace explicit year')
+        view.year.set('2025')
+        view.year_picker.event_generate('<<ComboboxSelected>>')
+        view.start_button.invoke()
+        require(getattr(app.controller, 'workspace_start', None) == ('0000000000000001', '2025'),
+                'workspace scoped launch')
+        require(view.case_picker.instate(['disabled']) and view.stop_button.instate(['!disabled']),
+                'workspace scope is locked and Stop is available')
+        app.controller.close()
+        view.show_my_cases('idle', [])
+        require(view.scope is None, 'workspace account reset clears scope')
+    finally:
+        app.controller.close()
+        app._dispose()
+        view.destroy()
+        root.withdraw()
+
+
 def _self_test_report(report, folder, root, diagnostic_report, **controls):
     data = {
         'diagnostics': diagnostic_report,
@@ -447,6 +477,7 @@ def self_test(report=None):
     app = None
     try:
         with tempfile.TemporaryDirectory(prefix='spt-desktop-selftest-') as folder:
+            _self_test_workspace(root, Path(folder))
             app = App(root, Path(folder), controller=_SelfTestController())
             root.update_idletasks()
             # A mapped window is required: grid options alone do not prove placement.
@@ -536,7 +567,7 @@ def _run_gui():
                 messagebox.showerror(copy_text('bootstrap.dialog.title.spt.downloader'),message,parent=root)
                 return 1
             diagnostics.record('runtime.cache_ownership',ownership_repaired_count=repaired)
-            app=App(root,workspace)
+            app=App(root,workspace,design_b=True)
             root.deiconify()
             root.mainloop()
         return 0

@@ -232,3 +232,32 @@ raise SystemExit(worker.main(arguments))
     assert [m['type'] for m in messages]==['progress','terminal']
     assert 'SYNTHETIC_DIAGNOSTIC_ONLY' in result.stderr
     assert 'SYNTHETIC_DIAGNOSTIC_ONLY' not in result.stdout
+
+
+def test_workspace_scope_is_bound_to_worker_start():
+    from types import SimpleNamespace
+    from spt_desktop.worker import _export_start_values
+
+    args = SimpleNamespace(workspace_scope=True, npwp=None, year=None, account=None)
+    assert _export_start_values(
+        args, {'npwp': '0000000000000001', 'year': '2025', 'account': 'SYNTHETIC'}
+    ) == ('0000000000000001', '2025', 'SYNTHETIC')
+    with pytest.raises(ValueError):
+        _export_start_values(args, None)
+    with pytest.raises(ValueError):
+        _export_start_values(args, {'npwp': '0000000000000001', 'year': '2025', 'account': '', 'extra': True})
+
+
+def test_ews_workspace_keeps_only_my_task_cases_in_the_selected_period(tmp_path):
+    from spt_desktop.kkp_ews import EwsRefused, _cases_in_workspace, _verify_selected_scope
+
+    match = {'tin': '0000000000000001', 'tax_year': '2025', 'taxpayer_name': 'Synthetic WP'}
+    unrelated = {**match, 'tin': '0000000000000002'}
+    selected = [match['tin'], match['tax_year']]
+    assert _cases_in_workspace([unrelated, match], selected) == [match]
+    with pytest.raises(EwsRefused):
+        _cases_in_workspace([unrelated], selected)
+    path = tmp_path / '0000000000000001 - Synthetic WP' / '2025'
+    _verify_selected_scope(path, match, selected)
+    with pytest.raises(EwsRefused):
+        _verify_selected_scope(path, match, [match['tin'], '2024'])

@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Literal
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
+import json
+import sys
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
@@ -14,7 +16,9 @@ from coretax_exporter import validate_scope
 from coretax_mpn_export import read_mpn_proof
 from .output import _safe_path, _scope_receipt, taxpayer_directories
 from .output_windows import locked_file
-from .paths import FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER
+from .interaction import START_FRAME_LIMIT
+from .paths import (FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
+                    downloads_folder, publication_folder)
 from .sedotan_kkp_package import check_package
 
 
@@ -25,6 +29,7 @@ _READ_FAILURES = (OSError, ValueError, KeyError, ParseError, BadZipFile, Invalid
 @dataclass(frozen=True)
 class WorkspaceInventory:
     folder: Path | None = field(default=None, repr=False)
+    candidate: Path | None = field(default=None, repr=False)
     spt: ResultStatus = 'missing'
     mpn: ResultStatus = 'missing'
     faktur: ResultStatus = 'missing'
@@ -114,8 +119,33 @@ def _inspect_year(folder, npwp, year):
         kkp_ews=_result_hint(folder / KKP_EWS_OUTPUT_FOLDER))
     if 'unverified' in (spt, mpn):
         return results
+    results = replace(results, candidate=folder)
     if spt == 'receipt' or mpn in ('complete', 'partial'):
         return replace(results, folder=folder)
     if any(SPT_EXPORT_FOLDER.fullmatch(child.name) for child in folder.iterdir()):
         return replace(results, spt='unverified')
     return results
+
+
+def read_workspace_inventory(root):
+    """Return a bounded inventory over the owned reader pipe."""
+    try:
+        line = sys.stdin.readline(START_FRAME_LIMIT + 1)
+        if not line.endswith('\n') or len(line.encode('utf-8')) > START_FRAME_LIMIT:
+            return 1
+        packet = json.loads(line)
+        if not isinstance(packet, dict) or set(packet) != {'npwp', 'year', 'storage_folder'}:
+            return 1
+        if not isinstance(packet['storage_folder'], dict):
+            return 1
+        storage = publication_folder(root, packet['storage_folder'], downloads_folder)
+        inventory = inspect_workspace(storage, packet['npwp'], packet['year'])
+        publication_folder(root, packet['storage_folder'], downloads_folder)
+    except (OSError, ValueError):
+        return 1
+    print(json.dumps({
+        'folder': str(inventory.folder) if inventory.folder is not None else None,
+        'candidate': str(inventory.candidate) if inventory.candidate is not None else None,
+        'spt': inventory.spt, 'mpn': inventory.mpn, 'faktur': inventory.faktur, 'kkp_ews': inventory.kkp_ews,
+    }, ensure_ascii=False))
+    return 0

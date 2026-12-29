@@ -129,14 +129,28 @@ verification use the same selection. An unavailable override blocks the job
 without retrying in Downloads. Settings refuses reparse points and folders
 that overlap the private workspace.
 
-### Coretax case panel
+### Coretax workspace
 
-**Kasus Saya** is the third main-window panel on wide windows. In compact
-windows it follows the existing action and progress panels. **Muat ulang**
-starts a read-only refresh through the owned worker and respects Stop.
+The main window selects a case from **Kasus Saya** and requires a separate
+tax-year choice. Case numbers distinguish multiple cases with the same NPWP.
+Year hints, when present, only change the order of the choices. Account changes
+clear the selection. Active jobs lock it until the owned worker has exited.
+**Muat ulang** starts a read-only refresh and respects Stop. A verified partial
+list remains selectable with a visible warning.
+
+SPT, MPN and Faktur receive the selected NPWP and year through the private
+worker start packet. KKP EWS keeps the separate **My Task** selection filtered
+to that taxpayer and year, then verifies the live case scope again. KKP and
+Audit Program keep their own verification and consent.
+
+The results cards distinguish selected SPT receipts, scoped MPN workbook proof,
+and Faktur or KKP EWS terminal results from the current session. Folder existence
+does not prove completion. SPT receipts do not prove annual coverage. The offline
+reader rejects ambiguous roots and contradictory tax-period receipts before
+enabling **Buka folder hasil**. Workbook inspection stays in the owned worker.
+
 The panel scope is the signed-in operator's assigned **Kasus Saya** list, with
 exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**.
-It does not supply or change the scope of an SPT or other tool job.
 
 The worker opens `/case-management/id-ID/my-cases`, applies exact filters
 to each observed list POST, and uses the same document's authenticated

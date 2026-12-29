@@ -1,5 +1,6 @@
 """Native Design B workspace components. Job authority stays with the caller."""
 
+from datetime import date
 import tkinter as tk
 from tkinter import ttk
 
@@ -15,7 +16,8 @@ _EDITORS = (
     ('kkp', 'tools.kkp'), ('audit_program', 'tools.audit_program'),
     ('merge_sedotan', 'tools.merge_sedotan'), ('upload', 'tools.kkp_ews_upload'),
 )
-_YEARS = tuple(str(year) for year in range(2100, 1899, -1))
+_CURRENT_YEAR = min(2100, max(1900, date.today().year))
+_YEARS = tuple(str(year) for year in (*range(_CURRENT_YEAR, 1899, -1), *range(_CURRENT_YEAR + 1, 2101)))
 _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
 
 
@@ -110,11 +112,13 @@ class WorkspaceView(ttk.Frame):
         dock.columnconfigure(0, weight=1)
         self.status = tk.StringVar(self)
         ttk.Label(dock, textvariable=self.status, style='SPT.Stage.TLabel', wraplength=self.px(385)).grid(
-            row=0, column=0, sticky='w')
+            row=0, column=0, columnspan=2, sticky='w')
         self.bar = ttk.Progressbar(dock, maximum=100)
         self.bar.grid(row=1, column=0, sticky='ew', padx=(0, self.px(8)))
+        self.progress_caption = ttk.Label(dock, style='SPT.Stage.TLabel', width=5)
+        self.progress_caption.grid(row=1, column=1, sticky='w')
         self.stop_button = ttk.Button(dock, text=copy_text('action.stop'), command=stop, style='SPT.TButton')
-        self.stop_button.grid(row=0, column=1, rowspan=2, sticky='e')
+        self.stop_button.grid(row=0, column=2, rowspan=2, sticky='e')
 
     def set_cases(self, cases, *, partial, selected_case=None, year=''):
         self._cases = tuple(cases)
