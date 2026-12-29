@@ -29,6 +29,11 @@ qualify, the result contains only the template layout, formulas, and labels for 
 The worker writes a new workbook, keeps the source files and template, and reuses the
 template's styles, table slots, and calculations. In the WP/Pemeriksa layout, source amounts
 go into the WP schedules and existing Pemeriksa formulas calculate from those inputs.
+An existing destination is not replaced by default. The desktop GUI asks for explicit
+default-no overwrite consent and binds the decision to the existing file's SHA-256. The
+worker refuses protected `resume.xlsx`, `MPN_<year>.xlsx`, and `SPT_*.xlsx` inputs even after
+consent. Authorized publication moves the previous file to a same-folder rollback backup,
+installs the verified workbook, and restores the backup if final readback or publication fails.
 The year-end PPN comparison requires a numeric December balance and does not use earlier
 months in its place. An admitted Badan return can still supply WP Induk values if L1-D is
 absent or lacks required amounts. Each account subtotal requires numeric inputs in its

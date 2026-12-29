@@ -1,5 +1,6 @@
-from datetime import datetime
+import hashlib
 import json
+from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -51,8 +52,8 @@ def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
         def _prepare_tool_scope(self):
             return True
 
-        def _start_merge_sedotan(self, scope, template, output):
-            self.selection = scope, template, output
+        def _start_merge_sedotan(self, scope, template, output, **kwargs):
+            self.selection = scope, template, output, kwargs
 
     output = tmp_path / 'result.xlsx'
     monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', lambda **_: str(tmp_path))
@@ -63,10 +64,50 @@ def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
 
     app.show_merge_sedotan()
 
-    scope, template, destination = app.selection
+    scope, template, destination, options = app.selection
     assert (scope, destination) == (tmp_path, output)
+    assert options == {'overwrite': False, 'expected_output_digest': None}
     assert template == Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
     assert template.is_file()
+
+
+def test_existing_output_requires_confirmation_and_passes_digest(tmp_path, monkeypatch):
+    from spt_desktop import app_sedotan_kkp
+
+    output = tmp_path / 'Sedotan SPT Gabungan.xlsx'
+    output.write_bytes(b'old workbook')
+
+    class App(app_sedotan_kkp._SedotanMergeMixin):
+        root = object()
+
+        def _prepare_tool_scope(self):
+            return True
+
+        def _start_merge_sedotan(self, scope, template, output, **kwargs):
+            self.selection = scope, template, output, kwargs
+
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', lambda **_: str(tmp_path))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'asksaveasfilename', lambda **_: str(output))
+    captured = {}
+
+    def askyesno(title, message, **kwargs):
+        captured.update(title=title, message=message, kwargs=kwargs)
+        return True
+
+    monkeypatch.setattr(app_sedotan_kkp.messagebox, 'askyesno', askyesno)
+    app = App()
+
+    app.show_merge_sedotan()
+
+    _, _, destination, options = app.selection
+    assert destination == output
+    assert options == {
+        'overwrite': True,
+        'expected_output_digest': hashlib.sha256(b'old workbook').hexdigest(),
+    }
+    assert captured['title'] == 'Ganti hasil sebelumnya?'
+    assert output.name in captured['message']
+    assert captured['kwargs']['default'] == 'no'
 
 
 def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_path):
@@ -102,6 +143,85 @@ def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_p
         assert 'MPN' not in with_output.sheetnames
     finally:
         with_output.close()
+
+
+def _merge_scope(tmp_path):
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    return scope
+
+
+def _sedotan_template():
+    return Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+
+
+def test_existing_output_is_refused_without_overwrite_consent(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+
+    with pytest.raises(ValueError, match='new destination'):
+        merge_sedotan(scope, _sedotan_template(), output)
+
+    assert output.read_bytes() == b'old'
+
+
+@pytest.mark.parametrize('name', [
+    'resume.xlsx', 'MPN_2025.xlsx', 'SPT_21_Januari_2025_Normal.xlsx',
+])
+def test_protected_source_names_cannot_be_replaced_even_with_consent(tmp_path, name):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = scope / name
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+
+    with pytest.raises(ValueError, match='Protected source'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest)
+
+    assert output.read_bytes() == b'old'
+
+
+def test_overwrite_digest_mismatch_refuses_before_publication(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+
+    with pytest.raises(ValueError, match='changed after overwrite consent'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest='0' * 64)
+
+    assert output.read_bytes() == b'old'
+
+
+def test_authorized_overwrite_replaces_output_and_removes_rollback_backup(tmp_path):
+    from spt_desktop import MergeSedotanStatus
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+
+    status = merge_sedotan(scope, _sedotan_template(), output,
+                           overwrite=True, expected_output_digest=digest)
+
+    assert status == MergeSedotanStatus.WITHOUT_MPN
+    workbook = load_workbook(output, read_only=True)
+    try:
+        assert workbook['Sumber']['B4'].value == 'PPh 21/26'
+    finally:
+        workbook.close()
+    assert output.read_bytes() != b'old'
+    assert not list(tmp_path.glob('.spt-previous-sedotan-*'))
 
 
 @pytest.mark.parametrize(('december_present', 'december_balance'), [

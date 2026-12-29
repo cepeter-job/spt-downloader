@@ -4,12 +4,14 @@ import argparse
 from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import dataclass
+from hashlib import file_digest
 import os
 from pathlib import Path
 import re
 import sys
 import tempfile
 import threading
+import uuid
 from zipfile import BadZipFile
 from zlib import error as ZipError
 
@@ -81,6 +83,11 @@ class _SourceBudget:
 def _check_cancel(cancelled):
     if cancelled():
         raise InterruptedError('KKP merge cancelled')
+
+
+def _sha256_file(path):
+    with path.open('rb') as stream:
+        return file_digest(stream, 'sha256').hexdigest()
 
 
 def _month(family, period, year):
@@ -265,7 +272,7 @@ def _verify_schedule(actual, expected, start):
             raise ValueError('Saved KKP MPN schedule differs from the projection')
 
 
-def _publish(workbook, output, held, cancelled):
+def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_output_digest=None):
     from spt_desktop.output import _directories
 
     workbook.properties = DocumentProperties()
@@ -273,18 +280,47 @@ def _publish(workbook, output, held, cancelled):
     with tempfile.TemporaryDirectory(prefix='.spt-merge-', dir=output.parent) as staging:
         staged = Path(staging) / 'result.xlsx'
         held.include(_directories(staged.parent))
+        backup = None
+        old_moved = False
         try:
             workbook.save(staged)
             _check_cancel(cancelled)
             with locked_file(staged) as stream:
                 _verify_staged(stream, workbook)
             _check_cancel(cancelled)
+            if output.exists():
+                if not overwrite:
+                    raise ValueError('Existing merge destination requires overwrite consent')
+                if expected_output_digest is not None and _sha256_file(output) != expected_output_digest:
+                    raise ValueError('Existing merge destination changed after overwrite consent')
+                backup = output.parent / f'.spt-previous-sedotan-{uuid.uuid4().hex}'
+                move_no_replace(output, backup)
+                old_moved = True
             move_no_replace(staged, output)
+            with locked_file(output) as stream:
+                _verify_staged(stream, workbook)
+        except BaseException:
+            if old_moved:
+                if output.exists():
+                    try:
+                        output.unlink()
+                    except OSError:
+                        pass
+                if not output.exists() and backup is not None and backup.exists():
+                    move_no_replace(backup, output)
+            raise
+        else:
+            if backup is not None:
+                try:
+                    backup.unlink()
+                except OSError:
+                    pass
         finally:
             held.release(staged.parent)
 
 
-def _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows):
+def _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows,
+                       overwrite, expected_output_digest):
     with locked_file(template) as stream:
         check_package(stream, template=True)
         workbook = load_workbook(stream, keep_links=False, rich_text=True)
@@ -294,30 +330,53 @@ def _populate_template(template, sources, npwp, year, output, held, cancelled, m
         if mpn_rows is not None:
             integrate_mpn(workbook, mpn_rows, npwp, year, cancelled,
                           review=tuple(workbook.sheetnames) == _REVIEW_SHEETS)
-        _publish(workbook, output, held, cancelled)
+        _publish(workbook, output, held, cancelled, overwrite=overwrite,
+                 expected_output_digest=expected_output_digest)
     finally:
         workbook.close()
 
 
-def _validate_paths(scope, template, output):
+def _validate_paths(scope, template, output, *, overwrite=False, expected_output_digest=None):
     match = re.fullmatch(r'([0-9]{16}) - .+', scope.parent.name)
-    if (not match or not re.fullmatch(r'(?:19|20|21)[0-9]{2}', scope.name)
-            or output.suffix.lower() != '.xlsx' or template.suffix.lower() != '.xlsx'):
+    year_match = re.fullmatch(r'(?:19|20|21)[0-9]{2}', scope.name)
+    if (not match or not year_match or output.suffix.lower() != '.xlsx'
+            or template.suffix.lower() != '.xlsx'):
         raise ValueError('Invalid taxpayer-year folder or workbook path')
-    if not scope.is_dir() or not output.parent.is_dir() or output.exists():
-        raise ValueError('Source folder or new destination is unavailable')
+    if not scope.is_dir() or not output.parent.is_dir() or not template.is_file():
+        raise ValueError('Source folder or workbook path is unavailable')
     if re.search(r'[<>:"/\\|?*\x00-\x1f]', output.name):
         raise ValueError('Invalid destination workbook filename')
     reject_windows_device_component(output.name)
-    return match[1], int(scope.name)
+    npwp, year = match[1], int(scope.name)
+    if output.exists():
+        if not overwrite:
+            raise ValueError('Source folder or new destination is unavailable')
+        info = output.lstat()
+        if (output.is_symlink() or not output.is_file()
+                or getattr(info, 'st_file_attributes', 0) & 0x400):
+            raise ValueError('Existing merge destination cannot be replaced')
+        name = output.name.casefold()
+        protected = (
+            name == 'resume.xlsx'
+            or name == f'mpn_{year}.xlsx'
+            or (name.startswith('spt_') and name.endswith('.xlsx'))
+            or output.resolve() == template.resolve()
+        )
+        if protected:
+            raise ValueError('Protected source workbook cannot be replaced')
+        if expected_output_digest is not None and _sha256_file(output) != expected_output_digest:
+            raise ValueError('Existing merge destination changed after overwrite consent')
+    return npwp, year
 
 
-def merge_sedotan(scope, template, output, *, cancelled=lambda: False):
+def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
+                  overwrite=False, expected_output_digest=None):
     from spt_desktop.output import _directories, _safe_path
 
     _check_cancel(cancelled)
     scope, template, output = map(_safe_path, (scope, template, output))
-    npwp, year = _validate_paths(scope, template, output)
+    npwp, year = _validate_paths(scope, template, output, overwrite=overwrite,
+                                 expected_output_digest=expected_output_digest)
     mpn_path = scope / f'MPN_{year}.xlsx'
     if output.parent == scope and output.name.casefold() == mpn_path.name.casefold():
         raise ValueError('The destination is reserved for the downloaded MPN workbook')
@@ -333,7 +392,8 @@ def merge_sedotan(scope, template, output, *, cancelled=lambda: False):
         _check_cancel(cancelled)
         sources = read_sources(scope, npwp, year, cancelled=cancelled)
         try:
-            _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows)
+            _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows,
+                              overwrite, expected_output_digest)
         finally:
             for record in sources.values():
                 record.workbook.close()
@@ -346,6 +406,8 @@ def main(argv=None):
     parser.add_argument('template', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--watch-parent', action='store_true')
+    parser.add_argument('--overwrite', action='store_true')
+    parser.add_argument('--expected-output-digest')
     args = parser.parse_args(argv)
     cancelled = threading.Event()
     if args.watch_parent:
@@ -355,7 +417,9 @@ def main(argv=None):
 
         threading.Thread(target=watch, daemon=True).start()
     try:
-        result = merge_sedotan(args.scope, args.template, args.output, cancelled=cancelled.is_set)
+        result = merge_sedotan(args.scope, args.template, args.output, cancelled=cancelled.is_set,
+                              overwrite=args.overwrite,
+                              expected_output_digest=args.expected_output_digest)
     except InvalidMpnInput:
         return MergeSedotanStatus.INVALID_MPN
     except _UNREADABLE:
