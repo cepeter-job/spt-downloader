@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import json
 import re
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -99,7 +100,8 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
     proof = binding['projection']
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
     if (not isinstance(proof, dict)
-            or set(proof) - {'standalone_layout', 'visibility_binding', 'pagination_initialization'} != keys
+            or set(proof) - {'standalone_layout', 'visibility_binding',
+                             'pagination_initialization', 'rejected_probes'} != keys
             or 'standalone_layout' in proof and proof['standalone_layout'] != 'overseas-controls-v1'
             or 'visibility_binding' in proof and proof['visibility_binding'] != 'current-induk-enabled-v1'
             or proof['kind'] != 'corporate-l3-v1'
@@ -182,6 +184,11 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
     expected.add(footer_key)
     expected.update((CORPORATE_L3_GRID_URL, _corporate_request_key(query))
                     for query in initialization)
+    # Rejected probes are declared negative evidence: their unconsumed replies
+    # may be drain-captured with original custody and must be accounted for,
+    # never treated as unbound extra packets.
+    expected.update((CORPORATE_L3_GRID_URL, _corporate_request_key(query))
+                    for query in proof.get('rejected_probes', []))
     if expected != {key for key in auxiliary_packets
                     if key[0] in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL)}:
         raise _UnsupportedMetadata('incomplete_corporate_l3_auxiliary_packets')
@@ -269,20 +276,26 @@ def _l3_date(value, *, offline=False, domestic_jakarta_midnight=False):
 
 
 def _l3_initialization_partition(requests, proof):
-    """Old-size packets are explicit dependencies, never published pages."""
+    """Old-size packets are explicit dependencies; rejected probes are neither."""
     initialization = proof.get('pagination_initialization', [])
+    rejected = proof.get('rejected_probes', [])
     if (not isinstance(initialization, list) or len(initialization) > 1
-            or 'pagination_initialization' in proof and not initialization
+            or 'pagination_initialization' in proof and not initialization and not rejected
             or any(not isinstance(q, dict) for q in initialization)
+            or not isinstance(rejected, list) or any(not isinstance(q, dict) for q in rejected)
             or any(not isinstance(q, dict) for q in requests)):
         raise _UnsupportedMetadata('invalid_corporate_l3_pagination_initialization')
-    extra = [q for q in requests if q.get('Rows') != 10]
+    rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
+    extra = [q for q in requests if q.get('Rows') != 10
+             and json.dumps(q, sort_keys=True) not in rejected_keys]
     if extra == initialization:
         # Legacy: old-size packets are explicit dependencies, never pages.
-        return [q for q in requests if q.get('Rows') == 10], extra
+        return [q for q in requests if q.get('Rows') == 10
+                and json.dumps(q, sort_keys=True) not in rejected_keys], extra
     # Adopted probe plan: the observer proved one uniform 100/50 page sequence
     # read strictly after the single verified 10-row seed; the seed stays an
-    # explicit dependency and the probe pages publish.
+    # explicit dependency and the probe pages publish. Rejected probes stay
+    # negative evidence in the projection, never pages or dependencies.
     if (len(initialization) == 1 and initialization[0].get('Rows') == 10
             and initialization[0].get('First') == 0
             and len({q.get('Rows') for q in extra}) == 1

@@ -48,7 +48,9 @@ These fields are diagnostic evidence, not capture proof: preserve every original
 Use only fixed `capture_timeout`, `capture_safety_refusal` or `capture_failed` messages for capture table/panel/view failures and inventory catch. Keep existing PARTIAL/Stop/filter/PDF behavior and later-panel recovery. Diagnostic `error=exception` uses closed type/frame sanitizer; never replace with arbitrary exception class names or serialize exception text. Optional diagnostic root lookup, including RuntimeError and logging OFF, cannot prevent CLI execution. Keep old private checkpoints readable.
 
 The `l3b_native_gate` enum admits the fixed `eta_exceeded` value for the
-measured-throughput early abort; every other gate keeps its reviewed name.
+measured-throughput early abort and the fixed probe gates `page_budget`,
+`page_size_probe`, `probe_packet` and `probe_projection` for the larger-page
+probe path; every other gate keeps its reviewed name.
 The direct inventory tail records the same fixed failure reasons as before
 (`request_failed`, `request_timeout`, `byte_budget`, `token_expired`,
 `authorization_rejected`, `dgt_code_mismatch`, ...); a checksum

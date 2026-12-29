@@ -1350,28 +1350,50 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
     return capture.request_observations()
 
 
-def _l3b_initialization_proof(requests, sequences):
-    """Separate adopted probe pages from old-size initialization evidence.
+def _l3b_initialization_proof(requests, sequences, adopted=None):
+    """Separate adopted pages, rejected probes and legacy initialization.
 
-    An adopted page-size probe plan is one uniform 100/50 sequence of
-    contiguous canonical pages read strictly after the verified 10-row seed;
-    any other non-10 request stays legacy initialization evidence. The
-    projection partition consumes the same distinction, so a legacy old-size
-    packet can never be misread as the canonical plan."""
-    non10 = [q for q in requests if q.get('Rows') != 10]
-    sizes = {q.get('Rows') for q in non10}
-    ordered = sorted(non10, key=lambda q: q.get('First'))
+    An adopted page-size probe plan (recorded explicitly by the capture, since
+    a rejected probe and an adopted single page share the same request shape)
+    is one uniform 100/50 sequence of contiguous canonical pages read strictly
+    after the verified 10-row seed. A probe-shaped read (Rows 100/50 at
+    First 0) observed after the seed without adoption is rejected negative
+    evidence — never a legacy dependency and never a published page. Only
+    other old-size packets stay legacy initialization evidence, so a failed
+    probe can never be misread as either the canonical plan or an explicit
+    dependency."""
     seed = next((q for q in requests if q.get('Rows') == 10 and q.get('First') == 0), None)
-    seed_key = json.dumps(seed, sort_keys=True) if seed is not None else None
-    adopted = (seed is not None
-               and sum(1 for q in requests if q.get('Rows') == 10) == 1
-               and len(sizes) == 1 and next(iter(sizes)) in (100, 50)
-               and all(type(q.get('First')) is int and q['First'] == index * q['Rows']
-                       for index, q in enumerate(ordered))
-               and all(sequences[json.dumps(q, sort_keys=True)] > sequences[seed_key]
-                       for q in non10))
-    return {'pagination_initialization':
-            [q for q in requests if q.get('Rows') == 10] if adopted else non10}
+    non10 = [q for q in requests if q.get('Rows') != 10]
+    if seed is None:
+        return {'pagination_initialization': non10}
+    seed_key = json.dumps(seed, sort_keys=True)
+
+    def seq(q):
+        return sequences[json.dumps(q, sort_keys=True)]
+
+    def probe_shaped(q):
+        return (type(q.get('Rows')) is int and q['Rows'] in (100, 50) and q.get('First') == 0)
+
+    adopted_key = json.dumps(adopted, sort_keys=True) if isinstance(adopted, dict) else None
+    if adopted_key is not None and any(json.dumps(q, sort_keys=True) == adopted_key for q in non10):
+        size = adopted['Rows']
+        pages = sorted((q for q in non10 if q.get('Rows') == size), key=lambda q: q.get('First'))
+        others = [q for q in non10 if q.get('Rows') != size]
+        if (all(type(q.get('First')) is int and q['First'] == index * size
+                for index, q in enumerate(pages))
+                and all(seq(q) > seq(seed) for q in pages)):
+            rejected = [q for q in others if probe_shaped(q) and seq(q) > seq(seed)]
+            rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
+            if not any(json.dumps(q, sort_keys=True) not in rejected_keys for q in others):
+                return {'pagination_initialization': [seed], 'rejected_probes': rejected}
+        # An adopted plan contradicted by the observed inventory stays
+        # fail-closed: the legacy shape below is refused by the partition.
+        return {'pagination_initialization': non10}
+    rejected = [q for q in non10 if probe_shaped(q) and seq(q) > seq(seed)]
+    rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
+    return {'pagination_initialization': [q for q in non10
+                                          if json.dumps(q, sort_keys=True) not in rejected_keys],
+            'rejected_probes': rejected}
 
 
 def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *, reason_out=None):
@@ -1501,12 +1523,12 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
     observations = _reacquire_reference_observations(
         page, capture, list(CORPORATE_L3_REFERENCE_URLS.values()), check_cancel)
     for url in CORPORATE_L3_REFERENCE_URLS.values():
-        sequences = [item['sequence'] for item in observations
+        reference_sequences = [item['sequence'] for item in observations
             if item['url'] == url and item['method'] == 'GET' and item.get('request_json') is None
             and item.get('status') in (None, 200)]
-        if not sequences:
+        if not reference_sequences:
             return refuse('reference_request')
-        references.append({'endpoint': url, 'method': 'GET', 'sequences': sequences})
+        references.append({'endpoint': url, 'method': 'GET', 'sequences': reference_sequences})
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
     if capture.observe_component_lifetime(check_cancel=check_cancel) is None:
@@ -1518,7 +1540,8 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         'projection': {'kind': 'corporate-l3-v1', 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
               **environment, 'tables': tables, 'references': references,
-              **(_l3b_initialization_proof(requests, sequences)
+              **(_l3b_initialization_proof(requests, sequences,
+                  getattr(capture, '_l3b_adopted_probe', None))
                  if getattr(capture, 'l3b_api_first', False)
                  and any(q.get('Rows') != 10 for q in requests) else {}),
               **({'standalone_layout': 'overseas-controls-v1'} if standalone else {})}}

@@ -1261,6 +1261,17 @@ def _console_text(value, npwp):
     return str(value).replace(str(npwp), _console_scope(npwp))
 
 
+# Fixed vocabulary for the one-line drift report. Checkpoint reasons outside
+# this set (the long tail of unsupported-metadata codes) are bucketed under
+# the fixed 'unsupported_metadata' label so the console never emits arbitrary
+# checkpoint strings.
+_PATH_SUMMARY_SOURCES = frozenset({'json-direct', 'json', 'dom-fallback'})
+_PATH_SUMMARY_DETAIL = frozenset({'json', 'dom', 'none'})
+_PATH_SUMMARY_REASONS = frozenset({'exact_match', 'direct_api', 'dom_fallback', 'not_needed',
+    'verified_submitted_metadata', 'unsupported_request_filter', 'period_catalog_unavailable',
+    'unsupported_date_rendering', 'order_mismatch', 'identifier_mismatch'})
+
+
 def _portal_path_summary(run):
     """One-line drift report (SCR-2): JSON/DOM usage and fallback gates per source."""
     audit = run.get('audit') if isinstance(run, dict) else None
@@ -1274,6 +1285,9 @@ def _portal_path_summary(run):
             key = name + ':' + reason
             reasons[key] = reasons.get(key, 0) + 1
 
+    def fixed_reason(reason):
+        return reason if reason in _PATH_SUMMARY_REASONS else 'unsupported_metadata'
+
     for entry in audit:
         if not isinstance(entry, dict):
             continue
@@ -1281,16 +1295,19 @@ def _portal_path_summary(run):
         if isinstance(pages, list):
             # Per-page evidence is authoritative: one record can mix paths.
             for page in pages:
-                if isinstance(page, dict) and page.get('used_source'):
+                if isinstance(page, dict) and page.get('used_source') in _PATH_SUMMARY_SOURCES:
                     count(page['used_source'],
-                          page.get('reason') if page['used_source'] == 'dom-fallback' else None)
-        elif entry.get('used_source'):
-            count(entry['used_source'], entry.get('fallback_reason'))
+                          fixed_reason(page.get('reason'))
+                          if page['used_source'] == 'dom-fallback' else None)
+        elif entry.get('used_source') in _PATH_SUMMARY_SOURCES:
+            count(entry['used_source'],
+                  fixed_reason(entry.get('fallback_reason'))
+                  if entry['used_source'] == 'dom-fallback' else None)
     records = run.get('records') if isinstance(run, dict) else None
     if isinstance(records, list):
         for record in records:
             detail = record.get('detail_source') if isinstance(record, dict) else None
-            if isinstance(detail, dict) and detail.get('used'):
+            if isinstance(detail, dict) and detail.get('used') in _PATH_SUMMARY_DETAIL:
                 count('detail:' + str(detail['used']))
     if not counts:
         return None

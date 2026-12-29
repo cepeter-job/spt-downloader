@@ -36,31 +36,40 @@ def configure_max_rps(rps):
                            updated=time.monotonic())
 
 
-def rate_limit_acquire(count=1, check_cancel=None):
-    """Block until `count` read tokens are available; return when disabled.
+def rate_limit_acquire(count=1, check_cancel=None, deadline=None):
+    """Block until `count` read tokens are consumed; return False past deadline.
 
     The bucket capacity is at least one token, so sub-1 RPS ceilings still
-    admit one read per refill interval instead of deadlocking. Waits run in
-    bounded slices and honor the caller's Stop callback, so cancellation is
-    never delayed by the ceiling."""
+    admit one read per refill interval instead of deadlocking. A count larger
+    than the capacity drains the bucket in successive refills instead of
+    waiting for a burst the bucket can never hold. Waits run in bounded slices
+    and honor the caller's Stop callback and absolute deadline, so
+    cancellation is never delayed by the ceiling."""
     if type(count) is not int or not 1 <= count <= 1000:
         raise ValueError('rate_limit_acquire count must be an integer in 1..1000')
-    while True:
+    acquired = 0.0
+    while acquired < count:
         with _rate_lock:
             rps = _rate_state['rps']
             if not rps:
-                return
+                return True
             now = time.monotonic()
             capacity = max(1.0, rps)
             _rate_state['tokens'] = min(capacity,
                                         _rate_state['tokens'] + (now - _rate_state['updated']) * rps)
             _rate_state['updated'] = now
-            if _rate_state['tokens'] >= count:
-                _rate_state['tokens'] -= count
-                return
+            if _rate_state['tokens'] > 0:
+                take = min(count - acquired, _rate_state['tokens'])
+                _rate_state['tokens'] -= take
+                acquired += take
+                if acquired >= count:
+                    return True
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
         if check_cancel is not None:
             check_cancel()
         time.sleep(0.05)
+    return True
 
 
 def _classify_status(status):
@@ -106,20 +115,26 @@ def _outcome_kind(reply):
     return 'fatal'
 
 
-def send_with_retry(fetch, request, *, attempts=3, sleep=time.sleep, check_cancel=None):
+def send_with_retry(fetch, request, *, attempts=3, sleep=time.sleep, check_cancel=None,
+                    deadline=None):
     """Retry only typed retryable outcomes of a reviewed read request.
 
     fetch(request) returns one in-page reply. Only a request that opts in with
     retry=True may repeat; a non-retryable outcome or the last attempt returns
     unchanged, so callers keep their existing validation. Stop is honored
-    before every dispatch and between backoff slices, so cancellation is never
-    delayed by a retry wait.
+    before every dispatch and between backoff slices, and the absolute
+    `deadline` (monotonic seconds) bounds every backoff and rate wait, so a
+    late attempt never waits past the caller's acquisition budget; past the
+    deadline it returns None without dispatching.
     """
     reply = None
     for attempt in range(attempts):
         if check_cancel is not None:
             check_cancel()
-        rate_limit_acquire(check_cancel=check_cancel)
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
+        if not rate_limit_acquire(check_cancel=check_cancel, deadline=deadline):
+            return None
         reply = fetch(request)
         if (request.get('retry') is not True
                 or _outcome_kind(reply) != 'retryable' or attempt + 1 == attempts):
@@ -128,14 +143,26 @@ def send_with_retry(fetch, request, *, attempts=3, sleep=time.sleep, check_cance
         if delay is None:
             return reply
         if sleep is not None:
-            # Bounded slices keep Stop responsive during the backoff wait.
+            # Bounded slices keep Stop responsive during the backoff wait and
+            # clamp the wait to the caller's absolute deadline. A clamped wait
+            # exhausts the budget: return None instead of re-dispatching in
+            # the sliver before the deadline.
             waited = 0
-            while waited < delay / 1000:
+            total = delay / 1000
+            clamped = False
+            if deadline is not None:
+                remaining = max(0.0, deadline - time.monotonic())
+                if total > remaining:
+                    total = remaining
+                    clamped = True
+            while waited < total:
                 if check_cancel is not None:
                     check_cancel()
-                step = min(0.05, delay / 1000 - waited)
+                step = min(0.05, total - waited)
                 sleep(step)
                 waited += step
+            if clamped:
+                return None
     return reply
 
 
@@ -251,7 +278,9 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         : status === 401 || status === 403 ? 'auth'
         : [408, 425, 429, 500, 502, 503, 504].includes(status) ? 'retryable' : 'fatal';
     const retryAfterMs = response => {
-        const value = Number(response.headers.get('retry-after'));
+        const header = response.headers.get('retry-after');
+        if (header === null) return null;
+        const value = Number(header);
         return Number.isFinite(value) && value >= 0 ? Math.min(value * 1000, 30000) : null;
     };
     const controller = new AbortController();
@@ -262,7 +291,7 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         const total = limits.totalTimeoutMs - (performance.now() - fetchStarted);
         timer = setTimeout(() => controller.abort(), Math.max(0, Math.min(ms, total)));
     };
-    let response, text;
+    let response, text, bytes = 0;
     if (!profiling) fetchStarted = performance.now();
     try {
         response = await fetch(request.path, {method: request.method, headers, body, credentials: 'include',
@@ -296,6 +325,9 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
         if (!response.body) {
             arm(limits.idleBodyTimeoutMs);
             text = await response.text();
+            // The buffered branch has no stream chunks; bound it by UTF-8 bytes.
+            bytes = new TextEncoder().encode(text).length;
+            if (bytes > limits.maxBytes) return finish({error: 'too_large', status: response.status});
         } else {
             // Read incrementally and enforce the byte budget while streaming so an
             // oversized or stalled body is aborted early instead of fully buffering
@@ -306,21 +338,21 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
             const reader = response.body.getReader();
             const decoder = new TextDecoder('utf-8');
             const parts = [];
-            let bytes = 0;
-            let aborted = false;
             while (true) {
                 arm(limits.idleBodyTimeoutMs);
                 const {done, value} = await reader.read();
                 if (done) break;
                 bytes += value.byteLength;
-                parts.push(decoder.decode(value, {stream: true}));
                 if (bytes > limits.maxBytes) {
-                    aborted = true;
+                    // Abort before decoding or appending the violating chunk: a
+                    // multibyte body can exceed the byte budget with fewer
+                    // UTF-16 characters than bytes.
                     controller.abort();
-                    break;
+                    return finish({error: 'too_large', status: response.status});
                 }
+                parts.push(decoder.decode(value, {stream: true}));
             }
-            if (!aborted) parts.push(decoder.decode());
+            parts.push(decoder.decode());
             text = parts.join('');
         }
         if (profiling) {
@@ -360,7 +392,7 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
     } finally {
         clearTimeout(timer);
     }
-    if (text.length > limits.maxBytes) return finish({error: 'too_large', status: response.status});
+    if (bytes > limits.maxBytes) return finish({error: 'too_large', status: response.status});
     let json = null;
     const decodeStarted = profiling ? performance.now() : 0;
     try { json = JSON.parse(text); } catch {}

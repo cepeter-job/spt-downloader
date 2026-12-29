@@ -1228,3 +1228,28 @@ def test_native_take_packet_rejects_missing_response_metadata(tmp_path, monkeypa
         assert capture._process(entry, 1, None) is None
         assert 'response-metadata-unavailable' in capture._reasons
         assert capture._responses == []
+
+
+def test_native_take_packet_refuses_contradictory_earlier_success(tmp_path, monkeypatch):
+    """A retry may only trail failed attempts: a finished 200 for the same
+    query between the reported failure and the matched packet contradicts the
+    transport's failure reply and refuses custody."""
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    clock(module, context, monkeypatch)
+    query = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10}
+    with new_capture(module, context, page, tmp_path) as capture:
+        capture.bind_detail_page(page)
+        failed = exchange(context, page, raw=RAW, post=query, finish=True, status=500)
+        ok = exchange(context, page, raw=RAW, post=query, finish=True, status=200)
+        later = exchange(context, page, raw=RAW, post=query, finish=True, status=200)
+        sequences = sorted(entry['sequence'] for entry in capture._requests.values())
+        failed_seq, ok_seq, later_seq = sequences
+        # The legit retry: the matched 200 directly trails the failed attempt.
+        assert capture._l3b_take_packet(API_URL, query, 'POST', 1, None,
+                                        sequence=ok_seq, history_after=failed_seq) == RAW
+        # A second 200 observed between the failure and the later packet means
+        # the transport's failure reply was already contradicted.
+        assert capture._l3b_take_packet(API_URL, query, 'POST', 1, None,
+                                        sequence=later_seq, history_after=failed_seq) is None

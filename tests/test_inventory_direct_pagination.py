@@ -156,7 +156,6 @@ def test_dgt_code_calibration_refuses_direct_tail_on_checksum_mismatch():
     (None, 'direct_api', 'exact_match'),
     ('ids', 'dom_fallback', 'body_digest_mismatch'),
     ('metadata', 'dom_fallback', 'body_digest_mismatch'),
-    ('http', 'dom_fallback', 'request_failed'),
 ])
 def test_verified_snapshot_can_skip_browser_next_or_fall_back(browser, monkeypatch, tmp_path, defect, expected, reason):
     from coretax_browser import collect_inventory
@@ -179,6 +178,28 @@ def test_verified_snapshot_can_skip_browser_next_or_fall_back(browser, monkeypat
     assert [data['First'] for data in metrics['pilot_requests']] == [2]
     assert [data['First'] for data in metrics['submitted_requests']] == (
         [0] if expected == 'direct_api' else [0, 2])
+
+
+def test_baseline_tail_403_blocks_capture_instead_of_dom_fallback(browser, monkeypatch, tmp_path):
+    """A confirmed 403 on a direct tail read is an access refusal: the capture
+    stops BLOCKED, it never degrades to DOM pagination (P1-E)."""
+    import pytest as _pytest
+
+    from coretax_browser import PortalAccessBlocked, collect_inventory
+
+    baseline_dir = tmp_path / 'baseline'
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True) as (page, _):
+        baseline = collect_inventory(page, '0000000000000001', 2025, 'submission', baseline_dir,
+                                     direct_pagination_pilot=True)
+    assert baseline['inventory_complete'] is True
+
+    with synthetic_listing_browser(browser, monkeypatch, direct_pilot=True,
+                                   pilot_defect='http') as (page, metrics):
+        with _pytest.raises(PortalAccessBlocked):
+            collect_inventory(page, '0000000000000001', 2025, 'submission', tmp_path / 'fast',
+                              direct_pagination_baseline=baseline_dir / 'inventory.json')
+    # The refused tail read was dispatched exactly once, before the refusal.
+    assert [data['First'] for data in metrics['pilot_requests']] == [2]
 
 
 def test_direct_inventory_rejects_incomplete_baseline(browser, monkeypatch, tmp_path):
@@ -480,8 +501,8 @@ def test_direct_tail_replies_batches_in_request_order():
     replies = list(_direct_tail_replies([2, 4, 6], lambda first: {'First': first},
                                         None, fetch_many, 2, lambda: None))
     assert batches == [[2, 4], [6]]
-    assert replies == [(2, {'status': 200, 'raw': '2'}), (4, {'status': 200, 'raw': '4'}),
-                       (6, {'status': 200, 'raw': '6'})]
+    assert replies == [[(2, {'status': 200, 'raw': '2'}), (4, {'status': 200, 'raw': '4'})],
+                       [(6, {'status': 200, 'raw': '6'})]]
 
 
 def test_direct_tail_replies_malformed_batch_degrades_to_item_failures():
@@ -491,7 +512,7 @@ def test_direct_tail_replies_malformed_batch_degrades_to_item_failures():
         return {'unexpected': True}
     replies = list(_direct_tail_replies([2, 4], lambda first: {'First': first},
                                         None, fetch_many, 2, lambda: None))
-    assert replies == [(2, None), (4, None)]
+    assert replies == [[(2, None), (4, None)]]
 
 
 def test_direct_tail_replies_sequential_path_ignores_concurrency():
@@ -501,7 +522,7 @@ def test_direct_tail_replies_sequential_path_ignores_concurrency():
         return {'status': 200, 'raw': str(request['First'])}
     replies = list(_direct_tail_replies([2, 4], lambda first: {'First': first},
                                         fetch, None, 4, lambda: None))
-    assert replies == [(2, {'status': 200, 'raw': '2'}), (4, {'status': 200, 'raw': '4'})]
+    assert replies == [[(2, {'status': 200, 'raw': '2'})], [(4, {'status': 200, 'raw': '4'})]]
 
 
 def test_direct_tail_replies_stop_between_batches():
@@ -801,3 +822,96 @@ def test_stage_inventory_direct_tail_keeps_staged_on_verified_tail(monkeypatch):
         (2, []), 100, contextlib.ExitStack(), {'total': 5, 'direct_pagination': {}}, 0, None)
     assert staged == [('page', None)]
     assert observer.state_checked
+
+
+def test_calibration_only_for_admitted_same_navigation_post():
+    """A foreign or stale request must never set the checksum verdict."""
+    from types import SimpleNamespace
+
+    from coretax_browser import ORIGIN, ListObserver
+    from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
+    from coretax_portal_request import dgt_code
+
+    page = SimpleNamespace(url=ORIGIN + '/returnsheets/id-ID/ereturnsheets/0000000000000001',
+                           main_frame=object())
+    page.on = lambda *args: None
+    document = SimpleNamespace(evaluate=lambda expression: True)
+    page.evaluate_handle = lambda script: document
+    observer = ListObserver(page)
+
+    def request_for(taxpayer, headers, body):
+        return SimpleNamespace(
+            resource_type='xhr', frame=page.main_frame, url=ORIGIN + '/returnsheet/api/returnsheetssubmitted',
+            method='POST', header_value=lambda name: headers.get(name.lower()),
+            post_data=body, post_data_json=lambda: json.loads(body))
+
+    body = '{"Filters":[]}'
+    posted = '{"%s":"0000000000000001","First":0,"Rows":10,"Filters":[]}' % TAXPAYER_AGGREGATE_FIELD
+    foreign = '{"%s":"0000000000000002","First":0,"Rows":10,"Filters":[]}' % TAXPAYER_AGGREGATE_FIELD
+    source = ORIGIN + '/returnsheets/id-ID/ereturnsheets/0000000000000001'
+
+    # Stale: navigation not yet committed — no admission, no calibration.
+    observer.begin_navigation(source)
+    observer.on_request(request_for('0000000000000001', {}, posted))
+    assert observer.dgt_code_check == 'unobserved' and not observer.pending
+
+    # Committed but foreign taxpayer: navigation fails, verdict untouched.
+    observer._bind_navigation_document(observer._navigation_attempt)
+    observer.on_request(request_for('0000000000000002', {'x-dgt-code': 'AAAA'}, foreign))
+    assert observer.dgt_code_check == 'unobserved'
+    assert observer.navigation_failed
+
+    # Fresh same-navigation, same-taxpayer POST: calibration runs.
+    observer2 = ListObserver(page)
+    observer2.begin_navigation(source)
+    observer2._bind_navigation_document(observer2._navigation_attempt)
+    observer2.on_request(request_for(
+        '0000000000000001', {'x-dgt-code': dgt_code(posted)}, posted))
+    assert observer2.dgt_code_check == 'verified' and observer2.pending
+
+    # An admitted POST with a wrong checksum latches the mismatch.
+    observer3 = ListObserver(page)
+    observer3.begin_navigation(source)
+    observer3._bind_navigation_document(observer3._navigation_attempt)
+    observer3.on_request(request_for(
+        '0000000000000001', {'x-dgt-code': 'AAAA'}, posted))
+    assert observer3.dgt_code_check == 'mismatch'
+
+
+def test_direct_failure_reason_classifies_403_as_authorization_rejected():
+    from coretax_browser import _direct_failure_reason
+
+    assert _direct_failure_reason({'status': 403}) == 'authorization_rejected'
+    assert _direct_failure_reason({'status': 401}) == 'authorization_rejected'
+    assert _direct_failure_reason({'error': 'token_expired'}) == 'token_expired'
+    assert _direct_failure_reason({'status': 503}) == 'request_failed'
+
+
+def test_mixed_batch_surfaces_terminal_auth_behind_ordinary_defect():
+    """A 401 later in an already-dispatched batch must not hide behind an
+    earlier ordinary defect: the terminal reason wins and stops the tail."""
+    fixture = _canned_direct_tail(row_count=7, page_size=2)
+    # Page at First=2 fails the ordinary digest gate; First=4 (same batch at
+    # concurrency 2) is the portal's authorization refusal.
+    fixture['replies'][2] = {'status': 200, 'raw': '{"IsSuccessful": true}'}
+    fixture['replies'][4] = {'status': 401}
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged, reason = _verify_canned_tail(fixture, transport, concurrency_bound=2)
+    assert (staged, reason) == (None, 'authorization_rejected')
+    assert transport.batch_calls == [[2, 4]]
+
+    # The same batch with a token error reports the expiry instead.
+    fixture = _canned_direct_tail(row_count=7, page_size=2)
+    fixture['replies'][2] = {'status': 200, 'raw': '{"IsSuccessful": true}'}
+    fixture['replies'][4] = {'error': 'token_expired'}
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged, reason = _verify_canned_tail(fixture, transport, concurrency_bound=2)
+    assert (staged, reason) == (None, 'token_expired')
+
+    # Without a terminal outcome the ordinary defect still degrades.
+    fixture = _canned_direct_tail(row_count=7, page_size=2)
+    fixture['replies'][2] = {'status': 200, 'raw': '{"IsSuccessful": true}'}
+    fixture['replies'][4] = {'status': 503}
+    transport = _CannedReplyTransport(fixture['replies'])
+    staged, reason = _verify_canned_tail(fixture, transport, concurrency_bound=2)
+    assert (staged, reason) == (None, 'body_digest_mismatch')

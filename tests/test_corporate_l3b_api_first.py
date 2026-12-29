@@ -101,6 +101,15 @@ class ApiFixture(Fixture):
                                      body=wire({'Data': rows, 'TotalRecords': 12}))
             query = req.post_data_json
             if query['Rows'] > 10:
+                if self.api_mode == 'probe_100_bad' and query['Rows'] == 100 and query['First'] == 0:
+                    # A rejected probe: same rows, but a total that cannot
+                    # match the verified seed's paged total.
+                    return route.fulfill(content_type='application/json',
+                        body=wire({'Data': self.source_rows[:100], 'TotalRecords': 999}))
+                if self.api_mode == 'probe_all_bad':
+                    return route.fulfill(content_type='application/json',
+                        body=wire({'Data': self.source_rows[query['First']:query['First'] + query['Rows']],
+                                   'TotalRecords': 999}))
                 # A verified probe may ask for a larger page; keep the first rows and total.
                 rows = self.source_rows[query['First']:query['First'] + query['Rows']]
                 return route.fulfill(content_type='application/json',
@@ -933,5 +942,69 @@ def test_l3b_api_auth_rejection_keeps_refusal_when_binding_changes(
             assert post_auth_guards == []
         assert fixture.direct == [10]
         assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('mode,reads,rejected_sizes', [
+    ('ok', [(0, 10), (0, 100), (100, 100)], []),
+    ('probe_100_bad', [(0, 10), (0, 50), (50, 50), (100, 50)], [100]),
+    ('probe_all_bad', [(0, 10)] + [(first, 10) for first in range(10, 120, 10)], [100, 50]),
+])
+def test_native_probe_adoption_fallback_and_replay(browser, monkeypatch, tmp_path,
+                                                   mode, reads, rejected_sizes):
+    """End-to-end probe promotion: an adopted 100/50 plan keeps original
+    custody and replays; a failed probe falls back (100→50, 100→10) and stays
+    rejected negative evidence, never a published page or dependency."""
+    fixture = ApiFixture(browser, monkeypatch, mode, total=120)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                               tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                approved_digest=fixture.pins[ASSET])
+            manifest = capture.drain()
+            assert forms is not None and manifest['complete'], manifest.get('reasons')
+            assert fixture.unexpected == []
+            # Every direct read in dispatch order: each rejected probe read,
+            # then the adopted plan's tail pages.
+            assert fixture.direct == [0] * len(rejected_sizes) + [
+                first for first, _ in reads[1:]]
+            proof = forms[1]['projection']
+            # An adopted plan keeps the seed as the single explicit
+            # dependency; a whole-return 10-row fallback publishes with no
+            # dependency and the failed probes stay rejected negative
+            # evidence.
+            adopted_plan = any(rows != 10 for _, rows in reads)
+            assert proof['pagination_initialization'] == (
+                [{**request(0), 'Rows': 10}] if adopted_plan else [])
+            assert proof['rejected_probes'] == [
+                {**request(0), 'Rows': size} for size in rejected_sizes]
+            # Original custody: one captured packet per dispatched read, each
+            # byte-equal to the fixture's wire body for its query. A rejected
+            # probe's unconsumed reply is drain-captured after the taken reads.
+            packets = [p for p in capture.iter_bodies() if p['context']['url'] == GRID]
+            assert [(p['context']['request_json']['First'],
+                     p['context']['request_json']['Rows']) for p in packets] == (
+                reads + [(0, size) for size in rejected_sizes])
+            for packet in packets:
+                query = packet['context']['request_json']
+                expected_total = 999 if query['Rows'] != 10 and query['First'] == 0 and (
+                    query['Rows'] in rejected_sizes) else 120
+                assert packet['body'] == wire({'Data': fixture.source_rows[
+                    query['First']:query['First'] + query['Rows']],
+                    'TotalRecords': expected_total})
+            result = adapt_corporate_detail(iter(capture.iter_bodies()), fixture.record,
+                                            corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            section, = [s for s in result['sections'] if s['name'] == 'L3']
+            assert section['tables'][1]['body_row_count'] == 120
+            fixture.record['detail_url'] = DETAIL
+            replay = adapt_corporate_detail(
+                checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE),
+                fixture.record, corpus.SCOPE, forms)
+            assert replay['sections'] == result['sections']
+            assert replay['provenance'] == result['provenance']
     finally:
         fixture.close()

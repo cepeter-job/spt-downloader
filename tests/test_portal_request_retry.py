@@ -245,3 +245,66 @@ def test_send_with_retry_stop_during_backoff_wait():
         send_with_retry(lambda _r: {'status': 503, 'retryAfterMs': 30000}, {'retry': True},
                         sleep=sleeps.append, check_cancel=check)
     assert sleeps and max(sleeps) <= 0.05
+
+
+def test_rate_limit_count_above_capacity_drains_in_refills(monkeypatch):
+    # count=4 at RPS=1 (capacity 1.0) must complete by draining successive
+    # refills, never deadlock waiting for a burst the bucket cannot hold.
+    import coretax_portal_request as transport
+
+    clock = _FakeClock()
+    monkeypatch.setattr(transport, 'time', clock)
+    configure_max_rps(1)
+    try:
+        assert rate_limit_acquire(count=4) is True
+        # 4 tokens at 1/s from a 1-token bucket: about 3 refill seconds.
+        assert 2.5 <= clock.now - 100.0 <= 4.0
+    finally:
+        configure_max_rps(0)
+
+
+def test_rate_limit_deadline_stops_the_wait(monkeypatch):
+    import coretax_portal_request as transport
+
+    clock = _FakeClock()
+    monkeypatch.setattr(transport, 'time', clock)
+    configure_max_rps(0.1)
+    try:
+        # Deadline 1 s away: a 9 s refill wait must give up, not block.
+        assert rate_limit_acquire(deadline=clock.now + 1.0) is False
+        assert clock.now - 100.0 <= 1.5
+    finally:
+        configure_max_rps(0)
+
+
+def test_send_with_retry_deadline_bounds_backoff_and_returns_none(monkeypatch):
+    import coretax_portal_request as transport
+
+    configure_max_rps(0)
+    clock = _FakeClock()
+    monkeypatch.setattr(transport, 'time', clock)
+    sleeps = []
+    attempts = []
+
+    def flaky(_request):
+        attempts.append(1)
+        return {'status': 503, 'retryAfterMs': 30000}
+
+    # The 30 s Retry-After is clamped to the deadline; the next dispatch
+    # check returns None instead of dispatching past the budget.
+    assert send_with_retry(flaky, {'retry': True}, sleep=clock.sleep,
+                           check_cancel=lambda: None, deadline=clock.now + 0.2) is None
+    assert len(attempts) == 1
+    assert clock.sleeps and sum(clock.sleeps) <= 0.3 and max(clock.sleeps) <= 0.05
+
+
+def test_send_with_retry_deadline_skips_dispatch_entirely():
+    configure_max_rps(0)
+    attempts = []
+
+    def fetch(_request):
+        attempts.append(1)
+        return {'status': 200, 'json': {}}
+
+    assert send_with_retry(fetch, {'retry': True}, deadline=time.monotonic() - 1) is None
+    assert attempts == []

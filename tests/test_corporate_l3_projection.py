@@ -470,3 +470,90 @@ def test_l3_initialization_partition_historical_checkpoint_replay_without_proof(
 def test_l3_initialization_partition_refuses_unproved_adoptions(proof, requests):
     with pytest.raises(_UnsupportedMetadata):
         l3_slice._l3_initialization_partition(requests, proof)
+
+
+def test_l3_initialization_partition_excludes_rejected_probes():
+    # A failed 100 probe followed by an adopted 50 plan: the rejected probe is
+    # negative evidence in the projection, never a page or a dependency.
+    seed = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}
+    rejected = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 100}
+    pages = [{'ReturnSheetRecordId': 'R', 'First': index * 50, 'Rows': 50}
+             for index in range(2)]
+    published, initialization = l3_slice._l3_initialization_partition(
+        pages + [rejected, seed],
+        {'pagination_initialization': [seed], 'rejected_probes': [rejected]})
+    assert published == pages and initialization == [seed]
+
+
+def test_l3_initialization_partition_legacy_survives_rejected_probe():
+    # A failed probe next to a genuine legacy old-size packet: only the old
+    # packet stays an explicit dependency.
+    old = {'ReturnSheetRecordId': 'R', 'First': 4500, 'Rows': 500}
+    seed = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}
+    rejected = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 100}
+    published, initialization = l3_slice._l3_initialization_partition(
+        [seed, old, rejected],
+        {'pagination_initialization': [old], 'rejected_probes': [rejected]})
+    assert published == [seed] and initialization == [old]
+
+
+def test_l3_initialization_partition_fallback_publishes_only_seed_pages():
+    # A failed probe followed by the 10-row fallback: the rejected probe is
+    # excluded and the canonical 10-row pages publish with no dependency.
+    seed = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}
+    tail = {'ReturnSheetRecordId': 'R', 'First': 10, 'Rows': 10}
+    stray = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 100}
+    published, initialization = l3_slice._l3_initialization_partition(
+        [seed, tail, stray],
+        {'pagination_initialization': [], 'rejected_probes': [stray]})
+    assert published == [seed, tail] and initialization == []
+
+
+def test_l3b_initialization_proof_separates_rejected_probes():
+    # Observer side: a failed 100 probe followed by an adopted 50 plan keeps
+    # the rejected probe as negative evidence, distinct from the seed
+    # dependency and the adopted pages.
+    from coretax_corporate import _l3b_initialization_proof
+
+    seed = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}
+    rejected = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 100}
+    pages = [{'ReturnSheetRecordId': 'R', 'First': index * 50, 'Rows': 50}
+             for index in range(2)]
+    requests = pages + [rejected, seed]
+    # Observation order: the seed first, then the rejected probe, then the
+    # adopted pages. The capture records the adopted probe explicitly.
+    sequences = {json.dumps(seed, sort_keys=True): 2,
+                 json.dumps(rejected, sort_keys=True): 3,
+                 **{json.dumps(q, sort_keys=True): 4 + index for index, q in enumerate(pages)}}
+    proof = _l3b_initialization_proof(requests, sequences, adopted=pages[0])
+    assert proof == {'pagination_initialization': [seed], 'rejected_probes': [rejected]}
+
+    # A legacy old-size packet observed before the seed stays initialization;
+    # a probe-shaped read after the seed without adoption is rejected.
+    old = {'ReturnSheetRecordId': 'R', 'First': 4500, 'Rows': 500}
+    requests = [old, seed, rejected]
+    sequences = {json.dumps(old, sort_keys=True): 2,
+                 json.dumps(seed, sort_keys=True): 3,
+                 json.dumps(rejected, sort_keys=True): 4}
+    proof = _l3b_initialization_proof(requests, sequences)
+    assert proof == {'pagination_initialization': [old], 'rejected_probes': [rejected]}
+
+    # Fully adopted plan: no rejected probes, seed is the only dependency.
+    pages100 = [{'ReturnSheetRecordId': 'R', 'First': index * 100, 'Rows': 100}
+                for index in range(2)]
+    requests = pages100 + [seed]
+    sequences = {json.dumps(seed, sort_keys=True): 2,
+                 **{json.dumps(q, sort_keys=True): 3 + index for index, q in enumerate(pages100)}}
+    assert _l3b_initialization_proof(requests, sequences, adopted=pages100[0]) == {
+        'pagination_initialization': [seed], 'rejected_probes': []}
+
+    # A failed 100 probe followed by the 10-row fallback: the probe is
+    # rejected negative evidence and the 10-row pages stay publishable.
+    tail = [{'ReturnSheetRecordId': 'R', 'First': index * 10, 'Rows': 10}
+            for index in range(1, 3)]
+    requests = tail + [rejected, seed]
+    sequences = {json.dumps(seed, sort_keys=True): 2,
+                 json.dumps(rejected, sort_keys=True): 3,
+                 **{json.dumps(q, sort_keys=True): 4 + index for index, q in enumerate(tail)}}
+    proof = _l3b_initialization_proof(requests, sequences)
+    assert proof == {'pagination_initialization': [], 'rejected_probes': [rejected]}

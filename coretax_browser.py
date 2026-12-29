@@ -40,7 +40,8 @@ from playwright.sync_api import Error as PlaywrightError
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_BROWSER_REQUEST_BATCH,
                                     CORETAX_ORIGIN as ORIGIN, CORETAX_SESSION_PREFIX,
                                     DEFAULT_TRANSPORT_LIMITS, _dgt_code_matches,
-                                    dispose_owned_document, send_with_retry,
+                                    dispose_owned_document, rate_limit_acquire,
+                                    send_with_retry,
                                     trusted_origin as _portal_trusted_origin)
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, cached_year_filters,
@@ -3194,12 +3195,14 @@ class _ListObserverResponseMixin:
         posted = self._grid_request(request, request.url)
         if posted is None:
             return
-        self._calibrate_dgt_code(request)
         if (not self._same_navigation(self.page.url)
                 or posted[TAXPAYER_AGGREGATE_FIELD] != list_taxpayer_id(self.navigation_source)
                 or len(self.pending) >= 128):
             self._fail_navigation()
             return
+        # Calibration only for an admitted same-navigation, same-taxpayer POST;
+        # a foreign or stale request must never set the checksum verdict.
+        self._calibrate_dgt_code(request)
         self.pending[id(request)] = request
 
     def on_request_failed(self, request):
@@ -3392,6 +3395,11 @@ class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
 
         _check_cancel(self.check_cancel)
         if not self._same_document():
+            return None
+        # The shared read ceiling covers the batch dispatch too: one token per
+        # batched read, acquired (in refills, never a deadlock) before the
+        # in-page fan-out so the burst cannot bypass the configured pacing.
+        if not rate_limit_acquire(count=len(requests), check_cancel=self.check_cancel):
             return None
         document = self._document
         try:
@@ -3740,10 +3748,12 @@ def _verified_head_matches(head, records, size):
 
 
 def _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency, check_cancel):
-    """Yield (first, reply) pairs in `firsts` order; bounded in-page fan-out when allowed.
+    """Yield per-batch lists of (first, reply) pairs in `firsts` order.
 
     A malformed batch reply list degrades to per-item failures so the caller's
-    validation reports the same fixed reason the sequential path would."""
+    validation reports the same fixed reason the sequential path would. The
+    batch grouping lets the stager scan every already-dispatched outcome for a
+    terminal auth/expiry failure before degrading on an ordinary defect."""
     if concurrency > 1 and fetch_many is not None:
         for index in range(0, len(firsts), concurrency):
             _check_cancel(check_cancel)
@@ -3751,14 +3761,14 @@ def _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency, check
             replies = fetch_many([query_of(first) for first in batch])
             if not isinstance(replies, list) or len(replies) != len(batch):
                 replies = [None] * len(batch)
-            yield from zip(batch, replies)
+            yield list(zip(batch, replies))
     else:
         for index, first in enumerate(firsts):
             _check_cancel(check_cancel)
             if index and _DIRECT_PAGE_JITTER_MS[1] > 0:
                 # Pacing between direct reads mirrors the DOM path (API-5).
                 time.sleep(random.uniform(*_DIRECT_PAGE_JITTER_MS) / 1000)
-            yield first, fetch(query_of(first))
+            yield [(first, fetch(query_of(first)))]
 
 
 def _stage_verified_direct_page(check_cancel, sequence_base, expected, first, reply, *,
@@ -3880,29 +3890,44 @@ class DirectTailVerification:
 
     def _stage_pages(self, replies, *, records, size, total, taxpayer_id, first_context,
                      timezone, binding, query_of, sequence_base):
-        """Stage verified tail pages; any defect discards the whole tail."""
+        """Stage verified tail pages; any defect discards the whole tail.
+
+        Every reply in an already-dispatched batch is scanned before
+        degrading: a terminal auth/expiry outcome must surface even when an
+        earlier page in the same batch failed for an ordinary reason."""
         staged = []
         staged_bytes = 0
-        for first, reply in replies:
-            try:
-                added, reason = _stage_verified_direct_page(
-                    self._check_cancel, sequence_base, records[first:first + size], first, reply,
-                    size=size, total=total, taxpayer_id=taxpayer_id,
-                    first_context=first_context, timezone=timezone, binding=binding,
-                    query=query_of(first), staged=staged, staged_bytes=staged_bytes)
-            except (JsonSafetyError, UnicodeError):
-                # A malformed reply is a fixed degradation for every adapter.
-                # Cancellation and ownership failures are not malformed replies.
-                return None, 'invalid_response'
-            if reason is not None:
-                if reason == 'token_expired':
-                    # The session ends mid-tail: stop the whole capture, not
-                    # just this partition.
-                    observer = getattr(self._transport, '_observer', None)
-                    if observer is not None:
-                        observer.expiring = True
-                return None, reason
-            staged_bytes += added
+        for batch in replies:
+            defect = None
+            for first, reply in batch:
+                try:
+                    added, reason = _stage_verified_direct_page(
+                        self._check_cancel, sequence_base, records[first:first + size], first, reply,
+                        size=size, total=total, taxpayer_id=taxpayer_id,
+                        first_context=first_context, timezone=timezone, binding=binding,
+                        query=query_of(first), staged=staged, staged_bytes=staged_bytes)
+                except (JsonSafetyError, UnicodeError):
+                    # A malformed reply is a fixed degradation for every adapter.
+                    # Cancellation and ownership failures are not malformed replies.
+                    defect = defect or 'invalid_response'
+                    continue
+                if reason is None:
+                    staged_bytes += added
+                else:
+                    defect = defect or reason
+            if defect is None:
+                continue
+            terminal = next((reason for reason in map(_direct_failure_reason,
+                                 (reply for _, reply in batch))
+                             if reason in ('authorization_rejected', 'token_expired')), None)
+            reason = terminal or defect
+            if reason == 'token_expired':
+                # The session ends mid-tail: stop the whole capture, not
+                # just this partition.
+                observer = getattr(self._transport, '_observer', None)
+                if observer is not None:
+                    observer.expiring = True
+            return None, reason
         return staged, 'exact_match'
 
 
@@ -3921,7 +3946,7 @@ def _direct_failure_reason(reply):
         return 'byte_budget'
     if type(reply.get('status')) is int:
         status = reply['status']
-        if status == 401:
+        if status in (401, 403):
             return 'authorization_rejected'
         if status == 429 or 500 <= status <= 599:
             return 'request_failed'
