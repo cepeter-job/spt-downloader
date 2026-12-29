@@ -37,6 +37,9 @@ from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, KKP_EWS_OUTPUT_FOLDER, kkp_ews_
 _MAX_MYTASK_PAGES = 20
 _MAX_MYTASK_CASES = 500
 _MAX_MYTASK_PAGE_SIZE = 100
+_MYTASK_BYTE_LIMIT = 4 * 1024 * 1024
+_SUMMARY_BYTE_LIMIT = 8 * 1024 * 1024
+_MYTASK_URL = f'{EWS_ORIGIN}/mytask'
 _MAX_WORKBOOK_BYTES = 128 * 1024 * 1024
 _REQUEST_TIMEOUT_MS = 60_000
 _WORKBOOK_READ_TIMEOUT_MS = 300_000
@@ -689,8 +692,8 @@ _EWS_UPLOAD = r"""async ({caseUrl, fileBase64, filename, id, field, statusUpdate
 }"""
 
 
-_EWS_MYTASK = r"""async ({page, pageSize, timeout}) => {
-    if (location.pathname !== '/mytask') return {error: 'case_binding'};
+_EWS_MYTASK = r"""async ({caseUrl, page, pageSize, byteLimit, timeout}) => {
+    if (location.href !== caseUrl) return {error: 'case_binding'};
     let token;
     try {
         const cookie = document.cookie.split('; ').find(value => value.startsWith('DJP-ACCESS-TOKEN='));
@@ -701,7 +704,7 @@ _EWS_MYTASK = r"""async ({page, pageSize, timeout}) => {
     if (!token || token.length > 16384 || /[\x00-\x1f\x7f]/.test(token)) return {error: 'session'};
     const url = new URL('/api/v1/my-task?page=' + page + '&pageSize=' + pageSize + '&filtered=[]', location.origin);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
+    let timer = setTimeout(() => controller.abort(), timeout);
     try {
         const response = await fetch(url, {method: 'GET', redirect: 'manual', credentials: 'same-origin',
             cache: 'no-store', signal: controller.signal, headers: {Authorization: token, Accept: 'application/json'}});
@@ -709,8 +712,24 @@ _EWS_MYTASK = r"""async ({page, pageSize, timeout}) => {
         if (response.url !== url.href || response.redirected || response.type === 'opaqueredirect') {
             return {error: 'response'};
         }
-        if (response.status !== 200) return {error: 'response'};
-        const data = await response.json();
+        if (response.status !== 200 || !response.body) return {error: 'response'};
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > byteLimit) {
+                await reader.cancel();
+                return {error: 'size'};
+            }
+            chunks.push(value);
+        }
+        if (controller.signal.aborted) return {error: 'transport'};
+        if (location.href !== caseUrl) return {error: 'case_binding'};
+        if (!total) return {error: 'response'};
+        const data = JSON.parse(await new Blob(chunks).text());
         return {
             result: Array.isArray(data?.result)
                 ? data.result.map(item => ({caseID: item?.caseID, caseId: item?._id,
@@ -726,8 +745,8 @@ _EWS_MYTASK = r"""async ({page, pageSize, timeout}) => {
     }
 }"""
 
-_EWS_CASE_SUMMARY = r"""async ({caseId, timeout}) => {
-    if (location.pathname !== '/mytask') return {error: 'case_binding'};
+_EWS_CASE_SUMMARY = r"""async ({caseUrl, path, byteLimit, timeout}) => {
+    if (location.href !== caseUrl) return {error: 'case_binding'};
     let token;
     try {
         const cookie = document.cookie.split('; ').find(value => value.startsWith('DJP-ACCESS-TOKEN='));
@@ -736,9 +755,9 @@ _EWS_CASE_SUMMARY = r"""async ({caseId, timeout}) => {
         return {error: 'session'};
     }
     if (!token || token.length > 16384 || /[\x00-\x1f\x7f]/.test(token)) return {error: 'session'};
-    const url = new URL('/api/v1/detail-assignment/' + encodeURIComponent(caseId), location.origin);
+    const url = new URL(path, location.origin);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
+    let timer = setTimeout(() => controller.abort(), timeout);
     try {
         const response = await fetch(url, {method: 'GET', redirect: 'manual', credentials: 'same-origin',
             cache: 'no-store', signal: controller.signal, headers: {Authorization: token, Accept: 'application/json'}});
@@ -746,12 +765,30 @@ _EWS_CASE_SUMMARY = r"""async ({caseId, timeout}) => {
         if (response.url !== url.href || response.redirected || response.type === 'opaqueredirect') {
             return {error: 'response'};
         }
-        if (response.status !== 200) return {error: 'response'};
-        const data = await response.json();
+        if (response.status !== 200 || !response.body) return {error: 'response'};
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > byteLimit) {
+                await reader.cancel();
+                return {error: 'size'};
+            }
+            chunks.push(value);
+        }
+        if (controller.signal.aborted) return {error: 'transport'};
+        if (location.href !== caseUrl) return {error: 'case_binding'};
+        if (!total) return {error: 'response'};
+        const data = JSON.parse(await new Blob(chunks).text());
         const result = data?.result;
         const files = result?.excelfiles?.ewsfiles;
         return {
+            caseID: result?.caseID ?? null,
             taxpayerName: result?.taxpayer?.taxpayerName ?? null,
+            tin: result?.taxpayer?.tin ?? null,
             taxYear: result?.wpfiles?.taxYear ?? null,
             workbookYears: Array.isArray(files) && files.length <= 2000
                 ? files.map(file => file?.taxYear ?? null)
@@ -1215,32 +1252,42 @@ def _my_task_year(reply):
         if 1900 <= value <= 2100:
             return str(value)
     years = reply.get('workbookYears')
-    if isinstance(years, list) and years and len(set(years)) == 1:
-        value = years[0]
-        if type(value) is int and 1900 <= value <= 2100:
-            return str(value)
+    if (isinstance(years, list) and years
+            and all(value is None or type(value) is int for value in years)):
+        distinct = {value for value in years if value is not None}
+        if len(distinct) == 1:
+            value = next(iter(distinct))
+            if 1900 <= value <= 2100:
+                return str(value)
     return None
 
 
 def _my_task_case_refs(page, page_size, check_cancel):
     cases, seen = [], set()
-    total_pages, number = 1, 1
+    total_pages, total_rows, number = 1, None, 1
     while number <= total_pages:
         if number > _MAX_MYTASK_PAGES:
             raise EwsRefused('my_task')
         reply = _my_task_reply(page, _EWS_MYTASK, {
-            'page': number, 'pageSize': page_size, 'timeout': _REQUEST_TIMEOUT_MS,
+            'caseUrl': _MYTASK_URL, 'page': number, 'pageSize': page_size,
+            'byteLimit': _MYTASK_BYTE_LIMIT, 'timeout': _REQUEST_TIMEOUT_MS,
         }, check_cancel)
-        total_pages = reply.get('totalPages')
-        rows = reply.get('result')
-        if (type(total_pages) is not int or not 0 <= total_pages <= _MAX_MYTASK_PAGES
+        pages, rows = reply.get('totalPages'), reply.get('result')
+        count = reply.get('totalRows')
+        if (type(pages) is not int or not 0 <= pages <= _MAX_MYTASK_PAGES
+                or type(count) is not int or not 0 <= count <= _MAX_MYTASK_CASES
                 or not isinstance(rows, list) or len(rows) > page_size
-                or (total_pages == 0 and rows)):
+                or (pages == 0 and rows) or (total_pages > 1 and pages != total_pages)
+                or (total_rows is not None and count != total_rows)):
             raise EwsRefused('my_task')
-        if total_pages == 0:
-            break
+        total_pages, total_rows = max(pages, 1), count
+        expected = page_size if number < total_pages else max(count - (total_pages - 1) * page_size, 0)
+        if len(rows) != expected:
+            raise EwsRefused('my_task')
         for row in rows:
-            if not isinstance(row, dict):
+            if (not isinstance(row, dict) or not isinstance(row.get('caseStatus'), str)
+                    or not row['caseStatus'].strip() or len(row['caseStatus']) > 64
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in row['caseStatus'])):
                 raise EwsRefused('my_task')
             url = _my_task_case_url(row.get('caseID'), row.get('caseId'))
             if url in seen:
@@ -1255,7 +1302,13 @@ def _my_task_case_refs(page, page_size, check_cancel):
     return cases
 
 
-def _my_task_option(url, doc_number, reply):
+def _my_task_option(url, doc_number, reply, case_uuid):
+    if (not isinstance(reply.get('caseID'), str)
+            or reply['caseID'].casefold() != case_uuid.casefold()):
+        return None
+    tin = reply.get('tin')
+    if not isinstance(tin, str) or not re.fullmatch(r'[0-9]{16}', tin.strip()):
+        return None
     name, year = reply.get('taxpayerName'), _my_task_year(reply)
     if (not isinstance(name, str) or not name.strip() or len(name.strip()) > 256
             or any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in name)
@@ -1264,7 +1317,7 @@ def _my_task_option(url, doc_number, reply):
     if (not isinstance(doc_number, str) or len(doc_number) > 64
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in doc_number)):
         doc_number = ''
-    return {'url': url, 'taxpayer_name': name.strip(), 'tax_year': year,
+    return {'url': url, 'tin': tin.strip(), 'taxpayer_name': name.strip(), 'tax_year': year,
             'case_number': doc_number.strip()}
 
 
@@ -1275,9 +1328,10 @@ def list_my_task_cases(page, check_cancel, *, page_size=_MAX_MYTASK_PAGE_SIZE):
         check_cancel()
         case = EwsCase.parse(url)
         reply = _my_task_reply(page, _EWS_CASE_SUMMARY, {
-            'caseId': case.case_id, 'timeout': _REQUEST_TIMEOUT_MS,
+            'caseUrl': _MYTASK_URL, 'path': case.detail_path,
+            'byteLimit': _SUMMARY_BYTE_LIMIT, 'timeout': _REQUEST_TIMEOUT_MS,
         }, check_cancel)
-        option = _my_task_option(url, doc_number, reply)
+        option = _my_task_option(url, doc_number, reply, case.case_uuid)
         if option is not None:
             options.append(option)
     if not options:
@@ -1296,9 +1350,21 @@ def _select_case(requests, cases, progress):
     url = reply['case']
     if not url:
         return None
-    if url not in {item['url'] for item in cases}:
+    for item in cases:
+        if item['url'] == url:
+            return EwsCase.parse(url), item
+    raise EwsRefused('selection')
+
+
+def _verify_selected_scope(scope, option):
+    """Bind the verified case scope to the metadata shown in the selection list."""
+    npwp, _, name = scope.parent.name.partition(' - ')
+    try:
+        expected_name = safe_taxpayer_name(option['taxpayer_name'])
+    except ValueError:
+        raise EwsRefused('selection') from None
+    if npwp != option['tin'] or name != expected_name or scope.name != option['tax_year']:
         raise EwsRefused('selection')
-    return EwsCase.parse(url)
 
 
 def _package_xml(archive, name, maximum):
@@ -1834,11 +1900,12 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             cases = list_my_task_cases(page, check_cancel)
             guard.boundary_event('verified')
             guard.boundary = 'selection'
-            case = _select_case(requests, cases, progress)
-            if case is None:
+            selected = _select_case(requests, cases, progress)
+            if selected is None:
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unduhan KKP EWS dihentikan.')
                 return 4
+            case, option = selected
             guard.boundary = 'case_open'
             open_ews_case(page, case, account, guard.login_required, check_cancel,
                           wait_seconds=20 if headless else 300, allow_manual=not headless)
@@ -1849,6 +1916,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             guard.boundary_event('verified')
             guard.boundary = 'metadata'
             scope = reader.case_scope(downloads_folder(), inventory=inventory)
+            _verify_selected_scope(scope, option)
             guard.boundary_event('verified')
             guard.boundary = 'publication'
             unblock_failed = 0
@@ -1911,11 +1979,12 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
             cases = list_my_task_cases(page, check_cancel)
             guard.boundary_event('verified')
             guard.boundary = 'selection'
-            case = _select_case(requests, cases, progress)
-            if case is None:
+            selected = _select_case(requests, cases, progress)
+            if selected is None:
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unggahan KKP EWS dihentikan.')
                 return 4
+            case, option = selected
             guard.boundary = 'case_open'
             open_ews_case(page, case, account, guard.login_required, check_cancel,
                           wait_seconds=20 if headless else 300, allow_manual=not headless)
@@ -1927,6 +1996,7 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
             guard.boundary = 'metadata'
             downloads = downloads_folder()
             scope = reader.case_scope(downloads, inventory=inventory)
+            _verify_selected_scope(scope, option)
             guard.boundary_event('verified')
             guard.boundary = 'upload_preflight'
             uploads, status_update, field_name = plan_ews_uploads(

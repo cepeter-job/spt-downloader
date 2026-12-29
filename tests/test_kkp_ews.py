@@ -33,8 +33,8 @@ CASE_ID = '0123456789abcdef01234567'
 URL = f'https://ews.intranet.pajak.go.id/mytask/{CASE_UUID}?caseId={CASE_ID}'
 BADAN = '=Audit Résumé + A&B.xlsm'
 PPH21 = 'KKP PPh 21 (01).xlsm'
-MY_TASK_OPTION = {'url': URL, 'taxpayer_name': 'Synthetic WP', 'tax_year': '2025',
-                  'case_number': 'C001'}
+MY_TASK_OPTION = {'url': URL, 'tin': '0000000000000001', 'taxpayer_name': 'Synthetic WP',
+                  'tax_year': '2025', 'case_number': 'C001'}
 
 
 class _CaseChannel:
@@ -53,10 +53,10 @@ class _CaseChannel:
         return {'overwrite': self.overwrite}
 
 
-def _fake_my_task(monkeypatch, url=URL):
+def _fake_my_task(monkeypatch, url=URL, **overrides):
     monkeypatch.setattr(kkp_ews, 'open_ews_mytask', lambda *args, **kwargs: None)
     monkeypatch.setattr(kkp_ews, 'list_my_task_cases', lambda page, check: [
-        {**MY_TASK_OPTION, 'url': url}])
+        {**MY_TASK_OPTION, 'url': url, **overrides}])
 
 
 def _scope(downloads):
@@ -269,7 +269,7 @@ def test_browser_uses_the_bound_case_and_original_download_api(context, tmp_path
         return context
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: tmp_path)
-    _fake_my_task(monkeypatch)
+    _fake_my_task(monkeypatch, tax_year='2024')
     assert kkp_ews.run_kkp_ews(
         {'account': '', 'unblock': False}, tmp_path / 'workspace', 'b' * 32, 'msedge',
         events.append, lambda: None, headless=headless, playwright_factory=lambda: nullcontext(engine),
@@ -361,7 +361,7 @@ def test_worker_resolves_year_before_download(context, tmp_path, monkeypatch, ca
     monkeypatch.setattr(kkp_ews, 'downloads_folder', lambda: downloads)
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *args, **kwargs: context))
     events = []
-    _fake_my_task(monkeypatch)
+    _fake_my_task(monkeypatch, tax_year=str(year) if year else '2025')
     status = kkp_ews.run_kkp_ews(
         {'account': '', 'unblock': False}, tmp_path / 'workspace', 'b' * 32, 'msedge',
         events.append, lambda: None, headless=False, playwright_factory=lambda: nullcontext(engine),
@@ -649,10 +649,13 @@ def test_controller_validates_case_selection_request_and_reply(tmp_path):
     controller.job_id, controller.operation, controller.active = job_id, 'kkp_ews', True
     controller._cancel, controller._terminal = threading.Event(), None
     controller.process = SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
-    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, {'cases': [MY_TASK_OPTION]})
+    _write_message(tmp_path / 'jobs' / job_id, job_id, request_id,
+                   {'cases': [{key: MY_TASK_OPTION[key]
+                               for key in ('url', 'taxpayer_name', 'tax_year', 'case_number')}]})
     controller._pending_request = (job_id, 'case', request_id)
     event = {'job_id': job_id, 'type': 'case_required', 'request_id': request_id}
-    assert controller.read_request(event) == {'cases': [MY_TASK_OPTION]}
+    assert controller.read_request(event) == {'cases': [
+        {key: MY_TASK_OPTION[key] for key in ('url', 'taxpayer_name', 'tax_year', 'case_number')}]}
     assert controller.respond('case', request_id, {'case': URL}) is True
     assert json.loads(controller.process.stdin.getvalue()) == {
         'job_id': job_id, 'command': 'case', 'request_id': request_id}
@@ -660,6 +663,47 @@ def test_controller_validates_case_selection_request_and_reply(tmp_path):
         controller._case_reply_count({'cases': [MY_TASK_OPTION]}, {'case': URL.replace(CASE_ID, 'a' * 24)})
     with pytest.raises(ValueError, match='Case selection request is invalid'):
         jobs._case_request_cases({'cases': [{**MY_TASK_OPTION, 'tax_year': '25'}]})
+
+
+def test_worker_dispatches_case_and_overwrite_commands_for_downloader(tmp_path, monkeypatch, capsys):
+    import threading
+    from spt_desktop import worker as worker_module
+
+    job = 'k' * 32
+    lines = iter([
+        json.dumps({'job_id': job, 'command': 'start'}) + '\n',
+        json.dumps({'job_id': job, 'command': 'case', 'request_id': 'a' * 32}) + '\n',
+        json.dumps({'job_id': job, 'command': 'overwrite', 'request_id': 'b' * 32}) + '\n',
+    ])
+    release = threading.Event()
+    forwarded = []
+
+    def readline(limit):
+        try:
+            return next(lines)
+        except StopIteration:
+            release.wait(5)
+            return ''
+
+    class Channel:
+        def respond(self, kind, request_id):
+            forwarded.append((kind, request_id))
+            return True
+
+    def run(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory,
+            requests):
+        assert isinstance(requests, Channel)
+        return 0
+
+    monkeypatch.setattr(worker_module.sys, 'stdin', SimpleNamespace(readline=readline))
+    monkeypatch.setattr(worker_module, 'Requests',
+                        lambda folder, job_id, emit, check_cancel: Channel())
+    monkeypatch.setattr(worker_module, 'run_kkp_ews', run)
+    try:
+        assert worker_module.main(['--kkp-ews', '--root', str(tmp_path), '--job-id', job]) == 0
+    finally:
+        release.set()
+    assert forwarded == [('case', 'a' * 32), ('overwrite', 'b' * 32)]
 
 
 def test_my_task_scan_reads_active_cases_and_verified_taxpayer_year(context):
@@ -686,12 +730,14 @@ def test_my_task_scan_reads_active_cases_and_verified_taxpayer_year(context):
             }), content_type='application/json')
         elif parts.path == f'/api/v1/detail-assignment/{CASE_ID}':
             route.fulfill(body=json.dumps({'result': {
+                'caseID': CASE_UUID,
                 'taxpayer': {'tin': '0000000000000001', 'taxpayerName': 'Synthetic WP'},
                 'wpfiles': {'taxYear': '2025'},
                 'excelfiles': {'ewsfiles': [{'taxYear': 2025}]},
             }}), content_type='application/json')
         elif parts.path == '/api/v1/detail-assignment/111111111111111111111111':
             route.fulfill(body=json.dumps({'result': {
+                'caseID': '22222222-3333-4444-8555-666666666666',
                 'taxpayer': {'tin': '0000000000000002', 'taxpayerName': '  '},
                 'wpfiles': {'taxYear': '2024'},
                 'excelfiles': {'ewsfiles': [{'taxYear': 2024}]},
@@ -731,6 +777,114 @@ def test_my_task_scan_refuses_empty_and_invalid_lists():
         kkp_ews.list_my_task_cases(Page({'error': 'case_binding'}), lambda: None)
 
 
+def test_my_task_scan_refuses_pagination_drift_and_malformed_years():
+    class Page:
+        def __init__(self, replies):
+            self.replies = list(replies)
+
+        def evaluate(self, script, payload):
+            return self.replies.pop(0)
+
+    def row(case_id, uuid=CASE_UUID):
+        return {'caseID': uuid, 'caseId': case_id, 'caseStatus': 'WORKING PAPER READY',
+                'assignmentDocNumber': 'C001'}
+
+    def summary(*, uuid=CASE_UUID, tin='0000000000000001', name='Synthetic WP',
+                year='2025', workbook=(2025,)):
+        return {'caseID': uuid, 'tin': tin, 'taxpayerName': name, 'taxYear': year,
+                'workbookYears': list(workbook)}
+
+    # Genuine multipage scan keeps both verified cases.
+    page = Page([
+        {'result': [row(CASE_ID), row('b' * 24, '22222222-3333-4444-8555-666666666666')],
+         'totalPages': 2, 'totalRows': 3},
+        {'result': [row('c' * 24, '33333333-4444-5555-8666-777777777777')],
+         'totalPages': 2, 'totalRows': 3},
+        summary(),
+        summary(uuid='22222222-3333-4444-8555-666666666666', tin='0000000000000002', name='Other WP'),
+        summary(uuid='33333333-4444-5555-8666-777777777777', tin='0000000000000003', name='Third WP'),
+    ])
+    options = kkp_ews.list_my_task_cases(page, lambda: None, page_size=2)
+    assert [option['tin'] for option in options] == ['0000000000000001', '0000000000000002',
+                                                     '0000000000000003']
+
+    # A second page that drops the promised rows can never look verified.
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [row(CASE_ID)], 'totalPages': 2, 'totalRows': 2},
+            {'result': [], 'totalPages': 0, 'totalRows': 2},
+        ]), lambda: None, page_size=1)
+    # A changed totalRows between pages is a drift refusal.
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(Page([
+            {'result': [row(CASE_ID)], 'totalPages': 2, 'totalRows': 2},
+            {'result': [row('b' * 24)], 'totalPages': 2, 'totalRows': 3},
+        ]), lambda: None, page_size=1)
+    # A summary with a mismatched case identity is never offered.
+    page = Page([
+        {'result': [row(CASE_ID)], 'totalPages': 1, 'totalRows': 1},
+        summary(uuid='99999999-9999-9999-8999-999999999999'),
+    ])
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(page, lambda: None)
+    # Non-integer workbook years cannot establish the fallback year.
+    page = Page([
+        {'result': [row(CASE_ID)], 'totalPages': 1, 'totalRows': 1},
+        summary(year=None, workbook=['2025']),
+    ])
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(page, lambda: None)
+
+
+def test_worker_refuses_scope_that_disagrees_with_selected_case(tmp_path, monkeypatch):
+    option = {**MY_TASK_OPTION, 'taxpayer_name': 'Other WP', 'tax_year': '2024'}
+    monkeypatch.setattr(kkp_ews, 'open_ews_mytask', lambda *args, **kwargs: None)
+    monkeypatch.setattr(kkp_ews, 'open_ews_case', lambda *args, **kwargs: None)
+    monkeypatch.setattr(kkp_ews, 'list_my_task_cases', lambda page, check: [option])
+    monkeypatch.setattr(EwsReader, 'inventory', lambda reader: _case([]))
+    monkeypatch.setattr(EwsReader, 'case_scope', lambda reader, downloads, *, inventory: _scope(tmp_path))
+    page = SimpleNamespace()
+    context_stub = SimpleNamespace(pages=[page], close=lambda: None)
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: context_stub))
+    events = []
+    assert kkp_ews.run_kkp_ews(
+        {'account': '', 'unblock': False}, tmp_path / 'workspace', '7' * 32, 'msedge',
+        events.append, lambda: None, headless=True, playwright_factory=lambda: nullcontext(engine),
+        requests=_CaseChannel(),
+    ) == 3
+    terminal = events[-1]
+    assert terminal['status'] == 'BLOCKED' and terminal['output'] is None
+    assert not (tmp_path / '0000000000000001 - Synthetic WP' / '2025' / 'KKP EWS').exists()
+
+
+def test_my_task_reads_refuse_oversized_and_redirected_responses(context):
+    context.add_cookies([{'name': 'DJP-ACCESS-TOKEN', 'value': 'synthetic', 'url': kkp_ews.EWS_ORIGIN + '/'}])
+    huge = 'x' * (kkp_ews._MYTASK_BYTE_LIMIT + 1)
+
+    def serve(route):
+        request = route.request
+        parts = urlsplit(request.url)
+        if parts.path == '/mytask':
+            route.fulfill(body='<main>My Tasks</main>', content_type='text/html')
+        elif parts.path == '/api/v1/my-task' and 'redirect' in (request.headers.get('x-synthetic') or ''):
+            route.fulfill(status=302, headers={'Location': '/elsewhere'})
+        elif parts.path == '/api/v1/my-task':
+            route.fulfill(body=json.dumps({'result': [], 'totalPages': 0, 'totalRows': 0}) + huge,
+                          content_type='application/json')
+        else:
+            route.abort()
+
+    context.route('**/*', serve)
+    page = context.new_page()
+    page.goto(f'{kkp_ews.EWS_ORIGIN}/mytask', wait_until='domcontentloaded')
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(page, lambda: None)
+    page.route('**/api/v1/my-task*',
+               lambda route: route.fulfill(status=302, headers={'Location': '/elsewhere'}))
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews.list_my_task_cases(page, lambda: None)
+
+
 def test_select_case_accepts_only_scanned_url_and_handles_cancel():
     options = [MY_TASK_OPTION]
     progress = SimpleNamespace(percent=0)
@@ -745,8 +899,9 @@ def test_select_case_accepts_only_scanned_url_and_handles_cancel():
             return self.reply
 
     channel = Channel({'case': URL})
-    assert kkp_ews._select_case(channel, options, progress) == EwsCase.parse(URL)
-    assert channel.asked == [('case', {'cases': options})]
+    assert kkp_ews._select_case(channel, options, progress) == (EwsCase.parse(URL), options[0])
+    assert channel.asked == [('case', {'cases': [
+        {key: options[0][key] for key in ('url', 'taxpayer_name', 'tax_year', 'case_number')}]})]
     assert kkp_ews._select_case(Channel({'case': ''}), options, progress) is None
     with pytest.raises(EwsRefused, match='selection'):
         kkp_ews._select_case(Channel({'case': URL.replace(CASE_ID, 'a' * 24)}), options, progress)
@@ -1892,8 +2047,7 @@ def test_worker_ews_replacement_consent_uses_the_private_channel(tmp_path, monke
             return []
 
         def case_scope(self, downloads, inventory=None):
-            return {'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
-                    'taxpayer_name': 'Synthetic WP'}
+            return _scope(Path(downloads))
 
         def save(self, name, destination):
             raise AssertionError('collect_ews is stubbed')
