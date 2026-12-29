@@ -98,7 +98,7 @@ def _retry_delay_ms(reply, attempt):
     after = reply.get('retryAfterMs')
     if type(after) in (int, float) and 0 <= after <= _MAX_RETRY_AFTER_MS:
         return int(after)
-    return min(250 * (2 ** attempt), 4000) + random.randint(0, 100)
+    return min(250 * (2 ** attempt), 4000) + random.randint(0, 100)  # nosec B311
 
 
 def _outcome_kind(reply):

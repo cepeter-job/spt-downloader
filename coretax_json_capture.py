@@ -3276,7 +3276,7 @@ class _L3bPagesMixin:
                     return False
                 if index and _L3B_PAGE_JITTER_MS[1] > 0:
                     # Pacing between direct reads mirrors the DOM path (API-5).
-                    _sleep(random.uniform(*_L3B_PAGE_JITTER_MS) / 1000)
+                    _sleep(random.uniform(*_L3B_PAGE_JITTER_MS) / 1000)  # nosec B311
                 remaining = int((deadline - time.monotonic()) * 1000)
                 if remaining <= 0:
                     return False

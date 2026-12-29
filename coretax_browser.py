@@ -3792,7 +3792,7 @@ def _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency, check
             _check_cancel(check_cancel)
             if index and _DIRECT_PAGE_JITTER_MS[1] > 0:
                 # Pacing between direct reads mirrors the DOM path (API-5).
-                time.sleep(random.uniform(*_DIRECT_PAGE_JITTER_MS) / 1000)
+                time.sleep(random.uniform(*_DIRECT_PAGE_JITTER_MS) / 1000)  # nosec B311
             yield [(first, fetch(query_of(first)))]
 
 
