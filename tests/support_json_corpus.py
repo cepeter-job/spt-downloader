@@ -65,6 +65,25 @@ def selected_record():
                                 'taxpayer_id': TAXPAYER_ID, 'source_url': LIST_URL}}
 
 
+class HeldDetailPage:
+    """Live-shaped selected detail page for synthetic whole-record dispatch."""
+
+    def __init__(self, url):
+        self.url = url
+        self.closed = False
+
+    def is_closed(self):
+        return self.closed
+
+
+def held_detail_url(record=None):
+    record = selected_record() if record is None else record
+    fields = record.get('source_fields') or {}
+    return (ORIGIN + '/returnsheets/id-ID/fixture-return/'
+            + fields.get('TaxpayerAggregateIdentifier', TAXPAYER_ID)
+            + '/' + record['record_id'])
+
+
 def current_form():
     return {'TaxType': 'ICT_RCIT', 'IsDraft': False, 'TaxPeriodCode': '01122025',
             'ReturnSheetRecordIdentifier': RECORD_ID,

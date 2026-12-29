@@ -726,6 +726,37 @@ def test_binding_drift_before_drain_fails_closed_without_reading_body(tmp_path):
     assert result['responses'] == []
 
 
+@pytest.mark.parametrize('boundary', ['early', 'mid-drain', 'final'])
+def test_binding_loss_with_observed_component_contradiction_stays_fatal(tmp_path, boundary):
+    module = capture_module()
+    from coretax_json import JsonSafetyError
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    lost_url = DETAIL_URL.replace(RECORD, 'foreign-record')
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page)
+        capture.bind_detail_page(page)
+        if boundary == 'early':
+            capture._component_invalid = True
+            page.url = lost_url
+        else:
+            original_process = capture._process
+            def process(entry, deadline, check_cancel, **kwargs):
+                if boundary == 'mid-drain':
+                    capture._component_invalid = True
+                    page.url = lost_url
+                raw = original_process(entry, deadline, check_cancel, **kwargs)
+                if boundary == 'final':
+                    capture._component_invalid = True
+                    page.url = lost_url
+                return raw
+            capture._process = process
+        with pytest.raises(JsonSafetyError, match='component lifetime changed'):
+            capture.drain()
+    assert not any(context.listeners.values()) and not list(tmp_path.rglob('manifest.json'))
+    assert response.reads == (1 if boundary == 'final' else 0)
+
+
 def test_incomplete_non_binding_custody_still_resolves_bodies(tmp_path):
     # Other incompleteness (e.g. a later body-read failure) keeps custody,
     # hash and privacy checks plus negative identity validation over the

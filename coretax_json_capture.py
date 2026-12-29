@@ -999,6 +999,12 @@ class _CaptureBindingMixin:
 class _ComponentLifetimeMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
+    def _mark_binding_lost(self):
+        # A known component detour or replacement POST stays fatal even when
+        # availability loss also makes the verified binding unusable.
+        if self._component_invalid:
+            raise JsonSafetyError('Observed submitted component lifetime changed')
+        self._reason('binding-lost')
     def begin_readonly_view(self):
         """Called only after the controller inspects one exact View control."""
         self._cancel()
@@ -1782,7 +1788,7 @@ class _CaptureSealingMixin:
         if not self._binding_intact():
             # Binding lost before finalization (redirect/close/navigation):
             # custody is void, never fatal. The caller falls back to DOM.
-            self._reason('binding-lost')
+            self._mark_binding_lost()
             self._counts['pending'] = len(self._requests)
             self._requests.clear()
             return self._finalize_manifest(check_cancel, clock_end=None,
@@ -1791,7 +1797,7 @@ class _CaptureSealingMixin:
         while self._requests:
             self._cancel(check_cancel)
             if not self._binding_intact():
-                self._reason('binding-lost')
+                self._mark_binding_lost()
                 self._counts['pending'] = len(self._requests)
                 break
             if time.monotonic() >= deadline:
@@ -1809,7 +1815,7 @@ class _CaptureSealingMixin:
                     self._cancel(check_cancel)
                     if self._binding_intact():
                         raise
-                    self._reason('binding-lost')
+                    self._mark_binding_lost()
                     self._counts['pending'] = len(self._requests)
                     break
                 continue
@@ -1821,7 +1827,7 @@ class _CaptureSealingMixin:
                     try:
                         self._process(entry, deadline, check_cancel)
                     except BindingLostError:
-                        self._reason('binding-lost')
+                        self._mark_binding_lost()
                         self._counts['pending'] = len(self._requests)
                         self._requests.pop(request, None)
                         break
@@ -1831,7 +1837,7 @@ class _CaptureSealingMixin:
         self._requests.clear()
         self._cancel(check_cancel)
         if not self._binding_intact():
-            self._reason('binding-lost')
+            self._mark_binding_lost()
             return self._finalize_manifest(check_cancel, clock_end=None,
                                            lifetimes=(None, None, None, None, None))
         seen_before_clock = self._seen
@@ -1846,7 +1852,7 @@ class _CaptureSealingMixin:
             l10c_candidate = (self.observe_l10c_lifetime(check_cancel=check_cancel)
                              if self._l10c_requested else None)
         except BindingLostError:
-            self._reason('binding-lost')
+            self._mark_binding_lost()
             return self._finalize_manifest(check_cancel, clock_end=None,
                                            lifetimes=(None, None, None, None, None))
         try:
@@ -1854,7 +1860,7 @@ class _CaptureSealingMixin:
                 lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_candidate,
                 check_cancel=check_cancel)
         except BindingLostError:
-            self._reason('binding-lost')
+            self._mark_binding_lost()
             return self._finalize_manifest(check_cancel, clock_end=None,
                                            lifetimes=(None, None, None, None, None))
         if self._l10c_requested:
@@ -1868,7 +1874,7 @@ class _CaptureSealingMixin:
                     try:
                         l10c_final = self.observe_l10c_lifetime(check_cancel=check_cancel, _final=True)
                     except BindingLostError:
-                        self._reason('binding-lost')
+                        self._mark_binding_lost()
                         return self._finalize_manifest(check_cancel, clock_end=None,
                                                        lifetimes=(None, None, None, None, None))
                     if l10c_final is not None:
@@ -1885,7 +1891,7 @@ class _CaptureSealingMixin:
         self._cancel(check_cancel)
         binding_lost = not self._binding_intact()
         if binding_lost:
-            self._reason('binding-lost')
+            self._mark_binding_lost()
             clock_end = None
             lifetime = l8_lifetime = l7_lifetime = l10b_lifetime = l10c_lifetime = None
         if self._requests or self._seen != seen_before_clock:
