@@ -52,6 +52,17 @@ def _foreign_detail_url(tax):
     return ORIGIN + '/returnsheets/id-ID/synthetic-masa/' + TAXPAYER + '/' + FOREIGN
 
 
+def _detail_source_events(monkeypatch):
+    events = []
+    original = browser.diagnostics.record
+    def record(event, **fields):
+        if event == 'detail.source':
+            events.append(dict(fields))
+        return original(event, **fields)
+    monkeypatch.setattr(browser.diagnostics, 'record', record)
+    return events
+
+
 def collect(monkeypatch, tax, capture, calls, record=None):
     def dom(*args, **kwargs):
         calls.append('dom')
@@ -146,6 +157,7 @@ def test_binding_lost_manifest_never_falls_back_even_at_matching_url(monkeypatch
         return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
                 'attachments': [], 'errors': []}
     monkeypatch.setattr(browser, 'capture_detail', dom)
+    events = _detail_source_events(monkeypatch)
     result = browser._hybrid_detail(_Page(_valid_detail_url(tax)), selected(tax), SCOPE,
                                     None, Capture([packet(tax)], manifest=manifest), 10, None)
     assert calls == []
@@ -156,6 +168,8 @@ def test_binding_lost_manifest_never_falls_back_even_at_matching_url(monkeypatch
     # loss itself is recorded in the capture manifest reasons.
     assert result['detail_source']['source_reason'] == 'forms_unavailable'
     assert 'binding-lost' in result['detail_source']['capture']['reasons']
+    assert [event['source_used'] for event in events] == [result['detail_source']['used']]
+    assert events[0]['source_reason'] == result['detail_source']['source_reason']
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
@@ -169,6 +183,7 @@ def test_binding_lost_manifest_never_reads_dom_of_foreign_page(monkeypatch, tax)
         return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
                 'attachments': [], 'errors': []}
     monkeypatch.setattr(browser, 'capture_detail', dom)
+    events = _detail_source_events(monkeypatch)
     result = browser._hybrid_detail(_Page(_foreign_detail_url(tax)), selected(tax), SCOPE,
                                     None, Capture([packet(tax)], manifest=manifest), 10, None)
     assert calls == []
@@ -177,6 +192,8 @@ def test_binding_lost_manifest_never_reads_dom_of_foreign_page(monkeypatch, tax)
     assert result['detail_source']['used'] == 'none'
     assert result['detail_source']['source_reason'] == 'forms_unavailable'
     assert 'binding-lost' in result['detail_source']['capture']['reasons']
+    assert [event['source_used'] for event in events] == [result['detail_source']['used']]
+    assert events[0]['source_reason'] == result['detail_source']['source_reason']
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
@@ -190,12 +207,15 @@ def test_binding_lost_closed_page_at_matching_url_never_reads_dom(monkeypatch, t
         return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
                 'attachments': [], 'errors': []}
     monkeypatch.setattr(browser, 'capture_detail', dom)
+    events = _detail_source_events(monkeypatch)
     result = browser._hybrid_detail(_Page(_valid_detail_url(tax), closed=True), selected(tax), SCOPE,
                                     None, Capture([packet(tax)], manifest=manifest), 10, None)
     assert calls == []
     assert result['capture_complete'] is False
     assert result['sections'] == []
     assert result['detail_source']['used'] == 'none'
+    assert [event['source_used'] for event in events] == [result['detail_source']['used']]
+    assert events[0]['source_reason'] == result['detail_source']['source_reason']
 
 
 def test_stop_at_hybrid_fallback_boundary_emits_no_reset_and_no_dom(monkeypatch):
@@ -221,33 +241,10 @@ def test_stop_at_hybrid_fallback_boundary_emits_no_reset_and_no_dom(monkeypatch)
     assert resets == [] and calls == []
 
 
-@pytest.mark.parametrize('mode', ['json-first', 'json-only'])
-def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monkeypatch, mode):
-    # True end-to-end sequence through the real collector and capture, in
-    # both modes: record 1's primary body is fully drained and persisted
-    # before binding loss (observe hook runs, then drain holds the body,
-    # then the page navigates away mid-drain). Hybrid refuses DOM;
-    # collect_details persists empty PARTIAL with used='none' + held URL;
-    # end-of-collection reread accepts the replay; record 2 has its own
-    # distinct View URL, primary request/body and observer/PDF fixture and
-    # actually completes. No COMPLETE/sections/attachments may hide under
-    # 'none' on replay.
+def _install_two_record_fixtures(case, monkeypatch, tmp_path, corpus, second, second_url):
     from copy import deepcopy
-    from support_json_hybrid import Scenario
     import support.support_financial_evidence as financial
     import support_browser_protocol as protocol
-    import support_json_corpus as corpus
-    case = Scenario(tmp_path, monkeypatch, mode=mode)
-    second = deepcopy(case.record)
-    second.update(key='synthetic-second', record_id='00000000-0000-4000-8000-000000000004',
-                  list_page=1)
-    second['source_fields'] = {**second['source_fields'],
-                               'RecordId': second['record_id']}
-    second['source_identity'] = {**second['source_identity'],
-                                 'record_id': second['record_id']}
-    case.run['records'].append(second)
-    second_url = (corpus.ORIGIN + '/returnsheets/id-ID/fixture-return/' +
-                  corpus.TAXPAYER_ID + '/' + second['record_id'])
     second_form = corpus.current_form()
     second_form['ReturnSheetRecordIdentifier'] = second['record_id']
     second_request = {'RecordId': second['record_id'], 'OnManualClick': False}
@@ -298,6 +295,9 @@ def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monk
         return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
                 'attachments': [], 'errors': []}
     monkeypatch.setattr(browser, 'capture_detail', dom_any)
+
+
+def _install_binding_loss_hooks(monkeypatch, page_state, corpus):
     foreign_url = corpus.ORIGIN + '/returnsheets/id-ID/foreign/' + corpus.FOREIGN_ID
     state = {'lost': False}
     from coretax_json_capture import DetailJsonCapture
@@ -309,10 +309,59 @@ def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monk
         raw = original_process(self, entry, deadline, check_cancel, **kwargs)
         if not state['lost']:
             state['lost'] = True
-            self._bound.url = foreign_url
+            if page_state == 'closed':
+                self._bound.closed = True
+            else:
+                self._bound.url = foreign_url
         return raw
     monkeypatch.setattr(DetailJsonCapture, '_process', process_then_lose)
+    if page_state == 'matching-url':
+        original_drain = DetailJsonCapture.drain
+        def drain_then_return_to_matching(self, check_cancel=None):
+            manifest = original_drain(self, check_cancel=check_cancel)
+            if state['lost']:
+                self._bound.url = self._bound_url
+            return manifest
+        monkeypatch.setattr(DetailJsonCapture, 'drain', drain_then_return_to_matching)
+
+
+def _collect_binding_loss_case(tmp_path, monkeypatch, mode, page_state):
+    from copy import deepcopy
+    from support_json_hybrid import Scenario
+    import support_json_corpus as corpus
+    case = Scenario(tmp_path, monkeypatch, mode=mode)
+    second = deepcopy(case.record)
+    second.update(key='synthetic-second', record_id='00000000-0000-4000-8000-000000000004',
+                  list_page=1)
+    second['source_fields'] = {**second['source_fields'],
+                               'RecordId': second['record_id']}
+    second['source_identity'] = {**second['source_identity'],
+                                 'record_id': second['record_id']}
+    case.run['records'].append(second)
+    second_url = (corpus.ORIGIN + '/returnsheets/id-ID/fixture-return/' +
+                  corpus.TAXPAYER_ID + '/' + second['record_id'])
+    _install_two_record_fixtures(case, monkeypatch, tmp_path, corpus, second, second_url)
+    _install_binding_loss_hooks(monkeypatch, page_state, corpus)
+    events = _detail_source_events(monkeypatch)
     result = case.collect()
+    return case, second, corpus, result, list(events), second_url
+
+
+@pytest.mark.parametrize('mode', ['json-first', 'json-only'])
+@pytest.mark.parametrize('page_state', ['foreign', 'closed', 'matching-url'])
+def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monkeypatch, mode, page_state):
+    # True end-to-end sequence through the real collector and capture, in
+    # both modes and across foreign, closed and matching-URL binding loss:
+    # record 1's primary body is fully drained and persisted before binding
+    # loss (observe hook runs, then drain holds the body, then binding is
+    # lost mid-drain). Hybrid refuses DOM; collect_details persists empty
+    # PARTIAL with used='none' + held URL; end-of-collection reread accepts
+    # the replay; record 2 has its own distinct View URL, primary
+    # request/body and observer/PDF fixture and actually completes.
+    # Diagnostic source_used must match each persisted checkpoint, and no
+    # COMPLETE/sections/attachments may hide under 'none' on replay.
+    case, second, corpus, result, collected_events, second_url = (
+        _collect_binding_loss_case(tmp_path, monkeypatch, mode, page_state))
     record = result['records'][0]
     assert case.dom_calls == []
     assert record['capture_complete'] is False
@@ -345,6 +394,11 @@ def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monk
     assert restored['sections'] == [] and restored['attachments'] == []
     assert restored['detail_url'] == corpus.FRAME_URL
     assert restored['detail_source']['used'] == 'none'
+    # One diagnostic per record, matching the persisted checkpoint used value.
+    assert len(collected_events) == 2
+    assert [event['source_used'] for event in collected_events] == ['none', 'json']
+    assert collected_events[0]['source_used'] == restored['detail_source']['used'] == 'none'
+    assert collected_events[1]['source_used'] == restored_second['detail_source']['used'] == 'json'
     # No completed payload may hide under 'none' on replay.
     bad = json.loads(checkpoint.read_text(encoding='utf-8'))
     bad['sections'] = [{'name': 'INJECTED'}]

@@ -4938,35 +4938,44 @@ def _detail_source_eligibility(corporate, masa, forms, manifest, decoded):
     return eligible, projection_complete
 
 
-def _refused_hybrid_dom_result(page, record, manifest, audit):
-    """Refuse DOM fallback on closed, foreign or binding-lost detail pages."""
+def _dom_fallback_refusal(page, record, manifest):
+    """Return the DOM-fallback refusal, or None when the live page is safe."""
     page_closed = False
     try:
         page_closed = bool(page.is_closed())
     except Exception:
         page_closed = True
-    binding_lost = 'binding-lost' in manifest.get('reasons', [])
     try:
-        if binding_lost:
+        if 'binding-lost' in manifest.get('reasons', []):
             raise RuntimeError('Detail page binding lost before DOM fallback; refused')
         if page_closed:
             raise RuntimeError('Detail page is closed; DOM fallback refused')
         verify_detail_url(page.url, list_taxpayer_id(record['list_url']),
                           record['record_id'])
     except RuntimeError as exc:
-        audit = {**audit, 'used': 'none'}
-        # Preserve the originally bound attempt URL (manifest detail_url),
-        # never the navigated/foreign live URL: the checkpoint round trip
-        # binds saved detail_url to the held capture manifest exactly.
-        held_url = manifest.get('detail_url') or page.url
-        result = {'sections': [], 'capture_complete': False, 'attachments': [],
-                  'errors': [{'object': 'Detail DOM',
-                              'message': 'Detail page binding lost before DOM fallback; return not recaptured.'}],
-                  'detail_url': held_url,
-                  'detail_source': audit}
-        diagnostics.record('capture.partial', level='WARNING', error=exc)
-        return result
+        return exc
     return None
+
+
+def _hybrid_source_and_refusal(eligible, strict, page, record, manifest, check_cancel):
+    if eligible:
+        return 'json', None
+    _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
+    if strict:
+        return 'none', None
+    refusal = _dom_fallback_refusal(page, record, manifest)
+    return ('none' if refusal is not None else 'dom'), refusal
+
+
+def _refused_hybrid_dom_result(page, manifest, audit, refusal):
+    """Build the settled PARTIAL result after refusing DOM fallback."""
+    result = {'sections': [], 'capture_complete': False, 'attachments': [],
+              'errors': [{'object': 'Detail DOM',
+                          'message': 'Detail page binding lost before DOM fallback; return not recaptured.'}],
+              'detail_url': manifest.get('detail_url') or page.url,
+              'detail_source': audit}
+    diagnostics.record('capture.partial', level='WARNING', error=refusal)
+    return result
 
 
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
@@ -5046,9 +5055,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                                           forms=forms, manifest=manifest, decoded=decoded,
                                           projection_complete=projection_complete)
     strict = detail_source == 'json-only'
-    if not eligible:
-        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='before_dom_fallback')
-    source_used = 'json' if eligible else 'none' if strict else 'dom'
+    source_used, refusal = _hybrid_source_and_refusal(
+        eligible, strict, page, record, manifest, check_cancel)
     detail_source_fields = _masa_direct_detail_fields(
         manifest, detail_source, source_used, source_reason)
     diagnostics.record('detail.source', **detail_source_fields)
@@ -5088,7 +5096,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'detail_url': manifest.get('detail_url') or page.url,
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
-        else:
+        elif refusal is not None:
             # DOM fallback reads the live page. Refuse closed/unowned pages,
             # foreign URLs, and every binding-lost manifest: URL alone cannot
             # prove the original selected document is still bound (a closed
@@ -5096,9 +5104,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             # document). Recovery goes through the collector's verified View
             # boundary on a fresh attempt; here the record stays PARTIAL
             # with used='none' and later records continue.
-            refused = _refused_hybrid_dom_result(page, record, manifest, audit)
-            if refused is not None:
-                return refused
+            return _refused_hybrid_dom_result(page, manifest, audit, refusal)
+        else:
             dom_progress = _attachment_fallback_progress(capture, corporate, masa, check_cancel)
             options = {'l9_expected_totals': totals} if totals else {}
             if dom_progress is not None:
