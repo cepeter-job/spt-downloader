@@ -5,7 +5,16 @@ payment data, and how the Merge Sedotan SPT tool maps them. Use it when a paymen
 lands in `Tidak dialokasikan` or shows a `KAP`/`KJS`/`Jenis Pencatatan`/`Detail`
 combination the classifier does not own yet.
 
-- **Official basis:** Peraturan Direktur Jenderal Pajak Nomor **PER-10/PJ/2024**.
+- **Official basis:** Peraturan Direktur Jenderal Pajak Nomor **PER-10/PJ/2024**
+  (effective 1 January 2025). The current official annex is **PER-8/PJ/2026**,
+  which keeps the same KJS `100`/`110` PPh 26 mapping
+  (<https://pajak.go.id/berkas/peraturan/XD3LO99lkm/A03RmAblO9#page=10>).
+- **Legacy scope:** for tax periods before 2025, PER-10/PJ/2024 Article 11 retains
+  **PER-09/PJ/2020** as amended by **PER-22/PJ/2021**; under those legacy rules
+  `411127/100` had a different return meaning
+  (<https://www.pajak.go.id/sites/default/files/Lampiran%20PER22PJ2021.pdf#page=13>).
+  The tool therefore applies the deterministic 100/110 split only to 2025+
+  periods and keeps pre-2025 411127 payments unallocated.
 - **Compiled reference:** *Kode Akun Pajak & Kode Jenis Setor Era Coretax*,
   penyusun Angga Sukma Dhaniswara, publicly distributed at
   <https://ptpsi.com/wp-content/uploads/2025/02/BOOK-KAP-dan-KJS-Era-Coretax.pdf>
@@ -21,16 +30,28 @@ Classifier: `spt_desktop/sedotan_kkp_mpn.py`.
 
 ## Nomor Transaksi structure
 
-Structured portal transaction numbers are digits only:
+Structured portal transaction numbers are ASCII digits only:
 
 ```text
-KAP(6) + KJS(3) + masa DDMMYYYY(8) + nomor urut(1-3)
+KAP(6) + KJS(3) + masa(8) + nomor urut(1-3)
 ```
 
-Synthetic example: `4111271100101202580` = KAP `411127`, KJS `110`, masa
-`01012025` (Januari 2025), nomor `80`. The parser is
-`^(\d{6})(\d{3})(\d{8})(\d{1,3})$` and only trusts the embedded KJS when the
-first six digits equal the row's literal `KAP` (`revenue_code`).
+The 8-digit masa is the tax period as `MM awal + MM akhir + YYYY`, not a
+calendar `DDMMYYYY` date. A single-month masa duplicates the month: `01012025`
+is Januari 2025 (`01` awal = `01` akhir); `01032025` is the Januari-Maret range
+(`01` awal, `03` akhir). Synthetic example: `4111271100101202580` = KAP
+`411127`, KJS `110`, masa `01012025` (Januari 2025), nomor `80`.
+
+The parser full-matches `([0-9]{6})([0-9]{3})([0-9]{8})([0-9]{1,3})` (ASCII
+`[0-9]`, so Unicode digits and separators are rejected) and admits the embedded
+KJS only when all hold:
+
+- the first six digits equal the row's literal `KAP` (`revenue_code`);
+- the embedded masa exactly equals the verified row `period_code`;
+- the masa is one valid single month (months 01-12, awal == akhir); a range, an
+  impossible month, or a masa/row contradiction fails closed to
+  `Tidak dialokasikan`;
+- the tax year is 2025 or later (see legacy scope above).
 
 TaxNotice / document references such as `00000/000/00/000/CT/00`
 (synthetic format example, not a real notice) contain slashes or letters and
@@ -110,10 +131,15 @@ Per the book p.11:
 - `300` Tagihan/Ketetapan, `500`/`520`/`521` Pengungkapan/Sanksi are non-SPT and
   have **no** SPT owner in the resolver.
 
-The resolver fails closed: unstructured `Nomor Transaksi`, embedded-KAP
-mismatch, unknown/non-SPT KJS, non-TaxReturn rows, cross-year periods, and
-periods that are not one exact monthly code (multi-month ranges) all stay
-`Tidak dialokasikan`. Rows already reconciled through MPN detail — the
+The resolver fails closed: unstructured, non-ASCII or non-fullmatch
+`Nomor Transaksi`, embedded-KAP mismatch, an embedded masa that does not exactly
+equal the verified row period, an impossible or multi-month masa, pre-2025 tax
+periods, unknown/non-SPT KJS, non-TaxReturn rows, cross-year periods, and periods
+that are not one exact monthly code all stay `Tidak dialokasikan`. The 100/110
+split applies to 2025+ periods (PER-10/PJ/2024; the current PER-8/PJ/2026 annex
+confirms the same mapping). Pre-2025 periods remain under PER-09/PJ/2020 as
+amended by PER-22/PJ/2021 and keep the fallback, because `411127/100` then had a
+different return meaning. Rows already reconciled through MPN detail — the
 B-1/DBP/Faktur PPN LN match and the `CF`/`AIP`/`BT`/`NOTC` adjustment and notice
 codes — keep their existing provenance and are not re-defaulted by the KJS rule.
 

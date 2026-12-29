@@ -35,15 +35,27 @@ _OTHER = {
     ('411121', 'TaxNotice', 'NOTC'): 'Tagihan pajak',
     ('411618', 'Adjustment', 'BT'): 'Deposit BT',
 }
-# Structured Nomor Transaksi: KAP(6) + KJS(3) + masa DDMMYYYY(8) + nomor(1-3).
-_TRANSACTION_NUMBER = re.compile(r'^(\d{6})(\d{3})(\d{8})(\d{1,3})$')
-# KAP 411127 PPh Pasal 26 return family by Kode Jenis Setoran (KJS), per the
-# KAP-KJS book (PER-10/PJ/2024 era) p.11. KJS 300/500/520/521 are non-SPT
-# tagihan/ketetapan/pengungkapan and intentionally have no SPT owner here.
+# Structured Nomor Transaksi, ASCII digits only:
+# KAP(6) + KJS(3) + masa(8) + nomor urut(1-3). The 8-digit masa is the tax
+# period as MM awal + MM akhir + YYYY: a single month duplicates the month
+# (01012025 = Januari 2025), while 01032025 is a Januari-Maret range. It is a
+# masa-range code, not a calendar DDMMYYYY date. fullmatch with [0-9] rejects
+# extra characters, separators and Unicode digits.
+_TRANSACTION_NUMBER = re.compile(r'([0-9]{6})([0-9]{3})([0-9]{8})([0-9]{1,3})')
+# KAP 411127 PPh Pasal 26 return family by Kode Jenis Setoran (KJS). KJS 100 is
+# PPh 26 from SPT Masa PPh Pasal 21/26 and 110 is PPh 26 selain PPh Pasal
+# 21/26 from SPT Masa Unifikasi (PER-10/PJ/2024 KAP-KJS book p.11; the current
+# PER-8/PJ/2026 annex keeps the same 100/110 mapping). KJS 300/500/520/521 are
+# non-SPT tagihan/ketetapan/pengungkapan and intentionally have no SPT owner.
 _PPH26_KJS_CATEGORY = {
     '100': 'PPh 26 SPT 21/26',
     '110': 'PPh 26 Unifikasi',
 }
+# PER-10/PJ/2024 applies to tax periods from 1 January 2025. Earlier periods
+# remain under PER-09/PJ/2020 as amended by PER-22/PJ/2021, where 411127/100
+# had a different return meaning; the deterministic 100/110 split is not proven
+# for those legacy years, so pre-2025 payments keep the unallocated fallback.
+_PPH26_KJS_EFFECTIVE_YEAR = 2025
 _STYLE_FIELDS = ('font', 'fill', 'border', 'alignment', 'number_format', 'protection')
 
 
@@ -89,18 +101,40 @@ def _month_code(row, year):
 def _pph26_owner(row, code):
     """Return the PPh 26 return family for a KAP 411127 SPT setoran.
 
-    The structured Nomor Transaksi embeds KAP(6) + KJS(3) + masa(8) + nomor.
-    KJS 100 is PPh 26 from SPT Masa PPh Pasal 21/26 and KJS 110 is PPh 26
-    selain PPh Pasal 21/26 from SPT Masa Unifikasi. Unstructured numbers, KAP
-    mismatches and non-SPT KJS (tagihan, ketetapan, pengungkapan) return None
-    so the row stays unallocated and the overlap guard keeps both schedules
-    blank for an ambiguous period.
+    Admits a row only when every identifier is consistent and in scope:
+
+    - Nomor Transaksi is ASCII ``KAP(6)+KJS(3)+masa(8)+nomor`` with no extra
+      characters (``fullmatch``; ``[0-9]`` rejects Unicode digits).
+    - The embedded KAP equals the literal row KAP.
+    - The embedded masa equals the independently verified row period and is a
+      single monthly masa (MM awal == MM akhir, months 01-12). A contradictory,
+      impossible or multi-month period fails closed.
+    - The tax period is 2025 or later (PER-10/PJ/2024 effective date; pre-2025
+      periods under PER-22/PJ/2021 keep the unallocated fallback).
+    - The KJS is a mapped SPT setoran family (100/110).
+
+    Anything else returns None so the row stays unallocated and the overlap
+    guard keeps both PPh 26 schedules blank for an ambiguous period.
     """
     number = row.get('transaction_number')
     if not isinstance(number, str):
         return None
-    match = _TRANSACTION_NUMBER.match(number.strip())
+    match = _TRANSACTION_NUMBER.fullmatch(number.strip())
     if match is None or match.group(1) != str(code).strip():
+        return None
+    masa = match.group(3)
+    period = str(row.get('period_code', '')).strip()
+    if masa != period:
+        return None
+    try:
+        start_month = int(masa[0:2])
+        end_month = int(masa[2:4])
+        tax_year = int(masa[4:8])
+    except ValueError:
+        return None
+    if not (1 <= start_month <= 12 and start_month == end_month):
+        return None
+    if tax_year < _PPH26_KJS_EFFECTIVE_YEAR:
         return None
     return _PPH26_KJS_CATEGORY.get(match.group(2))
 

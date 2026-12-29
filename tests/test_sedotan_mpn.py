@@ -66,6 +66,62 @@ def test_merge_reads_verified_mpn_and_keeps_literal_cells(scope, tmp_path, ambig
     assert source.read_bytes() == original
 
 
+@pytest.mark.parametrize(('number', 'expected_q'), [
+    ('4111271100101202580', 'PPh 26 Unifikasi'),
+    ('4111271000101202580', 'PPh 26 SPT 21/26'),
+    # Embedded masa 02022025 (Februari) contradicts the verified row period
+    # 01012025 (Januari); the contradictory payment stays unallocated.
+    ('4111271100202202580', 'Tidak dialokasikan'),
+])
+def test_merge_pph26_kjs_owner_writeback_and_d100_guard(
+        scope, tmp_path, number, expected_q):
+    from coretax_mpn_export import export_mpn_workbook
+    from spt_desktop import MergeSedotanStatus
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    run = mpn_run()
+    payment = run['mpn']['rows'][0]
+    payment.update(
+        revenue_code='411127',
+        accounting_type='TaxReturn',
+        accounting_detail='N',
+        period_code='01012025',
+        transaction_number=number,
+    )
+    source = scope / 'MPN_2025.xlsx'
+    export_mpn_workbook(run, source)
+    original = source.read_bytes()
+    output = tmp_path / 'merged.xlsx'
+
+    assert merge_sedotan(scope, TEMPLATE, output) == MergeSedotanStatus.WITH_MPN
+
+    workbook = load_workbook(output, read_only=True)
+    try:
+        mpn = workbook['MPN']
+        assert mpn['C121'].value == '01012025'
+        assert mpn['Q121'].value == expected_q
+        assert mpn['R121'].value == '=IF(ISNUMBER(L121),-L121,"")'
+        # Guarded Badan review cell from the blank template survives merge; a
+        # missing examiner operand blanks D100 instead of raising #VALUE!.
+        assert workbook['Badan']['D100'].value == (
+            '=IF(COUNT(D17,Akun!K39)=2,D17-Akun!K39,"")')
+        # PPh 26 schedule labels are the exact SUMIFS keys and both guarded
+        # monthly summary formulas are present in the copied MPN schedule.
+        assert mpn['B17'].value == 'PPh 26 SPT 21/26'
+        assert mpn['B53'].value == 'PPh 26 Unifikasi'
+        for cell in ('F17', 'F53'):
+            formula = mpn[cell].value
+            assert '$O$121:$O$628="411127"' in formula
+            assert 'SUMIFS' in formula
+        if expected_q == 'PPh 26 Unifikasi':
+            assert 'B53' in mpn['F53'].value
+        elif expected_q == 'PPh 26 SPT 21/26':
+            assert 'B17' in mpn['F17'].value
+    finally:
+        workbook.close()
+    assert source.read_bytes() == original
+
+
 @pytest.mark.parametrize('defect', ['partial', 'wrong-account', 'changed-cell', 'numeric-as-bool', 'directory'])
 def test_present_unusable_mpn_refuses_publication(scope, tmp_path, defect):
     from coretax_mpn_export import export_mpn_workbook
@@ -133,13 +189,24 @@ def test_pph26_setoran_kjs_owner(number, expected):
     assert _category(row, 2025) == expected
 
 
-# Unstructured number, non-SPT KJS (300/521), embedded-KAP mismatch, unknown KJS.
+# Unstructured number, non-SPT KJS (300/521), embedded-KAP mismatch, unknown KJS,
+# embedded/row period contradiction, impossible masa and non-ASCII digits.
 @pytest.mark.parametrize('number', [
     '0000000000000007',
     '4111273000101202580',
     '4111275210101202580',
     '4111211100101202580',
     '4111279990101202580',
+    # Embedded masa 02022024 (Februari 2024) contradicts the verified row
+    # period 01012025 (Januari 2025); the embedded year is also pre-2025.
+    '4111271100202202480',
+    # Same-year month contradiction: embedded masa 02022025 (Februari) vs the
+    # verified row period 01012025 (Januari); KJS/KAP/year are otherwise valid.
+    '4111271100202202580',
+    # Impossible embedded month (masa 99999999).
+    '4111271109999999980',
+    # Arabic-Indic digit in the nomor: ASCII fullmatch must reject it.
+    '411127110010120258٠',
 ])
 def test_pph26_unresolved_kjs_stays_unallocated(number):
     from spt_desktop.sedotan_kkp_mpn import _category
@@ -167,3 +234,30 @@ def test_pph26_kjs_owner_still_requires_single_month_period():
         'transaction_number': '4111271100103202580',
     }
     assert _category(row, 2025) == 'Tidak dialokasikan'
+
+
+def test_pph26_kjs_split_scoped_to_2025_and_later():
+    from spt_desktop.sedotan_kkp_mpn import _category
+
+    # PER-10/PJ/2024 is effective 1 January 2025. A 2024 period stays under
+    # PER-09/PJ/2020 as amended by PER-22/PJ/2021, where 411127/100 had a
+    # different return meaning; the deterministic 100/110 split must not map
+    # legacy years, so the row stays unallocated even with a valid KJS 110.
+    legacy = {
+        'revenue_code': '411127',
+        'accounting_type': 'TaxReturn',
+        'accounting_detail': 'N',
+        'period_code': '01012024',
+        'transaction_number': '4111271100101202480',
+    }
+    assert _category(legacy, 2024) == 'Tidak dialokasikan'
+
+    # The same structured family is admitted for an in-scope 2025 period.
+    current = {
+        'revenue_code': '411127',
+        'accounting_type': 'TaxReturn',
+        'accounting_detail': 'N',
+        'period_code': '01012025',
+        'transaction_number': '4111271100101202580',
+    }
+    assert _category(current, 2025) == 'PPh 26 Unifikasi'
