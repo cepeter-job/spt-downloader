@@ -1,5 +1,7 @@
 import pytest
+from openpyxl import Workbook
 
+from coretax_resume_layout import AUDIT_HEADERS, INDEX_HEADERS, LABELS
 from spt_desktop import workspace_inventory as inventory
 
 
@@ -14,6 +16,24 @@ def scope(tmp_path):
     return folder
 
 
+def write_resume(path, *, basis='Masa/Tahun Pajak', year=YEAR):
+    book = Workbook()
+    summary = book.active
+    summary.title = 'Ringkasan'
+    index = book.create_sheet('Daftar SPT')
+    audit = book.create_sheet('Audit')
+    values = (NPWP, year, 'Synthetic WP', basis, 'COMPLETE', 0, 0, 'Synthetic')
+    for row, (label, value) in enumerate(zip(LABELS, values, strict=True), 2):
+        summary.cell(row, 1, label)
+        summary.cell(row, 2, value)
+    for column, value in enumerate(INDEX_HEADERS, 1):
+        index.cell(4, column, value)
+    for column, value in enumerate(AUDIT_HEADERS, 1):
+        audit.cell(3, column, value)
+    book.save(path)
+    book.close()
+
+
 def test_empty_folders_do_not_verify_outputs(scope):
     (scope / 'Detail Faktur').mkdir()
     (scope / 'KKP EWS').mkdir()
@@ -24,9 +44,8 @@ def test_empty_folders_do_not_verify_outputs(scope):
 
 
 def test_receipt_proves_only_selected_spt_and_mpn_proof_is_scope_bound(scope, monkeypatch):
-    (scope / 'resume.xlsx').touch()
+    write_resume(scope / 'resume.xlsx')
     (scope / 'MPN_2025.xlsx').touch()
-    monkeypatch.setattr(inventory, '_scope_receipt', lambda *_a, **_k: ({'record_count': 1}, 'Synthetic WP'))
     monkeypatch.setattr(inventory, '_mpn_proof',
                         lambda _path: {'scope': [NPWP, YEAR, 'period'], 'status': 'COMPLETE'})
 
@@ -38,6 +57,30 @@ def test_receipt_proves_only_selected_spt_and_mpn_proof_is_scope_bound(scope, mo
     monkeypatch.setattr(inventory, '_mpn_proof',
                         lambda _path: {'scope': [NPWP, YEAR - 1, 'period'], 'status': 'COMPLETE'})
     assert inventory.inspect_workspace(scope.parent.parent, NPWP, YEAR).mpn == 'unverified'
+
+
+def test_submission_year_receipt_cannot_open_tax_period_folder(scope):
+    write_resume(scope / 'resume.xlsx', basis='Tanggal Submit SPT')
+    result = inventory.inspect_workspace(scope.parent.parent, NPWP, YEAR)
+    assert result.folder is None
+    assert result.spt == 'unverified'
+
+
+@pytest.mark.parametrize('canonical', [True, False])
+def test_historical_scope_contradiction_blocks_open_even_with_valid_evidence(scope, canonical, monkeypatch):
+    prior = scope / '20250101-120000-000000-synthetic'
+    prior.mkdir()
+    write_resume(prior / 'resume.xlsx', year=YEAR - 1)
+    if canonical:
+        write_resume(scope / 'resume.xlsx')
+    else:
+        (scope / 'MPN_2025.xlsx').touch()
+        monkeypatch.setattr(inventory, '_mpn_proof',
+                            lambda _path: {'scope': [NPWP, YEAR, 'period'], 'status': 'COMPLETE'})
+    result = inventory.inspect_workspace(scope.parent.parent, NPWP, YEAR)
+    assert result.folder is None
+    assert result.spt == 'unverified'
+    assert result.mpn == ('missing' if canonical else 'complete')
 
 
 def test_ambiguous_taxpayer_folder_is_never_openable(scope):
