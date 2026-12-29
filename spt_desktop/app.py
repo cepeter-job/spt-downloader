@@ -1505,6 +1505,13 @@ class _JobControlMixin:
             self.view.show_my_cases('cancelled' if event['status'] == 'CANCELLED' else 'error')
         self.view.render(self._ui_state, active=False)
 
+    def _stop_my_cases(self):
+        if self.controller.stop() is False:
+            return False
+        self.view.show_my_cases('stopping')
+        self.view.set_busy(True, stopping=True)
+        return True
+
     def start(self, *, mpn_only=False):
         if mpn_only:
             self.start_mpn()
@@ -1561,11 +1568,7 @@ class _JobControlMixin:
             self._close_interaction()
             return True if resume_cancelled else None
         if getattr(self.controller, 'operation', '') == 'my_cases':
-            if self.controller.stop() is False:
-                return False
-            self.view.show_my_cases('stopping')
-            self.view.set_busy(True, stopping=True)
-            return True
+            return self._stop_my_cases()
         if getattr(self.controller, 'operation', '') == 'kkp':
             if self.controller.stop() is False:
                 self.stop_button.state(['disabled'])
@@ -2538,6 +2541,17 @@ def _settings_finish_close(app, traces, password, dialog, shutdown_request):
         shutdown_request()
 
 
+def _apply_saved_preferences(app, preferences):
+    if app.preferences['identifier'] != preferences['identifier']:
+        app.view.show_my_cases('idle', [])
+    app.preferences = preferences
+
+
+def _remove_saved_coretax_login(app):
+    delete_login(LOGIN_ORIGIN)
+    app.view.show_my_cases('idle', [])
+
+
 class _SettingsDialogMixin:
     def settings(self):
         if self._settings_dialog is not None:
@@ -2653,9 +2667,7 @@ class _SettingsDialogMixin:
                     credential_action = 'appportal_saved'
                 preferences=selected()
                 save_preferences(self.workspace,preferences)
-                if self.preferences['identifier'] != preferences['identifier']:
-                    self.view.show_my_cases('idle', [])
-                self.preferences=preferences
+                _apply_saved_preferences(self, preferences)
                 if self._owns_controller:
                     self.controller.keep_jobs=preferences['keep_jobs']
             except ValueError as error:
@@ -2691,8 +2703,7 @@ class _SettingsDialogMixin:
                 delete_appportal_username()
                 appportal_account = ''
                 appportal_user.set('')
-                delete_login(LOGIN_ORIGIN)
-                self.view.show_my_cases('idle', [])
+                _remove_saved_coretax_login(self)
             except OSError:
                 messagebox.showerror(copy_text('settings.dialog.title.tidak.dapat.menghapus'),copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'),parent=dialog)
                 return

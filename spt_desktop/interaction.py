@@ -7,6 +7,7 @@ import re
 import stat
 import threading
 import time
+from unicodedata import category
 import uuid
 
 from . import diagnostics
@@ -141,16 +142,24 @@ def read_message(folder, job_id, request_id, *, reply=False):
     return packet['payload']
 
 
+def validate_my_case_row(row):
+    if (not isinstance(row, list) or len(row) != 4
+            or any(not isinstance(value, str) or len(value) > 512 or not value.strip()
+                   or any(category(char) in ('Cc', 'Cf', 'Cs') for char in value) for value in row)
+            or not re.fullmatch(r'[0-9]{16}', row[0])):
+        raise ValueError('Invalid case list row')
+
+
 def validate_my_cases_result(result):
-    if (set(result) != {'partial', 'rows'} or type(result['partial']) is not bool
+    if (not isinstance(result, dict) or set(result) != {'partial', 'rows'}
+            or type(result['partial']) is not bool
             or not isinstance(result['rows'], list)
             or len(result['rows']) > MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE):
         raise ValueError('Invalid case list result')
     for row in result['rows']:
-        if (not isinstance(row, list) or len(row) != 4
-                or any(not isinstance(value, str) or len(value) > 512 or '\0' in value for value in row)
-                or not row[2].strip()):
-            raise ValueError('Invalid case list row')
+        validate_my_case_row(row)
+    if len({row[2] for row in result['rows']}) != len(result['rows']):
+        raise ValueError('Duplicate case list identity')
 
 
 def write_my_cases_result(folder, job_id, result):

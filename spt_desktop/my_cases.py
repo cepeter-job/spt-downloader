@@ -1,10 +1,15 @@
 """Read the signed-in operator's filtered Coretax case grid."""
+from contextlib import suppress
 import json
+import re
+import time
 
 from coretax_browser import CaptureCancelled
+from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from coretax_transport import system_ca_manager
 from .auth import AuthBlocked, CORETAX_ORIGIN, authenticate_owned
-from .interaction import MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, validate_my_cases_result, write_my_cases_result
+from .interaction import MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, validate_my_case_row, write_my_cases_result
+from .json_policy import strict_object_pairs
 from .profile_lifecycle import temporary_profile
 
 
@@ -16,6 +21,13 @@ _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
 _NEXT = 'csm-my-cases-list-grid p-paginator button.p-paginator-next'
 _TIMEOUT_MS = 12_000
 _MAX_PAGE_BYTES = 1024 * 1024
+_START_READ = '''args => {
+    const state = {controller: new AbortController(), result: null};
+    const read = (''' + CORETAX_BROWSER_REQUEST + ''');
+    read(args, state.controller).then(result => state.result = result,
+                                     () => state.result = {error: 'transport'});
+    return state;
+}'''
 
 
 class MyCasesError(ValueError):
@@ -41,7 +53,9 @@ def _project(row):
     if (not isinstance(row, dict) or row.get('CaseTypeName') != _CASE_TYPE
             or row.get('CaseStatus') != _CASE_STATUS or not all(key in row for key in _COLUMNS)):
         raise MyCasesError('Case row does not match the observed filters or fields')
-    return [row[key] for key in _COLUMNS]
+    projected = [row[key] for key in _COLUMNS]
+    validate_my_case_row(projected)
+    return projected
 
 
 def collect_my_cases(read_page, check_cancel):
@@ -59,7 +73,6 @@ def collect_my_cases(read_page, check_cancel):
             break
         total = page_total
         page_rows = [_project(row) for row in data]
-        validate_my_cases_result({'partial': True, 'rows': page_rows})
         numbers = {row[2] for row in page_rows}
         if len(numbers) != len(page_rows) or seen.intersection(numbers):
             break
@@ -70,13 +83,19 @@ def collect_my_cases(read_page, check_cancel):
     return {'partial': len(rows) != total, 'rows': rows}
 
 
+def _reject_json_constant(_):
+    raise MyCasesError('Case list contains a non-JSON number')
+
+
 def _response_page(response):
-    if response.status != 200 or response.url != _LIST_URL:
-        raise MyCasesError('Coretax did not return a case list')
-    body = response.body()
-    if len(body) > _MAX_PAGE_BYTES:
-        raise MyCasesError('Case list response exceeds the page limit')
-    payload = json.loads(body)
+    status, raw = response.get('status'), response.get('raw')
+    if status in (401, 403):
+        raise AuthBlocked('Coretax refused access to the case list')
+    if status != 200 or not isinstance(raw, str):
+        raise MyCasesError('Coretax did not return a bounded case list')
+    payload = json.loads(raw, object_pairs_hook=lambda pairs: strict_object_pairs(
+        pairs, lambda: MyCasesError('Case list contains a duplicate JSON key')),
+        parse_constant=_reject_json_constant)
     if not isinstance(payload, dict) or payload.get('IsSuccessful') is not True:
         raise MyCasesError('Coretax did not confirm the case list')
     data = payload.get('Payload')
@@ -85,41 +104,89 @@ def _response_page(response):
     return data.get('TotalRecords'), data.get('Data')
 
 
+def _bounded_response(page, body, correlation, check_cancel):
+    check_cancel()
+    deadline = time.monotonic() + _TIMEOUT_MS / 1000
+    state = page.evaluate_handle(_START_READ, {
+        'origin': CORETAX_ORIGIN, 'documentUrl': _PAGE_URL, 'path': _LIST_URL,
+        'tokenPrefix': CORETAX_SESSION_PREFIX, 'method': 'POST', 'body': body,
+        'rawResponse': True, 'maxChars': _MAX_PAGE_BYTES, 'timeoutMs': _TIMEOUT_MS,
+        'correlationId': correlation,
+    })
+    try:
+        while True:
+            check_cancel()
+            if time.monotonic() >= deadline:
+                raise MyCasesError('Case list response timed out')
+            response = state.evaluate('state => state.result')
+            if response is not None:
+                if response.get('error') == 'timeout':
+                    raise MyCasesError('Case list response timed out')
+                return response
+            page.wait_for_timeout(25)
+    finally:
+        try:
+            state.evaluate('state => state.controller.abort()')
+            state.dispose()
+        except Exception:  # nosec B110 - Navigation already discards the owned document and stream.
+            pass
+
+
 def _read_live(page, check_cancel):
     def read_page(first):
-        bound_request = None
+        held = None
+        dispatched = False
+        filtered = _filtered_body(first)
 
         def filter_request(route):
-            nonlocal bound_request
+            nonlocal held, dispatched
             request = route.request
             try:
                 check_cancel()
-                if (bound_request is not None or request.url != _LIST_URL or request.frame != page.main_frame
-                        or page.url != _PAGE_URL or request.method != 'POST'
-                        or request.redirected_from is not None
-                        or request.post_data_json != _request_body(first, [])):
-                    route.abort()
-                    return
+                if (request.url == _LIST_URL and request.frame == page.main_frame
+                        and page.url == _PAGE_URL and request.method == 'POST'
+                        and request.redirected_from is None):
+                    body = request.post_data_json
+                    if held is None and body == _request_body(first, []):
+                        held = route
+                        return
+                    if held is not None and not dispatched and body == filtered:
+                        dispatched = True
+                        route.fallback()
+                        return
             except (CaptureCancelled, ValueError):
                 route.abort()
                 return
-            bound_request = request
-            # Keep the portal's authentication and change only the observed filters.
-            route.fallback(post_data=json.dumps(_filtered_body(first)))
+            route.abort()
 
         page.route(_LIST_URL, filter_request)
         try:
-            with page.expect_response(lambda response: response.request == bound_request,
-                                      timeout=_TIMEOUT_MS) as pending:
-                if first == 0:
-                    page.goto(_PAGE_URL, wait_until='domcontentloaded', timeout=_TIMEOUT_MS)
-                else:
-                    page.locator(_NEXT).click(timeout=_TIMEOUT_MS)
+            if first == 0:
+                page.goto(_PAGE_URL, wait_until='domcontentloaded', timeout=_TIMEOUT_MS)
+            else:
+                page.locator(_NEXT).click(timeout=_TIMEOUT_MS)
+            deadline = time.monotonic() + _TIMEOUT_MS / 1000
+            while held is None:
+                check_cancel()
+                if time.monotonic() >= deadline:
+                    raise MyCasesError('Owned case list request was not observed')
+                page.wait_for_timeout(25)
+            correlation = held.request.headers.get('x-correlation-id', '')
+            if correlation and not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', correlation):
+                raise MyCasesError('Invalid case list correlation header')
+            # Rebuild the changed body's portal header and stream in the same owned document.
+            response = _bounded_response(page, filtered, correlation, check_cancel)
+            result = _response_page(response)
             check_cancel()
-            if page.url != _PAGE_URL:
-                raise MyCasesError('The case list navigated away')
-            return _response_page(pending.value)
+            if not dispatched or page.url != _PAGE_URL:
+                raise MyCasesError('Case list response is not bound to the owned request')
+            held.fulfill(status=200, content_type='application/json', body=response['raw'])
+            held = None
+            return result
         finally:
+            if held is not None:
+                with suppress(Exception):
+                    held.abort()
             page.unroute(_LIST_URL, filter_request)
             check_cancel()
 

@@ -1194,6 +1194,24 @@ def _publish_audit_catalog(controller, event):
         }, controller.operation, local=True)
     return event
 
+def _consume_my_cases_terminal(controller, event):
+    if controller.operation != 'my_cases':
+        return event
+    status = event['status']
+    try:
+        controller._my_cases_result = consume_my_cases_result(
+            controller.root / 'jobs' / controller.job_id, controller.job_id, status)
+    except (OSError, ValueError):
+        controller._my_cases_result = None
+        if status in ('COMPLETE', 'PARTIAL'):
+            return annotate_message(
+                {**event, 'status': 'ERROR', 'percent': min(99, controller._percent),
+                 'message': 'Daftar kasus belum dapat dimuat. Coba lagi.',
+                 'message_code': 'controller.my_cases_result_invalid'},
+                controller.operation, local=True)
+    return event
+
+
 def _cancel_message(controller):
     if controller.operation == 'audit_program':
         if controller._audit_program_save:
@@ -1348,14 +1366,7 @@ class _JobLifecycleMixin:
                     try:stream.close()
                     except OSError:pass
         event = _decide_terminal(self, self._terminal, exit_code)
-        if self.operation == 'my_cases':
-            try:
-                self._my_cases_result = consume_my_cases_result(
-                    self.root / 'jobs' / self.job_id, self.job_id, event['status'])
-            except (OSError, ValueError):
-                self._my_cases_result = None
-                if event['status'] in ('COMPLETE', 'PARTIAL'):
-                    event = {**event, 'status': 'ERROR', 'percent': self._percent}
+        event = _consume_my_cases_terminal(self, event)
         self.process=None
         self._terminal=None
         self._kkp_create_row=0
@@ -1434,6 +1445,7 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._faktur_scope=None
         self._kkp_ews_folder=None
         self._kkp_ews_upload_counts=None
+        self._my_cases_result=None
         self.job_id=None
         self.process=None
         self._job=None

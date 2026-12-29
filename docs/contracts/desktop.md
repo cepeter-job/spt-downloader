@@ -121,13 +121,17 @@ exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**
 It does not supply or change the scope of an SPT or other tool job.
 
 The worker opens `/case-management/id-ID/my-cases`, applies exact filters
-to the owned page's observed authenticated list POST, and reads its JSON,
-`/casemanagement/api/caselist/mycases`. The exact `CaseStatus` filter value is
-`In Progress`. Pagination uses the returned total and the portal's Next
-control. Only the four displayed fields cross the job-bound private channel:
+to each observed list POST, and uses the same document's authenticated
+transport for `/casemanagement/api/caselist/mycases`. It streams up to 1 MiB
+per page with a read deadline and honors Stop during the read. It rejects
+access refusals, invalid UTF-8, and ambiguous JSON. The exact `CaseStatus`
+filter value is `In Progress`. Pagination uses the returned total and the
+portal's Next control. Only the four displayed fields cross the job-bound private channel:
 `MainTaxpayerTIN`, `MainTaxpayerName`, `CaseNumber`, and `WorkflowStep`.
-Preserve their literal values and portal order. If the response count does
-not reconcile with the total, show verified rows with an incomplete status.
+Preserve their literal values and portal order. Require a 16-digit NPWP,
+distinct case numbers, and bounded, nonblank captions without control
+characters. If the response count does not reconcile with the total, show
+verified rows with an incomplete status.
 An empty list is verified only when the bound response reports zero.
 
 Display results after worker exit and cleanup. Cap each refresh at 50 pages
