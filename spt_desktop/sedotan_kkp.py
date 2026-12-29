@@ -5,13 +5,14 @@ from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import file_digest
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 import threading
-import uuid
 from zipfile import BadZipFile
 from zlib import error as ZipError
 
@@ -88,6 +89,62 @@ def _check_cancel(cancelled):
 def _sha256_file(path):
     with path.open('rb') as stream:
         return file_digest(stream, 'sha256').hexdigest()
+
+
+_REPLACE_JOURNAL = 'replace-journal.json'
+_CONSENT_DIGEST = re.compile(r'[0-9a-f]{64}')
+
+
+def _write_replace_journal(path, value):
+    temporary = path.with_name(path.name + '.tmp')
+    with temporary.open('w', encoding='utf-8') as stream:
+        json.dump(value, stream, ensure_ascii=False, allow_nan=False, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
+def _read_replace_journal(path):
+    with locked_file(path) as stream:
+        value = json.loads(stream.read().decode('utf-8'))
+    if not isinstance(value, dict) or value.get('schema') != 1:
+        raise ValueError('Invalid Sedotan replacement journal')
+    return value
+
+
+def _recover_replacements(parent, output, npwp, year):
+    output = Path(output)
+    for journal_path in Path(parent).glob(f'.spt-merge-*/{_REPLACE_JOURNAL}'):
+        data = _read_replace_journal(journal_path)
+        if (data.get('npwp') != npwp or data.get('year') != year
+                or Path(data.get('output', '')) != output):
+            continue
+        backup = Path(data['backup'])
+        old_digest = data.get('old_digest')
+        new_digest = data.get('new_digest')
+        staging = journal_path.parent
+        if not _CONSENT_DIGEST.fullmatch(old_digest or '') or not _CONSENT_DIGEST.fullmatch(new_digest or ''):
+            raise ValueError('Invalid Sedotan replacement journal digests')
+        if output.exists():
+            actual = _sha256_file(output)
+            if actual == new_digest and backup.exists() and _sha256_file(backup) == old_digest:
+                backup.unlink()
+                journal_path.unlink()
+                shutil.rmtree(staging, ignore_errors=True)
+                continue
+            if actual == old_digest and not backup.exists():
+                journal_path.unlink()
+                shutil.rmtree(staging, ignore_errors=True)
+                continue
+            raise ValueError('Interrupted Sedotan replacement conflict; keep recovery files')
+        if backup.exists() and _sha256_file(backup) == old_digest:
+            move_no_replace(backup, output)
+            if _sha256_file(output) != old_digest:
+                raise ValueError('Recovered Sedotan output differs from its backup')
+            journal_path.unlink()
+            shutil.rmtree(staging, ignore_errors=True)
+            raise InterruptedError('Interrupted Sedotan replacement was rolled back; re-run the merge')
+        raise ValueError('Interrupted Sedotan replacement is missing its verified backup')
 
 
 def _month(family, period, year):
@@ -272,51 +329,83 @@ def _verify_schedule(actual, expected, start):
             raise ValueError('Saved KKP MPN schedule differs from the projection')
 
 
-def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_output_digest=None):
+def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_output_digest=None,
+              npwp=None, year=None):
     from spt_desktop.output import _directories
 
     workbook.properties = DocumentProperties()
     workbook.calculation.fullCalcOnLoad = True
-    with tempfile.TemporaryDirectory(prefix='.spt-merge-', dir=output.parent) as staging:
-        staged = Path(staging) / 'result.xlsx'
-        held.include(_directories(staged.parent))
-        backup = None
-        old_moved = False
-        try:
-            workbook.save(staged)
-            _check_cancel(cancelled)
-            with locked_file(staged) as stream:
-                _verify_staged(stream, workbook)
-            _check_cancel(cancelled)
-            if output.exists():
-                if not overwrite:
-                    raise ValueError('Existing merge destination requires overwrite consent')
-                if expected_output_digest is not None and _sha256_file(output) != expected_output_digest:
-                    raise ValueError('Existing merge destination changed after overwrite consent')
-                backup = output.parent / f'.spt-previous-sedotan-{uuid.uuid4().hex}'
-                move_no_replace(output, backup)
-                old_moved = True
-            move_no_replace(staged, output)
-            with locked_file(output) as stream:
-                _verify_staged(stream, workbook)
-        except BaseException:
-            if old_moved:
-                if output.exists():
-                    try:
-                        output.unlink()
-                    except OSError:
-                        pass
-                if not output.exists() and backup is not None and backup.exists():
+    staging = Path(tempfile.mkdtemp(prefix='.spt-merge-', dir=output.parent))
+    staged = staging / 'result.xlsx'
+    backup = staging / 'previous.xlsx'
+    journal_path = staging / _REPLACE_JOURNAL
+    held.include(_directories(staging))
+    old_moved = False
+    installed = False
+    verified = False
+    cleanup = False
+    new_digest = None
+    try:
+        workbook.save(staged)
+        _check_cancel(cancelled)
+        with locked_file(staged) as stream:
+            _verify_staged(stream, workbook)
+        _check_cancel(cancelled)
+        new_digest = _sha256_file(staged)
+        if output.exists():
+            if not overwrite:
+                raise ValueError('Existing merge destination requires overwrite consent')
+            if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
+                raise ValueError('Existing merge destination requires a verified consent digest')
+            if _sha256_file(output) != expected_output_digest:
+                raise ValueError('Existing merge destination changed after overwrite consent')
+            journal = {
+                'schema': 1, 'npwp': npwp, 'year': year, 'output': str(output),
+                'backup': str(backup), 'staged': str(staged),
+                'old_digest': expected_output_digest, 'new_digest': new_digest,
+                'state': 'prepared',
+            }
+            _write_replace_journal(journal_path, journal)
+            move_no_replace(output, backup)
+            old_moved = True
+            if _sha256_file(backup) != expected_output_digest:
+                raise ValueError('Previous output changed during replacement; backup retained')
+            journal['state'] = 'displaced'
+            _write_replace_journal(journal_path, journal)
+        move_no_replace(staged, output)
+        installed = True
+        if journal_path.exists():
+            journal['state'] = 'installed'
+            _write_replace_journal(journal_path, journal)
+        with locked_file(output) as stream:
+            _verify_staged(stream, workbook)
+        verified = True
+        if journal_path.exists():
+            journal['state'] = 'committed'
+            _write_replace_journal(journal_path, journal)
+            try:
+                backup.unlink()
+                journal_path.unlink()
+            except OSError:
+                pass
+        cleanup = True
+    except BaseException:
+        if old_moved and installed and not verified:
+            try:
+                if output.exists() and new_digest is not None and _sha256_file(output) == new_digest:
+                    output.unlink()
+                if (not output.exists() and backup.exists()
+                        and _sha256_file(backup) == expected_output_digest):
                     move_no_replace(backup, output)
-            raise
-        else:
-            if backup is not None:
-                try:
-                    backup.unlink()
-                except OSError:
-                    pass
-        finally:
-            held.release(staged.parent)
+                    journal_path.unlink()
+                    cleanup = True
+            except OSError:
+                pass
+        raise
+    finally:
+        held.release(staging)
+        if cleanup or not old_moved:
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows,
@@ -331,7 +420,7 @@ def _populate_template(template, sources, npwp, year, output, held, cancelled, m
             integrate_mpn(workbook, mpn_rows, npwp, year, cancelled,
                           review=tuple(workbook.sheetnames) == _REVIEW_SHEETS)
         _publish(workbook, output, held, cancelled, overwrite=overwrite,
-                 expected_output_digest=expected_output_digest)
+                 expected_output_digest=expected_output_digest, npwp=npwp, year=year)
     finally:
         workbook.close()
 
@@ -348,6 +437,17 @@ def _validate_paths(scope, template, output, *, overwrite=False, expected_output
         raise ValueError('Invalid destination workbook filename')
     reject_windows_device_component(output.name)
     npwp, year = match[1], int(scope.name)
+    name = output.name.casefold()
+    protected_names = {'resume.xlsx', 'sedotan_spt.xlsx', 'sedotan_spt_mpn.xlsx'}
+    protected = (
+        name in protected_names
+        or re.fullmatch(r'mpn_\d{4}\.xlsx', name) is not None
+        or (name.startswith('spt_') and name.endswith('.xlsx'))
+        or output.resolve() == template.resolve()
+        or output.resolve() == (template.parent / 'sedotan_spt_mpn.xlsx').resolve()
+    )
+    if protected:
+        raise ValueError('Protected source workbook cannot be replaced')
     if output.exists():
         if not overwrite:
             raise ValueError('Source folder or new destination is unavailable')
@@ -355,17 +455,9 @@ def _validate_paths(scope, template, output, *, overwrite=False, expected_output
         if (output.is_symlink() or not output.is_file()
                 or getattr(info, 'st_file_attributes', 0) & 0x400):
             raise ValueError('Existing merge destination cannot be replaced')
-        name = output.name.casefold()
-        protected = (
-            name == 'resume.xlsx'
-            or name == f'mpn_{year}.xlsx'
-            or (name.startswith('spt_') and name.endswith('.xlsx'))
-            or output.resolve() == template.resolve()
-        )
-        if protected:
-            raise ValueError('Protected source workbook cannot be replaced')
-        if expected_output_digest is not None and _sha256_file(output) != expected_output_digest:
-            raise ValueError('Existing merge destination changed after overwrite consent')
+        if (not _CONSENT_DIGEST.fullmatch(expected_output_digest or '')
+                or _sha256_file(output) != expected_output_digest):
+            raise ValueError('Existing merge destination requires a verified consent digest')
     return npwp, year
 
 
@@ -377,6 +469,7 @@ def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
     scope, template, output = map(_safe_path, (scope, template, output))
     npwp, year = _validate_paths(scope, template, output, overwrite=overwrite,
                                  expected_output_digest=expected_output_digest)
+    _recover_replacements(output.parent, output, npwp, year)
     mpn_path = scope / f'MPN_{year}.xlsx'
     if output.parent == scope and output.name.casefold() == mpn_path.name.casefold():
         raise ValueError('The destination is reserved for the downloaded MPN workbook')
@@ -409,6 +502,8 @@ def main(argv=None):
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument('--expected-output-digest')
     args = parser.parse_args(argv)
+    if args.overwrite and not _CONSENT_DIGEST.fullmatch(args.expected_output_digest or ''):
+        parser.error('--overwrite requires --expected-output-digest')
     cancelled = threading.Event()
     if args.watch_parent:
         def watch():

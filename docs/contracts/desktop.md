@@ -50,8 +50,8 @@ The owned worker uses the bundled WP/Pemeriksa template and reads and writes wor
 off the Tk thread without opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-spt).
 An existing destination requires explicit default-no overwrite confirmation showing its
 file and folder. The worker verifies the consented file digest, refuses resume, MPN, and
-`SPT_*.xlsx` source workbooks even with consent, and backs up and restores an authorized
-replaced file during publication. The worker reports whether it published with or without
+`SPT_*.xlsx` source workbooks even with consent, and uses a private journal with restart
+recovery for an authorized replaced file, retaining backups and failing closed on conflict. The worker reports whether it published with or without
 verified MPN. Both successful outcomes can open the workbook on **Yes**. An unusable MPN
 produces a separate error.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly

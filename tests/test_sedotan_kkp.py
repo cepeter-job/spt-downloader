@@ -168,8 +168,22 @@ def test_existing_output_is_refused_without_overwrite_consent(tmp_path):
     assert output.read_bytes() == b'old'
 
 
+def test_overwrite_requires_consent_digest(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+
+    with pytest.raises(ValueError, match='consent digest'):
+        merge_sedotan(scope, _sedotan_template(), output, overwrite=True)
+
+    assert output.read_bytes() == b'old'
+
+
 @pytest.mark.parametrize('name', [
-    'resume.xlsx', 'MPN_2025.xlsx', 'SPT_21_Januari_2025_Normal.xlsx',
+    'resume.xlsx', 'MPN_2025.xlsx', 'MPN_2024.xlsx',
+    'SPT_21_Januari_2025_Normal.xlsx', 'sedotan_spt_mpn.xlsx',
 ])
 def test_protected_source_names_cannot_be_replaced_even_with_consent(tmp_path, name):
     from spt_desktop.sedotan_kkp import merge_sedotan
@@ -221,7 +235,67 @@ def test_authorized_overwrite_replaces_output_and_removes_rollback_backup(tmp_pa
     finally:
         workbook.close()
     assert output.read_bytes() != b'old'
-    assert not list(tmp_path.glob('.spt-previous-sedotan-*'))
+    assert not list(tmp_path.glob('.spt-merge-*'))
+
+
+def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypatch):
+    import spt_desktop.sedotan_kkp as sedotan_kkp
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    real_move = sedotan_kkp.move_no_replace
+    calls = []
+
+    def move(src, dst):
+        calls.append((Path(src), Path(dst)))
+        if len(calls) == 1:
+            return real_move(src, dst)
+        output.write_bytes(b'unknown publisher')
+        return real_move(src, dst)
+
+    monkeypatch.setattr(sedotan_kkp, 'move_no_replace', move)
+
+    with pytest.raises(OSError):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest)
+
+    assert output.read_bytes() == b'unknown publisher'
+    backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+    assert len(backups) == 1 and backups[0].read_bytes() == b'old'
+    assert list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
+
+
+def test_journal_recovery_restores_displaced_backup(tmp_path):
+    from spt_desktop.sedotan_kkp import _recover_replacements
+
+    output = tmp_path / 'result.xlsx'
+    staging = tmp_path / '.spt-merge-recovery'
+    staging.mkdir()
+    backup = staging / 'previous.xlsx'
+    backup.write_bytes(b'old')
+    journal = staging / 'replace-journal.json'
+    journal.write_text(json.dumps({
+        'schema': 1,
+        'npwp': '0000000000000001',
+        'year': 2025,
+        'output': str(output),
+        'backup': str(backup),
+        'staged': str(staging / 'result.xlsx'),
+        'old_digest': hashlib.sha256(b'old').hexdigest(),
+        'new_digest': '1' * 64,
+        'state': 'displaced',
+    }), encoding='utf-8')
+
+    with pytest.raises(InterruptedError):
+        _recover_replacements(tmp_path, output, '0000000000000001', 2025)
+
+    assert output.read_bytes() == b'old'
+    assert not staging.exists()
 
 
 @pytest.mark.parametrize(('december_present', 'december_balance'), [
