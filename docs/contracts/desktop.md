@@ -60,6 +60,19 @@ selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
+**Lanjutkan unduhan** resumes an interrupted desktop export from its private job
+folder. The worker `--resume-job SOURCE_JOB_ID` path reuses the saved
+hash-bound selection and its saved `detail_source` without a new selection
+dialog, skips inventory collection and the completion seal, and keeps the
+existing publication and overwrite-consent gates unchanged. Only desktop job
+folders with `inventory.json`, `selection.json` and a readable `run.json` whose
+`complete` is not `True` qualify; the picker lists them newest-first with NPWP,
+tax year, detail source and selected count. After an export job ends `PARTIAL`
+with a resumable checkpoint, the GUI may offer one operator-confirmed resume
+prompt for that job id; it is never automatic, never repeats for the same job
+id, and never appears for `CANCELLED`, `BLOCKED` or `ERROR` terminals. Stop
+remains honored and no silent auto-retry exists.
+
 Audit Program Generator opens a nontransient Tk window for local drafts. The
 editor validates the Case Flow link and saves/opens version-1 JSON files. The
 start/end periods and working-paper selection are prefilled and cannot be
