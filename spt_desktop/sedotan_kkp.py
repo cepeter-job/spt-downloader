@@ -19,11 +19,13 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from coretax_exporter import read_workbook_proof, workbook_groups
 from coretax_resume_layout import summary_scope
+from spt_desktop import MergeSedotanStatus
 from spt_desktop.audit_program_resume import _period_from_masa
 from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_replace
 from spt_desktop.paths import reject_windows_device_component
+from spt_desktop.sedotan_kkp_mpn import SCHEDULE_STARTS, InvalidMpnInput, integrate_mpn, read_mpn_source
 from spt_desktop.sedotan_kkp_package import check_package
-from spt_desktop.sedotan_kkp_projection import populate, source_layout_matches
+from spt_desktop.sedotan_kkp_projection import _REVIEW_SHEETS, populate, source_layout_matches
 
 _FAMILIES = {
     'PPh Badan': ('', 'SPT_Badan'),
@@ -241,8 +243,26 @@ def _verify_staged(stream, expected):
     try:
         if workbook.sheetnames != expected.sheetnames or workbook['Induk']['E4'].value != expected['Induk']['E4'].value:
             raise ValueError('Saved KKP workbook differs from the projected workbook')
+        if 'MPN' in expected.sheetnames:
+            _verify_schedule(workbook['MPN'], expected['MPN'], 1)
+            if tuple(expected.sheetnames[:-1]) == _REVIEW_SHEETS:
+                for name, start in SCHEDULE_STARTS.items():
+                    _verify_schedule(workbook[name], expected[name], start)
     finally:
         workbook.close()
+
+
+def _populated_cells(row):
+    return tuple((cell.column, cell.value, cell.data_type) for cell in row if cell.value not in (None, ''))
+
+
+def _verify_schedule(actual, expected, start):
+    if (actual.max_row, actual.max_column) != (expected.max_row, expected.max_column):
+        raise ValueError('Saved KKP MPN schedule dimensions differ from the projection')
+    bounds = {'min_row': start, 'max_row': expected.max_row, 'max_col': expected.max_column}
+    for saved, projected in zip(actual.iter_rows(**bounds), expected.iter_rows(**bounds), strict=True):
+        if _populated_cells(saved) != _populated_cells(projected):
+            raise ValueError('Saved KKP MPN schedule differs from the projection')
 
 
 def _publish(workbook, output, held, cancelled):
@@ -264,13 +284,16 @@ def _publish(workbook, output, held, cancelled):
             held.release(staged.parent)
 
 
-def _populate_template(template, sources, npwp, year, output, held, cancelled):
+def _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows):
     with locked_file(template) as stream:
         check_package(stream, template=True)
         workbook = load_workbook(stream, keep_links=False, rich_text=True)
     try:
         populate(workbook, sources, npwp, year)
         _check_cancel(cancelled)
+        if mpn_rows is not None:
+            integrate_mpn(workbook, mpn_rows, npwp, year, cancelled,
+                          review=tuple(workbook.sheetnames) == _REVIEW_SHEETS)
         _publish(workbook, output, held, cancelled)
     finally:
         workbook.close()
@@ -295,17 +318,26 @@ def merge_sedotan(scope, template, output, *, cancelled=lambda: False):
     _check_cancel(cancelled)
     scope, template, output = map(_safe_path, (scope, template, output))
     npwp, year = _validate_paths(scope, template, output)
+    mpn_path = scope / f'MPN_{year}.xlsx'
+    if output.parent == scope and output.name.casefold() == mpn_path.name.casefold():
+        raise ValueError('The destination is reserved for the downloaded MPN workbook')
     directories = {}
     for folder in (scope, template.parent, output.parent, *(scope / name for name, _ in _FAMILIES.values())):
         directories.update(_directories(folder))
     with DirectoryGuard() as held:
         held.include(directories)
+        try:
+            mpn_rows = read_mpn_source(mpn_path, npwp, year)
+        except _UNREADABLE as error:
+            raise InvalidMpnInput('Downloaded MPN workbook could not be verified') from error
+        _check_cancel(cancelled)
         sources = read_sources(scope, npwp, year, cancelled=cancelled)
         try:
-            _populate_template(template, sources, npwp, year, output, held, cancelled)
+            _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows)
         finally:
             for record in sources.values():
                 record.workbook.close()
+    return MergeSedotanStatus.WITHOUT_MPN if mpn_rows is None else MergeSedotanStatus.WITH_MPN
 
 
 def main(argv=None):
@@ -323,10 +355,12 @@ def main(argv=None):
 
         threading.Thread(target=watch, daemon=True).start()
     try:
-        merge_sedotan(args.scope, args.template, args.output, cancelled=cancelled.is_set)
+        result = merge_sedotan(args.scope, args.template, args.output, cancelled=cancelled.is_set)
+    except InvalidMpnInput:
+        return MergeSedotanStatus.INVALID_MPN
     except _UNREADABLE:
-        return 1
-    return 0
+        return MergeSedotanStatus.FAILED
+    return result if args.watch_parent else 0
 
 
 if __name__ == '__main__':

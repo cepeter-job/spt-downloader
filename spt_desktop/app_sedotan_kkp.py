@@ -7,22 +7,32 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from . import MergeSedotanStatus
 from .paths import downloads_folder
 from .runtime import resource_root
 from .ui_copy import copy_text
 from .ui_theme import configure_dialog
 
 
-def show_merge_result(root, output, success):
+def show_merge_result(root, output, result):
     title = copy_text('tools.merge_sedotan')
-    if not success or not output.is_file():
+    if result == MergeSedotanStatus.INVALID_MPN:
+        messagebox.showerror(title, copy_text('merge_sedotan.invalid_mpn'), parent=root)
+    elif result == MergeSedotanStatus.FAILED or not output.is_file():
         messagebox.showerror(title, copy_text('merge_sedotan.failed'), parent=root)
-    elif messagebox.askyesno(title, copy_text('merge_sedotan.success'), parent=root, default='no'):
+    elif _confirm_open(root, title, result):
         try:
             # Open the newly published .xlsx with its Windows association.
             os.startfile(str(output))  # nosec B606
         except OSError:
             messagebox.showerror(title, copy_text('merge_sedotan.open_failed'), parent=root)
+
+
+def _confirm_open(root, title, result):
+    if result == MergeSedotanStatus.WITHOUT_MPN:
+        return messagebox.askyesno(title, copy_text('merge_sedotan.no_mpn'), parent=root, default='no',
+                                   detail=copy_text('merge_sedotan.open_result'))
+    return messagebox.askyesno(title, copy_text('merge_sedotan.success'), parent=root, default='no')
 
 
 class _SedotanMergeMixin:
@@ -66,25 +76,26 @@ class _SedotanMergeMixin:
             status.configure(text=copy_text('merge_sedotan.stopping'))
 
         def run():
-            success = False
+            result = MergeSedotanStatus.FAILED
             try:
-                success = self.controller.merge_sedotan(scope, template, output, cancelled=cancelled.is_set)
+                result = self.controller.merge_sedotan(scope, template, output, cancelled=cancelled.is_set)
             except (OSError, ValueError, RuntimeError):
-                success = False
+                result = MergeSedotanStatus.FAILED
             finally:
-                outcomes.put(success)
+                outcomes.put(result)
 
         def poll():
             try:
-                success = outcomes.get_nowait()
+                result = outcomes.get_nowait()
             except queue.Empty:
                 dialog.after(100, poll)
                 return
             self._merge_cancel = None
             dialog.destroy()
             self.view.merge_sedotan_button.focus_set()
-            if not self._disposed and (success or not cancelled.is_set()):
-                show_merge_result(self.root, output, success)
+            published = result in (MergeSedotanStatus.WITH_MPN, MergeSedotanStatus.WITHOUT_MPN)
+            if not self._disposed and (published or not cancelled.is_set()):
+                show_merge_result(self.root, output, result)
 
         button = ttk.Button(body, text=copy_text('action.stop'), command=stop, style='SPT.TButton')
         button.pack(anchor='e', pady=(self.view.px(12), 0))

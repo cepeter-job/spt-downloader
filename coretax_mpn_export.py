@@ -196,8 +196,9 @@ def read_mpn_proof(workbook):
             for actual, value in zip(actual_row, _row_values(row)):
                 validate_excel_value(value, 'MPN proof cell')
                 # openpyxl reloads a saved empty literal as None.
+                expected_type = 's' if isinstance(value, str) else 'n'
                 if (actual.value != (None if value == '' else value)
-                        or isinstance(value, str) and value != '' and actual.data_type != 's'):
+                        or value != '' and actual.data_type != expected_type):
                     raise ValueError('MPN physical row differs from its original lexical proof')
         expected = _audit_entries(proof)
         audit_rows = list(audit.iter_rows(min_row=2, max_row=2 + len(expected), max_col=2))

@@ -71,7 +71,8 @@ WORKER_FILES = (
     'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
     'spt_desktop/audit_program_resume.py',
     'spt_desktop/sedotan_kkp.py', 'spt_desktop/sedotan_kkp_projection.py', 'spt_desktop/sedotan_kkp_badan.py',
-    'spt_desktop/sedotan_kkp_package.py', 'resources/sedotan_spt.xlsx',
+    'spt_desktop/sedotan_kkp_package.py', 'spt_desktop/sedotan_kkp_mpn.py',
+    'resources/sedotan_spt.xlsx', 'resources/sedotan_spt_mpn.xlsx',
     'resources/audit-program-catalog-default.json',
 )
 

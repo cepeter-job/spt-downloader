@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from .runtime import SetupCancelled,ensure_runtime,worker_source,worker_environment
-from . import diagnostics
+from . import MergeSedotanStatus, diagnostics
 from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
@@ -1447,13 +1447,13 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
             return cancelled() or time.monotonic() >= deadline
 
         if self.active or not _acquire_runtime_prepare(expired):
-            return False
+            return MergeSedotanStatus.FAILED
         try:
             python = ensure_runtime(self.root, lambda message: None, expired)
         finally:
             _RUNTIME_PREPARE_LOCK.release()
         if expired():
-            return False
+            return MergeSedotanStatus.FAILED
         arguments = [str(python), '-m', 'spt_desktop.sedotan_kkp', '--watch-parent', '--',
                      str(scope), str(template), str(output)]
         with ProcessJob() as job:
@@ -1462,15 +1462,22 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
             with process.stdin:
                 while not expired():
                     try:
-                        return process.wait(timeout=0.2) == 0
+                        return self._merge_sedotan_status(process.wait(timeout=0.2))
                     except subprocess.TimeoutExpired:
                         continue
             # EOF requests cancellation. Let the worker remove its staging files
             # before the owned Job Object enforces the final deadline.
             try:
-                return process.wait(timeout=5) == 0
+                return self._merge_sedotan_status(process.wait(timeout=5))
             except subprocess.TimeoutExpired:
-                return False
+                return MergeSedotanStatus.FAILED
+
+    @staticmethod
+    def _merge_sedotan_status(exit_code):
+        try:
+            return MergeSedotanStatus(exit_code)
+        except ValueError:
+            return MergeSedotanStatus.FAILED
 
     def read_resume_rows(self, npwp, year, *, cancelled=lambda: False):
         """Run one bounded read-only resume-reader worker for the suggest action.

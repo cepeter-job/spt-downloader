@@ -43,6 +43,31 @@ years, and losses with amounts outside the four displayed years. Older L7 placeh
 with only blank or zero amounts are skipped. The `Sumber` table lists admitted workbooks.
 The desktop reports success after the new file is published and opens it only on **Yes**.
 
+### Optional MPN reconciliation
+
+The worker checks for `MPN_<year>.xlsx` directly in the selected year folder. A
+present export must pass locked package and physical proof checks, match the selected
+NPWP and period-based tax year, be `COMPLETE`, and fit the 508 payment slots in
+[`resources/sedotan_spt_mpn.xlsx`](../../resources/sedotan_spt_mpn.xlsx).
+An unreadable, mismatched, partial, or oversized export blocks publication.
+An absent export leaves the original 19-sheet layout and shows
+`Merge Berhasil, MPN belum di download, apabila ingin integrasi MPN, download MPN dan remerge ulang`.
+
+Payment detail starts at `MPN!B121` and preserves the 15 source columns in order.
+Amounts that cannot be represented exactly as Excel numbers stay literal and
+suppress nominal totals. Category totals use literal KAP, accounting type,
+accounting detail, and period. Cross-year detail and payments with no supported
+classification remain visible under `Tidak dialokasikan`. KAP `411127` does not
+identify the owning SPT. The worker keeps it unallocated and leaves the two
+monthly PPh 26 MPN amounts blank when the month contains such a payment.
+
+The WP/Pemeriksa layout also appends reconciliation sections to Induk, Badan,
+PPh 21, PPh 23, PPh 4(2), PPh 26, and PPN. The legacy layout receives the MPN sheet.
+MPN stays separate from the `Sumber` SPT counts. A PPN LN payment links to `Faktur`
+only on a unique one-to-one match of month, literal reference, and numeric PPN
+amount with the source debit sign reversed. Unmatched payments remain visible
+for review. The worker reads back the MPN and appended schedules before publishing.
+
 ## Corporate approved templates, controls and footer bindings
 
 Approved L7 year header accepts only exact literal annual `0112YYYY` source code or existing exact `Januari - Desember YYYY` caption, reconciled with single captured table's complete header set. Monthly/partial-year and malformed periods do not qualify. Preserve literal period/model and captured body/footer values; footer ownership, accounting and PARTIAL gates unchanged.

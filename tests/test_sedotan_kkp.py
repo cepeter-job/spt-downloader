@@ -11,7 +11,9 @@ from support_runs import fixture_run, model_run
 
 
 @pytest.mark.parametrize('open_file', [False, True])
-def test_merge_success_only_opens_workbook_on_yes(tmp_path, monkeypatch, open_file):
+@pytest.mark.parametrize('mpn_present', [False, True])
+def test_merge_success_only_opens_workbook_on_yes(tmp_path, monkeypatch, open_file, mpn_present):
+    from spt_desktop import MergeSedotanStatus
     from spt_desktop import app_sedotan_kkp
 
     result = tmp_path / 'merged.xlsx'
@@ -19,16 +21,23 @@ def test_merge_success_only_opens_workbook_on_yes(tmp_path, monkeypatch, open_fi
     root = object()
     opened = []
 
-    def prompt(title, message, *, parent, default):
+    def prompt(title, message, *, parent, default, detail=None):
         assert title == 'Merge Sedotan SPT'
-        assert message == 'berhasil merge, buka?'
+        if mpn_present:
+            assert message == 'berhasil merge, buka?'
+            assert detail is None
+        else:
+            assert message == ('Merge Berhasil, MPN belum di download, apabila ingin integrasi MPN, '
+                               'download MPN dan remerge ulang')
+            assert detail == 'Buka hasil merge?'
         assert parent is root and default == 'no'
         return open_file
 
     monkeypatch.setattr(app_sedotan_kkp.messagebox, 'askyesno', prompt)
     monkeypatch.setattr(app_sedotan_kkp.os, 'startfile', opened.append, raising=False)
 
-    app_sedotan_kkp.show_merge_result(root, result, True)
+    status = MergeSedotanStatus.WITH_MPN if mpn_present else MergeSedotanStatus.WITHOUT_MPN
+    app_sedotan_kkp.show_merge_result(root, result, status)
 
     assert opened == ([str(result)] if open_file else [])
 
@@ -61,6 +70,7 @@ def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
 
 
 def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_path):
+    from spt_desktop import MergeSedotanStatus
     from spt_desktop.sedotan_kkp import merge_sedotan
 
     scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
@@ -70,7 +80,7 @@ def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_p
     template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
     output = tmp_path / 'result.xlsx'
 
-    merge_sedotan(scope, template, output)
+    assert merge_sedotan(scope, template, output) == MergeSedotanStatus.WITHOUT_MPN
 
     with_output = load_workbook(output)
     try:
@@ -89,6 +99,7 @@ def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_p
         assert with_output['Kredit Pajak']['G5'].value == '=IF(ISNUMBER(F5),F5,"")'
         assert with_output['Kredit Pajak']['F5'].value is None
         assert with_output['Induk'].protection.sheet
+        assert 'MPN' not in with_output.sheetnames
     finally:
         with_output.close()
 
