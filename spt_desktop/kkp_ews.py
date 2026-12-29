@@ -450,15 +450,39 @@ def _ews_url_origin(url):
     return f'{parts.scheme}://{parts.netloc}', parts.path
 
 
+def _document_href(page):
+    """Return the real main-frame href.
+
+    Playwright's page.url can stay stale across an in-document SPA auth
+    redirect (the EWS app replaces /mytask with /auth/login without a
+    committed cross-document navigation), so readiness and login detection
+    must read location.href directly. A destroyed context means a navigation
+    is still settling; callers treat that as "not ready yet".
+    """
+    try:
+        return page.evaluate('() => location.href')
+    except Exception as error:
+        if 'Execution context was destroyed' in str(error):
+            return None
+        raise
+
+
+def _is_login_href(origin, path):
+    # Satu Kemenkeu login is cross-origin; an unauthenticated EWS SPA redirects
+    # to its same-origin /auth/login route.
+    return origin == LOGIN_ORIGIN or (origin == EWS_ORIGIN and path.startswith('/auth/'))
+
+
 def _offer_ews_login(page, account, on_login, check_cancel, allow_manual, state):
-    if account and not state['offered']:
+    if not state['offered']:
         state['offered'] = True
-        if try_saved_login(page, check_cancel, account=account):
+        # EWS uses the same Satu Kemenkeu credential. An empty account means
+        # the compact tool dialog did not collect an identifier; fall back to
+        # the sole saved login instead of skipping automatic sign-in.
+        if try_saved_login(page, check_cancel, account=account or None):
             return True
         if not allow_manual:
             raise EwsManualLoginRequired('EWS manual login')
-    if not allow_manual and not state['offered']:
-        raise EwsManualLoginRequired('EWS manual login')
     if allow_manual and not state['notified']:
         on_login()
         state['notified'] = True
@@ -466,8 +490,12 @@ def _offer_ews_login(page, account, on_login, check_cancel, allow_manual, state)
 
 
 def _advance_ews_page(page, url, account, on_login, check_cancel, allow_manual, state):
-    origin, path = _ews_url_origin(page.url)
-    if origin == LOGIN_ORIGIN:
+    href = _document_href(page)
+    if href is not None:
+        origin, path = _ews_url_origin(href)
+    else:
+        origin, path = _ews_url_origin(page.url)
+    if _is_login_href(origin, path):
         return _offer_ews_login(page, account, on_login, check_cancel, allow_manual, state)
     if origin != EWS_ORIGIN:
         raise AuthBlocked('EWS origin')
@@ -494,8 +522,9 @@ def _open_ews_page(page, url, ready, account, on_login, check_cancel, *,
         if _advance_ews_page(page, url, account, on_login, check_cancel, allow_manual, state):
             continue
         page.wait_for_timeout(250)
-    origin, _ = _ews_url_origin(page.url)
-    if not allow_manual and origin == LOGIN_ORIGIN:
+    href = _document_href(page)
+    origin, _ = _ews_url_origin(href if href is not None else page.url)
+    if not allow_manual and _is_login_href(origin, _ews_url_origin(href)[1] if href is not None else ''):
         raise EwsManualLoginRequired('EWS manual login')
     raise AuthBlocked('EWS login')
 
@@ -511,8 +540,11 @@ def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=3
 def open_ews_mytask(page, account, on_login, check_cancel, *, wait_seconds=300, allow_manual=True):
     """Follow the ordinary EWS/Satu login and return only on the My Task page."""
     def ready():
-        origin, path = _ews_url_origin(page.url)
-        return origin == EWS_ORIGIN and path == '/mytask'
+        href = _document_href(page)
+        if href is None:
+            return False
+        origin, path = _ews_url_origin(href)
+        return origin == EWS_ORIGIN and path.rstrip('/') == '/mytask'
 
     _open_ews_page(page, f'{EWS_ORIGIN}/mytask', ready, account, on_login, check_cancel,
                    wait_seconds=wait_seconds, allow_manual=allow_manual)
@@ -1229,9 +1261,47 @@ def _my_task_case_url(case_uuid, case_id):
     return url
 
 
+_EVALUATE_RETRIES = 3
+_EVALUATE_RETRY_SECONDS = 1.0
+_URL_QUIET_SECONDS = 0.5
+_URL_SETTLE_LIMIT_SECONDS = 5.0
+
+
+def _wait_url_quiet(page, check_cancel):
+    """Wait until the page URL stops changing, bounded.
+
+    The My Task single-page app can still be bootstrapping (router replace or
+    reload) when the read starts; evaluating during that navigation destroys
+    the execution context.
+    """
+    deadline = time.monotonic() + _URL_SETTLE_LIMIT_SECONDS
+    url, quiet_since = page.url, time.monotonic()
+    while time.monotonic() - quiet_since < _URL_QUIET_SECONDS:
+        check_cancel()
+        if time.monotonic() > deadline:
+            return
+        time.sleep(0.1)
+        if page.url != url:
+            url, quiet_since = page.url, time.monotonic()
+
+
+def _my_task_evaluate(page, script, arguments, check_cancel):
+    last = None
+    for _ in range(_EVALUATE_RETRIES):
+        try:
+            _wait_url_quiet(page, check_cancel)
+            return page.evaluate(script, arguments)
+        except Exception as error:
+            if 'Execution context was destroyed' not in str(error):
+                raise
+            last = error
+            time.sleep(_EVALUATE_RETRY_SECONDS)
+    raise EwsRefused('my_task') from last
+
+
 def _my_task_reply(page, script, arguments, check_cancel):
     check_cancel()
-    reply = page.evaluate(script, arguments)
+    reply = _my_task_evaluate(page, script, arguments, check_cancel)
     check_cancel()
     if not isinstance(reply, dict):
         raise EwsRefused('my_task')

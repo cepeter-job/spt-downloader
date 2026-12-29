@@ -6,6 +6,8 @@
 token, literal filenames and workbook contents out of diagnostics and process
 arguments. Preserve original `.xlsm` bytes, request downloads by exact `originFile` basename, and record literal `originFile` in `monitor.xlsx`; rename each saved workbook on disk to `<Masa Pajak>.xlsm` from parsed `taxPeriodCode` (resolve same-folder collisions by tax label and minimal numeric suffix, keep validated `originFile` if `taxPeriodCode` absent or unparsed).
 
+EWS shares the Satu Kemenkeu credential: both the cross-origin Satu login and the EWS same-origin `/auth/login` redirect trigger the saved sign-in (falling back to the sole saved login when the compact dialog collected no identifier), then the visible manual challenge flow when saved sign-in cannot complete. Page readiness and login detection read the real document `location.href`; Playwright's `page.url` can stay stale at `/mytask` across the in-document auth redirect. My Task reads wait for the URL to settle and retry a destroyed execution context a bounded number of times before refusing.
+
 The My Task scan is the case source. `my-task` pagination must be internally
 consistent: `totalPages` and `totalRows` stay stable across pages, pages equal
 `ceil(totalRows / pageSize)` with the endpoint's explicit empty convention

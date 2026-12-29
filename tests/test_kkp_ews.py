@@ -14,6 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 import openpyxl
+from playwright.sync_api import Error as PlaywrightError
 
 
 def _monitor(path):
@@ -757,8 +758,100 @@ def test_my_task_scan_reads_active_cases_and_verified_taxpayer_year(context):
     ]
 
 
+def test_advance_detects_auth_redirect_behind_stale_page_url(monkeypatch):
+    # The EWS SPA replaces /mytask with /auth/login in-document; Playwright's
+    # page.url can stay stale at /mytask, so the real document href decides.
+    page = SimpleNamespace(url=f'{kkp_ews.EWS_ORIGIN}/mytask')
+    page.evaluate = lambda script: f'{kkp_ews.EWS_ORIGIN}/auth/login'
+    offered = []
+
+    def saved_login(candidate, check_cancel, *, account=None):
+        offered.append(account)
+        return True
+
+    monkeypatch.setattr(kkp_ews, 'try_saved_login', saved_login)
+    state = {'offered': False, 'notified': False, 'reopened': False}
+    assert kkp_ews._advance_ews_page(
+        page, f'{kkp_ews.EWS_ORIGIN}/mytask', '0000000000000001',
+        lambda: None, lambda: None, False, state) is True
+    assert offered == ['0000000000000001']
+
+
+def test_offer_login_falls_back_to_saved_credential_without_account(monkeypatch):
+    offered = []
+    monkeypatch.setattr(kkp_ews, 'try_saved_login',
+                        lambda page, check_cancel, *, account=None: offered.append(account) or True)
+    state = {'offered': False, 'notified': False, 'reopened': False}
+    assert kkp_ews._offer_ews_login(
+        SimpleNamespace(), '', lambda: None, lambda: None, False, state) is True
+    assert offered == [None]
+
+
+def test_open_mytask_waits_for_real_document_after_auth_redirect(monkeypatch):
+    # ready() must not trust stale page.url while the document is on /auth/login.
+    state = {'href': f'{kkp_ews.EWS_ORIGIN}/auth/login'}
+
+    class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
+        def goto(self, *args, **kwargs):
+            pass
+
+        def wait_for_timeout(self, ms):
+            pass
+
+        def evaluate(self, script):
+            return state['href']
+
+    def saved_login(page, check_cancel, *, account=None):
+        assert account == '0000000000000001'
+        state['href'] = f'{kkp_ews.EWS_ORIGIN}/mytask'
+        return True
+
+    monkeypatch.setattr(kkp_ews, 'try_saved_login', saved_login)
+    kkp_ews.open_ews_mytask(Page(), '0000000000000001', lambda: None, lambda: None,
+                            wait_seconds=2, allow_manual=False)
+    assert state['href'].endswith('/mytask')
+
+
+def test_my_task_evaluate_retries_destroyed_context_and_refuses_persistent_navigation():
+    class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
+        def __init__(self, failures):
+            self.failures = list(failures)
+            self.evaluations = 0
+
+        def evaluate(self, script, payload):
+            self.evaluations += 1
+            failure = self.failures.pop(0) if self.failures else None
+            if failure is not None:
+                raise PlaywrightError(failure)
+            return {'ok': True}
+
+    # One destroyed-context navigation, then the settled page reads fine.
+    page = Page(['Page.evaluate: Execution context was destroyed, most likely '
+                 'because of a navigation'])
+    assert kkp_ews._my_task_evaluate(page, 'script', {}, lambda: None) == {'ok': True}
+    assert page.evaluations == 2
+
+    # Unrelated evaluation errors are never retried.
+    page = Page(['Page.evaluate: something else'])
+    with pytest.raises(PlaywrightError, match='something else'):
+        kkp_ews._my_task_evaluate(page, 'script', {}, lambda: None)
+    assert page.evaluations == 1
+
+    # A page that keeps navigating can never look verified.
+    page = Page([None] * 0 + ['Page.evaluate: Execution context was destroyed'] * 3)
+    with pytest.raises(EwsRefused, match='my_task'):
+        kkp_ews._my_task_evaluate(page, 'script', {}, lambda: None)
+    assert page.evaluations == 3
+
+
 def test_my_task_scan_refuses_empty_and_invalid_lists():
     class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
         def __init__(self, reply):
             self.reply = reply
 
@@ -780,6 +873,8 @@ def test_my_task_scan_refuses_empty_and_invalid_lists():
 
 def test_my_task_scan_refuses_pagination_drift_and_malformed_years():
     class Page:
+        url = f'{kkp_ews.EWS_ORIGIN}/mytask'
+
         def __init__(self, replies):
             self.replies = list(replies)
 
