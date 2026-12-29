@@ -102,16 +102,19 @@ def test_load_packet_validates_optional_lampiran_identities():
         'document_number': 'SYNTHETIC-1',
         'filename': 'loaded.pdf',
         'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+        'fingerprint': 'a' * 64,
     }
     assert load_packet_draft({**packet, 'lampirans': [identity]}) == original
     for bad in (
             None, 'row', [None], [{}], [{'document_number': 'A'}],
             [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'not-a-guid',
-              'extra': True}],
+              'fingerprint': 'a' * 64, 'extra': True}],
+            [{key: value for key, value in identity.items() if key != 'fingerprint'}],
+            [{**identity, 'fingerprint': 'not-a-digest'}],
             [{'document_number': '', 'filename': 'a.pdf',
-              'aggregate_id': identity['aggregate_id']}],
+              'aggregate_id': identity['aggregate_id'], 'fingerprint': 'a' * 64}],
             [{'document_number': 'A', 'filename': '../a.pdf',
-              'aggregate_id': identity['aggregate_id']}],
+              'aggregate_id': identity['aggregate_id'], 'fingerprint': 'a' * 64}],
             [identity, {**identity, 'document_number': 'SYNTHETIC-2'}]):
         with pytest.raises(ValueError):
             load_packet_draft({**packet, 'lampirans': bad})
@@ -126,10 +129,13 @@ def _lampiran_row(aggregate, document='SYNTHETIC-1', filename='loaded.pdf'):
 
 
 def _lampiran_identity(row):
+    from spt_desktop.audit_program_payload import lampiran_row_fingerprint
+
     return {
         'document_number': row['DocumentNumber'],
         'filename': row['SupportingDocumentName'],
         'aggregate_id': row['SupportingDocumentAggregateIdentifier'],
+        'fingerprint': lampiran_row_fingerprint(row),
     }
 
 
@@ -144,6 +150,7 @@ def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path
         'document_number': 'SYNTHETIC-1',
         'filename': 'loaded.pdf',
         'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+        'fingerprint': 'a' * 64,
     }
     base = {'confirm': True, 'draft': record}
     assert _validate_audit_program_save_reply(base, request, tmp_path, expected_case) == 1
@@ -151,7 +158,9 @@ def test_controller_validates_optional_lampiran_deletions_in_save_reply(tmp_path
         {**base, 'lampiran_deletions': [identity]}, request, tmp_path, expected_case) == 1
     for bad in (
             'bad', [{}], [{'document_number': 'A'}],
-            [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'bad'}],
+            [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'bad',
+              'fingerprint': 'a' * 64}],
+            [{**identity, 'fingerprint': 'bad'}],
             [identity, identity]):
         with pytest.raises(ValueError, match='save reply'):
             _validate_audit_program_save_reply(
@@ -299,6 +308,8 @@ def test_worker_load_carries_only_well_formed_unique_lampiran_identities(
     first = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
     second = _lampiran_row('00000000-0000-4000-8000-0000000000A2',
                            document='SYNTHETIC-2', filename='second.pdf')
+    second_lower = {**second, 'SupportingDocumentAggregateIdentifier':
+                    second['SupportingDocumentAggregateIdentifier'].lower()}
     ambiguous = _lampiran_row('00000000-0000-4000-8000-0000000000a3',
                               document='SYNTHETIC-3', filename='third.pdf')
 
@@ -306,8 +317,7 @@ def test_worker_load_carries_only_well_formed_unique_lampiran_identities(
         payload = view_payload()
         payload['Data']['Lampirans'] = [
             first,
-            {**second, 'SupportingDocumentAggregateIdentifier':
-                second['SupportingDocumentAggregateIdentifier'].lower()},
+            second_lower,
             ambiguous,
             {**ambiguous, 'DocumentNumber': 'DUPLICATE-AGGREGATE'},
             {'DocumentNumber': 'LEGACY-1', 'SupportingDocumentName': 'legacy.pdf'},
@@ -323,8 +333,7 @@ def test_worker_load_carries_only_well_formed_unique_lampiran_identities(
     assert code == 0 and closed == [True]
     assert requests_seen[0][1]['lampirans'] == [
         _lampiran_identity(first),
-        {**_lampiran_identity(second),
-         'aggregate_id': second['SupportingDocumentAggregateIdentifier'].lower()},
+        _lampiran_identity(second_lower),
     ]
 
 
@@ -812,7 +821,9 @@ def test_worker_post_deletes_staged_lampiran_rows_and_verifies_readback(
     assert events[-1]['status'] == 'COMPLETE'
 
 
-def test_worker_post_refuses_stale_lampiran_identity_without_write(tmp_path, monkeypatch):
+@pytest.mark.parametrize('drift', ['view_drift', 'consent_drift'])
+def test_worker_post_refuses_stale_lampiran_identity_without_write(
+        tmp_path, monkeypatch, drift):
     from test_audit_program_payload import view_payload
 
     removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
@@ -827,17 +838,48 @@ def test_worker_post_refuses_stale_lampiran_identity_without_write(tmp_path, mon
             payload['Data']['Lampirans'][0]['SupportingDocumentName'] = 'renamed.pdf'
 
     code, events, requests_seen, saved, views, closed = _run_worker_save(
-        monkeypatch, tmp_path, view_factory=factory, view_drift=rename_after_load,
+        monkeypatch, tmp_path, view_factory=factory, **{drift: rename_after_load},
         reply_deletions=[_lampiran_identity(removed)])
     assert code == 3 and closed == [True]
-    assert saved == [] and len(views) == 2
+    assert saved == []
+    assert len(views) == (1 if drift == 'view_drift' else 2)
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
+
+
+@pytest.mark.parametrize('drift', ['view_drift', 'consent_drift'])
+def test_worker_post_refuses_target_row_supporting_document_change(
+        tmp_path, monkeypatch, drift):
+    from test_audit_program_payload import view_payload
+
+    removed = _lampiran_row('00000000-0000-4000-8000-0000000000a1')
+    removed['SupportingDocument'] = 'loaded.pdf'
+    identity = _lampiran_identity(removed)
+
+    def factory():
+        payload = view_payload()
+        payload['Data']['Lampirans'] = [copy.deepcopy(removed)]
+        return payload
+
+    def change_supporting_document(payload):
+        if payload['Data']['Lampirans']:
+            payload['Data']['Lampirans'][0]['SupportingDocument'] = 'changed.pdf'
+
+    code, events, requests_seen, saved, views, closed = _run_worker_save(
+        monkeypatch, tmp_path, view_factory=factory,
+        **{drift: change_supporting_document}, reply_deletions=[identity])
+    assert code == 3 and closed == [True]
+    assert saved == []
+    assert len(views) == (1 if drift == 'view_drift' else 2)
     assert events[-1]['status'] == 'BLOCKED'
     assert events[-1]['message'] == (
         'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.')
 
 
 @pytest.mark.parametrize('deletions', [
-    'bad', [{}], [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'bad'}],
+    'bad', [{}], [{'document_number': 'A', 'filename': 'a.pdf', 'aggregate_id': 'bad',
+                   'fingerprint': 'a' * 64}],
     [_lampiran_identity(_lampiran_row('00000000-0000-4000-8000-0000000000a1')),
      _lampiran_identity(_lampiran_row('00000000-0000-4000-8000-0000000000A1',
                                       document='SYNTHETIC-2'))],
@@ -1278,6 +1320,7 @@ class _UploadConfiguredApi:
     post_upload_route_changed = False
     upload_outcome = 'ok'
     upload_file_name = None
+    upload_document_number = 'DN-SYNTHETIC-1'
     save_outcome = 'ok'
     on_upload = None
 
@@ -1333,7 +1376,7 @@ class _UploadConfiguredApi:
                 'BusinessProcess': 'AUDIT',
                 'CaseAggregateIdentifier': self.case_id,
                 'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
-                'DocumentNumber': 'DN-SYNTHETIC-1',
+                'DocumentNumber': self.upload_document_number,
                 'FileName': self.upload_file_name or filename,
                 'Version': 1,
                 'DocumentOriginality': 'Original',
@@ -1373,7 +1416,8 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
                        pre_same_name=False, pre_aggregate_id=None, pre_drift=None,
                        file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
                        label='Nomor Uji', on_request=None, on_upload=None,
-                       close_error=None, check_cancel=None, upload_file_name=None):
+                       close_error=None, check_cancel=None, upload_file_name=None,
+                       upload_document_number='DN-SYNTHETIC-1'):
     from contextlib import contextmanager
     from test_audit_program_payload import CASE_URL as PAYLOAD_CASE_URL
     from spt_desktop import audit_program_load as load
@@ -1414,6 +1458,7 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
     api_class.post_upload_route_changed = post_upload_route_changed
     api_class.upload_outcome, api_class.save_outcome = upload_outcome, save_outcome
     api_class.upload_file_name = upload_file_name
+    api_class.upload_document_number = upload_document_number
     api_class.on_upload = staticmethod(on_upload) if on_upload is not None else None
 
     def reply(packet):
@@ -1602,6 +1647,38 @@ def test_worker_upload_unrelated_same_suffix_ack_is_partial_without_save(
     assert code == 2 and len(uploads) == 1 and saved == []
     assert events[-1]['status'] == 'PARTIAL'
     assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_worker_upload_nonnumeric_rename_ack_is_partial_without_save(
+        tmp_path, monkeypatch):
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, upload_file_name='Lampiran Uji_DN-SYNTHETIC-1.pdf')
+    assert code == 2 and len(uploads) == 1 and saved == []
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def test_worker_upload_valid_rename_then_duplicate_refusal_without_uploads(
+        tmp_path, monkeypatch):
+    numeric = 'DN20261798526918574448'
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'first',
+        upload_document_number=numeric,
+        upload_file_name=f'Lampiran Uji_{numeric}.pdf')
+    assert code == 0 and len(uploads) == 1 and len(saved) == 1
+    assert saved[0]['Data']['Lampirans'][-1]['SupportingDocumentName'] == (
+        f'Lampiran Uji_{numeric}.pdf')
+    assert events[-1]['status'] == 'COMPLETE'
+
+    def existing_rename(view):
+        view['Data']['Lampirans'][0]['SupportingDocumentName'] = (
+            f'Lampiran Uji_{numeric}.pdf')
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'duplicate', pre_drift=existing_rename)
+    assert code == 3 and closed == [True]
+    assert requests_seen == [] and uploads == [] and saved == []
+    assert len(views) == 1 and events[-1]['status'] == 'BLOCKED'
 
 
 def _existing_renamed_duplicate(view):

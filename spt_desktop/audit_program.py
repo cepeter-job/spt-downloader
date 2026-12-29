@@ -35,7 +35,9 @@ _CASE_URL = re.compile(
 )
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
 _PACKET_DIGEST = re.compile(r'[0-9a-f]{64}')
-_LAMPIRAN_IDENTITY_KEYS = frozenset({'document_number', 'filename', 'aggregate_id'})
+_LAMPIRAN_IDENTITY_KEYS = frozenset({
+    'document_number', 'filename', 'aggregate_id', 'fingerprint',
+})
 _LAMPIRAN_GUID = re.compile(
     r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 _MAX_LAMPIRAN_DELETIONS = 2000
@@ -648,7 +650,9 @@ def valid_lampiran_deletions(value):
 def _valid_lampiran_identity(row):
     if (not isinstance(row, dict) or frozenset(row) != _LAMPIRAN_IDENTITY_KEYS
             or not isinstance(row.get('aggregate_id'), str)
-            or _LAMPIRAN_GUID.fullmatch(row['aggregate_id']) is None):
+            or _LAMPIRAN_GUID.fullmatch(row['aggregate_id']) is None
+            or not isinstance(row.get('fingerprint'), str)
+            or _PACKET_DIGEST.fullmatch(row['fingerprint']) is None):
         return False
     for key in ('document_number', 'filename'):
         text = row.get(key)

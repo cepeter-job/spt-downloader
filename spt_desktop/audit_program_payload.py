@@ -324,18 +324,26 @@ def _document_records(documents, catalog=None):
     return records
 
 
-def _remove_lampiran_rows(data, removals):
-    """Drop exactly the live-identity Lampirans rows staged for deletion."""
-    if removals is None:
-        return
+def lampiran_row_fingerprint(row):
+    """Return the canonical sha256 fingerprint of one complete Lampirans row."""
+    if type(row) is not dict:
+        raise AuditProgramRefused('lampiran')
+    try:
+        encoded = _canonical_json(row).encode('ascii')
+    except (TypeError, ValueError) as error:
+        raise AuditProgramRefused('lampiran') from error
+    return sha256(encoded).hexdigest()
+
+
+def _lampiran_drop_indexes(rows, removals):
+    """Return indexes of rows matching every identity field and row fingerprint."""
     if not isinstance(removals, (list, tuple)):
         raise AuditProgramRefused('lampiran')
     if not removals:
-        return
+        return set()
     items = list(removals)
     if not valid_lampiran_deletions(items):
         raise AuditProgramRefused('lampiran')
-    rows = data.get('Lampirans')
     if type(rows) is not list:
         raise AuditProgramRefused('collection')
     aggregates = Counter(
@@ -354,11 +362,28 @@ def _remove_lampiran_rows(data, removals):
             and row.get('DocumentNumber') == item['document_number']
             and row.get('SupportingDocumentName') == item['filename']
             and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str)
-            and row['SupportingDocumentAggregateIdentifier'].lower() == aggregate]
+            and row['SupportingDocumentAggregateIdentifier'].lower() == aggregate
+            and lampiran_row_fingerprint(row) == item['fingerprint']]
         if len(matches) != 1:
             raise AuditProgramRefused('lampiran')
         drop.add(matches[0])
-    data['Lampirans'] = [row for index, row in enumerate(rows) if index not in drop]
+    return drop
+
+
+def validate_lampiran_deletion_targets(view_payload, removals):
+    """Verify staged deletions against one complete loaded form view."""
+    _validate_view_payload(view_payload)
+    _lampiran_drop_indexes(view_payload['Data'].get('Lampirans'), removals)
+
+
+def _remove_lampiran_rows(data, removals):
+    """Drop exactly the fingerprinted Lampirans rows staged for deletion."""
+    if removals is None:
+        return
+    drop = _lampiran_drop_indexes(data.get('Lampirans'), removals)
+    if drop:
+        data['Lampirans'] = [
+            row for index, row in enumerate(data['Lampirans']) if index not in drop]
 
 
 def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None,

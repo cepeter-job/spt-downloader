@@ -212,6 +212,8 @@ The first tab holds the case link and case metadata.
   sends one complete Simpan call appending the new response-correlated
   `Lampirans` row, then reads the form back and requires exactly one uniquely
   correlated new row with all pre-existing rows and protected fields unchanged.
+  A completed upload invalidates loaded provenance so the Lampiran table and
+  posting baseline refresh only through a fresh live load.
 - The uploaded bytes, local path, and session token never reach logs, events,
   diagnostics or Python diagnostics; only the fixed confirmation fields cross
   the worker/controller packet. A clear server refusal is `BLOCKED`; uncertain
@@ -222,11 +224,14 @@ The first tab holds the case link and case metadata.
   locally; the normal Simpan call with the remaining `Lampirans` list is the
   only write. When deletions are staged, the post confirmation dialog shows
   their count and the affirmative reply carries their exact identities
-  (`document_number`, `filename`, `aggregate_id`). Immediately before building
-  the payload the worker re-reads the form and removes only rows matching all
-  three fields exactly (GUID case-insensitive) with exactly one match; a stale
-  or ambiguous identity refuses before dispatch with the stale-form `BLOCKED`
-  message. Read-back must equal the post-removal rows and all other preserved
+  (`document_number`, `filename`, `aggregate_id`, `fingerprint` for the complete
+  row). The worker verifies those identities against both the pre-consent and
+  post-consent form reads, then removes only rows matching all three fields,
+  the case-insensitive GUID and the complete-row fingerprint with exactly one
+  match; a stale, changed-field or ambiguous identity refuses before dispatch
+  with the stale-form `BLOCKED` message. A refused staged-deletion post
+  invalidates loaded provenance and requires a fresh live load before another
+  post. Read-back must equal the post-removal rows and all other preserved
   fields; mismatch is `PARTIAL`. Successful posting clears the staged deletions;
   a fresh live load, template load, changed case link or provenance
   invalidation also clears them, while declining the confirmation keeps them

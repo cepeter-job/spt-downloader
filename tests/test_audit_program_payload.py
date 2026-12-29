@@ -271,9 +271,12 @@ def test_builder_removes_only_exact_staged_lampiran_identities():
                 '00000000-0000-4000-8000-0000000000a2'}
     legacy = {'DocumentNumber': 'SYNTHETIC-3',
               'SupportingDocumentName': 'legacy.pdf'}
+    from spt_desktop.audit_program_payload import lampiran_row_fingerprint
+
     identity = {'document_number': removed['DocumentNumber'],
                 'filename': removed['SupportingDocumentName'],
-                'aggregate_id': removed['SupportingDocumentAggregateIdentifier']}
+                'aggregate_id': removed['SupportingDocumentAggregateIdentifier'],
+                'fingerprint': lampiran_row_fingerprint(removed)}
     loaded = view_payload()
     loaded['Data']['Lampirans'] = [copy.deepcopy(removed), copy.deepcopy(kept),
                                    copy.deepcopy(legacy)]
@@ -288,11 +291,20 @@ def test_builder_removes_only_exact_staged_lampiran_identities():
     for change in (
             {'document_number': 'OTHER'},
             {'filename': 'other.pdf'},
-            {'aggregate_id': '00000000-0000-4000-8000-0000000000a9'}):
+            {'aggregate_id': '00000000-0000-4000-8000-0000000000a9'},
+            {'fingerprint': '0' * 64}):
         with pytest.raises(AuditProgramRefused, match='lampiran'):
             build_save_payload(
                 loaded, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
                 remove_attachments=[{**identity, **change}])
+
+    # The complete targeted row fingerprint binds SupportingDocument too.
+    changed = copy.deepcopy(loaded)
+    changed['Data']['Lampirans'][0]['SupportingDocument'] = 'changed.pdf'
+    with pytest.raises(AuditProgramRefused, match='lampiran'):
+        build_save_payload(
+            changed, WORKFLOW_STEP_ID, COMPONENT_ID, draft(),
+            remove_attachments=[identity])
 
     # Duplicate identities and malformed removal collections fail closed.
     with pytest.raises(AuditProgramRefused, match='lampiran'):

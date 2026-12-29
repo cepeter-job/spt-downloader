@@ -688,6 +688,7 @@ def test_audit_program_stages_live_lampiran_delete_until_confirmed_post(
         'document_number': 'SYNTHETIC-1',
         'filename': 'remove.pdf',
         'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+        'fingerprint': 'b' * 64,
     }
     app.show_audit_program()
     editor = app._audit_program_window
@@ -757,6 +758,47 @@ def test_audit_program_stages_live_lampiran_delete_until_confirmed_post(
         controller.active = False
 
 
+def test_audit_program_blocked_staged_lampiran_post_requires_reload(window):
+    from spt_desktop.audit_program import draft_to_record
+
+    root, app, _, _ = window
+    app.show_audit_program()
+    editor = app._audit_program_window
+    identity = {
+        'document_number': 'SYNTHETIC-1',
+        'filename': 'remove.pdf',
+        'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+        'fingerprint': 'b' * 64,
+    }
+    draft = _audit_draft_from_catalog(AUDIT_URL)
+    editor.fields['case_url'].set(AUDIT_URL)
+    assert editor.stage_loaded({
+        'step': 'loaded', 'draft': draft_to_record(draft),
+        'digest': 'a' * 64, 'overlay': {}, 'lampirans': [identity]})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    root.update()
+    editor.attachment_table.selection_set('0')
+    editor.attachment_table.event_generate('<<TreeviewSelect>>')
+    root.update()
+    editor.delete_attachment_button.invoke()
+    assert editor._pending_lampiran_deletions == [identity]
+
+    editor._state.begin_post()
+    editor._apply_editor_state()
+    editor.update_load({
+        'type': 'terminal', 'status': 'BLOCKED', 'percent': 10,
+        'message': copy_text('worker.audit_program.post_blocked')})
+    assert not editor._live_loaded and not editor._post_active
+    assert editor._pending_lampiran_deletions == []
+    assert editor._live_lampirans == []
+    assert editor.attachment_table.get_children() == ()
+    assert editor.post_button.instate(['disabled'])
+    assert editor.delete_attachment_button.instate(['disabled'])
+    assert editor.save_button.instate(['disabled'])
+    assert editor.load_button.instate(['!disabled'])
+
+
 def test_audit_program_first_live_load_after_case_url_needs_no_discard_prompt(
         window, monkeypatch):
     from spt_desktop import audit_program_window
@@ -783,6 +825,7 @@ def test_audit_program_declined_post_confirmation_keeps_staged_lampiran_delete(
         'document_number': 'SYNTHETIC-1',
         'filename': 'remove.pdf',
         'aggregate_id': '00000000-0000-4000-8000-0000000000a1',
+        'fingerprint': 'b' * 64,
     }
     editor._pending_lampiran_deletions = [identity]
     editor._post_draft = _audit_draft_from_catalog(AUDIT_URL)
@@ -3964,9 +4007,13 @@ def test_audit_program_upload_confirmation_and_completion(window, tmp_path, monk
         'message': copy_text('worker.audit_program.upload_complete'),
         'message_code': 'audit_program.upload_complete'})
     assert not editor._upload_active and not editor._load_active
-    assert editor._live_loaded and editor.status.get() == copy_text(
+    assert not editor._live_loaded and editor.status.get() == copy_text(
         'worker.audit_program.upload_complete')
-    assert editor.upload_attachment_button.instate(['!disabled'])
+    assert editor.upload_attachment_button.instate(['disabled'])
+    assert editor.delete_attachment_button.instate(['disabled'])
+    assert editor.post_button.instate(['disabled'])
+    assert editor.attachment_table.get_children() == ()
+    assert editor.load_button.instate(['!disabled'])
     controller.active = False
 
 

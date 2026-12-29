@@ -41,8 +41,8 @@ from .audit_program_catalog import (
 )
 from .audit_program_payload import (
     _OVERLAY_KEYS, build_attachment_save_payload, build_save_payload,
-    draft_from_view_payload, overlay_digest, overlay_diff, overlay_snapshot,
-    preserved_data_fields,
+    draft_from_view_payload, lampiran_row_fingerprint, overlay_digest, overlay_diff,
+    overlay_snapshot, preserved_data_fields, validate_lampiran_deletion_targets,
 )
 from .auth import AuthBlocked, authenticate_owned
 from .interaction import ConsentTimeout
@@ -225,6 +225,7 @@ def _live_lampiran_rows(view_payload):
             'document_number': row.get('DocumentNumber'),
             'filename': row.get('SupportingDocumentName'),
             'aggregate_id': row.get('SupportingDocumentAggregateIdentifier'),
+            'fingerprint': lampiran_row_fingerprint(row),
         }
         if not valid_lampiran_deletions([identity]):
             continue
@@ -479,6 +480,9 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             if confirmed is None:
                 return 'CANCELLED'
             record, removals = confirmed
+            # Bind staged deletions to the pre-consent read and the complete
+            # row fingerprint carried from initial live load before re-reading.
+            validate_lampiran_deletion_targets(view_payload, removals)
             try:
                 catalog = load_catalog(root)
             except AuditCatalogError as error:
@@ -498,6 +502,7 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             fresh_view = api.view(sub_process_id, workflow_step_id)
             if overlay_digest(fresh_view) != payload['digest']:
                 raise AuditProgramRefused('stale')
+            validate_lampiran_deletion_targets(fresh_view, removals)
             envelope = build_save_payload(
                 fresh_view, workflow_step_id, component_id, draft, catalog=catalog,
                 remove_attachments=removals)

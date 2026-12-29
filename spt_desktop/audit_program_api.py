@@ -235,6 +235,7 @@ _ATTACHMENT_ROW_KEYS = frozenset({'DocumentNumber', 'SupportingDocumentName'})
 _ATTACHMENT_ROW_ALLOWED_KEYS = _ATTACHMENT_ROW_KEYS | frozenset({
     'SupportingDocument', 'SupportingDocumentAggregateIdentifier',
 })
+_UPLOAD_RENAME_DOCUMENT_NUMBER = re.compile(r'DN[0-9]+')
 _EXTRA_ROW_KEYS = {
     'DetailTujuanTeknikDanProsedurPemeriksaans': _DETAIL_ROW_KEYS,
     'NamaBukuCatatanDanDokumenYangDipinjams': _BORROW_ROW_KEYS,
@@ -543,6 +544,15 @@ def _upload_form_fields(case_id, filename, date_text, document_number):
     ]
 
 
+def _upload_renamed_name(filename, document_number):
+    """Return the one admitted server-renamed basename, or None."""
+    if (not isinstance(document_number, str)
+            or _UPLOAD_RENAME_DOCUMENT_NUMBER.fullmatch(document_number) is None):
+        return None
+    stem, _, suffix = filename.rpartition('.')
+    return f'{stem}_{document_number}.{suffix}'
+
+
 def upload_row_name_matches(stored_name, filename):
     """Match an existing Lampirans name against the selected original file.
 
@@ -556,7 +566,8 @@ def upload_row_name_matches(stored_name, filename):
     if stored_name == filename:
         return True
     stem, _, suffix = filename.rpartition('.')
-    pattern = re.escape(stem) + r'_DN[0-9]+' + re.escape('.' + suffix)
+    pattern = (re.escape(stem) + '_' + _UPLOAD_RENAME_DOCUMENT_NUMBER.pattern
+               + re.escape('.' + suffix))
     return re.fullmatch(pattern, stored_name) is not None
 
 
@@ -567,9 +578,9 @@ def _upload_stored_name_valid(filename, document_number, name):
         return False
     # The live response renames the stored file (captured `Temp0.pdf` became
     # `Temp0_DN<generated>.pdf`). Admit only the original basename or that
-    # exact rename tied to the response DocumentNumber.
-    stem, _, suffix = filename.rpartition('.')
-    return name in (filename, f'{stem}_{document_number}.{suffix}')
+    # exact rename tied to the response DocumentNumber under the same grammar
+    # used by upload_row_name_matches.
+    return name == filename or name == _upload_renamed_name(filename, document_number)
 
 
 def _upload_payload_valid(payload, case_id, filename):

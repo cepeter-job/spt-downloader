@@ -1163,6 +1163,10 @@ class _AuditProgramLoadControl:
         elif status in ('PARTIAL', 'ERROR') or (
                 status == 'CANCELLED' and self._post_confirmed):
             self._invalidate_loaded()
+        elif status == 'BLOCKED' and self._pending_lampiran_deletions:
+            # A refused staged deletion is stale or ambiguous; require a fresh
+            # live load before another post instead of retrying the same stage.
+            self._invalidate_loaded()
         self._post_draft = None
         self._post_confirmed = False
         if isinstance(message, str):
@@ -1170,8 +1174,10 @@ class _AuditProgramLoadControl:
 
     def _finish_upload(self, event, message):
         status = event.get('status')
-        if status in ('PARTIAL', 'ERROR') or (
+        if status == 'COMPLETE' or status in ('PARTIAL', 'ERROR') or (
                 status == 'CANCELLED' and self._upload_confirmed):
+            # A completed upload adds a live Lampirans row; reload to refresh
+            # displayed identities and the stale-write baseline.
             self._invalidate_loaded()
         self._upload_confirmed = False
         if isinstance(message, str):

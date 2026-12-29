@@ -141,8 +141,9 @@ remains a separate local-file action.
   form-load read-back with zero `Lampirans` rows. No dedicated delete endpoint
   exists, so deletion is never dispatched as its own write.
 - A live-load packet may carry an optional `lampirans` list of unique,
-  well-formed identities (`document_number`, `filename`, `aggregate_id`) taken
-  from the loaded `Lampirans` rows. Only rows with a non-empty
+  well-formed identities (`document_number`, `filename`, `aggregate_id`,
+  `fingerprint`) taken from the loaded `Lampirans` rows. `fingerprint` is the
+  canonical SHA-256 of the complete live row. Only rows with a non-empty
   `DocumentNumber`/`SupportingDocumentName` and a well-formed GUID
   `SupportingDocumentAggregateIdentifier` are carried; malformed, legacy and
   duplicate-aggregate rows are preserved untouched and cannot be staged for
@@ -155,17 +156,24 @@ remains a separate local-file action.
 - **Posting KKP ke Coretax** remains the only persistence path. When deletions
   are staged, the confirmation dialog shows their count, and an affirmative
   reply may include `lampiran_deletions` as a list of
-  `{document_number, filename, aggregate_id}` identities; otherwise the reply
-  shape is unchanged. The controller validates the same bounded identity shape
-  before signalling the worker.
-- Immediately before building the Simpan payload, the worker validates the
-  identities against the fresh form view and removes only exact matching rows
-  (all three identity fields, GUID compared case-insensitively) with exactly
-  one match per identity. Ambiguous matches, stale or missing identity, or a
-  malformed deletion list refuses with `AuditProgramRefused('lampiran')` before
-  any dispatch, mapped to the existing stale-form `BLOCKED` message and
-  requiring a fresh live load. Every other loaded row, including malformed or
-  legacy rows, stays unchanged.
+  `{document_number, filename, aggregate_id, fingerprint}` identities; otherwise
+  the reply shape is unchanged. The controller validates the same bounded
+  identity shape before signalling the worker.
+- The worker validates the staged identities against both the pre-consent view
+  and the fresh post-consent form view, then again while building the Simpan
+  payload. A row is removable only when all three identity fields, the
+  case-insensitive GUID and the complete-row `fingerprint` match, with exactly
+  one match per identity. Ambiguous matches, stale or missing identity, any
+  other field change such as a changed `SupportingDocument`, or a malformed
+  deletion list refuses with `AuditProgramRefused('lampiran')` before any
+  dispatch, mapped to the existing stale-form `BLOCKED` message and requiring a
+  fresh live load. Every other loaded row, including malformed or legacy rows,
+  stays unchanged.
+- A refused staged-deletion post invalidates loaded provenance, clears the
+  staged deletion list and requires a fresh live load before another post. A
+  successful upload also invalidates loaded provenance so the displayed live
+  attachment rows and stale-write baseline refresh only through a new live
+  load.
 - After an acknowledged Simpan, read-back must equal the preserved loaded
   fields with `Lampirans` replaced by the exact post-removal rows; any
   resurrected, removed or altered row is `PARTIAL`. On confirmed `COMPLETE` the
@@ -234,11 +242,13 @@ The authorized Lampiran upload capture from the served
   AUDIT`, `DocumentStatus: APPROVED`, `DocumentClassification: STANDARD`,
   `DocumentOriginality: Original`, `LanguageId: id-ID`, `Version: 1`, a GUID
   `AggregateIdentifier`, non-empty generated `DocumentNumber`, and a `FileName`
-  equal to the selected basename or the captured rename tied to that response
-  number: `<stem>_<DocumentNumber>.<suffix>` (captured `Temp0.pdf` acknowledged
-  as `Temp0_DN<generated>.pdf`). Any unrelated name, wrong number, wrong
-  suffix, path separator or control character is treated as malformed. A
-  response that cannot be correlated stays `PARTIAL` with no Simpan.
+  equal to the selected basename or the captured numeric rename tied to that
+  response number: `<stem>_<DocumentNumber>.<suffix>` only when `DocumentNumber`
+  matches `DN[0-9]+` (captured `Temp0.pdf` acknowledged as
+  `Temp0_DN20261798526918574448.pdf`). Any unrelated name, matching nonnumeric
+  document-number rename, wrong number, wrong suffix, path separator or control
+  character is treated as malformed. A response that cannot be correlated stays
+  `PARTIAL` with no Simpan.
   `IsSuccessful: false` is an explicit
   rejection (`BLOCKED`); malformed, empty, transport-loss or uncertain
   responses remain `PARTIAL` and never trigger Simpan or retry.
