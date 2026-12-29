@@ -4847,17 +4847,35 @@ def _identity_checked_packets(packets, record, scope):
         yield packet
 
 
-def _report_attachment_fallback(capture, corporate):
-    if not corporate or not getattr(capture, 'l3b_api_first', False):
-        return False
-    # Emit the fallback reset only after an actual L3-B attempt or progress
-    # event. Earlier-tab refusals and complete DOM fallbacks must not leave a
-    # stale reset or stale direct progress behind.
-    if not (getattr(capture, '_l3b_api_attempted', False)
-            or getattr(capture, '_l3b_api_progress_reported', False)):
-        return False
-    capture.report_attachment_fallback()
-    return True
+def _report_attachment_fallback(capture, corporate, masa=False, check_cancel=None):
+    if corporate:
+        if not getattr(capture, 'l3b_api_first', False):
+            return False
+        # Emit the fallback reset only after an actual L3-B attempt or progress
+        # event. Earlier-tab refusals and complete DOM fallbacks must not leave a
+        # stale reset or stale direct progress behind.
+        if not (getattr(capture, '_l3b_api_attempted', False)
+                or getattr(capture, '_l3b_api_progress_reported', False)):
+            return False
+        _check_cancel(check_cancel)
+        capture.report_attachment_fallback()
+        return True
+    if masa and getattr(capture, 'masa_api_first', False):
+        reporter = getattr(capture, 'report_masa_attachment_fallback', None)
+        if callable(reporter):
+            _check_cancel(check_cancel)
+            reporter()
+            return True
+    return False
+
+
+def _attachment_fallback_progress(capture, corporate, masa=False, check_cancel=None):
+    if not _report_attachment_fallback(capture, corporate, masa, check_cancel):
+        return None
+    if not corporate:
+        return None  # Masa may reset, but DOM page counts belong to L3-B only.
+    reporter = getattr(capture, 'report_attachment_dom_progress', None)
+    return reporter if callable(reporter) else None
 
 
 def _masa_direct_detail_fields(manifest, detail_source, source_used, source_reason):
@@ -4906,13 +4924,6 @@ def _detail_source_eligibility(corporate, masa, forms, manifest, decoded):
             projection_complete = False
             eligible = False
     return eligible, projection_complete
-
-
-def _attachment_fallback_progress(capture, corporate):
-    if not _report_attachment_fallback(capture, corporate):
-        return None
-    reporter = getattr(capture, 'report_attachment_dom_progress', None)
-    return reporter if callable(reporter) else None
 
 
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
@@ -5026,7 +5037,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:
-            dom_progress = _attachment_fallback_progress(capture, corporate)
+            dom_progress = _attachment_fallback_progress(capture, corporate, masa, check_cancel)
             options = {'l9_expected_totals': totals} if totals else {}
             if dom_progress is not None:
                 options['on_l3b_dom_progress'] = dom_progress

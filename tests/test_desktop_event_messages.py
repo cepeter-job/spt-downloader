@@ -17,6 +17,15 @@ def test_event_message_catalog_contract(code, monkeypatch):
     spec = MESSAGES[code]
     operation = 'export' if spec.operation == '*' else spec.operation
     values = {field: '3.14.8' if field == 'version' else 2 for field in spec.fields}
+    attachment_keys = {
+        'worker.progress.attachment', 'worker.progress.attachment_unknown_total',
+        'worker.progress.masa_grid', 'worker.progress.masa_grid_unknown_total',
+    }
+    attachment_label = None
+    if spec.key in attachment_keys:
+        attachment_label = 'PPN' if spec.key.startswith('worker.progress.masa_grid') else 'L3-B'
+        if 'label' in spec.fields:
+            values['label'] = attachment_label
     event = {'job_id': 'synthetic-copy', 'type': spec.kind, 'percent': 5,
              'message': spec.fallback.format(**values)}
     if spec.stage not in (None, '*'):
@@ -28,9 +37,9 @@ def test_event_message_catalog_contract(code, monkeypatch):
     if spec.kind in ('selection_required', 'overwrite_required', 'upload_required', 'kkp_required',
                      'audit_program_required', 'audit_program_save_required'):
         event['request_id'] = 'a' * 32
-    if spec.key in ('worker.progress.attachment', 'worker.progress.attachment_unknown_total'):
-        event.update(attachment='L3-B', attachment_mode='direct_api')
-    event.update({key: value for key, value in values.items() if key != 'version'})
+    if spec.key in attachment_keys:
+        event.update(attachment=attachment_label, attachment_mode='direct_api')
+    event.update({key: value for key, value in values.items() if key not in ('version', 'label')})
     coded = annotate_message(event, operation, local=spec.local)
     assert coded['message_code'] == code
     assert coded['message'] == event['message']

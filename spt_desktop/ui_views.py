@@ -3,7 +3,7 @@ import tkinter as tk
 import tkinter.ttk as ttk
 from typing import Callable
 from .ui_copy import copy_text, format_text
-from .ui_state import ExportState
+from .ui_state import ExportState, MASA_GRID_LABELS
 from .ui_theme import configure_theme, effective_scale, dip_to_px, layout_policy
 
 
@@ -31,7 +31,9 @@ def _attachment_metrics(attachment):
     mode_text = ''
     if attachment.mode and attachment.mode != 'direct_api':
         mode_text = f" ({copy_text('view.metric.lampiran.mode.' + attachment.mode)})"
-    metrics = [format_text('view.metric.lampiran.progress', label=attachment.label,
+    progress_key = ('view.metric.masa_grid.progress' if attachment.label in MASA_GRID_LABELS
+                    else 'view.metric.lampiran.progress')
+    metrics = [format_text(progress_key, label=attachment.label,
                            done=attachment.done if attachment.done is not None else 0,
                            total=total_text, mode=mode_text)]
     if attachment.verified is not None:
