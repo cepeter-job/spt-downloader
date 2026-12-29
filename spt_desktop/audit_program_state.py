@@ -33,6 +33,7 @@ ACTIONS = frozenset({
     'edit_position', 'remove_position',
     'edit_uraian', 'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
+    'add_detail', 'edit_detail', 'remove_detail',
     'stop',
 })
 
@@ -42,12 +43,14 @@ CONTROLS = frozenset({
     'add_position', 'edit_position', 'remove_position', 'edit_uraian',
     'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
+    'add_detail', 'edit_detail', 'remove_detail',
     'case_inputs', 'notebook', 'tables', 'notes',
 })
 
 _SELECTION_CONTROLS = frozenset({
     'edit_position', 'remove_position', 'edit_uraian',
     'duplicate_position', 'edit_document', 'remove_document',
+    'edit_detail', 'remove_detail',
     'delete_attachment',
 })
 
