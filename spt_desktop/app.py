@@ -1865,6 +1865,8 @@ class _LifecycleMixin:
             self.root.destroy()
 
     def open_result(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.open_verified_folder()
         if self._result and self._result.is_dir():os.startfile(str(self._result))  # nosec B606 - Open an inspected existing output/log folder, not a generated command.
         else:messagebox.showerror(copy_text('main.dialog.title.hasil.tidak.ditemukan'),copy_text('main.dialog.body.folder.hasil.tidak.lagi.tersedia'),parent=self.root)
 

@@ -620,6 +620,13 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             pass
 
 
+def _check_workspace_arguments(parser, args):
+    if args.workspace_scope and (args.npwp is not None or args.year is not None or args.account is not None
+                                 or args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program
+                                 or args.my_cases or args.resume_reader or args.workspace_reader):
+        parser.error('--workspace-scope requires the private export start payload')
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description='Owned Coretax GUI worker')
     parser.add_argument('--npwp')
@@ -647,10 +654,7 @@ def main(argv=None):
     args=parser.parse_args(argv)
     if args.mpn_scoped_only and not args.mpn_only:
         parser.error('--mpn-scoped-only requires --mpn-only')
-    if args.workspace_scope and (args.npwp is not None or args.year is not None or args.account is not None
-                                 or args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program
-                                 or args.my_cases or args.resume_reader or args.workspace_reader):
-        parser.error('--workspace-scope requires the private export start payload')
+    _check_workspace_arguments(parser, args)
     if args.resume_reader:
         if args.resume_npwp is None or args.resume_year is None:
             parser.error('--resume-reader requires --resume-npwp and --resume-year')

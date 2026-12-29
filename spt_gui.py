@@ -410,7 +410,10 @@ def _self_test_workspace(root, folder):
     view = app.view
     try:
         view.refresh_results = lambda: None
-        view.show_my_cases('partial', [['0000000000000001', 'Synthetic WP', 'CASE-1', 'Review']])
+        view.show_my_cases('partial', [
+            ['0000000000000001', 'Synthetic WP', '2025', 'CASE-1', 'Review'],
+            ['0000000000000001', 'Synthetic WP', '', 'CASE-2', 'Review'],
+        ])
         root.deiconify()
         root.update()
         require(view.case_warning.winfo_ismapped(), 'workspace partial cases warning')
@@ -425,6 +428,15 @@ def _self_test_workspace(root, folder):
         require(view.case_picker.instate(['disabled']) and view.stop_button.instate(['!disabled']),
                 'workspace scope is locked and Stop is available')
         app.controller.close()
+        view.set_busy(False)
+        generation = view.results_generation
+        view.set_results('Synthetic 2025', {'spt': 'receipt'}, generation=generation)
+        require(view.open_button.instate(['!disabled']), 'workspace can show verified results')
+        view.case_picker.current(1)
+        view.case_picker.event_generate('<<ComboboxSelected>>')
+        view.set_results('Synthetic 2025', {'spt': 'receipt'}, generation=generation)
+        require(view.open_button.instate(['disabled']) and view.start_button.instate(['disabled']),
+                'workspace ignores prior results after scope changes')
         view.show_my_cases('idle', [])
         require(view.scope is None, 'workspace account reset clears scope')
     finally:
@@ -432,6 +444,7 @@ def _self_test_workspace(root, folder):
         app._dispose()
         view.destroy()
         root.withdraw()
+    return True
 
 
 def _self_test_report(report, folder, root, diagnostic_report, **controls):
@@ -451,6 +464,7 @@ def _self_test_report(report, folder, root, diagnostic_report, **controls):
         'gui_controls': controls['gui_controls'],
         'detail_source_control': controls['mode_control'],
         'selection_sorting_control': controls['sorting'],
+        'workspace_scope_control': controls['workspace_scope'],
         'selection_shortcuts_control': controls['shortcut_report'],
         'automatic_login_controls': controls['automatic_login'],
         'bugreport_footer': controls['bugreport_footer'],
@@ -477,7 +491,7 @@ def self_test(report=None):
     app = None
     try:
         with tempfile.TemporaryDirectory(prefix='spt-desktop-selftest-') as folder:
-            _self_test_workspace(root, Path(folder))
+            workspace_scope = _self_test_workspace(root, Path(folder))
             app = App(root, Path(folder), controller=_SelfTestController())
             root.update_idletasks()
             # A mapped window is required: grid options alone do not prove placement.
@@ -498,7 +512,7 @@ def self_test(report=None):
             diagnostic_report = diagnostics.self_test(Path(folder) / 'diagnostic-test')
             return _self_test_report(
                 report, folder, root, diagnostic_report,
-                gui_controls=gui_controls, mode_control=mode_control, sorting=sorting,
+                gui_controls=gui_controls, mode_control=mode_control, sorting=sorting, workspace_scope=workspace_scope,
                 shortcut_report=shortcut_report, automatic_login=automatic_login,
                 bugreport_footer=bugreport_footer, personal_use_labels=personal_use_labels,
                 ui_text=ui_text)

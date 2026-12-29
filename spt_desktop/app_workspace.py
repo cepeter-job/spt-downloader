@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .controller import read_workspace_results
-from .paths import downloads_folder, kkp_ews_scope, publication_folder
+from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .ui_copy import copy_text, format_text
 from .ui_theme import configure_theme
 from .workspace_scope import WorkspaceSelection
@@ -81,6 +81,8 @@ class WorkspaceMainView(WorkspaceView):
         self.set_busy(active, stopping=state.view_state in ('stopping', 'cancellation_pending'))
 
     def show_my_cases(self, status, rows=None):
+        if status == 'loading':
+            self._cancel_results()
         if status in ('idle', 'cancelled', 'error') and not self.app.controller.active:
             self.selection = self.selection.account_changed()
             self._verified_jobs.clear()
@@ -91,8 +93,7 @@ class WorkspaceMainView(WorkspaceView):
                 self.selection = self.selection.with_cases(
                     {'rows': rows, 'partial': status == 'partial'}, active=self.app.controller.active)
             except ValueError:
-                self.status.set(copy_text('my_cases.error'))
-                return
+                return self.show_my_cases('error')
             self.set_cases(
                 ((case.case_number, f'{case.name} · {case.npwp} · {case.case_number}', case.suggested_years)
                  for case in self.selection.cases), partial=self.selection.partial,
@@ -100,7 +101,7 @@ class WorkspaceMainView(WorkspaceView):
                 year=self.scope.year if self.scope else '')
             if self.scope is None:
                 self._verified_jobs.clear()
-                self.refresh_results()
+            self.refresh_results()
         if status in ('complete', 'partial'):
             self.status.set(format_text(f'my_cases.{status}', count=len(self.selection.cases)))
         else:
@@ -131,23 +132,30 @@ class WorkspaceMainView(WorkspaceView):
         self._verified_jobs.clear()
         self.refresh_results()
 
-    def refresh_results(self):
+    def _cancel_results(self):
         self._cancel.set()
         if self._future is not None:
-            self._future.cancel()
+            self._future[1].cancel()
         self._verified_folder = None
         self._storage = None
-        self.set_results(None, {})
         self._future = None
+        self.invalidate_results()
+
+    def refresh_results(self):
+        self._cancel_results()
         if self.scope is not None:
             self._cancel = threading.Event()
-            self._future = self._executor.submit(
+            future = self._executor.submit(
                 read_workspace_results, self.app.workspace, self.scope.npwp, self.scope.year, self._cancel.is_set)
+            self._future = (self.results_generation, future)
 
     def poll_results(self):
-        if self._future is None or not self._future.done():
+        if self._future is None or not self._future[1].done():
             return
-        future, self._future = self._future, None
+        generation, future = self._future
+        self._future = None
+        if generation != self.results_generation:
+            return
         try:
             result = future.result()
         except (OSError, ValueError, RuntimeError):
@@ -163,18 +171,21 @@ class WorkspaceMainView(WorkspaceView):
                 statuses[key] = status
                 folder = candidate
         self._verified_folder = folder
-        self.set_results(folder, statuses)
+        self.set_results(folder, statuses, generation=generation)
 
     def open_verified_folder(self):
         if self.scope is None or not self._verified_folder or self.app.controller.active:
             return
         try:
-            storage = publication_folder(self.app.workspace, self._storage, downloads_folder)
-            folder = kkp_ews_scope(storage, Path(self._verified_folder))
-            if not folder.parent.name.startswith(self.scope.npwp + ' - ') or folder.name != self.scope.year:
-                raise ValueError('Workspace output differs from selected scope')
-            os.startfile(str(folder))  # nosec B606 - Opens the verified results directory.
+            if snapshot_storage_folder(self.app.workspace, downloads_folder) != self._storage:
+                raise ValueError('Workspace storage selection changed')
+            with held_storage_folder(self.app.workspace, self._storage, downloads_folder) as storage:
+                folder = kkp_ews_scope(storage, Path(self._verified_folder))
+                if not folder.parent.name.startswith(self.scope.npwp + ' - ') or folder.name != self.scope.year:
+                    raise ValueError('Workspace output differs from selected scope')
+                os.startfile(str(folder))  # nosec B606 - Opens the verified results directory.
         except (OSError, ValueError):
+            self.refresh_results()
             messagebox.showerror(copy_text('workspace.open'), copy_text('workspace.outputs_unverified'), parent=self)
 
     def dispose(self):

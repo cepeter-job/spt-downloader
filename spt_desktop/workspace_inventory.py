@@ -18,7 +18,7 @@ from .output import _safe_path, _scope_receipt, _year_receipts, taxpayer_directo
 from .output_windows import locked_file
 from .interaction import START_FRAME_LIMIT
 from .paths import (FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
-                    downloads_folder, publication_folder)
+                    downloads_folder, held_storage_folder)
 from .sedotan_kkp_package import check_package
 
 
@@ -147,9 +147,8 @@ def read_workspace_inventory(root):
             return 1
         if not isinstance(packet['storage_folder'], dict):
             return 1
-        storage = publication_folder(root, packet['storage_folder'], downloads_folder)
-        inventory = inspect_workspace(storage, packet['npwp'], packet['year'])
-        publication_folder(root, packet['storage_folder'], downloads_folder)
+        with held_storage_folder(root, packet['storage_folder'], downloads_folder) as storage:
+            inventory = inspect_workspace(storage, packet['npwp'], packet['year'])
     except (OSError, ValueError):
         return 1
     print(json.dumps({

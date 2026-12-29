@@ -31,18 +31,14 @@ block jobs; keep synthetic offline tests and frozen GUI self-test gates. See
 
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.
-The selection reply contains only the confirmed SPT IDs. The main window has an
-action column with **Download SPT** and direct buttons for every tool, beside an
-information/progress column. No NPWP/year field is shown on the main window;
-**Download SPT** opens a modal scope dialog that asks for and validates NPWP and
-tax year before starting. Each tool opens its own dialog or window:
-**Unduh MPN** and **Unduh detail faktur** ask for their own NPWP and tax year,
-**Coretax KKP Generator** uses its own case and period fields, **Download KKP
-EWS** and **Upload KKP EWS** log in automatically and ask the operator to select
-one case (WP name and tax year) from the EWS My Task list, the uploader also
-uses a folder dialog, and the uploader requires private upload confirmation
-showing verified taxpayer/year scope and file list before any POST, and
-**Audit Program Generator** opens its editor.
+The selection reply contains only the confirmed SPT IDs. In the desktop
+workspace, **Download SPT**, **Unduh MPN**, and **Unduh detail faktur** use the
+selected Coretax case and tax year. **Coretax KKP Generator** uses its own case
+and period fields. **Download KKP EWS** and **Upload KKP EWS** ask the operator
+to select a matching case from the EWS My Task list. The uploader also asks
+for a folder and requires private confirmation showing the verified taxpayer,
+tax year, and file list before any POST. **Audit Program Generator** opens
+its editor.
 **Unduh MPN** uses the scoped-only acquisition described in the
 [MPN contract](mpn.md) for that year.
 **Merge Sedotan SPT** takes a local download folder and a new workbook destination.
@@ -156,6 +152,9 @@ and Faktur or KKP EWS terminal results from the current session. Folder existenc
 does not prove completion. SPT receipts do not prove annual coverage. The offline
 reader rejects ambiguous roots and contradictory tax-period receipts before
 enabling **Buka folder hasil**. Workbook inspection stays in the owned worker.
+Scope or storage changes clear the visible evidence and discard older reader
+responses. Open Folder rechecks the current storage selection and the requested
+taxpayer/year path.
 
 The panel scope is the signed-in operator's assigned **Kasus Saya** list, with
 exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**.
