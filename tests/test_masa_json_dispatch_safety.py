@@ -228,11 +228,14 @@ def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monk
     # before binding loss (observe hook runs, then drain holds the body,
     # then the page navigates away mid-drain). Hybrid refuses DOM;
     # collect_details persists empty PARTIAL with used='none' + held URL;
-    # end-of-collection reread accepts the replay; record 2 still reaches its
-    # own View and checkpoint instead of aborting the run.
-    # No COMPLETE/sections/attachments may hide under 'none' on replay.
+    # end-of-collection reread accepts the replay; record 2 has its own
+    # distinct View URL, primary request/body and observer/PDF fixture and
+    # actually completes. No COMPLETE/sections/attachments may hide under
+    # 'none' on replay.
     from copy import deepcopy
     from support_json_hybrid import Scenario
+    import support.support_financial_evidence as financial
+    import support_browser_protocol as protocol
     import support_json_corpus as corpus
     case = Scenario(tmp_path, monkeypatch, mode=mode)
     second = deepcopy(case.record)
@@ -243,33 +246,58 @@ def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monk
     second['source_identity'] = {**second['source_identity'],
                                  'record_id': second['record_id']}
     case.run['records'].append(second)
+    second_url = (corpus.ORIGIN + '/returnsheets/id-ID/fixture-return/' +
+                  corpus.TAXPAYER_ID + '/' + second['record_id'])
+    second_form = corpus.current_form()
+    second_form['ReturnSheetRecordIdentifier'] = second['record_id']
+    second_request = {'RecordId': second['record_id'], 'OnManualClick': False}
+    second_exchange = {'raw': corpus.primary(form=second_form)['body'],
+                       'url': corpus.PRIMARY_URL, 'status': 200,
+                       'post': deepcopy(second_request)}
+    second_forms = corpus.observed()
+    second_forms[0]['primary']['request_json'] = deepcopy(second_request)
+    second_forms[0]['projection'] = corpus.induk_projection(route=second_url)
+    frames = [corpus.FRAME_URL, second_url]
+    exchanges = [case.page.exchanges, [second_exchange]]
+    forms_by_id = {case.record['record_id']: case.forms,
+                   second['record_id']: second_forms}
     # Fake inventory serves both rows so record 2 passes row validation and
-    # reaches its own View. Its detail envelope still targets record 1's
-    # identity in this corpus, so record 2 asserts continuation (View reached,
-    # checkpoint persisted), not native success.
+    # reaches its own verified View. Table.nth selects the active row and
+    # switches the popup URL/exchanges to that record before View clicks.
     case.page.rows = [deepcopy(case.record['source_fields']),
                       deepcopy(second['source_fields'])]
-    # Fake Table.evaluate serves one row only; mirror the two inventory rows
-    # so record 2's position 1 metadata read and View boundary are reached.
-    import support_browser_protocol as protocol
     original_table_evaluate = protocol.Table.evaluate
     def evaluate_rows(self, script):
         grid = original_table_evaluate(self, script)
         grid['rows'] = [list(protocol.META.values()) for _ in self.page.rows]
         return grid
     monkeypatch.setattr(protocol.Table, 'evaluate', evaluate_rows)
-    # Fake Table.nth asserts index 0 only; record 2 sits at position 1.
-    def nth_any(self, index):
+    def nth_selected(self, index):
+        popup = self.page.popup
+        popup.url = frames[index]
+        popup.closed = False
+        self.page.exchanges = exchanges[index]
         return self
-    monkeypatch.setattr(protocol.Table, 'nth', nth_any)
-    # Fake popup is closed + navigated after record 1; reopen it at the
-    # corpus frame URL so record 2 reaches its own verified View boundary.
-    original_close = protocol.DetailPage.close
-    def close_and_reset(self):
-        original_close(self)
-        self.url = corpus.FRAME_URL
-        self.closed = False
-    monkeypatch.setattr(protocol.DetailPage, 'close', close_and_reset)
+    monkeypatch.setattr(protocol.Table, 'nth', nth_selected)
+    def observe_any(page, record, scope, capture, **kwargs):
+        assert page is case.page.popup and scope == corpus.SCOPE
+        case.observation_calls.append(record['record_id'])
+        return deepcopy(forms_by_id[record['record_id']])
+    monkeypatch.setattr(browser, 'observe_corporate_forms', observe_any, raising=False)
+    def pdf_any(page, *, record, folder, check_cancel=None, **kwargs):
+        assert page is case.page.popup and folder == tmp_path
+        item = financial.metadata(record['record_id'])
+        path = folder / item['relative_path']
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(financial.PDF)
+        case.pdf_calls.append(kwargs)
+        return {'attachments': [item], 'capture_complete': True, 'errors': []}
+    monkeypatch.setattr(browser, 'capture_financial_detail', pdf_any, raising=False)
+    def dom_any(page, **kwargs):
+        case.dom_calls.append(kwargs)
+        return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
+                'attachments': [], 'errors': []}
+    monkeypatch.setattr(browser, 'capture_detail', dom_any)
     foreign_url = corpus.ORIGIN + '/returnsheets/id-ID/foreign/' + corpus.FOREIGN_ID
     state = {'lost': False}
     from coretax_json_capture import DetailJsonCapture
@@ -294,10 +322,21 @@ def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monk
     assert 'binding-lost' in record['detail_source']['capture']['reasons']
     # First body was persisted by the real drain before loss.
     assert record['detail_source']['capture']['responses']
-    # Second record was attempted and checkpointed (continuation).
+    # Second record completed natively through its own verified View.
     assert len(result['records']) == 2
-    assert (tmp_path / 'returns' / '0002.json').exists()
     assert case.page.view_calls == 2
+    assert case.observation_calls == [case.record['record_id'], second['record_id']]
+    second_record = result['records'][1]
+    assert second_record['capture_complete'] is True
+    assert second_record['detail_source']['used'] == 'json'
+    assert second_record['detail_url'] == second_url
+    assert second_record['sections'] and second_record['attachments']
+    second_checkpoint = tmp_path / 'returns' / '0002.json'
+    restored_second = browser.read_detail_checkpoint(second_checkpoint, second_record,
+                                                      corpus.SCOPE, detail_source=mode)
+    assert restored_second['capture_complete'] is True
+    assert restored_second['detail_url'] == second_url
+    assert restored_second['sections']
     # End-of-collection reread already ran inside collect(); replay again.
     checkpoint = tmp_path / 'returns' / '0001.json'
     restored = browser.read_detail_checkpoint(checkpoint, record, corpus.SCOPE,

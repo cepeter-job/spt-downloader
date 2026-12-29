@@ -1899,6 +1899,32 @@ class _CaptureSealingMixin:
                                        lifetimes=(lifetime, l8_lifetime, l7_lifetime,
                                                   l10b_lifetime, l10c_lifetime))
 
+class _CaptureManifestMixin:
+    """Cohesive DetailJsonCapture sealing manifest behavior; no instance state."""
+
+    def _reference_providers_for_manifest(self, lifetime):
+        if self._reference_providers is None or lifetime is None:
+            return None
+        providers = deepcopy(self._reference_providers)
+        l4_receipt = providers.get('l4_acquisition')
+        if l4_receipt and any((url, sequence) not in self._l4_successful_envelopes
+                or sum(item['url'] == url for item in self._observations) != 1
+                for url, sequence in l4_receipt.items()):
+            providers.pop('l4_acquisition')
+        receipt = providers.get('l10a_acquisition')
+        if receipt and (not _valid_l10a_receipt(receipt, self._responses,
+                self._l10a_successful_envelopes, self._bound_url)
+                or any(sum(item['url'] == url for item in self._observations) != 1
+                       for url in receipt['responses'])):
+            providers.pop('l10a_acquisition')
+        rate_receipt = providers.get('induk_rate_acquisition')
+        if rate_receipt and (not _valid_induk_rate_receipt(rate_receipt, self._responses,
+                self._induk_rate_successful_envelopes, self._bound_url)
+                or any(sum(item['url'] == url for item in self._observations) != 1
+                       for url in rate_receipt)):
+            providers.pop('induk_rate_acquisition')
+        return providers
+
     def _finalize_manifest(self, check_cancel, *, clock_end, lifetimes):
         lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = lifetimes
         self._record_unconsumed_masa_seeds()
@@ -1907,16 +1933,14 @@ class _CaptureSealingMixin:
                   'limits': dict(self._limits), 'counts': dict(self._counts),
                   'complete': not self._reasons, 'reasons': list(self._reasons),
                   'responses': list(self._responses), 'credentials_accessed': False}
-        if lifetime is not None:
-            result['component_lifetime'] = lifetime
-        if l8_lifetime is not None:
-            result['corporate_l8_lifetime'] = l8_lifetime
-        if l7_lifetime is not None and lifetime is not None:
-            result['corporate_l7_lifetime'] = l7_lifetime
-        if l10b_lifetime is not None and lifetime is not None:
-            result['corporate_l10b_lifetime'] = l10b_lifetime
-        if l10c_lifetime is not None and lifetime is not None:
-            result['corporate_l10c_lifetime'] = l10c_lifetime
+        for key, value in (
+                ('component_lifetime', lifetime),
+                ('corporate_l8_lifetime', l8_lifetime),
+                ('corporate_l7_lifetime', l7_lifetime if lifetime is not None else None),
+                ('corporate_l10b_lifetime', l10b_lifetime if lifetime is not None else None),
+                ('corporate_l10c_lifetime', l10c_lifetime if lifetime is not None else None)):
+            if value is not None:
+                result[key] = value
         self._attach_masa_direct_summary(result)
         if self._clock_start is not None and clock_end is not None:
             try:
@@ -1925,27 +1949,10 @@ class _CaptureSealingMixin:
                     'end_ms': clock_end['epoch_ms'], 'timezone': clock_end['timezone']}, self.attempt)
             except JsonSafetyError:
                 pass  # An unavailable/reversed sample cannot authorize dated selection.
-        if (self._reference_providers is not None and lifetime is not None
-                and 'clock_interval' in result):
-            providers = deepcopy(self._reference_providers)
-            l4_receipt = providers.get('l4_acquisition')
-            if l4_receipt and any((url, sequence) not in self._l4_successful_envelopes
-                    or sum(item['url'] == url for item in self._observations) != 1
-                    for url, sequence in l4_receipt.items()):
-                providers.pop('l4_acquisition')
-            receipt = providers.get('l10a_acquisition')
-            if receipt and (not _valid_l10a_receipt(receipt, self._responses,
-                    self._l10a_successful_envelopes, self._bound_url)
-                    or any(sum(item['url'] == url for item in self._observations) != 1
-                           for url in receipt['responses'])):
-                providers.pop('l10a_acquisition')
-            rate_receipt = providers.get('induk_rate_acquisition')
-            if rate_receipt and (not _valid_induk_rate_receipt(rate_receipt, self._responses,
-                    self._induk_rate_successful_envelopes, self._bound_url)
-                    or any(sum(item['url'] == url for item in self._observations) != 1
-                           for url in rate_receipt)):
-                providers.pop('induk_rate_acquisition')
-            result['corporate_reference_providers'] = providers
+        if 'clock_interval' in result:
+            providers = self._reference_providers_for_manifest(lifetime)
+            if providers is not None:
+                result['corporate_reference_providers'] = providers
         raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
         manifest = self._write('manifest.json', raw, check_cancel)
         self._cancel(check_cancel)
@@ -3706,7 +3713,7 @@ class _MasaGridMixin:
                 pages=pages, total=total,
                 duration_ms=(time.monotonic() - started) * 1000)
 
-class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSeedMixin):
+class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _CaptureManifestMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSeedMixin):
     """Enter before inspected View; bind only its verified page, then drain."""
 
     def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,

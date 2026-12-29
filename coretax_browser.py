@@ -4938,6 +4938,37 @@ def _detail_source_eligibility(corporate, masa, forms, manifest, decoded):
     return eligible, projection_complete
 
 
+def _refused_hybrid_dom_result(page, record, manifest, audit):
+    """Refuse DOM fallback on closed, foreign or binding-lost detail pages."""
+    page_closed = False
+    try:
+        page_closed = bool(page.is_closed())
+    except Exception:
+        page_closed = True
+    binding_lost = 'binding-lost' in manifest.get('reasons', [])
+    try:
+        if binding_lost:
+            raise RuntimeError('Detail page binding lost before DOM fallback; refused')
+        if page_closed:
+            raise RuntimeError('Detail page is closed; DOM fallback refused')
+        verify_detail_url(page.url, list_taxpayer_id(record['list_url']),
+                          record['record_id'])
+    except RuntimeError as exc:
+        audit = {**audit, 'used': 'none'}
+        # Preserve the originally bound attempt URL (manifest detail_url),
+        # never the navigated/foreign live URL: the checkpoint round trip
+        # binds saved detail_url to the held capture manifest exactly.
+        held_url = manifest.get('detail_url') or page.url
+        result = {'sections': [], 'capture_complete': False, 'attachments': [],
+                  'errors': [{'object': 'Detail DOM',
+                              'message': 'Detail page binding lost before DOM fallback; return not recaptured.'}],
+                  'detail_url': held_url,
+                  'detail_source': audit}
+        diagnostics.record('capture.partial', level='WARNING', error=exc)
+        return result
+    return None
+
+
 def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
     if detail_source not in ('json-first', 'json-only'):
         raise ValueError('JSON detail capture requires json-first or json-only')
@@ -5065,33 +5096,9 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             # document). Recovery goes through the collector's verified View
             # boundary on a fresh attempt; here the record stays PARTIAL
             # with used='none' and later records continue.
-            page_closed = False
-            try:
-                page_closed = bool(page.is_closed())
-            except Exception:
-                page_closed = True
-            binding_lost = 'binding-lost' in manifest.get('reasons', [])
-            try:
-                if binding_lost:
-                    raise RuntimeError('Detail page binding lost before DOM fallback; refused')
-                if page_closed:
-                    raise RuntimeError('Detail page is closed; DOM fallback refused')
-                verify_detail_url(page.url, list_taxpayer_id(record['list_url']),
-                                  record['record_id'])
-            except RuntimeError as exc:
-                audit = {**audit, 'used': 'none'}
-                # Preserve the originally bound attempt URL (manifest
-                # detail_url), never the navigated/foreign live URL: the
-                # checkpoint round trip binds saved detail_url to the held
-                # capture manifest exactly.
-                held_url = manifest.get('detail_url') or page.url
-                result = {'sections': [], 'capture_complete': False, 'attachments': [],
-                          'errors': [{'object': 'Detail DOM',
-                                      'message': 'Detail page binding lost before DOM fallback; return not recaptured.'}],
-                          'detail_url': held_url,
-                          'detail_source': audit}
-                diagnostics.record('capture.partial', level='WARNING', error=exc)
-                return result
+            refused = _refused_hybrid_dom_result(page, record, manifest, audit)
+            if refused is not None:
+                return refused
             dom_progress = _attachment_fallback_progress(capture, corporate, masa, check_cancel)
             options = {'l9_expected_totals': totals} if totals else {}
             if dom_progress is not None:
