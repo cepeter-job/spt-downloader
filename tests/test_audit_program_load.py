@@ -1028,8 +1028,8 @@ def test_worker_post_readback_must_match_detail_rows(
 
 def test_worker_post_preserves_loaded_detail_rows_and_readback_drift_is_partial(
         tmp_path, monkeypatch):
-    """Detail rows are outside the editor and the payload overlay: posting
-    preserves the loaded rows unchanged, and any readback drift is PARTIAL."""
+    """Loaded Detail Tujuan rows round-trip through the editable draft and
+    payload overlay; any readback drift is PARTIAL."""
     from spt_desktop.audit_program import AuditDetail
 
     def reorder(data):
@@ -1044,7 +1044,7 @@ def test_worker_post_preserves_loaded_detail_rows_and_readback_drift_is_partial(
     assert code == 2 and closed == [True]
     assert len(saved) == 1 and len(views) == 3
     assert saved[0]['Data']['DetailTujuanTeknikDanProsedurPemeriksaans'][0][
-        'AuditTechniques1s'] == ['AUDIT_TECHNIQUES_14']
+        'AuditTechniques1s'] == ['AUDIT_TECHNIQUES_14', 'AUDIT_TECHNIQUES_10']
     assert events[-1]['status'] == 'PARTIAL'
 
 

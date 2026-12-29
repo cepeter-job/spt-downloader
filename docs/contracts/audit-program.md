@@ -337,13 +337,17 @@ refuses a loaded record whose `DocumentVersioning` is not `Normal`, whose
 disagree, or whose revision collections are non-empty, then preserves that
 loaded profile and identity. It preserves the loaded `Data` object and overlays
 only the reviewed draft fields: periods, working-paper selection, the Normal
-plan/uraian rows, and the borrow-document rows
+plan/uraian rows, the borrow-document rows
 (`NamaBukuCatatanDanDokumenYangDipinjams` built from each draft document and
-remark, with an empty remark mapped to `None`). A borrow-document caption or
+remark, with an empty remark mapped to `None`), and the Detail Tujuan rows
+(`DetailTujuanTeknikDanProsedurPemeriksaans` rebuilt from each draft row as
+`{ActivityPurpose, AuditTechniques1s, AuditProcedures1}`, with technique
+captions mapped back to stable catalog codes and an empty procedure mapped to
+`None`). A borrow-document caption or
 code from the active `AUDIT_DATA_REQUEST` catalog resolves to its canonical
 code; legacy free text outside the catalog passes through unchanged. Loaded
-identity, non-deleted attachments, `DetailTujuanTeknikDanProsedurPemeriksaans`,
-other rows and revision collections stay as returned by Coretax; only
+identity, non-deleted attachments, other rows and revision collections stay as
+returned by Coretax; only
 Lampirans rows staged for deletion by exact live identity are removed, and the
 validator still refuses a non-empty revision collection because this flow is
 Normal-only.
@@ -383,23 +387,28 @@ dedicated blocked message before any write. The live loader still tolerates
 duplicate loaded rows when pairing plan and
 uraian rows. The live loader maps the loaded
 borrow-document collection back to editable rows and refuses malformed rows or
-blank document names; it additionally refuses a non-empty Normal plan or uraian
-collection for an unselected working paper, or a malformed reviewed collection,
-instead of silently projecting a partial record as complete.
+blank document names; it maps the Detail Tujuan collection back to editable
+rows and refuses malformed rows, blank activity purposes, unknown technique
+codes, or repeated technique codes. It additionally refuses a non-empty Normal
+plan or uraian collection for an unselected working paper, or a malformed
+reviewed collection, instead of silently projecting a partial record as
+complete.
 
 The same module owns the stale-write guard helpers. `overlay_digest` returns the
 canonical sha256 digest (sorted-key JSON, ASCII) of the loaded record's guarded
 scope: every `Data` field the Simpan payload overwrites ? the period scalars,
 the working-paper selection collections, the 14 plan collections, the 14
-uraian collections, and the borrow-document collection ? plus the revision
+uraian collections, the borrow-document collection, and the Detail Tujuan
+collection ? plus the revision
 collections and the preserved `Taxpayer`/`Tin` identity. Preserved non-identity
-fields (including `DetailTujuanTeknikDanProsedurPemeriksaans`) stay outside the
-digest because the overlay never replaces them; the post read-back still
-compares every preserved non-overlay field against the original view.
+fields stay outside the digest because the overlay never replaces them; the
+post read-back still compares every preserved non-overlay field against the
+original view.
 `overlay_snapshot` returns a detached copy of the overlay-relevant
 `Data` fields, and `overlay_diff` compares two snapshots into added/removed/
 changed row counts keyed by stable row identity (return type and position code
-for plan and uraian rows, document name for borrow rows) without ever exposing
+for plan and uraian rows, document name for borrow rows, activity purpose for
+Detail Tujuan rows) without ever exposing
 raw row values.
 
 `spt_desktop/audit_program_browser.py` binds the exact operator-provided case
@@ -438,10 +447,17 @@ tables, and the position dialog edits only working paper, SPT type, and Pos
 SPT. The Program Uraian tab presents Audit Technique as a multi-select catalog
 list, matching the live form's list-valued `AuditTechnique*s` fields; selected
 captions are stored as semicolon-separated draft text and unknown tokens are
-still refused by payload mapping. `DetailTujuanTeknikDanProsedurPemeriksaans`
-is no longer displayed or edited: live Detail Tujuan rows are preserved
-unchanged on Simpan, outside the stale-write overlay, and are still checked by
-the preserved-field read-back. The Rencana Peminjaman tab presents **Rencana
+still refused by payload mapping. The **Pemahaman Proses Bisnis Wajib Pajak**
+tab hosts the **Detail Tujuan Teknik dan Prosedur Pemeriksaan** table and
+**Tambah Data / Ubah Data / Hapus Data** actions beside the local business-process
+note, matching the live form section and popup instead of adding a separate
+tab. The row dialog presents **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
+**Prosedur Audit** with **Simpan** and **Atur Ulang**; a row requires a
+non-empty activity purpose, technique choices use the multi-select catalog list
+(stored as semicolon-separated draft text and mapped back to stable codes in the
+payload), and the procedure is optional. Live Detail Tujuan rows decode into
+these editor rows, rebuild through the payload overlay, participate in the
+stale-write digest and diff, and are verified by posting read-back. The Rencana Peminjaman tab presents **Rencana
 Buku, Catatan, dan Dokumen yang Akan Dipinjam** as a multi-row table with
 add/edit/delete actions and a validated row dialog for document and remark;
 the document field is an editable choice list populated from the active
@@ -460,11 +476,10 @@ field) is absent from the active catalog, and when a stored null-code value
 matches a catalog caption or a raw catalog key (an API code string), instead
 of falling back to caption or key matching that a refreshed catalog could
 silently remap to a replacement code; the editor message tells the operator
-to re-select the value or run **Sync Data Coretax** first. Legacy draft and
-template files that still contain `detail_rows` remain readable with the
-strict detail technique-code custody for that legacy field; the current editor
-snapshot writes no detail rows, the payload ignores draft detail rows, and
-live Detail Tujuan rows stay preserved unchanged on posting. Because a
+to re-select the value or run **Sync Data Coretax** first. Draft and template
+files store `detail_rows` with strict detail technique-code custody, while
+older files without the key default to no rows and still load; the editor
+snapshot and payload overlay both carry the Detail Tujuan rows. Because a
 technique selection is stored as semicolon-joined caption text, catalog
 admission skips any technique entry whose caption carries the `;` separator
 (and a persisted catalog with such a caption refuses), so a caption string
@@ -531,11 +546,11 @@ accepted as a documented race; the read-back verification and provenance
 invalidation below are the compensating controls. The worker does
 not retry and sends no write when confirmation is declined. On an `ok` outcome
 it reads the form back through the reviewed form-load route and compares the
-reviewed period, working-paper, position, and borrow-document fields against
-the draft (borrow-document captions and codes normalize to their canonical
-code), and also compares the read-back's exact confirmed `Taxpayer`/`Tin`
-identity and every preserved non-overlay `Data` field (including the loaded
-Detail Tujuan rows) against the original verified view. Only a matching
+reviewed period, working-paper, position, borrow-document, and Detail Tujuan
+fields against the draft (borrow-document captions and codes normalize to their
+canonical code; Detail Tujuan technique captions map back to stable codes), and
+also compares the read-back's exact confirmed `Taxpayer`/`Tin` identity and every
+preserved non-overlay `Data` field against the original verified view. Only a matching
 read-back is `COMPLETE`. Uncertain, malformed,
 HTTP-error, or mismatched read-back outcomes are `PARTIAL` and invalidate
 loaded provenance in the editor so a fresh live load is required before another
@@ -737,10 +752,10 @@ The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, linked Pos-pos/Program Uraian rows, readable Pos SPT and
-borrow-document catalog choices, removed bulk/CSV/Detail-tab controls,
-preserved live Detail Tujuan rows, borrow-document row editing and
-payload/read-back mapping including confirmed identity and preserved
-non-overlay fields, browser binding and transport, payload validation,
+borrow-document catalog choices, removed bulk/CSV/separate-Detail-tab controls,
+editable Detail Tujuan rows inside the business-process tab, borrow-document
+row editing and payload/read-back mapping including confirmed identity and
+preserved non-overlay fields, browser binding and transport, payload validation,
 pre-dispatch refusal paths, confirmation cancellation, post-confirmation
 Stop/lost-terminal controller and editor regressions, response classification,
 read-back matching, and editor state after COMPLETE, PARTIAL, BLOCKED, and

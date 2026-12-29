@@ -11,13 +11,13 @@ import tkinter.messagebox as messagebox
 import tkinter.ttk as ttk
 
 from .audit_program import (
-    AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
+    AuditDetail, AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
     borrow_document_label, borrow_document_options, draft_to_record,
     duplicate_position_key, load_packet_draft, load_packet_lampirans, load_template,
     next_free_position,
     position_choice_options, position_label, reconcile_draft_catalog,
     resolve_borrow_document, resolve_position_value, save_draft, save_template,
-    validate_case_url, validate_document, validate_draft,
+    validate_case_url, validate_detail, validate_document, validate_draft,
     validate_position, validate_return_type, validate_template, working_paper_spec,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
@@ -40,6 +40,7 @@ _ERRORS = {
     'mapping': 'audit_program.error.mapping',
     'duplicate': 'audit_program.error.duplicate',
     'document': 'audit_program.error.document',
+    'detail': 'audit_program.error.detail',
     'size': 'audit_program.error.size',
     'text': 'audit_program.error.text',
 }
@@ -358,6 +359,7 @@ class _AuditProgramLayout:
             **{name: value.get() for name, value in self.fields.items()},
             working_papers=self._selected_papers(), positions=tuple(self.positions),
             documents_to_borrow=tuple(self.documents),
+            detail_rows=tuple(self.details),
             **{name: box.get('1.0', 'end-1c') for name, box in self.notes.items()},
         )
 
@@ -381,6 +383,7 @@ class _AuditProgramLayout:
             box.insert('1.0', getattr(draft, name))
             box.configure(state=box_state)
         self._populate_documents(draft)
+        self._populate_details(draft)
         self._baseline = draft
 
     def _set_error(self, code):
@@ -405,7 +408,8 @@ class _AuditProgramLayout:
                 (self.upload_attachment_button, 'upload_attachment', False),
                 (self.add_button, 'add_position', False),
                 (self.duplicate_button, 'duplicate_position', position_selected),
-                (self.document_add_button, 'add_document', False)):
+                (self.document_add_button, 'add_document', False),
+                (self.detail_add_button, 'add_detail', False)):
             widget.state(
                 ['!disabled'] if state.control_enabled(control, selected=selected)
                 else ['disabled'])
@@ -422,7 +426,7 @@ class _AuditProgramLayout:
         # The paper listbox is display-only for its whole life (disabled at
         # creation); no phase changes that.
         for table in (self.position_table, self.uraian_table, self.document_table,
-                      self.attachment_table):
+                      self.detail_table, self.attachment_table):
             table.state(editor_state)
         for box in self.notes.values():
             box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
@@ -434,6 +438,7 @@ class _AuditProgramLayout:
         self._update_position_selection()
         self._update_uraian_selection()
         self._update_document_selection()
+        self._update_detail_selection()
         self._update_attachment_selection()
 
     def _set_loading(self, active):
@@ -456,6 +461,7 @@ class _AuditProgramSections:
                   style='SPT.TLabel', wraplength=self._px(640)).grid(
             row=0, column=0, sticky='nw')
         self.notes['business_process'] = self._text_area(panel, 'business_process', 1)
+        self._make_detail_section(panel, row=3)
 
     def _make_general_tab(self, panel):
         panel.columnconfigure(0, weight=1)
@@ -661,6 +667,158 @@ class _AuditProgramDocuments:
         document_entry.focus_set()
 
 
+class _AuditProgramDetails:
+    """Manage Detail Tujuan rows inside the business-process tab."""
+
+    def _make_detail_section(self, panel, *, row=0):
+        ttk.Label(panel, text=copy_text('audit_program.field.detail_rows'),
+                  style='SPT.TLabel').grid(
+            row=row, column=0, sticky='w', pady=(self._px(10), 0))
+        table_frame = ttk.Frame(panel, style='SPT.Card.TFrame')
+        table_frame.grid(row=row + 1, column=0, sticky='nsew', pady=(self._px(6), 0))
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+        panel.rowconfigure(row + 1, weight=2)
+        columns = ('purpose', 'technique', 'procedure')
+        self.detail_table = ttk.Treeview(
+            table_frame, columns=columns, show='headings',
+            selectmode='browse', style='SPT.Dialog.Treeview', height=5)
+        for name, width in (('purpose', 280), ('technique', 220), ('procedure', 280)):
+            self.detail_table.heading(
+                name, text=copy_text(f'audit_program.detail.column.{name}'))
+            self.detail_table.column(name, width=self._px(width),
+                                     minwidth=self._px(100))
+        vertical = ttk.Scrollbar(table_frame, command=self.detail_table.yview)
+        horizontal = ttk.Scrollbar(table_frame, orient='horizontal',
+                                   command=self.detail_table.xview)
+        self.detail_table.configure(yscrollcommand=vertical.set,
+                                    xscrollcommand=horizontal.set)
+        self.detail_table.grid(row=0, column=0, sticky='nsew')
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        buttons = ttk.Frame(panel, style='SPT.Card.TFrame')
+        buttons.grid(row=row + 2, column=0, sticky='w', pady=(self._px(8), 0))
+        self.detail_add_button = self._button(
+            buttons, 'audit_program.detail.add', lambda: self._edit_detail(None))
+        self.detail_add_button.pack(side='left')
+        self.detail_edit_button = self._button(
+            buttons, 'audit_program.detail.edit', self._edit_selected_detail)
+        self.detail_edit_button.pack(side='left', padx=self._px(8))
+        self.detail_remove_button = self._button(
+            buttons, 'audit_program.detail.remove', self._remove_selected_detail)
+        self.detail_remove_button.pack(side='left')
+
+        def update_selection(_event=None):
+            enabled = self._state.control_enabled(
+                'edit_detail', selected=bool(self.detail_table.selection()))
+            state = ['!disabled'] if enabled else ['disabled']
+            self.detail_edit_button.state(state)
+            self.detail_remove_button.state(state)
+
+        self._update_detail_selection = update_selection
+        self.detail_table.bind('<<TreeviewSelect>>', update_selection)
+        update_selection()
+
+    def _populate_details(self, draft):
+        self.details[:] = list(draft.detail_rows)
+        self._show_details()
+
+    def _show_details(self, select=None):
+        self.detail_table.delete(*self.detail_table.get_children())
+        for index, item in enumerate(self.details):
+            self.detail_table.insert(
+                '', 'end', iid=str(index),
+                values=(item.purpose, item.technique, item.procedure))
+        if select is not None:
+            self.detail_table.selection_set(str(select))
+            self.detail_table.see(str(select))
+
+    def _edit_selected_detail(self):
+        selected = self.detail_table.selection()
+        if selected:
+            self._edit_detail(int(selected[0]))
+
+    def _remove_selected_detail(self):
+        if not self._allowed('remove_detail'):
+            return
+        selected = self.detail_table.selection()
+        if selected:
+            del self.details[int(selected[0])]
+            self._show_details()
+
+    def _edit_detail(self, index):
+        if not self._allowed('add_detail' if index is None else 'edit_detail'):
+            return
+        self.status.set('')
+        item = AuditDetail() if index is None else self.details[index]
+        dialog = tk.Toplevel(self)
+        self._detail_dialog = dialog
+
+        def release_editor(event):
+            if event.widget is dialog:
+                self._detail_dialog = None
+
+        dialog.bind('<Destroy>', release_editor)
+        dialog.transient(self)
+        dialog.title(copy_text('audit_program.detail.title'))
+        configure_dialog(dialog, self, size_dip=(620, 430))
+        body = ttk.Frame(dialog, padding=self._px(12), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        values = {name: tk.StringVar(dialog, value=getattr(item, name))
+                  for name in ('purpose', 'procedure')}
+        purpose_entry = self._entry(body, 'detail_purpose', values['purpose'], 0, 0,
+                                    label_key='audit_program.detail.purpose')
+        purpose_entry.grid(columnspan=2)
+        technique_box = self._multi_select(
+            body, 'audit_program.detail.technique', self._techniques(),
+            self._technique_selection(item.technique), 2, 0, height=5)
+        technique_box.grid(columnspan=2, sticky='ew')
+        initial_techniques = technique_box.curselection()
+        procedure_entry = self._entry(body, 'detail_procedure', values['procedure'], 4, 0,
+                                      label_key='audit_program.detail.procedure')
+        procedure_entry.grid(columnspan=2)
+        error = tk.StringVar(dialog)
+        ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+                  wraplength=self._px(460)).grid(row=6, column=0, columnspan=2, sticky='w')
+
+        def apply():
+            tokens = [technique_box.get(selected)
+                      for selected in technique_box.curselection()]
+            detail = AuditDetail(purpose=values['purpose'].get(),
+                                 technique='; '.join(tokens),
+                                 procedure=values['procedure'].get())
+            try:
+                validate_detail(detail)
+            except AuditDraftError:
+                error.set(copy_text('audit_program.error.detail'))
+                return
+            if index is None:
+                self.details.append(detail)
+            else:
+                self.details[index] = detail
+            self._show_details(len(self.details) - 1 if index is None else index)
+            dialog.destroy()
+
+        def reset():
+            values['purpose'].set(item.purpose)
+            values['procedure'].set(item.procedure)
+            technique_box.selection_clear(0, 'end')
+            for position in initial_techniques:
+                technique_box.selection_set(position)
+            error.set('')
+
+        controls = ttk.Frame(body, style='SPT.Card.TFrame')
+        controls.grid(row=7, column=0, columnspan=2, sticky='e',
+                      pady=(self._px(8), 0))
+        self._button(controls, 'audit_program.detail.reset', reset).pack(
+            side='left', padx=(0, self._px(8)))
+        self._button(controls, 'audit_program.detail.save', apply,
+                     primary=True).pack(side='left')
+        dialog.bind('<Escape>', lambda _event: dialog.destroy())
+        purpose_entry.focus_set()
+
+
 class _AuditProgramPositions:
     """Manage selected working papers and the Pos-pos SPT tab."""
 
@@ -785,7 +943,7 @@ class _AuditProgramPositions:
 
     def _editor_dialog_open(self):
         open_dialog = (self._position_editor_open() or self._uraian_editor_open())
-        for tracked in (self._document_dialog,):
+        for tracked in (self._document_dialog, self._detail_dialog):
             if not open_dialog and tracked is not None:
                 tracked.lift()
                 tracked.focus_lastfor().focus_set()
@@ -1640,7 +1798,7 @@ class _AuditProgramUploads:
 
 
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSectionNav, _AuditProgramSections,
-                         _AuditProgramDocuments, _AuditProgramPositions,
+                         _AuditProgramDocuments, _AuditProgramDetails, _AuditProgramPositions,
                          _AuditProgramPositionDialogs, _AuditProgramUraian,
                          _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramUploads,
                          _AuditProgramTemplates,
@@ -1681,9 +1839,11 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.notes = {}
         self.positions = []
         self.documents = []
+        self.details = []
         self._position_dialog = None
         self._uraian_dialog = None
         self._document_dialog = None
+        self._detail_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')

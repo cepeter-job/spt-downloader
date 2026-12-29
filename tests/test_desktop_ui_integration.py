@@ -3846,13 +3846,19 @@ def test_audit_program_duplicate_template_still_refuses_the_source_code(window):
     root.update()
 
 
-def test_audit_program_removes_detail_bulk_and_csv_controls(window):
+def test_audit_program_removes_bulk_and_csv_controls_and_keeps_detail_in_business_tab(window):
     root, app, _controller, _messages = window
     editor = _audit_editor_with_positions(root, app)
     assert not hasattr(editor, 'bulk_button')
     assert not hasattr(editor, 'import_button')
-    assert not hasattr(editor, '_detail_dialog')
-    assert not hasattr(editor, 'detail_table')
+    assert hasattr(editor, '_detail_dialog')
+    assert hasattr(editor, 'detail_table')
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
     tabs = tuple(editor.notebook.tab(index, 'text')
                  for index in range(editor.notebook.index('end')))
     assert 'Detail Tujuan, Teknik, dan Prosedur Pemeriksaan' not in tabs
@@ -3860,10 +3866,144 @@ def test_audit_program_removes_detail_bulk_and_csv_controls(window):
     assert 'Detail Tujuan, Teknik, dan Prosedur Pemeriksaan' not in button_texts
     assert 'Terapkan ke Pos Terpilih' not in button_texts
     assert 'Impor CSV' not in button_texts
+    business_tab = editor.nametowidget(editor.notebook.tabs()[1])
+    business_widgets = tuple(descendants(business_tab))
+    assert editor.detail_table in business_widgets
+    assert editor.notes['business_process'] in business_widgets
+    assert editor.detail_table.heading('purpose', 'text') == 'Tujuan Kegiatan'
+    assert editor.detail_table.heading('technique', 'text') == 'Teknik Pemeriksaan'
+    assert editor.detail_table.heading('procedure', 'text') == 'Prosedur Pemeriksaan'
     assert editor._snapshot().detail_rows == ()
     # The Pos-pos SPT and Program Uraian tabs show the same linked rows.
     assert tuple(editor.position_table.get_children()) == tuple(
         editor.uraian_table.get_children()) == ('0', '1', '2')
+
+
+def test_audit_program_adds_edits_resets_and_removes_a_detail_row(window):
+    from spt_desktop.audit_program import AuditDetail
+
+    root, app, _, _ = window
+    editor, _draft = _open_loaded_audit_program(root, app)
+    root.update_idletasks()
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    tool_buttons(editor)[copy_text('audit_program.detail.add')].invoke()
+    dialog = editor._detail_dialog
+    assert dialog is not None
+    assert dialog.title() == copy_text('audit_program.detail.title') == (
+        'Detail Tujuan Teknik dan Prosedur Pemeriksaan')
+    dialog_labels = {widget.cget('text') for widget in descendants(dialog)
+                     if widget.winfo_class() == 'TLabel'}
+    assert {copy_text('audit_program.detail.purpose'),
+            copy_text('audit_program.detail.technique'),
+            copy_text('audit_program.detail.procedure')} == {
+                'Tujuan Kegiatan', 'Teknik Pemeriksaan', 'Prosedur Audit'}
+    assert {'Tujuan Kegiatan', 'Teknik Pemeriksaan', 'Prosedur Audit'} <= dialog_labels
+    buttons = tool_buttons(dialog)
+    assert set(buttons) == {
+        copy_text('audit_program.detail.save'),
+        copy_text('audit_program.detail.reset'),
+    }
+    assert copy_text('audit_program.detail.save') == 'Simpan'
+    assert copy_text('audit_program.detail.reset') == 'Atur Ulang'
+    # Apply without a purpose refuses and keeps the dialog open.
+    buttons[copy_text('audit_program.detail.save')].invoke()
+    assert editor._detail_dialog is dialog
+    assert editor._snapshot().detail_rows == ()
+
+    body = dialog.winfo_children()[0]
+    purpose_entry = next(w for w in body.winfo_children()
+                         if w.winfo_class() == 'TEntry'
+                         and int(w.grid_info()['row']) == 1)
+    procedure_entry = next(w for w in body.winfo_children()
+                           if w.winfo_class() == 'TEntry'
+                           and int(w.grid_info()['row']) == 5)
+    technique_box = next(w for w in descendants(dialog)
+                         if w.winfo_class() == 'Listbox')
+    purpose_entry.insert(0, 'Tujuan sementara')
+    procedure_entry.insert(0, 'Prosedur sementara')
+    technique_box.selection_set(0)
+    buttons[copy_text('audit_program.detail.reset')].invoke()
+    assert purpose_entry.get() == ''
+    assert procedure_entry.get() == ''
+    assert technique_box.curselection() == ()
+    assert copy_text('audit_program.error.detail') not in {
+        str(widget.cget('text')) for widget in descendants(dialog)
+        if widget.winfo_class() == 'TLabel'}
+
+    first_technique = technique_box.get(0)
+    purpose_entry.insert(0, 'Tujuan sintetis')
+    procedure_entry.insert(0, 'Prosedur sintetis')
+    technique_box.selection_set(0)
+    buttons[copy_text('audit_program.detail.save')].invoke()
+    root.update()
+    assert editor._detail_dialog is None
+    assert editor._snapshot().detail_rows == (
+        AuditDetail('Tujuan sintetis', first_technique, 'Prosedur sintetis'),)
+    assert editor.detail_table.selection() == ('0',)
+    assert tuple(editor.detail_table.item('0', 'values')) == (
+        'Tujuan sintetis', first_technique, 'Prosedur sintetis')
+
+    tool_buttons(editor)[copy_text('audit_program.detail.edit')].invoke()
+    dialog = editor._detail_dialog
+    assert dialog is not None
+    body = dialog.winfo_children()[0]
+    edit_purpose = next(w for w in body.winfo_children()
+                        if w.winfo_class() == 'TEntry'
+                        and int(w.grid_info()['row']) == 1)
+    edit_procedure = next(w for w in body.winfo_children()
+                          if w.winfo_class() == 'TEntry'
+                          and int(w.grid_info()['row']) == 5)
+    edit_technique = next(w for w in descendants(dialog)
+                          if w.winfo_class() == 'Listbox')
+    assert edit_purpose.get() == 'Tujuan sintetis'
+    assert edit_procedure.get() == 'Prosedur sintetis'
+    assert edit_technique.curselection() == (0,)
+    edit_purpose.delete(0, 'end')
+    edit_purpose.insert(0, 'Tujuan sementara')
+    edit_procedure.delete(0, 'end')
+    edit_technique.selection_clear(0, 'end')
+    tool_buttons(dialog)[copy_text('audit_program.detail.reset')].invoke()
+    assert edit_purpose.get() == 'Tujuan sintetis'
+    assert edit_procedure.get() == 'Prosedur sintetis'
+    assert edit_technique.curselection() == (0,)
+    # The open detail dialog is resolved before another action or discard.
+    tool_buttons(editor)[copy_text('audit_program.detail.remove')].invoke()
+    assert editor._detail_dialog is dialog
+    assert len(editor._snapshot().detail_rows) == 1
+
+    edit_purpose.delete(0, 'end')
+    edit_purpose.insert(0, 'Tujuan pengganti')
+    tool_buttons(dialog)[copy_text('audit_program.detail.save')].invoke()
+    root.update()
+    assert editor._detail_dialog is None
+    assert editor._snapshot().detail_rows == (
+        AuditDetail('Tujuan pengganti', first_technique, 'Prosedur sintetis'),)
+
+    tool_buttons(editor)[copy_text('audit_program.detail.remove')].invoke()
+    assert editor._snapshot().detail_rows == ()
+
+    # A committed live load decodes its Detail Tujuan rows into the table.
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import draft_to_record
+
+    loaded_detail = AuditDetail('Tujuan live', first_technique, 'Prosedur live')
+    loaded_draft = replace(
+        _audit_draft_from_catalog(AUDIT_URL), detail_rows=(loaded_detail,))
+    assert editor.stage_loaded({
+        'step': 'loaded', 'draft': draft_to_record(loaded_draft),
+        'digest': 'b' * 64, 'overlay': {}})
+    editor.mark_staged_accepted()
+    assert editor.commit_loaded()
+    root.update()
+    assert editor._snapshot().detail_rows == (loaded_detail,)
+    assert tuple(editor.detail_table.item('0', 'values')) == (
+        'Tujuan live', first_technique, 'Prosedur live')
 
 
 def test_audit_program_position_picker_offers_readable_choices_and_maps_to_code(window):

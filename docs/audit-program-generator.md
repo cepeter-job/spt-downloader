@@ -86,6 +86,20 @@ The first tab holds the case link and case metadata.
   note and is labelled **Catatan lokal – tidak dikirim ke Coretax**. The
   payload builder does not send it; original Coretax rows are preserved when
   the payload is built. Live load does not fill this text area.
+- The same tab contains the **Detail Tujuan Teknik dan Prosedur Pemeriksaan**
+  row editor, matching the Coretax form section and its live popup. The table
+  shows **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and **Prosedur
+  Pemeriksaan** columns for each row and maps to the
+  `DetailTujuanTeknikDanProsedurPemeriksaans` collection (`ActivityPurpose`,
+  `AuditTechniques1s`, `AuditProcedures1`).
+- **Tambah Data / Ubah Data / Hapus Data** manage the rows. The row dialog
+  uses the live field labels **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
+  **Prosedur Audit**, with **Simpan** and **Atur Ulang** buttons; the activity
+  purpose is required free text, Audit Technique is the same multi-select
+  catalog list as the uraian dialog (stored as semicolon-separated draft text
+  and mapped back to stable codes in the payload), and the procedure is
+  optional free text. Loaded live rows decode into the same editor rows and
+  rebuild identically on Simpan.
 
 ### Pos-pos SPT yang Akan Diperiksa tab
 
@@ -354,8 +368,8 @@ The first tab holds the case link and case metadata.
   an owned worker, re-reads the case form and asks for explicit confirmation
   showing the verified NPWP/WP name and draft scope. The live load records a
   canonical digest of every record field the posting overwrites: the period
-  range, the working-paper selections, the plan, description, and
-  borrow-document rows, the revision collections, and the taxpayer identity.
+  range, the working-paper selections, the plan, description, borrow-document,
+  and Detail Tujuan rows, the revision collections, and the taxpayer identity.
   Before asking for confirmation the worker recomputes that digest from the
   fresh form record and refuses with
   **Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum
@@ -372,10 +386,11 @@ The first tab holds the case link and case metadata.
   and refuses with the same message before any write when Coretax changed
   during the dialog; it never retries. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
-  to verify the reviewed period, working-paper, position, and borrow-document
-  fields (borrow captions and codes normalize to the canonical code), the
-  confirmed taxpayer/TIN identity, and every preserved non-overlay field
-  (including the loaded Detail Tujuan rows, which stay unchanged). Only a matching
+  to verify the reviewed period, working-paper, position, borrow-document, and
+  Detail Tujuan fields (borrow captions and codes normalize to the canonical
+  code; Detail Tujuan technique captions map back to stable codes), the
+  confirmed taxpayer/TIN identity, and every preserved non-overlay field.
+  Only a matching
   read-back is COMPLETE; an uncertain or mismatched result is PARTIAL and
   requires a fresh live load before retrying. Declining confirmation cancels
   without a write. After affirmative confirmation, including when signalling
@@ -388,30 +403,34 @@ The first tab holds the case link and case metadata.
 ## Live data limits
 
 Live load maps the `Normal` version, `COMPLIANCE` purpose, `YYYY-MM` periods,
-working-paper selection, Normal plan and description rows, and borrow-document
+working-paper selection, Normal plan and description rows, borrow-document
 rows (`DocumentRequiredBasedOnAuditProgram` and `Remark`; catalog captions and
-codes display readably while the canonical code is stored) to the editor draft.
-The live `DetailTujuanTeknikDanProsedurPemeriksaans` rows are not displayed or
-edited and stay preserved unchanged when posting. Post read-back additionally
-requires the confirmed `Taxpayer`/`Tin` identity and all non-overlay `Data`
-fields, including those Detail Tujuan rows, to match the original verified
-view; a contradiction is PARTIAL.
+codes display readably while the canonical code is stored), and
+`DetailTujuanTeknikDanProsedurPemeriksaans` rows (`ActivityPurpose`,
+`AuditTechniques1s`, and `AuditProcedures1`) to the editor draft. A detail row
+requires a non-empty activity purpose; technique codes decode to their catalog
+captions, and malformed rows, unknown codes, or repeated codes are refused.
+Post read-back additionally requires the confirmed `Taxpayer`/`Tin` identity and
+all non-overlay `Data` fields to match the original verified view; a
+contradiction is PARTIAL.
 Both working-paper selection lists must match; known codes are mapped back to
 display labels, and unknown codes are refused. A non-empty Normal plan or
 description collection for an unselected working paper, or a malformed
-borrow-document collection, is also refused so mapping does not silently lose
-rows. General position rows, change rows, taxpayer identity, non-deleted
-attachments, and the business-process/attachment local notes are not changed by
-this mapping. The Coretax **Simpan** payload is built only from the loaded record
-and overlays the reviewed draft fields, including borrow-document rows, while
-removing only Lampirans rows staged for deletion by exact live identity. Before
+borrow-document or Detail Tujuan collection, is also refused so mapping does not
+silently lose rows. General position rows, change rows, taxpayer identity,
+non-deleted attachments, and the business-process/attachment local notes are not
+changed by this mapping. The Coretax **Simpan** payload is built only from the
+loaded record and overlays the reviewed draft fields, including the
+borrow-document and Detail Tujuan rows (technique captions map back to stable
+codes and an empty procedure maps to `None`), while removing only Lampirans rows
+staged for deletion by exact live identity. Before
 dispatch, the worker compares a canonical digest of every loaded field the
 posting overwrites (period range, working-paper selections, plan, description,
-borrow-document, revision, and taxpayer-identity fields) against the fresh form
-record, both before the confirmation dialog and again immediately after it, and
-refuses a changed record as BLOCKED; the confirmation dialog reports
-added/removed/changed row counts for the overlay fields and the staged Lampiran
-deletion count. The
+borrow-document, Detail Tujuan, revision, and taxpayer-identity fields) against
+the fresh form record, both before the confirmation dialog and again immediately
+after it, and refuses a changed record as BLOCKED; the confirmation dialog
+reports added/removed/changed row counts for the overlay fields and the staged
+Lampiran deletion count. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
 **Simpan** call, exposed through **Posting KKP ke Coretax** with explicit
 confirmation, one dispatch, and read-back verification.

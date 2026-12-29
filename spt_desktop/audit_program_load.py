@@ -40,7 +40,7 @@ from .audit_program_catalog import (
     stage_catalog,
 )
 from .audit_program_payload import (
-    _OVERLAY_KEYS, build_attachment_save_payload, build_save_payload,
+    _OVERLAY_KEYS, _detail_records, build_attachment_save_payload, build_save_payload,
     draft_from_view_payload, lampiran_row_fingerprint, overlay_digest, overlay_diff,
     overlay_snapshot, preserved_data_fields, validate_lampiran_deletion_targets,
 )
@@ -380,6 +380,12 @@ def _document_key(document, catalog=None):
 
 
 def _reviewed_fields_match(actual, expected, catalog):
+    try:
+        details_match = (
+            _detail_records(actual.detail_rows, catalog)
+            == _detail_records(expected.detail_rows, catalog))
+    except AuditProgramRefused:
+        details_match = False
     return (actual.case_url == expected.case_url
             and actual.document_version == expected.document_version
             and actual.purpose == expected.purpose
@@ -389,7 +395,8 @@ def _reviewed_fields_match(actual, expected, catalog):
             and sorted(_position_key(item) for item in actual.positions)
             == sorted(_position_key(item) for item in expected.positions)
             and sorted(_document_key(item, catalog) for item in actual.documents_to_borrow)
-            == sorted(_document_key(item, catalog) for item in expected.documents_to_borrow))
+            == sorted(_document_key(item, catalog) for item in expected.documents_to_borrow)
+            and details_match)
 
 
 def _request_save_confirmation(requests, url, view_payload, diff):
