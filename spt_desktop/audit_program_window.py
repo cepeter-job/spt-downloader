@@ -389,7 +389,6 @@ class _AuditProgramLayout:
             box.configure(state=box_state)
         self._populate_documents(draft)
         self._populate_details(draft)
-        self._business_process = draft.business_process
         self._baseline = draft
 
     def _set_error(self, code):
@@ -723,6 +722,7 @@ class _AuditProgramDetails:
 
     def _populate_details(self, draft):
         self.details[:] = list(draft.detail_rows)
+        self._business_process = draft.business_process
         self._show_details()
 
     def _show_details(self, select=None):
