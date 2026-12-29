@@ -115,6 +115,16 @@ def _b1_links(sheet, first_row, last_row, payments, year):
             if key is not None and len(invoices[key]) == occurrences[key] == 1}
 
 
+def _copy_schedule_style(source, target, styles):
+    style_id = source.style_id
+    if style_id in styles:
+        target._style = styles[style_id]
+    else:
+        for field in _STYLE_FIELDS:
+            setattr(target, field, copy(getattr(source, field)))
+        styles[style_id] = target._style
+
+
 def _copy_schedule(source, destination, styles):
     for row in source.iter_rows():
         for cell in row:
@@ -127,12 +137,7 @@ def _copy_schedule(source, destination, styles):
             if cell.hyperlink:
                 target.hyperlink = copy(cell.hyperlink)
             if cell.has_style:
-                if cell.style_id not in styles:
-                    for field in _STYLE_FIELDS:
-                        setattr(target, field, copy(getattr(cell, field)))
-                    styles[cell.style_id] = target._style
-                else:
-                    target._style = styles[cell.style_id]
+                _copy_schedule_style(cell, target, styles)
     for row, dimension in source.row_dimensions.items():
         if dimension.height is not None:
             destination.row_dimensions[row].height = dimension.height
