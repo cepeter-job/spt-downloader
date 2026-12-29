@@ -228,6 +228,60 @@ def test_overwrite_consent_target_disappeared_refuses_new_publication(tmp_path):
     assert not output.exists()
 
 
+def test_consented_output_swap_after_admission_refuses_before_publication(tmp_path, monkeypatch):
+    from spt_desktop.sedotan_kkp import merge_sedotan, read_sources
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    real_read_sources = read_sources
+
+    def swap_after_admission(*args, **kwargs):
+        sources = real_read_sources(*args, **kwargs)
+        replacement = tmp_path / 'same-bytes-swap.xlsx'
+        replacement.write_bytes(b'old')
+        os.replace(replacement, output)
+        return sources
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.read_sources', swap_after_admission)
+
+    with pytest.raises(ValueError, match='changed after overwrite consent'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest)
+
+    assert output.read_bytes() == b'old'
+    assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+
+
+def test_consented_output_disappears_after_admission_refuses_publication(tmp_path, monkeypatch):
+    from spt_desktop.sedotan_kkp import merge_sedotan, read_sources
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    real_read_sources = read_sources
+
+    def remove_after_admission(*args, **kwargs):
+        sources = real_read_sources(*args, **kwargs)
+        output.unlink()
+        return sources
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.read_sources', remove_after_admission)
+
+    with pytest.raises(ValueError, match='changed after overwrite consent'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest)
+
+    assert not output.exists()
+    assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+
+
 def test_authorized_overwrite_replaces_output_and_removes_rollback_backup(tmp_path):
     from spt_desktop import MergeSedotanStatus
     from spt_desktop.sedotan_kkp import merge_sedotan

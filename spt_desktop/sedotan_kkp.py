@@ -242,15 +242,18 @@ def _recover_replacements(parent, output, npwp, year, held, directories):
         staged_fp = _fingerprint(staged) if staged.exists() else None
 
         if output_fp == new_state and (not backup.exists() or backup_fp == old_state):
-            # The exact staged object is installed. Bind that identity before
-            # removing the consented old backup; an unknown same-bytes inode fails.
-            if staged.exists():
-                if staged_fp != new_state:
-                    raise ValueError('Sedotan staged recovery identity changed; recovery retained')
-                _delete_owned(staged, new_state)
-            if backup.exists():
-                _delete_owned(backup, old_state)
-            _delete_owned(journal_path, _fingerprint(journal_path))
+            # Hold deny-write/delete custody of the installed output through old
+            # backup/journal cleanup; re-check identity after the lock is acquired.
+            with locked_file(output):
+                if _fingerprint(output) != new_state:
+                    raise ValueError('Sedotan installed output changed before recovery cleanup')
+                if staged.exists():
+                    if staged_fp != new_state:
+                        raise ValueError('Sedotan staged recovery identity changed; recovery retained')
+                    _delete_owned(staged, new_state)
+                if backup.exists():
+                    _delete_owned(backup, old_state)
+                _delete_owned(journal_path, _fingerprint(journal_path))
             _release_empty_staging(held, directories, staging)
             continue
 
@@ -472,8 +475,12 @@ def _verify_schedule(actual, expected, start):
 
 
 def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_output_digest=None,
-              npwp=None, year=None):
+              npwp=None, year=None, consent_state=None):
     from spt_desktop.output import _directories, _fingerprint
+
+    if overwrite and (consent_state is None or not output.exists()
+                      or _fingerprint(output) != consent_state):
+        raise ValueError('Existing merge destination changed after overwrite consent')
 
     workbook.properties = DocumentProperties()
     workbook.calculation.fullCalcOnLoad = True
@@ -502,7 +509,8 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
             if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
                 raise ValueError('Existing merge destination requires a verified consent digest')
             old_state = _fingerprint(output)
-            if old_state[-1] != expected_output_digest:
+            if (consent_state is None or old_state != consent_state
+                    or old_state[-1] != expected_output_digest):
                 raise ValueError('Existing merge destination changed after overwrite consent')
             journal = {
                 'schema': 1, 'npwp': npwp, 'year': year, 'output': str(output),
@@ -522,6 +530,8 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
             old_moved = True
             journal['state'] = 'displaced'
             _write_replace_journal(journal_path, journal)
+        elif overwrite:
+            raise ValueError('Existing merge destination changed after overwrite consent')
         move_no_replace(staged, output)
         output_state = _fingerprint(output)
         if output_state != new_state:
@@ -532,18 +542,20 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
             _write_replace_journal(journal_path, journal)
         with locked_file(output) as stream:
             _verify_staged(stream, workbook)
-        verified = True
-        if journal_written:
-            journal['state'] = 'committed'
-            _write_replace_journal(journal_path, journal)
-            try:
-                if backup.exists():
-                    _delete_owned(backup, old_state)
-                _delete_owned(journal_path, _fingerprint(journal_path))
-            except (OSError, ValueError):
-                # The verified workbook is committed. Retain locked or changed
-                # cleanup evidence for restart recovery; never roll it back here.
-                pass
+            if _fingerprint(output) != new_state:
+                raise ValueError('Published output identity changed during verification')
+            verified = True
+            if journal_written:
+                journal['state'] = 'committed'
+                _write_replace_journal(journal_path, journal)
+                try:
+                    if backup.exists():
+                        _delete_owned(backup, old_state)
+                    _delete_owned(journal_path, _fingerprint(journal_path))
+                except (OSError, ValueError):
+                    # Output custody is still held. The verified workbook is committed;
+                    # retain locked or changed cleanup evidence for restart recovery.
+                    pass
         cleanup = True
     except BaseException:
         if old_moved and installed and not verified:
@@ -579,7 +591,7 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
 
 
 def _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows,
-                       overwrite, expected_output_digest):
+                       overwrite, expected_output_digest, consent_state=None):
     with locked_file(template) as stream:
         check_package(stream, template=True)
         workbook = load_workbook(stream, keep_links=False, rich_text=True)
@@ -590,7 +602,8 @@ def _populate_template(template, sources, npwp, year, output, held, cancelled, m
             integrate_mpn(workbook, mpn_rows, npwp, year, cancelled,
                           review=tuple(workbook.sheetnames) == _REVIEW_SHEETS)
         _publish(workbook, output, held, cancelled, overwrite=overwrite,
-                 expected_output_digest=expected_output_digest, npwp=npwp, year=year)
+                 expected_output_digest=expected_output_digest, npwp=npwp, year=year,
+                 consent_state=consent_state)
     finally:
         workbook.close()
 
@@ -622,12 +635,14 @@ def _validate_request(scope, template, output):
 
 
 def _admit_destination(output, overwrite, expected_output_digest):
+    from spt_desktop.output import _fingerprint
+
     if not output.exists():
         if overwrite:
             if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
                 raise ValueError('Existing merge destination requires a verified consent digest')
             raise ValueError('Existing merge destination changed after overwrite consent')
-        return
+        return None
     if not overwrite:
         raise ValueError('Source folder or new destination is unavailable')
     info = output.lstat()
@@ -636,8 +651,10 @@ def _admit_destination(output, overwrite, expected_output_digest):
         raise ValueError('Existing merge destination cannot be replaced')
     if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
         raise ValueError('Existing merge destination requires a verified consent digest')
-    if _sha256_file(output) != expected_output_digest:
+    consent_state = _fingerprint(output)
+    if consent_state[-1] != expected_output_digest:
         raise ValueError('Existing merge destination changed after overwrite consent')
+    return consent_state
 
 
 def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
@@ -649,7 +666,7 @@ def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
     npwp, year = _validate_request(scope, template, output)
     with _transaction_fence(output.parent) as (held, directories):
         _recover_replacements(output.parent, output, npwp, year, held, directories)
-        _admit_destination(output, overwrite, expected_output_digest)
+        consent_state = _admit_destination(output, overwrite, expected_output_digest)
         mpn_path = scope / f'MPN_{year}.xlsx'
         if output.parent == scope and output.name.casefold() == mpn_path.name.casefold():
             raise ValueError('The destination is reserved for the downloaded MPN workbook')
@@ -665,7 +682,7 @@ def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
         sources = read_sources(scope, npwp, year, cancelled=cancelled)
         try:
             _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows,
-                              overwrite, expected_output_digest)
+                              overwrite, expected_output_digest, consent_state=consent_state)
         finally:
             for record in sources.values():
                 record.workbook.close()
