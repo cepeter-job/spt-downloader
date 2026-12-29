@@ -204,20 +204,27 @@ The first tab holds the case link and case metadata.
 
 - The tab is the entry point for operator-confirmed Lampiran upload allowed by
   the [Audit Program contract](contracts/audit-program.md#lampiran-upload-boundary).
-  After a verified live load, enter the operator `Nomor Dokumen` label, pick a
-  local `.pdf`, `.doc` or `.docx` file (max 512 MB) in the first popup, review
-  the private confirmation (case, taxpayer, filename, size, SHA-256, label) in
-  the second popup and confirm. If Coretax changed since the live load, the
-  worker refuses before opening the confirmation popup with
-  `worker.audit_program.upload_stale`; run **Muat Data Live Coretax** again
-  before retrying. The upload button is disabled while the editor is not
-  live-loaded or a job is active. Live Coretax attachment identities from the load packet appear in the
-  table above the label field; malformed, legacy and duplicate-aggregate rows
-  are preserved untouched and not listed. Select one listed row and click
-  **Hapus Lampiran** to stage its deletion locally (enabled only after a
-  successful live load and a row selection). The row disappears from the table
-  and the status reports the staged count; no request is sent and existing
-  Coretax attachment rows are preserved when posting unless staged for deletion.
+  After a verified live load, **Unggah Lampiran** opens one dialog with
+  `Nomor/Nama Dokumen` on top and the captured live fields from `Tindakan *`
+  through `Bulan Pajak` below, plus `Mengarsipkan *` to pick a local `.pdf`,
+  `.doc` or `.docx` file (max 512 MB). `Tindakan *` is `Add New Document`,
+  `Nama Jenis Dokumen *` is `[AUD20053] Lampiran Pemberitahuan Pemeriksaan`,
+  `Klasifikasi *` is `Biasa`, `Dokumen Wajib Pajak`/`Dokumen Fisik` stay false,
+  dates use `dd-mm-yyyy` display and ISO wire format, `Bulan Pajak` maps the
+  captured month codes (`Juni` = `TD.00706`), and `Tahun Pajak` accepts a
+  4-digit year. Defaults mirror the captured live values; the operator reviews
+  the private confirmation (case, taxpayer, filename, size, SHA-256, label) and
+  confirms. If Coretax changed since the live load, the worker refuses before
+  confirmation with `worker.audit_program.upload_stale`; run **Muat Data Live
+  Coretax** again before retrying. The upload button is disabled while the
+  editor is not live-loaded or a job is active. Live Coretax attachment
+  identities from the load packet appear in the table; malformed, legacy and
+  duplicate-aggregate rows are preserved untouched and not listed. Select one
+  listed row and click **Hapus Lampiran** to stage its deletion locally
+  (enabled only after a successful live load and a row selection). The row
+  disappears from the table and the status reports the staged count; no request
+  is sent and existing Coretax attachment rows are preserved when posting unless
+  staged for deletion.
 - The worker pins and re-reads the selected file by handle, refuses a
   pre-existing `Lampirans` row for the selected file (same basename or the
   server-renamed `<stem>_DN<digits>.<suffix>` name) or an unverifiable existing

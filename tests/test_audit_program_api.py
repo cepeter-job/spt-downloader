@@ -1041,6 +1041,74 @@ def test_upload_uses_bound_write_transport_and_exact_captured_multipart_fields()
     assert api.save(payload()) == 'ok'  # the form save after upload stays available
 
 
+def test_upload_dialog_fields_map_exact_captured_multipart_values():
+    from spt_desktop.audit_program_api import UPLOAD_PATH
+
+    fields = {
+        'document_no': 'Nomor Dokumen Uji',
+        'document_date': '2026-12-29', 'receipt_date': '2026-12-30',
+        'subject': 'Perihal Uji', 'sender': 'Pengirim Uji',
+        'originality': 'Copy', 'description': 'Deskripsi Uji',
+        'notes': 'Catatan Uji', 'tag': 'Tag Uji', 'language': 'en-EN',
+        'tax_year': '2025', 'tax_month': 'TD.00706',
+    }
+    portal = Portal(result=upload_response(
+        DocumentOriginality='Copy', LanguageId='en-EN'))
+    api = ready_api(portal)
+    assert api.upload(
+        file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
+        document_number='Nomor Uji', upload_fields=fields)[0] == 'ok'
+    assert portal.calls[0][1]['path'] == UPLOAD_PATH
+    assert portal.calls[0][1]['fields'] == [
+        ['DocumentTypeName', 'AUD20053'], ['DocumentNo', 'Nomor Dokumen Uji'],
+        ['DocumentDate', '2026-12-29'], ['DocumentSubject', 'Perihal Uji'],
+        ['DocumentOriginality', 'Copy'], ['DocumentDescription', 'Deskripsi Uji'],
+        ['Recipient', ''], ['DocumentTag', 'Tag Uji'],
+        ['NotesAndComments', 'Catatan Uji'], ['Language', 'en-EN'],
+        ['DocumentReceiptDate', '2026-12-30'],
+        ['IsTaxpayerDocument', 'false'], ['PicTinNik', ''], ['Action', 'AddDocument'],
+        ['RelatedDocumentAggregate', '00000000-0000-0000-0000-000000000000'],
+        ['DocumentSender', 'Pengirim Uji'], ['Classification', 'STANDARD'],
+        ['IsPhysicalDocument', 'false'], ['PhysicalDocStatus', ''], ['UnitCode', ''],
+        ['File.DocumentNumber', 'Nomor Dokumen Uji'],
+        ['File.FileName', 'Lampiran Uji.pdf'], ['File.File', {'file': True}],
+        ['File.VersionNumber', ''], ['CaseAggregateIdentifier', CASE_ID],
+        ['CaseNumber', ''], ['TaxType', ''], ['TaxYear', '2025'],
+        ['TaxMonth', 'TD.00706'],
+        ['DocumentTypeConfigurationAggregateIdentifier',
+         '732d2025-b914-408e-893a-6dcd57225201'],
+        ['TaxpayerAggregateIdentifier', ''],
+    ]
+
+
+@pytest.mark.parametrize('change', [
+    {'document_date': '29-12-2026'}, {'receipt_date': '2026-02-30'},
+    {'document_no': ''}, {'subject': ''}, {'sender': ''},
+    {'originality': 'Other'}, {'language': 'fr-FR'},
+    {'tax_year': '1700'}, {'tax_year': '26'}, {'tax_month': 'Juni'},
+    {'extra': 'field'},
+])
+def test_upload_refuses_invalid_dialog_fields_before_transport(change):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    fields = {
+        'document_no': 'Nomor Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-29', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': '', 'notes': '', 'tag': '', 'language': 'id-ID',
+        'tax_year': '', 'tax_month': '',
+    }
+    fields.update(change)
+    if 'extra' in change:
+        fields['extra'] = change['extra']
+    portal = Portal(result=upload_response())
+    api = ready_api(portal)
+    with pytest.raises(AuditProgramRefused, match='upload_file'):
+        api.upload(file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
+                   document_number='Nomor Uji', upload_fields=fields)
+    assert portal.calls == [] and api.upload_attempted is False
+
+
 @pytest.mark.parametrize(('kwargs', 'reason'), [
     ({'file_bytes': b'', 'filename': 'Lampiran.pdf', 'document_number': 'x'}, 'upload_file'),
     ({'file_bytes': b'x', 'filename': '../Lampiran.pdf', 'document_number': 'x'}, 'upload_file'),

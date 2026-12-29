@@ -24,6 +24,7 @@ from .audit_program import (
     AuditDraftError, catalog_digest, draft_from_record, load_packet_draft,
     valid_lampiran_deletions, validate_case_url,
 )
+from .audit_program_api import valid_upload_fields
 from .audit_program_catalog import (
     AuditCatalogError, commit_staged_catalog, discard_staged_catalog,
     load_catalog as load_audit_program_catalog,
@@ -110,7 +111,7 @@ def _audit_program_upload_input(file, document_number):
 
 def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
                                  upload=False, file=None, document_number=None,
-                                 digest=None, overlay=None):
+                                 digest=None, overlay=None, upload_fields=None):
     try:
         validate_case_url(url)
     except AuditDraftError as error:
@@ -131,8 +132,12 @@ def _audit_program_start_payload(url, account, *, headless, sync_catalog, save,
     elif upload:
         _audit_program_save_guard(digest, overlay)
         _audit_program_upload_input(file, document_number)
+        if upload_fields is not None and not valid_upload_fields(upload_fields):
+            raise ValueError('Kolom unggahan Lampiran tidak valid.')
         payload.update({'mode': 'upload', 'digest': digest, 'overlay': overlay,
                         'file': file, 'document_number': document_number})
+        if upload_fields is not None:
+            payload['upload_fields'] = dict(upload_fields)
     return payload
 
 
@@ -491,13 +496,14 @@ class _JobLaunchMixin:
 
     def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
                             sync_catalog=False, save=False, upload=False, file=None,
-                            document_number=None, digest=None, overlay=None):
+                            document_number=None, digest=None, overlay=None,
+                            upload_fields=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         payload = _audit_program_start_payload(
             url, account, headless=headless, sync_catalog=sync_catalog, save=save,
             upload=upload, file=file, document_number=document_number,
-            digest=digest, overlay=overlay)
+            digest=digest, overlay=overlay, upload_fields=upload_fields)
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
 

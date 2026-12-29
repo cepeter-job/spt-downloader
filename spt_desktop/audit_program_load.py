@@ -32,7 +32,7 @@ from .audit_program import (
 from .audit_program_api import (
     AuditProgramApi, AuditProgramRefused, DATA_KEYS, UPLOAD_EMPTY_GUID, UPLOAD_MAX_BYTES,
     UPLOAD_SUFFIXES, _ATTACHMENT_ROW_ALLOWED_KEYS, attachment_row,
-    upload_row_name_matches,
+    upload_row_name_matches, valid_upload_fields,
 )
 from .audit_program_browser import AuditProgramPage
 from .audit_program_catalog import (
@@ -89,6 +89,13 @@ def _valid_payload(payload):
                 and _valid_guard(payload['digest'], payload['overlay'])
                 and _valid_upload_path(payload['file'])
                 and _valid_upload_text(payload['document_number']))
+    if keys == {'url', 'account', 'mode', 'digest', 'overlay', 'file', 'document_number',
+                'upload_fields'}:
+        return (payload['mode'] == 'upload'
+                and _valid_guard(payload['digest'], payload['overlay'])
+                and _valid_upload_path(payload['file'])
+                and _valid_upload_text(payload['document_number'])
+                and valid_upload_fields(payload['upload_fields']))
     return (keys == {'url', 'account', 'mode', 'digest', 'overlay'}
             and payload['mode'] == 'save'
             and _valid_guard(payload['digest'], payload['overlay']))
@@ -692,10 +699,13 @@ def _preflight_upload(view_payload, workflow_step_id, component_id, label, filen
         attachment_row(label, filename, UPLOAD_EMPTY_GUID))
 
 
-def _dispatch_upload(api, file_bytes, pin, label):
+def _dispatch_upload(api, file_bytes, pin, label, upload_fields=None):
     try:
-        outcome, record = api.upload(
-            file_bytes=file_bytes, filename=pin.filename, document_number=label)
+        kwargs = {'file_bytes': file_bytes, 'filename': pin.filename,
+                  'document_number': label}
+        if upload_fields is not None:
+            kwargs['upload_fields'] = upload_fields
+        outcome, record = api.upload(**kwargs)
     except AuditProgramRefused:
         raise
     except (Exception, CaptureCancelled):
@@ -749,6 +759,7 @@ def _upload_live_file(payload, root, browser, headless, auth_event, check_cancel
         raise AuditProgramRefused('case') from error
     account = payload['account']
     label = payload['document_number']
+    upload_fields = payload.get('upload_fields')
     with (temporary_profile(root, 'login-run') as profile,
           system_ca_manager(playwright_factory()) as playwright):
         context, page = authenticate_owned(playwright, profile, browser, headless,
@@ -779,7 +790,7 @@ def _upload_live_file(payload, root, browser, headless, auth_event, check_cancel
             _preflight_upload(fresh_view, workflow_step_id, component_id,
                               label, pin.filename)
             check_cancel()
-            state, record = _dispatch_upload(api, file_bytes, pin, label)
+            state, record = _dispatch_upload(api, file_bytes, pin, label, upload_fields)
             if state != 'ack':
                 return state
             return _save_uploaded_row(

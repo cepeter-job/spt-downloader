@@ -1432,11 +1432,13 @@ class _UploadConfiguredApi:
             self.readback_drift(readback)
         return readback
 
-    def upload(self, *, file_bytes, filename, document_number, date_text=None):
+    def upload(self, *, file_bytes, filename, document_number, date_text=None,
+               upload_fields=None):
         from spt_desktop.audit_program_api import _upload_response_outcome
 
         self.upload_attempted = True
         self.uploads.append((file_bytes, filename, document_number))
+        self.upload_field_calls.append(upload_fields)
         if self.on_upload is not None:
             self.on_upload()
         if self.upload_outcome != 'ok':
@@ -1491,7 +1493,7 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
                        routing_changed=False, post_upload_route_changed=False,
                        pre_same_name=False, pre_aggregate_id=None, pre_drift=None,
                        file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
-                       label='Nomor Uji', on_request=None, on_upload=None,
+                       label='Nomor Uji', upload_fields=None, on_request=None, on_upload=None,
                        close_error=None, check_cancel=None, upload_file_name=None,
                        upload_document_number='DN-SYNTHETIC-1'):
     from contextlib import contextmanager
@@ -1523,6 +1525,7 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
 
     api_class = _UploadConfiguredApi
     api_class.saved, api_class.uploads, api_class.views, api_class.routes = [], [], [], []
+    api_class.upload_field_calls = []
     api_class.baseline = baseline
     api_class.view_drift = staticmethod(view_drift) if view_drift is not None else None
     api_class.consent_drift = staticmethod(consent_drift) if consent_drift is not None else None
@@ -1554,10 +1557,14 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
     monkeypatch.setattr(load, 'AuditProgramApi', api_class)
     monkeypatch.setattr(load.diagnostics, 'record', lambda *args, **kwargs: None)
+    upload_payload = {'url': CASE_URL, 'account': '', 'mode': 'upload',
+                      'digest': overlay_digest(baseline),
+                      'overlay': overlay_snapshot(baseline),
+                      'file': str(source), 'document_number': label}
+    if upload_fields is not None:
+        upload_payload['upload_fields'] = upload_fields
     code = load.run_audit_program_load(
-        {'url': CASE_URL, 'account': '', 'mode': 'upload',
-         'digest': overlay_digest(baseline), 'overlay': overlay_snapshot(baseline),
-         'file': str(source), 'document_number': label},
+        upload_payload,
         tmp_path, 'synthetic-upload', 'msedge', True, events.append,
         check_cancel or no_cancel, _FakeRequests(folder, requests_seen, reply),
         playwright_factory=fake_playwright)
@@ -1595,6 +1602,22 @@ def test_worker_upload_confirms_uploads_saves_and_reads_back(tmp_path, monkeypat
     assert events[-1]['percent'] == 100
     assert events[-1]['message'] == 'Lampiran berhasil diunggah dan dicatat di Coretax.'
     assert not (tmp_path / 'requests').exists()
+
+
+def test_worker_upload_forwards_dialog_fields_to_api(tmp_path, monkeypatch):
+    fields = {
+        'document_no': 'Nomor Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-29', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, upload_fields=fields)
+    assert code == 0 and events[-1]['status'] == 'COMPLETE'
+    assert _UploadConfiguredApi.upload_field_calls == [fields]
+    assert uploads == [(b'%PDF synthetic', 'Lampiran Uji.pdf', 'Nomor Uji')]
 
 
 def test_worker_upload_declines_without_upload_or_save(tmp_path, monkeypatch):
@@ -1959,3 +1982,34 @@ def test_controller_upload_confirmation_and_uncertain_preservation(tmp_path, mon
     controller._finish(1)
     assert events[-1]['status'] == 'PARTIAL'
     assert events[-1]['message_code'] == 'audit_program.upload_controller.partial'
+
+
+def test_controller_upload_start_payload_with_dialog_fields(tmp_path, monkeypatch):
+    from spt_desktop.controller import JobController
+
+    started = []
+    controller = JobController(tmp_path, lambda _event: None)
+    monkeypatch.setattr(
+        controller, '_start_worker',
+        lambda args, browser, headless, operation, *, start_payload:
+        started.append(start_payload) or 'synthetic-upload')
+    source = tmp_path / 'Lampiran Uji.pdf'
+    source.write_bytes(b'%PDF')
+    fields = {
+        'document_no': 'Nomor Dokumen Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-30', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': 'Deskripsi Uji', 'notes': 'Catatan Uji',
+        'tag': 'Tag Uji', 'language': 'id-ID', 'tax_year': '2025',
+        'tax_month': 'TD.00706',
+    }
+    assert controller.start_audit_program(
+        CASE_URL, 'msedge', True, upload=True, file=str(source),
+        document_number='Nomor Uji', digest='a' * 64, overlay={},
+        upload_fields=fields) == 'synthetic-upload'
+    assert started[-1]['upload_fields'] == fields
+    with pytest.raises(ValueError):
+        controller.start_audit_program(
+            CASE_URL, 'msedge', True, upload=True, file=str(source),
+            document_number='Nomor Uji', digest='a' * 64, overlay={},
+            upload_fields={**fields, 'document_date': '29-12-2026'})

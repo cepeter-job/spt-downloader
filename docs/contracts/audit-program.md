@@ -70,10 +70,10 @@ remains a separate local-file action.
   verified `Taxpayer`/`Tin`. Before dispatch the worker re-reads and binds the
   same case/form iframe and captures an authoritative pre-dispatch `Lampirans`
   snapshot from the reviewed form-load response.
-- The operator explicitly selects each local file and receives private
-  confirmation showing the verified case, taxpayer, filename, size, SHA-256 and
-  upload action. Templates, drafts and folder scans never trigger automatic
-  upload.
+- The operator opens one **Unggah Lampiran** dialog, fills the captured live
+  fields, explicitly selects each local file and receives private confirmation
+  showing the verified case, taxpayer, filename, size, SHA-256 and upload
+  action. Templates, drafts and folder scans never trigger automatic upload.
 - Before confirmation and before dispatch, verify the selected absolute file and
   every ancestor path are regular non-reparse paths with pinned filesystem
   identities, within live-verified type and size limits. After confirmation and
@@ -224,22 +224,32 @@ The authorized Lampiran upload capture from the served
   `File.VersionNumber`, `CaseAggregateIdentifier`, `CaseNumber`, `TaxType`,
   `TaxYear`, `TaxMonth`, `DocumentTypeConfigurationAggregateIdentifier`,
   `TaxpayerAggregateIdentifier`.
-- Fixed captured Lampiran values: document type `AUD20053` / title
-  `[AUD20053] Lampiran Pemberitahuan Pemeriksaan` / configuration
-  `732d2025-b914-408e-893a-6dcd57225201`, `Action: AddDocument`,
-  `DocumentOriginality: Original`, `Classification: STANDARD`,
-  `Language: id-ID`, `IsTaxpayerDocument: false`,
-  `IsPhysicalDocument: false`, and the empty related-document GUID. The
-  operator label travels in `DocumentNo`, `File.DocumentNumber`,
-  `DocumentSender`, `DocumentDescription`, `DocumentTag` and
-  `NotesAndComments`, matching the live capture where the served form sent the
-  operator-entered values in those fields. Both dates use the WIB date
-  formatted ISO `YYYY-MM-DD` as captured on the wire. `TaxYear`, `TaxMonth`
-  and `CaseNumber` stay empty: the live UI sent `2025`, `TD.00706` and a
-  literal `"undefined"` there, but the tool has no reviewed source for those
-  values, and the deviation is recorded here instead of guessed. The selected
-  file bytes travel only as `File.File` with `File.FileName` matching the
-  selected basename; local paths never travel to the page.
+- One desktop **Unggah Lampiran** dialog exposes the captured live fields:
+  top `Nomor/Nama Dokumen` (the Simpan row label), then `Tindakan *`, `Nama
+  Jenis Dokumen *`, `Nomor Dokumen`, `Dokumen Wajib Pajak`, `Tanggal Dokumen *`,
+  `Tanda Terima Dokumen *`, `Perihal Dokumen *`, `Pengirim Dokumen *`, `Keaslian
+  Dokumen *`, `Deskripsi Dokumen`, `Catatan & Komentar`, `Tag Dokumen`,
+  `Klasifikasi *`, `Bahasa *`, `Dokumen Fisik`, `Tahun Pajak`, `Bulan Pajak`,
+  and `Mengarsipkan *` (the local file picker). `Tindakan *` stays the only
+  authorized `Add New Document` (`Action: AddDocument`) choice, `Nama Jenis
+  Dokumen *` stays the pinned `[AUD20053] Lampiran Pemberitahuan Pemeriksaan`
+  configuration `732d2025-b914-408e-893a-6dcd57225201`, `Klasifikasi *` stays
+  `Biasa` (`STANDARD`), and `Dokumen Wajib Pajak`/`Dokumen Fisik` stay false.
+- Captured wire mapping for the operator dialog: top `Nomor/Nama Dokumen` is
+  stored in the new `Lampirans.DocumentNumber` row; `Nomor Dokumen` travels in
+  `DocumentNo` and `File.DocumentNumber`; `Tanggal Dokumen *` and `Tanda Terima
+  Dokumen *` are entered as `dd-mm-yyyy` and sent as ISO `YYYY-MM-DD`;
+  `Perihal Dokumen *` maps to `DocumentSubject`, `Pengirim Dokumen *` to
+  `DocumentSender`, `Keaslian Dokumen *` (`Original`/`Copy`) to
+  `DocumentOriginality`, `Deskripsi Dokumen` to `DocumentDescription`, `Catatan
+  & Komentar` to `NotesAndComments`, `Tag Dokumen` to `DocumentTag`, `Bahasa *`
+  (`Indonesia`/`English`) to `id-ID`/`en-EN`, `Tahun Pajak` to `TaxYear`
+  (4-digit year, 1980 through current year), and `Bulan Pajak` to `TaxMonth`
+  using the captured served month codes `Januari` `TD.00701` through `Desember`
+  `TD.00712` (`Juni` = `TD.00706`). `CaseNumber` stays empty; the live UI sent a
+  literal `"undefined"` there, which is not reproduced. The selected file bytes
+  travel only as `File.File` with `File.FileName` matching the selected
+  basename; local paths never travel to the page.
 - Accepted upload acknowledgement: HTTP 200 JSON with `IsSuccessful: true`,
   `ErrorType: 0`, `ErrorCode: 0`, and `Payload` matching the captured case,
   `DocumentTypeCode: AUD20053`, configuration identifier, `BusinessProcess:
@@ -503,18 +513,21 @@ admission skips any technique entry whose caption carries the `;` separator
 can always be resolved back to exactly one code list. Version 1 files carry no
 digest and keep their caption resolution unchanged.
 The Lampiran tab is the entry point for the separately authorized upload
-workflow. After a verified live load, the operator enters a non-empty
-`Nomor Dokumen` label, picks a supported local attachment file, reviews the
-private confirmation packet (`case_url`, `taxpayer`, `tin`, `filename`, `size`,
-`sha256`, `document_number`) and confirms. The worker starts in
+workflow. After a verified live load, **Unggah Lampiran** opens one dialog with
+`Nomor/Nama Dokumen` on top and the captured live fields from `Tindakan *`
+through `Bulan Pajak` plus the `Mengarsipkan *` file picker below. The operator
+fills the required fields, chooses a supported local attachment file, reviews
+the private confirmation packet (`case_url`, `taxpayer`, `tin`, `filename`,
+`size`, `sha256`, `document_number`) and confirms. The worker starts in
 `mode: "upload"`, revalidates the pinned file bytes and live baseline, performs
 one captured upload request, then one captured Simpan request and the required
-read-back. The tab also lists live `Lampirans` identities from the load packet
-and stages a selected row's deletion locally; the staged rows are removed only
-when **Posting KKP ke Coretax** builds and confirms the normal Simpan payload,
-with the fresh-view exact-identity and read-back controls above. The tab keeps
-**Attachment Notes** as a local draft note; non-deleted Coretax attachment rows
-are preserved when building the Simpan payload. The
+read-back. The tab lists live `Lampirans` identities from the load packet and
+stages a selected row's deletion locally; the staged rows are removed only when
+**Posting KKP ke Coretax** builds and confirms the normal Simpan payload, with
+the fresh-view exact-identity and read-back controls above. The former
+**Catatan Lampiran** text input is not displayed; legacy `attachments` draft
+fields stay hidden for local compatibility and non-deleted Coretax attachment
+rows are preserved when building the Simpan payload. The
 desktop editor
 saves a local JSON template from the current editor values, loads a local JSON
 template through **Load Template** beside **Simpan Template** (validating

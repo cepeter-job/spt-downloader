@@ -20,7 +20,12 @@ from .audit_program import (
     validate_case_url, validate_detail, validate_document, validate_draft,
     validate_position, validate_return_type, validate_template, working_paper_spec,
 )
-from .audit_program_api import AuditProgramRefused
+from .audit_program_api import (
+    AuditProgramRefused, UPLOAD_ACTION_DISPLAY, UPLOAD_CLASSIFICATION_DISPLAY,
+    UPLOAD_LANGUAGE, UPLOAD_LANGUAGE_OPTIONS, UPLOAD_MONTH_OPTIONS,
+    UPLOAD_ORIGINALITY, UPLOAD_ORIGINALITY_OPTIONS, UPLOAD_TYPE_TITLE, upload_date,
+    valid_upload_fields,
+)
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
 from .audit_program_payload import (
     _DETAIL_COLLECTION, _detail_records, detail_row_diff,
@@ -421,7 +426,7 @@ class _AuditProgramLayout:
         else:
             self.stop_button.pack_forget()
         editor_state = ['disabled'] if state.busy else ['!disabled']
-        for widget in (*self._case_inputs, *self._attachment_inputs):
+        for widget in self._case_inputs:
             widget.state(editor_state)
         self.notebook.state(editor_state)
         # The paper listbox is display-only for its whole life (disabled at
@@ -489,14 +494,8 @@ class _AuditProgramSections:
         self.attachment_table.grid(row=0, column=0, sticky='nsew')
         vertical.grid(row=0, column=1, sticky='ns')
         horizontal.grid(row=1, column=0, sticky='ew')
-        ttk.Label(panel, text=copy_text('audit_program.field.attachment_number'),
-                  style='SPT.TLabel').grid(row=2, column=0, sticky='w', pady=(self._px(6), 0))
-        self.attachment_label_entry = ttk.Entry(
-            panel, textvariable=self.attachment_label, width=32, style='SPT.TEntry')
-        self.attachment_label_entry.grid(row=3, column=0, sticky='ew')
-        self._attachment_inputs = (self.attachment_label_entry,)
         actions = ttk.Frame(panel, style='SPT.Card.TFrame')
-        actions.grid(row=4, column=0, sticky='w', pady=(self._px(8), self._px(8)))
+        actions.grid(row=2, column=0, sticky='w', pady=(self._px(8), self._px(8)))
         self.upload_attachment_button = self._button(
             actions, 'audit_program.upload_attachment', self._upload_attachment)
         self.upload_attachment_button.pack(side='left')
@@ -1715,6 +1714,246 @@ class _AuditProgramPosting:
         return detail_row_diff(baseline_rows, draft.detail_rows, self._catalog)
 
 
+def _upload_wire_date(text):
+    match = re.fullmatch(r'([0-9]{2})-([0-9]{2})-([0-9]{4})', text)
+    if match is None:
+        raise ValueError('invalid upload date')
+    day, month, year = (int(part) for part in match.groups())
+    return date(year, month, day).isoformat()
+
+
+def _upload_fields_from_variables(variables, path):
+    label = variables['label'].get().strip()
+    if not label:
+        return None, 'audit_program.error.upload_label'
+    if not path:
+        return None, 'audit_program.error.upload_file'
+    try:
+        document_date = _upload_wire_date(variables['document_date'].get().strip())
+        receipt_date = _upload_wire_date(variables['receipt_date'].get().strip())
+    except ValueError:
+        return None, 'audit_program.error.upload_date'
+    subject = variables['subject'].get().strip()
+    sender = variables['sender'].get().strip()
+    if not subject or not sender:
+        return None, 'audit_program.error.upload_required'
+    tax_year = variables['tax_year'].get().strip()
+    if tax_year and (re.fullmatch(r'[0-9]{4}', tax_year) is None
+                     or not 1980 <= int(tax_year) <= date.today().year):
+        return None, 'audit_program.error.upload_tax_year'
+    month = variables['tax_month'].get().strip()
+    fields = {
+        'document_no': variables['document_no'].get().strip() or label,
+        'document_date': document_date,
+        'receipt_date': receipt_date,
+        'subject': subject,
+        'sender': sender,
+        'originality': variables['originality'].get().strip(),
+        'description': variables['description'].get().strip(),
+        'notes': variables['notes'].get().strip(),
+        'tag': variables['tag'].get().strip(),
+        'language': dict(UPLOAD_LANGUAGE_OPTIONS).get(
+            variables['language'].get().strip(), ''),
+        'tax_year': tax_year,
+        'tax_month': dict(UPLOAD_MONTH_OPTIONS).get(month, ''),
+    }
+    if not valid_upload_fields(fields):
+        return None, 'audit_program.error.upload_required'
+    return fields, None
+
+
+def _upload_field(parent, editor, row, col, key, variable, *, choices=None,
+                  readonly=False, colspan=1):
+    ttk.Label(parent, text=copy_text(key), style='SPT.TLabel').grid(
+        row=row, column=col, columnspan=colspan, sticky='w',
+        pady=(editor._px(6), 0))
+    if choices is not None:
+        widget = ttk.Combobox(parent, values=choices, textvariable=variable,
+                              width=24, state='readonly' if readonly else 'normal')
+    else:
+        widget = ttk.Entry(parent, textvariable=variable, width=24, style='SPT.TEntry')
+        if readonly:
+            widget.state(['readonly'])
+    widget.grid(row=row + 1, column=col, columnspan=colspan, sticky='ew',
+                padx=(0, editor._px(6)))
+    return widget
+
+
+def _upload_checkbox(parent, editor, row, col, key, variable):
+    ttk.Label(parent, text=copy_text(key), style='SPT.TLabel').grid(
+        row=row, column=col, sticky='w', pady=(editor._px(6), 0))
+    box = ttk.Checkbutton(parent, variable=variable, state='disabled')
+    box.grid(row=row + 1, column=col, sticky='w')
+    return box
+
+
+def _upload_dialog_variables(editor, dialog):
+    label_value = editor.attachment_label.get().strip()
+    today = upload_date()
+    display_today = f'{today[8:10]}-{today[5:7]}-{today[:4]}'
+    period_start = editor.fields['period_start'].get()
+    tax_year = (period_start[:4]
+                if re.fullmatch(r'[0-9]{4}-[0-9]{2}', period_start) else '')
+    return {
+        'label': tk.StringVar(dialog, value=label_value),
+        'document_no': tk.StringVar(dialog, value=label_value),
+        'document_date': tk.StringVar(dialog, value=display_today),
+        'receipt_date': tk.StringVar(dialog, value=display_today),
+        'subject': tk.StringVar(dialog, value=UPLOAD_TYPE_TITLE),
+        'sender': tk.StringVar(dialog, value=label_value),
+        'originality': tk.StringVar(dialog, value=UPLOAD_ORIGINALITY),
+        'description': tk.StringVar(dialog, value=label_value),
+        'notes': tk.StringVar(dialog, value=label_value),
+        'tag': tk.StringVar(dialog, value=label_value),
+        'language': tk.StringVar(dialog, value='Indonesia'),
+        'tax_year': tk.StringVar(dialog, value=tax_year),
+        'tax_month': tk.StringVar(dialog, value=''),
+    }
+
+
+def _sync_upload_label(variables, last_label, new):
+    old = last_label['value']
+    for key in ('document_no', 'sender', 'description', 'notes', 'tag'):
+        current = variables[key].get().strip()
+        if not current or current == old:
+            variables[key].set(new)
+    last_label['value'] = new
+
+
+def _release_upload_dialog(editor, dialog, event):
+    if event.widget is dialog:
+        editor._upload_dialog = None
+
+
+def _choose_upload_file(editor, dialog, file_path, file_name):
+    path = filedialog.askopenfilename(
+        parent=dialog, title=copy_text('audit_program.upload_attachment'),
+        filetypes=((copy_text('audit_program.filetype.attachment'),
+                    '*.pdf *.doc *.docx'),))
+    if path:
+        file_path.set(path)
+        file_name.set(Path(path).name)
+
+
+def _submit_upload_dialog(editor, dialog, variables, file_path, error):
+    fields, error_key = _upload_fields_from_variables(variables, file_path.get())
+    if error_key is not None:
+        error.set(copy_text(error_key))
+        return
+    label = variables['label'].get().strip()
+    path = file_path.get()
+    editor.attachment_label.set(label)
+    dialog.destroy()
+    editor._start_upload_flow(path, label, fields)
+
+
+def _build_upload_inputs(editor, dialog, body, variables):
+    _upload_field(body, editor, 0, 0, 'audit_program.field.attachment_number',
+                  variables['label'], colspan=3)
+    _upload_field(
+        body, editor, 2, 0, 'audit_program.upload.action',
+        tk.StringVar(dialog, value=UPLOAD_ACTION_DISPLAY),
+        choices=(UPLOAD_ACTION_DISPLAY,), readonly=True)
+    _upload_field(
+        body, editor, 2, 1, 'audit_program.upload.document_type',
+        tk.StringVar(dialog, value=UPLOAD_TYPE_TITLE), readonly=True)
+    _upload_field(body, editor, 2, 2, 'audit_program.upload.document_no',
+                  variables['document_no'])
+    _upload_checkbox(body, editor, 4, 0, 'audit_program.upload.taxpayer_document',
+                     tk.BooleanVar(dialog, value=False))
+    _upload_field(body, editor, 4, 1, 'audit_program.upload.document_date',
+                  variables['document_date'])
+    _upload_field(body, editor, 4, 2, 'audit_program.upload.receipt_date',
+                  variables['receipt_date'])
+    _upload_field(body, editor, 6, 0, 'audit_program.upload.subject',
+                  variables['subject'])
+    _upload_field(body, editor, 6, 1, 'audit_program.upload.sender',
+                  variables['sender'])
+    _upload_field(body, editor, 6, 2, 'audit_program.upload.originality',
+                  variables['originality'], choices=UPLOAD_ORIGINALITY_OPTIONS,
+                  readonly=True)
+    _upload_field(body, editor, 8, 0, 'audit_program.upload.description',
+                  variables['description'])
+    _upload_field(body, editor, 8, 1, 'audit_program.upload.notes',
+                  variables['notes'])
+    _upload_field(body, editor, 8, 2, 'audit_program.upload.tag',
+                  variables['tag'])
+    _upload_field(
+        body, editor, 10, 0, 'audit_program.upload.classification',
+        tk.StringVar(dialog, value=UPLOAD_CLASSIFICATION_DISPLAY), readonly=True)
+    _upload_field(body, editor, 10, 1, 'audit_program.upload.language',
+                  variables['language'],
+                  choices=tuple(name for name, _ in UPLOAD_LANGUAGE_OPTIONS),
+                  readonly=True)
+    _upload_checkbox(body, editor, 10, 2, 'audit_program.upload.physical_document',
+                     tk.BooleanVar(dialog, value=False))
+    _upload_field(body, editor, 12, 0, 'audit_program.upload.tax_year',
+                  variables['tax_year'])
+    _upload_field(body, editor, 12, 1, 'audit_program.upload.tax_month',
+                  variables['tax_month'],
+                  choices=('', *(name for name, _ in UPLOAD_MONTH_OPTIONS)),
+                  readonly=True)
+
+
+def _build_upload_footer(editor, dialog, body, variables):
+    ttk.Label(body, text=copy_text('audit_program.upload.archive'),
+              style='SPT.TLabel').grid(row=14, column=0, columnspan=3,
+                                       sticky='w', pady=(editor._px(6), 0))
+    file_frame = ttk.Frame(body, style='SPT.Card.TFrame')
+    file_frame.grid(row=15, column=0, columnspan=3, sticky='ew')
+    file_path = tk.StringVar(dialog, value='')
+    file_name = tk.StringVar(dialog, value=copy_text('audit_program.upload.no_file'))
+    editor._upload_dialog_file = file_path
+    choose_button = editor._button(
+        file_frame, 'audit_program.upload.choose_file',
+        lambda: _choose_upload_file(editor, dialog, file_path, file_name))
+    choose_button.pack(side='left')
+    editor._upload_dialog_choose_button = choose_button
+    ttk.Label(file_frame, textvariable=file_name, style='SPT.TLabel').pack(
+        side='left', padx=(editor._px(8), 0))
+    ttk.Label(body, text=copy_text('audit_program.upload.max_size'),
+              style='SPT.TLabel').grid(row=16, column=0, columnspan=3,
+                                       sticky='w', pady=(editor._px(4), 0))
+    error = tk.StringVar(dialog)
+    editor._upload_dialog_error = error
+    ttk.Label(body, textvariable=error, style='SPT.Error.TLabel',
+              wraplength=editor._px(850)).grid(
+        row=17, column=0, columnspan=3, sticky='w', pady=(editor._px(4), 0))
+    buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+    buttons.grid(row=18, column=0, columnspan=3, sticky='e',
+                 pady=(editor._px(10), 0))
+    editor._button(buttons, 'tools.close', dialog.destroy).pack(
+        side='left', padx=(0, editor._px(8)))
+    save_button = editor._button(
+        buttons, 'audit_program.detail.save',
+        lambda: _submit_upload_dialog(editor, dialog, variables, file_path, error),
+        primary=True)
+    save_button.pack(side='left')
+    editor._upload_dialog_save_button = save_button
+
+
+def _open_upload_dialog(editor):
+    dialog = tk.Toplevel(editor)
+    editor._upload_dialog = dialog
+    dialog.bind('<Destroy>', lambda event: _release_upload_dialog(editor, dialog, event))
+    dialog.transient(editor)
+    dialog.title(copy_text('audit_program.upload_attachment'))
+    configure_dialog(dialog, editor, size_dip=(920, 620))
+    body = ttk.Frame(dialog, padding=editor._px(12), style='SPT.Card.TFrame')
+    body.pack(fill='both', expand=True)
+    for column in range(3):
+        body.columnconfigure(column, weight=1)
+    variables = _upload_dialog_variables(editor, dialog)
+    editor._upload_dialog_fields = variables
+    last_label = {'value': variables['label'].get().strip()}
+    variables['label'].trace_add(
+        'write', lambda *_: _sync_upload_label(
+            variables, last_label, variables['label'].get().strip()))
+    _build_upload_inputs(editor, dialog, body, variables)
+    _build_upload_footer(editor, dialog, body, variables)
+    dialog.bind('<Escape>', lambda _event: dialog.destroy())
+    body.focus_set()
+
 class _AuditProgramUploads:
     """Operator-selected Lampiran upload and staged live-row deletion."""
     def _show_attachments(self):
@@ -1774,23 +2013,19 @@ class _AuditProgramUploads:
         if self._start_upload is None:
             self.status.set(copy_text('audit_program.error.upload_start'))
             return
-        path = filedialog.askopenfilename(
-            parent=self, title=copy_text('audit_program.upload_attachment'),
-            filetypes=((copy_text('audit_program.filetype.attachment'),
-                        '*.pdf *.doc *.docx'),))
-        if not path:
+        if getattr(self, '_upload_dialog', None) is not None:
+            self._upload_dialog.lift()
             return
-        label = self.attachment_label.get().strip() or Path(path).name
-        if not label:
-            self.status.set(copy_text('audit_program.error.upload_label'))
-            return
-        self.attachment_label.set(label)
+        _open_upload_dialog(self)
+
+    def _start_upload_flow(self, path, label, upload_fields):
         self.status.set(copy_text('audit_program.upload_loading'))
         try:
             started = self._start_upload(
                 self._loaded_case_url, path, label,
-                self._loaded_digest, self._loaded_overlay)
-        except (OSError, RuntimeError, ValueError):
+                self._loaded_digest, self._loaded_overlay,
+                upload_fields=upload_fields)
+        except (OSError, RuntimeError, TypeError, ValueError):
             started = False
         if not started:
             self.status.set(copy_text('audit_program.error.upload_start'))
@@ -1821,8 +2056,8 @@ class _AuditProgramUploads:
 class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgramSectionNav, _AuditProgramSections,
                          _AuditProgramDocuments, _AuditProgramDetails, _AuditProgramPositions,
                          _AuditProgramPositionDialogs, _AuditProgramUraian,
-                         _AuditProgramLoadControl, _AuditProgramPosting, _AuditProgramUploads,
-                         _AuditProgramTemplates,
+                         _AuditProgramLoadControl, _AuditProgramPosting,
+                         _AuditProgramUploads, _AuditProgramTemplates,
                          _AuditProgramLoad, tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
                  start_save=None, start_upload=None, catalog=None, catalog_loader=None, year=None):
@@ -1866,6 +2101,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._uraian_dialog = None
         self._document_dialog = None
         self._detail_dialog = None
+        self._upload_dialog = None
         self._paper_order = ()
 
         shell = ttk.Frame(self, padding=self._px(16), style='SPT.Card.TFrame')
