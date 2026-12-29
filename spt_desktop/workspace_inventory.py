@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
-from xml.etree.ElementTree import ParseError
+from xml.etree.ElementTree import ParseError  # nosec B405 - Exception type only; no XML is parsed here.
 from zipfile import BadZipFile
 
 from openpyxl import load_workbook
@@ -12,7 +12,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from coretax_exporter import validate_scope
 from coretax_mpn_export import read_mpn_proof
-from .output import _safe_path, _scope_receipt, taxpayer_directories
+from .output import _safe_path, _scope_receipt, _year_receipts, taxpayer_directories
 from .output_windows import locked_file
 from .paths import FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER
 from .sedotan_kkp_package import check_package
@@ -20,6 +20,7 @@ from .sedotan_kkp_package import check_package
 
 ResultStatus = Literal['missing', 'unverified', 'receipt', 'partial', 'complete']
 _READ_FAILURES = (OSError, ValueError, KeyError, ParseError, BadZipFile, InvalidFileException)
+_YEAR_ENTRY_LIMIT = 256
 
 
 @dataclass(frozen=True)
@@ -48,15 +49,25 @@ def _mpn_proof(path):
             workbook.close()
 
 
-def _spt_status(path, npwp, year) -> ResultStatus:
+def _read_period_receipt(path, npwp, year):
+    scope, name = _scope_receipt(path, npwp, year, reader=_checked_workbook)
+    if scope['year_basis'] != 'period':
+        raise ValueError('SPT receipt does not match the tax-period basis')
+    return scope, name
+
+
+def _spt_status(folder, npwp, year) -> ResultStatus:
     try:
-        path.lstat()
-        _scope_receipt(path, npwp, year, reader=_checked_workbook)
-    except FileNotFoundError:
-        return 'missing'
+        receipts = _year_receipts(folder, npwp, year, read_receipt=_read_period_receipt,
+                                  entry_limit=_YEAR_ENTRY_LIMIT)
+        if receipts:
+            return 'receipt'
+        for child in folder.iterdir():
+            if SPT_EXPORT_FOLDER.fullmatch(child.name):
+                return 'unverified'
     except _READ_FAILURES:
         return 'unverified'
-    return 'receipt'
+    return 'missing'
 
 
 def _mpn_status(path, npwp, year) -> ResultStatus:
@@ -107,7 +118,7 @@ def inspect_workspace(storage_folder, npwp, year) -> WorkspaceInventory:
 
 def _inspect_year(folder, npwp, year):
     folder.lstat()
-    spt = _spt_status(folder / 'resume.xlsx', npwp, year)
+    spt = _spt_status(folder, npwp, year)
     mpn = _mpn_status(folder / f'MPN_{year}.xlsx', npwp, year)
     results = WorkspaceInventory(
         spt=spt, mpn=mpn, faktur=_result_hint(folder / FAKTUR_OUTPUT_FOLDER),
@@ -116,6 +127,4 @@ def _inspect_year(folder, npwp, year):
         return results
     if spt == 'receipt' or mpn in ('complete', 'partial'):
         return replace(results, folder=folder)
-    if any(SPT_EXPORT_FOLDER.fullmatch(child.name) for child in folder.iterdir()):
-        return replace(results, spt='unverified')
     return results
