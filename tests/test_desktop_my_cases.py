@@ -54,6 +54,49 @@ def test_refresh_accepts_verified_empty_result():
     }
 
 
+def test_collect_admits_valid_pages_before_enrichment_and_blocks_bad_pages():
+    cases = importlib.import_module("spt_desktop.my_cases")
+    calls = []
+
+    def enrich(rows, check_cancel):
+        calls.append(rows)
+        for row in rows:
+            row["_case_tax_year"] = "2025"
+        return True
+
+    row = _source_row()
+    result = cases.collect_my_cases(lambda _: (1, [row]), lambda: None, enrich)
+    assert calls == [[row]]
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "2025", "TEST-001", "Synthetic step"]]}
+
+    calls.clear()
+    closed = _source_row(status="Closed")
+    with pytest.raises(cases.MyCasesError):
+        cases.collect_my_cases(lambda _: (1, [closed]), lambda: None, enrich)
+    assert calls == []
+
+    calls.clear()
+    invalid_id = _source_row()
+    invalid_id["AggregateIdentifier"] = "-" * 36
+    with pytest.raises(cases.MyCasesError):
+        cases.collect_my_cases(lambda _: (1, [invalid_id]), lambda: None, enrich)
+    assert calls == []
+
+    calls.clear()
+    oversized = [_source_row(f"TEST-{i:03d}") for i in range(11)]
+    with pytest.raises(cases.MyCasesError, match="Invalid case list page"):
+        cases.collect_my_cases(lambda _: (11, oversized), lambda: None, enrich)
+    assert calls == []
+
+    calls.clear()
+    duplicate = _source_row()
+    result = cases.collect_my_cases(
+        lambda _: (2, [duplicate, duplicate]), lambda: None, enrich)
+    assert calls == []
+    assert result == {"partial": True, "rows": []}
+
+
 def test_processing_period_code_projects_year_and_skips_absent_forms():
     cases = importlib.import_module("spt_desktop.my_cases")
 
@@ -83,7 +126,123 @@ def test_case_row_validation_allows_blank_year_but_rejects_bad_year():
     with pytest.raises(ValueError):
         validate_my_case_row(["0000000000001234", "Synthetic", "2024/2025", "TEST-001", "Step"])
     with pytest.raises(ValueError):
+        validate_my_case_row(["0000000000001234", "Synthetic", "2024, 2024", "TEST-001", "Step"])
+    with pytest.raises(ValueError):
         validate_my_case_row(["0000000000001234", "Synthetic", "2025", "", "Step"])
+
+
+def _processing_payload(case_id, total, entries):
+    rows = []
+    for processing_id, year in entries:
+        form_data = json.dumps({"TaxPeriodCode": f"0112{year}"})
+        value = json.dumps({"FormData": form_data})
+        data = json.dumps({"Items": [{"Key": processing_id, "Value": value}]})
+        rows.append({"ProcessingRequestIdentifier": processing_id,
+                     "CaseAggregateIdentifier": case_id, "Data": data})
+    return {"status": 200, "raw": json.dumps(
+        {"IsSuccessful": True, "Payload": {"TotalRecords": total, "Data": rows}})}
+
+
+def test_processing_pagination_fetches_offsets_and_binds_identity(monkeypatch):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    row = _source_row()
+    case_id = row["AggregateIdentifier"]
+    requests = []
+
+    def fake_bounded(document, body, correlation, check_cancel, *, path, **kwargs):
+        assert path == cases._PROCESSING_LIST_URL
+        requests.append(body)
+        if body["First"] == 0:
+            return _processing_payload(case_id, 11, [(f"p{i:02d}", "2025") for i in range(10)])
+        assert body["First"] == 10
+        return _processing_payload(case_id, 11, [("p10", "2024")])
+
+    monkeypatch.setattr(cases, "_bounded_response", fake_bounded)
+    years, complete = cases._processing_years_for_case(object(), row, lambda: None)
+
+    assert [body["First"] for body in requests] == [0, 10]
+    assert years == ["2024", "2025"]
+    assert complete is True
+
+
+def test_processing_short_or_changed_total_marks_year_incomplete(monkeypatch):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    row = _source_row()
+    case_id = row["AggregateIdentifier"]
+    requests = []
+
+    def short_page(document, body, correlation, check_cancel, *, path, **kwargs):
+        requests.append(body)
+        return _processing_payload(case_id, 11, [("p0", "2025"), ("p1", "2025"), ("p2", "2025")])
+
+    monkeypatch.setattr(cases, "_bounded_response", short_page)
+    years, complete = cases._processing_years_for_case(object(), row, lambda: None)
+    assert len(requests) == 1
+    assert years == ["2025"]
+    assert complete is False
+
+    requests.clear()
+
+    def changed_total(document, body, correlation, check_cancel, *, path, **kwargs):
+        requests.append(body)
+        if body["First"] == 0:
+            return _processing_payload(case_id, 11, [(f"p{i:02d}", "2025") for i in range(10)])
+        return _processing_payload(case_id, 12, [("p10", "2024")])
+
+    monkeypatch.setattr(cases, "_bounded_response", changed_total)
+    years, complete = cases._processing_years_for_case(object(), row, lambda: None)
+    assert [body["First"] for body in requests] == [0, 10]
+    assert years == ["2024", "2025"]
+    assert complete is False
+
+
+def test_processing_duplicate_ids_and_identity_mismatch_are_refused(monkeypatch):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    row = _source_row()
+    case_id = row["AggregateIdentifier"]
+
+    def duplicate_ids(document, body, correlation, check_cancel, *, path, **kwargs):
+        return _processing_payload(case_id, 2, [("same", "2024"), ("same", "2025")])
+
+    monkeypatch.setattr(cases, "_bounded_response", duplicate_ids)
+    years, complete = cases._processing_years_for_case(object(), row, lambda: None)
+    assert years == ["2024", "2025"]
+    assert complete is False
+
+    wrong_id = "11111111-2222-4333-8444-999999999999"
+    monkeypatch.setattr(cases, "_bounded_response",
+                        lambda *args, **kwargs: _processing_payload(wrong_id, 1, [("p0", "2025")]))
+    with pytest.raises(cases.MyCasesError, match="another case"):
+        cases._processing_years_for_case(object(), row, lambda: None)
+
+
+def test_processing_empty_null_and_stop_are_handled(monkeypatch):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    row = _source_row()
+    case_id = row["AggregateIdentifier"]
+
+    for response in (
+        _processing_payload(case_id, 0, []),
+        {"status": 200, "raw": json.dumps(
+            {"IsSuccessful": True, "Payload": {"TotalRecords": 0, "Data": None}})},
+    ):
+        monkeypatch.setattr(cases, "_bounded_response", lambda *args, **kwargs: response)
+        years, complete = cases._processing_years_for_case(object(), row, lambda: None)
+        assert years == []
+        assert complete is True
+
+    calls = 0
+
+    def check_cancel():
+        nonlocal calls
+        calls += 1
+        if calls >= 2:
+            raise cases.CaptureCancelled()
+
+    monkeypatch.setattr(cases, "_bounded_response",
+                        lambda *args, **kwargs: _processing_payload(case_id, 1, []))
+    with pytest.raises(cases.CaptureCancelled):
+        cases._processing_years_for_case(object(), row, check_cancel)
 
 
 class _CaseRequestWithoutHeaders:
@@ -213,6 +372,55 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, m
         ["0000000000001234", "Synthetic Taxpayer", "2025", f"TEST-{i:03d}", "Synthetic step"]
         for i in range(11)
     ]
+
+
+def test_refresh_refuses_processing_response_for_another_case(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    processing = []
+    with isolated_context(browser) as context:
+        context.add_cookies([{"url": cases.CORETAX_ORIGIN, "name": "synthetic_session",
+                              "value": "owned", "httpOnly": True, "secure": True}])
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    fetch('/casemanagement/api/caselist/mycases', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json', 'X-Correlation-Id': 'synthetic'},
+                        body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                              Filters: [], LanguageId: 'id-ID'})
+                    }).catch(() => {});
+                    </script>
+                """)
+            elif request.url == cases._PROCESSING_LIST_URL:
+                body = request.post_data_json
+                processing.append(body)
+                wrong_id = "11111111-2222-4333-8444-999999999999"
+                form_data = json.dumps({"TaxPeriodCode": "01122025"})
+                value = json.dumps({"FormData": form_data})
+                data = json.dumps({"Items": [{"Key": "wrong", "Value": value}]})
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "TotalRecords": 1,
+                    "Data": [{"ProcessingRequestIdentifier": "wrong-pr",
+                              "CaseAggregateIdentifier": wrong_id, "Data": data}],
+                }})
+            elif request.url == cases._LIST_URL:
+                row = _source_row("TEST-001")
+                route.fulfill(json={"IsSuccessful": True, "Payload": {"Data": [row], "TotalRecords": 1}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        with pytest.raises(cases.MyCasesError, match="another case"):
+            cases._read_live(page, lambda: None)
+
+    assert len(processing) == 1
+    assert processing[0]["CaseIdentifier"] == _source_row("TEST-001")["AggregateIdentifier"]
 
 
 @pytest.mark.parametrize("interruption", ["reload", "duplicate-natural", "competing-filtered"])

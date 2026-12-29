@@ -144,13 +144,21 @@ def read_message(folder, job_id, request_id, *, reply=False):
     return packet['payload']
 
 
+def _valid_my_case_years(value):
+    if not value:
+        return True
+    years = value.split(', ')
+    return (len(years) == len(set(years))
+            and all(re.fullmatch(r'(?:19|20)\d{2}', year) for year in years))
+
+
 def validate_my_case_row(row):
     if (not isinstance(row, list) or len(row) != 5
             or any(not isinstance(value, str) or len(value) > 512
                    or any(category(char) in ('Cc', 'Cf', 'Cs') for char in value) for value in row)
             or not re.fullmatch(r'[0-9]{16}', row[0])
             or any(not row[index].strip() for index in (0, 1, 3, 4))
-            or (row[2] and not re.fullmatch(r'(?:19|20)\d{2}(?:, (?:19|20)\d{2})*', row[2]))):
+            or not _valid_my_case_years(row[2])):
         raise ValueError('Invalid case list row')
 
 
