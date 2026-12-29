@@ -289,6 +289,9 @@ def test_gui_worker_spawn_logs_exact_host_cpu_environment(
     monkeypatch.setattr(controller, 'reap_profiles', lambda root: None)
     monkeypatch.setattr(controller, 'ensure_runtime', lambda *args: tmp_path / 'python.exe')
     monkeypatch.setattr(controller, 'worker_source', lambda root: tmp_path)
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    monkeypatch.setattr(controller, 'downloads_folder', lambda: downloads)
     spawned = threading.Event()
     flags = []
 

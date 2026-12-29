@@ -14,7 +14,7 @@ from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, StorageFolderError,
-                    downloads_folder, kkp_ews_case_parts, publication_folder,
+                    downloads_folder, held_storage_folder, kkp_ews_case_parts, publication_folder,
                     snapshot_storage_folder, valid_kkp_ews_output)
 from .interaction import (REQUEST_OPERATIONS, START_FRAME_LIMIT, consume_my_cases_result,
                           read_message, select_records, write_reply)
@@ -1300,10 +1300,7 @@ class _JobConsentMixin:
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False
-        storage = getattr(self, '_storage_folder', None)
-        if storage is not None and kind in ('overwrite', 'upload'):
-            publication_folder(self.root, storage, downloads_folder)
-        write_reply(self.root/'jobs'/job_id,job_id,request_id,payload)
+        _write_consent_reply(self, kind, job_id, request_id, payload)
         if not self._request_active(job_id,kind,request_id):return False
         # Consume before signalling: repeated callbacks cannot authorize a second answer.
         self._pending_request=None
@@ -1332,28 +1329,51 @@ class _JobConsentMixin:
         return True
 
 
+def _write_consent_reply(controller, kind, job_id, request_id, payload):
+    storage = getattr(controller, '_storage_folder', None)
+    if storage is not None and kind in ('overwrite', 'upload'):
+        publication_folder(controller.root, storage, downloads_folder)
+    write_reply(controller.root / 'jobs' / job_id, job_id, request_id, payload)
+
+
+def _upload_without_local_folder(event):
+    if event['status'] == 'COMPLETE':
+        message = 'Unggahan KKP EWS selesai. Folder lokal tidak dapat diverifikasi.'
+    else:
+        message = ('Folder lokal tidak dapat diverifikasi. '
+                   'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+        if counts := _upload_counts(event):
+            verified, total = counts
+            message = f'Status unggahan KKP EWS belum tuntas ({verified}/{total} terkonfirmasi). {message}'
+    return annotate_message({**event, 'output': None, 'message': message, 'message_code': None},
+                            'kkp_ews_upload', local=True)
+
+
 def _validated_terminal_output(controller, event):
     if not event.get('output'):
         return event
     try:
-        path = Path(event['output'])
-        output = path if controller.operation == 'kkp_ews' else path.resolve()
         storage = getattr(controller, '_storage_folder', None)
-        downloads = publication_folder(controller.root, storage, downloads_folder).resolve()
-        if controller.operation == 'faktur':
-            valid = (_valid_faktur_output(output, downloads, controller.job_id, controller._faktur_scope)
-                     and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
-        elif controller.operation == 'kkp_ews':
-            valid = valid_kkp_ews_output(output, downloads, controller.job_id)
-        elif controller.operation == 'kkp_ews_upload':
-            valid = (getattr(controller, '_kkp_ews_folder', None) is not None
-                     and output.is_dir() and output.resolve() == controller._kkp_ews_folder)
-        else:
-            valid = (output.is_dir() and output.is_relative_to(downloads)
-                     and (output/'resume.xlsx').is_file())
+        with held_storage_folder(controller.root, storage, downloads_folder) as folder:
+            downloads = folder.resolve()
+            path = Path(event['output'])
+            output = path if controller.operation == 'kkp_ews' else path.resolve()
+            if controller.operation == 'faktur':
+                valid = (_valid_faktur_output(output, downloads, controller.job_id, controller._faktur_scope)
+                         and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
+            elif controller.operation == 'kkp_ews':
+                valid = valid_kkp_ews_output(output, downloads, controller.job_id)
+            elif controller.operation == 'kkp_ews_upload':
+                valid = (getattr(controller, '_kkp_ews_folder', None) is not None
+                         and output.is_dir() and output == controller._kkp_ews_folder)
+            else:
+                valid = (output.is_dir() and output.is_relative_to(downloads)
+                         and (output/'resume.xlsx').is_file())
     except (OSError, ValueError):
         valid = False
     if not valid:
+        if controller.operation == 'kkp_ews_upload' and event['status'] in ('COMPLETE', 'PARTIAL'):
+            return _upload_without_local_folder(event)
         return annotate_message({**event,'status':'ERROR','percent':min(99,controller._percent),'output':None,
                'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, controller.operation, local=True)
     return event

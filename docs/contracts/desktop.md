@@ -126,8 +126,12 @@ does not move results or change private workspace storage.
 The controller resolves the selected root, including the Downloads default,
 and captures its directory identity and each ancestor's identity. Both export
 jobs and Audit Program resume reads receive the same snapshot in the private
-start message. Recheck it at use, before output consent, and before accepting a
-result. A missing or replaced directory blocks the operation. A later change
+start message. The Windows worker holds that authorized directory chain during
+result reads, overwrite and upload consent, and publication. Terminal checking
+reacquires the same identities. A missing or replaced directory blocks access
+to local results. For an EWS upload already dispatched, invalid local storage
+withholds the folder link and preserves the remote outcome and retry caution.
+A later change
 to the Downloads Known Folder does not redirect an authorized job. The start
 message is bounded to 32 KiB of UTF-8 before spawning. Settings refuses reparse
 points and folders that overlap the private workspace. Automatic cache pruning
