@@ -25,7 +25,7 @@ def test_event_message_catalog_contract(code, monkeypatch):
         'worker.progress.masa_grid': 'PPN',
         'worker.progress.masa_grid_unknown_total': 'PPN',
     }
-    if spec.key in attachment_labels:
+    if 'label' in spec.fields:
         values['label'] = attachment_labels[spec.key]
     event = {'job_id': 'synthetic-copy', 'type': spec.kind, 'percent': 5,
              'message': spec.fallback.format(**values)}
