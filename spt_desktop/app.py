@@ -22,6 +22,7 @@ from .ui_text_schema import DISPLAY_PARAMETERS
 from .ui_state import ExportState, begin_export, scope_errors, reduce_export, mark_stopping, record_reply
 from .ui_views import MainView
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
+from .app_sedotan_kkp import _SedotanMergeMixin
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
@@ -308,6 +309,7 @@ class _UpdateMixin:
                                    or self._tool_scope_dialog is not None
                                    or self._kkp_dialog is not None or self._kkp_catalog_dialog is not None
                                    or self._audit_program_window is not None
+                                   or self._merge_cancel is not None
                                    or self._settings_dialog is not None
                                    or self.root.state() == 'iconic'):
             if not self._update_notice_deferred_logged:
@@ -1748,6 +1750,7 @@ class _LifecycleMixin:
         if self._disposed:
             return
         self._disposed = True
+        self._cancel_merge_sedotan()
         # Cancel/reap resume reads, remove scope traces and cancel Tk callbacks;
         # pending outcomes are discarded by the poll callback through _disposed.
         self._dispose_resume_reads()
@@ -2479,18 +2482,25 @@ class _OverwriteDialogMixin:
         dialog.protocol('WM_DELETE_WINDOW', decline)
         dialog.bind('<Escape>', decline_key)
 
-        def record_presented(event):
-            if (event.widget is not dialog or not self._interaction_current(interaction)
-                    or interaction.get('presented') or not dialog.winfo_viewable()):
-                return
-            interaction['presented'] = True
-            # A mapped modal is not proof the user acted. No names/paths/IDs.
-            diagnostics.record('consent.dialog_presented', kind='overwrite', count=len(files))
-        token = dialog.bind('<Map>', record_presented, add='+')
-        interaction['bindings'].append((dialog, '<Map>', token))
+        count = len(files)
+        token = safe_button.bind(
+            '<Map>', lambda event: self._overwrite_decline_mapped(event, interaction, safe_button, count), add='+')
+        interaction['bindings'].append((safe_button, '<Map>', token))
         request_reflow()
         dialog.lift()
-        safe_button.focus_set()
+
+    def _overwrite_decline_mapped(self, event, interaction, safe_button, count):
+        if (event.widget is not safe_button or not self._interaction_current(interaction)
+                or interaction.get('presented') or not safe_button.winfo_viewable()):
+            return
+        interaction['presented'] = True
+        focused = self.root.focus_get()
+        if focused is not None and focused.winfo_toplevel() is self.root:
+            safe_button.focus_force()
+        else:
+            safe_button.focus_set()
+        # A mapped modal is not proof the user acted. No names/paths/IDs.
+        diagnostics.record('consent.dialog_presented', kind='overwrite', count=count)
 
 
 class _SettingsWidgetsMixin:
@@ -2798,6 +2808,7 @@ class App(
         _ToolWindowsMixin,
         _KkpWindowsMixin,
         _ResumeReadMixin,
+        _SedotanMergeMixin,
         _KkpEwsMixin,
         _KkpEwsCaseMixin,
         _KkpEwsUploadMixin,
@@ -2858,6 +2869,7 @@ class App(
         self._update_seen = set()
         self._update_dialog = None
         self._update_deferred_logged = False
+        self._merge_cancel = None
         self._update_notice_deferred_logged = False
         root.title(copy_text('app.title'))
         self.npwp = tk.StringVar(root, value='')
@@ -2867,7 +2879,8 @@ class App(
                             on_faktur=self.download_faktur, on_mpn=self.start_mpn,
                             on_kkp=self.show_kkp, on_kkp_ews=self.download_kkp_ews,
                             on_kkp_ews_upload=self.upload_kkp_ews,
-                            on_audit_program=self.show_audit_program, on_my_cases=self.refresh_my_cases)
+                            on_audit_program=self.show_audit_program, on_my_cases=self.refresh_my_cases,
+                            on_merge_sedotan=self.show_merge_sedotan)
         self.view.pack(fill='both', expand=True)
         for name in ('status', 'percent', 'start_button', 'stop_button', 'settings_button',
                      'open_button', 'bar', 'results_label'):

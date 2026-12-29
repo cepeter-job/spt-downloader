@@ -153,6 +153,7 @@ def _self_test_tools(app, root):
         copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
         copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
         copy_text('tools.audit_program'): app.view.audit_program_button,
+        copy_text('tools.merge_sedotan'): app.view.merge_sedotan_button,
     }
     require(tuple(app.view._tool_buttons) == tuple(tool_buttons.values()),
             "desktop tool buttons on main window")
