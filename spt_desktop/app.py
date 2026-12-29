@@ -1512,6 +1512,20 @@ class _JobControlMixin:
         self.view.set_busy(True, stopping=True)
         return True
 
+    def _stop_kkp(self):
+        if self.controller.stop() is False:
+            self.stop_button.state(['disabled'])
+            return
+        dialog = self._kkp_catalog_dialog or self._kkp_dialog
+        catalog_refresh = (self._kkp_catalog_dialog is not None or
+                           (dialog is not None and dialog._batch_config
+                            and dialog._batch_config.get('catalog_refresh') is True))
+        message = copy_text('kkp.catalog.stopping' if catalog_refresh else 'kkp.stopping')
+        self.status.set(message)
+        self.view.set_busy(True, stopping=True)
+        if dialog is not None:
+            dialog.update_job({'type': 'stopping', 'message': message})
+
     def start(self, *, mpn_only=False):
         if mpn_only:
             self.start_mpn()
@@ -1570,20 +1584,7 @@ class _JobControlMixin:
         if getattr(self.controller, 'operation', '') == 'my_cases':
             return self._stop_my_cases()
         if getattr(self.controller, 'operation', '') == 'kkp':
-            if self.controller.stop() is False:
-                self.stop_button.state(['disabled'])
-                return
-            dialog = self._kkp_catalog_dialog or self._kkp_dialog
-            catalog_refresh = (self._kkp_catalog_dialog is not None or
-                               (dialog is not None and dialog._batch_config
-                                and dialog._batch_config.get('catalog_refresh') is True))
-            message = copy_text('kkp.catalog.stopping' if catalog_refresh else 'kkp.stopping')
-            self.status.set(message)
-            self.view.set_busy(True, stopping=True)
-            dialog = self._kkp_catalog_dialog or self._kkp_dialog
-            if dialog is not None:
-                dialog.update_job({'type': 'stopping', 'message': message})
-            return
+            return self._stop_kkp()
         if getattr(self.controller, 'operation', '') == 'audit_program':
             if self.controller.stop() is False:
                 self.stop_button.state(['disabled'])

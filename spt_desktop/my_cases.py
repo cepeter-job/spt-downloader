@@ -132,6 +132,20 @@ def _bounded_response(page, body, correlation, check_cancel):
             pass
 
 
+def _wait_for_grid_request(page, first, held_request, check_cancel):
+    check_cancel()
+    if first == 0:
+        page.goto(_PAGE_URL, wait_until='domcontentloaded', timeout=_TIMEOUT_MS)
+    else:
+        page.locator(_NEXT).click(timeout=_TIMEOUT_MS)
+    deadline = time.monotonic() + _TIMEOUT_MS / 1000
+    while held_request() is None:
+        check_cancel()
+        if time.monotonic() >= deadline:
+            raise MyCasesError('Owned case list request was not observed')
+        page.wait_for_timeout(25)
+
+
 def _read_live(page, check_cancel):
     def read_page(first):
         held = None
@@ -161,16 +175,8 @@ def _read_live(page, check_cancel):
 
         page.route(_LIST_URL, filter_request)
         try:
-            if first == 0:
-                page.goto(_PAGE_URL, wait_until='domcontentloaded', timeout=_TIMEOUT_MS)
-            else:
-                page.locator(_NEXT).click(timeout=_TIMEOUT_MS)
-            deadline = time.monotonic() + _TIMEOUT_MS / 1000
-            while held is None:
-                check_cancel()
-                if time.monotonic() >= deadline:
-                    raise MyCasesError('Owned case list request was not observed')
-                page.wait_for_timeout(25)
+            _wait_for_grid_request(page, first, lambda: held, check_cancel)
+            check_cancel()
             correlation = held.request.headers.get('x-correlation-id', '')
             if correlation and not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', correlation):
                 raise MyCasesError('Invalid case list correlation header')
