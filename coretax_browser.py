@@ -5051,7 +5051,10 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
         if strict:
             # Never upgrade incomplete/unsupported JSON by reading DOM values.
             # Preserve the audited JSON body manifest for diagnosis and resume.
+            # Keep the held bound URL so checkpoint replay matches the
+            # capture manifest exactly; never store a navigated live URL.
             result = {'sections': [], 'capture_complete': False, 'attachments': [],
+                      'detail_url': manifest.get('detail_url') or page.url,
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         else:

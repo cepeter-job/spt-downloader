@@ -221,26 +221,69 @@ def test_stop_at_hybrid_fallback_boundary_emits_no_reset_and_no_dom(monkeypatch)
     assert resets == [] and calls == []
 
 
-def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monkeypatch):
-    # True end-to-end sequence through the real collector and capture:
-    # one accepted body is held, the bound page then navigates away during
-    # drain, hybrid refuses DOM, collect_details persists empty PARTIAL
-    # with used='none' + held URL, end-of-collection reread accepts the
-    # replay, and a second record still completes. No COMPLETE/sections/
-    # attachments may hide under 'none' on replay.
+@pytest.mark.parametrize('mode', ['json-first', 'json-only'])
+def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monkeypatch, mode):
+    # True end-to-end sequence through the real collector and capture, in
+    # both modes: record 1's primary body is fully drained and persisted
+    # before binding loss (observe hook runs, then drain holds the body,
+    # then the page navigates away mid-drain). Hybrid refuses DOM;
+    # collect_details persists empty PARTIAL with used='none' + held URL;
+    # end-of-collection reread accepts the replay; record 2 still reaches its
+    # own View and checkpoint instead of aborting the run.
+    # No COMPLETE/sections/attachments may hide under 'none' on replay.
+    from copy import deepcopy
     from support_json_hybrid import Scenario
     import support_json_corpus as corpus
-    case = Scenario(tmp_path, monkeypatch)
-    def lose_binding(page, **kwargs):
-        page.url = corpus.ORIGIN + '/returnsheets/id-ID/foreign/' + corpus.FOREIGN_ID
-        return None
-    # Lose binding after the accepted exchange, before drain finalizes.
-    original_observe = browser.observe_corporate_forms
-    def observe_then_navigate(page, record, scope, capture, **kwargs):
-        forms = original_observe(page, record, scope, capture, **kwargs)
-        page.url = corpus.ORIGIN + '/returnsheets/id-ID/foreign/' + corpus.FOREIGN_ID
-        return forms
-    monkeypatch.setattr(browser, 'observe_corporate_forms', observe_then_navigate, raising=False)
+    case = Scenario(tmp_path, monkeypatch, mode=mode)
+    second = deepcopy(case.record)
+    second.update(key='synthetic-second', record_id='00000000-0000-4000-8000-000000000004',
+                  list_page=1)
+    second['source_fields'] = {**second['source_fields'],
+                               'RecordId': second['record_id']}
+    second['source_identity'] = {**second['source_identity'],
+                                 'record_id': second['record_id']}
+    case.run['records'].append(second)
+    # Fake inventory serves both rows so record 2 passes row validation and
+    # reaches its own View. Its detail envelope still targets record 1's
+    # identity in this corpus, so record 2 asserts continuation (View reached,
+    # checkpoint persisted), not native success.
+    case.page.rows = [deepcopy(case.record['source_fields']),
+                      deepcopy(second['source_fields'])]
+    # Fake Table.evaluate serves one row only; mirror the two inventory rows
+    # so record 2's position 1 metadata read and View boundary are reached.
+    import support_browser_protocol as protocol
+    original_table_evaluate = protocol.Table.evaluate
+    def evaluate_rows(self, script):
+        grid = original_table_evaluate(self, script)
+        grid['rows'] = [list(protocol.META.values()) for _ in self.page.rows]
+        return grid
+    monkeypatch.setattr(protocol.Table, 'evaluate', evaluate_rows)
+    # Fake Table.nth asserts index 0 only; record 2 sits at position 1.
+    def nth_any(self, index):
+        return self
+    monkeypatch.setattr(protocol.Table, 'nth', nth_any)
+    # Fake popup is closed + navigated after record 1; reopen it at the
+    # corpus frame URL so record 2 reaches its own verified View boundary.
+    original_close = protocol.DetailPage.close
+    def close_and_reset(self):
+        original_close(self)
+        self.url = corpus.FRAME_URL
+        self.closed = False
+    monkeypatch.setattr(protocol.DetailPage, 'close', close_and_reset)
+    foreign_url = corpus.ORIGIN + '/returnsheets/id-ID/foreign/' + corpus.FOREIGN_ID
+    state = {'lost': False}
+    from coretax_json_capture import DetailJsonCapture
+    original_process = DetailJsonCapture._process
+    def process_then_lose(self, entry, deadline, check_cancel, **kwargs):
+        # Real _process persists the accepted body file + descriptor first;
+        # binding loss strikes immediately after acceptance, mid-drain, so
+        # the persisted manifest itself records binding-lost incomplete.
+        raw = original_process(self, entry, deadline, check_cancel, **kwargs)
+        if not state['lost']:
+            state['lost'] = True
+            self._bound.url = foreign_url
+        return raw
+    monkeypatch.setattr(DetailJsonCapture, '_process', process_then_lose)
     result = case.collect()
     record = result['records'][0]
     assert case.dom_calls == []
@@ -249,10 +292,16 @@ def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monk
     assert record['detail_source']['used'] == 'none'
     assert record['detail_url'] == corpus.FRAME_URL
     assert 'binding-lost' in record['detail_source']['capture']['reasons']
+    # First body was persisted by the real drain before loss.
+    assert record['detail_source']['capture']['responses']
+    # Second record was attempted and checkpointed (continuation).
+    assert len(result['records']) == 2
+    assert (tmp_path / 'returns' / '0002.json').exists()
+    assert case.page.view_calls == 2
     # End-of-collection reread already ran inside collect(); replay again.
     checkpoint = tmp_path / 'returns' / '0001.json'
     restored = browser.read_detail_checkpoint(checkpoint, record, corpus.SCOPE,
-                                              detail_source='json-first')
+                                              detail_source=mode)
     assert restored['capture_complete'] is False
     assert restored['sections'] == [] and restored['attachments'] == []
     assert restored['detail_url'] == corpus.FRAME_URL
@@ -263,7 +312,7 @@ def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monk
     checkpoint.write_text(json.dumps(bad), encoding='utf-8')
     with pytest.raises(JsonSafetyError):
         browser.read_detail_checkpoint(checkpoint, record, corpus.SCOPE,
-                                       detail_source='json-first')
+                                       detail_source=mode)
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
