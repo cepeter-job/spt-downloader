@@ -11,6 +11,33 @@ def widgets(root):
         yield from widgets(child)
 
 
+def test_design_b_view_requires_selected_scope_and_keeps_stop_available(shell):
+    from spt_desktop.workspace_view import WorkspaceView
+
+    root, legacy, calls = shell
+    actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+               'audit_program', 'merge_sedotan', 'upload', 'open', 'stop')
+    handlers = {action: lambda key=action: calls.append(key) for action in actions}
+    view = WorkspaceView(root, handlers, lambda case, year: calls.append((case, year)))
+    legacy.pack_forget()
+    view.pack(fill='both', expand=True)
+    root.update()
+    view.set_cases([('CASE-1', 'Synthetic WP | CASE-1', ('2025',))], partial=True)
+    assert view.year.get() == ''
+    assert view.download_buttons['spt'].instate(['disabled'])
+    view.case_picker.current(0)
+    view.case_picker.event_generate('<<ComboboxSelected>>')
+    assert view.year.get() == ''
+    assert calls[-1] == ('CASE-1', '')
+    view.year.set('2025')
+    view.year_picker.event_generate('<<ComboboxSelected>>')
+    assert calls[-1] == ('CASE-1', '2025')
+    view.set_job_state(active=True, scoped=True, stopping=False)
+    assert view.download_buttons['spt'].instate(['disabled'])
+    view.stop_button.invoke()
+    assert calls[-1] == 'stop'
+
+
 def settle(root):
     import tkinter as tk
     finished = tk.BooleanVar(root)
