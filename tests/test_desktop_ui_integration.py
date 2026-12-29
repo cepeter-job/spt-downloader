@@ -120,6 +120,71 @@ def progress(controller, **values):
             'percent': 42, 'message': 'Synthetic progress', **values}
 
 
+@pytest.mark.parametrize('stop_before_exit', [False, True], ids=['complete', 'stop'])
+def test_case_refresh_publishes_only_after_worker_exit_without_stop(
+        window, tmp_path, monkeypatch, stop_before_exit):
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from spt_desktop.controller import JobController
+    from spt_desktop.interaction import write_my_cases_result
+
+    _, app, _, _ = window
+    controller = JobController(tmp_path / 'synthetic-worker', app.on_event)
+    app.controller = controller
+    app.preferences['identifier'] = 'synthetic-account'
+    job_id = 'a' * 32
+    process = SimpleNamespace(returncode=None, stdin=StringIO(), stdout=None, stderr=None)
+    process.poll = lambda: process.returncode
+
+    def launch(arguments, browser, headless, operation, *, start_payload):
+        assert arguments == ['--my-cases']
+        assert (browser, headless) == (app.preferences['browser'], app.preferences['headless'])
+        assert operation == 'my_cases' and start_payload == {'account': 'synthetic-account'}
+        controller.operation = operation
+        controller.job_id = job_id
+        controller.process = process
+        controller.active = True
+        return job_id
+
+    monkeypatch.setattr(controller, '_start_worker', launch)
+    view = app.view
+    view.my_cases_refresh.invoke()
+    assert view.my_cases_refresh.instate(['disabled'])
+    assert view.my_cases_status_label['text'] == copy_text('my_cases.loading')
+    controller._enqueue({'job_id': job_id, 'type': 'login_required',
+                         'stage': 'authentication', 'percent': 0})
+    assert controller.poll()
+    assert view.my_cases_status_label['text'] == copy_text('my_cases.login')
+
+    row = ['0000000000001234', 'Synthetic Taxpayer', 'TEST-001', 'Synthetic step']
+    folder = controller.root / 'jobs' / job_id
+    write_my_cases_result(folder, job_id, {'partial': False, 'rows': [row]})
+    controller._enqueue({'job_id': job_id, 'type': 'terminal', 'stage': 'finished',
+                         'status': 'COMPLETE', 'percent': 100})
+    assert controller.poll()
+    tree = view.my_cases_tree
+    assert folder.exists() and not tree.get_children()
+
+    if stop_before_exit:
+        app.stop_button.invoke()
+        assert json.loads(process.stdin.getvalue()) == {'command': 'stop', 'job_id': job_id}
+        assert view.my_cases_status_label['text'] == copy_text('my_cases.stopping')
+        assert app.stop_button.instate(['disabled'])
+
+    process.returncode = 0
+    assert not controller.poll()
+    assert not folder.exists()
+    assert view.my_cases_refresh.instate(['!disabled'])
+    shown = [[tree.set(item, column) for column in tree['columns']] for item in tree.get_children()]
+    if stop_before_exit:
+        assert shown == []
+        assert view.my_cases_status_label['text'] == copy_text('my_cases.cancelled')
+    else:
+        assert shown == [row]
+        assert view.my_cases_status_label['text'] == copy_text('my_cases.complete', count=1)
+
+
 @pytest.mark.parametrize('npwp,year,first', [
     ('０００００００００００００００１', '2025', 'npwp'),
     (' ' + NPWP, '2025', 'npwp'), ('00.000.000.0-001.000', '2025', 'npwp'),
