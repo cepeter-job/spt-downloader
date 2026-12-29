@@ -1281,31 +1281,53 @@ _URL_SETTLE_LIMIT_SECONDS = 5.0
 
 
 def _wait_url_quiet(page, check_cancel):
-    """Wait until the real document URL stops changing, bounded.
+    """Wait for the document to settle on the exact My Task route.
 
     The My Task single-page app can still be bootstrapping (router replace or
     reload) when the read starts; evaluating during that navigation destroys
     the execution context. page.url is deliberately not trusted: it stays
-    stale across the in-document EWS auth redirect. Returns the last observed
-    href (None while a navigation is destroying contexts); the caller's
-    evaluate/retry and the JS case-binding gate refuse persistent drift.
+    stale across the in-document EWS auth redirect, so the real location.href
+    drives every decision.
+
+    Returns the settled My Task href. A stable login/auth route is an expired
+    session and raises AuthBlocked (recoverable through visible login); a
+    document that settles elsewhere or keeps navigating/destroying contexts
+    past the settle limit raises EwsRefused. Credential origins are not
+    widened: only the real Satu origin and the EWS same-origin /auth shell are
+    classified as auth drift; the EWS shell itself never fills a credential.
     """
     deadline = time.monotonic() + _URL_SETTLE_LIMIT_SECONDS
     href = _document_href(page)
     quiet_since = time.monotonic()
-    while time.monotonic() - quiet_since < _URL_QUIET_SECONDS:
+    while True:
         check_cancel()
-        if time.monotonic() > deadline:
-            return href
+        now = time.monotonic()
+        if href is not None and now - quiet_since >= _URL_QUIET_SECONDS:
+            if href == _MYTASK_URL:
+                return href
+            origin, path = _ews_url_origin(href)
+            if _login_route(origin, path) is not None:
+                raise AuthBlocked('EWS session')
+            raise EwsRefused('my_task')
+        if now > deadline:
+            # The document never settled on a usable route (persistent
+            # destruction or endless navigation). Classify the last committed
+            # href once more before giving up.
+            final_href = href if href is not None else _document_href(page)
+            if final_href is not None:
+                origin, path = _ews_url_origin(final_href)
+                if _login_route(origin, path) is not None:
+                    raise AuthBlocked('EWS session')
+            raise EwsRefused('my_task')
         time.sleep(0.1)
         current = _document_href(page)
         if current is None:
             # Navigation in flight; wait for a committed document again.
+            href = None
             quiet_since = time.monotonic()
             continue
         if current != href:
             href, quiet_since = current, time.monotonic()
-    return href
 
 
 def _my_task_evaluate(page, script, arguments, check_cancel):
@@ -1313,7 +1335,14 @@ def _my_task_evaluate(page, script, arguments, check_cancel):
     for _ in range(_EVALUATE_RETRIES):
         try:
             _wait_url_quiet(page, check_cancel)
+            # Stop immediately before dispatch: the settle wait can block for
+            # seconds, so a cancellation during it must not send the read.
+            check_cancel()
             return page.evaluate(script, arguments)
+        except (AuthBlocked, EwsRefused):
+            # The gate already classified settled auth drift or persistent
+            # navigation; never count these as destroyed-context retries.
+            raise
         except Exception as error:
             if 'Execution context was destroyed' not in str(error):
                 raise
@@ -2012,10 +2041,10 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             launch, context, page = _launch_upload_browser(
                 browser_scope, root, browser, headless, check_cancel, playwright_factory)
             guard.boundary = 'my_task'
-            page = _open_my_task(launch, context, page, account, headless, check_cancel,
-                                 guard.login_required)
-            page, cases = _scan_my_task_cases(launch, context, page, account, check_cancel,
-                                              guard.login_required)
+            context, page = _open_my_task(launch, context, page, account, headless, check_cancel,
+                                          guard.login_required)
+            context, page, cases = _scan_my_task_cases(
+                launch, context, page, account, check_cancel, guard.login_required)
             guard.boundary_event('verified')
             guard.boundary = 'selection'
             selected = _select_case(requests, cases, progress)
@@ -2092,10 +2121,10 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
             launch, context, page = _launch_upload_browser(
                 browser_scope, root, browser, headless, check_cancel, playwright_factory)
             guard.boundary = 'my_task'
-            page = _open_my_task(launch, context, page, account, headless, check_cancel,
-                                 guard.login_required)
-            page, cases = _scan_my_task_cases(launch, context, page, account, check_cancel,
-                                              guard.login_required)
+            context, page = _open_my_task(launch, context, page, account, headless, check_cancel,
+                                          guard.login_required)
+            context, page, cases = _scan_my_task_cases(
+                launch, context, page, account, check_cancel, guard.login_required)
             guard.boundary_event('verified')
             guard.boundary = 'selection'
             selected = _select_case(requests, cases, progress)
@@ -2209,15 +2238,24 @@ def _scan_my_task_cases(launch, context, page, account, check_cancel, login_requ
     /auth/login after bootstrap; the scan then sees a destroyed context or a
     case-binding/session refusal. Run the bounded visible login flow once and
     rescan on the relaunched page. Verification refusals are not auth drift.
+
+    Returns the current ``(context, page, cases)`` so callers keep ownership
+    after a relaunch replaces the browser context.
     """
     try:
-        return page, list_my_task_cases(page, check_cancel)
+        cases = list_my_task_cases(page, check_cancel)
     except AuthBlocked as error:
         if str(error) not in _MYTASK_AUTH_DRIFT:
             raise
+        # Recover through the context that actually owns the live page. A
+        # relaunch inside _open_my_task can have replaced the context; closing
+        # a stale one would close an already-closed browser while the active
+        # context still holds the persistent profile lock, blocking relaunch.
+        active_context = getattr(page, 'context', None) or context
         context, page = _manual_login_relaunch(
-            launch, context, account, check_cancel, login_required)
-        return page, list_my_task_cases(page, check_cancel)
+            launch, active_context, account, check_cancel, login_required)
+        cases = list_my_task_cases(page, check_cancel)
+    return context, page, cases
 
 
 def _open_my_task(launch, context, page, account, headless, check_cancel, login_required):
@@ -2227,7 +2265,7 @@ def _open_my_task(launch, context, page, account, headless, check_cancel, login_
     except EwsManualLoginRequired:
         context, page = _manual_login_relaunch(
             launch, context, account, check_cancel, login_required)
-    return page
+    return context, page
 
 
 def _relaunch_upload_hidden(launch, check_cancel):
