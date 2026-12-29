@@ -12,10 +12,11 @@ When the window opens, the editor fills these defaults:
 - **Start/End Tax Period**: `YYYY-01` and `YYYY-12` from the app's last
   validated SPT scope year (initialized to the current year), not from an
   editable main-form field. Both fields cannot be changed.
-- **Working Papers**: all 14 working papers are selected by default. The
-  selection is editable: the operator can narrow it to a subset or clear it
-  entirely. An empty selection is a new blank program; saving a draft or
-  posting still requires at least one selected working paper and one position,
+- **Working Papers**: the selection is display-only. It follows the loaded
+  live record; a blank inbound record is a new blank program and shows the
+  catalog default prefill (all 14 working papers). The operator cannot edit
+  the selection. Saving a draft or posting still requires at least one
+  selected working paper and one position,
   and a chosen working paper without positions surfaces through the pre-post
   validation instead of a hard block. The blank-form allowance is inbound
   only: it permits loading and editing a Coretax form that has no rows, never
@@ -66,7 +67,8 @@ The first tab holds the case link and case metadata.
   `case-management/id-ID/case-routing/{uuid}` link. The link binds the case for
   live load and draft validation. Changing the link after a successful live
   load invalidates the live-data status and disables **Simpan Draft Lokal** until the next
-  load succeeds.
+  load succeeds. The input box carries a drop-shadow frame so the primary
+  entry stands out from the read-only metadata fields.
 - **Document Version**: fixed to `Normal`; the read-only choice offers only the
   `Normal` catalog caption until amendment profiles exist, because every live
   path refuses `Perubahan` and `Perubahan Selanjutnya`. The version is draft
@@ -87,74 +89,59 @@ The first tab holds the case link and case metadata.
 
 ### Pos-pos SPT yang Akan Diperiksa tab
 
-- **Working Papers**: multi-select list of 14 working papers. All choices are
-  selected by default and the operator can change the selection; an empty
-  selection is a new blank program (see the caveat under Defaults). The
-  selection determines which working papers each position may use. Selection
+- **Working Papers**: multi-select list of 14 working papers, display-only.
+  It follows the loaded live record; a blank inbound record (a new blank
+  program) shows the catalog default prefill (see the caveat under Defaults).
+  The operator cannot change the selection. The selection determines which
+  working papers each position may use. Selection
   order is preserved when a draft is saved and opened again.
 - **Position table** shows Working Paper, SPT Type, and SPT Position columns
-  with extended multi-row selection.
-- **Tambah Pos** opens the position dialog for a selected working paper, SPT
-  Type, and SPT Position. **Jenis SPT** is a read-only choice filled from the
-  active reference catalog. **Terapkan** validates the row with the same shared
-  rules the payload builder uses — the selected working paper, a catalog Jenis
-  SPT, and a Pos SPT matching `EWS_<prefiks>_TOTnn_ACCnn` for that working
-  paper — and then adds or replaces the row; a malformed Pos SPT, an unknown
-  Jenis SPT, or a missing field is reported on the dialog error label before
-  the row is accepted. The row is stored with the canonical Jenis SPT API code
-  (for example `VAT_VATR`), never the displayed caption; the tables map the
-  code back to its caption for display. The Jenis SPT choices follow the
-  working paper's frozen
-  spec: no captured per-working-paper restriction exists yet, so every working
-  paper currently offers the full catalog. **Terapkan** also refuses a
-  duplicate row — the same working paper, resolved Jenis SPT code, and Pos SPT
-  already in the table, so a caption and its code count as the same row — with
-  its own error message. **Tutup** or `Escape` cancels
-  without changing the list. Editing a plan row preserves its description
-  fields.
-- **Pilih Pos** (inside the position dialog) suggests free
-  `EWS_<prefix>_TOTnn_ACCnn` codes for the chosen working paper, next free
-  number first, based on the frozen spec registry, the active catalog, and the
-  rows already present. Choosing one fills the Pos SPT field.
-- **Terapkan ke Pos Terpilih** opens a bulk dialog for the selected rows:
-  method, technique, and person-in-charge. Fields left empty do not change the
-  rows; filled fields are applied to every selected row after each resulting
-  row passes the shared position validator. An invalid result changes nothing.
+  with extended multi-row selection. It shows the same linked rows as the
+  **Program Uraian Pemeriksaan** tab: one position maps 1:1 to its plan and
+  uraian row. Adding, editing, removing, or duplicating a position updates both
+  tables.
+- **Tambah Pos** opens the position dialog for a working paper, SPT Type, and
+  SPT Position. **Jenis SPT** is a read-only choice filled from the active
+  reference catalog. **Pos SPT** is an editable choice list filled from the
+  active catalog's `position_codes` section (merged from the 14 captured live
+  `TaxReturnsAccounts*` reference groups) for the selected working paper;
+  **Pilih Pos** opens the readable catalog choices for that paper. A repeated
+  caption within one working paper is displayed as `caption (code)` so choices
+  stay unambiguous, while the stored draft and Simpan payload keep the
+  canonical `EWS_<prefiks>_TOTnn_ACCnn` code. The live page options are never
+  changed, and a manually typed valid code still passes the shared format rule.
+  **Terapkan** validates the row with the same shared rules the payload builder
+  uses ? the selected working paper, a catalog Jenis SPT, and a Pos SPT matching
+  `EWS_<prefiks>_TOTnn_ACCnn` for that working paper ? and then adds or
+  replaces the row; a malformed Pos SPT, an unknown Jenis SPT, or a missing
+  field is reported on the dialog error label before the row is accepted. The
+  row is stored with the canonical Jenis SPT and Pos SPT codes, never the
+  displayed captions; both tables map the codes back to readable labels. The
+  Jenis SPT choices follow the working paper's frozen spec: no captured
+  per-working-paper restriction exists yet, so every working paper currently
+  offers the full catalog. **Terapkan** also refuses a duplicate row ? the same
+  working paper, resolved Jenis SPT code, and Pos SPT already in the table, so
+  a caption and its code count as the same row ? with its own error message.
+  **Tutup** or `Escape` cancels without changing the list. Editing a plan row
+  preserves its description fields; descriptions are edited only in the
+  **Program Uraian Pemeriksaan** tab.
 - **Duplikat Pos** opens the position dialog as a template for the selected
   row: the source row's working paper, Jenis SPT and description fields
-  pre-fill the dialog with the NEXT FREE position code from the same Pilih
-  Pos suggestion logic (frozen spec registry, active catalog, rows already
-  present). An exact copy would share its source row's canonical duplicate
-  key (working paper, resolved Jenis SPT code, Pos SPT) and the strict
-  validator refuses it at draft save and posting, so the operator edits the
-  suggested code before **Terapkan** inserts a genuinely new row — which the
-  shared validators and duplicate rule check like any manually edited row.
-- **Impor CSV** reads a CSV with the header
-  `working_paper,return_type,position,objective,method,technique,procedure,PIC`
-  and always shows a dry-run validation report first: one row per CSV line
-  with valid/invalid and the validator's reason. Rows are validated against
-  the editor's active catalog — the same instance the position dialog uses —
-  so a synced catalog's new codes are accepted and removed codes are refused
-  exactly like a manually edited row. The report dialog registers
-  with the editor state machine like every other section dialog: while it is
-  open, row actions are refused, no second section dialog can open, and
-  closing the main window is refused until the report is closed. CSV rows that
-  repeat an existing table row or a previous CSV row — compared with the one
-  shared canonical duplicate key, so a caption and its code count as the same
-  row — are shown in the report with the duplicate reason and **Terapkan
-  Baris Valid** excludes them from the applied set; the first occurrence stays
-  valid. Nothing changes until the operator clicks **Terapkan Baris Valid**,
-  which first re-verifies the captured rows against the current editor scope —
-  the same case link, the same selected working papers, the same catalog
-  object, an idle phase, and a fresh canonical duplicate check against the
-  current table rows and within the batch. Any drift refuses the apply with a
-  status message and keeps the report open for re-import, so a captured row
-  can never outlive the scope it was validated in; with the scope unchanged
-  the remaining valid rows are appended in file order. Excel import is out of
-  scope.
+  pre-fill the dialog with the NEXT FREE catalog position code for that working
+  paper, displayed by its readable caption. An exact copy would share its
+  source row's canonical duplicate key (working paper, resolved Jenis SPT code,
+  Pos SPT) and the strict validator refuses it at draft save and posting, so
+  the operator edits the suggested position before **Terapkan** inserts a
+  genuinely new row ? which the shared validators and duplicate rule check like
+  any manually edited row.
 - **Ubah Pos** is active only when one row is selected. **Hapus Pos** removes
   the selected rows. All row actions are disabled while a section dialog is
   open, a live load is running, or catalog recovery is active.
+- The former **Terapkan ke Pos Terpilih** bulk action and **Impor CSV** import
+  are removed; no bulk-apply or CSV controls remain.
+- All row actions are disabled until a successful live load; they are also
+  disabled while a section dialog is open, a job is running, or catalog
+  recovery is active.
 
 ### General and amendment items tab
 
@@ -166,9 +153,12 @@ The first tab holds the case link and case metadata.
 ### Program Uraian Pemeriksaan tab
 
 - **Description table** shows Working Paper, SPT Type, SPT Position, Objective,
-  Method, Technique, Procedure, and Person in Charge for each plan row.
+  Method, Technique, Procedure, and Person in Charge for the same linked rows
+  as the **Pos-pos SPT yang Akan Diperiksa** tab. Pos SPT and Jenis SPT are
+  shown by their readable catalog labels.
 - **Ubah Uraian** opens the description dialog for the selected row. **Terapkan**
-  validates and updates that row; **Tutup** or `Escape` cancels.
+  validates and updates that row in both linked tables; **Tutup** or `Escape`
+  cancels. Descriptions can be changed only through this tab.
 - **Audit Technique** is a multi-select list of catalog techniques, matching
   the live form's list-valued technique fields. Selected captions are stored
   in the draft as semicolon-separated text; existing labels or codes preselect
@@ -179,29 +169,47 @@ The first tab holds the case link and case metadata.
 - **Plan for Books, Notes, and Documents to Borrow** is a multi-row table with
   **Dokumen yang Dipinjam** and **Keterangan** columns, matching the Coretax
   `NamaBukuCatatanDanDokumenYangDipinjams` collection. **Dokumen yang Dipinjam**
-  is currently a free-text field because no reviewed Coretax reference catalog
-  for borrow-document choices has been captured; the dialog does not invent a
-  dropdown list. **Tambah Dokumen** opens
-  the row dialog; **Terapkan** requires a non-empty document name and then adds
+  is an editable choice list populated with readable captions from the active
+  catalog's `borrow_documents` section (the captured live `AUDIT_DATA_REQUEST`
+  reference data; 32 entries in the packaged default). A selected caption is
+  stored as its canonical `AUDIT_DATA_REQUEST_*` code, and the table displays
+  the readable caption. Legacy free text outside the catalog remains supported
+  and passes through unchanged. **Tambah Dokumen** opens
+  the row dialog; **Terapkan** requires a non-empty document and then adds
   or replaces the row; **Tutup** or `Escape` cancels without changing the list.
   **Ubah Dokumen** is active only when one row is selected, and **Hapus Dokumen**
   removes the selected row. Rows are saved in local drafts and templates, filled
-  from live-loaded Coretax rows, overlaid when posting, and checked during
-  posting read-back. Older draft or template files whose
+  from live-loaded Coretax rows, overlaid when posting (captions and codes map
+  to the canonical code), and checked during posting read-back. Older draft or
+  template files whose
   `documents_to_borrow` value is text load as one row.
 
 ### Lampiran tab
 
 - The tab is the entry point for operator-confirmed Lampiran upload allowed by
   the [Audit Program contract](contracts/audit-program.md#lampiran-upload-boundary).
-  The upload workflow is not yet implemented; the current build shows that
-  upload is not yet available, and existing Coretax attachment rows are
-  preserved when posting.
-- Implementation requires authorized live capture of the Coretax Lampiran
-  upload control and request, then focused worker/confirmation/read-back tests.
-  Read-back must uniquely correlate the new `Lampirans` row and preserve
-  pre-existing rows/protected fields; filename or response alone is not proof.
-  No upload endpoint is guessed.
+  After a verified live load, enter the operator `Nomor Dokumen` label, pick a
+  local `.pdf`, `.doc` or `.docx` file (max 512 MB), review the private
+  confirmation (case, taxpayer, filename, size, SHA-256, label) and confirm.
+  The upload button is disabled while the editor is not live-loaded or a job is
+  active. Existing Coretax attachment rows are preserved when posting.
+- The worker pins and re-reads the selected file by handle, refuses a
+  pre-existing same-name `Lampirans` row or an unverifiable existing aggregate
+  identifier (present-but-empty or duplicated) before confirmation and again
+  before dispatch (`BLOCKED`, zero writes), sends one captured
+  `POST /documentmanagement/api/upload/newupload` request from the bound form
+  iframe, and on acknowledgement re-reads and rebinds the record immediately
+  before Simpan. The full pre-upload `Data`, identity, and route must be
+  unchanged and the returned aggregate identifier must not collide with an
+  existing row; any drift is `PARTIAL` with no Simpan and no retry. Otherwise it
+  sends one complete Simpan call appending the new response-correlated
+  `Lampirans` row, then reads the form back and requires exactly one uniquely
+  correlated new row with all pre-existing rows and protected fields unchanged.
+- The uploaded bytes, local path, and session token never reach logs, events,
+  diagnostics or Python diagnostics; only the fixed confirmation fields cross
+  the worker/controller packet. A clear server refusal is `BLOCKED`; uncertain
+  or post-acknowledgement failures are `PARTIAL` with a do-not-reupload
+  caution. No upload endpoint is guessed.
 - **Attachment Notes** is still a local draft note, introduced by the tab's
   **Catatan lokal** banner copy. The payload builder does not
   send it; original Coretax rows are preserved when the payload is built. Live
@@ -209,16 +217,39 @@ The first tab holds the case link and case metadata.
 
 ### Bottom buttons
 
-- **Simpan Template**: replaces the **Buka Draf Lokal** button. It validates
-  the editor values and writes the currently displayed values to a JSON
-  template file. The case link, working papers, and positions may be empty;
-  filled values must still be valid. The template does not change Coretax data.
-- **Load Template**: sits beside **Simpan Template** and opens a local JSON
-  template. It validates the file with the same template rules (partial fields
-  allowed), asks before discarding unsaved editor changes, and loads the values
-  into the editor. Invalid files leave the editor unchanged. It does not change
-  Coretax data or enable **Simpan Draft Lokal**; the save action stays disabled
-  until a successful live load.
+- **All action buttons wait for live load.** Before a successful **Muat Data
+  Live Coretax** commits, every action button (template, load template, sync,
+  suggest, row/document actions, upload, save draft, post) and the left section
+  navigator are disabled; only **Muat Data Live Coretax** is enabled, plus
+  **Hentikan Proses** while a job is active. The sole exception is a live-load
+  mapping refusal: when Coretax returns a reference or working-paper type
+  missing from the active catalog, the editor preserves the visible draft,
+  invalidates live-load provenance and enables only **Sync Data Coretax**
+  alongside **Muat Data Live Coretax**. All edit, template, suggestion,
+  row/document, upload, save and post actions stay disabled until a successful
+  live load; a successful sync exits mapping recovery and the operator runs
+  **Muat Data Live Coretax** again. A template load, changed case link, failed
+  sync recovery, uncertain write or failed/cancelled first load with no prior
+  provenance disables the action buttons again until the next successful live
+  load. A failed or cancelled reload on the same case with existing valid
+  provenance preserves the previous draft and loaded provenance (discarding
+  only the staged replacement), so actions bound to the previous verification
+  remain available.
+- **Simpan Template**: replaces the **Buka Draf Lokal** button. It is active
+  only after a successful live load. It validates the editor values and writes
+  the currently displayed values to a JSON template file. The case link, working
+  papers, and positions may be empty; filled values must still be valid. The
+  template does not change Coretax data.
+- **Load Template**: sits beside **Simpan Template**, is active only after a
+  successful live load, and opens a local JSON template. It validates the file
+  with the same template rules (partial fields allowed), asks before discarding
+  unsaved editor changes, and loads the values into the editor. Invalid files
+  leave the editor unchanged. It does not change Coretax data; loading a
+  template invalidates loaded provenance and disables every action button and
+  the section navigator again until a fresh live load. The loaded template's own
+  saved working-paper selection is a local preview, not a verified live or
+  default selection: the display-only listbox shows it, and no post can happen
+  until a fresh live load binds the editor to the live record.
 - **Muat Data Live Coretax**: validates the case link, asks for confirmation
   when there are unsaved changes, then starts the application-owned worker. The
   worker uses the **jalankan proses sedot di background** setting: headless
@@ -232,13 +263,17 @@ The first tab holds the case link and case metadata.
   cancellation or accepted Stop preserves the previous draft. A late Stop refused
   after the worker has exited does not discard the acknowledged stage; the matching
   COMPLETE can still commit it. If local commit is refused, the status reports that
-  refusal rather than claiming worker success applied the draft. A live form that
+  refusal rather than claiming worker success applied the draft. A committed
+  live load confirms itself with a visible info dialog (**Muat data live
+  berhasil**). A live form that
   already contains duplicate position rows still loads into the editor so the
   operator can remove or repair them; posting refuses the draft with a dedicated
   message until the duplicates are gone.
-- **Sync Data Coretax**: validates the case link, then starts the
-  `audit_program` worker in `sync_catalog` mode with the same browser/background
-  settings as live load. The worker calls only the reviewed reference read
+- **Sync Data Coretax**: active after a successful live load, and as the sole
+  read-only recovery action after a live-load mapping refusal while editing,
+  submit and upload stay locked. It validates the case link, then starts the
+  `audit_program` worker in `sync_catalog` mode with
+  the same browser/background settings as live load. The worker calls only the reviewed reference read
   path, stages the validated complete caption catalog for that job, and sends
   no draft or Coretax write. The controller publishes the staged catalog to the
   workspace file `audit-program-catalog.json` only after verified terminal
@@ -257,7 +292,11 @@ The first tab holds the case link and case metadata.
   Reconciliation never treats an unidentified old caption as valid merely
   because the new catalog reuses that text. Defaults select the `Normal` and
   `COMPLIANCE` codes explicitly. Bundled defaults live in
-  `resources/audit-program-catalog-default.json`. Catalog expiry is compared
+  `resources/audit-program-catalog-default.json`, which carries the reviewed
+  captions including 578 Pos SPT entries and 32 borrow-document entries.
+  Reference sync reads 21 reference groups into eight catalog sections;
+  `position_codes` merges the 14 per-working-paper groups and permits repeated
+  captions (one code with conflicting captions is quarantined). Catalog expiry is compared
   timezone-aware (`Z` as UTC, explicit offsets kept, naive stamps read as WIB),
   single expired, duplicated or ambiguous entries are skipped with a
   per-section warning instead of failing the whole sync — a caption claimed by
@@ -265,9 +304,11 @@ The first tab holds the case link and case metadata.
   quarantined as a whole so the kept catalog never depends on the response
   order — and a live load or posting that meets an
   unknown SPT type reports that the local catalog is behind and asks the
-  operator to run **Sync Data Coretax** first.
-- **Saran dari Data**: optional advisory suggestions from data the
-  application already downloaded. It never posts. The suggestion logic reads
+  operator to run **Sync Data Coretax** first. After a live-load mapping
+  refusal, **Sync Data Coretax** is the only enabled non-load action; after
+  the refresh, run **Muat Data Live Coretax** again to bind the editor.
+- **Saran dari Data**: active only after a successful live load; optional
+  advisory suggestions from data the application already downloaded. It never posts. The suggestion logic reads
   no workbook itself: the GUI process is stdlib/Tk-only and must not import
   openpyxl, so the window takes an injectable `resume_reader(receive)`
   callable returning already-parsed resume index rows. In production the
@@ -307,8 +348,10 @@ The first tab holds the case link and case metadata.
   link with the actual case_url and period field values, and the catalog
   object) and refuses a changed scope, edited case link/period, different
   catalog, or missing confirmation with a fixed status message; a fresh
-  successful load of the same case re-validates Apply. Accepting a row only
-  preselects that working paper in the local draft; ignoring changes nothing.
+  successful load of the same case re-validates Apply. The rows are advisory
+  only: acknowledging them never changes the display-only working-paper
+  selection, which follows the loaded live record (or the catalog default
+  prefill on a blank inbound record).
 - **Simpan Draft Lokal**: active only after **Muat Data Live Coretax** has
   loaded data once for the same case link. The button validates the draft, asks
   for a JSON file location, then writes the draft atomically. It does not write
@@ -335,7 +378,8 @@ The first tab holds the case link and case metadata.
   posting.** when Coretax changed any of those fields after the load, so newer
   rows from a colleague can never be silently deleted. The confirmation dialog
   also shows how many rows Coretax added, removed, or changed since the load
-  (counts only, never row contents), a non-blocking checklist of counts —
+  (counts only, never row contents), summarizes the proposed write scope
+  including the working papers and position count, a non-blocking checklist of counts —
   positions without method/procedure/PIC, selected working papers without
   positions, and an empty borrow list — and a line noting that the
   business-process and attachment notes are local-only and are not posted.
@@ -344,8 +388,10 @@ The first tab holds the case link and case metadata.
   and refuses with the same message before any write when Coretax changed
   during the dialog; it never retries. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
-  to verify the reviewed fields including borrow-document rows, the confirmed
-  taxpayer/TIN identity, and preserved non-overlay fields. Only a matching
+  to verify the reviewed period, working-paper, position, and borrow-document
+  fields (borrow captions and codes normalize to the canonical code), the
+  confirmed taxpayer/TIN identity, and every preserved non-overlay field
+  (including the loaded Detail Tujuan rows, which stay unchanged). Only a matching
   read-back is COMPLETE; an uncertain or mismatched result is PARTIAL and
   requires a fresh live load before retrying. Declining confirmation cancels
   without a write. After affirmative confirmation, including when signalling
@@ -359,10 +405,13 @@ The first tab holds the case link and case metadata.
 
 Live load maps the `Normal` version, `COMPLIANCE` purpose, `YYYY-MM` periods,
 working-paper selection, Normal plan and description rows, and borrow-document
-rows (`DocumentRequiredBasedOnAuditProgram` and `Remark`) to the editor draft.
-Post read-back additionally requires the confirmed `Taxpayer`/`Tin` identity and
-all non-overlay `Data` fields to match the original verified view; a
-contradiction is PARTIAL.
+rows (`DocumentRequiredBasedOnAuditProgram` and `Remark`; catalog captions and
+codes display readably while the canonical code is stored) to the editor draft.
+The live `DetailTujuanTeknikDanProsedurPemeriksaans` rows are not displayed or
+edited and stay preserved unchanged when posting. Post read-back additionally
+requires the confirmed `Taxpayer`/`Tin` identity and all non-overlay `Data`
+fields, including those Detail Tujuan rows, to match the original verified
+view; a contradiction is PARTIAL.
 Both working-paper selection lists must match; known codes are mapped back to
 display labels, and unknown codes are refused. A non-empty Normal plan or
 description collection for an unselected working paper, or a malformed

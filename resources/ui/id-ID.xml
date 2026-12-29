@@ -102,7 +102,25 @@
   <string id="audit_program.tab.borrow">Rencana Peminjaman</string>
   <string id="audit_program.tab.attachments">Lampiran</string>
   <string id="audit_program.section.general_note">Editor lokal saat ini hanya mengedit profil Normal. Section General and amendment items belum dapat diedit; data yang tersedia dari rekaman Coretax tetap dipertahankan saat posting.</string>
-  <string id="audit_program.section.attachments_note">Tab ini belum dapat mengunggah dokumen. Untuk sementara, isi hanya catatan lampiran lokal; baris Lampiran yang sudah ada dari rekaman Coretax tetap dipertahankan saat posting.</string>
+  <string id="audit_program.section.attachments_note">Unggah satu berkas Lampiran (PDF, DOC, atau DOCX, maksimal 512 MB) ke formulir Coretax. Operator mengonfirmasi kasus, wajib pajak, nama berkas, ukuran, dan SHA-256 sebelum satu unggahan dan penyimpanan baris Lampiran dikirim. Catatan Lampiran tetap lokal dan tidak dikirim ke Coretax.</string>
+  <string id="audit_program.field.attachment_number">Nomor/Nama Dokumen</string>
+  <string id="audit_program.upload_attachment">Unggah Lampiran</string>
+  <string id="audit_program.upload_loading">Menyiapkan unggahan Lampiran ke Coretax…</string>
+  <string id="audit_program.upload_stopping">Menghentikan unggahan Lampiran…</string>
+  <string id="audit_program.upload_confirm_body">Unggah Lampiran ke formulir Coretax?
+
+Kasus: {case_url}
+NPWP: {tin}
+Nama WP: {taxpayer}
+Nomor/Nama Dokumen: {document_number}
+Berkas: {filename}
+Ukuran: {size} byte
+SHA-256: {sha256}
+
+Tindakan: unggah berkas dan simpan baris Lampiran pada formulir Coretax. Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Jangan unggah ulang berkas yang sama sebelum statusnya dipastikan. Lanjutkan?</string>
+  <string id="audit_program.filetype.attachment">Berkas Lampiran (PDF, DOC, DOCX)</string>
+  <string id="audit_program.error.upload_start">Unggahan Lampiran belum dapat dimulai.</string>
+  <string id="audit_program.error.upload_label">Isi Nomor/Nama Dokumen lampiran.</string>
   <string id="audit_program.field.case_url">Tautan Alur Kasus Coretax</string>
   <string id="audit_program.field.document_version">Versi Dokumen</string>
   <string id="audit_program.field.purpose">Tujuan Pemeriksaan</string>
@@ -126,35 +144,20 @@
   <string id="audit_program.borrow.edit">Ubah Dokumen</string>
   <string id="audit_program.borrow.remove">Hapus Dokumen</string>
   <string id="audit_program.borrow.apply">Terapkan</string>
+  <string id="audit_program.load_success_popup">Muat data live berhasil</string>
   <string id="audit_program.add_position">Tambah Pos</string>
   <string id="audit_program.edit_position">Ubah Pos</string>
   <string id="audit_program.remove_position">Hapus Pos</string>
   <string id="audit_program.edit_uraian">Ubah Uraian</string>
   <string id="audit_program.apply_position">Terapkan</string>
-  <string id="audit_program.bulk_apply">Terapkan ke Pos Terpilih</string>
-  <string id="audit_program.bulk.note">Isian yang dibiarkan kosong tidak mengubah baris terpilih. Perubahan diterapkan ke semua baris yang dipilih pada tabel Pos.</string>
   <string id="audit_program.duplicate_position">Duplikat Pos</string>
-  <string id="audit_program.import_csv">Impor CSV</string>
-  <string id="audit_program.import.filetype">Berkas CSV Pos</string>
-  <string id="audit_program.import.report">Laporan Validasi Impor CSV</string>
-  <string id="audit_program.import.line">Baris</string>
-  <string id="audit_program.import.status">Status</string>
-  <string id="audit_program.import.reason">Alasan</string>
-  <string id="audit_program.import.valid">valid</string>
-  <string id="audit_program.import.invalid">tidak valid</string>
-  <string id="audit_program.import.header">Baris pertama berkas CSV harus memuat kolom: working_paper, return_type, position, objective, method, technique, procedure, PIC.</string>
-  <string id="audit_program.import.columns">Jumlah kolom baris CSV tidak sesuai dengan header.</string>
-  <string id="audit_program.import.error">Berkas CSV tidak dapat dibaca.</string>
-  <string id="audit_program.import.applied">Baris CSV yang valid diterapkan ke daftar pos.</string>
-  <string id="audit_program.import.scope_changed">Lingkup editor berubah sejak laporan impor dibuka. Perbaiki lingkup atau tutup laporan lalu impor ulang berkas CSV.</string>
-  <string id="audit_program.import.apply">Terapkan Baris Valid</string>
   <string id="audit_program.pick_position">Pilih Pos</string>
-  <string id="audit_program.pick.note">Pilih salah satu kode pos kosong berikutnya untuk kertas kerja ini.</string>
+  <string id="audit_program.pick.note">Pilih salah satu Pos SPT yang tersedia untuk kertas kerja ini.</string>
   <string id="audit_program.pick.need_paper">Pilih kertas kerja pada dialog pos terlebih dahulu.</string>
-  <string id="audit_program.pick.none">Tidak ada saran kode pos kosong untuk kertas kerja ini.</string>
+  <string id="audit_program.pick.none">Tidak ada pilihan Pos SPT untuk kertas kerja ini.</string>
   <string id="audit_program.suggest">Saran dari Data</string>
   <string id="audit_program.suggest.title">Saran dari Data</string>
-  <string id="audit_program.suggest.note">Saran berikut hanya mengisi pilihan kertas kerja pada draf lokal. Terima atau abaikan setiap baris; tidak ada data yang dikirim ke Coretax.</string>
+  <string id="audit_program.suggest.note">Saran berikut bersifat informasi saja. Pilihan kertas kerja mengikuti data live dan tidak dapat diubah; tidak ada data yang dikirim ke Coretax.</string>
   <string id="audit_program.suggest.year_basis.period">Masa/Tahun Pajak</string>
   <string id="audit_program.suggest.year_basis.submission">Tanggal Submit SPT</string>
   <string id="audit_program.suggest.scope">Sumber data: NPWP {npwp}, tahun sumber ({year_basis}) {year}, periode target {period_start} s.d. {period_end}.</string>
@@ -167,8 +170,8 @@
   <string id="audit_program.suggest.note.missing">Jenis pajak ini tidak ditemukan pada resume.xlsx.</string>
   <string id="audit_program.suggest.note.amendments">Ada perubahan (amendment) pada masa pajak ini.</string>
   <string id="audit_program.suggest.note.gaps">Ada masa pajak yang tidak ditemukan di antara rentang yang ada.</string>
-  <string id="audit_program.suggest.applied">Saran diterapkan ke pilihan kertas kerja.</string>
-  <string id="audit_program.suggest.apply">Terapkan yang Dipilih</string>
+  <string id="audit_program.suggest.applied">Saran diterima. Pilihan kertas kerja bersifat mengikuti data live dan tidak diubah.</string>
+  <string id="audit_program.suggest.apply">Saya Mengerti</string>
   <string id="audit_program.suggest.none">Tidak ada saran yang dapat dibuat dari data resume.</string>
   <string id="audit_program.suggest.error">Data resume.xlsx tidak dapat dibaca.</string>
   <string id="audit_program.suggest.stale">Lingkup berubah sejak saran dibuat; jalankan Saran dari Data lagi.</string>
@@ -214,10 +217,10 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="audit_program.error.period">Isi kedua periode dengan format TTTT-BB. Periode akhir harus sama atau setelah periode awal.</string>
   <string id="audit_program.error.papers">Pilih minimal satu kertas kerja pada tab Detail Kasus Pemeriksaan.</string>
   <string id="audit_program.error.position">Tambahkan pos. Setiap pos memerlukan kertas kerja yang dipilih, Jenis SPT, dan Pos SPT.</string>
-  <string id="audit_program.error.position_format">Pos SPT harus berformat EWS_prefiks_TOTnn_ACCnn sesuai kertas kerja yang dipilih.</string>
+  <string id="audit_program.error.position_format">Pilih Pos SPT dari daftar yang tersedia, atau masukkan kode berformat EWS_prefiks_TOTnn_ACCnn sesuai kertas kerja yang dipilih.</string>
   <string id="audit_program.error.mapping">Jenis SPT tidak dikenal pada daftar referensi. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.</string>
   <string id="audit_program.error.duplicate">Pos yang sama sudah ada untuk kertas kerja dan Jenis SPT tersebut.</string>
-  <string id="audit_program.error.document">Setiap baris Rencana Buku memerlukan nama dokumen.</string>
+  <string id="audit_program.error.document">Setiap baris Rencana Buku memerlukan Dokumen yang Dipinjam.</string>
   <string id="audit_program.error.uraian">Uraian pos tidak valid. Periksa kembali isian uraian.</string>
   <string id="audit_program.error.size">Isi draf melebihi batas 2 MB.</string>
   <string id="audit_program.error.text">Isi draf memuat karakter teks yang tidak didukung.</string>
@@ -237,6 +240,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="worker.audit_program.review">Data Program Pemeriksaan dari Coretax siap dimuat ke editor.</string>
   <string id="worker.audit_program.complete">Data Program Pemeriksaan berhasil dimuat dari Coretax.</string>
   <string id="worker.audit_program.blocked">Data Program Pemeriksaan belum dapat dimuat dari Coretax.</string>
+  <string id="worker.audit_program.mapping_blocked">Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.</string>
   <string id="worker.audit_program.cancelled">Pemuatan data Program Pemeriksaan dihentikan.</string>
   <string id="worker.audit_program.error">Pemuatan data Program Pemeriksaan gagal.</string>
   <string id="worker.audit_program.controller_error">Worker berhenti tanpa hasil pemuatan data Program Pemeriksaan terverifikasi.</string>
@@ -248,6 +252,14 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="worker.audit_program.post_cancelled">Posting Program Pemeriksaan dihentikan.</string>
   <string id="worker.audit_program.post_error">Posting Program Pemeriksaan gagal.</string>
   <string id="worker.audit_program.post_controller_error">Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.</string>
+  <string id="worker.audit_program.upload_loading">Menyiapkan unggahan Lampiran ke Coretax…</string>
+  <string id="worker.audit_program.upload_review">Konfirmasi unggah Lampiran Program Pemeriksaan ke Coretax.</string>
+  <string id="worker.audit_program.upload_complete">Lampiran berhasil diunggah dan dicatat di Coretax.</string>
+  <string id="worker.audit_program.upload_partial">Hasil unggah Lampiran belum dapat dipastikan. Periksa formulir di Coretax; jangan unggah ulang berkas sebelum statusnya dipastikan.</string>
+  <string id="worker.audit_program.upload_blocked">Unggah Lampiran belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.</string>
+  <string id="worker.audit_program.upload_cancelled">Unggah Lampiran dihentikan.</string>
+  <string id="worker.audit_program.upload_error">Unggah Lampiran gagal.</string>
+  <string id="worker.audit_program.upload_controller_error">Worker berakhir tanpa hasil unggahan Lampiran terverifikasi.</string>
   <string id="worker.audit_program.sync_loading">Memperbarui daftar referensi Program Pemeriksaan dari Coretax.</string>
   <string id="worker.audit_program.sync_complete">Daftar referensi Program Pemeriksaan berhasil diperbarui dari Coretax.</string>
   <string id="worker.audit_program.sync_blocked">Daftar referensi Program Pemeriksaan belum dapat diperbarui dari Coretax.</string>

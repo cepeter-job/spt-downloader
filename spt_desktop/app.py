@@ -977,6 +977,27 @@ def _audit_program_save_request(app, editor, event):
         app.stop()
 
 
+def _audit_program_upload_request(app, editor, event):
+    if editor is None or not editor._upload_active:
+        app.controller.stop()
+        return
+    try:
+        packet = app.controller.read_request(event)
+    except (KeyError, OSError, RuntimeError, ValueError):
+        app.stop()
+        return
+    try:
+        reply = editor._confirm_upload(packet)
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+        reply = {'confirm': False}
+    try:
+        accepted = app.controller.respond('audit_program_upload', event['request_id'], reply)
+    except (KeyError, OSError, RuntimeError, ValueError):
+        accepted = False
+    if not accepted:
+        app.stop()
+
+
 def _handle_audit_program_event(app, event):
     editor = app._audit_program_window
     kind = event['type']
@@ -985,6 +1006,9 @@ def _handle_audit_program_event(app, event):
         return
     if kind == 'audit_program_save_required':
         _audit_program_save_request(app, editor, event)
+        return
+    if kind == 'audit_program_upload_required':
+        _audit_program_upload_request(app, editor, event)
         return
     display_message = _event_display_message(event, 'audit_program')
     display_message = _audit_program_load_status(editor, event, display_message)
@@ -1013,6 +1037,7 @@ class _KkpWindowsMixin:
             start_load=self._start_audit_program, stop_load=self.stop,
             start_sync=self._start_audit_program_sync,
             start_save=self._start_audit_program_save,
+            start_upload=self._start_audit_program_upload,
             catalog=load_audit_program_catalog(self.workspace),
             catalog_loader=lambda: load_audit_program_catalog(self.workspace),
             year=self.year.get(),
@@ -1029,7 +1054,13 @@ class _KkpWindowsMixin:
         return self._start_audit_program_job(url, sync_catalog=False, save=True,
                                              digest=digest, overlay=overlay)
 
-    def _start_audit_program_job(self, url, *, sync_catalog, save=False,
+    def _start_audit_program_upload(self, url, path, document_number, digest, overlay):
+        return self._start_audit_program_job(
+            url, sync_catalog=False, upload=True, file=path,
+            document_number=document_number, digest=digest, overlay=overlay)
+
+    def _start_audit_program_job(self, url, *, sync_catalog, save=False, upload=False,
+                                 file=None, document_number=None,
                                  digest=None, overlay=None):
         if self._closing or self._disposed or self._manual_prune_busy or self.controller.active:
             return False
@@ -1043,6 +1074,11 @@ class _KkpWindowsMixin:
                     url, self.preferences['browser'], self.preferences['headless'],
                     account=self.preferences['identifier'], save=True,
                     digest=digest, overlay=overlay)
+            elif upload:
+                self.controller.start_audit_program(
+                    url, self.preferences['browser'], self.preferences['headless'],
+                    account=self.preferences['identifier'], upload=True, file=file,
+                    document_number=document_number, digest=digest, overlay=overlay)
             else:
                 self.controller.start_audit_program(
                     url, self.preferences['browser'], self.preferences['headless'],
@@ -1054,7 +1090,8 @@ class _KkpWindowsMixin:
         self.view.set_busy(True)
         if self._settings_refresh is not None:
             self._settings_refresh(preserve_status=True)
-        self.status.set(copy_text('audit_program.post_loading' if save
+        self.status.set(copy_text('audit_program.upload_loading' if upload
+                                  else 'audit_program.post_loading' if save
                                   else 'audit_program.sync_loading' if sync_catalog
                                   else 'audit_program.loading'))
         return True

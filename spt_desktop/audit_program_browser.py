@@ -166,7 +166,7 @@ class AuditProgramPage:
             const result = await (async () => {
                 const {location, sessionStorage, document, performance, AbortController,
                     URL, JSON, Date, Object, Array, Int32Array, Uint8Array, DataView,
-                    TextDecoder} = child;
+                    TextDecoder, FormData, File, atob} = child;
                 const originalFetch = child.fetch.bind(child);
                 const fetch = args.write ? (...params) => {
                     if (attempted) throw new Error('duplicate dispatch');

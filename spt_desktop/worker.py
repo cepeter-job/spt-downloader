@@ -716,7 +716,8 @@ def _authorized(args):
     operation = _operation_name(args)
     consent_commands = (('kkp',) if kkp else ('case', 'overwrite', 'upload') if kkp_ews_upload
                         else ('case', 'overwrite') if kkp_ews
-                        else ('audit_program', 'audit_program_save') if audit_program
+                        else ('audit_program', 'audit_program_save',
+                              'audit_program_upload') if audit_program
                         else () if operation == 'my_cases'
                         else ('selection', 'overwrite'))
     start_payload = None
