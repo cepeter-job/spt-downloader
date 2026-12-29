@@ -1147,6 +1147,71 @@ def test_upload_success_requires_exact_captured_payload_evidence(change):
     assert outcome == 'malformed' and record is None
 
 
+@pytest.mark.parametrize(('change', 'expected'), [
+    ({'CaseAggregateIdentifier': '00000000-0000-4000-8000-000000000098'}, 'case_binding'),
+    ({'DocumentTypeCode': 'OTHER'}, 'document_type'),
+    ({'DocumentTypeConfigurationAggregateIdentifier':
+        '00000000-0000-4000-8000-000000000098'}, 'document_type_configuration'),
+    ({'BusinessProcess': 'OTHER'}, 'business_process'),
+    ({'DocumentStatus': 'REJECTED'}, 'document_status'),
+    ({'DocumentClassification': 'SECRET'}, 'document_classification'),
+    ({'DocumentOriginality': 'Copy'}, 'document_originality'),
+    ({'LanguageId': 'en-EN'}, 'language'),
+    ({'Version': 2}, 'version'),
+    ({'AggregateIdentifier': 'not-a-guid'}, 'aggregate_identifier'),
+    ({'FileName': 'Other.pdf'}, 'file_name'),
+    ({'DocumentNumber': ''}, 'document_number'),
+])
+def test_upload_malformed_payload_reason_is_fixed_and_reviewed(change, expected):
+    from spt_desktop.audit_program_api import _upload_response_rejection
+    from spt_desktop.diagnostics import ENUMS
+
+    reason = _upload_response_rejection(
+        upload_response(**change), CASE_ID, 'Lampiran Uji.pdf')
+    assert reason == expected
+    assert reason in ENUMS['audit_program_upload_malformed_reason']
+
+
+def test_upload_malformed_envelope_reason_is_fixed_and_reviewed():
+    from spt_desktop.audit_program_api import _upload_response_rejection
+    from spt_desktop.diagnostics import ENUMS
+
+    cases = [
+        ({'status': 200, 'json': None}, 'response'),
+        ({'status': 200, 'json': {'IsSuccessful': 'true', 'ErrorCode': 0,
+                                  'ErrorType': 0, 'Payload': {}}}, 'is_successful'),
+        ({'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 1,
+                                  'ErrorType': 0, 'Payload': {}}}, 'error_code'),
+        ({'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0,
+                                  'ErrorType': 1, 'Payload': {}}}, 'error_type'),
+        ({'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0,
+                                  'ErrorType': 0, 'Payload': None}}, 'payload'),
+    ]
+    for result, expected in cases:
+        reason = _upload_response_rejection(result, CASE_ID, 'Lampiran Uji.pdf')
+        assert reason == expected
+        assert reason in ENUMS['audit_program_upload_malformed_reason']
+    assert _upload_response_rejection(
+        {'status': 200, 'json': {'IsSuccessful': False}}, CASE_ID,
+        'Lampiran Uji.pdf') is None
+
+
+def test_upload_malformed_diagnostic_records_fixed_reason(monkeypatch):
+    from spt_desktop import audit_program_api as api_module
+
+    recorded = []
+    monkeypatch.setattr(api_module.diagnostics, 'record',
+                        lambda event, **fields: recorded.append((event, fields)))
+    api = ready_api(Portal(result={
+        'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0,
+                                'ErrorType': 0, 'Payload': None}}))
+    outcome, record = api.upload(file_bytes=b'x', filename='Lampiran Uji.pdf',
+                                 document_number='x', date_text='2026-12-28')
+    assert outcome == 'malformed' and record is None
+    assert recorded[-1][0] == 'audit_program.api_call'
+    assert recorded[-1][1]['audit_program_upload_malformed_reason'] == 'payload'
+
+
 def test_upload_accepts_verified_rename_tied_to_response_document_number():
     from spt_desktop.audit_program_api import _upload_response_outcome
 

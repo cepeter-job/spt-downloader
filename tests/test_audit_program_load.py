@@ -352,6 +352,20 @@ def test_worker_load_reports_cancelled_when_editor_declines(tmp_path, monkeypatc
     assert events[-1]['percent'] == 5
 
 
+def test_worker_load_progress_message_uses_reviewed_code(tmp_path, monkeypatch):
+    from spt_desktop.event_messages import annotate_message
+    from spt_desktop.kkp_plan import preview_digest
+
+    code, events, _, closed, _ = _run_worker_load(
+        monkeypatch, tmp_path,
+        lambda packet: {'received': True, 'digest': preview_digest(packet)})
+    assert code == 0 and closed == [True]
+    progress = next(event for event in events if event['type'] == 'progress')
+    assert progress['message'] == 'Memuat data Program Pemeriksaan dari Coretax…'
+    assert annotate_message(progress, 'audit_program')['message_code'] == (
+        'audit_program.loading')
+
+
 def test_worker_load_mapping_refusal_points_operator_at_sync(tmp_path, monkeypatch):
     from spt_desktop.audit_program_api import AuditProgramRefused
     from spt_desktop.event_messages import annotate_message

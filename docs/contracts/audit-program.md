@@ -251,7 +251,10 @@ The authorized Lampiran upload capture from the served
   `PARTIAL` with no Simpan.
   `IsSuccessful: false` is an explicit
   rejection (`BLOCKED`); malformed, empty, transport-loss or uncertain
-  responses remain `PARTIAL` and never trigger Simpan or retry.
+  responses remain `PARTIAL` and never trigger Simpan or retry. A malformed
+  upload response records only a fixed structural rejection reason
+  (`audit_program_upload_malformed_reason`) in diagnostics, never raw response
+  values.
 - Duplicate preflight before consent and again before dispatch refuses a
   pre-existing `Lampirans` row whose `SupportingDocumentName` equals the
   selected basename or matches the captured rename pattern

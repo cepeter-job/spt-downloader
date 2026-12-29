@@ -236,7 +236,7 @@ def _live_lampiran_rows(view_payload):
 
 
 def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
-                     requests, playwright_factory, send):
+                     requests, playwright_factory, send, messages):
     try:
         url = validate_case_url(payload['url'])
     except AuditDraftError as error:
@@ -247,7 +247,7 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
         context, page = authenticate_owned(playwright, profile, browser, headless,
                                            auth_event, check_cancel, account=account)
         try:
-            send('progress', 'Memuat data Program Pemeriksaan dari Coretax.')
+            send('progress', messages['loading'])
             portal = AuditProgramPage(page, url, check_cancel)
             api = AuditProgramApi(portal, check_cancel, portal.case_id)
             sub_process_id, _ = portal.frame_ids()
@@ -360,6 +360,7 @@ def _messages(sync, save=False, upload=False):
             'error': 'Posting Program Pemeriksaan gagal.',
         }
     return {
+        'loading': 'Memuat data Program Pemeriksaan dari Coretax…',
         'complete': 'Data Program Pemeriksaan berhasil dimuat dari Coretax.',
         'blocked': 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.',
         'mapping_blocked': 'Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.',
@@ -867,7 +868,7 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
             completed = status == 'COMPLETE'
             return finish(status, message, code)
         draft = _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
-                                 requests, playwright_factory, send)
+                                 requests, playwright_factory, send, messages)
         if draft is None:
             return finish('CANCELLED', messages['cancelled'], 4)
         percent = 100

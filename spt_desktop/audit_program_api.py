@@ -583,29 +583,66 @@ def _upload_stored_name_valid(filename, document_number, name):
     return name == filename or name == _upload_renamed_name(filename, document_number)
 
 
-def _upload_payload_valid(payload, case_id, filename):
+def _upload_payload_rejection(payload, case_id, filename):
+    """Return a fixed rejection reason for a malformed upload payload."""
     if type(payload) is not dict:
-        return False
-    if (payload.get('DocumentTypeCode') != UPLOAD_TYPE_CODE
-            or not _same_guid(payload.get('DocumentTypeConfigurationAggregateIdentifier'),
-                              UPLOAD_TYPE_CONFIG_ID)
-            or payload.get('BusinessProcess') != UPLOAD_BUSINESS_PROCESS
-            or payload.get('DocumentStatus') != 'APPROVED'
-            or payload.get('DocumentClassification') != UPLOAD_CLASSIFICATION
-            or payload.get('DocumentOriginality') != UPLOAD_ORIGINALITY
-            or payload.get('LanguageId') != UPLOAD_LANGUAGE
-            or payload.get('Version') != 1
-            or not _same_guid(payload.get('CaseAggregateIdentifier'), case_id)
-            or not isinstance(payload.get('AggregateIdentifier'), str)
-            or _GUID.fullmatch(payload['AggregateIdentifier']) is None):
-        return False
+        return 'payload'
+    scalar_fields = (
+        ('DocumentTypeCode', UPLOAD_TYPE_CODE, 'document_type'),
+        ('BusinessProcess', UPLOAD_BUSINESS_PROCESS, 'business_process'),
+        ('DocumentStatus', 'APPROVED', 'document_status'),
+        ('DocumentClassification', UPLOAD_CLASSIFICATION, 'document_classification'),
+        ('DocumentOriginality', UPLOAD_ORIGINALITY, 'document_originality'),
+        ('LanguageId', UPLOAD_LANGUAGE, 'language'),
+        ('Version', 1, 'version'),
+    )
+    for field, expected, reason in scalar_fields:
+        if payload.get(field) != expected:
+            return reason
+    if not _same_guid(payload.get('DocumentTypeConfigurationAggregateIdentifier'),
+                      UPLOAD_TYPE_CONFIG_ID):
+        return 'document_type_configuration'
+    if not _same_guid(payload.get('CaseAggregateIdentifier'), case_id):
+        return 'case_binding'
+    aggregate = payload.get('AggregateIdentifier')
+    if not isinstance(aggregate, str) or _GUID.fullmatch(aggregate) is None:
+        return 'aggregate_identifier'
     # The live response renames the stored file (e.g. `Temp0_DN<generated>.pdf`);
     # accept the original basename or the exact rename tied to DocumentNumber.
     number = payload.get('DocumentNumber')
     if (not isinstance(number, str) or not number.strip() or len(number) > 512
             or any(ord(ch) < 32 or ch in '/\\' for ch in number)):
-        return False
-    return _upload_stored_name_valid(filename, number, payload.get('FileName'))
+        return 'document_number'
+    if not _upload_stored_name_valid(filename, number, payload.get('FileName')):
+        return 'file_name'
+    return None
+
+
+def _upload_payload_valid(payload, case_id, filename):
+    return _upload_payload_rejection(payload, case_id, filename) is None
+
+
+def _upload_response_rejection(result, case_id, filename):
+    """Return a fixed structural reason when an upload response is malformed."""
+    if not isinstance(result, dict):
+        return 'result'
+    if 'error' in result:
+        return None
+    status = result.get('status')
+    document = result.get('json')
+    if isinstance(document, dict) and document.get('IsSuccessful') is False:
+        return None
+    if status != 200:
+        return None
+    if not isinstance(document, dict):
+        return 'response'
+    if document.get('IsSuccessful') is not True:
+        return 'is_successful'
+    if document.get('ErrorCode') != 0:
+        return 'error_code'
+    if document.get('ErrorType') != 0:
+        return 'error_type'
+    return _upload_payload_rejection(document.get('Payload'), case_id, filename)
 
 
 def _upload_response_outcome(result, case_id, filename):
@@ -849,10 +886,15 @@ class AuditProgramApi(_AuditProgramReads):
         outcome, status, record = _upload_response_outcome(result, self.case_id, filename)
         if outcome in ('token', 'token_expired', 'origin'):
             self.upload_attempted = False
+        malformed = {'audit_program_upload_malformed_reason': reason} if (
+            outcome == 'malformed'
+            and (reason := _upload_response_rejection(result, self.case_id, filename))
+            is not None) else {}
         diagnostics.record('audit_program.api_call', operation='audit_program',
                            audit_program_api_outcome=outcome,
                            audit_program_api_status=status if type(status) is int else None,
-                           duration_ms=(time.perf_counter() - started) * 1000)
+                           duration_ms=(time.perf_counter() - started) * 1000,
+                           **malformed)
         return outcome, record
 
     def save(self, payload):
