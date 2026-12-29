@@ -541,6 +541,76 @@ def test_direct_tail_replies_stop_between_batches():
     assert len(checks) == 2
 
 
+def _paced_observer(clock, check_cancel=None):
+    from types import SimpleNamespace
+
+    from coretax_browser import ListObserver
+
+    dispatches = []
+
+    def evaluate(_javascript, argument):
+        dispatches.append(clock.now)
+        # Sequential paced mode dispatches one in-page request per evaluate.
+        assert len(argument['requests']) == 1
+        return [{'status': 200, 'raw': 'page'}]
+
+    document = SimpleNamespace(evaluate=evaluate)
+    observer = SimpleNamespace(
+        navigation_source='https://portal.example/returnsheet/api/loadcit/l3-table-b-grid',
+        check_cancel=check_cancel or (lambda: None),
+        _same_document=lambda: True,
+        _document=document)
+    return ListObserver, observer, dispatches
+
+
+def test_fetch_direct_pages_paces_sequentially_when_rate_limited(monkeypatch):
+    from coretax_portal_request import configure_max_rps
+    from test_portal_request_retry import _FakeClock
+
+    clock = _FakeClock()
+    monkeypatch.setattr('coretax_portal_request.time', clock)
+    configure_max_rps(1)
+    ListObserver, observer, dispatches = _paced_observer(clock)
+    try:
+        replies = ListObserver._fetch_direct_pages(observer, ['b1', 'b2', 'b3', 'b4'])
+    finally:
+        configure_max_rps(0)
+    assert len(replies) == 4
+    assert len(dispatches) == 4
+    # The ceiling bounds actual dispatch times: a 1 RPS bucket spaces the
+    # four reads about one refill second apart instead of one simultaneous fan-out.
+    gaps = [b - a for a, b in zip(dispatches, dispatches[1:])]
+    assert all(gap >= 0.9 for gap in gaps), gaps
+
+
+def test_fetch_direct_pages_stop_during_admission_wait(monkeypatch):
+    from coretax_browser import CaptureCancelled
+    from coretax_portal_request import configure_max_rps
+    from test_portal_request_retry import _FakeClock
+
+    clock = _FakeClock()
+    monkeypatch.setattr('coretax_portal_request.time', clock)
+    configure_max_rps(1)
+    calls = []
+
+    def check_cancel():
+        calls.append(clock.now)
+        # Pre-dispatch check (1), immediate first admission, then the second
+        # read's admission wait slices: raise while waiting for tokens.
+        if len(calls) >= 4:
+            raise CaptureCancelled
+
+    ListObserver, observer, dispatches = _paced_observer(clock, check_cancel)
+    try:
+        with pytest.raises(CaptureCancelled):
+            ListObserver._fetch_direct_pages(observer, ['b1', 'b2', 'b3', 'b4'])
+    finally:
+        configure_max_rps(0)
+    # Only the first read dispatched; Stop aborted the second admission wait.
+    assert len(dispatches) == 1
+    assert len(calls) >= 4
+
+
 @pytest.mark.parametrize('bad', ['0', '5'])
 def test_direct_concurrency_bounds_refused_before_browser(bad):
     import coretax
