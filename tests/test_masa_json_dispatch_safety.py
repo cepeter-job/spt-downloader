@@ -221,6 +221,51 @@ def test_stop_at_hybrid_fallback_boundary_emits_no_reset_and_no_dom(monkeypatch)
     assert resets == [] and calls == []
 
 
+def test_binding_loss_collector_checkpoint_round_trips_as_partial(tmp_path, monkeypatch):
+    # True end-to-end sequence through the real collector and capture:
+    # one accepted body is held, the bound page then navigates away during
+    # drain, hybrid refuses DOM, collect_details persists empty PARTIAL
+    # with used='none' + held URL, end-of-collection reread accepts the
+    # replay, and a second record still completes. No COMPLETE/sections/
+    # attachments may hide under 'none' on replay.
+    from support_json_hybrid import Scenario
+    import support_json_corpus as corpus
+    case = Scenario(tmp_path, monkeypatch)
+    def lose_binding(page, **kwargs):
+        page.url = corpus.ORIGIN + '/returnsheets/id-ID/foreign/' + corpus.FOREIGN_ID
+        return None
+    # Lose binding after the accepted exchange, before drain finalizes.
+    original_observe = browser.observe_corporate_forms
+    def observe_then_navigate(page, record, scope, capture, **kwargs):
+        forms = original_observe(page, record, scope, capture, **kwargs)
+        page.url = corpus.ORIGIN + '/returnsheets/id-ID/foreign/' + corpus.FOREIGN_ID
+        return forms
+    monkeypatch.setattr(browser, 'observe_corporate_forms', observe_then_navigate, raising=False)
+    result = case.collect()
+    record = result['records'][0]
+    assert case.dom_calls == []
+    assert record['capture_complete'] is False
+    assert record['sections'] == [] and record['attachments'] == []
+    assert record['detail_source']['used'] == 'none'
+    assert record['detail_url'] == corpus.FRAME_URL
+    assert 'binding-lost' in record['detail_source']['capture']['reasons']
+    # End-of-collection reread already ran inside collect(); replay again.
+    checkpoint = tmp_path / 'returns' / '0001.json'
+    restored = browser.read_detail_checkpoint(checkpoint, record, corpus.SCOPE,
+                                              detail_source='json-first')
+    assert restored['capture_complete'] is False
+    assert restored['sections'] == [] and restored['attachments'] == []
+    assert restored['detail_url'] == corpus.FRAME_URL
+    assert restored['detail_source']['used'] == 'none'
+    # No completed payload may hide under 'none' on replay.
+    bad = json.loads(checkpoint.read_text(encoding='utf-8'))
+    bad['sections'] = [{'name': 'INJECTED'}]
+    checkpoint.write_text(json.dumps(bad), encoding='utf-8')
+    with pytest.raises(JsonSafetyError):
+        browser.read_detail_checkpoint(checkpoint, record, corpus.SCOPE,
+                                       detail_source='json-first')
+
+
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
 def test_binding_lost_manifest_with_contradictory_packet_stays_fatal(monkeypatch, tax):
     # Accepted packet with foreign TIN must remain fatal even when custody

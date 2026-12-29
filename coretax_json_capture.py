@@ -977,8 +977,9 @@ class _CaptureBindingMixin:
         except BindingLostError:
             # Previously bound, detached metadata only: negative identity
             # checks still run on a refused attempt without touching the
-            # lost page. No live page state is consulted here.
-            if self._result is None or self._bound is None:
+            # lost page. No live page state is consulted here. Available
+            # both before drain (bound page object retained) and after.
+            if self._bound is None:
                 raise
             bound = self._bound
             snapshots = []

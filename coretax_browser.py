@@ -5077,9 +5077,15 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
                                   record['record_id'])
             except RuntimeError as exc:
                 audit = {**audit, 'used': 'none'}
+                # Preserve the originally bound attempt URL (manifest
+                # detail_url), never the navigated/foreign live URL: the
+                # checkpoint round trip binds saved detail_url to the held
+                # capture manifest exactly.
+                held_url = manifest.get('detail_url') or page.url
                 result = {'sections': [], 'capture_complete': False, 'attachments': [],
                           'errors': [{'object': 'Detail DOM',
                                       'message': 'Detail page binding lost before DOM fallback; return not recaptured.'}],
+                          'detail_url': held_url,
                           'detail_source': audit}
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 return result
@@ -5207,7 +5213,7 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
             raise JsonSafetyError('Checkpoint strict JSON mode does not match the requested mode')
         if detail_source == 'json-only' and audit['used'] == 'dom':
             raise JsonSafetyError('DOM checkpoint cannot be reused in strict JSON mode')
-        if audit['used'] == 'none' and (audit['requested'] != 'json-only'
+        if audit['used'] == 'none' and (audit['requested'] not in ('json-only', 'json-first')
                 or saved.get('capture_complete') or saved.get('sections') or saved.get('attachments')):
             raise JsonSafetyError('Incomplete JSON checkpoint cannot contain completed detail')
         if audit['used'] == 'json' and (audit['requested'] not in ('json-first', 'json-only')
@@ -5663,7 +5669,10 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                 timing['source_used'] = capture.get('detail_source', {}).get('used', 'dom')
                                 if 'detail_source' in capture:
                                     record['detail_source'] = capture['detail_source']
-                                record.update({'detail_url': detail.url, 'sections': capture['sections'], 'capture_complete': capture['capture_complete'], 'scope': [run['npwp'], run['year'], run['year_basis']]})
+                                # Refused records carry the held attempt URL in
+                                # the capture result; never overwrite it with
+                                # the live (possibly navigated) page URL.
+                                record.update({'detail_url': capture.get('detail_url') or detail.url, 'sections': capture['sections'], 'capture_complete': capture['capture_complete'], 'scope': [run['npwp'], run['year'], run['year_basis']]})
                                 record['attachments'] = capture.get('attachments', [])
                                 for error in capture['errors']:
                                     _check_cancel(check_cancel)
