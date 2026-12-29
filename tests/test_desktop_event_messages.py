@@ -17,21 +17,16 @@ def test_event_message_catalog_contract(code, monkeypatch):
     spec = MESSAGES[code]
     operation = 'export' if spec.operation == '*' else spec.operation
     values = {field: '3.14.8' if field == 'version' else 2 for field in spec.fields}
-    attachment_keys = {
-        'worker.progress.attachment', 'worker.progress.attachment_unknown_total',
-        'worker.progress.corporate_grid', 'worker.progress.corporate_grid_unknown_total',
-        'worker.progress.masa_grid', 'worker.progress.masa_grid_unknown_total',
+    attachment_labels = {
+        'worker.progress.attachment': 'L3-B',
+        'worker.progress.attachment_unknown_total': 'L3-B',
+        'worker.progress.corporate_grid': 'L4',
+        'worker.progress.corporate_grid_unknown_total': 'L4',
+        'worker.progress.masa_grid': 'PPN',
+        'worker.progress.masa_grid_unknown_total': 'PPN',
     }
-    attachment_label = None
-    if spec.key in attachment_keys:
-        if spec.key.startswith('worker.progress.corporate_grid'):
-            attachment_label = 'L4'
-        elif spec.key.startswith('worker.progress.masa_grid'):
-            attachment_label = 'PPN'
-        else:
-            attachment_label = 'L3-B'
-        if 'label' in spec.fields:
-            values['label'] = attachment_label
+    if spec.key in attachment_labels:
+        values['label'] = attachment_labels[spec.key]
     event = {'job_id': 'synthetic-copy', 'type': spec.kind, 'percent': 5,
              'message': spec.fallback.format(**values)}
     if spec.stage not in (None, '*'):
