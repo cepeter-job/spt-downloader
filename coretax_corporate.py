@@ -1350,23 +1350,20 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
     return capture.request_observations()
 
 
-def _l3b_initialization_proof(requests, sequences, adopted=None):
+def _l3b_initialization_proof(requests, sequences, adopted=None, receipts=None):
     """Separate adopted pages, rejected probes and legacy initialization.
 
-    An adopted page-size probe plan (recorded explicitly by the capture, since
-    a rejected probe and an adopted single page share the same request shape)
-    is one uniform 100/50 sequence of contiguous canonical pages read strictly
-    after the verified 10-row seed. A probe-shaped read (Rows 100/50 at
-    First 0) observed after the seed without adoption is rejected negative
-    evidence — never a legacy dependency and never a published page. Only
-    other old-size packets stay legacy initialization evidence, so a failed
-    probe can never be misread as either the canonical plan or an explicit
-    dependency."""
+    Rejection is never inferred from request shape: only exact owned probe
+    receipts recorded by the capture (dispatched attempt with a failed
+    outcome) become rejected probes, and adoption comes from the recorded
+    adopted receipt. Without receipts a probe-shaped read stays legacy
+    initialization evidence and the projection fails closed on its invalid
+    packet, so a failed probe can never be misread as a canonical plan, an
+    explicit dependency, or a validation bypass."""
     seed = next((q for q in requests if q.get('Rows') == 10 and q.get('First') == 0), None)
     non10 = [q for q in requests if q.get('Rows') != 10]
     if seed is None:
         return {'pagination_initialization': non10}
-    seed_key = json.dumps(seed, sort_keys=True)
 
     def seq(q):
         return sequences[json.dumps(q, sort_keys=True)]
@@ -1374,22 +1371,40 @@ def _l3b_initialization_proof(requests, sequences, adopted=None):
     def probe_shaped(q):
         return (type(q.get('Rows')) is int and q['Rows'] in (100, 50) and q.get('First') == 0)
 
-    adopted_key = json.dumps(adopted, sort_keys=True) if isinstance(adopted, dict) else None
+    rejected, adopted_query = [], None
+    if isinstance(receipts, list):
+        for receipt in receipts:
+            if not isinstance(receipt, dict):
+                continue
+            query = receipt.get('query')
+            if not isinstance(query, dict) or not probe_shaped(query):
+                continue
+            if receipt.get('adopted') is True:
+                adopted_query = query
+            elif receipt.get('adopted') is False:
+                rejected.append(query)
+    if adopted_query is None and isinstance(adopted, dict):
+        adopted_query = adopted
+    observed_keys = {json.dumps(q, sort_keys=True) for q in requests}
+    seed_sequence = seq(seed)
+    rejected = [q for q in rejected
+                if json.dumps(q, sort_keys=True) in observed_keys
+                and json.dumps(q, sort_keys=True) in sequences
+                and seq(q) > seed_sequence]
+    adopted_key = json.dumps(adopted_query, sort_keys=True) if isinstance(adopted_query, dict) else None
     if adopted_key is not None and any(json.dumps(q, sort_keys=True) == adopted_key for q in non10):
-        size = adopted['Rows']
+        size = adopted_query['Rows']
         pages = sorted((q for q in non10 if q.get('Rows') == size), key=lambda q: q.get('First'))
         others = [q for q in non10 if q.get('Rows') != size]
         if (all(type(q.get('First')) is int and q['First'] == index * size
                 for index, q in enumerate(pages))
-                and all(seq(q) > seq(seed) for q in pages)):
-            rejected = [q for q in others if probe_shaped(q) and seq(q) > seq(seed)]
+                and all(seq(q) > seed_sequence for q in pages)):
             rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
             if not any(json.dumps(q, sort_keys=True) not in rejected_keys for q in others):
                 return {'pagination_initialization': [seed], 'rejected_probes': rejected}
         # An adopted plan contradicted by the observed inventory stays
         # fail-closed: the legacy shape below is refused by the partition.
-        return {'pagination_initialization': non10}
-    rejected = [q for q in non10 if probe_shaped(q) and seq(q) > seq(seed)]
+        return {'pagination_initialization': non10, 'rejected_probes': []}
     rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
     return {'pagination_initialization': [q for q in non10
                                           if json.dumps(q, sort_keys=True) not in rejected_keys],
@@ -1541,7 +1556,8 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
               **environment, 'tables': tables, 'references': references,
               **(_l3b_initialization_proof(requests, sequences,
-                  getattr(capture, '_l3b_adopted_probe', None))
+                  getattr(capture, '_l3b_adopted_probe', None),
+                  getattr(capture, '_l3b_probe_receipts', None))
                  if getattr(capture, 'l3b_api_first', False)
                  and any(q.get('Rows') != 10 for q in requests) else {}),
               **({'standalone_layout': 'overseas-controls-v1'} if standalone else {})}}

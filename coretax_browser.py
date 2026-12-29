@@ -40,7 +40,7 @@ from playwright.sync_api import Error as PlaywrightError
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_BROWSER_REQUEST_BATCH,
                                     CORETAX_ORIGIN as ORIGIN, CORETAX_SESSION_PREFIX,
                                     DEFAULT_TRANSPORT_LIMITS, _dgt_code_matches,
-                                    dispose_owned_document, rate_limit_acquire,
+                                    dispose_owned_document, rate_limit_acquire, rate_limit_enabled,
                                     send_with_retry,
                                     trusted_origin as _portal_trusted_origin)
 from coretax_corporate import CIT_SOURCE_SHA256
@@ -3396,24 +3396,49 @@ class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
         _check_cancel(self.check_cancel)
         if not self._same_document():
             return None
+        document = self._document
+        argument = {
+            'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
+            'pathname': source.path, 'search': '?' + source.query if source.query else '',
+            'tokenPrefix': CORETAX_SESSION_PREFIX, 'rawResponse': True,
+            'maxBytes': DEFAULT_TRANSPORT_LIMITS['maxBytes'],
+            'headersTimeoutMs': DEFAULT_TRANSPORT_LIMITS['headersTimeoutMs'],
+            'idleBodyTimeoutMs': DEFAULT_TRANSPORT_LIMITS['idleBodyTimeoutMs'],
+            'totalTimeoutMs': DEFAULT_TRANSPORT_LIMITS['totalTimeoutMs'],
+            'requests': [{'path': SUBMITTED_ENDPOINT, 'method': 'POST', 'body': body}
+                         for body in requests],
+        }
+        if rate_limit_enabled():
+            # The ceiling must bound the actual dispatch times, not just the
+            # admission: draining count tokens up front and then fanning out
+            # would send the whole batch simultaneously and exceed the
+            # configured read rate. Dispatch sequentially, one token per
+            # dispatch; a failed read abandons the batch fail-closed.
+            replies = []
+            for body in requests:
+                _check_cancel(self.check_cancel)
+                if not self._same_document():
+                    return None
+                if not rate_limit_acquire(check_cancel=self.check_cancel):
+                    return None
+                argument['requests'] = [{'path': SUBMITTED_ENDPOINT,
+                                         'method': 'POST', 'body': body}]
+                try:
+                    batch = document.evaluate(javascript, argument)
+                except PlaywrightError:
+                    return None
+                _check_cancel(self.check_cancel)
+                if not self._same_document() or not isinstance(batch, list) or len(batch) != 1:
+                    return None
+                replies.append(batch[0])
+            return replies
         # The shared read ceiling covers the batch dispatch too: one token per
         # batched read, acquired (in refills, never a deadlock) before the
         # in-page fan-out so the burst cannot bypass the configured pacing.
         if not rate_limit_acquire(count=len(requests), check_cancel=self.check_cancel):
             return None
-        document = self._document
         try:
-            replies = document.evaluate(javascript, {
-                'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
-                'pathname': source.path, 'search': '?' + source.query if source.query else '',
-                'tokenPrefix': CORETAX_SESSION_PREFIX, 'rawResponse': True,
-                'maxBytes': DEFAULT_TRANSPORT_LIMITS['maxBytes'],
-                'headersTimeoutMs': DEFAULT_TRANSPORT_LIMITS['headersTimeoutMs'],
-                'idleBodyTimeoutMs': DEFAULT_TRANSPORT_LIMITS['idleBodyTimeoutMs'],
-                'totalTimeoutMs': DEFAULT_TRANSPORT_LIMITS['totalTimeoutMs'],
-                'requests': [{'path': SUBMITTED_ENDPOINT, 'method': 'POST', 'body': body}
-                             for body in requests],
-            })
+            replies = document.evaluate(javascript, argument)
         except PlaywrightError:
             # An optional direct batch can fail without poisoning the browser path.
             replies = None

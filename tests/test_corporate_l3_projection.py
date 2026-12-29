@@ -7,7 +7,8 @@ from openpyxl import load_workbook
 
 import coretax
 import coretax_corporate_projection_l3 as l3_slice
-from coretax_json import _UnsupportedMetadata, _corporate_json
+from coretax_json import (CORPORATE_L3_GRID_URL, _UnsupportedMetadata,
+                         _corporate_json, _corporate_request_key)
 from support_templates import section, source_run
 
 
@@ -512,7 +513,8 @@ def test_l3_initialization_partition_fallback_publishes_only_seed_pages():
 def test_l3b_initialization_proof_separates_rejected_probes():
     # Observer side: a failed 100 probe followed by an adopted 50 plan keeps
     # the rejected probe as negative evidence, distinct from the seed
-    # dependency and the adopted pages.
+    # dependency and the adopted pages. Rejection comes from exact owned
+    # receipts, never from request shape alone.
     from coretax_corporate import _l3b_initialization_proof
 
     seed = {'ReturnSheetRecordId': 'R', 'First': 0, 'Rows': 10}
@@ -521,21 +523,32 @@ def test_l3b_initialization_proof_separates_rejected_probes():
              for index in range(2)]
     requests = pages + [rejected, seed]
     # Observation order: the seed first, then the rejected probe, then the
-    # adopted pages. The capture records the adopted probe explicitly.
+    # adopted pages. The capture records both probe outcomes explicitly.
     sequences = {json.dumps(seed, sort_keys=True): 2,
                  json.dumps(rejected, sort_keys=True): 3,
                  **{json.dumps(q, sort_keys=True): 4 + index for index, q in enumerate(pages)}}
-    proof = _l3b_initialization_proof(requests, sequences, adopted=pages[0])
+    receipts = [{'query': rejected, 'adopted': False},
+                {'query': pages[0], 'adopted': True}]
+    proof = _l3b_initialization_proof(requests, sequences, adopted=pages[0], receipts=receipts)
     assert proof == {'pagination_initialization': [seed], 'rejected_probes': [rejected]}
 
+    # Without an owned failure receipt the same probe-shaped read is NOT
+    # rejected: it stays legacy initialization and the projection fails
+    # closed on its invalid packet.
+    proof = _l3b_initialization_proof(requests, sequences, adopted=pages[0])
+    assert proof['rejected_probes'] == []
+    assert rejected in proof['pagination_initialization']
+
     # A legacy old-size packet observed before the seed stays initialization;
-    # a probe-shaped read after the seed without adoption is rejected.
+    # a receipt-backed failed probe after the seed is rejected.
     old = {'ReturnSheetRecordId': 'R', 'First': 4500, 'Rows': 500}
     requests = [old, seed, rejected]
     sequences = {json.dumps(old, sort_keys=True): 2,
                  json.dumps(seed, sort_keys=True): 3,
                  json.dumps(rejected, sort_keys=True): 4}
-    proof = _l3b_initialization_proof(requests, sequences)
+    proof = _l3b_initialization_proof(
+        requests, sequences,
+        receipts=[{'query': rejected, 'adopted': False}])
     assert proof == {'pagination_initialization': [old], 'rejected_probes': [rejected]}
 
     # Fully adopted plan: no rejected probes, seed is the only dependency.
@@ -544,7 +557,9 @@ def test_l3b_initialization_proof_separates_rejected_probes():
     requests = pages100 + [seed]
     sequences = {json.dumps(seed, sort_keys=True): 2,
                  **{json.dumps(q, sort_keys=True): 3 + index for index, q in enumerate(pages100)}}
-    assert _l3b_initialization_proof(requests, sequences, adopted=pages100[0]) == {
+    assert _l3b_initialization_proof(
+        requests, sequences, adopted=pages100[0],
+        receipts=[{'query': pages100[0], 'adopted': True}]) == {
         'pagination_initialization': [seed], 'rejected_probes': []}
 
     # A failed 100 probe followed by the 10-row fallback: the probe is
@@ -555,5 +570,111 @@ def test_l3b_initialization_proof_separates_rejected_probes():
     sequences = {json.dumps(seed, sort_keys=True): 2,
                  json.dumps(rejected, sort_keys=True): 3,
                  **{json.dumps(q, sort_keys=True): 4 + index for index, q in enumerate(tail)}}
-    proof = _l3b_initialization_proof(requests, sequences)
+    proof = _l3b_initialization_proof(
+        requests, sequences,
+        receipts=[{'query': rejected, 'adopted': False}])
     assert proof == {'pagination_initialization': [], 'rejected_probes': [rejected]}
+
+
+def _probe_query(first=0, rows=100, **over):
+    query = {'ReturnSheetRecordId': 'R', 'PeriodYear': '2025', 'First': first, 'Rows': rows,
+             'SortField': 'WithholdingSlipsDate', 'SortOrder': 1, 'Filters': [],
+             'LanguageId': 'id-ID'}
+    query.update(over)
+    return query
+
+
+def _probe_packet(sequence, total=999, rows=100, seed_rows=None):
+    data = list(seed_rows or [])
+    if len(data) < rows:
+        data.extend({'RecordId': f'X{i}'} for i in range(len(data), rows))
+    payload = _corporate_json(json.dumps({'Data': data[:rows], 'TotalRecords': total}))
+    return {'event': {'sequence': sequence}, 'payload': payload}
+
+
+def _probe_fixture(probe=None, *, probe_packet=None, total=120, tail=True,
+                   probe_total=999, probe_rows=100):
+    """Adopted 50 plan after a failed 100 probe: requests, init, pages, packets."""
+    seed = _probe_query(0, 10)
+    rejected = probe if probe is not None else _probe_query(0, 100)
+    pages = [_probe_query(0, 50), _probe_query(50, 50)]
+    seed_rows = [{'RecordId': f'S{i}'} for i in range(10)]
+    if probe_packet is None:
+        probe_packet = _probe_packet(3, total=probe_total, rows=probe_rows,
+                                     seed_rows=seed_rows)
+    packets = {
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed)):
+            _probe_packet(2, total=total, rows=10, seed_rows=seed_rows),
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(rejected)):
+            probe_packet,
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(pages[1])):
+            _probe_packet(4, total=total, rows=50),
+    }
+    return [rejected], pages, [seed], [{'total': total}], packets, seed_rows
+
+
+def test_rejected_probe_receipt_accepts_exact_failed_attempt():
+    rejected, pages, init, page_info, packets, _ = _probe_fixture()
+    assert l3_slice._l3_rejected_probe_receipts(
+        rejected, pages, init, page_info, packets) is None
+
+
+@pytest.mark.parametrize('mutate', [
+    lambda q: q.update(PeriodYear='2024'),
+    lambda q: q.update(Filters=[{'k': 1}]),
+    lambda q: q.update(SortField='Other'),
+    lambda q: q.update(First=50),
+    lambda q: q.update(Rows=200),
+    lambda q: q.update(ReturnSheetRecordId='OTHER'),
+])
+def test_rejected_probe_receipt_refuses_noncanonical_query(mutate):
+    bad = _probe_query(0, 100)
+    mutate(bad)
+    rejected, pages, init, page_info, packets, _ = _probe_fixture(probe=bad)
+    with pytest.raises(_UnsupportedMetadata):
+        l3_slice._l3_rejected_probe_receipts(
+            rejected, pages, init, page_info, packets)
+
+
+def test_rejected_probe_receipt_refuses_page_key_collision():
+    # A rejected probe that equals a published page request cannot suppress
+    # that page's canonical validation.
+    page_query = _probe_query(0, 50)
+    rejected, pages, init, page_info, packets, _ = _probe_fixture(probe=page_query)
+    with pytest.raises(_UnsupportedMetadata):
+        l3_slice._l3_rejected_probe_receipts(
+            rejected, pages, init, page_info, packets)
+
+
+def test_rejected_probe_receipt_requires_captured_packet():
+    rejected, pages, init, page_info, packets, _ = _probe_fixture()
+    packets.pop(next(k for k in packets if k[1] == _corporate_request_key(rejected[0])))
+    with pytest.raises(_UnsupportedMetadata):
+        l3_slice._l3_rejected_probe_receipts(
+            rejected, pages, init, page_info, packets)
+
+
+def test_rejected_probe_receipt_requires_seed_ordering():
+    # Probe packet sequenced before the seed packet: not an owned post-seed attempt.
+    rejected, pages, init, page_info, packets, _ = _probe_fixture(
+        probe_packet=_probe_packet(1))
+    with pytest.raises(_UnsupportedMetadata):
+        l3_slice._l3_rejected_probe_receipts(
+            rejected, pages, init, page_info, packets)
+
+
+def test_rejected_probe_receipt_refuses_contradictory_valid_page():
+    # A probe reply that is a complete adoptable page (matching total and
+    # seed prefix) contradicts the recorded rejection.
+    rejected, pages, init, page_info, packets, seed_rows = _probe_fixture(
+        probe_total=120, probe_rows=100)
+    with pytest.raises(_UnsupportedMetadata):
+        l3_slice._l3_rejected_probe_receipts(
+            rejected, pages, init, page_info, packets)
+
+
+def test_rejected_probe_receipt_refuses_small_total():
+    rejected, pages, init, page_info, packets, _ = _probe_fixture(total=50)
+    with pytest.raises(_UnsupportedMetadata):
+        l3_slice._l3_rejected_probe_receipts(
+            rejected, pages, init, page_info, packets)

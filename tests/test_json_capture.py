@@ -1241,7 +1241,7 @@ def test_native_take_packet_refuses_contradictory_earlier_success(tmp_path, monk
     query = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10}
     with new_capture(module, context, page, tmp_path) as capture:
         capture.bind_detail_page(page)
-        failed = exchange(context, page, raw=RAW, post=query, finish=True, status=500)
+        exchange(context, page, raw=RAW, post=query, finish=True, status=500)
         ok = exchange(context, page, raw=RAW, post=query, finish=True, status=200)
         later = exchange(context, page, raw=RAW, post=query, finish=True, status=200)
         sequences = sorted(entry['sequence'] for entry in capture._requests.values())

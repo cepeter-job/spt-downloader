@@ -250,10 +250,8 @@ def test_send_with_retry_stop_during_backoff_wait():
 def test_rate_limit_count_above_capacity_drains_in_refills(monkeypatch):
     # count=4 at RPS=1 (capacity 1.0) must complete by draining successive
     # refills, never deadlock waiting for a burst the bucket cannot hold.
-    import coretax_portal_request as transport
-
     clock = _FakeClock()
-    monkeypatch.setattr(transport, 'time', clock)
+    monkeypatch.setattr('coretax_portal_request.time', clock)
     configure_max_rps(1)
     try:
         assert rate_limit_acquire(count=4) is True
@@ -264,10 +262,8 @@ def test_rate_limit_count_above_capacity_drains_in_refills(monkeypatch):
 
 
 def test_rate_limit_deadline_stops_the_wait(monkeypatch):
-    import coretax_portal_request as transport
-
     clock = _FakeClock()
-    monkeypatch.setattr(transport, 'time', clock)
+    monkeypatch.setattr('coretax_portal_request.time', clock)
     configure_max_rps(0.1)
     try:
         # Deadline 1 s away: a 9 s refill wait must give up, not block.
@@ -278,11 +274,9 @@ def test_rate_limit_deadline_stops_the_wait(monkeypatch):
 
 
 def test_send_with_retry_deadline_bounds_backoff_and_returns_none(monkeypatch):
-    import coretax_portal_request as transport
-
     configure_max_rps(0)
     clock = _FakeClock()
-    monkeypatch.setattr(transport, 'time', clock)
+    monkeypatch.setattr('coretax_portal_request.time', clock)
     sleeps = []
     attempts = []
 

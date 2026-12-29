@@ -36,6 +36,12 @@ def configure_max_rps(rps):
                            updated=time.monotonic())
 
 
+def rate_limit_enabled():
+    """True when the shared read ceiling is configured (rps > 0)."""
+    with _rate_lock:
+        return bool(_rate_state['rps'])
+
+
 def rate_limit_acquire(count=1, check_cancel=None, deadline=None):
     """Block until `count` read tokens are consumed; return False past deadline.
 

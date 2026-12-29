@@ -45,3 +45,31 @@ def test_portal_path_summary_ignores_runs_without_path_evidence():
     assert _portal_path_summary({'audit': [{'status': 'SPT Dilaporkan'}]}) is None
     assert _portal_path_summary({'records': []}) is None
     assert _portal_path_summary(None) is None
+
+
+def test_portal_path_summary_survives_malformed_checkpoint_values():
+    # Unhashable or mistyped checkpoint values must not raise TypeError or
+    # leak raw values into the summary; they are ignored or bucketed.
+    run = {'audit': [
+        'not-a-dict',
+        {'used_source': ['json']},
+        {'used_source': {'a': 1}, 'metadata_pages': 'not-a-list'},
+        {'used_source': 'json', 'metadata_pages': [
+            'page-not-dict',
+            {'used_source': ['dom-fallback'], 'reason': ['x']},
+            {'used_source': 'dom-fallback', 'reason': {'bad': 1}},
+            {'used_source': 'json', 'reason': 'exact_match'},
+        ]},
+        {'used_source': 'dom-fallback', 'fallback_reason': ['unhashable']},
+    ], 'records': [
+        'not-a-dict',
+        {'detail_source': {'used': ['json']}},
+        {'detail_source': {'used': {'dom': 1}}},
+        {'detail_source': 'not-a-dict'},
+        {'detail_source': {'used': 'json'}},
+    ]}
+    result = _portal_path_summary(run)
+    assert result is not None
+    assert 'json=1' in result and 'detail:json=1' in result
+    assert 'unhashable' not in result and 'bad' not in result
+

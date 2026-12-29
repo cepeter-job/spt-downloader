@@ -187,8 +187,11 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
     # Rejected probes are declared negative evidence: their unconsumed replies
     # may be drain-captured with original custody and must be accounted for,
     # never treated as unbound extra packets.
+    rejected_probes = proof.get('rejected_probes', [])
     expected.update((CORPORATE_L3_GRID_URL, _corporate_request_key(query))
-                    for query in proof.get('rejected_probes', []))
+                    for query in rejected_probes)
+    _l3_rejected_probe_receipts(rejected_probes, requests, initialization,
+                                pages, auxiliary_packets)
     if expected != {key for key in auxiliary_packets
                     if key[0] in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL)}:
         raise _UnsupportedMetadata('incomplete_corporate_l3_auxiliary_packets')
@@ -273,6 +276,77 @@ def _l3_date(value, *, offline=False, domestic_jakarta_midnight=False):
         return date.astimezone(timezone(timedelta(hours=7))).strftime('%d-%m-%Y')
     except (ValueError, OverflowError):
         raise _UnsupportedMetadata('unsupported_corporate_l3_date') from None
+
+
+def _l3_rejected_probe_receipts(rejected, requests, initialization, pages, auxiliary_packets):
+    """Validate rejected probes as exact negative evidence.
+
+    A rejected probe is not a free pass to drop an arbitrary request from
+    canonical validation. Every receipt must: be a First=0 Rows=50/100 query
+    identical to the canonical page request except Rows/First; belong to at
+    most two distinct probe sizes; be disjoint from published pages and
+    initialization; have its own captured packet; sit in sequence between the
+    seed and the first later page; and its captured reply must not be a fully
+    valid adoptable page (that would contradict the recorded rejection).
+    """
+    if not rejected:
+        return
+    if not requests or not pages:
+        raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+    canonical = requests[0]
+    total = pages[0]['total']
+    # Observer gate: probes start only at total >= _NATIVE_PROBE_MIN_TOTAL (100).
+    if type(total) is not int or total < 100:
+        raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+    seed_query = initialization[0] if initialization else requests[0]
+    seed_packet = auxiliary_packets.get(
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed_query)))
+    if seed_packet is None:
+        raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+    seed_sequence = seed_packet['event']['sequence']
+    seed_rows = None
+    seed_source = seed_packet.get('payload')
+    if _active_grid_payload(seed_source) and isinstance(seed_source.get('Data'), list):
+        seed_rows = seed_source['Data']
+    page_keys = {_corporate_request_key(q) for q in requests}
+    init_keys = {_corporate_request_key(q) for q in initialization}
+    tail_sequences = []
+    for query in requests:
+        if query.get('First', 0) > 0:
+            packet = auxiliary_packets.get(
+                (CORPORATE_L3_GRID_URL, _corporate_request_key(query)))
+            if packet is not None:
+                tail_sequences.append(packet['event']['sequence'])
+    seen_sizes, seen_keys = set(), set()
+    for query in rejected:
+        if (not isinstance(query, dict) or set(query) != set(canonical)
+                or query.get('First') != 0
+                or type(query.get('Rows')) is not int or query['Rows'] not in (50, 100)
+                or any(query[k] != canonical[k]
+                       for k in canonical if k not in ('Rows', 'First'))):
+            raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
+        key = _corporate_request_key(query)
+        if key in seen_keys or key in page_keys or key in init_keys:
+            raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
+        seen_keys.add(key)
+        seen_sizes.add(query['Rows'])
+        if len(seen_sizes) > 2:
+            raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
+        packet = auxiliary_packets.get((CORPORATE_L3_GRID_URL, key))
+        if packet is None:
+            raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+        sequence = packet['event']['sequence']
+        if sequence <= seed_sequence or (tail_sequences and sequence >= min(tail_sequences)):
+            raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+        # A captured reply that is a complete adoptable page contradicts the
+        # recorded failed attempt: the observer would have adopted it.
+        source = packet.get('payload')
+        if (_active_grid_payload(source) and seed_rows is not None
+                and _corporate_integer(source.get('TotalRecords')) == total
+                and isinstance(source.get('Data'), list)
+                and len(source['Data']) == min(query['Rows'], total)
+                and source['Data'][:len(seed_rows)] == seed_rows):
+            raise _UnsupportedMetadata('contradictory_corporate_l3_probe_packet')
 
 
 def _l3_initialization_partition(requests, proof):

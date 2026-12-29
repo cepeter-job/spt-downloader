@@ -845,7 +845,6 @@ def test_calibration_only_for_admitted_same_navigation_post():
             method='POST', header_value=lambda name: headers.get(name.lower()),
             post_data=body, post_data_json=lambda: json.loads(body))
 
-    body = '{"Filters":[]}'
     posted = '{"%s":"0000000000000001","First":0,"Rows":10,"Filters":[]}' % TAXPAYER_AGGREGATE_FIELD
     foreign = '{"%s":"0000000000000002","First":0,"Rows":10,"Filters":[]}' % TAXPAYER_AGGREGATE_FIELD
     source = ORIGIN + '/returnsheets/id-ID/ereturnsheets/0000000000000001'

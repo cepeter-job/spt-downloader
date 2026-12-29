@@ -2957,6 +2957,9 @@ class _L3bPagesMixin:
             return False
         self._l3b_api_attempted = True
         self._l3b_adopted_probe = None
+        # Exact owned probe receipts: every dispatched probe attempt with its
+        # outcome, so rejection is never inferred from request shape alone.
+        self._l3b_probe_receipts = []
         started = time.monotonic()
         deadline = started + _NATIVE_CAPTURE_SECONDS
         pages = 0
@@ -3120,9 +3123,11 @@ class _L3bPagesMixin:
                         self._reason('authorization-rejected')
                         return False
                     if not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
+                        self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
                         continue
                     if not native_l3b_probe_matches(reply['raw'], seed_observation['request_json'], seed,
                                                     total, self.record_id, scope[1], size):
+                        self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
                         continue
                     # Bind the successful probe into captured custody and
                     # validate every adopted row before the larger plan wins.
@@ -3130,6 +3135,7 @@ class _L3bPagesMixin:
                     probe_raw = take(CORPORATE_L3_GRID_URL, probe_query, after=probe_last_seen,
                                      history_after=probe_first)
                     if probe_raw is None:
+                        self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
                         continue
                     if probe_raw != reply['raw'].encode('utf-8'):
                         raise JsonSafetyError('Direct L3-B response contradicts captured original bytes')
@@ -3144,15 +3150,19 @@ class _L3bPagesMixin:
                         # continue the seed's date order; the prefix itself is
                         # already raw-equal to the seed rows.
                         if any(row.get('RecordId') in seen for row in probe_rows[prefix:]):
+                            self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
                             continue
                         if probe_rows[prefix:] and last_date is not None:
                             first_extra = probe_projected[prefix][7]
                             if tuple(reversed(first_extra.split('-'))) < last_date:
+                                self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
                                 continue
                     except _UnsupportedMetadata:
+                        self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
                         continue
                     plan, page_size = larger, size
                     self._l3b_adopted_probe = probe_query
+                    self._l3b_probe_receipts.append({'query': probe_query, 'adopted': True})
                     seen.update(probe_keys)
                     last_date = probe_last
                     pages = 1

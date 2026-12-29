@@ -1286,6 +1286,10 @@ def _portal_path_summary(run):
             reasons[key] = reasons.get(key, 0) + 1
 
     def fixed_reason(reason):
+        # Malformed checkpoints can carry unhashable values; membership in a
+        # frozenset would raise TypeError, so require a string first.
+        if type(reason) is not str:
+            return 'unsupported_metadata'
         return reason if reason in _PATH_SUMMARY_REASONS else 'unsupported_metadata'
 
     for entry in audit:
@@ -1295,20 +1299,28 @@ def _portal_path_summary(run):
         if isinstance(pages, list):
             # Per-page evidence is authoritative: one record can mix paths.
             for page in pages:
-                if isinstance(page, dict) and page.get('used_source') in _PATH_SUMMARY_SOURCES:
-                    count(page['used_source'],
+                if not isinstance(page, dict):
+                    continue
+                used = page.get('used_source')
+                # Malformed checkpoints must not crash the summary with a
+                # TypeError from unhashable frozenset membership.
+                if type(used) is str and used in _PATH_SUMMARY_SOURCES:
+                    count(used,
                           fixed_reason(page.get('reason'))
-                          if page['used_source'] == 'dom-fallback' else None)
-        elif entry.get('used_source') in _PATH_SUMMARY_SOURCES:
-            count(entry['used_source'],
+                          if used == 'dom-fallback' else None)
+            continue
+        used = entry.get('used_source')
+        if type(used) is str and used in _PATH_SUMMARY_SOURCES:
+            count(used,
                   fixed_reason(entry.get('fallback_reason'))
-                  if entry['used_source'] == 'dom-fallback' else None)
+                  if used == 'dom-fallback' else None)
     records = run.get('records') if isinstance(run, dict) else None
     if isinstance(records, list):
         for record in records:
             detail = record.get('detail_source') if isinstance(record, dict) else None
-            if isinstance(detail, dict) and detail.get('used') in _PATH_SUMMARY_DETAIL:
-                count('detail:' + str(detail['used']))
+            used = detail.get('used') if isinstance(detail, dict) else None
+            if type(used) is str and used in _PATH_SUMMARY_DETAIL:
+                count('detail:' + used)
     if not counts:
         return None
     parts = [name + '=' + str(total) for name, total in sorted(counts.items())]
