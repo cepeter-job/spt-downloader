@@ -165,7 +165,7 @@ def test_case_refresh_publishes_only_after_worker_exit_without_stop(
     assert controller.poll()
     assert view.my_cases_status_label['text'] == copy_text('my_cases.login')
 
-    row = ['0000000000001234', 'Synthetic Taxpayer', 'TEST-001', 'Synthetic step']
+    row = ['0000000000001234', 'Synthetic Taxpayer', '2025', 'TEST-001', 'Synthetic step']
     folder = controller.root / 'jobs' / job_id
     write_my_cases_result(folder, job_id, {'partial': False, 'rows': [row]})
     controller._enqueue({'job_id': job_id, 'type': 'terminal', 'stage': 'finished',
