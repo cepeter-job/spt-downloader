@@ -126,6 +126,10 @@ remains a separate local-file action.
   two-key legacy attachment rows are accepted on load; optional
   `SupportingDocument`/`SupportingDocumentAggregateIdentifier` row keys are
   validated when present.
+- A stale form view refuses upload and staged-deletion save before dispatch with
+  reviewed reload guidance (`worker.audit_program.upload_stale` or
+  `worker.audit_program.post_stale`); the operator must run **Muat Data Live
+  Coretax** again before starting another upload or post.
 - The Simpan payload builder preserves loaded `Lampirans` rows; it never
   overlays unverified local attachments and removes only rows staged for
   deletion by exact live identity under the boundary below. The upload workflow
@@ -462,7 +466,9 @@ tab hosts only the **Detail Tujuan Teknik dan Prosedur Pemeriksaan** table and
 and popup instead of adding a separate tab. The former business-process local
 note text area and banner are not displayed; the legacy `business_process`
 draft field stays only for local draft/template compatibility and is never
-overlaid. The row dialog presents **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
+overlaid. The former **Catatan Lampiran** text input is not displayed either;
+the legacy `attachments` draft field stays only for local draft/template
+compatibility and is never overlaid. The row dialog presents **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
 **Prosedur Audit** with **Simpan** and **Atur Ulang**; a row requires a
 non-empty activity purpose, technique choices use the multi-select catalog list
 (stored as semicolon-separated draft text and mapped back to stable codes in the
@@ -631,10 +637,10 @@ is discarded. **Simpan Template** writes the current editor values to a local JS
 and **Load Template** beside it reads a local JSON template back into the editor
 after validation and discard confirmation; loading a template invalidates
 loaded provenance, so all those buttons are disabled again until a fresh live
-load. The attachment text note is not loaded from Coretax
-and is not part of the payload overlay; the former business-process note text
-area is no longer displayed, while its legacy draft field stays for local file
-compatibility and is never overlaid. Borrow-document rows and Detail Tujuan
+load. The former business-process note text area and **Catatan Lampiran** text
+input are no longer displayed, while their legacy `business_process` and
+`attachments` draft fields stay for local file compatibility and are never
+overlaid. Borrow-document rows and Detail Tujuan
 rows are loaded from Coretax, decoded into their editors and are part of the
 payload overlay. The editable Detail Tujuan table lives inside the Pemahaman
 Proses Bisnis Wajib Pajak tab. Live

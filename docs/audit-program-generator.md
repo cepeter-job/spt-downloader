@@ -22,8 +22,8 @@ When the window opens, the editor fills these defaults:
   only: it permits loading and editing a Coretax form that has no rows, never
   relaxing the outbound validation of a draft save, template save, payload
   build, or post.
-- **Positions**, **description rows**, the attachment local note, and the
-  borrow-document table: empty.
+- **Positions**, **description rows**, and the borrow-document table: empty.
+  Legacy hidden local note fields stay blank.
 
 This matches the Coretax KKP Generator default (`01`-`12` for the same
 app-provided scope year, or the current year). The Audit Program tool is
@@ -83,9 +83,10 @@ The first tab holds the case link and case metadata.
 ### Pemahaman Proses Bisnis Wajib Pajak tab
 
 - The business-process local note text area and its **Catatan lokal** banner
-  are not displayed. The payload builder never sends the legacy local
-  `business_process` value; original Coretax rows are preserved when the
-  payload is built.
+  are not displayed, and the **Catatan Lampiran** text input is also removed.
+  The payload builder never sends the legacy local `business_process` or
+  `attachments` values; original Coretax rows are preserved when the payload is
+  built.
 - The tab contains the **Detail Tujuan Teknik dan Prosedur Pemeriksaan**
   row editor, matching the Coretax form section and its live popup. The table
   shows **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and **Prosedur
@@ -204,10 +205,13 @@ The first tab holds the case link and case metadata.
 - The tab is the entry point for operator-confirmed Lampiran upload allowed by
   the [Audit Program contract](contracts/audit-program.md#lampiran-upload-boundary).
   After a verified live load, enter the operator `Nomor Dokumen` label, pick a
-  local `.pdf`, `.doc` or `.docx` file (max 512 MB), review the private
-  confirmation (case, taxpayer, filename, size, SHA-256, label) and confirm.
-  The upload button is disabled while the editor is not live-loaded or a job is
-  active. Live Coretax attachment identities from the load packet appear in the
+  local `.pdf`, `.doc` or `.docx` file (max 512 MB) in the first popup, review
+  the private confirmation (case, taxpayer, filename, size, SHA-256, label) in
+  the second popup and confirm. If Coretax changed since the live load, the
+  worker refuses before opening the confirmation popup with
+  `worker.audit_program.upload_stale`; run **Muat Data Live Coretax** again
+  before retrying. The upload button is disabled while the editor is not
+  live-loaded or a job is active. Live Coretax attachment identities from the load packet appear in the
   table above the label field; malformed, legacy and duplicate-aggregate rows
   are preserved untouched and not listed. Select one listed row and click
   **Hapus Lampiran** to stage its deletion locally (enabled only after a
@@ -251,9 +255,10 @@ The first tab holds the case link and case metadata.
   a fresh live load, template load, changed case link or provenance
   invalidation also clears them, while declining the confirmation keeps them
   staged.
-- **Catatan Lampiran** is still a local draft note. The payload builder does
-  not send it; non-deleted Coretax rows are preserved when the payload is
-  built. Live load does not fill this text area.
+- The former **Catatan Lampiran** text input is no longer displayed. Its legacy
+  `attachments` draft field stays only for local draft/template compatibility;
+  the payload builder never overlays it and non-deleted Coretax rows are
+  preserved when the payload is built.
 
 ### Bottom buttons
 
@@ -427,8 +432,8 @@ display labels, and unknown codes are refused. A non-empty Normal plan or
 description collection for an unselected working paper, or a malformed
 borrow-document or Detail Tujuan collection, is also refused so mapping does not
 silently lose rows. General position rows, change rows, taxpayer identity,
-non-deleted attachments, and the attachment local note are not changed by this
-mapping. The Coretax **Simpan** payload is built only from the
+non-deleted attachments, and the hidden legacy local note fields are not
+changed by this mapping. The Coretax **Simpan** payload is built only from the
 loaded record and overlays the reviewed draft fields, including the
 borrow-document and Detail Tujuan rows (technique captions map back to stable
 codes and an empty procedure maps to `None`), while removing only Lampirans rows

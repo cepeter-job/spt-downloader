@@ -55,7 +55,7 @@ _DYNAMIC_UI_KEYS = frozenset({
     'audit_program.field.return_type', 'audit_program.field.position', 'audit_program.field.objective',
     'audit_program.field.method', 'audit_program.field.technique', 'audit_program.field.procedure',
     'audit_program.field.assignee',
-    'audit_program.field.documents_to_borrow', 'audit_program.field.attachments',
+    'audit_program.field.documents_to_borrow',
     'audit_program.borrow.document', 'audit_program.borrow.remark',
     'audit_program.borrow.add', 'audit_program.borrow.edit',
     'audit_program.borrow.remove', 'audit_program.borrow.apply',

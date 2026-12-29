@@ -345,6 +345,7 @@ def _messages(sync, save=False, upload=False):
             'partial': ('Hasil unggah Lampiran belum dapat dipastikan. Periksa formulir '
                         'di Coretax; jangan unggah ulang berkas sebelum statusnya dipastikan.'),
             'blocked': 'Unggah Lampiran belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.',
+            'stale': 'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.',
             'cancelled': 'Unggah Lampiran dihentikan.',
             'error': 'Unggah Lampiran gagal.',
         }
@@ -817,7 +818,9 @@ def _refused_message(save, error, messages):
     # An unmapped reference code means the local catalog is behind the
     # live one; point the operator at Sync Data Coretax instead of the
     # generic blocked copy.
-    if save and error.reason in ('stale', 'lampiran'):
+    if error.reason == 'stale' and 'stale' in messages:
+        return messages['stale']
+    if save and error.reason == 'lampiran':
         return messages['stale']
     if save and error.reason == 'duplicate':
         return messages['duplicate_blocked']

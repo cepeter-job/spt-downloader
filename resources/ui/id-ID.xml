@@ -141,7 +141,6 @@ Tindakan: unggah berkas dan simpan baris Lampiran pada formulir Coretax. Tindaka
   <string id="audit_program.field.procedure">Prosedur Pemeriksaan</string>
   <string id="audit_program.field.assignee">Penanggung Jawab</string>
   <string id="audit_program.field.documents_to_borrow">Rencana Buku, Catatan, dan Dokumen yang Akan Dipinjam</string>
-  <string id="audit_program.field.attachments">Catatan Lampiran</string>
   <string id="audit_program.borrow.document">Dokumen yang Dipinjam</string>
   <string id="audit_program.borrow.remark">Keterangan</string>
   <string id="audit_program.borrow.add">Tambah Dokumen</string>
@@ -195,7 +194,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="audit_program.post_confirm_detail">Detail Tujuan yang akan dikirim ke Coretax: {count} baris (ditambah {added}, dihapus {removed}, diubah {changed} dari data live yang dimuat).</string>
   <string id="audit_program.post_confirm_detail_clear">Semua baris Detail Tujuan dari data live akan dihapus.</string>
   <string id="audit_program.post_confirm_lampiran">Baris Lampiran yang akan dihapus dari Coretax saat posting: {count}.</string>
-  <string id="audit_program.post_confirm_local">Catatan Lampiran bersifat lokal dan tidak dikirim ke Coretax. Tabel Detail Tujuan pada tab Pemahaman Proses Bisnis dikirim ke Coretax. Penghapusan baris Lampiran yang dijadwalkan dikirim ke Coretax saat posting.</string>
+  <string id="audit_program.post_confirm_local">Tabel Detail Tujuan pada tab Pemahaman Proses Bisnis dikirim ke Coretax. Penghapusan baris Lampiran yang dijadwalkan dikirim ke Coretax saat posting.</string>
   <string id="audit_program.save_local">Simpan Draft Lokal</string>
   <string id="audit_program.filetype">Draf Audit Program JSON</string>
   <string id="audit_program.saved">Draf Program Pemeriksaan tersimpan di berkas lokal.</string>
@@ -247,6 +246,8 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="worker.audit_program.post_complete">Program Pemeriksaan berhasil diposting ke Coretax.</string>
   <string id="worker.audit_program.post_partial">Hasil posting Program Pemeriksaan belum dapat dipastikan. Periksa formulir di Coretax sebelum mengulang.</string>
   <string id="worker.audit_program.post_blocked">Posting Program Pemeriksaan belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.</string>
+  <string id="worker.audit_program.post_stale">Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.</string>
+  <string id="worker.audit_program.post_duplicate">Posting berisi pos yang sama untuk kertas kerja, Jenis SPT, dan Pos SPT yang sama. Hapus atau perbaiki pos ganda di editor sebelum posting.</string>
   <string id="worker.audit_program.post_cancelled">Posting Program Pemeriksaan dihentikan.</string>
   <string id="worker.audit_program.post_error">Posting Program Pemeriksaan gagal.</string>
   <string id="worker.audit_program.post_controller_error">Worker berakhir tanpa hasil posting Program Pemeriksaan terverifikasi.</string>
@@ -255,6 +256,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="worker.audit_program.upload_complete">Lampiran berhasil diunggah dan dicatat di Coretax.</string>
   <string id="worker.audit_program.upload_partial">Hasil unggah Lampiran belum dapat dipastikan. Periksa formulir di Coretax; jangan unggah ulang berkas sebelum statusnya dipastikan.</string>
   <string id="worker.audit_program.upload_blocked">Unggah Lampiran belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.</string>
+  <string id="worker.audit_program.upload_stale">Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.</string>
   <string id="worker.audit_program.upload_cancelled">Unggah Lampiran dihentikan.</string>
   <string id="worker.audit_program.upload_error">Unggah Lampiran gagal.</string>
   <string id="worker.audit_program.upload_controller_error">Worker berakhir tanpa hasil unggahan Lampiran terverifikasi.</string>

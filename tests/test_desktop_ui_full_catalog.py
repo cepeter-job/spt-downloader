@@ -202,6 +202,7 @@ def test_audit_program_checklist_and_local_note_copy_keys_exist():
     assert keys <= COPY.keys()
     assert 'audit_program.section.local_note' not in COPY
     assert 'audit_program.field.business_process' not in COPY
+    assert 'audit_program.field.attachments' not in COPY
     source = load_strings()
     assert all(COPY[key] == source[key] for key in keys)
     assert copy_text('audit_program.post_confirm_checklist', incomplete_positions=1,

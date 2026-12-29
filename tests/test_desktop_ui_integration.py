@@ -941,14 +941,18 @@ def test_audit_program_business_tab_has_only_detail_editor_without_local_note(wi
     widgets = tuple(descendants(business_tab))
     assert editor.detail_table in widgets
     assert all(widget.winfo_class() != 'Text' for widget in widgets)
-    assert 'business_process' not in editor.notes
+    assert not hasattr(editor, 'notes')
     assert 'audit_program.section.local_note' not in COPY
     assert 'audit_program.field.business_process' not in COPY
-    assert editor.notes['attachments'] in tuple(descendants(editor.notebook))
+    assert 'audit_program.field.attachments' not in COPY
+    attachments_tab = editor.nametowidget(editor.notebook.tabs()[6])
+    assert all(widget.winfo_class() != 'Text'
+               for widget in descendants(attachments_tab))
     assert 'audit_program.section.attachments_note' not in COPY
     labels = [str(widget.cget('text')) for widget in descendants(editor.notebook)
               if widget.winfo_class() == 'TLabel']
     assert not any(text.startswith('Unggah satu berkas') for text in labels)
+    assert 'Catatan Lampiran' not in labels
 
 
 def test_audit_program_section_buttons_follow_the_busy_phase(window):
@@ -3961,7 +3965,7 @@ def test_audit_program_removes_bulk_and_csv_controls_and_keeps_detail_in_busines
     business_tab = editor.nametowidget(editor.notebook.tabs()[1])
     business_widgets = tuple(descendants(business_tab))
     assert editor.detail_table in business_widgets
-    assert 'business_process' not in editor.notes
+    assert not hasattr(editor, 'notes')
     assert editor.detail_table.heading('purpose', 'text') == 'Tujuan Kegiatan'
     assert editor.detail_table.heading('technique', 'text') == 'Teknik Pemeriksaan'
     assert editor.detail_table.heading('procedure', 'text') == 'Prosedur Pemeriksaan'

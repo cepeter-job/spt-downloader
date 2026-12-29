@@ -1632,6 +1632,19 @@ def test_worker_upload_refuses_bad_type_size_and_changed_file(tmp_path, monkeypa
     assert events[-1]['status'] == 'BLOCKED'
 
 
+def test_worker_upload_refuses_stale_view_before_confirmation(tmp_path, monkeypatch):
+    def view_drift(payload):
+        payload['Data']['StartTaxablePeriod'] = '01012024'
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'view-drift', view_drift=view_drift)
+    assert code == 3 and closed == [True]
+    assert requests_seen == [] and uploads == [] and saved == [] and len(views) == 1
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.')
+
+
 def test_worker_upload_refuses_stale_or_changed_consent_view(tmp_path, monkeypatch):
     def consent_drift(payload):
         payload['Data']['StartTaxablePeriod'] = '01012024'
@@ -1640,6 +1653,8 @@ def test_worker_upload_refuses_stale_or_changed_consent_view(tmp_path, monkeypat
         monkeypatch, tmp_path, consent_drift=consent_drift)
     assert code == 3 and requests_seen and uploads == [] and saved == [] and len(views) == 2
     assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message'] == (
+        'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.')
 
 
 @pytest.mark.parametrize('upload_outcome,expected', [

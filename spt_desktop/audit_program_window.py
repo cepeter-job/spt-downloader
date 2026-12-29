@@ -365,7 +365,7 @@ class _AuditProgramLayout:
             documents_to_borrow=tuple(self.documents),
             detail_rows=tuple(self.details),
             business_process=self._business_process,
-            **{name: box.get('1.0', 'end-1c') for name, box in self.notes.items()},
+            attachments=self._attachments_note,
         )
 
     def _populate(self, draft):
@@ -381,12 +381,8 @@ class _AuditProgramLayout:
                 paper_list.selection_set(papers.index(paper))
         self.positions[:] = draft.positions
         self._show_positions()
-        for name, box in self.notes.items():
-            box_state = str(box.cget('state'))
-            box.configure(state='normal')
-            box.delete('1.0', 'end')
-            box.insert('1.0', getattr(draft, name))
-            box.configure(state=box_state)
+        self._business_process = draft.business_process
+        self._attachments_note = draft.attachments
         self._populate_documents(draft)
         self._populate_details(draft)
         self._baseline = draft
@@ -433,8 +429,6 @@ class _AuditProgramLayout:
         for table in (self.position_table, self.uraian_table, self.document_table,
                       self.detail_table, self.attachment_table):
             table.state(editor_state)
-        for box in self.notes.values():
-            box.configure(state='normal' if state.control_enabled('notes') else 'disabled')
         for button in self._section_buttons:
             button.configure(
                 state='disabled' if state.busy or not state.live_loaded else 'normal')
@@ -520,7 +514,6 @@ class _AuditProgramSections:
         self._update_attachment_selection = update_selection
         self.attachment_table.bind('<<TreeviewSelect>>', update_selection)
         update_selection()
-        self.notes['attachments'] = self._text_area(panel, 'attachments', 5, colspan=1)
 
 
 class _AuditProgramDocuments:
@@ -722,7 +715,6 @@ class _AuditProgramDetails:
 
     def _populate_details(self, draft):
         self.details[:] = list(draft.detail_rows)
-        self._business_process = draft.business_process
         self._show_details()
 
     def _show_details(self, select=None):
@@ -1866,7 +1858,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self.fields = {name: tk.StringVar(self) for name in _HEADER}
         self.attachment_label = tk.StringVar(self)
         self._business_process = ''
-        self.notes = {}
+        self._attachments_note = ''
         self.positions = []
         self.documents = []
         self.details = []
