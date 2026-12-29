@@ -2,7 +2,7 @@
 
 import argparse
 from collections import defaultdict
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from hashlib import file_digest
 import json
@@ -24,7 +24,8 @@ from coretax_exporter import read_workbook_proof, workbook_groups
 from coretax_resume_layout import summary_scope
 from spt_desktop import MergeSedotanStatus
 from spt_desktop.audit_program_resume import _period_from_masa
-from spt_desktop.output_windows import DirectoryGuard, locked_file, move_no_replace
+from spt_desktop.output_windows import (DirectoryGuard, delete_verified, locked_file,
+                                        move_no_replace)
 from spt_desktop.paths import reject_windows_device_component
 from spt_desktop.sedotan_kkp_mpn import SCHEDULE_STARTS, InvalidMpnInput, integrate_mpn, read_mpn_source
 from spt_desktop.sedotan_kkp_package import check_package
@@ -92,7 +93,13 @@ def _sha256_file(path):
 
 
 _REPLACE_JOURNAL = 'replace-journal.json'
+_REPLACE_LOCK = '.spt-sedotan-replace.lock'
+_STAGING_PREFIX = '.spt-merge-'
+_STAGING_NAME = re.compile(r'\.spt-merge-[A-Za-z0-9_-]+')
 _CONSENT_DIGEST = re.compile(r'[0-9a-f]{64}')
+_JOURNAL_STATES = {'prepared', 'displaced', 'installed', 'committed'}
+_JOURNAL_KEYS = {'schema', 'npwp', 'year', 'output', 'backup', 'staged',
+                 'old_digest', 'new_digest', 'old_state', 'new_state', 'state'}
 
 
 def _write_replace_journal(path, value):
@@ -112,39 +119,173 @@ def _read_replace_journal(path):
     return value
 
 
-def _recover_replacements(parent, output, npwp, year):
-    output = Path(output)
-    for journal_path in Path(parent).glob(f'.spt-merge-*/{_REPLACE_JOURNAL}'):
+@contextmanager
+def _transaction_fence(parent):
+    from spt_desktop.output import _directories, _identity, _safe_path
+
+    parent = _safe_path(parent)
+    directories = _directories(parent)
+    with DirectoryGuard() as guard:
+        guard.include(directories)
+        lock_path = parent / _REPLACE_LOCK
+        with lock_path.open('a+b') as lock:
+            lock.seek(0)
+            _safe_path(lock_path)
+            if _identity(os.fstat(lock.fileno())) != _identity(lock_path.lstat()):
+                raise ValueError('Sedotan replacement lock path identity changed')
+            if sys.platform == 'win32':
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            guard.include(_directories(parent))
+            yield guard, directories
+
+
+def _delete_owned(path, expected_state):
+    from spt_desktop.output import _fingerprint, _safe_path
+
+    path = _safe_path(path)
+    expected_state = tuple(expected_state)
+    if sys.platform == 'win32':
+        delete_verified(path, expected_state)
+        return
+    with locked_file(path):
+        if _fingerprint(path) != expected_state:
+            raise ValueError('Sedotan recovery file identity or bytes changed before deletion')
+        path.unlink()
+
+
+def _validate_journal_location(parent, journal_path):
+    from spt_desktop.output import _safe_path
+
+    parent = _safe_path(parent)
+    journal_path = _safe_path(journal_path)
+    staging = journal_path.parent
+    if (journal_path.name != _REPLACE_JOURNAL or staging.parent != parent
+            or _STAGING_NAME.fullmatch(staging.name) is None
+            or not staging.is_dir() or not journal_path.is_file()):
+        raise ValueError('Invalid Sedotan replacement journal path')
+    return staging, staging / 'previous.xlsx', staging / 'result.xlsx'
+
+
+def _journal_state(value, digest):
+    if (not isinstance(value, list) or len(value) != 5
+            or any(type(item) is not int for item in value[:4])
+            or any(item < 0 for item in value[:4]) or value[1] <= 0
+            or not isinstance(value[4], str) or not _CONSENT_DIGEST.fullmatch(value[4])
+            or value[4] != digest):
+        raise ValueError('Invalid Sedotan replacement journal identity')
+    return tuple(value)
+
+
+def _journal_scope_matches(data, output, npwp, year, staging, backup, staged):
+    from spt_desktop.output import _safe_path
+
+    if (not isinstance(data, dict) or set(data) != _JOURNAL_KEYS
+            or type(data.get('schema')) is not int or data['schema'] != 1):
+        raise ValueError('Invalid Sedotan replacement journal')
+    if (not isinstance(data.get('npwp'), str) or not re.fullmatch(r'[0-9]{16}', data['npwp'])
+            or type(data.get('year')) is not int or not 1900 <= data['year'] <= 2100):
+        raise ValueError('Invalid Sedotan replacement journal scope')
+    if data['npwp'] != npwp or data['year'] != year:
+        return False
+    if not isinstance(data.get('output'), str) or _safe_path(data['output']) != output:
+        return False
+    if (data.get('backup') != str(backup) or data.get('staged') != str(staged)
+            or data.get('state') not in _JOURNAL_STATES
+            or not _CONSENT_DIGEST.fullmatch(data.get('old_digest', ''))
+            or not _CONSENT_DIGEST.fullmatch(data.get('new_digest', ''))):
+        raise ValueError('Sedotan replacement journal is not bound to its private staging children')
+    _journal_state(data.get('old_state'), data['old_digest'])
+    _journal_state(data.get('new_state'), data['new_digest'])
+    return True
+
+
+def _release_empty_staging(held, directories, staging):
+    try:
+        held.release(staging)
+    except (OSError, ValueError):
+        return False
+    directories.pop(str(staging), None)
+    try:
+        staging.rmdir()
+    except OSError:
+        return False
+    return True
+
+
+def _recover_replacements(parent, output, npwp, year, held, directories):
+    from spt_desktop.output import _check_directories, _directories, _fingerprint, _safe_path
+
+    parent = _safe_path(parent)
+    output = _safe_path(output)
+    for journal_path in sorted(parent.glob(f'{_STAGING_PREFIX}*/{_REPLACE_JOURNAL}')):
+        journal_path = _safe_path(journal_path)
+        staging, backup, staged = _validate_journal_location(parent, journal_path)
         data = _read_replace_journal(journal_path)
-        if (data.get('npwp') != npwp or data.get('year') != year
-                or Path(data.get('output', '')) != output):
+        if not _journal_scope_matches(data, output, npwp, year, staging, backup, staged):
             continue
-        backup = Path(data['backup'])
-        old_digest = data.get('old_digest')
-        new_digest = data.get('new_digest')
-        staging = journal_path.parent
-        if not _CONSENT_DIGEST.fullmatch(old_digest or '') or not _CONSENT_DIGEST.fullmatch(new_digest or ''):
-            raise ValueError('Invalid Sedotan replacement journal digests')
-        if output.exists():
-            actual = _sha256_file(output)
-            if actual == new_digest and backup.exists() and _sha256_file(backup) == old_digest:
-                backup.unlink()
-                journal_path.unlink()
-                shutil.rmtree(staging, ignore_errors=True)
-                continue
-            if actual == old_digest and not backup.exists():
-                journal_path.unlink()
-                shutil.rmtree(staging, ignore_errors=True)
-                continue
-            raise ValueError('Interrupted Sedotan replacement conflict; keep recovery files')
-        if backup.exists() and _sha256_file(backup) == old_digest:
+
+        _check_directories(directories)
+        staging_directories = _directories(staging)
+        held.include(staging_directories)
+        directories.update(staging_directories)
+
+        old_state = tuple(data['old_state'])
+        new_state = tuple(data['new_state'])
+        state = data['state']
+        output_fp = _fingerprint(output) if output.exists() else None
+        backup_fp = _fingerprint(backup) if backup.exists() else None
+        staged_fp = _fingerprint(staged) if staged.exists() else None
+
+        if output_fp == new_state and (not backup.exists() or backup_fp == old_state):
+            # The exact staged object is installed. Bind that identity before
+            # removing the consented old backup; an unknown same-bytes inode fails.
+            if staged.exists():
+                if staged_fp != new_state:
+                    raise ValueError('Sedotan staged recovery identity changed; recovery retained')
+                _delete_owned(staged, new_state)
+            if backup.exists():
+                _delete_owned(backup, old_state)
+            _delete_owned(journal_path, _fingerprint(journal_path))
+            _release_empty_staging(held, directories, staging)
+            continue
+
+        if (output_fp is None and backup_fp == old_state
+                and state in ('prepared', 'displaced', 'installed')):
+            if staged.exists():
+                if staged_fp != new_state:
+                    raise ValueError('Sedotan staged recovery identity changed; recovery retained')
+                _delete_owned(staged, new_state)
             move_no_replace(backup, output)
-            if _sha256_file(output) != old_digest:
+            if _fingerprint(output) != old_state:
                 raise ValueError('Recovered Sedotan output differs from its backup')
-            journal_path.unlink()
-            shutil.rmtree(staging, ignore_errors=True)
+            _delete_owned(journal_path, _fingerprint(journal_path))
+            _release_empty_staging(held, directories, staging)
             raise InterruptedError('Interrupted Sedotan replacement was rolled back; re-run the merge')
-        raise ValueError('Interrupted Sedotan replacement is missing its verified backup')
+
+        if (output_fp == old_state and not backup.exists()
+                and state in ('displaced', 'installed')):
+            if staged.exists():
+                if staged_fp != new_state:
+                    raise ValueError('Sedotan staged recovery identity changed; recovery retained')
+                _delete_owned(staged, new_state)
+            _delete_owned(journal_path, _fingerprint(journal_path))
+            _release_empty_staging(held, directories, staging)
+            raise InterruptedError('Interrupted Sedotan replacement was rolled back; re-run the merge')
+
+        if state == 'prepared' and output_fp == old_state and not backup.exists():
+            if staged.exists():
+                if staged_fp != new_state:
+                    raise ValueError('Sedotan staged recovery identity changed; recovery retained')
+                _delete_owned(staged, new_state)
+            _delete_owned(journal_path, _fingerprint(journal_path))
+            _release_empty_staging(held, directories, staging)
+            continue
+
+        raise ValueError('Interrupted Sedotan replacement conflict; keep recovery files')
 
 
 def _month(family, period, year):
@@ -331,11 +472,11 @@ def _verify_schedule(actual, expected, start):
 
 def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_output_digest=None,
               npwp=None, year=None):
-    from spt_desktop.output import _directories
+    from spt_desktop.output import _directories, _fingerprint
 
     workbook.properties = DocumentProperties()
     workbook.calculation.fullCalcOnLoad = True
-    staging = Path(tempfile.mkdtemp(prefix='.spt-merge-', dir=output.parent))
+    staging = Path(tempfile.mkdtemp(prefix=_STAGING_PREFIX, dir=output.parent))
     staged = staging / 'result.xlsx'
     backup = staging / 'previous.xlsx'
     journal_path = staging / _REPLACE_JOURNAL
@@ -344,67 +485,95 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
     installed = False
     verified = False
     cleanup = False
-    new_digest = None
+    journal_written = False
+    new_state = None
+    old_state = None
     try:
         workbook.save(staged)
         _check_cancel(cancelled)
         with locked_file(staged) as stream:
             _verify_staged(stream, workbook)
         _check_cancel(cancelled)
-        new_digest = _sha256_file(staged)
+        new_state = _fingerprint(staged)
         if output.exists():
             if not overwrite:
                 raise ValueError('Existing merge destination requires overwrite consent')
             if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
                 raise ValueError('Existing merge destination requires a verified consent digest')
-            if _sha256_file(output) != expected_output_digest:
+            old_state = _fingerprint(output)
+            if old_state[-1] != expected_output_digest:
                 raise ValueError('Existing merge destination changed after overwrite consent')
             journal = {
                 'schema': 1, 'npwp': npwp, 'year': year, 'output': str(output),
                 'backup': str(backup), 'staged': str(staged),
-                'old_digest': expected_output_digest, 'new_digest': new_digest,
+                'old_digest': expected_output_digest, 'new_digest': new_state[-1],
+                'old_state': list(old_state), 'new_state': list(new_state),
                 'state': 'prepared',
             }
             _write_replace_journal(journal_path, journal)
+            journal_written = True
             move_no_replace(output, backup)
-            old_moved = True
-            if _sha256_file(backup) != expected_output_digest:
+            backup_state = _fingerprint(backup)
+            if backup_state != old_state:
                 raise ValueError('Previous output changed during replacement; backup retained')
+            if output.exists():
+                raise FileExistsError('Concurrent output occupied the replacement gap; recovery retained')
+            old_moved = True
             journal['state'] = 'displaced'
             _write_replace_journal(journal_path, journal)
         move_no_replace(staged, output)
+        output_state = _fingerprint(output)
+        if output_state != new_state:
+            raise ValueError('Published output identity changed during replacement')
         installed = True
-        if journal_path.exists():
+        if journal_written:
             journal['state'] = 'installed'
             _write_replace_journal(journal_path, journal)
         with locked_file(output) as stream:
             _verify_staged(stream, workbook)
         verified = True
-        if journal_path.exists():
+        if journal_written:
             journal['state'] = 'committed'
             _write_replace_journal(journal_path, journal)
             try:
-                backup.unlink()
-                journal_path.unlink()
-            except OSError:
+                if backup.exists():
+                    _delete_owned(backup, old_state)
+                _delete_owned(journal_path, _fingerprint(journal_path))
+            except (OSError, ValueError):
+                # The verified workbook is committed. Retain locked or changed
+                # cleanup evidence for restart recovery; never roll it back here.
                 pass
         cleanup = True
     except BaseException:
         if old_moved and installed and not verified:
+            current = _fingerprint(output) if output.exists() else None
+            if current is not None and current != new_state:
+                raise ValueError('Concurrent output blocks Sedotan rollback; recovery retained')
+            if current == new_state:
+                _delete_owned(output, new_state)
+            if output.exists():
+                raise ValueError('Sedotan rollback could not remove the installed output; recovery retained')
+            if not backup.exists() or _fingerprint(backup) != old_state:
+                raise ValueError('Verified Sedotan backup is unavailable; recovery retained')
+            move_no_replace(backup, output)
+            if _fingerprint(output) != old_state:
+                raise ValueError('Recovered Sedotan output differs from its backup')
             try:
-                if output.exists() and new_digest is not None and _sha256_file(output) == new_digest:
-                    output.unlink()
-                if (not output.exists() and backup.exists()
-                        and _sha256_file(backup) == expected_output_digest):
-                    move_no_replace(backup, output)
-                    journal_path.unlink()
-                    cleanup = True
-            except OSError:
+                _delete_owned(journal_path, _fingerprint(journal_path))
+            except (OSError, ValueError):
+                # The restored output is usable; leave the journal for locked cleanup retry.
                 pass
+            cleanup = True
         raise
     finally:
         held.release(staging)
-        if cleanup or not old_moved:
+        if cleanup:
+            try:
+                staging.rmdir()
+            except OSError:
+                # Keep a locked or partially moved child; recovery owns the journal.
+                pass
+        elif not journal_written:
             shutil.rmtree(staging, ignore_errors=True)
 
 
@@ -425,7 +594,7 @@ def _populate_template(template, sources, npwp, year, output, held, cancelled, m
         workbook.close()
 
 
-def _validate_paths(scope, template, output, *, overwrite=False, expected_output_digest=None):
+def _validate_request(scope, template, output):
     match = re.fullmatch(r'([0-9]{16}) - .+', scope.parent.name)
     year_match = re.fullmatch(r'(?:19|20|21)[0-9]{2}', scope.name)
     if (not match or not year_match or output.suffix.lower() != '.xlsx'
@@ -448,17 +617,26 @@ def _validate_paths(scope, template, output, *, overwrite=False, expected_output
     )
     if protected:
         raise ValueError('Protected source workbook cannot be replaced')
-    if output.exists():
-        if not overwrite:
-            raise ValueError('Source folder or new destination is unavailable')
-        info = output.lstat()
-        if (output.is_symlink() or not output.is_file()
-                or getattr(info, 'st_file_attributes', 0) & 0x400):
-            raise ValueError('Existing merge destination cannot be replaced')
-        if (not _CONSENT_DIGEST.fullmatch(expected_output_digest or '')
-                or _sha256_file(output) != expected_output_digest):
-            raise ValueError('Existing merge destination requires a verified consent digest')
     return npwp, year
+
+
+def _admit_destination(output, overwrite, expected_output_digest):
+    if not output.exists():
+        if overwrite:
+            if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
+                raise ValueError('Existing merge destination requires a verified consent digest')
+            raise ValueError('Existing merge destination changed after overwrite consent')
+        return
+    if not overwrite:
+        raise ValueError('Source folder or new destination is unavailable')
+    info = output.lstat()
+    if (output.is_symlink() or not output.is_file()
+            or getattr(info, 'st_file_attributes', 0) & 0x400):
+        raise ValueError('Existing merge destination cannot be replaced')
+    if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
+        raise ValueError('Existing merge destination requires a verified consent digest')
+    if _sha256_file(output) != expected_output_digest:
+        raise ValueError('Existing merge destination changed after overwrite consent')
 
 
 def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
@@ -467,16 +645,16 @@ def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
 
     _check_cancel(cancelled)
     scope, template, output = map(_safe_path, (scope, template, output))
-    npwp, year = _validate_paths(scope, template, output, overwrite=overwrite,
-                                 expected_output_digest=expected_output_digest)
-    _recover_replacements(output.parent, output, npwp, year)
-    mpn_path = scope / f'MPN_{year}.xlsx'
-    if output.parent == scope and output.name.casefold() == mpn_path.name.casefold():
-        raise ValueError('The destination is reserved for the downloaded MPN workbook')
-    directories = {}
-    for folder in (scope, template.parent, output.parent, *(scope / name for name, _ in _FAMILIES.values())):
-        directories.update(_directories(folder))
-    with DirectoryGuard() as held:
+    npwp, year = _validate_request(scope, template, output)
+    with _transaction_fence(output.parent) as (held, directories):
+        _recover_replacements(output.parent, output, npwp, year, held, directories)
+        _admit_destination(output, overwrite, expected_output_digest)
+        mpn_path = scope / f'MPN_{year}.xlsx'
+        if output.parent == scope and output.name.casefold() == mpn_path.name.casefold():
+            raise ValueError('The destination is reserved for the downloaded MPN workbook')
+        for folder in (scope, template.parent, output.parent,
+                       *(scope / name for name, _ in _FAMILIES.values())):
+            directories.update(_directories(folder))
         held.include(directories)
         try:
             mpn_rows = read_mpn_source(mpn_path, npwp, year)

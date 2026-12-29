@@ -214,6 +214,19 @@ def test_overwrite_digest_mismatch_refuses_before_publication(tmp_path):
     assert output.read_bytes() == b'old'
 
 
+def test_overwrite_consent_target_disappeared_refuses_new_publication(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = tmp_path / 'result.xlsx'
+
+    with pytest.raises(ValueError, match='changed after overwrite consent'):
+        merge_sedotan(scope, _sedotan_template(), output, overwrite=True,
+                      expected_output_digest='0' * 64)
+
+    assert not output.exists()
+
+
 def test_authorized_overwrite_replaces_output_and_removes_rollback_backup(tmp_path):
     from spt_desktop import MergeSedotanStatus
     from spt_desktop.sedotan_kkp import merge_sedotan
@@ -239,8 +252,7 @@ def test_authorized_overwrite_replaces_output_and_removes_rollback_backup(tmp_pa
 
 
 def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypatch):
-    import spt_desktop.sedotan_kkp as sedotan_kkp
-    from spt_desktop.sedotan_kkp import merge_sedotan
+    from spt_desktop.sedotan_kkp import merge_sedotan, move_no_replace
 
     scope = _merge_scope(tmp_path)
     _write_masa21(scope, 'Normal', 300, details=1)
@@ -248,7 +260,7 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
     output = tmp_path / 'result.xlsx'
     output.write_bytes(b'old')
     digest = hashlib.sha256(b'old').hexdigest()
-    real_move = sedotan_kkp.move_no_replace
+    real_move = move_no_replace
     calls = []
     published = []
 
@@ -260,7 +272,7 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
         output.write_bytes(published[0])
         return real_move(src, dst)
 
-    monkeypatch.setattr(sedotan_kkp, 'move_no_replace', move)
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.move_no_replace', move)
 
     with pytest.raises(OSError):
         merge_sedotan(scope, _sedotan_template(), output,
@@ -273,13 +285,15 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
 
 
 def test_journal_recovery_restores_displaced_backup(tmp_path):
-    from spt_desktop.sedotan_kkp import _recover_replacements
+    from spt_desktop.output import _fingerprint
+    from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
 
     output = tmp_path / 'result.xlsx'
     staging = tmp_path / '.spt-merge-recovery'
     staging.mkdir()
     backup = staging / 'previous.xlsx'
     backup.write_bytes(b'old')
+    old_state = list(_fingerprint(backup))
     journal = staging / 'replace-journal.json'
     journal.write_text(json.dumps({
         'schema': 1,
@@ -290,14 +304,83 @@ def test_journal_recovery_restores_displaced_backup(tmp_path):
         'staged': str(staging / 'result.xlsx'),
         'old_digest': hashlib.sha256(b'old').hexdigest(),
         'new_digest': '1' * 64,
+        'old_state': old_state,
+        'new_state': [1, 2, 3, 4, '1' * 64],
         'state': 'displaced',
     }), encoding='utf-8')
 
-    with pytest.raises(InterruptedError):
-        _recover_replacements(tmp_path, output, '0000000000000001', 2025)
+    with _transaction_fence(tmp_path) as (held, directories):
+        with pytest.raises(InterruptedError):
+            _recover_replacements(tmp_path, output, '0000000000000001', 2025,
+                                  held, directories)
 
     assert output.read_bytes() == b'old'
     assert not staging.exists()
+
+
+def test_journal_recovery_committed_without_backup_cleans_journal(tmp_path):
+    from spt_desktop.output import _fingerprint
+    from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
+
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'new')
+    new_state = list(_fingerprint(output))
+    staging = tmp_path / '.spt-merge-committed'
+    staging.mkdir()
+    journal = staging / 'replace-journal.json'
+    journal.write_text(json.dumps({
+        'schema': 1,
+        'npwp': '0000000000000001',
+        'year': 2025,
+        'output': str(output),
+        'backup': str(staging / 'previous.xlsx'),
+        'staged': str(staging / 'result.xlsx'),
+        'old_digest': '0' * 64,
+        'new_digest': hashlib.sha256(b'new').hexdigest(),
+        'old_state': [1, 2, 3, 4, '0' * 64],
+        'new_state': new_state,
+        'state': 'committed',
+    }), encoding='utf-8')
+
+    with _transaction_fence(tmp_path) as (held, directories):
+        _recover_replacements(tmp_path, output, '0000000000000001', 2025,
+                              held, directories)
+
+    assert output.read_bytes() == b'new'
+    assert not staging.exists()
+
+
+def test_recovery_rejects_journal_backup_outside_private_staging(tmp_path):
+    from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
+
+    output = tmp_path / 'result.xlsx'
+    outside = tmp_path / 'outside.xlsx'
+    outside.write_bytes(b'outside')
+    digest = hashlib.sha256(b'outside').hexdigest()
+    staging = tmp_path / '.spt-merge-crafted'
+    staging.mkdir()
+    journal = staging / 'replace-journal.json'
+    journal.write_text(json.dumps({
+        'schema': 1,
+        'npwp': '0000000000000001',
+        'year': 2025,
+        'output': str(output),
+        'backup': str(outside),
+        'staged': str(staging / 'result.xlsx'),
+        'old_digest': digest,
+        'new_digest': '1' * 64,
+        'old_state': [1, 2, 3, 4, digest],
+        'new_state': [1, 2, 3, 4, '1' * 64],
+        'state': 'displaced',
+    }), encoding='utf-8')
+
+    with _transaction_fence(tmp_path) as (held, directories):
+        with pytest.raises(ValueError, match='private staging'):
+            _recover_replacements(tmp_path, output, '0000000000000001', 2025,
+                                  held, directories)
+
+    assert outside.read_bytes() == b'outside'
+    assert journal.exists() and staging.exists()
 
 
 @pytest.mark.parametrize(('december_present', 'december_balance'), [
