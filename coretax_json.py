@@ -98,6 +98,15 @@ class JsonSafetyError(RuntimeError):
     """Contradictory custody, identity or count evidence cannot use DOM fallback."""
 
 
+class BindingLostError(JsonSafetyError):
+    """Bound detail page unavailable at finalization; custody void, not a contradiction.
+
+    Narrow availability signal only: page closed, navigated away, or binding
+    missing. Identity, privacy, authorization and component-lifetime
+    contradictions stay plain JsonSafetyError and remain fatal.
+    """
+
+
 class _UnsupportedMetadata(ValueError):
     pass
 
