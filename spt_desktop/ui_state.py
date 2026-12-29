@@ -5,7 +5,8 @@ from typing import Mapping, NotRequired, TypedDict, cast
 
 
 CORPORATE_REVIEWED_GRID_LABELS = frozenset({'L4', 'L10-A', 'L11-A'})
-ATTACHMENT_LABELS = frozenset({'L3-B'}) | CORPORATE_REVIEWED_GRID_LABELS
+MASA_GRID_LABELS = frozenset({'PPN', 'PPh Unifikasi', 'PPh Pasal 21/26'})
+ATTACHMENT_LABELS = frozenset({'L3-B'}) | CORPORATE_REVIEWED_GRID_LABELS | MASA_GRID_LABELS
 ATTACHMENT_MODES = frozenset({'direct_api', 'observed_json', 'dom', 'fallback'})
 ATTACHMENT_KEYS = frozenset({'attachment', 'attachment_done', 'attachment_total',
                              'attachment_verified', 'attachment_mode'})

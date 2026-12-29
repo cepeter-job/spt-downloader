@@ -20,10 +20,16 @@ def test_event_message_catalog_contract(code, monkeypatch):
     attachment_keys = {
         'worker.progress.attachment', 'worker.progress.attachment_unknown_total',
         'worker.progress.corporate_grid', 'worker.progress.corporate_grid_unknown_total',
+        'worker.progress.masa_grid', 'worker.progress.masa_grid_unknown_total',
     }
     attachment_label = None
     if spec.key in attachment_keys:
-        attachment_label = 'L4' if spec.key.startswith('worker.progress.corporate_grid') else 'L3-B'
+        if spec.key.startswith('worker.progress.corporate_grid'):
+            attachment_label = 'L4'
+        elif spec.key.startswith('worker.progress.masa_grid'):
+            attachment_label = 'PPN'
+        else:
+            attachment_label = 'L3-B'
         if 'label' in spec.fields:
             values['label'] = attachment_label
     event = {'job_id': 'synthetic-copy', 'type': spec.kind, 'percent': 5,

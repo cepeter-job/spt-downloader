@@ -459,9 +459,9 @@ def test_alternate_reference_request_never_enters_source_custody(tmp_path, monke
     ui, _, _=source_ui(tmp_path,monkeypatch)
     try:
         candidate=ORIGIN + '/referencedata/api/currentreferencedata/id-ID/ALTERNATE_SYNTHETIC'
-        assert module._other_reference_get(candidate)
-        assert not module._other_reference_get(ORIGIN + module.REFERENCE_PATH)
-        assert not module._other_reference_get('https://synthetic.invalid/referencedata/api/currentreferencedata/id-ID/A')
+        assert module._reference_route_kind(candidate) == 'path_variant'
+        assert module._reference_route_kind(ORIGIN + module.REFERENCE_PATH) == 'not_observed'
+        assert module._reference_route_kind('https://synthetic.invalid/referencedata/api/currentreferencedata/id-ID/A') == 'not_observed'
         request=SimpleNamespace(method='GET', resource_type='fetch',
                                 frame=ui.page.main_frame, url=candidate)
         ui._source_request(request)

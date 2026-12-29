@@ -203,6 +203,14 @@ MESSAGES = {
         "worker.progress.corporate_grid_unknown_total", "progress", "details", None, "export", "none",
         "Lampiran {label}: {attachment_done} halaman; total belum diketahui.",
         ("label", "attachment_done"), False),
+    "progress.masa_grid": MessageSpec(
+        "worker.progress.masa_grid", "progress", "details", None, "export", "none",
+        "Grid Masa {label}: {attachment_done}/{attachment_total}.",
+        ("label", "attachment_done", "attachment_total"), False),
+    "progress.masa_grid_unknown_total": MessageSpec(
+        "worker.progress.masa_grid_unknown_total", "progress", "details", None, "export", "none",
+        "Grid Masa {label}: {attachment_done} halaman; total belum diketahui.",
+        ("label", "attachment_done"), False),
     "progress.mpn_scope": MessageSpec(
         "worker.progress.mpn_scope", "progress", "mpn", None, "export", "none",
         "Memeriksa NPWP sebelum membaca MPN…", (), False),
@@ -733,12 +741,15 @@ def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, loc
     attachment_keys = {
         'worker.progress.attachment', 'worker.progress.attachment_unknown_total',
         'worker.progress.corporate_grid', 'worker.progress.corporate_grid_unknown_total',
+        'worker.progress.masa_grid', 'worker.progress.masa_grid_unknown_total',
     }
     if spec.key in attachment_keys:
-        from .ui_state import CORPORATE_REVIEWED_GRID_LABELS
+        from .ui_state import CORPORATE_REVIEWED_GRID_LABELS, MASA_GRID_LABELS
         unknown_total = spec.key.endswith('unknown_total')
         if spec.key.startswith('worker.progress.corporate_grid'):
             allowed_labels = CORPORATE_REVIEWED_GRID_LABELS
+        elif spec.key.startswith('worker.progress.masa_grid'):
+            allowed_labels = MASA_GRID_LABELS
         else:
             allowed_labels = frozenset({'L3-B'})
         if not _attachment_message_matches(event, unknown_total, allowed_labels):

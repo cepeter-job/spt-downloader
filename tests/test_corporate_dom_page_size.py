@@ -114,6 +114,18 @@ def test_corporate_l3_b_4654_rows_cap_at_500_without_losing_rows_or_footer(page)
     assert captured['rows'] == reduced['rows']
 
 
+def test_l3b_dom_fallback_progress_reports_each_verified_page_once(page):
+    fixture(page, total=1201, selected=500)
+    pages = []
+
+    result = capture(page, on_l3b_dom_progress=pages.append)
+
+    table = captured_table(result)
+    assert table['complete']
+    assert table['pages'] == 3
+    assert pages == [1, 2, 3]
+
+
 @pytest.mark.parametrize('sizes,selected,chosen,changes', [
     ((10, 100, 250, 500, 1000), 100, 500, [500]),
     ((10, 100, 250), 100, 250, [250]),

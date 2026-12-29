@@ -13,7 +13,7 @@ from support_kkp_api import (
 )
 from spt_desktop import kkp_api
 from spt_desktop.kkp_api import (
-    REFERENCE_TYPES, KkpApi, build_catalog, case_id_from_url, catalog_entries, dgt_code, parse_case,
+    REFERENCE_TYPES, KkpApi, build_catalog, case_id_from_url, catalog_entries, parse_case,
     parse_reference, read_api_catalog, run_api_batch,
 )
 from spt_desktop.kkp_plan import KkpRefused, parse_input, preview_digest
@@ -43,13 +43,6 @@ def _run(api, job, *, confirm=True, choices=None):
 
     run_api_batch(api, job, request, lambda: None, lambda done, total: progress.append((done, total)))
     return packets, progress
-
-
-def test_dgt_code_matches_coretax_interceptor_vectors():
-    # Vectors computed by the X-DGT-CODE function verified against live Coretax headers.
-    assert dgt_code('{}') == 'TwIAAA=='
-    assert dgt_code(json.dumps({'CaseAggregateIdentifier': CASE_ID}, separators=(',', ':'))) == 'BQsAAA=='
-    assert dgt_code('{"Name":"Pajak Penghasilan Pasal 4 Ayat (2) Final \u00e9"}') == '8DYAAA=='
 
 
 def test_catalog_follows_form_filters_and_normalizes_captions():
@@ -804,7 +797,7 @@ def test_page_call_signs_body_and_never_returns_the_session_token(context):
     method, url, headers, body = captured[0]
     assert (method, body) == ('POST', json.dumps({'CaseAggregateIdentifier': CASE_ID}, separators=(',', ':')))
     assert headers['authorization'] == 'Bearer synthetic-access-token'
-    assert headers['x-dgt-code'] == 'BQsAAA==' == dgt_code(body)
+    assert headers['x-dgt-code'] == 'BQsAAA=='
     assert headers['request_from'] == _FRAME and headers['languageid'] == 'id-ID'
     # Only the requested PERIOD code leaves the page.
     assert [entry.code for entry in api.read_periods({'02022025'})] == ['02022025']

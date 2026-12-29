@@ -118,10 +118,42 @@ def test_500_row_turn_stop_before_accepting_embedded_rows(context):
         if page.evaluate('moves'):
             raise driver.CaptureCancelled('synthetic operator stop')
 
+    pages = []
     with pytest.raises(driver.CaptureCancelled, match='synthetic operator stop'):
         driver.capture_table(page, table, 1, 1000, max_page_size=500,
-                             check_cancel=stop)
+                             check_cancel=stop,
+                             on_page_progress=lambda result: pages.append(result['pages']))
     assert page.evaluate('moves') == 1
+    assert pages == [1]
+    page.close()
+
+
+def test_500_row_turn_stop_during_cursor_init_suppresses_page_one_progress(context, monkeypatch):
+    page = context.new_page()
+    page.route('**/*', lambda route: route.abort())
+    table = fixture(page, total=601, selected=500)
+    original = ElementHandle.evaluate_handle
+    stopped = [False]
+
+    def evaluate_handle(handle, expression, arg=None, **kwargs):
+        value = original(handle, expression, arg, **kwargs)
+        if expression == driver.TABLE_CURSOR_INIT_JS:
+            stopped[0] = True
+        return value
+
+    monkeypatch.setattr(ElementHandle, 'evaluate_handle', evaluate_handle)
+
+    def stop():
+        if stopped[0]:
+            raise driver.CaptureCancelled('synthetic cursor init stop')
+
+    pages = []
+    with pytest.raises(driver.CaptureCancelled, match='synthetic cursor init stop'):
+        driver.capture_table(page, table, 1, 1000, max_page_size=500,
+                             check_cancel=stop,
+                             on_page_progress=lambda result: pages.append(result['pages']))
+    assert page.evaluate('moves') == 0
+    assert pages == []
     page.close()
 
 
