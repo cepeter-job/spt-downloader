@@ -758,7 +758,7 @@ def _attachment_message_matches(event: Mapping[str, object], unknown_total: bool
 
 
 def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, local: bool) -> bool:
-    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program')
+    if (operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program', 'my_cases')
             or spec.local != local or spec.operation not in ('*', operation)):
         return False
     if (event.get('type') != spec.kind or event.get('status') != spec.status

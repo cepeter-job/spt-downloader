@@ -21,6 +21,8 @@ class ConsentTimeout(TimeoutError):
 
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+MY_CASE_PAGE_LIMIT = 50
+MY_CASE_PAGE_SIZE = 10
 REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
                       'upload': ('kkp_ews_upload',), 'case': ('kkp_ews', 'kkp_ews_upload'),
                       'kkp': ('kkp',),
@@ -137,6 +139,41 @@ def read_message(folder, job_id, request_id, *, reply=False):
             or not isinstance(packet['payload'], dict)):
         raise ValueError('Interaction message is not bound to the requested job')
     return packet['payload']
+
+
+def validate_my_cases_result(result):
+    if (set(result) != {'partial', 'rows'} or type(result['partial']) is not bool
+            or not isinstance(result['rows'], list)
+            or len(result['rows']) > MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE):
+        raise ValueError('Invalid case list result')
+    for row in result['rows']:
+        if (not isinstance(row, list) or len(row) != 4
+                or any(not isinstance(value, str) or len(value) > 512 or '\0' in value for value in row)
+                or not row[2].strip()):
+            raise ValueError('Invalid case list row')
+
+
+def write_my_cases_result(folder, job_id, result):
+    validate_my_cases_result(result)
+    _write_message(folder, job_id, job_id, result)
+
+
+def consume_my_cases_result(folder, job_id, status):
+    path = _message_path(folder, job_id, job_id, False)
+    try:
+        if status in ('COMPLETE', 'PARTIAL'):
+            result = read_message(folder, job_id, job_id)
+            validate_my_cases_result(result)
+            if result['partial'] != (status == 'PARTIAL'):
+                raise ValueError('Case list result does not match worker exit status')
+            return result
+        return None
+    finally:
+        path.unlink(missing_ok=True)
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass
 
 
 class Requests:

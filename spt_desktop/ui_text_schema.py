@@ -3,6 +3,8 @@
 COUNT_PARAMETERS = {
     'selection.summary': frozenset({'selected', 'visible', 'inventory'}),
     'overwrite.files_count': frozenset({'count'}),
+    'my_cases.complete': frozenset({'count'}),
+    'my_cases.partial': frozenset({'count'}),
     'download.details.body': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.detail_fallback': frozenset({'processed', 'total', 'verified'}),

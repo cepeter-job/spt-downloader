@@ -15,7 +15,7 @@ from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
                     kkp_ews_case_parts, valid_kkp_ews_output)
-from .interaction import REQUEST_OPERATIONS, read_message, select_records, write_reply
+from .interaction import REQUEST_OPERATIONS, consume_my_cases_result, read_message, select_records, write_reply
 from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
@@ -673,7 +673,7 @@ def parse_event(line,job_id,operation='export'):
     elif 'request_id' in event:return None
     if any(not isinstance(event[k],str) or len(event[k])>500 for k in ('message','stage') if k in event):return None
     if any(type(event[k]) is not int or event[k]<0 for k in ('processed','total','verified','scanned') if k in event):return None
-    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program') or not _valid_attachment_event(event, operation, kind):return None
+    if operation not in ('export', 'faktur', 'kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program', 'my_cases') or not _valid_attachment_event(event, operation, kind):return None
     if 'kkp_create_row' in event:
         row=event['kkp_create_row']
         if (operation!='kkp' or event.get('stage')!='kkp' or kind not in ('terminal','progress')
@@ -690,7 +690,7 @@ def parse_event(line,job_id,operation='export'):
         if (status=='COMPLETE')!=(percent==100):return None
         output=event.get('output')
         if output is not None and (not isinstance(output,str) or len(output)>4096):return None
-        if operation in ('kkp', 'audit_program'):
+        if operation in ('kkp', 'audit_program', 'my_cases'):
             if output is not None:return None
         elif status=='COMPLETE' and not output:return None
     elif percent==100:return None
@@ -802,6 +802,17 @@ class _JobLaunchMixin:
             digest=digest, overlay=overlay)
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
+
+    def start_my_cases(self, browser='msedge', headless=True, *, account=''):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        self._my_cases_result = None
+        return self._start_worker(['--my-cases'], browser, headless, 'my_cases',
+                                  start_payload={'account': account})
+
+    def take_my_cases_result(self):
+        result, self._my_cases_result = self._my_cases_result, None
+        return result
 
     def _prepare_operation_state(self, operation, start_payload):
         """Reset the per-operation job state for one new worker launch."""
@@ -1337,6 +1348,14 @@ class _JobLifecycleMixin:
                     try:stream.close()
                     except OSError:pass
         event = _decide_terminal(self, self._terminal, exit_code)
+        if self.operation == 'my_cases':
+            try:
+                self._my_cases_result = consume_my_cases_result(
+                    self.root / 'jobs' / self.job_id, self.job_id, event['status'])
+            except (OSError, ValueError):
+                self._my_cases_result = None
+                if event['status'] in ('COMPLETE', 'PARTIAL'):
+                    event = {**event, 'status': 'ERROR', 'percent': self._percent}
         self.process=None
         self._terminal=None
         self._kkp_create_row=0
@@ -1357,7 +1376,7 @@ class _JobLifecycleMixin:
         self.active=False
         # Persist only fixed terminal state for manual, opt-in cleanup. The
         # recorder neither creates jobs nor modifies a sealed COMPLETE tree.
-        if self.operation not in ('kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program'):
+        if self.operation not in ('kkp', 'kkp_ews', 'kkp_ews_upload', 'audit_program', 'my_cases'):
             record_terminal_status(self.root, self.job_id, event.get('status'))
         diagnostics.record('worker.finished', job_id=self.job_id, operation=self.operation,
                            status=event.get('status'), exit_code=exit_code)
