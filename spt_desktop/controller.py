@@ -794,6 +794,31 @@ def _reset_operation_state(controller, operation, start_payload):
     controller._kkp_total = None
 
 
+def _worker_start_item(job_id, start_payload, storage_folder, *, cancelled):
+    command = 'stop' if cancelled else 'start'
+    item = {'command': command, 'job_id': job_id}
+    if command == 'start':
+        if start_payload is not None:
+            item['payload'] = start_payload
+        if storage_folder is not None:
+            item['storage_folder'] = str(storage_folder)
+    return item
+
+
+def _prepare_error(job_id, operation, error, *, cancelled):
+    if cancelled:
+        message = 'Persiapan dibatalkan.'
+    elif isinstance(error, StorageFolderError):
+        message = 'Folder penyimpanan tidak tersedia. Periksa Pengaturan.'
+    else:
+        message = ('Persiapan gagal. Periksa koneksi/proxy, izin workspace, '
+                   'dan kelengkapan resource aplikasi; coba lagi.')
+    return annotate_message({
+        'job_id': job_id, 'type': 'terminal', 'status': 'CANCELLED' if cancelled else 'ERROR',
+        'percent': 0, 'output': None, 'message': message,
+    }, operation, local=True)
+
+
 class _JobLaunchMixin:
     def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
               account='', mpn_only=False, mpn_scoped_only=False):
@@ -888,30 +913,6 @@ class _JobLaunchMixin:
     def _prepare_operation_state(self, operation, start_payload):
         _reset_operation_state(self, operation, start_payload)
 
-    def _worker_start_item(self, job_id, start_payload):
-        command = 'stop' if self._cancel.is_set() else 'start'
-        item = {'command': command, 'job_id': job_id}
-        if command == 'start':
-            if start_payload is not None:
-                item['payload'] = start_payload
-            if self._storage_folder is not None:
-                item['storage_folder'] = str(self._storage_folder)
-        return item
-
-    def _prepare_error(self, job_id, operation, error):
-        cancelled = self._cancel.is_set()
-        if cancelled:
-            message = 'Persiapan dibatalkan.'
-        elif isinstance(error, StorageFolderError):
-            message = 'Folder penyimpanan tidak tersedia. Periksa Pengaturan.'
-        else:
-            message = ('Persiapan gagal. Periksa koneksi/proxy, izin workspace, '
-                       'dan kelengkapan resource aplikasi; coba lagi.')
-        self._enqueue(annotate_message({
-            'job_id': job_id, 'type': 'terminal', 'status': 'CANCELLED' if cancelled else 'ERROR',
-            'percent': 0, 'output': None, 'message': message,
-        }, operation, local=True))
-
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
         self._prepare_operation_state(operation, start_payload)
@@ -993,13 +994,14 @@ class _JobLaunchMixin:
                     reader.start()
                 # Stop dapat tiba selama persiapan runtime; izin mulai yang
                 # terlambat tidak boleh menghidupkan kembali pekerjaan itu.
-                start_item = self._worker_start_item(job_id, start_payload)
+                start_item = _worker_start_item(
+                    job_id, start_payload, self._storage_folder, cancelled=self._cancel.is_set())
                 process.stdin.write(json.dumps(start_item)+'\n')
                 process.stdin.flush()
                 diagnostics.record('worker.authorized', job_id=job_id, kind=start_item['command'])
             except Exception as error:
                 diagnostics.record('operation.failed', job_id=job_id, phase='runtime', level='ERROR', error=error)
-                self._prepare_error(job_id, operation, error)
+                self._enqueue(_prepare_error(job_id, operation, error, cancelled=self._cancel.is_set()))
             finally:self._preparing=False
         self._prepare_thread=threading.Thread(target=prepare,daemon=True)
         self._prepare_thread.start()
