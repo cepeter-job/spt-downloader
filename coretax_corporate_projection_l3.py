@@ -278,6 +278,50 @@ def _l3_date(value, *, offline=False, domestic_jakarta_midnight=False):
         raise _UnsupportedMetadata('unsupported_corporate_l3_date') from None
 
 
+def _l3_check_probe_query_shape(query, canonical):
+    if (not isinstance(query, dict) or set(query) != set(canonical)
+            or query.get('First') != 0
+            or type(query.get('Rows')) is not int or query['Rows'] not in (50, 100)
+            or any(query[k] != canonical[k]
+                   for k in canonical if k not in ('Rows', 'First'))):
+        raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
+
+
+def _l3_probe_reply_contradicts(source, seed_rows, total, query):
+    return (_active_grid_payload(source) and seed_rows is not None
+            and _corporate_integer(source.get('TotalRecords')) == total
+            and isinstance(source.get('Data'), list)
+            and len(source['Data']) == min(query['Rows'], total)
+            and source['Data'][:len(seed_rows)] == seed_rows)
+
+
+def _l3_seed_packet_rows(initialization, requests, auxiliary_packets):
+    """Resolve the verified seed packet, its sequence and seed rows for probe ordering."""
+    seed_query = initialization[0] if initialization else requests[0]
+    seed_packet = auxiliary_packets.get(
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed_query)))
+    if seed_packet is None:
+        raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+    seed_sequence = seed_packet['event']['sequence']
+    seed_rows = None
+    seed_source = seed_packet.get('payload')
+    if _active_grid_payload(seed_source) and isinstance(seed_source.get('Data'), list):
+        seed_rows = seed_source['Data']
+    return seed_sequence, seed_rows
+
+
+def _l3_tail_page_sequences(requests, auxiliary_packets):
+    """Sequences of captured later-page (First>0) packets, used to bound probe placement."""
+    tail_sequences = []
+    for query in requests:
+        if query.get('First', 0) > 0:
+            packet = auxiliary_packets.get(
+                (CORPORATE_L3_GRID_URL, _corporate_request_key(query)))
+            if packet is not None:
+                tail_sequences.append(packet['event']['sequence'])
+    return tail_sequences
+
+
 def _l3_rejected_probe_receipts(rejected, requests, initialization, pages, auxiliary_packets):
     """Validate rejected probes as exact negative evidence.
 
@@ -298,33 +342,14 @@ def _l3_rejected_probe_receipts(rejected, requests, initialization, pages, auxil
     # Observer gate: probes start only at total >= _NATIVE_PROBE_MIN_TOTAL (100).
     if type(total) is not int or total < 100:
         raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
-    seed_query = initialization[0] if initialization else requests[0]
-    seed_packet = auxiliary_packets.get(
-        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed_query)))
-    if seed_packet is None:
-        raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
-    seed_sequence = seed_packet['event']['sequence']
-    seed_rows = None
-    seed_source = seed_packet.get('payload')
-    if _active_grid_payload(seed_source) and isinstance(seed_source.get('Data'), list):
-        seed_rows = seed_source['Data']
+    seed_sequence, seed_rows = _l3_seed_packet_rows(
+        initialization, requests, auxiliary_packets)
     page_keys = {_corporate_request_key(q) for q in requests}
     init_keys = {_corporate_request_key(q) for q in initialization}
-    tail_sequences = []
-    for query in requests:
-        if query.get('First', 0) > 0:
-            packet = auxiliary_packets.get(
-                (CORPORATE_L3_GRID_URL, _corporate_request_key(query)))
-            if packet is not None:
-                tail_sequences.append(packet['event']['sequence'])
+    tail_sequences = _l3_tail_page_sequences(requests, auxiliary_packets)
     seen_sizes, seen_keys = set(), set()
     for query in rejected:
-        if (not isinstance(query, dict) or set(query) != set(canonical)
-                or query.get('First') != 0
-                or type(query.get('Rows')) is not int or query['Rows'] not in (50, 100)
-                or any(query[k] != canonical[k]
-                       for k in canonical if k not in ('Rows', 'First'))):
-            raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
+        _l3_check_probe_query_shape(query, canonical)
         key = _corporate_request_key(query)
         if key in seen_keys or key in page_keys or key in init_keys:
             raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
@@ -341,11 +366,7 @@ def _l3_rejected_probe_receipts(rejected, requests, initialization, pages, auxil
         # A captured reply that is a complete adoptable page contradicts the
         # recorded failed attempt: the observer would have adopted it.
         source = packet.get('payload')
-        if (_active_grid_payload(source) and seed_rows is not None
-                and _corporate_integer(source.get('TotalRecords')) == total
-                and isinstance(source.get('Data'), list)
-                and len(source['Data']) == min(query['Rows'], total)
-                and source['Data'][:len(seed_rows)] == seed_rows):
+        if _l3_probe_reply_contradicts(source, seed_rows, total, query):
             raise _UnsupportedMetadata('contradictory_corporate_l3_probe_packet')
 
 
@@ -587,6 +608,18 @@ def _l3_usd_exact(value, *, nullish=False):
     return _CODES.decimal(value, places=None, nullish=nullish, nullish_value=Decimal(0))
 
 
+def _l3_event_map(events, primary_sequence):
+    """Validate and index events by sequence; None on malformed, duplicate or missing primary."""
+    event_map = {}
+    for item in events:
+        if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+            return None
+        event_map[item['sequence']] = item
+    if primary_sequence not in event_map:
+        return None
+    return event_map
+
+
 def l3_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
     """Final L3 DTO check; independent source admission remains in the adapter."""
     if (not isinstance(section, dict) or section.get('name') != 'L3'
@@ -645,12 +678,8 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
         if len(requests) != len(pages):
             return False
         requests = sorted(requests, key=lambda request: request['First'])
-        event_map = {}
-        for item in events:
-            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
-                return False
-            event_map[item['sequence']] = item
-        if primary_sequence not in event_map:
+        event_map = _l3_event_map(events, primary_sequence)
+        if event_map is None:
             return False
         seen = {primary_sequence}
 

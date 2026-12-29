@@ -121,6 +121,31 @@ def _outcome_kind(reply):
     return 'fatal'
 
 
+def _retry_backoff_wait(sleep, delay, deadline, check_cancel):
+    """Sleep one retry backoff in Stop-responsive slices.
+
+    Returns True when the absolute deadline clamped the wait to zero/budget,
+    meaning the caller must not dispatch another attempt. Mirrors the original
+    inline bounded wait: Stop is checked before every slice and the wait never
+    runs past the deadline.
+    """
+    waited = 0.0
+    total = delay / 1000
+    clamped = False
+    if deadline is not None:
+        remaining = max(0.0, deadline - time.monotonic())
+        if total > remaining:
+            total = remaining
+            clamped = True
+    while waited < total:
+        if check_cancel is not None:
+            check_cancel()
+        step = min(0.05, total - waited)
+        sleep(step)
+        waited += step
+    return clamped
+
+
 def send_with_retry(fetch, request, *, attempts=3, sleep=time.sleep, check_cancel=None,
                     deadline=None):
     """Retry only typed retryable outcomes of a reviewed read request.
@@ -153,21 +178,7 @@ def send_with_retry(fetch, request, *, attempts=3, sleep=time.sleep, check_cance
             # clamp the wait to the caller's absolute deadline. A clamped wait
             # exhausts the budget: return None instead of re-dispatching in
             # the sliver before the deadline.
-            waited = 0
-            total = delay / 1000
-            clamped = False
-            if deadline is not None:
-                remaining = max(0.0, deadline - time.monotonic())
-                if total > remaining:
-                    total = remaining
-                    clamped = True
-            while waited < total:
-                if check_cancel is not None:
-                    check_cancel()
-                step = min(0.05, total - waited)
-                sleep(step)
-                waited += step
-            if clamped:
+            if _retry_backoff_wait(sleep, delay, deadline, check_cancel):
                 return None
     return reply
 

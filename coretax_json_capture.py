@@ -17,6 +17,7 @@ from pathlib import Path
 import random
 import re
 import stat
+import sys
 import time
 from time import sleep as _sleep
 from urllib.parse import parse_qsl, unquote, urlparse
@@ -2673,6 +2674,15 @@ class _ReviewedGridMixin:
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
 
+def _l3b_history_has_success(observations, url, method, query, seq, history_after):
+    """A finished 200 for the same query between history_after and seq contradicts custody."""
+    earlier = [item for item in observations
+               if item['url'] == url and item['method'] == method
+               and item['request_json'] == query
+               and history_after < item['sequence'] < seq]
+    return any(item['status'] == 200 for item in earlier)
+
+
 class _L3bPacketMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -2693,16 +2703,12 @@ class _L3bPacketMixin:
                 return None
             if matches:
                 seq = matches[0]['sequence']
-                if history_after is not None:
+                if history_after is not None and _l3b_history_has_success(
+                        _scoped_observations(self), url, method, query, seq, history_after):
                     # A retry must only trail failed attempts: an earlier
                     # finished 200 for the same query contradicts the reply
                     # the transport returned and refuses custody.
-                    earlier = [item for item in _scoped_observations(self)
-                               if item['url'] == url and item['method'] == method
-                               and item['request_json'] == query
-                               and history_after < item['sequence'] < seq]
-                    if any(item['status'] == 200 for item in earlier):
-                        return None
+                    return None
                 found = [(req, entry) for req, entry in self._requests.items()
                          if entry['sequence'] == seq]
                 if len(found) != 1:
@@ -3173,6 +3179,13 @@ def _l3b_probe_and_tail(self, *, js, spec, deadline, check_cancel, check, take,
     finally:
         diag['gate'] = gate
         diag['pages'] = pages
+        # Only an exception propagating through the helper leaves the
+        # caller's own gate/pages stale; then diag carries the active
+        # helper gate. A normal return (including a ('stop', ...) tuple)
+        # leaves the caller tuple assignment and later final-phase gates
+        # authoritative.
+        if sys.exc_info()[0] is not None:
+            diag['crossed_exception'] = True
 
 
 class _L3bPagesMixin:
@@ -3336,7 +3349,7 @@ class _L3bPagesMixin:
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
                   'return same(doc,spec) ? reply : null;}')
 
-            diag = {'gate': gate, 'pages': pages}
+            diag = {'gate': gate, 'pages': pages, 'crossed_exception': False}
             status, gate, pages = _l3b_probe_and_tail(
                 self, js=js, spec=spec, deadline=deadline, check_cancel=check_cancel,
                 check=check, take=take, seed_observation=seed_observation, seed=seed,
@@ -3363,9 +3376,10 @@ class _L3bPagesMixin:
                     # Cleanup cannot replace Stop or the original refusal.
                     # Driver exception text may contain private source values.
                     diagnostics.record('corporate.l3b_native_cleanup_failed', level='WARNING')
-            diagnostics.record('corporate.l3b_native_acquisition', pages=(diag['pages'] if diag else pages),
+            helper_crossed = diag is not None and diag.get('crossed_exception')
+            diagnostics.record('corporate.l3b_native_acquisition', pages=(diag['pages'] if helper_crossed else pages),
                                status='COMPLETE' if complete else 'PARTIAL',
-                               l3b_native_gate='verified' if complete else (diag['gate'] if diag else gate),
+                               l3b_native_gate='verified' if complete else (diag['gate'] if helper_crossed else gate),
                                duration_ms=(time.monotonic() - started) * 1000)
 
 _MASA_GRID_GUARD_JS = """(doc, spec) => {

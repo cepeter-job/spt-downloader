@@ -82,6 +82,27 @@ class ApiFixture(Fixture):
         self.initial_raw = wire({'Data': self.source_rows[initial_offset:initial_offset+initial_size],
                                  'TotalRecords': total, 'Index': None})
 
+    def _maybe_fulfill_large_page(self, route, query):
+        """Fulfill a Rows>10 direct/probe page; False lets the size-10 path handle it."""
+        if query['Rows'] <= 10:
+            return False
+        if self.api_mode == 'probe_100_bad' and query['Rows'] == 100 and query['First'] == 0:
+            # A rejected probe: same rows, but a total that cannot
+            # match the verified seed's paged total.
+            route.fulfill(content_type='application/json',
+                body=wire({'Data': self.source_rows[:100], 'TotalRecords': 999}))
+            return True
+        if self.api_mode == 'probe_all_bad':
+            route.fulfill(content_type='application/json',
+                body=wire({'Data': self.source_rows[query['First']:query['First'] + query['Rows']],
+                           'TotalRecords': 999}))
+            return True
+        # A verified probe may ask for a larger page; keep the first rows and total.
+        rows = self.source_rows[query['First']:query['First'] + query['Rows']]
+        route.fulfill(content_type='application/json',
+                      body=wire({'Data': rows, 'TotalRecords': self.total}))
+        return True
+
     def route(self, route):
         req = route.request
         if req.url == GRID and req.header_value('authorization') is not None:
@@ -100,20 +121,8 @@ class ApiFixture(Fixture):
                 return route.fulfill(content_type='application/json',
                                      body=wire({'Data': rows, 'TotalRecords': 12}))
             query = req.post_data_json
-            if query['Rows'] > 10:
-                if self.api_mode == 'probe_100_bad' and query['Rows'] == 100 and query['First'] == 0:
-                    # A rejected probe: same rows, but a total that cannot
-                    # match the verified seed's paged total.
-                    return route.fulfill(content_type='application/json',
-                        body=wire({'Data': self.source_rows[:100], 'TotalRecords': 999}))
-                if self.api_mode == 'probe_all_bad':
-                    return route.fulfill(content_type='application/json',
-                        body=wire({'Data': self.source_rows[query['First']:query['First'] + query['Rows']],
-                                   'TotalRecords': 999}))
-                # A verified probe may ask for a larger page; keep the first rows and total.
-                rows = self.source_rows[query['First']:query['First'] + query['Rows']]
-                return route.fulfill(content_type='application/json',
-                                     body=wire({'Data': rows, 'TotalRecords': self.total}))
+            if self._maybe_fulfill_large_page(route, query):
+                return
             # The size-10 direct path only reads the page beyond the seed.
             return route.fulfill(content_type='application/json', body=self.grid_raw[query['First']])
         if req.url == GRID and self.initial_size != 10:

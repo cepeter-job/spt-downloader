@@ -1272,6 +1272,45 @@ _PATH_SUMMARY_REASONS = frozenset({'exact_match', 'direct_api', 'dom_fallback', 
     'unsupported_date_rendering', 'order_mismatch', 'identifier_mismatch'})
 
 
+def _portal_path_count_source(used, raw_reason, count, fixed_reason):
+    """Count one used_source, validating malformed checkpoint values."""
+    # Malformed checkpoints can carry unhashable values; require a string
+    # before frozenset membership or fixed_reason would raise TypeError.
+    if type(used) is not str or used not in _PATH_SUMMARY_SOURCES:
+        return
+    reason = fixed_reason(raw_reason) if used == 'dom-fallback' else None
+    count(used, reason)
+
+
+def _portal_path_collect_audit(audit, count, fixed_reason):
+    """Aggregate per-entry and per-page used_source counts from the audit list."""
+    for entry in audit:
+        if not isinstance(entry, dict):
+            continue
+        pages = entry.get('metadata_pages')
+        if isinstance(pages, list):
+            # Per-page evidence is authoritative: one record can mix paths.
+            for page in pages:
+                if not isinstance(page, dict):
+                    continue
+                _portal_path_count_source(
+                    page.get('used_source'), page.get('reason'), count, fixed_reason)
+            continue
+        _portal_path_count_source(
+            entry.get('used_source'), entry.get('fallback_reason'), count, fixed_reason)
+
+
+def _portal_path_collect_records(records, count):
+    """Count detail-source usage from run records."""
+    if not isinstance(records, list):
+        return
+    for record in records:
+        detail = record.get('detail_source') if isinstance(record, dict) else None
+        used = detail.get('used') if isinstance(detail, dict) else None
+        if type(used) is str and used in _PATH_SUMMARY_DETAIL:
+            count('detail:' + used)
+
+
 def _portal_path_summary(run):
     """One-line drift report (SCR-2): JSON/DOM usage and fallback gates per source."""
     audit = run.get('audit') if isinstance(run, dict) else None
@@ -1292,35 +1331,9 @@ def _portal_path_summary(run):
             return 'unsupported_metadata'
         return reason if reason in _PATH_SUMMARY_REASONS else 'unsupported_metadata'
 
-    for entry in audit:
-        if not isinstance(entry, dict):
-            continue
-        pages = entry.get('metadata_pages')
-        if isinstance(pages, list):
-            # Per-page evidence is authoritative: one record can mix paths.
-            for page in pages:
-                if not isinstance(page, dict):
-                    continue
-                used = page.get('used_source')
-                # Malformed checkpoints must not crash the summary with a
-                # TypeError from unhashable frozenset membership.
-                if type(used) is str and used in _PATH_SUMMARY_SOURCES:
-                    count(used,
-                          fixed_reason(page.get('reason'))
-                          if used == 'dom-fallback' else None)
-            continue
-        used = entry.get('used_source')
-        if type(used) is str and used in _PATH_SUMMARY_SOURCES:
-            count(used,
-                  fixed_reason(entry.get('fallback_reason'))
-                  if used == 'dom-fallback' else None)
+    _portal_path_collect_audit(audit, count, fixed_reason)
     records = run.get('records') if isinstance(run, dict) else None
-    if isinstance(records, list):
-        for record in records:
-            detail = record.get('detail_source') if isinstance(record, dict) else None
-            used = detail.get('used') if isinstance(detail, dict) else None
-            if type(used) is str and used in _PATH_SUMMARY_DETAIL:
-                count('detail:' + used)
+    _portal_path_collect_records(records, count)
     if not counts:
         return None
     parts = [name + '=' + str(total) for name, total in sorted(counts.items())]

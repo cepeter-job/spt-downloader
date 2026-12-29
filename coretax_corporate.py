@@ -1350,6 +1350,31 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
     return capture.request_observations()
 
 
+def _l3b_probe_shaped(q):
+    return (type(q.get('Rows')) is int and q['Rows'] in (100, 50) and q.get('First') == 0)
+
+
+def _l3b_collect_probe_receipts(receipts):
+    """Split exact owned probe receipts into rejected queries and the adopted query.
+
+    Only receipt-backed outcomes count: adopted is True for the adopted probe,
+    False for a recorded failed attempt. Shape alone never establishes rejection.
+    """
+    rejected, adopted_query = [], None
+    if isinstance(receipts, list):
+        for receipt in receipts:
+            if not isinstance(receipt, dict):
+                continue
+            query = receipt.get('query')
+            if not isinstance(query, dict) or not _l3b_probe_shaped(query):
+                continue
+            if receipt.get('adopted') is True:
+                adopted_query = query
+            elif receipt.get('adopted') is False:
+                rejected.append(query)
+    return rejected, adopted_query
+
+
 def _l3b_initialization_proof(requests, sequences, adopted=None, receipts=None):
     """Separate adopted pages, rejected probes and legacy initialization.
 
@@ -1368,21 +1393,7 @@ def _l3b_initialization_proof(requests, sequences, adopted=None, receipts=None):
     def seq(q):
         return sequences[json.dumps(q, sort_keys=True)]
 
-    def probe_shaped(q):
-        return (type(q.get('Rows')) is int and q['Rows'] in (100, 50) and q.get('First') == 0)
-
-    rejected, adopted_query = [], None
-    if isinstance(receipts, list):
-        for receipt in receipts:
-            if not isinstance(receipt, dict):
-                continue
-            query = receipt.get('query')
-            if not isinstance(query, dict) or not probe_shaped(query):
-                continue
-            if receipt.get('adopted') is True:
-                adopted_query = query
-            elif receipt.get('adopted') is False:
-                rejected.append(query)
+    rejected, adopted_query = _l3b_collect_probe_receipts(receipts)
     if adopted_query is None and isinstance(adopted, dict):
         adopted_query = adopted
     observed_keys = {json.dumps(q, sort_keys=True) for q in requests}
