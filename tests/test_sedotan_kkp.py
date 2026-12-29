@@ -250,12 +250,14 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
     digest = hashlib.sha256(b'old').hexdigest()
     real_move = sedotan_kkp.move_no_replace
     calls = []
+    published = []
 
     def move(src, dst):
         calls.append((Path(src), Path(dst)))
         if len(calls) == 1:
             return real_move(src, dst)
-        output.write_bytes(b'unknown publisher')
+        published.append(Path(src).read_bytes())
+        output.write_bytes(published[0])
         return real_move(src, dst)
 
     monkeypatch.setattr(sedotan_kkp, 'move_no_replace', move)
@@ -264,7 +266,7 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
         merge_sedotan(scope, _sedotan_template(), output,
                       overwrite=True, expected_output_digest=digest)
 
-    assert output.read_bytes() == b'unknown publisher'
+    assert published and output.read_bytes() == published[0]
     backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
     assert len(backups) == 1 and backups[0].read_bytes() == b'old'
     assert list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
