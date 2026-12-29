@@ -29,6 +29,21 @@ qualify, the result contains only the template layout, formulas, and labels for 
 The worker writes a new workbook, keeps the source files and template, and reuses the
 template's styles, table slots, and calculations. In the WP/Pemeriksa layout, source amounts
 go into the WP schedules and existing Pemeriksa formulas calculate from those inputs.
+An existing destination is not replaced by default. The desktop GUI asks for explicit
+default-no overwrite consent and binds the decision to the existing file's SHA-256. The
+worker refuses protected `resume.xlsx`, `MPN_<year>.xlsx`, and `SPT_*.xlsx` inputs even after
+consent. Authorized publication uses a private staging backup and write-ahead replacement
+journal. Rollback never deletes the installed replacement before verified old-output
+restoration: it renames the replacement into the journaled staged slot and restores the
+backup at the destination. Rollback and restart recovery hold and reverify the old output
+under Windows deny-write/delete custody through staged-slot and journal cleanup. A failed
+open or verification keeps the staged replacement and journal. If backup custody is lost
+before restoration, the replacement is reinstated at the destination when possible and
+otherwise retained in the private journaled slot. Recovery runs under an exclusive parent lock
+and held directory guard before ordinary destination admission, accepts only fixed
+journal-owned staging, backup, and staged children, reconciles committed, displaced,
+partial-move, or rolled-back transactions by exact file identity and digest, and fails closed
+while retaining files on an unknown, missing, or swapped consented target.
 The year-end PPN comparison requires a numeric December balance and does not use earlier
 months in its place. An admitted Badan return can still supply WP Induk values if L1-D is
 absent or lacks required amounts. Each account subtotal requires numeric inputs in its
