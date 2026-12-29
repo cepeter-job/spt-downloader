@@ -57,7 +57,9 @@ def test_design_b_scope_change_refuses_delayed_result(shell):
 
     view.case_picker.current(1)
     view.case_picker.event_generate('<<ComboboxSelected>>')
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'})
     view.set_results('Synthetic A/2025', {'spt': 'receipt'}, generation=generation)
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'}, generation=view.results_generation)
     assert view.year.get() == ''
     assert view.download_buttons['spt'].instate(['disabled'])
     assert view.open_button.instate(['disabled'])
@@ -68,6 +70,7 @@ def test_design_b_scope_change_refuses_delayed_result(shell):
     view.set_results('Synthetic B/2025', {'spt': 'receipt'}, generation=view.results_generation)
     assert view.open_button.instate(['!disabled'])
     view.set_cases(cases[:1], partial=False)
+    view.set_results('Synthetic B/2025', {'spt': 'receipt'})
     assert view.open_button.instate(['disabled'])
     assert view.download_buttons['spt'].instate(['disabled'])
 
