@@ -25,14 +25,17 @@ _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
 _NEXT = 'csm-my-cases-list-grid p-paginator button.p-paginator-next'
 _TIMEOUT_MS = 12_000
 _MAX_PAGE_BYTES = 1024 * 1024
-_OWNER_HEADER = 'x-spt-case-document'
-_DISPATCH_HEADER = 'x-spt-case-dispatch'
+_REQUEST_TAG = 'SPT-CASE/1 '
+_MAX_REQUEST_BYTES = 4096
 # Tag only inspected grid POSTs, before the portal can issue its first request.
-# The route holds natural POSTs and strips both local headers from the one forwarded read.
-_MARK_DOCUMENT = '''({pageUrl, listUrl, key, header}) => {
+# Strip the prefix at the route so the browser's headers and original JSON bytes stay intact.
+_MARK_DOCUMENT = r'''({pageUrl, listUrl, key, tag}) => {
     if (window !== window.top || location.href !== pageUrl) return;
     const owner = crypto.randomUUID();
     Object.defineProperty(document, key, {value: owner});
+    const tagged = (body, dispatch, correlation) => typeof body === 'string'
+        ? `${tag}${owner} ${dispatch} ${correlation}\n${body}`
+        : body;
     const matches = (method, url) => String(method).toUpperCase() === 'POST' &&
         new URL(String(url), location.href).href === listUrl;
     const fetch = window.fetch;
@@ -40,29 +43,39 @@ _MARK_DOCUMENT = '''({pageUrl, listUrl, key, header}) => {
         const request = input instanceof Request ? input : null;
         if (!matches(init?.method ?? request?.method ?? 'GET', request?.url ?? input))
             return fetch.apply(this, arguments);
-        const headers = new Headers(init?.headers ?? request?.headers);
-        headers.set(header, owner);
-        return fetch.call(this, input, {...init, headers});
+        const correlation = new Headers(init?.headers ?? request?.headers).get('x-correlation-id') ?? '';
+        const body = tagged(init?.body, init?.[key] ?? '', correlation);
+        return fetch.call(this, input, {...init, body});
     };
     const xhr = XMLHttpRequest.prototype;
     const open = xhr.open, send = xhr.send, setHeader = xhr.setRequestHeader;
-    const listRequests = new WeakSet();
+    const listRequests = new WeakMap();
     xhr.open = function(method, url) {
         open.apply(this, arguments);
-        if (matches(method, url)) listRequests.add(this);
+        if (matches(method, url)) listRequests.set(this, {correlation: null});
         else listRequests.delete(this);
     };
-    xhr.send = function() {
-        if (listRequests.has(this)) setHeader.call(this, header, owner);
-        return send.apply(this, arguments);
+    xhr.setRequestHeader = function(name, value) {
+        setHeader.apply(this, arguments);
+        const mark = listRequests.get(this);
+        if (mark && String(name).toLowerCase() === 'x-correlation-id') {
+            const correlation = String(value).trim();
+            mark.correlation = mark.correlation === null ? correlation : `${mark.correlation}, ${correlation}`;
+        }
+    };
+    xhr.send = function(body) {
+        const mark = listRequests.get(this);
+        if (!mark) return send.apply(this, arguments);
+        return send.call(this, tagged(body, '', mark.correlation ?? ''));
     };
 }'''
 _START_READ = '''(doc, args) => {
     if (doc !== document) throw new Error('Case document changed');
     const state = {controller: new AbortController(), result: null};
     const read = (''' + CORETAX_BROWSER_REQUEST_ABORTABLE + ''');
-    state.pending = read(args, state.controller).then(result => state.result = result,
-                                                    () => state.result = {error: 'transport'});
+    const fetchCase = (url, init) => window.fetch(url, {...init, [args.documentKey]: args.dispatchId});
+    state.pending = read(args, state.controller, fetchCase).then(result => state.result = result,
+                                                               () => state.result = {error: 'transport'});
     return state;
 }'''
 
@@ -124,15 +137,32 @@ def _reject_json_constant(_):
     raise MyCasesError('Case list contains a non-JSON number')
 
 
+def _decode_case_json(raw):
+    return json.loads(raw, object_pairs_hook=lambda pairs: strict_object_pairs(
+        pairs, lambda: MyCasesError('Case list contains a duplicate JSON key')),
+        parse_constant=_reject_json_constant)
+
+
+def _split_tagged_request(raw):
+    if not isinstance(raw, bytes) or len(raw) > _MAX_REQUEST_BYTES:
+        raise MyCasesError('Case list request has no bounded local marker')
+    marker, _, original = raw.partition(b'\n')
+    match = re.fullmatch(
+        re.escape(_REQUEST_TAG.encode('ascii')) + rb'([a-f0-9-]{36}) ([a-f0-9]{32})? ([A-Za-z0-9_.:-]{0,128})',
+        marker)
+    if match is None or not original:
+        raise MyCasesError('Invalid case list request marker')
+    owner, dispatch, correlation = (value.decode('ascii') for value in match.groups(b''))
+    return owner, dispatch, correlation, original
+
+
 def _response_page(response):
     status, raw = response.get('status'), response.get('raw')
     if status in (401, 403):
         raise AuthBlocked('Coretax refused access to the case list')
     if status != 200 or not isinstance(raw, str):
         raise MyCasesError('Coretax did not return a bounded case list')
-    payload = json.loads(raw, object_pairs_hook=lambda pairs: strict_object_pairs(
-        pairs, lambda: MyCasesError('Case list contains a duplicate JSON key')),
-        parse_constant=_reject_json_constant)
+    payload = _decode_case_json(raw)
     if not isinstance(payload, dict) or payload.get('IsSuccessful') is not True:
         raise MyCasesError('Coretax did not confirm the case list')
     data = payload.get('Payload')
@@ -141,14 +171,14 @@ def _response_page(response):
     return data.get('TotalRecords'), data.get('Data')
 
 
-def _bounded_response(document, body, correlation, check_cancel, *, dispatch_id=''):
+def _bounded_response(document, body, correlation, check_cancel, *, dispatch_id='', document_key=''):
     check_cancel()
     deadline = time.monotonic() + _TIMEOUT_MS / 1000
     state = document.evaluate_handle(_START_READ, {
         'origin': CORETAX_ORIGIN, 'documentUrl': _PAGE_URL, 'path': _LIST_URL,
         'tokenPrefix': CORETAX_SESSION_PREFIX, 'method': 'POST', 'body': body,
         'rawResponse': True, 'maxChars': _MAX_PAGE_BYTES, 'timeoutMs': _TIMEOUT_MS,
-        'correlationId': correlation, 'localCaseDispatch': dispatch_id,
+        'correlationId': correlation, 'dispatchId': dispatch_id, 'documentKey': document_key,
     })
     try:
         while True:
@@ -180,6 +210,7 @@ class _CaseGrid:
         self.invalid = False
         self.first = None
         self.held = None
+        self.correlation = ''
         self.dispatch_id = None
         self.forwarded = False
 
@@ -211,27 +242,24 @@ class _CaseGrid:
     def _accept(self, route):
         self.check()
         request = route.request
-        headers = request.headers
-        owner = headers.get(_OWNER_HEADER)
-        if (self.first is None or not self.committed or not owner or request.url != _LIST_URL
+        if (self.first is None or not self.committed or request.url != _LIST_URL
                 or request.method != 'POST' or request.frame != self.page.main_frame
                 or self.page.url != _PAGE_URL or request.redirected_from is not None
                 or request.resource_type not in ('xhr', 'fetch')):
             raise MyCasesError('Unsupported case list request')
+        owner, dispatch_id, correlation, original = _split_tagged_request(request.post_data_buffer)
         if self.document_id is not None and owner != self.document_id:
             raise MyCasesError('Case list request is from another document')
-        dispatch_id = headers.get(_DISPATCH_HEADER)
-        body = request.post_data_json
-        if self.held is None and dispatch_id is None and body == _request_body(self.first, []):
+        body = _decode_case_json(original.decode('utf-8'))
+        if self.held is None and not dispatch_id and body == _request_body(self.first, []):
             self.held = route
             self.document_id = owner
-        elif (self.held is not None and not self.forwarded and self.dispatch_id is not None
-              and dispatch_id == self.dispatch_id and body == _filtered_body(self.first)):
+            self.correlation = correlation
+        elif (self.held is not None and not self.forwarded and dispatch_id == self.dispatch_id
+              and correlation == self.correlation and body == _filtered_body(self.first)):
             self.forwarded = True
-            forwarded_headers = request.all_headers()
             self.check_document()
-            route.fallback(headers={key: value for key, value in forwarded_headers.items()
-                                    if key not in (_OWNER_HEADER, _DISPATCH_HEADER)})
+            route.fallback(post_data=original)
         else:
             raise MyCasesError('Ambiguous case list requests')
 
@@ -265,12 +293,9 @@ class _CaseGrid:
                 self.check_document()
                 self.page.locator(_NEXT).click(timeout=_TIMEOUT_MS)
             self._wait_for_request()
-            correlation = self.held.request.headers.get('x-correlation-id', '')
-            if correlation and not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', correlation):
-                raise MyCasesError('Invalid case list correlation header')
             self.dispatch_id = uuid4().hex
-            response = _bounded_response(self.document, _filtered_body(first), correlation,
-                                         self.check_document, dispatch_id=self.dispatch_id)
+            response = _bounded_response(self.document, _filtered_body(first), self.correlation,
+                                         self.check_document, dispatch_id=self.dispatch_id, document_key=self.key)
             self.check()
             result = _response_page(response)
             self.check_document()
@@ -293,7 +318,7 @@ class _CaseGrid:
 
 def _read_live(page, check_cancel):
     grid = _CaseGrid(page, check_cancel)
-    config = json.dumps({'pageUrl': _PAGE_URL, 'listUrl': _LIST_URL, 'key': grid.key, 'header': _OWNER_HEADER})
+    config = json.dumps({'pageUrl': _PAGE_URL, 'listUrl': _LIST_URL, 'key': grid.key, 'tag': _REQUEST_TAG})
     page.add_init_script(f'({_MARK_DOCUMENT})({config})')
     navigation, intercept = grid.on_navigation, grid.intercept
     page.on('framenavigated', navigation)

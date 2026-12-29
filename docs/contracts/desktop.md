@@ -124,9 +124,12 @@ The worker opens `/case-management/id-ID/my-cases`, applies exact filters
 to each observed list POST, and uses the same document's authenticated
 transport for `/casemanagement/api/caselist/mycases`. Each natural request
 must belong to the pinned document. The worker forwards only its uniquely
-marked read, strips the local markers before dispatch, and rechecks document
-ownership before supplying the response to the grid. Navigation, including
-a reload at the same URL, and competing list requests invalidate the refresh.
+marked read. It removes the local prefix from the body and forwards the exact
+JSON bytes used to compute the request checksum. The browser sends its own
+headers; the worker never reads Authorization or Cookie headers. The worker
+rechecks document ownership before supplying the response to the grid.
+Navigation, including a reload at the same URL, and competing list requests
+invalidate the refresh.
 The worker streams up to 1 MiB
 per page with a read deadline and honors Stop during the read. It rejects
 access refusals, invalid UTF-8, and ambiguous JSON. The exact `CaseStatus`

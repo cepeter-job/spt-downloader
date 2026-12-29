@@ -48,11 +48,32 @@ def test_refresh_accepts_verified_empty_result():
     }
 
 
+class _CaseRequestWithoutHeaders:
+    def __init__(self, request):
+        self._request = request
+
+    def __getattr__(self, name):
+        if name in ("headers", "all_headers", "headers_array", "header_value"):
+            raise ValueError("Case refresh requested browser headers")
+        return getattr(self._request, name)
+
+
 @pytest.mark.parametrize("transport", ["fetch", "xhr"])
-def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, transport):
+def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, monkeypatch, transport):
     cases = importlib.import_module("spt_desktop.my_cases")
+    original_intercept = cases._CaseGrid.intercept
+
+    def deny_worker_header_access(grid, route):
+        original_intercept(grid, SimpleNamespace(
+            request=_CaseRequestWithoutHeaders(route.request), abort=route.abort,
+            fallback=route.fallback, fulfill=route.fulfill,
+        ))
+
+    monkeypatch.setattr(cases._CaseGrid, "intercept", deny_worker_header_access)
     seen = []
     with isolated_context(browser) as context:
+        context.add_cookies([{"url": cases.CORETAX_ORIGIN, "name": "synthetic_session",
+                              "value": "owned", "httpOnly": True, "secure": True}])
         page = context.new_page()
 
         def serve(route):
@@ -92,10 +113,12 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, t
                 """.replace("TRANSPORT", json.dumps(transport)))
             elif request.url == cases._LIST_URL:
                 body = request.post_data_json
-                seen.append((body, request.headers.get("x-correlation-id"),
-                             request.header_value("authorization") is not None,
-                             request.headers.get("x-dgt-code") is not None,
-                             not any(key.startswith("x-spt-case-") for key in request.headers)))
+                headers = request.all_headers()
+                seen.append((request.post_data, headers.get("x-correlation-id"),
+                             headers.get("authorization") == "Bearer synthetic",
+                             headers.get("cookie") == "synthetic_session=owned",
+                             headers.get("x-dgt-code") is not None,
+                             not any(key.startswith("x-spt-case-") for key in headers)))
                 rows = [_source_row(f"TEST-{i:03d}") for i in range(body["First"], min(11, body["First"] + 10))]
                 route.fulfill(json={"IsSuccessful": True, "Payload": {"Data": rows, "TotalRecords": 11}})
             else:
@@ -117,9 +140,10 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, t
         {"PropertyName": "CaseStatus", "Value": "In Progress",
          "MatchMode": "equals", "CaseSensitive": True, "AsString": False},
     ]
-    assert seen == [({"First": first, "Rows": 10, "SortField": "", "SortOrder": 1,
-                      "Filters": expected_filters, "LanguageId": "id-ID"},
-                     "synthetic", True, True, True) for first in (0, 10)]
+    assert seen == [(json.dumps({"First": first, "Rows": 10, "SortField": "", "SortOrder": 1,
+                                "Filters": expected_filters, "LanguageId": "id-ID"},
+                               ensure_ascii=False, separators=(",", ":")),
+                     "synthetic", True, True, True, True) for first in (0, 10)]
     assert result["partial"] is False
     assert [row[2] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(11)]
 

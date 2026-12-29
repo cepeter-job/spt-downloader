@@ -66,7 +66,6 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
     const headers = {'Accept': 'application/json, text/plain, */*', 'Authorization': type + ' ' + token,
                      'request_from': location.href};
     if (request.correlationId) headers['X-Correlation-Id'] = request.correlationId;
-    if (request.localCaseDispatch) headers['X-SPT-Case-Dispatch'] = request.localCaseDispatch;
     const language = document.cookie.split('; ').find(item => item.startsWith('selectedLanguage='));
     if (language) headers.languageId = language.slice('selectedLanguage='.length);
     let body;
@@ -191,7 +190,7 @@ _CORETAX_BROWSER_REQUEST_BODY = r"""
 
 # The body keeps the arrow function's own closing brace, so no suffix is added.
 CORETAX_BROWSER_REQUEST = 'async (request) => { const controller = new AbortController();' + _CORETAX_BROWSER_REQUEST_BODY
-CORETAX_BROWSER_REQUEST_ABORTABLE = 'async (request, controller) => {' + _CORETAX_BROWSER_REQUEST_BODY
+CORETAX_BROWSER_REQUEST_ABORTABLE = 'async (request, controller, fetch) => {' + _CORETAX_BROWSER_REQUEST_BODY
 
 # Bounded in-page fan-out of the same reviewed transport. Every element keeps
 # the full single-request guards (origin, token, timeout, size, redirect);
