@@ -151,10 +151,11 @@ def _delete_owned(path, expected_state):
     if sys.platform == 'win32':
         delete_verified(path, expected_state)
         return
-    with locked_file(path):
-        if _fingerprint(path) != expected_state:
-            raise ValueError('Sedotan recovery file identity or bytes changed before deletion')
-        path.unlink()
+    # Portable CI has no native delete custody. Match profile_lifecycle's
+    # checked inventory fallback; production Windows uses delete_verified above.
+    if _fingerprint(path) != expected_state:
+        raise ValueError('Sedotan recovery file identity or bytes changed before deletion')
+    path.unlink()
 
 
 def _validate_journal_location(parent, journal_path):
