@@ -481,6 +481,64 @@ def test_post_commit_lock_failure_keeps_installed_output(tmp_path, monkeypatch):
     assert not list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
 
 
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Native rollback deletion and TOCTOU custody boundary')
+@pytest.mark.parametrize('mutation', ['remove', 'change'])
+def test_rollback_backup_custody_race_retains_installed_replacement(
+        tmp_path, monkeypatch, mutation):
+    from spt_desktop import sedotan_kkp
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+
+    real_verify = sedotan_kkp._verify_staged
+    verify_calls = []
+    installed_bytes = []
+
+    def fail_after_installed_verify(stream, workbook):
+        real_verify(stream, workbook)
+        verify_calls.append(True)
+        if len(verify_calls) == 2:
+            installed_bytes.append(output.read_bytes())
+            raise ValueError('Synthetic installed verification failure')
+
+    monkeypatch.setattr(sedotan_kkp, '_verify_staged', fail_after_installed_verify)
+
+    real_assert = sedotan_kkp._assert_backup_custody
+
+    def mutate_backup_after_precheck(backup, old_state):
+        real_assert(backup, old_state)
+        backup_path = Path(backup)
+        if mutation == 'remove':
+            backup_path.unlink()
+        else:
+            backup_path.write_bytes(b'changed backup')
+
+    monkeypatch.setattr(sedotan_kkp, '_assert_backup_custody', mutate_backup_after_precheck)
+
+    with pytest.raises(ValueError, match='Verified Sedotan backup is unavailable'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
+
+    assert installed_bytes and installed_bytes[0] != b'old'
+    replacement = installed_bytes[0]
+    recoverable = []
+    if output.exists() and output.read_bytes() == replacement:
+        recoverable.append(output)
+    for slot in tmp_path.glob('.spt-merge-*/result.xlsx'):
+        if slot.read_bytes() == replacement:
+            recoverable.append(slot)
+    assert recoverable, 'installed replacement was deleted after backup custody race'
+    assert list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
+
+
 def test_partial_first_move_retains_duplicate_and_journal(tmp_path, monkeypatch):
     from spt_desktop.sedotan_kkp import merge_sedotan
 

@@ -287,10 +287,12 @@ def _recovery_restore(job):
     if not (job.output_fp is None and job.backup_fp == job.old_state
             and job.state in ('prepared', 'displaced', 'installed')):
         return False
-    _recovery_delete_staged(job)
+    # Restore and verify the old output before discarding the staged replacement.
+    # Deleting first could leave no recoverable workbook if backup custody changes.
     move_no_replace(job.backup, job.output)
     if _fingerprint(job.output) != job.old_state:
         raise ValueError('Recovered Sedotan output differs from its backup')
+    _recovery_delete_staged(job)
     _delete_owned(job.journal_path, _fingerprint(job.journal_path))
     _release_empty_staging(job.held, job.directories, job.staging)
     raise InterruptedError('Interrupted Sedotan replacement was rolled back; re-run the merge')
@@ -619,35 +621,83 @@ def _assert_backup_custody(backup, old_state):
         raise ValueError('Verified Sedotan backup is unavailable; recovery retained')
 
 
-def _restore_verified_backup(output, backup, journal_path, old_state):
+def _move_installed_to_recovery_slot(output, staged, new_state):
+    from spt_desktop.output import _fingerprint
+
+    move_no_replace(output, staged)
+    if not staged.is_file() or _fingerprint(staged) != new_state:
+        raise ValueError('Sedotan replacement recovery slot identity changed; recovery retained')
+
+
+def _reinstate_replacement(output, staged, new_state):
+    from spt_desktop.output import _fingerprint
+
+    if output.exists():
+        return False
+    try:
+        move_no_replace(staged, output)
+        return output.is_file() and _fingerprint(output) == new_state
+    except (OSError, ValueError):
+        return False
+
+
+def _restore_verified_backup(output, backup, journal_path, old_state,
+                             replacement_slot=None, replacement_state=None):
     from spt_desktop.output import _fingerprint
 
     _assert_backup_custody(backup, old_state)
     move_no_replace(backup, output)
     if _fingerprint(output) != old_state:
         raise ValueError('Recovered Sedotan output differs from its backup')
-    try:
-        _delete_owned(journal_path, _fingerprint(journal_path))
-    except (OSError, ValueError):
-        # The restored output is usable; leave the journal for locked cleanup retry.
-        pass
+
+    replacement_retained = False
+    if replacement_slot is not None:
+        try:
+            if _fingerprint(replacement_slot) != replacement_state:
+                raise ValueError('Retained Sedotan replacement identity changed; recovery retained')
+            _delete_owned(replacement_slot, replacement_state)
+        except (OSError, ValueError):
+            # Old output is restored and verified. Keep the failed replacement
+            # and its journal for restart recovery; do not delete the journal
+            # while recovery evidence remains.
+            replacement_retained = True
+
+    if not replacement_retained:
+        try:
+            _delete_owned(journal_path, _fingerprint(journal_path))
+        except (OSError, ValueError):
+            # The restored output is usable; leave the journal for locked cleanup retry.
+            pass
+    return replacement_retained
 
 
-def _rollback_failed_install(output, backup, journal_path, old_state, new_state):
+def _rollback_failed_install(output, backup, staged, journal_path, old_state, new_state):
     from spt_desktop.output import _fingerprint
 
-    current = None
-    if output.exists():
-        current = _fingerprint(output)
+    current = _fingerprint(output) if output.exists() else None
     if current is not None and current != new_state:
         raise ValueError('Concurrent output blocks Sedotan rollback; recovery retained')
-    # Verify the old backup before removing the only installed replacement.
+
+    # Check backup custody before moving the only installed replacement. The
+    # move is a rename to the journaled private staged slot, never a deletion.
     _assert_backup_custody(backup, old_state)
+    moved_aside = False
     if current == new_state:
-        _delete_owned(output, new_state)
-    if output.exists():
-        raise ValueError('Sedotan rollback could not remove the installed output; recovery retained')
-    _restore_verified_backup(output, backup, journal_path, old_state)
+        _move_installed_to_recovery_slot(output, staged, new_state)
+        moved_aside = True
+
+    try:
+        _restore_verified_backup(
+            output, backup, journal_path, old_state,
+            replacement_slot=staged if moved_aside else None,
+            replacement_state=new_state if moved_aside else None)
+    except BaseException:
+        if moved_aside and not output.exists():
+            # The backup disappeared or changed before its move, so old output
+            # restoration did not start. Put the exact replacement back at the
+            # visible path; if that fails it remains in the journaled slot.
+            _reinstate_replacement(output, staged, new_state)
+        raise
 
 
 def _finish_publish_staging(held, staging, cleanup, journal_path):
@@ -710,7 +760,7 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
         cleanup = True
     except BaseException:
         if phase.rollback_allowed(old_moved, installed):
-            _rollback_failed_install(output, backup, journal_path, old_state, new_state)
+            _rollback_failed_install(output, backup, staged, journal_path, old_state, new_state)
             cleanup = True
         raise
     finally:

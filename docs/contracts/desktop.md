@@ -52,7 +52,9 @@ An existing destination requires explicit default-no overwrite confirmation show
 file and folder. The worker verifies the consented file digest and identity, refuses a missing
 or changed consented destination, refuses resume, MPN, and `SPT_*.xlsx` source workbooks even
 with consent, and uses exclusive guarded recovery plus a private journal for an authorized
-replaced file, retaining backups and failing closed on conflict. The worker reports whether it published with or without
+replaced file. Failed rollback moves the replacement to a journaled private slot and restores
+the verified old output before discarding it; lost backup custody leaves a recoverable
+workbook, and conflicts fail closed. The worker reports whether it published with or without
 verified MPN. Both successful outcomes can open the workbook on **Yes**. An unusable MPN
 produces a separate error.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
