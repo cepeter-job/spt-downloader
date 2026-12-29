@@ -57,11 +57,24 @@ Payment detail starts at `MPN!B121` and preserves the 15 source columns in order
 Amounts that cannot be represented exactly as Excel numbers stay literal and
 suppress nominal totals. Category totals use literal KAP, accounting type,
 accounting detail, and period. Cross-year detail and payments with no supported
-classification remain visible under `Tidak dialokasikan`. KAP `411127` does not
-identify the owning SPT. The workbook keeps the payment unallocated and leaves
-both PPh 26 MPN amounts blank for every month in its detail period within the
-selected year, including both endpoints of a multi-month period. Annual
-totals and comparisons that depend on those blank amounts also stay blank.
+classification remain visible under `Tidak dialokasikan`.
+
+For a KAP `411127` (PPh Pasal 26) SPT setoran (`TaxReturn`, detail `N`/`A`), the
+worker parses the three-digit Kode Jenis Setoran (KJS) from the structured
+`Nomor Transaksi`, whose digits are `KAP(6) + KJS(3) + masa(8) + nomor`, and only
+when the embedded KAP equals the literal row KAP. KJS `100` is PPh 26 from SPT
+Masa PPh Pasal 21/26 and books to `PPh 26 SPT 21/26`; KJS `110` is PPh 26 selain
+PPh Pasal 21/26 from SPT Masa Unifikasi and books to `PPh 26 Unifikasi` (PER-10/PJ/2024
+KAP-KJS book, p. 11). Non-SPT KJS (`300` tagihan/ketetapan; `500`, `520`, `521`
+pengungkapan and sanksi), unstructured or KAP-mismatched transaction numbers,
+non-TaxReturn rows, and a period that is not one exact monthly code still resolve
+to `Tidak dialokasikan`. The overlap guard therefore leaves both PPh 26 MPN
+amounts blank for every month covered by an ambiguous or multi-month 411127
+detail period within the selected year, including both endpoints; annual totals
+and comparisons that depend on those blank amounts also stay blank. Rows already
+reconciled through MPN detail (the B-1/DBP/Faktur PPN LN match and the
+`CF`/`AIP`/`BT`/`NOTC` adjustment and notice codes) keep their existing
+provenance and are not re-defaulted by the KJS rule.
 
 The WP/Pemeriksa layout also appends reconciliation sections to Induk, Badan,
 PPh 21, PPh 23, PPh 4(2), PPh 26, and PPN. The legacy layout receives the MPN sheet.
@@ -69,6 +82,9 @@ MPN stays separate from the `Sumber` SPT counts. A PPN LN payment links to `Fakt
 only on a unique one-to-one match of month, literal reference, and numeric PPN
 amount with the source debit sign reversed. Unmatched payments remain visible
 for review. The worker reads back the MPN and appended schedules before publishing.
+Badan review cells such as `D100` wrap their arithmetic in numeric guards
+(`COUNT(...)`/`ISNUMBER`) and stay blank until the required inputs are present,
+so a missing examiner value publishes a blank review cell instead of `#VALUE!`.
 
 ## Corporate approved templates, controls and footer bindings
 

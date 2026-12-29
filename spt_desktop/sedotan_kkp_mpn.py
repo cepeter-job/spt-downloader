@@ -1,5 +1,6 @@
 """Verified MPN inputs and the offline KKP reconciliation schedules."""
 
+import re
 from collections import Counter, defaultdict
 from copy import copy
 from datetime import date, datetime
@@ -33,6 +34,15 @@ _OTHER = {
     ('411126', 'Adjustment', 'AIP'): 'PPh Badan AIP',
     ('411121', 'TaxNotice', 'NOTC'): 'Tagihan pajak',
     ('411618', 'Adjustment', 'BT'): 'Deposit BT',
+}
+# Structured Nomor Transaksi: KAP(6) + KJS(3) + masa DDMMYYYY(8) + nomor(1-3).
+_TRANSACTION_NUMBER = re.compile(r'^(\d{6})(\d{3})(\d{8})(\d{1,3})$')
+# KAP 411127 PPh Pasal 26 return family by Kode Jenis Setoran (KJS), per the
+# KAP-KJS book (PER-10/PJ/2024 era) p.11. KJS 300/500/520/521 are non-SPT
+# tagihan/ketetapan/pengungkapan and intentionally have no SPT owner here.
+_PPH26_KJS_CATEGORY = {
+    '100': 'PPh 26 SPT 21/26',
+    '110': 'PPh 26 Unifikasi',
 }
 _STYLE_FIELDS = ('font', 'fill', 'border', 'alignment', 'number_format', 'protection')
 
@@ -76,11 +86,36 @@ def _month_code(row, year):
     return month if code == _period_code(year, month) else None
 
 
+def _pph26_owner(row, code):
+    """Return the PPh 26 return family for a KAP 411127 SPT setoran.
+
+    The structured Nomor Transaksi embeds KAP(6) + KJS(3) + masa(8) + nomor.
+    KJS 100 is PPh 26 from SPT Masa PPh Pasal 21/26 and KJS 110 is PPh 26
+    selain PPh Pasal 21/26 from SPT Masa Unifikasi. Unstructured numbers, KAP
+    mismatches and non-SPT KJS (tagihan, ketetapan, pengungkapan) return None
+    so the row stays unallocated and the overlap guard keeps both schedules
+    blank for an ambiguous period.
+    """
+    number = row.get('transaction_number')
+    if not isinstance(number, str):
+        return None
+    match = _TRANSACTION_NUMBER.match(number.strip())
+    if match is None or match.group(1) != str(code).strip():
+        return None
+    return _PPH26_KJS_CATEGORY.get(match.group(2))
+
+
 def _category(row, year):
     code = row['revenue_code']
-    # KAP 411127 alone does not identify which SPT owns the payment.
-    category = (_RETURNS.get(code) if _tax_return(row)
-                else _OTHER.get((code, row['accounting_type'], row['accounting_detail'])))
+    if _tax_return(row):
+        category = _RETURNS.get(code)
+        if category is None and code == '411127':
+            # KAP 411127 alone does not identify which SPT owns the payment;
+            # the embedded KJS names SPT 21/26 vs Unifikasi, and anything the
+            # code book does not map to an SPT setoran stays unallocated.
+            category = _pph26_owner(row, code)
+    else:
+        category = _OTHER.get((code, row['accounting_type'], row['accounting_detail']))
     if not row['period_code'].endswith(str(year)):
         return _UNALLOCATED
     if category in ('PPh Badan AIP', 'PPh Badan setoran', 'Tagihan pajak', 'Deposit BT'):

@@ -112,3 +112,58 @@ def test_mpn_b1_match_requires_unique_period_reference_and_amount(
     payments = [{'period_code': '01012025', 'reference': 'ID-1', 'amount': '-1250.50'}] * payment_count
 
     assert _b1_links(sheet, 6, 8, enumerate(payments, 121), 2025) == ({121: 6} if matched else {})
+
+
+# Structured synthetic Nomor Transaksi; the January masa and test sequence
+# are fixtures and do not identify a real taxpayer transaction.
+@pytest.mark.parametrize(('number', 'expected'), [
+    ('4111271100101202580', 'PPh 26 Unifikasi'),
+    ('4111271000101202580', 'PPh 26 SPT 21/26'),
+])
+def test_pph26_setoran_kjs_owner(number, expected):
+    from spt_desktop.sedotan_kkp_mpn import _category
+
+    row = {
+        'revenue_code': '411127',
+        'accounting_type': 'TaxReturn',
+        'accounting_detail': 'N',
+        'period_code': '01012025',
+        'transaction_number': number,
+    }
+    assert _category(row, 2025) == expected
+
+
+# Unstructured number, non-SPT KJS (300/521), embedded-KAP mismatch, unknown KJS.
+@pytest.mark.parametrize('number', [
+    '0000000000000007',
+    '4111273000101202580',
+    '4111275210101202580',
+    '4111211100101202580',
+    '4111279990101202580',
+])
+def test_pph26_unresolved_kjs_stays_unallocated(number):
+    from spt_desktop.sedotan_kkp_mpn import _category
+
+    row = {
+        'revenue_code': '411127',
+        'accounting_type': 'TaxReturn',
+        'accounting_detail': 'N',
+        'period_code': '01012025',
+        'transaction_number': number,
+    }
+    assert _category(row, 2025) == 'Tidak dialokasikan'
+
+
+def test_pph26_kjs_owner_still_requires_single_month_period():
+    from spt_desktop.sedotan_kkp_mpn import _category
+
+    # KJS 110 names the Unifikasi family, but a multi-month/range period code
+    # is not one exact monthly code; the overlap guard keeps it unallocated.
+    row = {
+        'revenue_code': '411127',
+        'accounting_type': 'TaxReturn',
+        'accounting_detail': 'N',
+        'period_code': '01032025',
+        'transaction_number': '4111271100103202580',
+    }
+    assert _category(row, 2025) == 'Tidak dialokasikan'
