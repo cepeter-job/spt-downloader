@@ -758,6 +758,9 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp_ews_upload.auth">Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.</string>
   <string id="worker.kkp_ews_upload.progress">KKP EWS terunggah {verified}/{total}.</string>
   <string id="worker.kkp_ews_upload.complete">Unggahan KKP EWS selesai.</string>
+  <string id="worker.kkp_ews_upload.complete_path_unavailable">Unggahan KKP EWS selesai. Folder lokal tidak dapat diverifikasi.</string>
+  <string id="worker.kkp_ews_upload.partial_path_unavailable">Status unggahan KKP EWS belum tuntas ({verified}/{total} terkonfirmasi). Folder lokal tidak dapat diverifikasi. Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>
+  <string id="worker.kkp_ews_upload.unconfirmed_path_unavailable">Folder lokal tidak dapat diverifikasi. Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>
   <string id="worker.kkp_ews_upload.partial">Sebagian KKP EWS sudah terunggah ({verified}/{total}), tetapi sebagian gagal. Periksa status EWS.</string>
   <string id="worker.kkp_ews_upload.partial_cancelled">Unggahan KKP EWS dihentikan setelah {verified}/{total} file terunggah. Periksa status EWS sebelum mengunggah ulang.</string>
   <string id="worker.kkp_ews_upload.partial_uncertain">Status unggahan KKP EWS tidak dapat dipastikan ({verified}/{total} terkonfirmasi). Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>

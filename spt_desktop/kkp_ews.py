@@ -31,7 +31,7 @@ from .kkp_monitor import _MAX_CASE_ROWS, read_monitor, write_monitor as _write_m
 from .kkp_plan import TAXES, format_period_label
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, KKP_EWS_OUTPUT_FOLDER, kkp_ews_case_parts,
                     downloads_folder, kkp_ews_output, kkp_ews_scope, safe_taxpayer_name,
-                     publication_folder, reject_windows_device_component)
+                     held_storage_folder, reject_windows_device_component)
 
 
 _MAX_MYTASK_PAGES = 20
@@ -2086,7 +2086,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             inventory = reader.inventory()
             guard.boundary_event('verified')
             guard.boundary = 'metadata'
-            downloads = publication_folder(root, storage_folder, downloads_folder)
+            downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
             scope = reader.case_scope(downloads, inventory=inventory)
             _verify_selected_scope(scope, option, workspace_scope)
             guard.boundary_event('verified')
@@ -2168,7 +2168,7 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
             inventory = reader.inventory()
             guard.boundary_event('verified')
             guard.boundary = 'metadata'
-            downloads = publication_folder(root, storage_folder, downloads_folder)
+            downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
             scope = reader.case_scope(downloads, inventory=inventory)
             _verify_selected_scope(scope, option, workspace_scope)
             guard.boundary_event('verified')
@@ -2181,14 +2181,10 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
                                eligible=total, unsupported=0)
             guard.boundary_event('verified')
             guard.boundary = 'upload'
-            if isinstance(storage_folder, dict):
-                publication_folder(root, storage_folder, downloads_folder)
             if not _upload_confirmed(uploads, folder, field_name, requests, progress, scope):
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unggahan KKP EWS dihentikan.')
                 return 4
-            if isinstance(storage_folder, dict):
-                publication_folder(root, storage_folder, downloads_folder)
             outcome = _upload_rows(
                 reader, uploads, field_name, status_update, _required_sheet(inventory),
                 job_id, progress, check_cancel)

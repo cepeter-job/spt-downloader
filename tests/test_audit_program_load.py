@@ -1716,6 +1716,34 @@ def test_collect_resume_rows_refuses_an_oversize_line_as_fragments():
     assert job.closed
 
 
+def test_resume_refuses_root_swapped_before_directory_guard(tmp_path, monkeypatch):
+    from spt_desktop import audit_program_resume as worker, paths
+
+    storage = tmp_path / 'Downloads'
+    storage.mkdir()
+    workspace = tmp_path / 'workspace'
+    snapshot = paths.snapshot_storage_folder(workspace, lambda: storage)
+    original = paths._storage_identities
+
+    def replace_after_check(path):
+        identities = original(path)
+        storage.rename(tmp_path / 'Previous Downloads')
+        storage.mkdir()
+        return identities
+
+    def unexpected_read(*args, **kwargs):
+        pytest.fail('Replacement storage reached the workbook reader')
+
+    monkeypatch.setattr(paths, '_storage_identities', replace_after_check)
+    monkeypatch.setattr(worker, '_read_verified_rows', unexpected_read)
+    events = []
+    code = worker.run_resume_reader('0000000000000001', '2025', 'a' * 32,
+                                    events.append, lambda: False, workspace=workspace,
+                                    storage_folder=snapshot)
+    assert code == 1
+    assert [event['status'] for event in events] == ['ERROR']
+
+
 def test_run_resume_reader_spawns_a_bounded_owned_worker(tmp_path, monkeypatch):
     from pathlib import Path
 

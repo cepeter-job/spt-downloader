@@ -38,7 +38,7 @@ from .kkp_runtime_probe import monitor as kkp_runtime_monitor
 from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
 from .my_cases import run_my_cases
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
-from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder, publication_folder
+from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder, held_storage_folder
 from .profile_lifecycle import temporary_profile
 from .job_maintenance import recent_catalog_facts, recent_direct_inventory
 from .job_pruning import seal_completed_job
@@ -116,6 +116,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
     progress=Progress(job_id,emit)
     run=None
     folder=None
+    publication = contextlib.ExitStack()
     stop_observed = False
     def check_cancel():
         nonlocal stop_observed
@@ -212,7 +213,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         progress.exported()
         check_cancel()
         progress.publishing()
-        downloads = publication_folder(root, storage_folder, downloads_folder)
+        downloads = publication.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
         previous = existing_outputs(run, downloads)
         overwrite = False
         # The refreshed index is automatic; selected SPT/PDF bytes still need consent.
@@ -228,8 +229,6 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
             if not reply['overwrite']:
                 raise CaptureCancelled('Existing files were kept by user choice')
             overwrite = True
-        if isinstance(storage_folder, dict):
-            publication_folder(root, storage_folder, downloads_folder)
         final=publish_workbooks(run,folder,downloads,job_id,check_cancel=check_cancel,
                                 overwrite=overwrite,expected_outputs=previous)
         if run['complete'] is True:
@@ -300,6 +299,8 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         # Jangan kirim trace browser/kredensial atau data pajak ke log GUI.
         progress.finished(False,None,status='ERROR',message='Ekspor terhenti. Periksa koneksi, izin Downloads, dan checkpoint lokal; tidak ada hasil COMPLETE.')
         return 1
+    finally:
+        publication.close()
 
 
 @contextlib.contextmanager
@@ -385,7 +386,7 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         progress.faktur_publishing()
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
         with diagnostics.measure('faktur', operation='faktur', faktur_boundary='publish'):
-            downloads = publication_folder(root, storage_folder, downloads_folder)
+            downloads = checkpoint_resources.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
             final, audit_only = publish_faktur(
                 source, downloads, job_id, digests, check_cancel, scope=scope, complete=complete,
                 confirm_replacement=(replacement_consent(requests, lambda: progress.percent)

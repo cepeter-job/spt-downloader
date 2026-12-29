@@ -1,4 +1,5 @@
 """Resolve Windows user folders without assuming where Downloads lives."""
+from contextlib import contextmanager
 import ctypes
 import ctypes.wintypes as wintypes
 import json
@@ -7,6 +8,8 @@ import re
 import stat
 import sys
 import uuid
+
+from .output_windows import DirectoryGuard
 
 DOWNLOADS = '374DE290-123F-4565-9164-39C4925E467B'
 LOCAL_APP_DATA = 'F1B32785-6FBA-4FCF-9D55-7B8E7F157091'
@@ -281,10 +284,23 @@ def publication_folder(workspace, override, default):
             if _storage_identities(path) == override['identities']:
                 return path
         except (OSError, ValueError):
-            pass
+            raise StorageFolderError('Folder penyimpanan berubah sejak pekerjaan dimulai.') from None
         raise StorageFolderError('Folder penyimpanan berubah sejak pekerjaan dimulai.')
     return default() if override is None else validate_storage_folder(
         str(override) if isinstance(override, Path) else override, workspace)
+
+
+@contextmanager
+def held_storage_folder(workspace, snapshot, default):
+    """Keep the authorized directory chain open across the caller's I/O."""
+    path = publication_folder(workspace, snapshot, default)
+    if not isinstance(snapshot, dict):
+        yield path
+        return
+    identities = dict(zip((path, *path.parents), map(tuple, snapshot['identities']), strict=True))
+    with DirectoryGuard() as guard:
+        guard.include(identities)
+        yield path
 
 
 def safe_taxpayer_name(name: str, max_length: int = 100) -> str:

@@ -111,6 +111,18 @@ MESSAGES = {
     "kkp_ews_upload.complete": MessageSpec(
         "worker.kkp_ews_upload.complete", 'terminal', 'finished', 'COMPLETE', "kkp_ews_upload", 'present',
         'Unggahan KKP EWS selesai.', (), False),
+    "kkp_ews_upload.complete_path_unavailable": MessageSpec(
+        "worker.kkp_ews_upload.complete_path_unavailable", 'terminal', 'finished', 'COMPLETE', "kkp_ews_upload", 'none',
+        'Unggahan KKP EWS selesai. Folder lokal tidak dapat diverifikasi.', (), True),
+    "kkp_ews_upload.partial_path_unavailable": MessageSpec(
+        "worker.kkp_ews_upload.partial_path_unavailable", 'terminal', '*', 'PARTIAL', "kkp_ews_upload", 'none',
+        'Status unggahan KKP EWS belum tuntas ({verified}/{total} terkonfirmasi). '
+        'Folder lokal tidak dapat diverifikasi. '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.', ('verified', 'total'), True),
+    "kkp_ews_upload.unconfirmed_path_unavailable": MessageSpec(
+        "worker.kkp_ews_upload.unconfirmed_path_unavailable", 'terminal', '*', 'PARTIAL', "kkp_ews_upload", 'none',
+        'Folder lokal tidak dapat diverifikasi. '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.', (), True),
     "kkp_ews_upload.partial": MessageSpec(
         "worker.kkp_ews_upload.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews_upload", 'present',
         'Sebagian KKP EWS sudah terunggah ({verified}/{total}), tetapi sebagian gagal. Periksa status EWS.',
