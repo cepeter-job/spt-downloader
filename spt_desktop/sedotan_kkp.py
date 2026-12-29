@@ -628,7 +628,17 @@ def _validate_request(scope, template, output):
     return npwp, year
 
 
-def _admit_destination(output, overwrite, expected_output_digest):
+def _valid_consent_state(value, digest):
+    if (not isinstance(value, (list, tuple)) or len(value) != 5
+            or any(type(item) is not int for item in value[:4])
+            or any(item < 0 for item in value[:4]) or value[1] <= 0
+            or not isinstance(value[4], str) or not _CONSENT_DIGEST.fullmatch(value[4])
+            or value[4] != digest):
+        raise ValueError('Existing merge destination requires a verified consent fingerprint')
+    return tuple(value)
+
+
+def _admit_destination(output, overwrite, expected_output_digest, expected_output_state):
     from spt_desktop.output import _fingerprint
 
     if not output.exists():
@@ -645,14 +655,15 @@ def _admit_destination(output, overwrite, expected_output_digest):
         raise ValueError('Existing merge destination cannot be replaced')
     if not _CONSENT_DIGEST.fullmatch(expected_output_digest or ''):
         raise ValueError('Existing merge destination requires a verified consent digest')
+    pinned_state = _valid_consent_state(expected_output_state, expected_output_digest)
     consent_state = _fingerprint(output)
-    if consent_state[-1] != expected_output_digest:
+    if consent_state != pinned_state:
         raise ValueError('Existing merge destination changed after overwrite consent')
     return consent_state
 
 
 def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
-                  overwrite=False, expected_output_digest=None):
+                  overwrite=False, expected_output_digest=None, expected_output_state=None):
     from spt_desktop.output import _directories, _safe_path
 
     _check_cancel(cancelled)
@@ -660,7 +671,8 @@ def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
     npwp, year = _validate_request(scope, template, output)
     with _transaction_fence(output.parent) as (held, directories):
         _recover_replacements(output.parent, output, npwp, year, held, directories)
-        consent_state = _admit_destination(output, overwrite, expected_output_digest)
+        consent_state = _admit_destination(output, overwrite, expected_output_digest,
+                                           expected_output_state)
         mpn_path = scope / f'MPN_{year}.xlsx'
         if output.parent == scope and output.name.casefold() == mpn_path.name.casefold():
             raise ValueError('The destination is reserved for the downloaded MPN workbook')
@@ -691,9 +703,20 @@ def main(argv=None):
     parser.add_argument('--watch-parent', action='store_true')
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument('--expected-output-digest')
+    parser.add_argument('--expected-output-state')
     args = parser.parse_args(argv)
-    if args.overwrite and not _CONSENT_DIGEST.fullmatch(args.expected_output_digest or ''):
-        parser.error('--overwrite requires --expected-output-digest')
+    expected_state = None
+    if args.overwrite:
+        if not _CONSENT_DIGEST.fullmatch(args.expected_output_digest or ''):
+            parser.error('--overwrite requires --expected-output-digest')
+        if not args.expected_output_state:
+            parser.error('--overwrite requires --expected-output-state')
+        try:
+            expected_state = json.loads(args.expected_output_state)
+        except (json.JSONDecodeError, TypeError):
+            parser.error('--expected-output-state must be valid JSON')
+        if not isinstance(expected_state, list) or len(expected_state) != 5:
+            parser.error('--expected-output-state is invalid')
     cancelled = threading.Event()
     if args.watch_parent:
         def watch():
@@ -704,7 +727,8 @@ def main(argv=None):
     try:
         result = merge_sedotan(args.scope, args.template, args.output, cancelled=cancelled.is_set,
                               overwrite=args.overwrite,
-                              expected_output_digest=args.expected_output_digest)
+                              expected_output_digest=args.expected_output_digest,
+                              expected_output_state=expected_state)
     except InvalidMpnInput:
         return MergeSedotanStatus.INVALID_MPN
     except _UNREADABLE:

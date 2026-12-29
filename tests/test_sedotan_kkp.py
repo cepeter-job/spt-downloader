@@ -68,7 +68,11 @@ def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
 
     scope, template, destination, options = app.selection
     assert (scope, destination) == (tmp_path, output)
-    assert options == {'overwrite': False, 'expected_output_digest': None}
+    assert options == {
+        'overwrite': False,
+        'expected_output_digest': None,
+        'expected_output_state': None,
+    }
     assert template == Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
     assert template.is_file()
 
@@ -103,13 +107,58 @@ def test_existing_output_requires_confirmation_and_passes_digest(tmp_path, monke
 
     _, _, destination, options = app.selection
     assert destination == output
+    digest = hashlib.sha256(b'old workbook').hexdigest()
+    info = output.stat()
     assert options == {
         'overwrite': True,
-        'expected_output_digest': hashlib.sha256(b'old workbook').hexdigest(),
+        'expected_output_digest': digest,
+        'expected_output_state': [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, digest],
     }
     assert captured['title'] == 'Ganti hasil sebelumnya?'
     assert output.name in captured['message']
     assert captured['kwargs']['default'] == 'no'
+
+
+def test_dialog_time_same_bytes_swap_keeps_pinned_gui_fingerprint(tmp_path, monkeypatch):
+    from spt_desktop import app_sedotan_kkp
+    from spt_desktop.output import _fingerprint
+
+    output = tmp_path / 'Sedotan SPT Gabungan.xlsx'
+    output.write_bytes(b'old workbook')
+    digest = hashlib.sha256(b'old workbook').hexdigest()
+
+    class App(app_sedotan_kkp._SedotanMergeMixin):
+        root = object()
+
+        def _prepare_tool_scope(self):
+            return True
+
+        def _start_merge_sedotan(self, scope, template, output, **kwargs):
+            self.selection = scope, template, output, kwargs
+
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', lambda **_: str(tmp_path))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'asksaveasfilename', lambda **_: str(output))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askopenfilename',
+                        lambda **_: pytest.fail('The bundled template should not need a file picker'))
+
+    def askyesno(title, message, **kwargs):
+        replacement = tmp_path / 'dialog-same-bytes-swap.xlsx'
+        replacement.write_bytes(b'old workbook')
+        os.replace(replacement, output)
+        return True
+
+    monkeypatch.setattr(app_sedotan_kkp.messagebox, 'askyesno', askyesno)
+    app = App()
+
+    app.show_merge_sedotan()
+
+    _, _, destination, options = app.selection
+    assert destination == output
+    pinned = options['expected_output_state']
+    current = list(_fingerprint(output))
+    assert pinned[-1] == digest == current[-1]
+    assert pinned[:2] != current[:2]
+    assert options['expected_output_digest'] == digest
 
 
 def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_path):
@@ -155,6 +204,11 @@ def _merge_scope(tmp_path):
 
 def _sedotan_template():
     return Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+
+
+def _consent_state(output, digest):
+    info = output.stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, digest]
 
 
 def test_existing_output_is_refused_without_overwrite_consent(tmp_path):
@@ -211,7 +265,8 @@ def test_overwrite_digest_mismatch_refuses_before_publication(tmp_path):
 
     with pytest.raises(ValueError, match='changed after overwrite consent'):
         merge_sedotan(scope, _sedotan_template(), output,
-                      overwrite=True, expected_output_digest='0' * 64)
+                      overwrite=True, expected_output_digest='0' * 64,
+                      expected_output_state=[1, 2, 3, 4, '0' * 64])
 
     assert output.read_bytes() == b'old'
 
@@ -238,6 +293,7 @@ def test_consented_output_swap_after_admission_refuses_before_publication(tmp_pa
     output = tmp_path / 'result.xlsx'
     output.write_bytes(b'old')
     digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
     real_read_sources = read_sources
 
     def swap_after_admission(*args, **kwargs):
@@ -251,7 +307,8 @@ def test_consented_output_swap_after_admission_refuses_before_publication(tmp_pa
 
     with pytest.raises(ValueError, match='changed after overwrite consent'):
         merge_sedotan(scope, _sedotan_template(), output,
-                      overwrite=True, expected_output_digest=digest)
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
 
     assert output.read_bytes() == b'old'
     assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
@@ -266,6 +323,7 @@ def test_consented_output_disappears_after_admission_refuses_publication(tmp_pat
     output = tmp_path / 'result.xlsx'
     output.write_bytes(b'old')
     digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
     real_read_sources = read_sources
 
     def remove_after_admission(*args, **kwargs):
@@ -277,7 +335,8 @@ def test_consented_output_disappears_after_admission_refuses_publication(tmp_pat
 
     with pytest.raises(ValueError, match='changed after overwrite consent'):
         merge_sedotan(scope, _sedotan_template(), output,
-                      overwrite=True, expected_output_digest=digest)
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
 
     assert not output.exists()
     assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
@@ -295,9 +354,11 @@ def test_authorized_overwrite_replaces_output_and_removes_rollback_backup(tmp_pa
     output = tmp_path / 'result.xlsx'
     output.write_bytes(b'old')
     digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
 
     status = merge_sedotan(scope, _sedotan_template(), output,
-                           overwrite=True, expected_output_digest=digest)
+                           overwrite=True, expected_output_digest=digest,
+                           expected_output_state=consent_state)
 
     assert status == MergeSedotanStatus.WITHOUT_MPN
     workbook = load_workbook(output, read_only=True)
@@ -318,6 +379,7 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
     output = tmp_path / 'result.xlsx'
     output.write_bytes(b'old')
     digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
     real_move = move_no_replace
     calls = []
     published = []
@@ -334,7 +396,8 @@ def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypa
 
     with pytest.raises(OSError):
         merge_sedotan(scope, _sedotan_template(), output,
-                      overwrite=True, expected_output_digest=digest)
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
 
     assert published and output.read_bytes() == published[0]
     backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
@@ -353,6 +416,7 @@ def test_installed_output_swap_before_cleanup_retains_backup(tmp_path, monkeypat
     output = tmp_path / 'result.xlsx'
     output.write_bytes(b'old')
     digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
     real_verify = _verify_staged
     verify_calls = []
 
@@ -369,7 +433,8 @@ def test_installed_output_swap_before_cleanup_retains_backup(tmp_path, monkeypat
 
     with pytest.raises(ValueError, match='Concurrent output|recovery retained|identity changed'):
         merge_sedotan(scope, _sedotan_template(), output,
-                      overwrite=True, expected_output_digest=digest)
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
 
     assert output.read_bytes() != b'old'
     backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
@@ -387,6 +452,7 @@ def test_partial_first_move_retains_duplicate_and_journal(tmp_path, monkeypatch)
     output = tmp_path / 'result.xlsx'
     output.write_bytes(b'old')
     digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
 
     def partial_portable_move(src, dst):
         os.link(src, dst)
@@ -396,7 +462,8 @@ def test_partial_first_move_retains_duplicate_and_journal(tmp_path, monkeypatch)
 
     with pytest.raises(OSError, match='source unlink failure'):
         merge_sedotan(scope, _sedotan_template(), output,
-                      overwrite=True, expected_output_digest=digest)
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
 
     assert output.read_bytes() == b'old'
     backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))

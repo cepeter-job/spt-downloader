@@ -4,6 +4,7 @@ from hashlib import file_digest
 import os
 from pathlib import Path
 import queue
+import stat
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -36,11 +37,16 @@ def _confirm_open(root, title, result):
     return messagebox.askyesno(title, copy_text('merge_sedotan.success'), parent=root, default='no')
 
 
-def _existing_output_digest(output):
+def _existing_output_state(output):
     try:
+        info = output.lstat()
+        if (not stat.S_ISREG(info.st_mode) or output.is_symlink()
+                or getattr(info, 'st_file_attributes', 0) & 0x400):
+            return None
         with output.open('rb') as stream:
-            return file_digest(stream, 'sha256').hexdigest()
-    except OSError:
+            digest = file_digest(stream, 'sha256').hexdigest()
+        return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, digest]
+    except (OSError, ValueError):
         return None
 
 
@@ -66,12 +72,15 @@ class _SedotanMergeMixin:
             destination = Path(output)
             overwrite = False
             expected_digest = None
+            expected_state = None
             if destination.exists():
-                expected_digest = _existing_output_digest(destination)
-                if expected_digest is None:
+                # Pin identity, metadata and bytes before the modal confirmation.
+                expected_state = _existing_output_state(destination)
+                if expected_state is None:
                     messagebox.showerror(copy_text('tools.merge_sedotan'),
                                          copy_text('merge_sedotan.failed'), parent=self.root)
                     return
+                expected_digest = expected_state[-1]
                 message = '\n\n'.join((
                     copy_text('overwrite.help'),
                     f"{copy_text('overwrite.folder.label')}\n{destination.parent}\n{destination.name}",
@@ -82,10 +91,11 @@ class _SedotanMergeMixin:
                     return
                 overwrite = True
             self._start_merge_sedotan(Path(scope), template, destination,
-                                      overwrite=overwrite, expected_output_digest=expected_digest)
+                                      overwrite=overwrite, expected_output_digest=expected_digest,
+                                      expected_output_state=expected_state)
 
     def _start_merge_sedotan(self, scope, template, output, *, overwrite=False,
-                             expected_output_digest=None):
+                             expected_output_digest=None, expected_output_state=None):
         dialog = tk.Toplevel(self.root)
         dialog.title(copy_text('tools.merge_sedotan'))
         dialog.transient(self.root)
@@ -109,7 +119,8 @@ class _SedotanMergeMixin:
             try:
                 result = self.controller.merge_sedotan(
                     scope, template, output, cancelled=cancelled.is_set,
-                    overwrite=overwrite, expected_output_digest=expected_output_digest)
+                    overwrite=overwrite, expected_output_digest=expected_output_digest,
+                    expected_output_state=expected_output_state)
             except (OSError, ValueError, RuntimeError):
                 result = MergeSedotanStatus.FAILED
             finally:

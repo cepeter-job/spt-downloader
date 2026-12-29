@@ -1617,7 +1617,7 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
         self._kkp_total=None
 
     def merge_sedotan(self, scope, template, output, *, cancelled,
-                      overwrite=False, expected_output_digest=None):
+                      overwrite=False, expected_output_digest=None, expected_output_state=None):
         deadline = time.monotonic() + 600
 
         def expired():
@@ -1636,6 +1636,8 @@ class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
             arguments.append('--overwrite')
             if expected_output_digest:
                 arguments.extend(['--expected-output-digest', str(expected_output_digest)])
+            if expected_output_state is not None:
+                arguments.extend(['--expected-output-state', json.dumps(expected_output_state)])
         arguments.extend(['--', str(scope), str(template), str(output)])
         with ProcessJob() as job:
             process = job.spawn(arguments, cwd=worker_source(self.root), env=worker_environment(),
