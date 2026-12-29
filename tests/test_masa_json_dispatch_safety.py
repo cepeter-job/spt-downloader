@@ -218,6 +218,32 @@ def test_binding_lost_closed_page_at_matching_url_never_reads_dom(monkeypatch, t
     assert events[0]['source_reason'] == result['detail_source']['source_reason']
 
 
+def test_dom_fallback_refusal_rejects_closed_and_unreadable_pages():
+    record = selected('PPN')
+    url = _valid_detail_url('PPN')
+    closed = browser._dom_fallback_refusal(_Page(url, closed=True), record, {'reasons': []})
+    assert isinstance(closed, RuntimeError) and 'closed' in str(closed)
+    class Unreadable:
+        def __init__(self):
+            self.url = url
+        def is_closed(self):
+            raise RuntimeError('synthetic close failure')
+    unreadable = browser._dom_fallback_refusal(Unreadable(), record, {'reasons': []})
+    assert isinstance(unreadable, RuntimeError) and 'closed' in str(unreadable)
+
+
+@pytest.mark.parametrize('status', [401, 403])
+def test_post_drain_authorization_rejection_is_fatal(monkeypatch, status):
+    record = selected('PPN')
+    late = {'url': ORIGIN + '/returnsheet/api/loadndvat/la2-grid', 'method': 'POST',
+            'status': status, 'request_json': {'ReturnSheetRecordId': record['record_id']}}
+    capture = Capture(late=[late])
+    calls = []
+    with pytest.raises(JsonSafetyError):
+        collect(monkeypatch, 'PPN', capture, calls)
+    assert capture.drained and calls == []
+
+
 def test_stop_at_hybrid_fallback_boundary_emits_no_reset_and_no_dom(monkeypatch):
     # Single cancellation-aware dispatch: Stop at the fallback boundary
     # raises before any reset reporter or DOM read.

@@ -757,6 +757,111 @@ def test_binding_loss_with_observed_component_contradiction_stays_fatal(tmp_path
     assert response.reads == (1 if boundary == 'final' else 0)
 
 
+def test_request_observations_without_binding_raises_binding_lost(tmp_path):
+    module = capture_module()
+    from coretax_json import BindingLostError
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    with new_capture(module, context, page, tmp_path) as capture:
+        with pytest.raises(BindingLostError):
+            capture.request_observations()
+
+
+def test_drain_loop_top_binding_loss_marks_pending_partial(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    lost_url = DETAIL_URL.replace(RECORD, 'foreign-record')
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page, finish=False)
+        capture.bind_detail_page(page)
+        calls = []
+        def cancel():
+            calls.append(True)
+            if len(calls) == 2:
+                page.url = lost_url
+        capture.check_cancel = cancel
+        result = capture.drain()
+    assert response.reads == 0
+    assert result['complete'] is False and 'binding-lost' in result['reasons']
+    assert result['counts']['pending'] == 1 and result['responses'] == []
+
+
+def test_drain_wait_failure_with_binding_loss_marks_partial(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    lost_url = DETAIL_URL.replace(RECORD, 'foreign-record')
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page, finish=False)
+        capture.bind_detail_page(page)
+        def wait_fail(milliseconds):
+            page.url = lost_url
+            raise RuntimeError('synthetic page closed during wait')
+        page.wait_for_timeout = wait_fail
+        result = capture.drain()
+    assert response.reads == 0
+    assert result['complete'] is False and 'binding-lost' in result['reasons']
+    assert result['counts']['pending'] == 1 and result['responses'] == []
+
+
+def test_drain_process_binding_loss_marks_pending_partial(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    lost_url = DETAIL_URL.replace(RECORD, 'foreign-record')
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page)
+        capture.bind_detail_page(page)
+        original_process = capture._process
+        def process(entry, deadline, check_cancel, **kwargs):
+            page.url = lost_url
+            return original_process(entry, deadline, check_cancel, **kwargs)
+        capture._process = process
+        result = capture.drain()
+    assert response.reads == 0
+    assert result['complete'] is False and 'binding-lost' in result['reasons']
+    assert result['counts']['pending'] == 1 and result['responses'] == []
+
+
+def test_drain_final_observation_binding_loss_marks_partial(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    lost_url = DETAIL_URL.replace(RECORD, 'foreign-record')
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page)
+        capture.bind_detail_page(page)
+        def lose_binding(script):
+            page.url = lost_url
+            return None
+        page.evaluate = lose_binding
+        result = capture.drain()
+    assert response.reads == 1
+    assert result['complete'] is False and 'binding-lost' in result['reasons']
+    assert len(result['responses']) == 1
+
+
+def test_drain_post_observation_binding_loss_marks_partial(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    lost_url = DETAIL_URL.replace(RECORD, 'foreign-record')
+    with new_capture(module, context, page, tmp_path) as capture:
+        response = exchange(context, page)
+        capture.bind_detail_page(page)
+        original_final = capture._final_lifetimes
+        def final_lifetimes(*args, **kwargs):
+            result = original_final(*args, **kwargs)
+            page.url = lost_url
+            return result
+        capture._final_lifetimes = final_lifetimes
+        result = capture.drain()
+    assert response.reads == 1
+    assert result['complete'] is False and 'binding-lost' in result['reasons']
+    assert len(result['responses']) == 1
+
+
 def test_incomplete_non_binding_custody_still_resolves_bodies(tmp_path):
     # Other incompleteness (e.g. a later body-read failure) keeps custody,
     # hash and privacy checks plus negative identity validation over the
