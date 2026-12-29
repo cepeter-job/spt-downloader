@@ -1,0 +1,121 @@
+"""Read-only desktop result evidence for one taxpayer and tax year."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Literal
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
+
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+
+from coretax_exporter import validate_scope
+from coretax_mpn_export import read_mpn_proof
+from .output import _safe_path, _scope_receipt, taxpayer_directories
+from .output_windows import locked_file
+from .paths import FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER
+from .sedotan_kkp_package import check_package
+
+
+ResultStatus = Literal['missing', 'unverified', 'receipt', 'partial', 'complete']
+_READ_FAILURES = (OSError, ValueError, KeyError, ParseError, BadZipFile, InvalidFileException)
+
+
+@dataclass(frozen=True)
+class WorkspaceInventory:
+    folder: Path | None = field(default=None, repr=False)
+    spt: ResultStatus = 'missing'
+    mpn: ResultStatus = 'missing'
+    faktur: ResultStatus = 'missing'
+    kkp_ews: ResultStatus = 'missing'
+
+
+@contextmanager
+def _checked_workbook(path):
+    with locked_file(_safe_path(path)) as stream:
+        check_package(stream)
+        stream.seek(0)
+        yield stream
+
+
+def _mpn_proof(path):
+    with _checked_workbook(path) as stream:
+        workbook = load_workbook(stream, read_only=True, data_only=False, keep_links=False)
+        try:
+            return read_mpn_proof(workbook)
+        finally:
+            workbook.close()
+
+
+def _spt_status(path, npwp, year) -> ResultStatus:
+    try:
+        path.lstat()
+        _scope_receipt(path, npwp, year, reader=_checked_workbook)
+    except FileNotFoundError:
+        return 'missing'
+    except _READ_FAILURES:
+        return 'unverified'
+    return 'receipt'
+
+
+def _mpn_status(path, npwp, year) -> ResultStatus:
+    try:
+        path.lstat()
+        proof = _mpn_proof(path)
+    except FileNotFoundError:
+        return 'missing'
+    except _READ_FAILURES:
+        return 'unverified'
+    if proof and proof['scope'] == [npwp, year, 'period']:
+        if proof['status'] == 'COMPLETE':
+            return 'complete'
+        if proof['status'] == 'PARTIAL':
+            return 'partial'
+    return 'unverified'
+
+
+def _result_hint(folder) -> ResultStatus:
+    try:
+        folder.lstat()
+    except FileNotFoundError:
+        return 'missing'
+    return 'unverified'
+
+
+def inspect_workspace(storage_folder, npwp, year) -> WorkspaceInventory:
+    """Read local receipts; never infer annual coverage from published SPT."""
+    npwp, year = validate_scope(npwp, year)
+    invalid = WorkspaceInventory(spt='unverified', mpn='unverified', faktur='unverified', kkp_ews='unverified')
+    try:
+        storage = _safe_path(storage_folder)
+        if not storage.is_dir():
+            return invalid
+        roots = taxpayer_directories(storage, npwp)
+        if not roots:
+            return WorkspaceInventory()
+        if len(roots) != 1:
+            return invalid
+        folder = _safe_path(roots[0] / str(year))
+        scope = _inspect_year(folder, npwp, year)
+    except FileNotFoundError:
+        return WorkspaceInventory()
+    except _READ_FAILURES:
+        return invalid
+    return scope
+
+
+def _inspect_year(folder, npwp, year):
+    folder.lstat()
+    spt = _spt_status(folder / 'resume.xlsx', npwp, year)
+    mpn = _mpn_status(folder / f'MPN_{year}.xlsx', npwp, year)
+    results = WorkspaceInventory(
+        spt=spt, mpn=mpn, faktur=_result_hint(folder / FAKTUR_OUTPUT_FOLDER),
+        kkp_ews=_result_hint(folder / KKP_EWS_OUTPUT_FOLDER))
+    if 'unverified' in (spt, mpn):
+        return results
+    if spt == 'receipt' or mpn in ('complete', 'partial'):
+        return replace(results, folder=folder)
+    if any(SPT_EXPORT_FOLDER.fullmatch(child.name) for child in folder.iterdir()):
+        return replace(results, spt='unverified')
+    return results
