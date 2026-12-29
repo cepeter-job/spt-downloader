@@ -1419,8 +1419,8 @@ def test_native_take_packet_refuses_contradictory_earlier_success(tmp_path, monk
     with new_capture(module, context, page, tmp_path) as capture:
         capture.bind_detail_page(page)
         exchange(context, page, raw=RAW, post=query, finish=True, status=500)
-        ok = exchange(context, page, raw=RAW, post=query, finish=True, status=200)
-        later = exchange(context, page, raw=RAW, post=query, finish=True, status=200)
+        exchange(context, page, raw=RAW, post=query, finish=True, status=200)
+        exchange(context, page, raw=RAW, post=query, finish=True, status=200)
         sequences = sorted(entry['sequence'] for entry in capture._requests.values())
         failed_seq, ok_seq, later_seq = sequences
         # The legit retry: the matched 200 directly trails the failed attempt.

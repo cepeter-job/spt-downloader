@@ -157,10 +157,8 @@ class _FakeClock:
 def test_rate_limit_sub_one_rps_admits_reads_without_deadlock(monkeypatch, rps, expected_wait):
     # Bucket capacity is at least one token, so a sub-1 RPS ceiling still
     # admits one read per refill interval instead of deadlocking forever.
-    import coretax_portal_request as transport
-
     clock = _FakeClock()
-    monkeypatch.setattr(transport, 'time', clock)
+    monkeypatch.setattr('coretax_portal_request.time', clock)
     configure_max_rps(rps)
     try:
         rate_limit_acquire()
@@ -170,10 +168,8 @@ def test_rate_limit_sub_one_rps_admits_reads_without_deadlock(monkeypatch, rps, 
 
 
 def test_rate_limit_wait_honors_stop_in_bounded_slices(monkeypatch):
-    import coretax_portal_request as transport
-
     clock = _FakeClock()
-    monkeypatch.setattr(transport, 'time', clock)
+    monkeypatch.setattr('coretax_portal_request.time', clock)
     configure_max_rps(0.1)
     try:
         calls = []
@@ -277,7 +273,6 @@ def test_send_with_retry_deadline_bounds_backoff_and_returns_none(monkeypatch):
     configure_max_rps(0)
     clock = _FakeClock()
     monkeypatch.setattr('coretax_portal_request.time', clock)
-    sleeps = []
     attempts = []
 
     def flaky(_request):

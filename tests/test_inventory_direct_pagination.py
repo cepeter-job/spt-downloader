@@ -911,7 +911,7 @@ class _StageObserver:
 def test_stage_inventory_direct_tail_raises_before_any_page_write(monkeypatch, reason, error):
     import contextlib
 
-    import coretax_browser as browser_module
+    from coretax_browser import _stage_inventory_direct_tail
 
     class _StubVerifier:
         def __init__(self, _transport, **_kwargs):
@@ -920,11 +920,11 @@ def test_stage_inventory_direct_tail_raises_before_any_page_write(monkeypatch, r
         def verify(self, *_args):
             return None, reason
 
-    monkeypatch.setattr(browser_module, 'DirectTailVerification', _StubVerifier)
+    monkeypatch.setattr('coretax_browser.DirectTailVerification', _StubVerifier)
     observer = _StageObserver()
     staged_input = [('kept', None)]
     with pytest.raises(error):
-        browser_module._stage_inventory_direct_tail(
+        _stage_inventory_direct_tail(
             observer, {}, {'eligible': True}, '0000000000000001', 2024, 'period', 'TAXPAYER',
             {'url': 'https://coretax.example/returnsheets', 'label': 'SPT Dilaporkan'},
             (2, []), 100, contextlib.ExitStack(), {'total': 5}, 0, staged_input)
@@ -935,7 +935,7 @@ def test_stage_inventory_direct_tail_raises_before_any_page_write(monkeypatch, r
 def test_stage_inventory_direct_tail_keeps_staged_on_verified_tail(monkeypatch):
     import contextlib
 
-    import coretax_browser as browser_module
+    from coretax_browser import _stage_inventory_direct_tail
 
     class _StubVerifier:
         def __init__(self, _transport, **_kwargs):
@@ -944,9 +944,9 @@ def test_stage_inventory_direct_tail_keeps_staged_on_verified_tail(monkeypatch):
         def verify(self, *_args):
             return [('page', None)], 'exact_match'
 
-    monkeypatch.setattr(browser_module, 'DirectTailVerification', _StubVerifier)
+    monkeypatch.setattr('coretax_browser.DirectTailVerification', _StubVerifier)
     observer = _StageObserver()
-    staged = browser_module._stage_inventory_direct_tail(
+    staged = _stage_inventory_direct_tail(
         observer, {}, {'eligible': True}, '0000000000000001', 2024, 'period', 'TAXPAYER',
         {'url': 'https://coretax.example/returnsheets', 'label': 'SPT Dilaporkan'},
         (2, []), 100, contextlib.ExitStack(), {'total': 5, 'direct_pagination': {}}, 0, None)

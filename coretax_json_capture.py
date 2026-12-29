@@ -3066,8 +3066,6 @@ def _l3b_probe_and_tail(self, *, js, spec, deadline, check_cancel, check, take,
                                     deadline=deadline), first_seen, last_seen[0])
 
         # One larger-page probe after the verified seed; failure keeps size 10.
-        from coretax_l3b_native import (_NATIVE_PROBE_MIN_TOTAL,
-            native_l3b_probe_matches, native_l3b_probe_query)
         page_size = seed_observation['request_json']['Rows']
         if total > page_size and total >= _NATIVE_PROBE_MIN_TOTAL:
             gate = 'page_size_probe'
