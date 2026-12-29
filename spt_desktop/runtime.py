@@ -53,6 +53,7 @@ WORKER_FILES = (
     'spt_desktop/credentials.py', 'spt_desktop/windows.py',
     'spt_desktop/events.py', 'spt_desktop/ui_state.py', 'spt_desktop/auth.py', 'spt_desktop/output.py',
     'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
+    'spt_desktop/my_cases.py',
     'spt_desktop/faktur.py', 'spt_desktop/faktur_checkpoint.py', 'spt_desktop/faktur_excel.py',
     'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
     'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py', 'spt_desktop/kkp_ews.py',
@@ -69,7 +70,9 @@ WORKER_FILES = (
     'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
     'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
     'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
-    'spt_desktop/audit_program_resume.py',
+    'spt_desktop/sedotan_kkp.py', 'spt_desktop/sedotan_kkp_projection.py', 'spt_desktop/sedotan_kkp_badan.py',
+    'spt_desktop/sedotan_kkp_package.py', 'spt_desktop/sedotan_kkp_mpn.py',
+    'resources/sedotan_spt.xlsx', 'resources/sedotan_spt_mpn.xlsx',
     'resources/audit-program-catalog-default.json',
 )
 

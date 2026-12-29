@@ -5,8 +5,8 @@ The editor window previously repeated the combined guard
 and re-derived button states in several mixins. This module owns that state
 explicitly so every enable/disable outcome is unit-testable headless.
 
-``Phase`` covers the busy dimension (idle, loading, posting, syncing, and a
-cancellable local resume read). Catalog recovery is a state beside the phase,
+``Phase`` covers the busy dimension (idle, loading, posting, syncing, and
+uploading). Catalog recovery is a state beside the phase,
 not a phase replacement: a confirmed live load may run while recovery is
 active and a refused load keeps recovery, so collapsing both into one enum
 would lose that behavior. The editor dialog is an orthogonal flag: it never
@@ -24,27 +24,34 @@ class Phase(enum.Enum):
     LOADING = 'loading'
     POSTING = 'posting'
     SYNCING = 'syncing'
-    RESUME_READING = 'resume_reading'
+    UPLOADING = 'uploading'
 
 
 ACTIONS = frozenset({
     'load_live', 'sync_catalog', 'save_template', 'load_template', 'save_draft',
-    'post', 'suggest', 'add_position', 'edit_position', 'remove_position',
-    'edit_uraian', 'bulk_position', 'duplicate_position', 'import_csv',
-    'add_document', 'edit_document', 'remove_document', 'stop',
+    'post', 'upload_attachment', 'delete_attachment', 'add_position',
+    'edit_position', 'remove_position',
+    'edit_uraian', 'duplicate_position',
+    'add_document', 'edit_document', 'remove_document',
+    'add_detail', 'edit_detail', 'remove_detail',
+    'stop',
 })
 
 CONTROLS = frozenset({
-    'load', 'sync', 'template', 'load_template', 'save', 'post', 'stop',
-    'suggest', 'add_position', 'edit_position', 'remove_position', 'edit_uraian',
-    'bulk_position', 'duplicate_position', 'import_csv',
+    'load', 'sync', 'template', 'load_template', 'save', 'post', 'upload_attachment',
+    'delete_attachment', 'stop',
+    'add_position', 'edit_position', 'remove_position', 'edit_uraian',
+    'duplicate_position',
     'add_document', 'edit_document', 'remove_document',
-    'case_inputs', 'notebook', 'paper_list', 'tables', 'notes',
+    'add_detail', 'edit_detail', 'remove_detail',
+    'case_inputs', 'notebook', 'tables', 'notes',
 })
 
 _SELECTION_CONTROLS = frozenset({
-    'edit_position', 'remove_position', 'edit_uraian', 'bulk_position',
+    'edit_position', 'remove_position', 'edit_uraian',
     'duplicate_position', 'edit_document', 'remove_document',
+    'edit_detail', 'remove_detail',
+    'delete_attachment',
 })
 
 
@@ -54,6 +61,7 @@ class AuditProgramEditorState:
     def __init__(self):
         self._phase = Phase.IDLE
         self._recovery = False
+        self._mapping_recovery = False
         self._dialog_open = False
         self._live_loaded = False
 
@@ -70,6 +78,10 @@ class AuditProgramEditorState:
         return self._recovery
 
     @property
+    def mapping_recovery(self):
+        return self._mapping_recovery
+
+    @property
     def dialog_open(self):
         return self._dialog_open
 
@@ -83,11 +95,11 @@ class AuditProgramEditorState:
     def begin_post(self):
         self._phase = Phase.POSTING
 
+    def begin_upload(self):
+        self._phase = Phase.UPLOADING
+
     def begin_sync(self):
         self._phase = Phase.SYNCING
-
-    def begin_resume_read(self):
-        self._phase = Phase.RESUME_READING
 
     def end_phase(self):
         self._phase = Phase.IDLE
@@ -97,6 +109,12 @@ class AuditProgramEditorState:
 
     def exit_recovery(self):
         self._recovery = False
+
+    def enter_mapping_recovery(self):
+        self._mapping_recovery = True
+
+    def exit_mapping_recovery(self):
+        self._mapping_recovery = False
 
     def set_dialog_open(self, dialog_open):
         self._dialog_open = bool(dialog_open)
@@ -114,13 +132,19 @@ class AuditProgramEditorState:
             # Recovery keeps the load available behind an explicit confirmation
             # that the window asks for before starting the worker.
             return not self.busy and not self._dialog_open
+        if action == 'sync_catalog':
+            # A live-load mapping refusal leaves only this read-only catalog
+            # refresh available before a successful load commits.
+            return (not self.busy and not self._dialog_open and (
+                self._mapping_recovery or (self._live_loaded and not self._recovery)))
+        if self._mapping_recovery or not self._live_loaded:
+            return False
         if action == 'save_draft':
-            return self._live_loaded and not self.busy and not self._dialog_open
-        if action == 'post':
-            return (self._live_loaded and not self.busy and not self._recovery
-                    and not self._dialog_open)
-        # sync_catalog, save_template, load_template, suggest and every row
-        # action share the previous combined guard.
+            return not self.busy and not self._dialog_open
+        if action in ('post', 'upload_attachment'):
+            return not self.busy and not self._recovery and not self._dialog_open
+        # save_template, load_template and every row action share the previous
+        # combined guard after live-load provenance.
         return not self.busy and not self._recovery and not self._dialog_open
 
     def control_enabled(self, control, *, selected=False):
@@ -131,12 +155,17 @@ class AuditProgramEditorState:
             return self.busy
         if control == 'load':
             return not self.busy
-        if control in ('case_inputs', 'notebook', 'paper_list', 'tables', 'notes'):
+        if control in ('case_inputs', 'notebook', 'tables', 'notes'):
             return not self.busy
+        if control == 'sync':
+            return not self.busy and (
+                self._mapping_recovery or (self._live_loaded and not self._recovery))
+        if self._mapping_recovery or not self._live_loaded:
+            return False
         if control == 'save':
-            return not self.busy and self._live_loaded
-        if control == 'post':
-            return not self.busy and self._live_loaded and not self._recovery
+            return not self.busy
+        if control in ('post', 'upload_attachment'):
+            return not self.busy and not self._recovery
         if control in _SELECTION_CONTROLS:
             return not self.busy and not self._recovery and bool(selected)
         return not self.busy and not self._recovery

@@ -154,9 +154,16 @@ def _self_test_tools(app, root):
         copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
         copy_text('tools.resume'): app.view.resume_button,
         copy_text('tools.audit_program'): app.view.audit_program_button,
+        copy_text('tools.merge_sedotan'): app.view.merge_sedotan_button,
     }
     require(tuple(app.view._tool_buttons) == tuple(tool_buttons.values()),
             "desktop tool buttons on main window")
+    require(app.view.my_cases_refresh.cget('text') == copy_text('my_cases.refresh'),
+            "case list refresh button on main window")
+    cases = app.view.my_cases_tree
+    require(tuple(cases.heading(column, 'text') for column in cases['columns']) == tuple(
+        copy_text(f'my_cases.column.{column}') for column in ('npwp', 'name', 'year', 'number', 'step')),
+        "case list column order")
     require(app._tools_dialog is None, "no separate tools launcher")
     require(not any(w.winfo_class() == 'TEntry' for w in _descendants(app.view)),
             "main window has no scope inputs")

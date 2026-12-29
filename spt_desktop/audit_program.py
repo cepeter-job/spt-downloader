@@ -12,7 +12,8 @@ return-type code; drafts tolerate either the caption or the code in memory
 and every stored pair keeps the code authoritative.
 """
 
-from dataclasses import asdict, dataclass, fields
+from collections import Counter
+from dataclasses import asdict, dataclass, fields, replace
 import hashlib
 import json
 import os
@@ -34,6 +35,12 @@ _CASE_URL = re.compile(
 )
 _PERIOD = re.compile(r'(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])')
 _PACKET_DIGEST = re.compile(r'[0-9a-f]{64}')
+_LAMPIRAN_IDENTITY_KEYS = frozenset({
+    'document_number', 'filename', 'aggregate_id', 'fingerprint',
+})
+_LAMPIRAN_GUID = re.compile(
+    r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+_MAX_LAMPIRAN_DELETIONS = 2000
 _MAX_DRAFT_BYTES = 2 * 1024 * 1024
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
@@ -99,6 +106,13 @@ class AuditDocument:
 
 
 @dataclass(frozen=True)
+class AuditDetail:
+    purpose: str = ''
+    technique: str = ''
+    procedure: str = ''
+
+
+@dataclass(frozen=True)
 class AuditDraft:
     case_url: str = ''
     document_version: str = 'Normal'
@@ -110,15 +124,17 @@ class AuditDraft:
     business_process: str = ''
     documents_to_borrow: tuple[AuditDocument, ...] = ()
     attachments: str = ''
+    detail_rows: tuple[AuditDetail, ...] = ()
 
 
 _PAIR_KEYS = frozenset({'code', 'caption'})
 _V2_RECORD_KEYS = frozenset({
     'catalog_digest', 'case_url', 'document_version', 'purpose', 'period_start',
     'period_end', 'working_papers', 'positions', 'business_process',
-    'documents_to_borrow', 'attachments',
+    'documents_to_borrow', 'attachments', 'detail_rows',
 })
 _V2_POSITION_KEYS = frozenset(AuditPosition.__dataclass_fields__)
+_V2_DETAIL_KEYS = frozenset({'purpose', 'technique', 'procedure'})
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 
 
@@ -134,6 +150,20 @@ def validate_document(document: AuditDocument) -> None:
         raise AuditDraftError('text')
     if not document.document.strip():
         raise AuditDraftError('document')
+
+
+def validate_detail(detail: AuditDetail) -> None:
+    if not isinstance(detail, AuditDetail) or not _has_valid_text(detail):
+        raise AuditDraftError('text')
+    if not detail.purpose.strip():
+        raise AuditDraftError('detail')
+
+
+def _validate_details(details) -> None:
+    if not isinstance(details, tuple):
+        raise AuditDraftError('detail')
+    for detail in details:
+        validate_detail(detail)
 
 
 def _validate_documents(documents) -> None:
@@ -174,6 +204,125 @@ def validate_position_code(value, working_paper, catalog=None):
             or re.fullmatch(r'EWS_' + spec.account_prefix + r'_TOT[0-9]{2}_ACC[0-9]{2}',
                             value) is None):
         raise AuditDraftError('position_format')
+    return value
+
+
+def _position_catalog(catalog=None):
+    entries = load_bundled_catalog() if catalog is None else catalog
+    codes = entries.get('position_codes') if isinstance(entries, dict) else None
+    return codes if isinstance(codes, dict) else {}
+
+
+def position_choice_options(working_paper, catalog=None):
+    """Return readable Pos SPT choices as (display label, canonical code) pairs.
+
+    Captions come only from the live reference catalog. A caption repeated
+    inside the same working paper gets its stable code appended so every
+    choice stays unambiguous; the stored/payload value remains the code and
+    the live page options are never changed.
+    """
+    spec = working_paper_spec(working_paper, catalog)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    codes = entries.get('position_codes') if isinstance(entries, dict) else None
+    if not isinstance(codes, dict):
+        return ()
+    prefix = f'EWS_{spec.account_prefix}_'
+    pattern = re.compile(
+        r'EWS_' + re.escape(spec.account_prefix) + r'_TOT[0-9]{2}_ACC[0-9]{2}')
+    rows = []
+    for code, caption in codes.items():
+        if (not isinstance(code, str) or not isinstance(caption, str)
+                or not code.startswith(prefix) or pattern.fullmatch(code) is None):
+            continue
+        rows.append((caption, code))
+    counts = Counter(caption for caption, _code in rows)
+    return tuple(
+        (caption if counts[caption] == 1 else f'{caption} ({code})', code)
+        for caption, code in sorted(rows, key=lambda item: (item[0].casefold(), item[1])))
+
+
+def position_label(value, working_paper, catalog=None):
+    """Return the readable caption for one stored/payload Pos SPT code."""
+    if not isinstance(value, str):
+        return value
+    caption = _position_catalog(catalog).get(value)
+    if not isinstance(caption, str) or not caption:
+        return value
+    try:
+        options = position_choice_options(working_paper, catalog)
+    except AuditDraftError:
+        return caption
+    for label, code in options:
+        if code == value:
+            return label
+    return caption
+
+
+def resolve_position_value(value, working_paper, catalog=None):
+    """Resolve a readable choice or stable code back to the canonical code.
+
+    Unknown text is returned unchanged so the shared position validator still
+    refuses malformed codes with the existing fixed error.
+    """
+    if not isinstance(value, str):
+        return value
+    try:
+        options = position_choice_options(working_paper, catalog)
+    except AuditDraftError:
+        return value
+    for label, code in options:
+        if value in (label, code):
+            return code
+    return value
+
+
+def next_free_position(working_paper, existing, catalog=None):
+    """Return the first catalog Pos SPT code not used by this working paper."""
+    used = {item.position for item in existing if item.working_paper == working_paper}
+    for _label, code in position_choice_options(working_paper, catalog):
+        if code not in used:
+            return code
+    return None
+
+
+def _borrow_catalog(catalog=None):
+    entries = load_bundled_catalog() if catalog is None else catalog
+    documents = entries.get('borrow_documents') if isinstance(entries, dict) else None
+    return documents if isinstance(documents, dict) else {}
+
+
+def borrow_document_options(catalog=None):
+    """Return readable AUDIT_DATA_REQUEST captions for borrow-document choices."""
+    documents = _borrow_catalog(catalog)
+    rows = sorted(
+        ((caption, code) for code, caption in documents.items()
+         if isinstance(code, str) and isinstance(caption, str)),
+        key=lambda item: (item[0].casefold(), item[1]))
+    return tuple(caption for caption, _code in rows)
+
+
+def borrow_document_label(value, catalog=None):
+    """Return the readable caption for one borrow-document code or legacy text."""
+    if not isinstance(value, str):
+        return value
+    documents = _borrow_catalog(catalog)
+    return documents.get(value, value)
+
+
+def resolve_borrow_document(value, catalog=None):
+    """Map a readable borrow-document caption or code to its captured code.
+
+    Legacy/free-text values outside the catalog pass through unchanged so
+    existing local drafts keep their exact text.
+    """
+    if not isinstance(value, str):
+        return value
+    documents = _borrow_catalog(catalog)
+    if value in documents:
+        return value
+    for code, caption in documents.items():
+        if caption == value:
+            return code
     return value
 
 
@@ -228,9 +377,11 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
     """Validate one draft; ``allow_duplicates`` keeps the tolerant read-side
     mapping used by live load, where existing duplicate rows must stay
     repairable in the editor instead of refusing the whole load."""
-    if not _has_valid_text(draft, exclude=('working_papers', 'positions', 'documents_to_borrow')):
+    if not _has_valid_text(draft, exclude=('working_papers', 'positions', 'documents_to_borrow',
+                                           'detail_rows')):
         raise AuditDraftError('text')
     _validate_documents(draft.documents_to_borrow)
+    _validate_details(draft.detail_rows)
     validate_case_url(draft.case_url)
     versions = _catalog_values(catalog, 'document_versions', 'version')
     if draft.document_version not in versions.values():
@@ -257,9 +408,11 @@ def validate_draft(draft: AuditDraft, *, require_positions: bool = True,
 
 def validate_template(draft: AuditDraft, *, catalog=None) -> None:
     """Validate edited editor values for a reusable JSON template."""
-    if not _has_valid_text(draft, exclude=('working_papers', 'positions', 'documents_to_borrow')):
+    if not _has_valid_text(draft, exclude=('working_papers', 'positions', 'documents_to_borrow',
+                                           'detail_rows')):
         raise AuditDraftError('text')
     _validate_documents(draft.documents_to_borrow)
+    _validate_details(draft.detail_rows)
     if draft.case_url:
         validate_case_url(draft.case_url)
     versions = _catalog_values(catalog, 'document_versions', 'version')
@@ -345,6 +498,10 @@ def _remap_catalog_positions(positions, old, new):
     ) for position in positions)
 
 
+def _remap_catalog_techniques(value, old, new):
+    return _remap_technique_tokens(value, old['techniques'], new['techniques'])
+
+
 def reconcile_draft_catalog(draft, old_catalog, new_catalog):
     """Reconcile caption based draft values by stable catalog code."""
     old = _catalog_sections(old_catalog)
@@ -364,6 +521,9 @@ def reconcile_draft_catalog(draft, old_catalog, new_catalog):
         business_process=draft.business_process,
         documents_to_borrow=draft.documents_to_borrow,
         attachments=draft.attachments,
+        detail_rows=tuple(
+            replace(detail, technique=_remap_catalog_techniques(detail.technique, old, new))
+            for detail in draft.detail_rows),
     )
 
 
@@ -377,6 +537,7 @@ def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
     record['working_papers'] = list(draft.working_papers)
     record['positions'] = [asdict(position) for position in draft.positions]
     record['documents_to_borrow'] = [asdict(document) for document in draft.documents_to_borrow]
+    record['detail_rows'] = [asdict(detail) for detail in draft.detail_rows]
     return record
 
 
@@ -401,25 +562,53 @@ def _valid_document_record(record) -> bool:
             and all(_valid_text(value) for value in record.values()))
 
 
+def _details_from_record(value):
+    if not isinstance(value, list):
+        raise AuditDraftError('file')
+    details = []
+    for row in value:
+        if not _valid_detail_record(row):
+            raise AuditDraftError('file')
+        details.append(AuditDetail(**row))
+    return tuple(details)
+
+
+def _valid_detail_record(record) -> bool:
+    return (isinstance(record, dict)
+            and record.keys() == AuditDetail.__dataclass_fields__.keys()
+            and all(_valid_text(value) for value in record.values()))
+
+
 def _record_to_draft(record):
-    """Check record shape and value types without semantic draft validation."""
-    if not isinstance(record, dict) or record.keys() != AuditDraft.__dataclass_fields__.keys():
+    """Check record shape and value types without semantic draft validation.
+
+    Records written before the Detail Tujuan editor lack ``detail_rows``; the
+    key stays optional on read (defaulting to no rows) so existing private
+    checkpoints and templates keep loading, while unknown keys still refuse.
+    """
+    if not isinstance(record, dict):
+        raise AuditDraftError('file')
+    expected = AuditDraft.__dataclass_fields__.keys() - {'detail_rows'}
+    if record.keys() not in (expected, AuditDraft.__dataclass_fields__.keys()):
         raise AuditDraftError('file')
     papers = record['working_papers']
     positions = record['positions']
     documents = _documents_from_record(record['documents_to_borrow'])
+    details = _details_from_record(record.get('detail_rows', []))
     scalars = (value for key, value in record.items()
-               if key not in ('working_papers', 'positions', 'documents_to_borrow'))
+               if key not in ('working_papers', 'positions', 'documents_to_borrow',
+                              'detail_rows'))
     if (not isinstance(papers, list) or not isinstance(positions, list)
             or not all(_valid_text(value) for value in (*papers, *scalars))
             or not all(_valid_position_record(row) for row in positions)):
         raise AuditDraftError('file')
     return AuditDraft(
         **{key: value for key, value in record.items()
-           if key not in ('working_papers', 'positions', 'documents_to_borrow')},
+           if key not in ('working_papers', 'positions', 'documents_to_borrow', 'detail_rows')},
         working_papers=tuple(papers),
         positions=tuple(AuditPosition(**row) for row in positions),
         documents_to_borrow=documents,
+        detail_rows=details,
     )
 
 
@@ -433,6 +622,46 @@ def draft_from_record(record, *, require_positions: bool = True,
     return draft
 
 
+def load_packet_lampirans(packet):
+    """Validate and return the optional live Lampirans identity rows."""
+    if not isinstance(packet, dict):
+        raise AuditDraftError('file')
+    rows = packet.get('lampirans', [])
+    if not valid_lampiran_deletions(rows):
+        raise AuditDraftError('file')
+    return tuple({key: row[key] for key in _LAMPIRAN_IDENTITY_KEYS} for row in rows)
+
+
+def valid_lampiran_deletions(value):
+    """Accept only unique, well-formed Lampirans identities for staged deletion."""
+    if not isinstance(value, list) or len(value) > _MAX_LAMPIRAN_DELETIONS:
+        return False
+    seen = set()
+    for row in value:
+        if not _valid_lampiran_identity(row):
+            return False
+        key = row['aggregate_id'].lower()
+        if key in seen:
+            return False
+        seen.add(key)
+    return True
+
+
+def _valid_lampiran_identity(row):
+    if (not isinstance(row, dict) or frozenset(row) != _LAMPIRAN_IDENTITY_KEYS
+            or not isinstance(row.get('aggregate_id'), str)
+            or _LAMPIRAN_GUID.fullmatch(row['aggregate_id']) is None
+            or not isinstance(row.get('fingerprint'), str)
+            or _PACKET_DIGEST.fullmatch(row['fingerprint']) is None):
+        return False
+    for key in ('document_number', 'filename'):
+        text = row.get(key)
+        if (not _valid_text(text) or not text.strip() or len(text) > 512
+                or any(ord(ch) < 32 for ch in text)):
+            return False
+    return '/' not in row['filename'] and '\\' not in row['filename']
+
+
 def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
     """Validate the private live-load packet and return its draft.
 
@@ -441,18 +670,25 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
     whole load; posting still refuses until the duplicates are removed.
     """
     if (not isinstance(packet, dict)
-            or not {'step', 'draft'} <= frozenset(packet) <= {'step', 'draft', 'digest', 'overlay'}
+            or not {'step', 'draft'} <= frozenset(packet)
+            <= {'step', 'draft', 'digest', 'overlay', 'lampirans', 'catalog_digest'}
             or packet.get('step') != 'loaded'):
         raise AuditDraftError('file')
+    load_packet_lampirans(packet)
     digest = packet.get('digest')
     overlay = packet.get('overlay')
     # The stale-write guard fields travel together; the editor refuses to post
     # without them, so a malformed pair is refused here instead of staged.
     if (digest is None) != (overlay is None):
         raise AuditDraftError('file')
+    catalog_digest_value = packet.get('catalog_digest')
+    if (catalog_digest_value is not None
+            and (not isinstance(catalog_digest_value, str)
+                 or _PACKET_DIGEST.fullmatch(catalog_digest_value) is None)):
+        raise AuditDraftError('file')
     if digest is not None and (
             not isinstance(digest, str) or _PACKET_DIGEST.fullmatch(digest) is None
-            or not isinstance(overlay, dict)):
+            or not isinstance(overlay, dict) or catalog_digest_value is None):
         raise AuditDraftError('file')
     return draft_from_record(packet['draft'], require_positions=False, require_papers=False,
                              catalog=catalog, allow_duplicates=True)
@@ -513,6 +749,38 @@ def _v2_position(position, papers, returns, methods, techniques):
     }
 
 
+def _required_technique_pairs(value, values):
+    """Strict detail-technique serialization: every token must own a code.
+
+    Unlike position techniques, a caption-only fallback would let a saved
+    detail row silently remap after catalog drift, so an unknown token
+    refuses the save instead of storing an unbound caption.
+    """
+    pairs = []
+    for token in re.split(r'[;\n]+', value):
+        token = token.strip()
+        if not token:
+            continue
+        code = _code_for(token, values)
+        if code is None:
+            raise AuditDraftError('detail')
+        caption = values[code]
+        # A separator-bearing caption would make the stored semicolon text
+        # ambiguous against a multi-technique row, so it never enters custody.
+        if ';' in caption:
+            raise AuditDraftError('detail')
+        pairs.append({'code': code, 'caption': caption})
+    return pairs
+
+
+def _v2_detail(detail, techniques):
+    return {
+        'purpose': detail.purpose,
+        'technique': _required_technique_pairs(detail.technique, techniques),
+        'procedure': detail.procedure,
+    }
+
+
 def _v2_record(draft, entries):
     """Convert one validated draft into the schema version 2 code-based record."""
     versions = _catalog_values(entries, 'document_versions', 'version')
@@ -537,6 +805,7 @@ def _v2_record(draft, entries):
         'business_process': draft.business_process,
         'documents_to_borrow': [asdict(document) for document in draft.documents_to_borrow],
         'attachments': draft.attachments,
+        'detail_rows': [_v2_detail(detail, techniques) for detail in draft.detail_rows],
     }
 
 
@@ -631,9 +900,33 @@ def _v2_paper_captions(pairs, papers):
     return captions
 
 
+def _v2_detail_record(row, techniques):
+    """Resolve one schema version 2 detail row by its stable technique codes.
+
+    Caption-only technique pairs refuse: a stored caption without a code
+    could silently remap to whichever code now owns that caption after
+    catalog drift, so the operator must re-select the value explicitly.
+    """
+    if not isinstance(row, dict) or row.keys() != _V2_DETAIL_KEYS:
+        raise AuditDraftError('file')
+    if not _valid_text(row['purpose']) or not _valid_text(row['procedure']):
+        raise AuditDraftError('file')
+    if not isinstance(row['technique'], list) or not all(
+            _valid_pair(pair) for pair in row['technique']):
+        raise AuditDraftError('file')
+    tokens = []
+    for pair in row['technique']:
+        if pair['code'] is None or pair['code'] not in techniques:
+            raise AuditDraftError('detail')
+        tokens.append(techniques[pair['code']])
+    return {'purpose': row['purpose'], 'technique': '; '.join(tokens),
+            'procedure': row['procedure']}
+
+
 def _v2_to_record(record, entries):
     """Resolve one schema version 2 record back to the caption record shape."""
-    if record.keys() != _V2_RECORD_KEYS:
+    if not isinstance(record, dict) or record.keys() not in (
+            _V2_RECORD_KEYS, _V2_RECORD_KEYS - {'detail_rows'}):
         raise AuditDraftError('file')
     if (not isinstance(record['catalog_digest'], str)
             or not _DIGEST.fullmatch(record['catalog_digest'])):
@@ -653,6 +946,12 @@ def _v2_to_record(record, entries):
     if not isinstance(record['documents_to_borrow'], list):
         raise AuditDraftError('file')
     documents = _documents_from_record(record['documents_to_borrow'])
+    # Templates written before the Detail Tujuan editor lack the key; it stays
+    # optional on read so existing local templates keep loading.
+    if 'detail_rows' in record and not isinstance(record['detail_rows'], list):
+        raise AuditDraftError('file')
+    details = [_v2_detail_record(row, techniques)
+               for row in record.get('detail_rows', [])]
     return {
         'case_url': record['case_url'],
         'document_version': versions[record['document_version']['code']],
@@ -666,6 +965,7 @@ def _v2_to_record(record, entries):
         'business_process': record['business_process'],
         'documents_to_borrow': [asdict(document) for document in documents],
         'attachments': record['attachments'],
+        'detail_rows': details,
     }
 
 

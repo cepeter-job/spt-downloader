@@ -117,7 +117,14 @@ Simpan keeps the dialog open and does not start the worker or prove login succee
 | SPT selection | Pilih SPT yang akan diunduh | Sedot SPT terpilih; Hentikan unduhan. Escape/X = Stop. |
 | Replacement | Ganti hasil sebelumnya? | Jangan ganti; Ganti file tersebut. Escape/X = false. |
 
-Safe focus starts on the destructive decision. There is no global Return that approves overwrite. The Stop button cancels immediately without additional confirmation. Dialogs return focus to a still-valid trigger; progress does not steal focus. After terminal export, App moves focus to Open result if available, or Start download, not an Entry that can scroll out of the viewport. Clear grab, traces, and after callbacks before destroy/next job.
+The overwrite dialog gives initial focus to **Jangan ganti** when the button
+becomes visible. It transfers focus from its owner window without forcing
+focus away from another application. Return approves only when **Ganti file
+tersebut** has focus. The Stop button cancels immediately without additional
+confirmation. Dialogs return focus to a still-valid trigger; progress does not
+steal focus. After terminal export, App moves focus to Open result if available,
+or Start download, not an Entry that can scroll out of the viewport. Clear
+grab, traces, and after callbacks before destroy/next job.
 
 Changes to browser, account, detail source, background preference, or new password require a **Simpan / Abaikan / Kembali** decision when Settings or the application closes. Back, Escape, and X keep edits and cancel application close. Save closes only after saving succeeds; failure keeps the dialog open.
 

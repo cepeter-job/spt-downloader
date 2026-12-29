@@ -45,6 +45,20 @@ showing verified taxpayer/year scope and file list before any POST, and
 **Audit Program Generator** opens its editor.
 **Unduh MPN** uses the scoped-only acquisition described in the
 [MPN contract](mpn.md) for that year.
+**Merge Sedotan SPT** takes a local download folder and a new workbook destination.
+The owned worker uses the bundled WP/Pemeriksa template and reads and writes workbooks
+off the Tk thread without opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-spt).
+An existing destination requires explicit default-no overwrite confirmation showing its
+file and folder. The worker verifies the consented file digest and identity, refuses a missing
+or changed consented destination, refuses resume, MPN, and `SPT_*.xlsx` source workbooks even
+with consent, and uses exclusive guarded recovery plus a private journal for an authorized
+replaced file. Failed rollback moves the replacement to a journaled private slot and restores
+the old output. Rollback and restart recovery hold the verified old output through cleanup
+or retain the staged replacement and journal when custody cannot be verified. Lost backup
+custody leaves a recoverable workbook, and conflicts fail closed. The worker reports whether
+it published with or without verified MPN. Both successful outcomes can open the workbook
+on **Yes**. An unusable MPN
+produces a separate error.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
 PPh Unifikasi (case-insensitive full captions). Both independently combine
 with PPN and the latest-model modifier. Rank the whole
@@ -123,6 +137,69 @@ or recovery decoupling; filesystem, source and completion gates are unchanged.
 - Saved credentials belong only to Windows Credential Manager and exact approved origins. Never print fill exceptions, inherit Playwright credential-debug flags, guess login actions or click generic form-submit controls. Require inspected sign-in intent and no unknown challenge/fields; otherwise manual visible login. No MFA/CAPTCHA bypass.
 - Application-owned CLI and desktop download contexts explicitly use browser locale `id-ID` and timezone `Asia/Jakarta`, matching the reviewed Indonesian display/date consumers. Keep service workers blocked and native observer environment checks strict. External reused browsers retain their own environment and unsupported environments use explicit whole-record DOM fallback; never infer the browser locale from the workstation or portal URL.
 - Exercise both source and frozen GUI self-tests without real accounts. The Windows CI artifact must be read back by exact run/commit/artifact ID before reporting build success. Do not include private diagnostic logs or local test tax output in artifacts. Preserve source-level COMPLETE/PARTIAL checks and relative Excel links when staging/publishing to Known Folder Downloads.
+
+### Coretax case panel
+
+**Kasus Saya** is the third main-window panel on wide windows. In compact
+windows it follows the existing action and progress panels. **Muat ulang**
+starts a read-only refresh through the owned worker and respects Stop.
+The panel scope is the signed-in operator's assigned **Kasus Saya** list, with
+exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**.
+It does not supply or change the scope of an SPT or other tool job.
+
+The worker opens `/case-management/id-ID/my-cases`, applies exact filters
+to each observed list POST, and uses the same document's authenticated
+transport for `/casemanagement/api/caselist/mycases`. Each natural request
+must belong to the pinned document. The worker forwards only its uniquely
+marked read. It removes the local prefix from the body and forwards the exact
+JSON bytes used to compute the request checksum. The browser sends its own
+headers; the worker never reads Authorization or Cookie headers. The worker
+rechecks document ownership before supplying the response to the grid.
+Navigation, including a reload at the same URL, and competing list requests
+invalidate the refresh.
+
+Only after a list page passes cardinality, total, exact-filter, required-field,
+case-number, and canonical unique `AggregateIdentifier` admission may the same
+owned document issue read-only
+`/casemanagement/api/caseprocessingrequest/getcaseprocessingrequests` queries
+for that page's rows. Its `CaseIdentifier` is the admitted list row's
+`AggregateIdentifier`; the body uses empty `Filters`, `Rows: 10`, empty sort
+fields, `SortOrder: 1`, `LanguageId: id-ID`, and bounded `First` offsets. Each
+processing response row must bind `CaseAggregateIdentifier` to the requested
+case identifier; a missing or mismatched identity refuses the refresh. The
+worker reads the embedded processing-request form's `TaxPeriodCode`, validates
+the observed 8-digit DDMMYYYY period shape, and keeps its final four-digit year.
+It follows stable processing totals and offsets and unique
+`ProcessingRequestIdentifier` values; short, inconsistent, duplicate, or
+over-bound inventories mark the result PARTIAL instead of COMPLETE. Detail
+queries run sequentially and honor Stop and document ownership. Year stays
+blank when no processing request or valid period is available. Processing
+identifiers, full period codes, AggregateIdentifier values, and detail response
+values never cross the private result channel.
+
+The worker streams up to 1 MiB
+per page with a read deadline and honors Stop during the read. It rejects
+access refusals, invalid UTF-8, ambiguous JSON, identity mismatches, and
+document-ownership changes. The exact `CaseStatus` filter value is
+`In Progress`. List pagination uses the returned total and the portal's
+Next control; an off-filter, oversized, duplicate, or invalid-identifier
+page is not enriched. Only the five displayed values cross the job-bound
+private channel, in panel order: `MainTaxpayerTIN`, `MainTaxpayerName`,
+derived tax year, `CaseNumber`, and `WorkflowStep`. Preserve the four list
+values literally and their portal order; the year is derived only from a
+validated `TaxPeriodCode` suffix or is blank. Require a 16-digit NPWP,
+distinct case numbers and canonical case identifiers, bounded captions,
+and nonblank values except the optional year, without control characters.
+A nonblank year must be `YYYY` or comma-separated unique `YYYY` values.
+If list or processing inventory cannot be completely reconciled, show
+verified rows with an incomplete status. An empty list is verified only
+when the bound response reports zero.
+
+Display results after worker exit and cleanup. Cap each refresh at 50 pages
+of 10 rows and mark limited results incomplete. Keep case values out of command
+arguments, process events, diagnostics, exports, and saved preferences.
+Use only normal Coretax sign-in inside the owned browser, including manual
+challenges when required.
 
 ## Overwrite consent timeouts
 

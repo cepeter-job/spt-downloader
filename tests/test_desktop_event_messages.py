@@ -36,7 +36,8 @@ def test_event_message_catalog_contract(code, monkeypatch):
         if spec.status == 'COMPLETE':
             event['percent'] = 100
     if spec.kind in ('selection_required', 'overwrite_required', 'upload_required', 'case_required',
-                     'kkp_required', 'audit_program_required', 'audit_program_save_required'):
+                     'kkp_required', 'audit_program_required', 'audit_program_save_required',
+                     'audit_program_upload_required'):
         event['request_id'] = 'a' * 32
     if spec.key in attachment_labels:
         event.update(attachment=attachment_labels[spec.key], attachment_mode='direct_api')
@@ -53,6 +54,24 @@ def test_event_message_catalog_contract(code, monkeypatch):
     revised[spec.key] = 'SYNTHETIC REVISED' + ''.join(' {' + field + '}' for field in spec.fields)
     monkeypatch.setattr(ui_copy, 'COPY', revised)
     assert _event_display_message(coded, operation) == revised[spec.key].format(**values)
+
+
+@pytest.mark.parametrize(('code', 'fallback'), [
+    ('audit_program.post_stale',
+     'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.'),
+    ('audit_program.upload_stale',
+     'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.'),
+    ('audit_program.post_duplicate',
+     'Posting berisi pos yang sama untuk kertas kerja, Jenis SPT, dan Pos SPT yang sama. '
+     'Hapus atau perbaiki pos ganda di editor sebelum posting.'),
+])
+def test_audit_program_stale_refusals_have_actionable_copy(code, fallback):
+    event = {'job_id': 'synthetic-copy', 'type': 'terminal', 'stage': 'audit_program',
+             'status': 'BLOCKED', 'percent': 10, 'output': None, 'message': fallback}
+    coded = annotate_message(event, 'audit_program')
+    assert coded['message_code'] == code
+    assert _event_display_message(coded, 'audit_program') == copy_text(MESSAGES[code].key)
+    assert copy_text(MESSAGES[code].key) != copy_text(UNKNOWN_KEY)
 
 
 def test_unmapped_message_does_not_display_raw_worker_prose():
