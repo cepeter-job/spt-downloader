@@ -877,6 +877,24 @@ def test_masa_fallback_reset_routes_to_masa_reporter_only():
     assert calls == ['masa']
 
 
+def test_masa_fallback_progress_never_returns_l3b_dom_reporter():
+    capture = SimpleNamespace(
+        masa_api_first=True,
+        l3b_api_first=False,
+        report_masa_attachment_fallback=lambda: None,
+        report_attachment_dom_progress=lambda pages: None,
+    )
+    assert driver._attachment_fallback_progress(capture, False, True) is None
+    assert driver._attachment_fallback_progress(capture, False, False) is None
+    corporate = SimpleNamespace(
+        l3b_api_first=True,
+        _l3b_api_attempted=True,
+        report_attachment_fallback=lambda: None,
+        report_attachment_dom_progress=lambda pages: None,
+    )
+    assert callable(driver._attachment_fallback_progress(corporate, True))
+
+
 class _DeadlineTab:
     def __init__(self):
         self.clicks = []
