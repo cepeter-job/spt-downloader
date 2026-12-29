@@ -770,6 +770,29 @@ def _worker_argv(python, arguments, root, job_id, browser, headless):
     return argv
 
 
+def _reset_operation_state(controller, operation, start_payload):
+    """Reset the per-operation job state for one new worker launch."""
+    controller.operation = operation
+    controller._kkp_inventory_only = (
+        operation == 'kkp' and start_payload is not None
+        and start_payload['input'].get('list_existing') is True)
+    controller._audit_program_case = _audit_program_case(operation, start_payload)
+    controller._audit_program_sync = (
+        operation == 'audit_program' and isinstance(start_payload, dict)
+        and start_payload.get('mode') == 'sync_catalog')
+    controller._audit_program_save = (
+        operation == 'audit_program' and isinstance(start_payload, dict)
+        and start_payload.get('mode') == 'save')
+    controller._audit_program_upload = (
+        operation == 'audit_program' and isinstance(start_payload, dict)
+        and start_payload.get('mode') == 'upload')
+    controller._audit_program_save_consent = False
+    controller._audit_program_upload_consent = False
+    controller._kkp_write_consent = False
+    controller._kkp_processed = None
+    controller._kkp_total = None
+
+
 class _JobLaunchMixin:
     def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
               account='', mpn_only=False, mpn_scoped_only=False):
@@ -862,22 +885,7 @@ class _JobLaunchMixin:
         return result
 
     def _prepare_operation_state(self, operation, start_payload):
-        """Reset the per-operation job state for one new worker launch."""
-        self.operation=operation
-        self._kkp_inventory_only = (operation == 'kkp' and start_payload is not None
-                                    and start_payload['input'].get('list_existing') is True)
-        self._audit_program_case = _audit_program_case(operation, start_payload)
-        self._audit_program_sync = (operation == 'audit_program' and isinstance(start_payload, dict)
-                                    and start_payload.get('mode') == 'sync_catalog')
-        self._audit_program_save = (operation == 'audit_program' and isinstance(start_payload, dict)
-                                    and start_payload.get('mode') == 'save')
-        self._audit_program_upload = (operation == 'audit_program' and isinstance(start_payload, dict)
-                                      and start_payload.get('mode') == 'upload')
-        self._audit_program_save_consent = False
-        self._audit_program_upload_consent = False
-        self._kkp_write_consent = False
-        self._kkp_processed = None
-        self._kkp_total = None
+        _reset_operation_state(self, operation, start_payload)
 
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
