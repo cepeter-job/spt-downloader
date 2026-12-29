@@ -1298,6 +1298,7 @@ class _ResumePickerMixin:
             messagebox.showerror(copy_text('tools.resume.title'),
                                  copy_text('resume.error'), parent=self.root)
             return False
+        self._resume_source_job = source_job_id
         self._interaction_seen.clear()
         self._interaction_stopped_job = None
         self._poll_failed = False
@@ -1650,6 +1651,7 @@ class _JobControlMixin:
             return
         self._interaction_seen.clear()
         self._interaction_stopped_job = None
+        self._resume_source_job = None
         self._poll_failed = False
         self._result = None
         status_key = 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt'
@@ -1775,17 +1777,25 @@ class _JobControlMixin:
         job_id = getattr(self.controller, 'job_id', None)
         if not isinstance(job_id, str) or not job_id or job_id == self._resume_prompted_job:
             return
+        candidates = [job_id]
+        source_job = self._resume_source_job
+        if isinstance(source_job, str) and source_job and source_job != job_id:
+            candidates.append(source_job)
         try:
             jobs = resumable_jobs(self.workspace)
         except (OSError, ValueError):
             return
-        if not any(isinstance(job, dict) and job.get('job_id') == job_id for job in jobs):
+        resumable_id = next(
+            (candidate for candidate in candidates
+             if any(isinstance(job, dict) and job.get('job_id') == candidate for job in jobs)),
+            None)
+        if resumable_id is None:
             return
         self._resume_prompted_job = job_id
         if messagebox.askyesno(copy_text('resume.prompt_title'),
-                               format_text('resume.prompt_body', job=job_id),
+                               format_text('resume.prompt_body', job=resumable_id),
                                parent=self.root, default='no'):
-            self._start_resume(job_id)
+            self._start_resume(resumable_id)
 
 
 class _LifecycleMixin:
@@ -2903,6 +2913,7 @@ class App(
         self._tool_scope_trigger = None
         self._resume_dialog = None
         self._resume_prompted_job = None
+        self._resume_source_job = None
         self._kkp_dialog = None
         self._kkp_catalog_dialog = None
         self._audit_program_window = None

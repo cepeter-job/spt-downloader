@@ -237,6 +237,60 @@ def test_partial_terminal_prompts_and_resume_starts_same_job(window, monkeypatch
     assert app.stop_button.instate(['!disabled'])
 
 
+def test_resumed_partial_terminal_prompts_again_with_source_job(window, monkeypatch):
+    from spt_desktop import app as gui
+
+    root, app, controller = window
+    source_job = 'a' * 32
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(source_job)])
+    prompts = []
+
+    def confirm(title, body, **kwargs):
+        prompts.append((title, body, kwargs.get('parent')))
+        return len(prompts) == 1
+
+    monkeypatch.setattr(gui.messagebox, 'askyesno', confirm)
+    assert app._start_resume(source_job)
+    first_job = controller.job_id
+    assert first_job != source_job
+    controller.active = False
+    app.on_event(terminal(controller, 'PARTIAL'))
+    assert prompts == [(copy_text('resume.prompt_title'),
+                        format_text('resume.prompt_body', job=source_job), app.root)]
+    assert len(controller.resume_starts) == 2
+    assert controller.resume_starts[-1] == (
+        source_job, app.preferences['browser'], app.preferences['headless'],
+        app.preferences['identifier'])
+    second_job = controller.job_id
+    assert second_job != first_job
+    controller.active = False
+    app.on_event(terminal(controller, 'PARTIAL'))
+    assert len(prompts) == 2
+    assert prompts[-1][1] == format_text('resume.prompt_body', job=source_job)
+    assert len(controller.resume_starts) == 2
+    app._prompt_resume_partial()
+    assert len(prompts) == 2
+
+
+def test_fresh_export_after_resume_never_prompts_with_stale_source(window, monkeypatch):
+    from spt_desktop import app as gui
+
+    root, app, controller = window
+    source_job = 'a' * 32
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(source_job)])
+    prompts = []
+    monkeypatch.setattr(gui.messagebox, 'askyesno',
+                        lambda *args, **kwargs: prompts.append(args) or True)
+    assert app._start_resume(source_job)
+    controller.active = False
+    app.on_event(terminal(controller, 'CANCELLED'))
+    begin(app)
+    assert controller.job_id != source_job
+    controller.active = False
+    app.on_event(terminal(controller, 'PARTIAL'))
+    assert prompts == [] and len(controller.resume_starts) == 1
+
+
 def test_cancelled_terminal_never_prompts(window, monkeypatch):
     from spt_desktop import app as gui
 
