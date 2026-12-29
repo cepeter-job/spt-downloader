@@ -3335,6 +3335,51 @@ class _ListObserverStateMixin:
             raise RuntimeError('Coretax reported an unsuccessful return-list request')
         return {**result, 'after_sequence': after}
 
+def _fetch_direct_pages_paced(observer, requests, argument, javascript, document):
+    """Dispatch direct-read POSTs one at a time under the read rate limit.
+
+    The in-page batch request normally fans every offset out at once, but the
+    shared read ceiling must bound the actual dispatch times: draining count
+    tokens up front and then fanning out would send the whole batch
+    simultaneously and exceed the configured read rate. This path acquires one
+    token and dispatches one in-page request per read.
+
+    A confirmed 401/403 or token/expiry reply stops further dispatch and is
+    preserved for the verifier. A later PlaywrightError or malformed/
+    ownership-lost result also stops the loop instead of returning None, so an
+    already-received terminal refusal is not discarded to [None] * len. Offsets
+    that never produced a usable reply are padded with None to align with
+    len(requests); the verifier prefers a terminal reason over that padding.
+    Pre-dispatch ownership loss or a failed admission wait still returns None.
+    """
+    replies = []
+    for body in requests:
+        _check_cancel(observer.check_cancel)
+        if not observer._same_document():
+            return None
+        if not rate_limit_acquire(check_cancel=observer.check_cancel):
+            return None
+        argument['requests'] = [{'path': SUBMITTED_ENDPOINT,
+                                 'method': 'POST', 'body': body}]
+        try:
+            batch = document.evaluate(javascript, argument)
+        except PlaywrightError:
+            # Keep the replies already collected; returning None would make the
+            # batch wrapper replace the whole list and lose a terminal 401/403.
+            break
+        _check_cancel(observer.check_cancel)
+        if not observer._same_document() or not isinstance(batch, list) or len(batch) != 1:
+            # Malformed or ownership-lost result: preserve-and-stop, not discard.
+            break
+        reply = batch[0]
+        replies.append(reply)
+        if _direct_failure_reason(reply) in ('authorization_rejected', 'token_expired'):
+            # Confirmed access/expiry refusal: never send another read.
+            break
+    replies.extend([None] * (len(requests) - len(replies)))
+    return replies
+
+
 class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
                     _ListObserverStateMixin):
     """Keep one response buffer, freshness marker and bounded document custody."""
@@ -3409,29 +3454,9 @@ class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
                          for body in requests],
         }
         if rate_limit_enabled():
-            # The ceiling must bound the actual dispatch times, not just the
-            # admission: draining count tokens up front and then fanning out
-            # would send the whole batch simultaneously and exceed the
-            # configured read rate. Dispatch sequentially, one token per
-            # dispatch; a failed read abandons the batch fail-closed.
-            replies = []
-            for body in requests:
-                _check_cancel(self.check_cancel)
-                if not self._same_document():
-                    return None
-                if not rate_limit_acquire(check_cancel=self.check_cancel):
-                    return None
-                argument['requests'] = [{'path': SUBMITTED_ENDPOINT,
-                                         'method': 'POST', 'body': body}]
-                try:
-                    batch = document.evaluate(javascript, argument)
-                except PlaywrightError:
-                    return None
-                _check_cancel(self.check_cancel)
-                if not self._same_document() or not isinstance(batch, list) or len(batch) != 1:
-                    return None
-                replies.append(batch[0])
-            return replies
+            # Sequential token-paced dispatch; the helper preserves a terminal
+            # 401/403/expiry and pads only undispatched offsets.
+            return _fetch_direct_pages_paced(self, requests, argument, javascript, document)
         # The shared read ceiling covers the batch dispatch too: one token per
         # batched read, acquired (in refills, never a deadlock) before the
         # in-page fan-out so the burst cannot bypass the configured pacing.

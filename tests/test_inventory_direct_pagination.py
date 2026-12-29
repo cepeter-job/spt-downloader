@@ -611,6 +611,66 @@ def test_fetch_direct_pages_stop_during_admission_wait(monkeypatch):
     assert len(calls) >= 4
 
 
+@pytest.mark.parametrize('terminal_reply,expected_reason', [
+    ({'status': 401}, 'authorization_rejected'),
+    ({'status': 403}, 'authorization_rejected'),
+    ({'error': 'token_expired'}, 'token_expired'),
+    ({'error': 'token'}, 'token_expired'),
+])
+def test_fetch_direct_pages_stops_on_terminal_and_preserves_refusal(
+        monkeypatch, terminal_reply, expected_reason):
+    """A confirmed 401/403/expiry stops paced dispatch; a later transport
+    failure must not discard the already-received refusal (review P1)."""
+    from types import SimpleNamespace
+
+    from playwright.sync_api import Error as PlaywrightError
+
+    from coretax_browser import ListObserver, _direct_failure_reason
+    from coretax_portal_request import configure_max_rps
+    from test_portal_request_retry import _FakeClock
+
+    clock = _FakeClock()
+    monkeypatch.setattr('coretax_portal_request.time', clock)
+    configure_max_rps(1)
+    evaluate_calls = []
+
+    def evaluate(_javascript, argument):
+        evaluate_calls.append(argument)
+        # Paced sequential mode dispatches exactly one in-page request per call.
+        assert len(argument['requests']) == 1
+        if len(evaluate_calls) == 1:
+            return [terminal_reply]
+        # If the loop wrongly continues after a terminal refusal, the next read
+        # hits a transport failure; the old code returned None and lost the
+        # confirmed authorization/expiry outcome.
+        raise PlaywrightError('synthetic later transport failure')
+
+    document = SimpleNamespace(evaluate=evaluate)
+    observer = SimpleNamespace(
+        navigation_source='https://portal.example/returnsheet/api/loadcit/l3-table-b-grid',
+        check_cancel=lambda: None,
+        _same_document=lambda: True,
+        _document=document)
+    try:
+        replies = ListObserver._fetch_direct_pages(observer, ['b1', 'b2', 'b3'])
+    finally:
+        configure_max_rps(0)
+
+    # Exactly one dispatch: no request is sent after the terminal outcome.
+    assert len(evaluate_calls) == 1
+    # The terminal reply survives (not discarded to None); only the two
+    # undispatched tail offsets are padded to align with the request list.
+    assert isinstance(replies, list)
+    assert len(replies) == 3
+    assert replies[0] == terminal_reply
+    assert replies[1:] == [None, None]
+    # The preserved reply classifies as the terminal reason the verifier and
+    # orchestration raise on (PortalAccessBlocked / SessionExpiring), so no DOM
+    # fallback, paginator advance or page publication can follow.
+    assert _direct_failure_reason(replies[0]) == expected_reason
+    assert expected_reason in [_direct_failure_reason(r) for r in replies]
+
+
 @pytest.mark.parametrize('bad', ['0', '5'])
 def test_direct_concurrency_bounds_refused_before_browser(bad):
     import coretax
