@@ -739,12 +739,16 @@ def test_l10a_final_contract_preserves_whole_return_dispatch(monkeypatch, mode, 
     assert browser_api._corporate_contract_complete(forms=forms, decoded=result)
     assert not adapter.has_audit_dump_tables(result['sections'], provenance=result['provenance'])
 
+    record = selected()
+    held_url = corpus.held_detail_url(record)
+    page = corpus.HeldDetailPage(held_url)
+
     class Capture:
         def request_observations(self):
             return []
 
         def drain(self, **kwargs):
-            return {'complete': True, 'reasons': []}
+            return {'complete': True, 'reasons': [], 'detail_url': held_url}
 
         def iter_bodies(self, **kwargs):
             return iter(())
@@ -764,7 +768,7 @@ def test_l10a_final_contract_preserves_whole_return_dispatch(monkeypatch, mode, 
     monkeypatch.setattr(browser_api, 'capture_detail', dom)
     monkeypatch.setattr(browser_api, 'capture_financial_detail', unexpected_financial)
     monkeypatch.setattr(browser_api.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
-    actual = browser_api._hybrid_detail(None, selected(), corpus.SCOPE, None, Capture(), 1, None,
+    actual = browser_api._hybrid_detail(page, record, corpus.SCOPE, None, Capture(), 1, None,
                                         detail_source=mode)
     audit = actual['detail_source']
     assert audit['used'] == used and audit['coverage']['complete'] is True
