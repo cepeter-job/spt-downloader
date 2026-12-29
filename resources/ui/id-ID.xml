@@ -6,9 +6,10 @@
   <string id="settings.storage_folder.default">Downloads (bawaan Windows)</string>
   <string id="settings.storage_folder.choose">Pilih folder…</string>
   <string id="settings.storage_folder.reset">Gunakan Downloads</string>
-  <string id="settings.storage_folder.help">Berlaku untuk hasil berikutnya. Berkas lama tetap di folder asal.</string>
+  <string id="settings.storage_folder.help">Berlaku untuk hasil berikutnya. Berkas lama tetap di folder asal. Pembersihan otomatis hanya berlaku di Downloads.</string>
   <string id="settings.storage_folder.invalid">Pilih folder penyimpanan yang tersedia di luar folder data privat, atau gunakan Downloads.</string>
   <string id="settings.storage_folder.unavailable">Folder penyimpanan tidak tersedia. Periksa Pengaturan.</string>
+  <string id="settings.storage_folder.start_frame_too_long">Data untuk memulai pekerjaan terlalu panjang.</string>
   <string id="results.location_hint">Hasil sedot disimpan di folder penyimpanan yang dipilih di Pengaturan.</string>
   <string id="app.subtitle">for personal use only</string>
   <string id="app.bugreport">bugreport : sharmila@kemenkeu.go.id</string>

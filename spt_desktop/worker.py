@@ -29,7 +29,7 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      faktur_checkpoint_scope, open_faktur)
 from .faktur_checkpoint import FakturCheckpointUnavailable, open_checkpoint
 from . import diagnostics
-from .interaction import ConsentTimeout, Requests, replacement_consent, select_records
+from .interaction import START_FRAME_LIMIT, ConsentTimeout, Requests, replacement_consent, select_records
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
@@ -228,6 +228,8 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
             if not reply['overwrite']:
                 raise CaptureCancelled('Existing files were kept by user choice')
             overwrite = True
+        if isinstance(storage_folder, dict):
+            publication_folder(root, storage_folder, downloads_folder)
         final=publish_workbooks(run,folder,downloads,job_id,check_cancel=check_cancel,
                                 overwrite=overwrite,expected_outputs=previous)
         if run['complete'] is True:
@@ -727,7 +729,7 @@ def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled,
                             emit, check_cancel, playwright_factory)
     if getattr(args, 'resume_reader', False):
         return run_resume_reader(args.resume_npwp, args.resume_year, args.job_id,
-                                 emit, check_cancel, workspace=args.root)
+                                 emit, check_cancel, workspace=args.root, **storage_options)
     if getattr(args, 'audit_program', False):
         return run_audit_program_load(start_payload, args.root, args.job_id, args.browser,
                                       not args.visible, emit, check_cancel, requests,
@@ -775,10 +777,11 @@ def _authorized(args):
     def listen():
         nonlocal start_payload, storage_folder
         while True:
-            line=sys.stdin.readline(8193)
+            limit = 8192 if started.is_set() else START_FRAME_LIMIT
+            line=sys.stdin.readline(limit + 1)
             if not line:
                 cancelled.set();return
-            if len(line)>8192:
+            if len(line.encode('utf-8')) > limit or not line.endswith('\n'):
                 cancelled.set();return
             try:item=json.loads(line)
             except ValueError:continue

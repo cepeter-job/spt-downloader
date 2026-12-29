@@ -2181,10 +2181,14 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
                                eligible=total, unsupported=0)
             guard.boundary_event('verified')
             guard.boundary = 'upload'
+            if isinstance(storage_folder, dict):
+                publication_folder(root, storage_folder, downloads_folder)
             if not _upload_confirmed(uploads, folder, field_name, requests, progress, scope):
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unggahan KKP EWS dihentikan.')
                 return 4
+            if isinstance(storage_folder, dict):
+                publication_folder(root, storage_folder, downloads_folder)
             outcome = _upload_rows(
                 reader, uploads, field_name, status_update, _required_sheet(inventory),
                 job_id, progress, check_cancel)

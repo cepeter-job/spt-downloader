@@ -123,11 +123,15 @@ New and older settings without an override use Windows Known Folder Downloads.
 **Gunakan Downloads** clears the override when saved. Changing the setting
 does not move results or change private workspace storage.
 
-The controller snapshots the override per job and sends it in the authorized
-start message, not in argv or the worker environment. Publication and terminal
-verification use the same selection. An unavailable override blocks the job
-without retrying in Downloads. Settings refuses reparse points and folders
-that overlap the private workspace.
+The controller resolves the selected root, including the Downloads default,
+and captures its directory identity and each ancestor's identity. Both export
+jobs and Audit Program resume reads receive the same snapshot in the private
+start message. Recheck it at use, before output consent, and before accepting a
+result. A missing or replaced directory blocks the operation. A later change
+to the Downloads Known Folder does not redirect an authorized job. The start
+message is bounded to 32 KiB of UTF-8 before spawning. Settings refuses reparse
+points and folders that overlap the private workspace. Automatic cache pruning
+still uses Windows Downloads only.
 
 ### Coretax workspace
 

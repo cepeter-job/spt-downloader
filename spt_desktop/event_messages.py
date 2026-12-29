@@ -466,6 +466,9 @@ MESSAGES = {
     "controller.storage_folder_unavailable": MessageSpec(
         "settings.storage_folder.unavailable", "terminal", "*", "ERROR", "*", "none",
         "Folder penyimpanan tidak tersedia. Periksa Pengaturan.", (), True),
+    "controller.start_frame_too_long": MessageSpec(
+        "settings.storage_folder.start_frame_too_long", "terminal", "*", "ERROR", "*", "none",
+        "Data untuk memulai pekerjaan terlalu panjang.", (), True),
     "controller.cancelled": MessageSpec(
         "worker.controller.cancelled", "terminal", "*", "CANCELLED", "*", "none",
         "Dihentikan. Checkpoint lokal dipertahankan.", (), True),
