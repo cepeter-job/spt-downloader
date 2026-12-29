@@ -257,8 +257,9 @@ def test_startup_normalization_runs_after_lock_and_before_app(monkeypatch, tmp_p
         seen.append('normalize')
         return 2
 
-    def app(root, workspace):
+    def app(root, workspace, *, design_b):
         assert workspace == tmp_path
+        assert design_b is True
         seen.append('app')
         return type('App', (), {'controller': Controller()})()
 

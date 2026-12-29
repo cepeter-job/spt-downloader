@@ -20,8 +20,7 @@ New desktop jobs persist `desktop_output_policy=workbooks-pdfs-v1` before export
 
 New desktop SPT, MPN, Detail Faktur, and KKP EWS results share `<storage folder>/<NPWP> - <Nama WP>/<Tahun>/`. The default storage folder is Windows Downloads. Resolve literal 16-digit NPWP independently of display name and verify year and year basis using applicable SPT receipts. Reuse unique existing root across tax years, including provisional Faktur-first name. If several roots match, require exactly one with matching SPT receipt for its display label. Corrupt scope evidence and ambiguous roots require explicit resolution. Leave existing display labels and historical paths in place.
 
-Audit Program reads `resume.xlsx` from the selected root; Merge Sedotan starts
-its folder picker there. KKP EWS upload matches the chosen local input to the
+Merge Sedotan starts its folder picker there. KKP EWS upload matches the chosen local input to the
 verified EWS scope under that same root. Automatic complete-job cache pruning
 remains limited to publications verified under Windows Downloads.
 

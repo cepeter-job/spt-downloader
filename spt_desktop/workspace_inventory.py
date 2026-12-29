@@ -14,7 +14,6 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from coretax_exporter import validate_scope
 from coretax_mpn_export import read_mpn_proof
-from .output import _safe_path, _scope_receipt, _year_receipts, taxpayer_directories
 from .output_windows import locked_file
 from .interaction import START_FRAME_LIMIT
 from .paths import (FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
@@ -39,6 +38,8 @@ class WorkspaceInventory:
 
 @contextmanager
 def _checked_workbook(path):
+    from .output import _safe_path
+
     with locked_file(_safe_path(path)) as stream:
         check_package(stream)
         stream.seek(0)
@@ -55,6 +56,8 @@ def _mpn_proof(path):
 
 
 def _read_period_receipt(path, npwp, year):
+    from .output import _scope_receipt
+
     scope, name = _scope_receipt(path, npwp, year, reader=_checked_workbook)
     if scope['year_basis'] != 'period':
         raise ValueError('SPT receipt does not match the tax-period basis')
@@ -62,6 +65,8 @@ def _read_period_receipt(path, npwp, year):
 
 
 def _spt_status(folder, npwp, year) -> ResultStatus:
+    from .output import _year_receipts
+
     try:
         receipts = _year_receipts(folder, npwp, year, read_receipt=_read_period_receipt,
                                   entry_limit=YEAR_ENTRY_LIMIT)
@@ -101,6 +106,8 @@ def _result_hint(folder) -> ResultStatus:
 
 def inspect_workspace(storage_folder, npwp, year) -> WorkspaceInventory:
     """Read local receipts; never infer annual coverage from published SPT."""
+    from .output import _safe_path, taxpayer_directories
+
     npwp, year = validate_scope(npwp, year)
     invalid = WorkspaceInventory(spt='unverified', mpn='unverified', faktur='unverified', kkp_ews='unverified')
     try:

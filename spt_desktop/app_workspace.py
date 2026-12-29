@@ -10,7 +10,7 @@ from tkinter import messagebox, ttk
 
 from .controller import read_workspace_results
 from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
-from .ui_copy import copy_text, format_text
+from .ui_copy import copy_text
 from .ui_theme import configure_theme
 from .workspace_evidence import hold_workspace_evidence
 from .workspace_scope import WorkspaceSelection
@@ -99,7 +99,7 @@ class WorkspaceMainView(WorkspaceView):
                 year=self.scope.year if self.scope else '')
             self.refresh_results()
         if status in ('complete', 'partial'):
-            self.status.set(format_text(f'my_cases.{status}', count=len(self.selection.cases)))
+            self.status.set(copy_text(f'my_cases.{status}', count=len(self.selection.cases)))
         else:
             self.status.set(copy_text(f'my_cases.{status}'))
 

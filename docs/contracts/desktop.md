@@ -117,12 +117,15 @@ or recovery decoupling; filesystem, source and completion gates are unchanged.
 **Pengaturan → Folder Penyimpanan** chooses an existing desktop results folder.
 New and older settings without an override use Windows Known Folder Downloads.
 **Gunakan Downloads** clears the override when saved. Changing the setting
-does not move results or change private workspace storage.
+does not move results or change private workspace storage. The Settings
+dialog keeps the account fields and action buttons visible alongside the new
+folder controls.
 
 The controller resolves the selected root, including the Downloads default,
-and captures its directory identity and each ancestor's identity. Both export
-jobs and Audit Program resume reads receive the same snapshot in the private
-start message. The Windows worker holds that authorized directory chain during
+and captures its directory identity and each ancestor's identity. Jobs that
+publish to that root and the offline workspace inventory reader receive a
+snapshot before opening any results. The Windows worker holds the authorized
+directory chain during
 result reads, overwrite and upload consent, and publication. Terminal checking
 reacquires the same identities. A missing or replaced directory blocks access
 to local results. For an EWS upload already dispatched, invalid local storage

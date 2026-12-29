@@ -70,7 +70,6 @@ WORKER_FILES = (
     'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
     'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
     'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
-    'spt_desktop/audit_program_resume.py',
     'spt_desktop/sedotan_kkp.py', 'spt_desktop/sedotan_kkp_projection.py', 'spt_desktop/sedotan_kkp_badan.py',
     'spt_desktop/sedotan_kkp_package.py', 'spt_desktop/sedotan_kkp_mpn.py', 'spt_desktop/workspace_inventory.py',
     'spt_desktop/workspace_evidence.py',

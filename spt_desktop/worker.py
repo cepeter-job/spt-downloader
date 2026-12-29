@@ -19,7 +19,6 @@ from coretax_run_json import RunJsonTooLarge
 from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
 from .audit_program_load import run_audit_program_load
-from .audit_program_resume import run_resume_reader
 from .auth import AuthBlocked,authenticate_owned
 from .events import Progress
 from .event_messages import annotate_message
@@ -623,7 +622,7 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
 def _check_workspace_arguments(parser, args):
     if args.workspace_scope and (args.npwp is not None or args.year is not None or args.account is not None
                                  or args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program
-                                 or args.my_cases or args.resume_reader or args.workspace_reader):
+                                 or args.my_cases or args.workspace_reader):
         parser.error('--workspace-scope requires the private export start payload')
 
 
@@ -645,21 +644,13 @@ def main(argv=None):
     tool.add_argument('--kkp-ews-upload', action='store_true')
     tool.add_argument('--audit-program', action='store_true')
     tool.add_argument('--my-cases', action='store_true')
-    tool.add_argument('--resume-reader', action='store_true')
     tool.add_argument('--workspace-reader', action='store_true')
-    parser.add_argument('--resume-npwp')
-    parser.add_argument('--resume-year')
     parser.add_argument('--mpn-scoped-only', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     args=parser.parse_args(argv)
     if args.mpn_scoped_only and not args.mpn_only:
         parser.error('--mpn-scoped-only requires --mpn-only')
     _check_workspace_arguments(parser, args)
-    if args.resume_reader:
-        if args.resume_npwp is None or args.resume_year is None:
-            parser.error('--resume-reader requires --resume-npwp and --resume-year')
-    elif args.resume_npwp is not None or args.resume_year is not None:
-        parser.error('--resume-npwp/--resume-year require --resume-reader')
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
@@ -667,7 +658,7 @@ def main(argv=None):
         from .workspace_inventory import read_workspace_inventory
         return read_workspace_inventory(args.root)
     if not (args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program or args.my_cases
-            or args.resume_reader or args.workspace_scope):
+            or args.workspace_scope):
         try:validate_scope(args.npwp,args.year)
         except ValueError:return 1
     return _authorized(args)
@@ -676,8 +667,6 @@ def main(argv=None):
 def _operation_name(args):
     if getattr(args, 'my_cases', False):
         return 'my_cases'
-    if getattr(args, 'resume_reader', False):
-        return 'resume_reader'
     if getattr(args, 'audit_program', False):
         return 'audit_program'
     if getattr(args, 'kkp_ews_upload', False):
@@ -732,9 +721,6 @@ def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled,
     if getattr(args, 'my_cases', False):
         return run_my_cases(start_payload, args.root, args.job_id, args.browser, not args.visible,
                             emit, check_cancel, playwright_factory)
-    if getattr(args, 'resume_reader', False):
-        return run_resume_reader(args.resume_npwp, args.resume_year, args.job_id,
-                                 emit, check_cancel, workspace=args.root, **storage_options)
     if getattr(args, 'audit_program', False):
         return run_audit_program_load(start_payload, args.root, args.job_id, args.browser,
                                       not args.visible, emit, check_cancel, requests,
