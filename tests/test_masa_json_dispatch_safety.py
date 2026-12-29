@@ -417,8 +417,8 @@ def test_binding_lost_manifest_with_contradictory_packet_stays_fatal(monkeypatch
     data['TIN'] = '0000000000000099'
     calls = []
     with pytest.raises(JsonSafetyError):
-        result = browser._hybrid_detail(_Page(_valid_detail_url(tax)), selected(tax), SCOPE,
-                                        None, Capture([packet(tax, data)], manifest=manifest), 10, None)
+        browser._hybrid_detail(_Page(_valid_detail_url(tax)), selected(tax), SCOPE,
+                               None, Capture([packet(tax, data)], manifest=manifest), 10, None)
     assert calls == []
 
 

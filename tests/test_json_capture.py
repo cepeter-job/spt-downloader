@@ -765,7 +765,7 @@ def test_incomplete_non_binding_custody_still_resolves_bodies(tmp_path):
     context = Context()
     page = Page(context, DETAIL_URL)
     with new_capture(module, context, page, tmp_path) as capture:
-        response = exchange(context, page)
+        exchange(context, page)
         capture.bind_detail_page(page)
         result = capture.drain()
         assert result['complete'] is True
@@ -783,7 +783,7 @@ def test_binding_lost_after_accepted_body_still_resolves_held_bytes(tmp_path):
     context = Context()
     page = Page(context, DETAIL_URL)
     with new_capture(module, context, page, tmp_path) as capture:
-        response = exchange(context, page)
+        exchange(context, page)
         capture.bind_detail_page(page)
         # Simulate accepted-then-lost: drain fully, then lose binding and
         # mark the manifest incomplete as drain() would on late loss.
