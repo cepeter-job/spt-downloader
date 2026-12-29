@@ -14,16 +14,30 @@ CASE_URL = (
 
 
 def reference_payload(entries=None):
-    from spt_desktop.audit_program_catalog import REFERENCE_TYPES, load_bundled_catalog
+    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
+    from spt_desktop.audit_program_catalog import (
+        POSITION_REFERENCE_TYPES, REFERENCE_TYPES, load_bundled_catalog,
+    )
 
     entries = entries or load_bundled_catalog()
-    return [
+    payload = [
         {'ReferenceDataType': kind, 'Details': [
             {'Code': code, 'CodeDescription': caption, 'ValidTo': None, 'ParameterData': None}
             for code, caption in entries[section].items()
         ]}
         for section, kind in REFERENCE_TYPES.items()
     ]
+    prefixes = {spec.code: f'EWS_{spec.account_prefix}_'
+                for spec in WORKING_PAPER_SPECS}
+    position_codes = entries.get('position_codes', {})
+    for paper, kind in POSITION_REFERENCE_TYPES.items():
+        prefix = prefixes[paper]
+        payload.append({'ReferenceDataType': kind, 'Details': [
+            {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
+             'ParameterData': None}
+            for code, caption in position_codes.items() if code.startswith(prefix)
+        ]})
+    return payload
 
 
 def view_payload():
@@ -71,6 +85,107 @@ def test_bundled_catalog_matches_reviewed_defaults():
     assert entries['audit_purposes']['COMPLIANCE'] == 'Menguji Kepatuhan'
     assert entries['methods']['AUDIT_METHODS_01'] == 'Langsung'
     assert entries['techniques']['AUDIT_TECHNIQUES_14'] == 'Wawancara'
+    assert entries['position_codes']['EWS_SDT_SD_TOT01_ACC01'] == (
+        'Surat berharga berupa Cek dan Bilyet Giro')
+    assert entries['borrow_documents']['AUDIT_DATA_REQUEST_ADR01'] == (
+        'SPT Tahunan PPh Badan beserta lampiran dan SSP')
+    assert len(entries['position_codes']) == 578
+    assert len(entries['borrow_documents']) == 32
+
+
+def test_reference_types_cover_all_position_groups_and_borrow_documents():
+    from spt_desktop.audit_program_catalog import (
+        POSITION_REFERENCE_TYPES, REFERENCE_TYPE_NAMES, REFERENCE_TYPES,
+    )
+
+    assert len(POSITION_REFERENCE_TYPES) == 14
+    assert len(REFERENCE_TYPE_NAMES) == 21
+    assert set(POSITION_REFERENCE_TYPES.values()) <= set(REFERENCE_TYPE_NAMES)
+    assert REFERENCE_TYPES['borrow_documents'] == 'AUDIT_DATA_REQUEST'
+    assert 'AUDIT_DATA_REQUEST' in REFERENCE_TYPE_NAMES
+
+
+def test_position_catalog_choices_preserve_duplicate_captions_and_resolve():
+    from spt_desktop.audit_program import (
+        AuditPosition, next_free_position, position_choice_options, position_label,
+        resolve_position_value,
+    )
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    catalog = load_bundled_catalog()
+    paper = 'Kertas Kerja PPh Badan Sektor Umum, Perdagangan, dan Jasa'
+    options = position_choice_options(paper, catalog)
+    labels = {code: label for label, code in options}
+    assert len(labels) == len(options) == 50
+    assert labels['EWS_ICT_CI_GTS_TOT01_ACC08'] == (
+        'Biaya_Lainnya (EWS_ICT_CI_GTS_TOT01_ACC08)')
+    assert labels['EWS_ICT_CI_GTS_TOT01_ACC24'] == (
+        'Biaya_Lainnya (EWS_ICT_CI_GTS_TOT01_ACC24)')
+    assert all(code.startswith('EWS_ICT_CI_GTS_') for code in labels)
+    from collections import Counter
+
+    paper_captions = {code: caption for code, caption in catalog['position_codes'].items()
+                      if code.startswith('EWS_ICT_CI_GTS_')}
+    counts = Counter(paper_captions.values())
+    for code, label in labels.items():
+        expected = paper_captions[code]
+        if counts[expected] > 1:
+            expected = f'{expected} ({code})'
+        assert label == expected
+        assert position_label(code, paper, catalog) == label
+        assert resolve_position_value(label, paper, catalog) == code
+        assert resolve_position_value(code, paper, catalog) == code
+    assert resolve_position_value('EWS_ICT_CI_GTS_UNKNOWN', paper, catalog) == (
+        'EWS_ICT_CI_GTS_UNKNOWN')
+
+    owned = (AuditPosition(paper, 'SPT PPh Badan Rupiah', options[0][1]),)
+    assert next_free_position(paper, owned, catalog) == options[1][1]
+    used = tuple(AuditPosition(paper, 'SPT PPh Badan Rupiah', code)
+                 for _label, code in options)
+    assert next_free_position(paper, used, catalog) is None
+
+
+def test_borrow_document_choices_map_readable_captions_and_legacy_text():
+    from spt_desktop.audit_program import (
+        borrow_document_label, borrow_document_options, resolve_borrow_document,
+    )
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    catalog = load_bundled_catalog()
+    options = borrow_document_options(catalog)
+    code = 'AUDIT_DATA_REQUEST_ADR01'
+    caption = 'SPT Tahunan PPh Badan beserta lampiran dan SSP'
+    assert len(options) == 32
+    assert options == tuple(sorted(options, key=lambda item: (item.casefold(), item)))
+    assert caption in options
+    assert borrow_document_label(code, catalog) == caption
+    assert borrow_document_label(caption, catalog) == caption
+    assert borrow_document_label('Legacy free text', catalog) == 'Legacy free text'
+    assert resolve_borrow_document(caption, catalog) == code
+    assert resolve_borrow_document(code, catalog) == code
+    assert resolve_borrow_document('Legacy free text', catalog) == 'Legacy free text'
+
+
+def test_catalog_entries_preserves_repeated_position_captions(monkeypatch):
+    from collections import Counter
+
+    from spt_desktop import audit_program_catalog as catalog_module
+    from spt_desktop.audit_program_catalog import (
+        catalog_entries, load_bundled_catalog, parse_reference,
+    )
+
+    records = []
+    monkeypatch.setattr(catalog_module.diagnostics, 'record',
+                        lambda event, **fields: records.append((event, fields)))
+    entries = load_bundled_catalog()
+    result = catalog_entries(
+        parse_reference(reference_payload(entries)), now=datetime(2026, 1, 1))
+    assert result == entries
+    duplicate = next(caption for caption, count in Counter(
+        entries['position_codes'].values()).items() if count > 1)
+    assert sum(caption == duplicate
+               for caption in result['position_codes'].values()) > 1
+    assert records == []
 
 
 def test_bundled_return_type_codes_decode():
