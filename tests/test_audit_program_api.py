@@ -1086,6 +1086,9 @@ def test_upload_dialog_fields_map_exact_captured_multipart_values():
     {'document_no': ''}, {'subject': ''}, {'sender': ''},
     {'originality': 'Other'}, {'language': 'fr-FR'},
     {'tax_year': '1700'}, {'tax_year': '26'}, {'tax_month': 'Juni'},
+    {'originality': ['Original']}, {'language': []}, {'language': {}},
+    {'language': None}, {'tax_month': []}, {'tax_month': {'x': 1}},
+    {'tax_month': 6}, {'document_no': ['Nomor Uji']}, {'tax_year': 2025},
     {'extra': 'field'},
 ])
 def test_upload_refuses_invalid_dialog_fields_before_transport(change):

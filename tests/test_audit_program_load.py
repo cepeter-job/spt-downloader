@@ -2084,12 +2084,31 @@ def test_controller_upload_confirmation_binds_upload_fields(tmp_path):
         controller.read_request({'job_id': job_id,
                                  'type': 'audit_program_upload_required',
                                  'request_id': bad_request})
+    for index, malformed in enumerate((
+            {**fields, 'language': []},
+            {**fields, 'tax_month': {'bulan': 'Juni'}}), 1):
+        bad_field_request = str(index) * 32
+        _write_message(tmp_path / 'jobs' / job_id, job_id, bad_field_request,
+                       {**packet, 'upload_fields': malformed})
+        controller._pending_request = (
+            job_id, 'audit_program_upload', bad_field_request)
+        with pytest.raises(ValueError):
+            controller.read_request({
+                'job_id': job_id, 'type': 'audit_program_upload_required',
+                'request_id': bad_field_request})
     _write_message(tmp_path / 'jobs' / job_id, job_id, request_id, packet)
     controller._pending_request = (job_id, 'audit_program_upload', request_id)
     with pytest.raises(ValueError):
         controller.respond('audit_program_upload', request_id,
                            {'confirm': True, 'upload_fields': changed})
     assert controller._audit_program_upload_consent is False
+    for malformed in ({**fields, 'language': ['id-ID']},
+                      {**fields, 'tax_month': []}):
+        with pytest.raises(ValueError):
+            controller.respond('audit_program_upload', request_id,
+                               {'confirm': True, 'upload_fields': malformed})
+        assert controller._audit_program_upload_consent is False
+    assert controller.process.stdin.getvalue() == ''
     assert controller.respond('audit_program_upload', request_id,
                               {'confirm': True, 'upload_fields': dict(fields)}) is True
     assert controller._audit_program_upload_consent is True

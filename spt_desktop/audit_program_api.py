@@ -551,9 +551,11 @@ def valid_upload_fields(fields):
     """Validate every operator-supplied Lampiran field without guessing keys."""
     if not isinstance(fields, dict) or frozenset(fields) != UPLOAD_FIELDS_KEYS:
         return False
+    if not all(isinstance(value, str) for value in fields.values()):
+        return False
     return (_valid_upload_required(fields)
-            and fields.get('originality') in UPLOAD_ORIGINALITY_OPTIONS
-            and fields.get('language') in {code for _, code in UPLOAD_LANGUAGE_OPTIONS}
+            and fields['originality'] in UPLOAD_ORIGINALITY_OPTIONS
+            and fields['language'] in {code for _, code in UPLOAD_LANGUAGE_OPTIONS}
             and _valid_upload_tax(fields))
 
 
