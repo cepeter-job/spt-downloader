@@ -219,6 +219,16 @@ def test_controller_starts_audit_program_with_background_mode(tmp_path, monkeypa
                                        digest=digest, overlay={})
 
 
+def _load_api_for(view_factory):
+    class _LoadApi(_FakeApi):
+        def view(self, sub_process_id, workflow_step_id):
+            if view_factory is not None:
+                return view_factory()
+            return super().view(sub_process_id, workflow_step_id)
+
+    return _LoadApi
+
+
 def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None, view_factory=None):
     from contextlib import contextmanager
     from spt_desktop import audit_program_load as load
@@ -259,14 +269,8 @@ def _run_worker_load(monkeypatch, tmp_path, reply, *, draft_error=None, view_fac
     monkeypatch.setattr(load, 'temporary_profile', fake_profile)
     monkeypatch.setattr(load, 'system_ca_manager', fake_ca)
     monkeypatch.setattr(load, 'authenticate_owned', fake_auth)
-    class _LoadApi(_FakeApi):
-        def view(self, sub_process_id, workflow_step_id):
-            if view_factory is not None:
-                return view_factory()
-            return super().view(sub_process_id, workflow_step_id)
-
     monkeypatch.setattr(load, 'AuditProgramPage', _FakePage)
-    monkeypatch.setattr(load, 'AuditProgramApi', _LoadApi)
+    monkeypatch.setattr(load, 'AuditProgramApi', _load_api_for(view_factory))
     monkeypatch.setattr(load, 'draft_from_view_payload', fake_draft)
     monkeypatch.setattr(load.diagnostics, 'record', fake_record)
     code = load.run_audit_program_load(
