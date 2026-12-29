@@ -539,6 +539,92 @@ def test_rollback_backup_custody_race_retains_installed_replacement(
     assert list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Requires native Windows file sharing')
+@pytest.mark.parametrize('phase', ['rollback', 'displaced', 'restored', 'prepared'])
+@pytest.mark.parametrize('mutation', ['remove', 'change'])
+def test_restored_output_is_held_through_replacement_cleanup(tmp_path, monkeypatch, phase, mutation):
+    from spt_desktop import sedotan_kkp
+    from spt_desktop.output import _directories, _fingerprint
+
+    output = tmp_path / 'result.xlsx'
+    staging = tmp_path / '.spt-merge-recovery'
+    staging.mkdir()
+    backup, staged = staging / 'previous.xlsx', staging / 'result.xlsx'
+    journal = staging / 'replace-journal.json'
+    old_file = backup if phase in ('rollback', 'displaced') else output
+    new_file = output if phase == 'rollback' else staged
+    old_file.write_bytes(b'old')
+    new_file.write_bytes(b'new')
+    old_state, new_state = _fingerprint(old_file), _fingerprint(new_file)
+    sedotan_kkp._write_replace_journal(journal, {
+        'schema': 1, 'npwp': '0000000000000001', 'year': 2025, 'output': str(output),
+        'backup': str(backup), 'staged': str(staged),
+        'old_digest': old_state[-1], 'new_digest': new_state[-1],
+        'old_state': old_state, 'new_state': new_state,
+        'state': 'installed' if phase in ('rollback', 'restored') else phase,
+    })
+
+    delete_owned = sedotan_kkp._delete_owned
+    cleaned = []
+
+    def delete_with_concurrent_writer(path, expected):
+        # Cleanup starts after the old workbook passes identity verification.
+        with pytest.raises(PermissionError):
+            if mutation == 'remove':
+                output.unlink()
+            else:
+                output.write_bytes(b'changed')
+        delete_owned(path, expected)
+        cleaned.append(path)
+
+    monkeypatch.setattr(sedotan_kkp, '_delete_owned', delete_with_concurrent_writer)
+    with sedotan_kkp._transaction_fence(tmp_path) as (held, directories):
+        if phase == 'rollback':
+            held.include(_directories(staging))
+            sedotan_kkp._rollback_failed_install(output, backup, staged, journal, old_state, new_state)
+        elif phase == 'prepared':
+            sedotan_kkp._recover_replacements(tmp_path, output, '0000000000000001', 2025, held, directories)
+        else:
+            with pytest.raises(InterruptedError, match='rolled back'):
+                sedotan_kkp._recover_replacements(tmp_path, output, '0000000000000001', 2025, held, directories)
+
+    assert cleaned == [staged, journal]
+    assert _fingerprint(output) == old_state
+    assert not staged.exists() and not journal.exists()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Requires native Windows file sharing')
+def test_rollback_retains_replacement_if_restored_output_changes_before_lock(tmp_path, monkeypatch):
+    from spt_desktop import sedotan_kkp
+    from spt_desktop.output import _directories, _fingerprint
+
+    output = tmp_path / 'result.xlsx'
+    staging = tmp_path / '.spt-merge-recovery'
+    staging.mkdir()
+    backup, staged = staging / 'previous.xlsx', staging / 'result.xlsx'
+    journal = staging / 'replace-journal.json'
+    backup.write_bytes(b'old')
+    output.write_bytes(b'new')
+    journal.write_bytes(b'journal')
+    old_state, new_state = _fingerprint(backup), _fingerprint(output)
+    move_no_replace = sedotan_kkp.move_no_replace
+
+    def replace_after_restore(source, destination):
+        move_no_replace(source, destination)
+        if source == backup:
+            output.write_bytes(b'other writer')
+
+    monkeypatch.setattr(sedotan_kkp, 'move_no_replace', replace_after_restore)
+    with sedotan_kkp._transaction_fence(tmp_path) as (held, _):
+        held.include(_directories(staging))
+        with pytest.raises(ValueError, match='differs from its backup'):
+            sedotan_kkp._rollback_failed_install(output, backup, staged, journal, old_state, new_state)
+
+    assert output.read_bytes() == b'other writer'
+    assert _fingerprint(staged) == new_state
+    assert journal.read_bytes() == b'journal'
+
+
 def test_partial_first_move_retains_duplicate_and_journal(tmp_path, monkeypatch):
     from spt_desktop.sedotan_kkp import merge_sedotan
 

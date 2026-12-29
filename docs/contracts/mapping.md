@@ -34,8 +34,10 @@ default-no overwrite consent and binds the decision to the existing file's SHA-2
 worker refuses protected `resume.xlsx`, `MPN_<year>.xlsx`, and `SPT_*.xlsx` inputs even after
 consent. Authorized publication uses a private staging backup and write-ahead replacement
 journal. Rollback never deletes the installed replacement before verified old-output
-restoration: it renames the replacement into the journaled staged slot, restores and verifies
-the backup at the destination, and only then discards the slot. If backup custody is lost
+restoration: it renames the replacement into the journaled staged slot and restores the
+backup at the destination. Rollback and restart recovery hold and reverify the old output
+under Windows deny-write/delete custody through staged-slot and journal cleanup. A failed
+open or verification keeps the staged replacement and journal. If backup custody is lost
 before restoration, the replacement is reinstated at the destination when possible and
 otherwise retained in the private journaled slot. Recovery runs under an exclusive parent lock
 and held directory guard before ordinary destination admission, accepts only fixed
