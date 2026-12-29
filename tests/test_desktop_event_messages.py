@@ -38,8 +38,8 @@ def test_event_message_catalog_contract(code, monkeypatch):
     if spec.kind in ('selection_required', 'overwrite_required', 'upload_required', 'kkp_required',
                      'audit_program_required', 'audit_program_save_required'):
         event['request_id'] = 'a' * 32
-    if spec.key in attachment_keys:
-        event.update(attachment=attachment_label, attachment_mode='direct_api')
+    if spec.key in attachment_labels:
+        event.update(attachment=attachment_labels[spec.key], attachment_mode='direct_api')
     event.update({key: value for key, value in values.items() if key not in ('version', 'label')})
     coded = annotate_message(event, operation, local=spec.local)
     assert coded['message_code'] == code
