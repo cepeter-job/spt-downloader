@@ -195,6 +195,14 @@ MESSAGES = {
     "progress.attachment_unknown_total": MessageSpec(
         "worker.progress.attachment_unknown_total", "progress", "details", None, "export", "none",
         "Lampiran L3-B: {attachment_done} halaman; total belum diketahui.", ("attachment_done",), False),
+    "progress.corporate_grid": MessageSpec(
+        "worker.progress.corporate_grid", "progress", "details", None, "export", "none",
+        "Lampiran {label}: {attachment_done}/{attachment_total}.",
+        ("label", "attachment_done", "attachment_total"), False),
+    "progress.corporate_grid_unknown_total": MessageSpec(
+        "worker.progress.corporate_grid_unknown_total", "progress", "details", None, "export", "none",
+        "Lampiran {label}: {attachment_done} halaman; total belum diketahui.",
+        ("label", "attachment_done"), False),
     "progress.masa_grid": MessageSpec(
         "worker.progress.masa_grid", "progress", "details", None, "export", "none",
         "Grid Masa {label}: {attachment_done}/{attachment_total}.",
@@ -732,12 +740,18 @@ def _matches(event: Mapping[str, object], spec: MessageSpec, operation: str, loc
         return False
     attachment_keys = {
         'worker.progress.attachment', 'worker.progress.attachment_unknown_total',
+        'worker.progress.corporate_grid', 'worker.progress.corporate_grid_unknown_total',
         'worker.progress.masa_grid', 'worker.progress.masa_grid_unknown_total',
     }
     if spec.key in attachment_keys:
-        from .ui_state import MASA_GRID_LABELS
+        from .ui_state import CORPORATE_REVIEWED_GRID_LABELS, MASA_GRID_LABELS
         unknown_total = spec.key.endswith('unknown_total')
-        allowed_labels = MASA_GRID_LABELS if '.masa_grid' in spec.key else frozenset({'L3-B'})
+        if spec.key.startswith('worker.progress.corporate_grid'):
+            allowed_labels = CORPORATE_REVIEWED_GRID_LABELS
+        elif spec.key.startswith('worker.progress.masa_grid'):
+            allowed_labels = MASA_GRID_LABELS
+        else:
+            allowed_labels = frozenset({'L3-B'})
         if not _attachment_message_matches(event, unknown_total, allowed_labels):
             return False
     return _values(event, spec) is not None

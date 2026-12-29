@@ -550,6 +550,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.progress.detail_fallback.coverage_incomplete">Cakupan JSON belum lengkap; memakai DOM. SPT diproses {processed}/{total}; terverifikasi {verified}.</string>
   <string id="worker.progress.attachment">Lampiran L3-B: {attachment_done}/{attachment_total}.</string>
   <string id="worker.progress.attachment_unknown_total">Lampiran L3-B: {attachment_done} halaman; total belum diketahui.</string>
+  <string id="worker.progress.corporate_grid">Lampiran {label}: {attachment_done}/{attachment_total}.</string>
+  <string id="worker.progress.corporate_grid_unknown_total">Lampiran {label}: {attachment_done} halaman; total belum diketahui.</string>
   <string id="worker.progress.masa_grid">Grid Masa {label}: {attachment_done}/{attachment_total}.</string>
   <string id="worker.progress.masa_grid_unknown_total">Grid Masa {label}: {attachment_done} halaman; total belum diketahui.</string>
   <string id="worker.progress.mpn_scope">Memeriksa NPWP sebelum membaca MPN…</string>

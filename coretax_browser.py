@@ -4851,15 +4851,27 @@ def _report_attachment_fallback(capture, corporate, masa=False, check_cancel=Non
     if corporate:
         if not getattr(capture, 'l3b_api_first', False):
             return False
-        # Emit the fallback reset only after an actual L3-B attempt or progress
-        # event. Earlier-tab refusals and complete DOM fallbacks must not leave a
-        # stale reset or stale direct progress behind.
-        if not (getattr(capture, '_l3b_api_attempted', False)
-                or getattr(capture, '_l3b_api_progress_reported', False)):
+        l3b_active = bool(getattr(capture, '_l3b_api_attempted', False)
+                         or getattr(capture, '_l3b_api_progress_reported', False))
+        reviewed_active = bool(getattr(capture, '_reviewed_grid_progress_reported', False))
+        # Emit a reset only after an actual direct attempt/progress event. Earlier
+        # tab refusals and complete DOM fallbacks must not leave stale progress.
+        if not (l3b_active or reviewed_active):
             return False
         _check_cancel(check_cancel)
-        capture.report_attachment_fallback()
-        return True
+        last_family = getattr(capture, '_corporate_last_progress_family', None)
+        reviewed_reporter = getattr(capture, 'report_reviewed_grid_fallback', None)
+        if (last_family == 'reviewed_grid' and reviewed_active
+                and callable(reviewed_reporter)):
+            reviewed_reporter()
+            return True
+        if l3b_active:
+            capture.report_attachment_fallback()
+            return True
+        if reviewed_active and callable(reviewed_reporter):
+            reviewed_reporter()
+            return True
+        return False
     if masa and getattr(capture, 'masa_api_first', False):
         reporter = getattr(capture, 'report_masa_attachment_fallback', None)
         if callable(reporter):

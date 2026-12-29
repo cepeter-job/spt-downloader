@@ -17,15 +17,16 @@ def test_event_message_catalog_contract(code, monkeypatch):
     spec = MESSAGES[code]
     operation = 'export' if spec.operation == '*' else spec.operation
     values = {field: '3.14.8' if field == 'version' else 2 for field in spec.fields}
-    attachment_keys = {
-        'worker.progress.attachment', 'worker.progress.attachment_unknown_total',
-        'worker.progress.masa_grid', 'worker.progress.masa_grid_unknown_total',
+    attachment_labels = {
+        'worker.progress.attachment': 'L3-B',
+        'worker.progress.attachment_unknown_total': 'L3-B',
+        'worker.progress.corporate_grid': 'L4',
+        'worker.progress.corporate_grid_unknown_total': 'L4',
+        'worker.progress.masa_grid': 'PPN',
+        'worker.progress.masa_grid_unknown_total': 'PPN',
     }
-    attachment_label = None
-    if spec.key in attachment_keys:
-        attachment_label = 'PPN' if spec.key.startswith('worker.progress.masa_grid') else 'L3-B'
-        if 'label' in spec.fields:
-            values['label'] = attachment_label
+    if 'label' in spec.fields:
+        values['label'] = attachment_labels[spec.key]
     event = {'job_id': 'synthetic-copy', 'type': spec.kind, 'percent': 5,
              'message': spec.fallback.format(**values)}
     if spec.stage not in (None, '*'):
@@ -37,8 +38,8 @@ def test_event_message_catalog_contract(code, monkeypatch):
     if spec.kind in ('selection_required', 'overwrite_required', 'upload_required', 'kkp_required',
                      'audit_program_required', 'audit_program_save_required'):
         event['request_id'] = 'a' * 32
-    if spec.key in attachment_keys:
-        event.update(attachment=attachment_label, attachment_mode='direct_api')
+    if spec.key in attachment_labels:
+        event.update(attachment=attachment_labels[spec.key], attachment_mode='direct_api')
     event.update({key: value for key, value in values.items() if key not in ('version', 'label')})
     coded = annotate_message(event, operation, local=spec.local)
     assert coded['message_code'] == code
@@ -122,6 +123,13 @@ def test_actual_progress_emitters_have_reviewed_codes():
     progress.attachment('L3-B', 2, None, None, mode='fallback')
     assert [annotate_message(event, 'export')['message_code'] for event in emitted] == [
         'progress.attachment', 'progress.attachment_unknown_total',
+    ]
+    emitted.clear()
+    progress = Progress('synthetic-copy', emitted.append)
+    progress.attachment('L4', 1, 3, mode='direct_api')
+    progress.attachment('L10-A', 0, None, mode='fallback')
+    assert [annotate_message(event, 'export')['message_code'] for event in emitted] == [
+        'progress.corporate_grid', 'progress.corporate_grid_unknown_total',
     ]
     emitted.clear()
     progress = Progress('synthetic-copy', emitted.append)

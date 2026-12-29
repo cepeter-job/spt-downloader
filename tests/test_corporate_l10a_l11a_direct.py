@@ -222,26 +222,23 @@ def test_direct_grid_refuses_unknown_endpoint_before_network(browser,tmp_path,mo
 
 
 
-@pytest.mark.parametrize('defect', ['no-owner','deadline','guard','ambiguous','identity','method',
+@pytest.mark.parametrize('defect', ['disabled-pilot','prior-result','no-owner','deadline','guard','ambiguous','identity','method',
     'seed-missing','payload','empty-null','overflow','pre-dispatch-owner','direct-missing',
     'bytes','final-owner','extra-request','cleanup','driver-error','driver-stop','driver-binding',
     'between-pages','l11-empty-null'])
-def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defect):
+def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover refusal boundaries not driven by browser fixtures."""
     from playwright.sync_api import Error as PlaywrightError
     from time import monotonic
     from types import SimpleNamespace
     from coretax_l3b_native import _reviewed_url
+    from spt_desktop import diagnostics
     from test_corporate_l10a_projection import selected, request as seed_request
     record=selected()
     route,_=_reviewed_url(record)
-    seed={**seed_request(),'Rows':50}
-    if defect=='identity':
-        seed['ReturnSheetRecordId']='synthetic-foreign'
-    if defect=='overflow':
-        seed['First']=100
-    total=0 if defect in ('empty-null','l11-empty-null') else (113 if defect=='between-pages' else 63)
-    endpoint=GRIDS[ENDPOINTS[0]] if defect=='l11-empty-null' else GRID
+    seed=_reviewed_protocol_seed(defect, seed_request)
+    total=_reviewed_protocol_total(defect)
+    endpoint=_reviewed_protocol_endpoint(defect)
     clock=[0.]
     if defect=='between-pages':
         def monotonic():
@@ -260,6 +257,7 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
     if defect=='ambiguous':
         obs.append(observation(seed,2))
     counters={'guard':0,'dispatch':0,'dispose':0}
+    reports=[]
     def dispose():
         counters['dispose']+=1
         if defect=='cleanup':
@@ -291,23 +289,146 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch,defe
         if defect=='driver-binding' and counters['dispatch']:
             raise adapter.JsonSafetyError('synthetic document changed')
     page=object()
-    fake=SimpleNamespace(l3b_api_first=True,_result=None,_reasons=[],_bound_url=route,
+    fake=SimpleNamespace(l3b_api_first=defect!='disabled-pilot',_result={} if defect=='prior-result' else None,_reasons=[],_bound_url=route,
         record_id=record['record_id'],_bound=page,context=SimpleNamespace(_spt_financial_route_policy='service_workers_blocked'),
         _component_document=SimpleNamespace(evaluate=evaluate),_seen=len(obs),_limits={'responses':1024},
         _verify_binding=verify,_cancel=stop,observe_component_lifetime=lambda **kw:{},
-        request_observations=lambda:list(obs),_l3b_take_packet=take,_reason=lambda value:None)
+        request_observations=lambda:list(obs),_l3b_take_packet=take,_reason=lambda value:None,
+        report_reviewed_grid_progress=lambda *args,**kwargs: reports.append((args,kwargs)))
     table=SimpleNamespace(page=page,element_handle=lambda **kw:None if defect=='no-owner' else SimpleNamespace(dispose=dispose))
     def acquire():
         return DetailJsonCapture.acquire_reviewed_grid(fake,table,record,endpoint,1000,None,
             monotonic()+(-1 if defect=='deadline' else 30))
-    if defect=='driver-stop':
-        with pytest.raises(KeyboardInterrupt):
-            acquire()
-    elif defect in ('identity','bytes','driver-binding'):
-        with pytest.raises(adapter.JsonSafetyError):
-            acquire()
-    else:
-        assert acquire() is (defect in ('empty-null','cleanup'))
-    assert counters['dispose']==(0 if defect=='no-owner' else 1)
+    diag_root = tmp_path / 'diag'
+    with diagnostics.session(diag_root, 'worker') as log:
+        if defect=='driver-stop':
+            with pytest.raises(KeyboardInterrupt):
+                acquire()
+        elif defect in ('identity','bytes','driver-binding'):
+            with pytest.raises(adapter.JsonSafetyError):
+                acquire()
+        else:
+            assert acquire() is (defect in ('empty-null','cleanup'))
+        assert log.flush()
+    assert counters['dispose']==(0 if defect in ('disabled-pilot','prior-result','no-owner') else 1)
     assert counters['dispatch']==(1 if defect in ('direct-missing','bytes','final-owner','extra-request',
         'cleanup','driver-error','driver-stop','driver-binding','between-pages') else 0)
+    _assert_reviewed_protocol_reports(defect, reports)
+    _assert_reviewed_protocol_ordinal(defect, diag_root)
+
+
+def test_reviewed_grid_roles_keep_numeric_ordinals():
+    from coretax_json_capture import _reviewed_grid_roles
+    roles=_reviewed_grid_roles()
+    assert sorted((role[4], role[3]) for role in roles.values())==[
+        ('L10-A',1),('L11-A',1),('L11-A',2),('L11-A',3),('L11-A',5),('L4',1)]
+
+
+def test_early_reviewed_grid_refusals_keep_ordinal_diagnostics(tmp_path):
+    """Disowned early refusals still emit their numeric grid ordinal."""
+    from time import monotonic
+    from types import SimpleNamespace
+    from coretax_l3b_native import _reviewed_url
+    from spt_desktop import diagnostics
+    from test_corporate_l10a_projection import selected
+    from test_diagnostics import records as diagnostic_records
+    record=selected()
+    route,_=_reviewed_url(record)
+    page=object()
+    table=SimpleNamespace(page=page,element_handle=lambda **kw:SimpleNamespace(dispose=lambda:None))
+    for defect, attribute, value in (('disabled-pilot','l3b_api_first',False),('prior-result','_result',{})):
+        fake=SimpleNamespace(l3b_api_first=True,_result=None,_reasons=[],_bound_url=route,
+            record_id=record['record_id'],_bound=page,context=SimpleNamespace(_spt_financial_route_policy='service_workers_blocked'),
+            _component_document=SimpleNamespace(),_seen=0,_limits={'responses':1024},
+            _verify_binding=lambda:None,_cancel=lambda *a:None,observe_component_lifetime=lambda **kw:None,
+            request_observations=lambda:[])
+        setattr(fake,attribute,value)
+        root=tmp_path/defect
+        with diagnostics.session(root,'worker') as log:
+            assert DetailJsonCapture.acquire_reviewed_grid(fake,table,record,GRID,1000,None,
+                monotonic()+30) is False
+            assert log.flush()
+        rows=[row for row in diagnostic_records(root) if row['event']=='corporate.l10a_direct_acquisition']
+        assert len(rows)==1 and rows[0]['table_ordinal']==1 and rows[0]['status']=='PARTIAL'
+
+
+def _assert_reviewed_protocol_ordinal(defect, diag_root):
+    from test_diagnostics import records as diagnostic_records
+    event={'l11-empty-null':'corporate.l11a_direct_acquisition'}.get(
+        defect, 'corporate.l10a_direct_acquisition')
+    rows=[row for row in diagnostic_records(diag_root) if row['event']==event]
+    assert len(rows)==1 and rows[0]['table_ordinal']==1
+
+
+def _reviewed_protocol_seed(defect, seed_request):
+    seed={**seed_request(),'Rows':50}
+    if defect=='identity':
+        seed['ReturnSheetRecordId']='synthetic-foreign'
+    if defect=='overflow':
+        seed['First']=100
+    return seed
+
+
+def _reviewed_protocol_total(defect):
+    if defect in ('empty-null','l11-empty-null'):
+        return 0
+    if defect=='between-pages':
+        return 113
+    return 63
+
+
+def _reviewed_protocol_endpoint(defect):
+    return GRIDS[ENDPOINTS[0]] if defect=='l11-empty-null' else GRID
+
+
+def _assert_reviewed_protocol_reports(defect, reports):
+    expected={
+        'empty-null':[(('L10-A',1,1),{})],
+        'cleanup':[(('L10-A',1,2),{}),(('L10-A',2,2),{})],
+        'bytes':[(('L10-A',1,2),{})],
+        'driver-stop':[(('L10-A',1,2),{})],
+        'driver-binding':[(('L10-A',1,2),{})],
+        'direct-missing':[(('L10-A',1,2),{})],
+        'between-pages':[(('L10-A',1,3),{})],
+        'seed-missing':[],
+    }.get(defect)
+    if expected is not None:
+        assert reports==expected
+
+
+def test_reviewed_grid_fallback_helper_uses_independent_state():
+    from types import SimpleNamespace
+
+    calls = []
+    capture = SimpleNamespace(
+        l3b_api_first=True,
+        _l3b_api_attempted=False,
+        _l3b_api_progress_reported=False,
+        _reviewed_grid_progress_reported=True,
+        _corporate_last_progress_family='reviewed_grid',
+        report_attachment_fallback=lambda: calls.append('l3b'),
+        report_reviewed_grid_fallback=lambda: calls.append('reviewed'))
+
+    driver._report_attachment_fallback(capture, True)
+    assert calls == ['reviewed']
+
+
+def test_reviewed_grid_fallback_helper_respects_cancellation():
+    from types import SimpleNamespace
+
+    calls = []
+    capture = SimpleNamespace(
+        l3b_api_first=True,
+        _l3b_api_attempted=False,
+        _l3b_api_progress_reported=False,
+        _reviewed_grid_progress_reported=True,
+        _corporate_last_progress_family='reviewed_grid',
+        report_attachment_fallback=lambda: calls.append('l3b'),
+        report_reviewed_grid_fallback=lambda: calls.append('reviewed'))
+
+    def stop():
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        driver._report_attachment_fallback(capture, True, check_cancel=stop)
+    assert calls == []
