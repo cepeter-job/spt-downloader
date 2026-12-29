@@ -149,6 +149,22 @@ def test_overwrite_decline_is_pending_not_terminal():
     assert reduce_export(denied, event(), controller_active=True) == denied
 
 
+def test_case_selection_waits_for_valid_reply_and_tracks_operation():
+    from spt_desktop.ui_state import begin_export, reduce_export, record_reply
+    state = reduce_export(begin_export('job-a', NPWP, '2025'),
+        event('case_required', request_id=REQUEST, stage='case', percent=0), controller_active=True)
+    assert state.consent == ('case', REQUEST) and state.view_state == 'awaiting_case'
+    for wrong in [None, False, 0, -1]:
+        assert record_reply(state, job_id='job-a', kind='case', request_id=REQUEST,
+                            case=wrong) == state
+    chosen = record_reply(state, job_id='job-a', kind='case', request_id=REQUEST,
+                          case='https://ews.intranet.pajak.go.id/mytask/synthetic?caseId=0123456789abcdef01234567',
+                          operation='kkp_ews_upload')
+    assert chosen.view_state == 'capturing_kkp_ews_upload' and chosen.consent is None
+    cancelled = record_reply(state, job_id='job-a', kind='case', request_id=REQUEST, case='')
+    assert cancelled.view_state == 'cancellation_pending' and cancelled.consent is None
+
+
 def test_consent_preserves_waiting_until_valid_reply():
     from spt_desktop.ui_state import begin_export, reduce_export, record_reply
     consent = event('selection_required', request_id=REQUEST, stage='selection', percent=20)

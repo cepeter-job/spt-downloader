@@ -19,6 +19,7 @@ from coretax_json import ORIGIN, JsonSafetyError, _UnsupportedMetadata
 from coretax_json_capture import (
     DetailJsonCapture,
     _masa_api_families,
+    _masa_fetch_pages,
     _masa_grid_roles,
     _masa_reviewed_grid_query,
     checkpoint_bodies,
@@ -820,6 +821,80 @@ def test_masa_reacquire_and_retry_share_one_absolute_deadline(
     assert acquired == [grid_deadline]
 
 
+def test_masa_fetch_progress_reports_each_verified_missing_page_once(monkeypatch):
+    endpoint = ORIGIN + '/returnsheet/api/loadndvat/la1-grid'
+    seed = {'First': 0, 'Rows': 10, 'Filters': []}
+    queries = [seed, {**seed, 'First': 10}, {**seed, 'First': 20}]
+    monkeypatch.setattr('coretax_json_capture._masa_grid_page_total', lambda *args: 25)
+    capture = SimpleNamespace(
+        _seen=0,
+        _cancel=lambda check_cancel: None,
+        _l3b_take_packet=lambda *args, **kwargs: b'raw-packet',
+    )
+    reports = []
+    pages_seen = []
+
+    ok, pages = _masa_fetch_pages(
+        capture, endpoint, queries, seed, {'table': 'synthetic'}, 25,
+        bound=lambda: True,
+        guarded_evaluate=lambda script, arg: {'status': 200, 'raw': 'raw-packet'},
+        deadline=time.monotonic() + 30, check_cancel=None,
+        set_gate=lambda gate: None, set_pages=pages_seen.append,
+        report_progress=lambda page_count, page_total: reports.append((page_count, page_total)))
+
+    assert ok is True
+    assert pages == 3
+    assert pages_seen == [2, 3]
+    assert reports == [(2, 3), (3, 3)]
+
+
+def test_masa_fallback_reset_routes_to_masa_reporter_only():
+    calls = []
+    capture = SimpleNamespace(
+        masa_api_first=True,
+        l3b_api_first=False,
+        report_masa_attachment_fallback=lambda: calls.append('masa'),
+        report_attachment_fallback=lambda: calls.append('l3b'),
+    )
+
+    driver._report_attachment_fallback(capture, False, True)
+    assert calls == ['masa']
+
+    capture.masa_api_first = False
+    driver._report_attachment_fallback(capture, False, True)
+    assert calls == ['masa']
+
+    driver._report_attachment_fallback(capture, True, False)
+    assert calls == ['masa']
+
+    capture.masa_api_first = True
+
+    def stop():
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        driver._report_attachment_fallback(capture, False, True, stop)
+    assert calls == ['masa']
+
+
+def test_masa_fallback_progress_never_returns_l3b_dom_reporter():
+    capture = SimpleNamespace(
+        masa_api_first=True,
+        l3b_api_first=False,
+        report_masa_attachment_fallback=lambda: None,
+        report_attachment_dom_progress=lambda pages: None,
+    )
+    assert driver._attachment_fallback_progress(capture, False, True) is None
+    assert driver._attachment_fallback_progress(capture, False, False) is None
+    corporate = SimpleNamespace(
+        l3b_api_first=True,
+        _l3b_api_attempted=True,
+        report_attachment_fallback=lambda: None,
+        report_attachment_dom_progress=lambda pages: None,
+    )
+    assert callable(driver._attachment_fallback_progress(corporate, True))
+
+
 class _DeadlineTab:
     def __init__(self):
         self.clicks = []
@@ -1557,6 +1632,125 @@ def _assert_masa_seed_recovery_result(defect, counters, fake, endpoint, reasons)
         assert fake._masa_reacquired_sequences == {endpoint: 2}
 
 
+def _protocol_stop_requested(defect, counters):
+    if defect == 'driver-stop':
+        return bool(counters['dispatch'])
+    if defect == 'payload-stop':
+        return bool(counters.get('payload_ready'))
+    if defect == 'seed-plan-stop':
+        return ('marker_base' in counters
+                and counters['cancel'] >= counters['marker_base'] + 2)
+    return False
+
+
+def _expected_protocol_masa_progress(defect):
+    if defect == 'grouped-marker':
+        return [('PPN', page, 25, None, 'direct_api') for page in range(1, 26)]
+    if defect in ('cleanup', 'failed-seed', 'final-owner', 'extra-request', 'rows-drift',
+                  'inventory-method', 'inventory-frame', 'inventory-status'):
+        return [('PPN', 1, 2, None, 'direct_api'), ('PPN', 2, 2, None, 'direct_api')]
+    if defect == 'between-pages':
+        return [('PPN', 1, 3, None, 'direct_api')]
+    if defect in ('subms-deadline', 'pre-dispatch-owner', 'http-error', 'auth-401',
+                  'direct-missing', 'bytes', 'driver-stop', 'driver-binding',
+                  'stale-transport', 'payload-stop'):
+        return [('PPN', 1, 2, None, 'direct_api')]
+    return []
+
+
+def _protocol_guard_value(defect, counters, clock):
+    counters['guard'] += 1
+    if defect == 'stale-document':
+        raise PlaywrightError('synthetic stale document')
+    if defect in ('locale', 'timezone'):
+        return defect
+    if defect == 'subms-deadline' and counters['guard'] == 3:
+        clock[0] = 29.9999
+    return counters['guard'] != {'guard': 1, 'pre-dispatch-owner': 3, 'final-owner': 5}.get(defect)
+
+
+def _protocol_record_request(defect, q, obs, observation, route):
+    if defect == 'rows-drift':
+        obs.append(observation({**q, 'Rows': q['Rows'] + 10}, len(obs) + 1))
+    elif defect == 'inventory-method':
+        obs.append(observation(q, len(obs) + 1, method='GET'))
+    elif defect == 'inventory-frame':
+        obs.append(observation(q, len(obs) + 1, frame_url=route + '/other'))
+    elif defect == 'inventory-status':
+        obs.append(observation(q, len(obs) + 1, status=500))
+    else:
+        obs.append(observation(q, len(obs) + 1))
+
+
+def _protocol_marker_value(defect, total, clock, counters):
+    if defect == 'marker-none':
+        return None
+    if defect == 'marker-unparsed':
+        clock[0] += 2.0
+        return 'unknown marker'
+    if defect == 'marker-mismatch':
+        clock[0] += 0.6
+        return f'Showing 1 to 50 of {total + 1}'
+    if defect == 'marker-deadline':
+        clock[0] = 31.0
+        return 'Showing 0 to 0 of 0'
+    if defect == 'grouped-marker':
+        return f'Showing 1 to {min(50, total)} of 1.234'
+    if defect == 'driver-error':
+        return f'Showing 1 to {min(50, total)} of {total + 1}'
+    if defect == 'seed-plan-stop':
+        counters['marker_base'] = counters['cancel']
+    return f'Showing 1 to {min(50, total)} of {total}'
+
+
+def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
+                           page, evaluate, verify, stop, take):
+    fake = SimpleNamespace(
+        masa_api_first=defect != 'disabled',
+        _result={} if defect == 'prior-result' else None,
+        _reasons=reasons,
+        _bound_url=route,
+        record_id='other' if defect == 'record-identity' else RECORD,
+        _bound=page,
+        context=SimpleNamespace(_spt_financial_route_policy=None if defect == 'no-sw-policy' else 'service_workers_blocked'),
+        _masa_document=None if defect == 'no-document' else SimpleNamespace(evaluate=evaluate),
+        _seen=1024 if defect == 'response-budget' else len(obs),
+        _limits={'responses': 1024},
+        _verify_binding=verify,
+        _cancel=stop,
+        request_observations=lambda: list(obs),
+        _l3b_take_packet=take,
+        _reason=reasons.append,
+        _masa_failed_seeds={endpoint: {1}} if defect in (
+            'failed-seed', 'pre-reentry-replacement') else {},
+        _masa_consumed_seeds={},
+        _masa_completed_endpoints=set(),
+        _masa_direct_sequences={},
+        _masa_reacquired_sequences={endpoint: 2} if defect == 'failed-seed' else {},
+        _masa_seed_reacquire_attempted={endpoint} if defect == 'failed-seed' else set(),
+        _masa_dispatch_active=0,
+        _masa_direct_attempted=set(),
+        _masa_direct_attempt_pages={},
+        _masa_direct_attempt_totals={},
+        on_attachment_progress=lambda label, done, total, verified=None, *, mode=None:
+            masa_reports.append((label, done, total, verified, mode)),
+        _masa_progress_label=None,
+        _masa_progress_reported=False,
+        _masa_fallback_reported=False,
+    )
+    fake._note_masa_direct_attempt = MethodType(
+        DetailJsonCapture._note_masa_direct_attempt, fake)
+    fake._record_masa_direct_result = MethodType(
+        DetailJsonCapture._record_masa_direct_result, fake)
+    fake._notify_attachment_progress = MethodType(
+        DetailJsonCapture._notify_attachment_progress, fake)
+    fake.report_masa_grid_progress = MethodType(
+        DetailJsonCapture.report_masa_grid_progress, fake)
+    fake.report_masa_attachment_fallback = MethodType(
+        DetailJsonCapture.report_masa_attachment_fallback, fake)
+    return fake
+
+
 @pytest.mark.parametrize('defect', [
     'unknown-endpoint', 'cross-tax-endpoint', 'disabled', 'no-document', 'no-sw-policy',
     'no-owner', 'deadline', 'guard', 'ambiguous', 'identity', 'non-str-identity', 'method',
@@ -1567,7 +1761,7 @@ def _assert_masa_seed_recovery_result(defect, counters, fake, endpoint, reasons)
     'driver-stop', 'driver-binding', 'between-pages', 'record-identity', 'binding',
     'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'stale-transport',
     'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
-    'failed-seed', 'pre-reentry-replacement',
+    'failed-seed', 'pre-reentry-replacement', 'payload-stop', 'seed-plan-stop',
 ])
 def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
@@ -1620,7 +1814,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         return item
 
     obs = _protocol_initial_observations(defect, seed, observation)
-    counters = {'guard': 0, 'dispatch': 0, 'dispose': 0}
+    counters = {'guard': 0, 'dispatch': 0, 'dispose': 0, 'take': 0, 'cancel': 0}
+    masa_reports = []
     reasons = ['prior'] if defect == 'prior-reason' else []
 
     def dispose():
@@ -1630,31 +1825,9 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
 
     def evaluate(js, spec):
         if '.p-paginator-current' in js:
-            if defect == 'marker-none':
-                return None
-            if defect == 'marker-unparsed':
-                clock[0] += 2.0
-                return 'unknown marker'
-            if defect == 'marker-mismatch':
-                clock[0] += 0.6
-                return f'Showing 1 to 50 of {total + 1}'
-            if defect == 'marker-deadline':
-                clock[0] = 31.0
-                return 'Showing 0 to 0 of 0'
-            if defect == 'grouped-marker':
-                return f'Showing 1 to {min(50, total)} of 1.234'
-            if defect == 'driver-error':
-                return f'Showing 1 to {min(50, total)} of {total + 1}'
-            return f'Showing 1 to {min(50, total)} of {total}'
+            return _protocol_marker_value(defect, total, clock, counters)
         if not js.startswith('async'):
-            counters['guard'] += 1
-            if defect == 'stale-document':
-                raise PlaywrightError('synthetic stale document')
-            if defect in ('locale', 'timezone'):
-                return defect
-            if defect == 'subms-deadline' and counters['guard'] == 3:
-                clock[0] = 29.9999
-            return counters['guard'] != {'guard': 1, 'pre-dispatch-owner': 3, 'final-owner': 5}.get(defect)
+            return _protocol_guard_value(defect, counters, clock)
         counters['dispatch'] += 1
         if defect == 'stale-transport':
             raise PlaywrightError('synthetic stale document')
@@ -1665,16 +1838,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         if defect == 'http-error':
             return {'status': 503}
         q = spec['body']
-        if defect == 'rows-drift':
-            obs.append(observation({**q, 'Rows': q['Rows'] + 10}, len(obs) + 1))
-        elif defect == 'inventory-method':
-            obs.append(observation(q, len(obs) + 1, method='GET'))
-        elif defect == 'inventory-frame':
-            obs.append(observation(q, len(obs) + 1, frame_url=route + '/other'))
-        elif defect == 'inventory-status':
-            obs.append(observation(q, len(obs) + 1, status=500))
-        else:
-            obs.append(observation(q, len(obs) + 1))
+        _protocol_record_request(defect, q, obs, observation, route)
         fake._seen += 1
         if defect == 'extra-request':
             obs.append(observation(q, len(obs) + 1))
@@ -1682,14 +1846,18 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         return {'status': 200, 'raw': raw + ' ' if defect == 'bytes' else raw}
 
     def take(url, q, method, deadline, check_cancel, *, after):
+        counters['take'] += 1
         if defect == 'seed-missing' and q == seed or defect == 'direct-missing' and q != seed:
             return None
         if defect == 'between-pages' and q != seed:
             clock[0] = 31.0
+        if defect == 'payload-stop' and counters['take'] >= 2:
+            counters['payload_ready'] = True
         return wire(q['First'])
 
     def stop(*args):
-        if defect == 'driver-stop' and counters['dispatch']:
+        counters['cancel'] += 1
+        if _protocol_stop_requested(defect, counters):
             raise KeyboardInterrupt
 
     def verify():
@@ -1701,38 +1869,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             raise PlaywrightError('synthetic driver failure')
 
     page = SimpleNamespace(wait_for_timeout=wait)
-    fake = SimpleNamespace(
-        masa_api_first=defect != 'disabled',
-        _result={} if defect == 'prior-result' else None,
-        _reasons=reasons,
-        _bound_url=route,
-        record_id='other' if defect == 'record-identity' else RECORD,
-        _bound=page,
-        context=SimpleNamespace(_spt_financial_route_policy=None if defect == 'no-sw-policy' else 'service_workers_blocked'),
-        _masa_document=None if defect == 'no-document' else SimpleNamespace(evaluate=evaluate),
-        _seen=1024 if defect == 'response-budget' else len(obs),
-        _limits={'responses': 1024},
-        _verify_binding=verify,
-        _cancel=stop,
-        request_observations=lambda: list(obs),
-        _l3b_take_packet=take,
-        _reason=reasons.append,
-        _masa_failed_seeds={endpoint: {1}} if defect in (
-            'failed-seed', 'pre-reentry-replacement') else {},
-        _masa_consumed_seeds={},
-        _masa_completed_endpoints=set(),
-        _masa_direct_sequences={},
-        _masa_reacquired_sequences={endpoint: 2} if defect == 'failed-seed' else {},
-        _masa_seed_reacquire_attempted={endpoint} if defect == 'failed-seed' else set(),
-        _masa_dispatch_active=0,
-        _masa_direct_attempted=set(),
-        _masa_direct_attempt_pages={},
-        _masa_direct_attempt_totals={},
-    )
-    fake._note_masa_direct_attempt = MethodType(
-        DetailJsonCapture._note_masa_direct_attempt, fake)
-    fake._record_masa_direct_result = MethodType(
-        DetailJsonCapture._record_masa_direct_result, fake)
+    fake = _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
+                                   page, evaluate, verify, stop, take)
     table = SimpleNamespace(
         page=page if defect != 'binding' else SimpleNamespace(),
         element_handle=lambda **kw: None if defect == 'no-owner' else SimpleNamespace(dispose=dispose),
@@ -1747,7 +1885,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
 
     diag_root = tmp_path / 'diag'
     with diagnostics.session(diag_root, 'worker') as log:
-        if defect == 'driver-stop':
+        if defect in ('driver-stop', 'payload-stop', 'seed-plan-stop'):
             with pytest.raises(KeyboardInterrupt):
                 acquire()
         elif defect in ('identity', 'non-str-identity', 'bytes', 'driver-binding'):
@@ -1770,8 +1908,10 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'http-error', 'auth-401', 'direct-missing', 'bytes', 'final-owner', 'extra-request',
         'cleanup', 'driver-stop', 'driver-binding', 'stale-transport', 'between-pages',
         'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'failed-seed',
+        'payload-stop',
     ) else 0)
     assert counters['dispatch'] == expected_dispatch
+    assert masa_reports == _expected_protocol_masa_progress(defect)
     neutral = defect in ('unknown-endpoint', 'cross-tax-endpoint')
     event_name = 'masa.direct_acquisition_refused' if neutral else 'masa.ppn_direct_acquisition'
     emitted = [row for row in diagnostic_records(diag_root) if row['event'] == event_name]
@@ -1798,7 +1938,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'prior-reason': 'session', 'locale': 'locale', 'timezone': 'timezone',
         'stale-document': 'stale_document', 'stale-transport': 'stale_document',
         'grouped-marker': 'verified', 'failed-seed': 'verified',
-        'pre-reentry-replacement': 'initial_request',
+        'pre-reentry-replacement': 'initial_request', 'payload-stop': 'page_payload',
+        'seed-plan-stop': 'page_plan',
     }[defect]
     assert emitted[0]['masa_direct_gate'] == expected_gate
     if defect == 'cleanup':

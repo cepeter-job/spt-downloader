@@ -3,7 +3,7 @@ import tkinter as tk
 import tkinter.ttk as ttk
 from typing import Callable
 from .ui_copy import copy_text, format_text
-from .ui_state import ExportState
+from .ui_state import ExportState, MASA_GRID_LABELS
 from .ui_theme import configure_theme, effective_scale, dip_to_px, layout_policy
 
 
@@ -16,6 +16,7 @@ _TITLES = {
     'capturing_faktur': copy_text('tools.faktur.progress'),
     'capturing_kkp_ews': copy_text('tools.kkp_ews.progress'),
     'capturing_kkp_ews_upload': copy_text('tools.kkp_ews_upload.progress'),
+    'awaiting_case': copy_text('view.state.title.pilih.kasus.ews'),
     'publishing': copy_text('download.publish.title'), 'awaiting_overwrite': copy_text('view.state.title.periksa.file.yang.akan.diganti'),
     'cancellation_pending': copy_text('view.state.title.menunggu.proses.berhenti'), 'stopping': copy_text('download.stopping.title'),
     'complete': copy_text('download.complete.title'), 'empty_complete': copy_text('view.state.title.tidak.ada.spt.yang.ditemukan'),
@@ -31,7 +32,9 @@ def _attachment_metrics(attachment):
     mode_text = ''
     if attachment.mode and attachment.mode != 'direct_api':
         mode_text = f" ({copy_text('view.metric.lampiran.mode.' + attachment.mode)})"
-    metrics = [format_text('view.metric.lampiran.progress', label=attachment.label,
+    progress_key = ('view.metric.masa_grid.progress' if attachment.label in MASA_GRID_LABELS
+                    else 'view.metric.lampiran.progress')
+    metrics = [format_text(progress_key, label=attachment.label,
                            done=attachment.done if attachment.done is not None else 0,
                            total=total_text, mode=mode_text)]
     if attachment.verified is not None:

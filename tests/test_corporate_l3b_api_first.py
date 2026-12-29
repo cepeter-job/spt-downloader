@@ -574,10 +574,14 @@ def test_l3b_api_deadline_between_pages_falls_back_whole_return(
                 assert result['sections'] is dom_sections
                 assert result['detail_source']['used'] == 'dom'
                 assert result['capture_complete']
+                dom_progress = calls[0][1].get('on_l3b_dom_progress')
+                assert callable(dom_progress)
+                dom_progress(3)
             assert log.flush()
         assert verified == [0, 10]
         assert attachment_events == [('L3-B', 1, 3, None, 'direct_api'),
-                                     ('L3-B', 0, None, None, 'fallback')]
+                                     ('L3-B', 0, None, None, 'fallback'),
+                                     ('L3-B', 3, None, None, 'dom')]
         assert fixture.direct == [10]
         assert len(calls) == 1 and calls[0][0] is page
         assert calls[0][1]['record'] is fixture.record
@@ -600,6 +604,7 @@ def test_hybrid_detail_early_tab_refusal_emits_no_l3b_fallback_reset(
 
     def dom(*args, **kwargs):
         dom_calls.append(True)
+        assert kwargs.get('on_l3b_dom_progress') is None
         return {'sections': [sentinel], 'capture_complete': True,
                 'attachments': [], 'errors': []}
 

@@ -404,3 +404,27 @@ def test_attachment_progress_shows_unknown_total_without_direct_api_mode_and_pre
     assert format_text('view.metric.caption.processed.total',
                        caption=copy_text('view.metric.title.spt.diproses'),
                        processed=0, total=2) in metrics
+
+
+def test_masa_grid_progress_uses_grid_copy_and_unknown_fallback_total(shell):
+    root, view, _ = shell
+    from spt_desktop.ui_copy import copy_text, format_text
+    from spt_desktop.ui_state import begin_export, reduce_export
+
+    state = begin_export('job-a', '0000000000000001', '2025')
+    state = reduce_export(state, {'job_id': 'job-a', 'type': 'progress', 'stage': 'details',
+                                  'percent': 45, 'attachment': 'PPN', 'attachment_done': 2,
+                                  'attachment_total': 5, 'attachment_mode': 'direct_api'},
+                          controller_active=True)
+    view.render(state, active=True)
+    expected = format_text('view.metric.masa_grid.progress', label='PPN', done=2,
+                           total='/5', mode='')
+    assert expected in view.metric_text.get()
+
+    state = reduce_export(state, {'job_id': 'job-a', 'type': 'progress', 'stage': 'details',
+                                  'percent': 45, 'attachment': 'PPN', 'attachment_done': 0,
+                                  'attachment_mode': 'fallback'}, controller_active=True)
+    view.render(state, active=True)
+    fallback = format_text('view.metric.masa_grid.progress', label='PPN', done=0, total='',
+                           mode=' (' + copy_text('view.metric.lampiran.mode.fallback') + ')')
+    assert fallback in view.metric_text.get()
