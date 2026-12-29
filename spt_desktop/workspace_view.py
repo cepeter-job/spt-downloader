@@ -32,6 +32,7 @@ class WorkspaceView(ttk.Frame):
         self._cases = ()
         self._folder = False
         self._busy = False
+        self._scoped = False
         self.results_generation = 0
 
         header = ttk.Frame(self, style='SPT.Shell.TFrame')
@@ -45,7 +46,7 @@ class WorkspaceView(ttk.Frame):
         self._build_results(actions)
         self._build_editors(actions)
         self._build_dock(actions['stop'])
-        self.set_results(None, {})
+        self._render_results(None, {})
         self.set_job_state(active=False, scoped=False, stopping=False)
 
     def px(self, dip):
@@ -162,29 +163,39 @@ class WorkspaceView(ttk.Frame):
 
     def invalidate_results(self):
         self.results_generation += 1
-        self.set_results(None, {})
+        self._render_results(None, {})
 
     def _invalidate_scope(self):
+        self._scoped = False
         self.invalidate_results()
         for button in self.download_buttons.values():
             button.state(['disabled'])
 
     def set_results(self, folder, statuses, *, generation=None):
-        if generation is not None and generation != self.results_generation:
+        if generation != self.results_generation or not self._scoped:
             return
+        self._render_results(folder, statuses)
+
+    def _render_results(self, folder, statuses):
         self._folder = folder is not None
         self.output_path.set(str(folder) if self._folder else copy_text('workspace.outputs_unverified'))
         for key, badge in self.badges.items():
             status = statuses.get(key, 'unverified')
             badge.configure(text=copy_text(f'workspace.result.{status if status in _STATUSES else "unverified"}'))
-        self.open_button.state(['!disabled' if self._folder and not self._busy else 'disabled'])
+        self._set_open_state()
+
+    def _set_open_state(self):
+        self.open_button.state(['!disabled' if self._folder and self._scoped and not self._busy else 'disabled'])
 
     def set_job_state(self, *, active, scoped, stopping):
         self._busy = active
+        if self._scoped and not scoped:
+            self.invalidate_results()
+        self._scoped = scoped
         self._set_scope_controls()
         for button in (self.settings_button, self.refresh_button, *self.editor_buttons):
             button.state(['disabled' if active else '!disabled'])
         for button in self.download_buttons.values():
             button.state(['!disabled' if scoped and not active else 'disabled'])
-        self.open_button.state(['!disabled' if self._folder and not active else 'disabled'])
+        self._set_open_state()
         self.stop_button.state(['!disabled' if active and not stopping else 'disabled'])
