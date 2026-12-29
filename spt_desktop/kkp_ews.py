@@ -467,10 +467,19 @@ def _document_href(page):
         raise
 
 
-def _is_login_href(origin, path):
-    # Satu Kemenkeu login is cross-origin; an unauthenticated EWS SPA redirects
-    # to its same-origin /auth/login route.
-    return origin == LOGIN_ORIGIN or (origin == EWS_ORIGIN and path.startswith('/auth/'))
+def _login_route(origin, path):
+    """Classify auth routes.
+
+    ``satu`` is the real Satu Kemenkeu login form where the saved credential
+    can be filled. ``ews_auth`` is the EWS same-origin shell that bootstraps
+    the client-side Satu redirect; no login form exists there, so the one-shot
+    saved-login offer must not be consumed while it is showing.
+    """
+    if origin == LOGIN_ORIGIN:
+        return 'satu'
+    if origin == EWS_ORIGIN and path.startswith('/auth/'):
+        return 'ews_auth'
+    return None
 
 
 def _offer_ews_login(page, account, on_login, check_cancel, allow_manual, state):
@@ -495,8 +504,13 @@ def _advance_ews_page(page, url, account, on_login, check_cancel, allow_manual, 
         origin, path = _ews_url_origin(href)
     else:
         origin, path = _ews_url_origin(page.url)
-    if _is_login_href(origin, path):
+    route = _login_route(origin, path)
+    if route == 'satu':
         return _offer_ews_login(page, account, on_login, check_cancel, allow_manual, state)
+    if route == 'ews_auth':
+        # The Satu transition is client-side and delayed; keep polling without
+        # burning the single saved-login attempt before the form exists.
+        return False
     if origin != EWS_ORIGIN:
         raise AuthBlocked('EWS origin')
     if path.startswith('/errors/'):
@@ -523,8 +537,8 @@ def _open_ews_page(page, url, ready, account, on_login, check_cancel, *,
             continue
         page.wait_for_timeout(250)
     href = _document_href(page)
-    origin, _ = _ews_url_origin(href if href is not None else page.url)
-    if not allow_manual and _is_login_href(origin, _ews_url_origin(href)[1] if href is not None else ''):
+    origin, path = _ews_url_origin(href if href is not None else page.url)
+    if not allow_manual and _login_route(origin, path) is not None:
         raise EwsManualLoginRequired('EWS manual login')
     raise AuthBlocked('EWS login')
 
@@ -540,11 +554,10 @@ def open_ews_case(page, case, account, on_login, check_cancel, *, wait_seconds=3
 def open_ews_mytask(page, account, on_login, check_cancel, *, wait_seconds=300, allow_manual=True):
     """Follow the ordinary EWS/Satu login and return only on the My Task page."""
     def ready():
-        href = _document_href(page)
-        if href is None:
-            return False
-        origin, path = _ews_url_origin(href)
-        return origin == EWS_ORIGIN and path.rstrip('/') == '/mytask'
+        # Exact document href: the in-page JS gates require location.href to
+        # equal the bound My Task URL, so trailing slashes, queries or
+        # fragments are not a verified ready state.
+        return _document_href(page) == _MYTASK_URL
 
     _open_ews_page(page, f'{EWS_ORIGIN}/mytask', ready, account, on_login, check_cancel,
                    wait_seconds=wait_seconds, allow_manual=allow_manual)
@@ -1268,21 +1281,31 @@ _URL_SETTLE_LIMIT_SECONDS = 5.0
 
 
 def _wait_url_quiet(page, check_cancel):
-    """Wait until the page URL stops changing, bounded.
+    """Wait until the real document URL stops changing, bounded.
 
     The My Task single-page app can still be bootstrapping (router replace or
     reload) when the read starts; evaluating during that navigation destroys
-    the execution context.
+    the execution context. page.url is deliberately not trusted: it stays
+    stale across the in-document EWS auth redirect. Returns the last observed
+    href (None while a navigation is destroying contexts); the caller's
+    evaluate/retry and the JS case-binding gate refuse persistent drift.
     """
     deadline = time.monotonic() + _URL_SETTLE_LIMIT_SECONDS
-    url, quiet_since = page.url, time.monotonic()
+    href = _document_href(page)
+    quiet_since = time.monotonic()
     while time.monotonic() - quiet_since < _URL_QUIET_SECONDS:
         check_cancel()
         if time.monotonic() > deadline:
-            return
+            return href
         time.sleep(0.1)
-        if page.url != url:
-            url, quiet_since = page.url, time.monotonic()
+        current = _document_href(page)
+        if current is None:
+            # Navigation in flight; wait for a committed document again.
+            quiet_since = time.monotonic()
+            continue
+        if current != href:
+            href, quiet_since = current, time.monotonic()
+    return href
 
 
 def _my_task_evaluate(page, script, arguments, check_cancel):
@@ -1991,7 +2014,8 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             guard.boundary = 'my_task'
             page = _open_my_task(launch, context, page, account, headless, check_cancel,
                                  guard.login_required)
-            cases = list_my_task_cases(page, check_cancel)
+            page, cases = _scan_my_task_cases(launch, context, page, account, check_cancel,
+                                              guard.login_required)
             guard.boundary_event('verified')
             guard.boundary = 'selection'
             selected = _select_case(requests, cases, progress)
@@ -2070,7 +2094,8 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
             guard.boundary = 'my_task'
             page = _open_my_task(launch, context, page, account, headless, check_cancel,
                                  guard.login_required)
-            cases = list_my_task_cases(page, check_cancel)
+            page, cases = _scan_my_task_cases(launch, context, page, account, check_cancel,
+                                              guard.login_required)
             guard.boundary_event('verified')
             guard.boundary = 'selection'
             selected = _select_case(requests, cases, progress)
@@ -2160,18 +2185,48 @@ def _launch_upload_browser(browser_scope, root, browser, headless, check_cancel,
     return launch, context, page
 
 
+def _manual_login_relaunch(launch, context, account, check_cancel, login_required):
+    """Visible login relaunch, then a hidden relaunch on the same profile."""
+    with contextlib.suppress(Exception):
+        context.close()
+    context, page = launch(False)
+    open_ews_mytask(page, account, login_required, check_cancel)
+    with contextlib.suppress(Exception):
+        context.close()
+    context, page = _relaunch_upload_hidden(launch, check_cancel)
+    open_ews_mytask(page, '', login_required, check_cancel,
+                    wait_seconds=20, allow_manual=False)
+    return context, page
+
+
+_MYTASK_AUTH_DRIFT = ('EWS session', 'case_binding', 'EWS manual login')
+
+
+def _scan_my_task_cases(launch, context, page, account, check_cancel, login_required):
+    """Scan My Task, recovering one expired-session drift through login.
+
+    The EWS shell can load /mytask and only redirect an expired session to
+    /auth/login after bootstrap; the scan then sees a destroyed context or a
+    case-binding/session refusal. Run the bounded visible login flow once and
+    rescan on the relaunched page. Verification refusals are not auth drift.
+    """
+    try:
+        return page, list_my_task_cases(page, check_cancel)
+    except AuthBlocked as error:
+        if str(error) not in _MYTASK_AUTH_DRIFT:
+            raise
+        context, page = _manual_login_relaunch(
+            launch, context, account, check_cancel, login_required)
+        return page, list_my_task_cases(page, check_cancel)
+
+
 def _open_my_task(launch, context, page, account, headless, check_cancel, login_required):
     try:
         open_ews_mytask(page, account, login_required, check_cancel,
                         wait_seconds=20 if headless else 300, allow_manual=not headless)
     except EwsManualLoginRequired:
-        context.close()
-        context, page = launch(False)
-        open_ews_mytask(page, account, login_required, check_cancel)
-        context.close()
-        context, page = _relaunch_upload_hidden(launch, check_cancel)
-        open_ews_mytask(page, '', login_required, check_cancel,
-                        wait_seconds=20, allow_manual=False)
+        context, page = _manual_login_relaunch(
+            launch, context, account, check_cancel, login_required)
     return page
 
 
