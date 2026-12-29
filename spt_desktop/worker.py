@@ -14,7 +14,7 @@ from coretax_json import validate_detail_source
 from coretax_browser import (CaptureCancelled, CoretaxLanguageMismatch, PortalAccessBlocked, TaxpayerSearchTimeout,
                              bind_mpn_taxpayer,
                              collect_inventory, collect_details, _atomic_checkpoint)
-from coretax_resume import persist_selection
+from coretax_resume import load_resume_inventory, persist_selection
 from coretax_run_json import RunJsonTooLarge
 from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
@@ -103,14 +103,74 @@ def _inventory_options(root, folder, npwp, year, detail_source, check_cancel):
     }
 
 
+_LEGACY_SELECTION_REFUSAL = 'Legacy desktop selection has no manifest; rebuild offline or start a new job'
+
+
+def _resume_checkpoint(root, resume_job):
+    """Resolve the saved desktop job folder, run and validated scope."""
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', resume_job):
+        raise ValueError('Invalid resume job identifier')
+    source = root / 'jobs' / resume_job
+    if not source.is_dir():
+        raise ValueError('Resume source job folder is missing')
+    if not (source / 'selection.json').is_file():
+        raise ValueError(_LEGACY_SELECTION_REFUSAL)
+    run, detail_source = load_resume_inventory(source)
+    if detail_source == 'json-only':
+        raise ValueError('json-only is a Corporate CLI-only mode')
+    npwp, year = validate_scope(run['npwp'], run['year'])
+    return source, run, npwp, year, detail_source
+
+
+def _prepare_export(root, job_id, npwp, year, detail_source, account, resume_job):
+    """Validate export inputs and create the fresh folder or load a resume checkpoint."""
+    if resume_job is None:
+        validate_detail_source(detail_source)
+        if detail_source == 'json-only':
+            raise ValueError('json-only is a Corporate CLI-only mode')
+    if account is not None and (not isinstance(account,str) or (account and (not account.strip() or len(account)>256 or '\0' in account))):
+        raise ValueError('Invalid login account')
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', job_id):
+        raise ValueError('Invalid job identifier')
+    if resume_job is None:
+        npwp, year = validate_scope(npwp, year)
+        folder = root / 'jobs' / job_id
+        folder.mkdir(parents=True, exist_ok=False)
+        return folder, None, npwp, year, detail_source
+    return _resume_checkpoint(root, resume_job)
+
+
+def _collect_selected_inventory(page, requests, root, folder, npwp, year, detail_source, progress, check_cancel):
+    """Collect a fresh inventory and persist the operator's selected subset."""
+    inventory_options = _inventory_options(root, folder, npwp, year, detail_source, check_cancel)
+    run = collect_inventory(page, npwp, year, 'period', folder,
+        on_progress=lambda item: progress.inventory(item['completed'], item['total'], item['scanned']),
+        check_cancel=check_cancel, **inventory_options)
+    check_cancel()
+    if requests is None:
+        raise RuntimeError('A private selection channel is required before detail capture')
+    if run['records']:
+        inventory = {'records': [{'record_id': record['record_id'], 'meta': record['meta']}
+                                  for record in run['records']]}
+        reply = requests.request('selection', inventory, progress.percent)
+        check_cancel()
+        if not isinstance(reply, dict) or set(reply) != {'selected_ids'}:
+            raise ValueError('Invalid selection response')
+        run = select_records(run, reply['selected_ids'])
+        persist_selection(run, folder, detail_source=detail_source)
+    return run
+
+
 def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
-            detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False):
+            detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False, resume_job=None):
     """Run one owned read-only export and emit its bounded terminal protocol.
     Validate literal scope/job identity, obtain operator selection/overwrite
     consent, capture SPT or standalone MPN, verify outputs and publish under byte
     custody. Return 0 for COMPLETE, 2 PARTIAL, 4 cancellation, 3 blocked auth or
     1 failure. Diagnostics sanitize exceptions; no raw browser messages enter
-    the GUI. A zero exit alone never substitutes for verified terminal output."""
+    the GUI. A zero exit alone never substitutes for verified terminal output.
+    With resume_job, continue the saved desktop job folder from its verified
+    checkpoints instead of collecting a new inventory."""
     diagnostics.record('operation.started', job_id=job_id, operation='export')
     progress=Progress(job_id,emit)
     run=None
@@ -127,17 +187,10 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         emit({'job_id':job_id,'type':kind,'stage':'authentication',
               'percent':progress.percent,'message':message})
     try:
-        validate_detail_source(detail_source)
-        if detail_source == 'json-only':
-            raise ValueError('json-only is a Corporate CLI-only mode')
-        if account is not None and (not isinstance(account,str) or (account and (not account.strip() or len(account)>256 or '\0' in account))):
-            raise ValueError('Invalid login account')
-        npwp,year=validate_scope(npwp,year)
-        if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',job_id):raise ValueError('Invalid job identifier')
         check_cancel()
         root=Path(root)
-        folder=root/'jobs'/job_id
-        folder.mkdir(parents=True,exist_ok=False)
+        folder,run,npwp,year,detail_source=_prepare_export(
+            root,job_id,npwp,year,detail_source,account,resume_job)
         with contextlib.ExitStack() as profiles,system_ca_manager(playwright_factory()) as playwright:
             profile=root/'profile'
             auth_options={} if account is None else {'account':account}
@@ -163,23 +216,9 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                                       direct_api=True, **mpn_options)
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
-                    inventory_options = _inventory_options(
-                        root, folder, npwp, year, detail_source, check_cancel)
-                    run=collect_inventory(page,npwp,year,'period',folder,
-                        on_progress=lambda item:progress.inventory(item['completed'],item['total'],item['scanned']),
-                        check_cancel=check_cancel, **inventory_options)
-                    check_cancel()
-                    if requests is None:
-                        raise RuntimeError('A private selection channel is required before detail capture')
-                    if run['records']:
-                        inventory = {'records': [{'record_id': record['record_id'], 'meta': record['meta']}
-                                                  for record in run['records']]}
-                        reply = requests.request('selection', inventory, progress.percent)
-                        check_cancel()
-                        if not isinstance(reply, dict) or set(reply) != {'selected_ids'}:
-                            raise ValueError('Invalid selection response')
-                        run = select_records(run, reply['selected_ids'])
-                        persist_selection(run, folder, detail_source=detail_source)
+                    if resume_job is None:
+                        run = _collect_selected_inventory(
+                            page, requests, root, folder, npwp, year, detail_source, progress, check_cancel)
                     run['started_at']=datetime.now().astimezone().isoformat()
                     verified=0
                     reported_fallbacks=set()
@@ -229,7 +268,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
             overwrite = True
         final=publish_workbooks(run,folder,downloads,job_id,check_cancel=check_cancel,
                                 overwrite=overwrite,expected_outputs=previous)
-        if run['complete'] is True:
+        if run['complete'] is True and resume_job is None:
             try:
                 # A private, optional seal authorizes later bounded pruning.
                 # Failure leaves the capture intact; it cannot invalidate an
@@ -613,6 +652,17 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             pass
 
 
+def _validate_resume_job(parser, args):
+    """Resume is an export variant: bounded identifier, no MPN tool flags."""
+    if args.resume_job is None:
+        return True
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.resume_job):
+        return False
+    if args.mpn_only or args.mpn_scoped_only:
+        parser.error('--resume-job cannot be combined with --mpn-only or --mpn-scoped-only')
+    return True
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description='Owned Coretax GUI worker')
     parser.add_argument('--npwp')
@@ -634,6 +684,7 @@ def main(argv=None):
     parser.add_argument('--resume-year')
     parser.add_argument('--mpn-scoped-only', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
+    parser.add_argument('--resume-job')
     args=parser.parse_args(argv)
     if args.mpn_scoped_only and not args.mpn_only:
         parser.error('--mpn-scoped-only requires --mpn-only')
@@ -642,10 +693,12 @@ def main(argv=None):
             parser.error('--resume-reader requires --resume-npwp and --resume-year')
     elif args.resume_npwp is not None or args.resume_year is not None:
         parser.error('--resume-npwp/--resume-year require --resume-reader')
+    if not _validate_resume_job(parser, args):
+        return 1
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
     if not (args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program
-            or args.resume_reader):
+            or args.resume_reader or args.resume_job is not None):
         try:validate_scope(args.npwp,args.year)
         except ValueError:return 1
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
@@ -692,6 +745,9 @@ def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled)
                           headless=not args.visible, requests=requests)
     source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
     source_options['account']=args.account or ''
+    resume_job = getattr(args, 'resume_job', None)
+    if resume_job is not None:
+        source_options['resume_job'] = resume_job
     if args.mpn_only:
         source_options['mpn_only'] = True
     if args.mpn_scoped_only:
