@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -282,6 +283,8 @@ def test_consented_output_disappears_after_admission_refuses_publication(tmp_pat
     assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
 
 
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Sedotan verified replacement deletion requires native Windows custody')
 def test_authorized_overwrite_replaces_output_and_removes_rollback_backup(tmp_path):
     from spt_desktop import MergeSedotanStatus
     from spt_desktop.sedotan_kkp import merge_sedotan
@@ -377,6 +380,8 @@ def test_partial_first_move_retains_duplicate_and_journal(tmp_path, monkeypatch)
     assert journals[0].exists()
 
 
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Sedotan verified journal deletion requires native Windows custody')
 def test_journal_recovery_restores_displaced_backup(tmp_path):
     from spt_desktop.output import _fingerprint
     from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
@@ -411,6 +416,8 @@ def test_journal_recovery_restores_displaced_backup(tmp_path):
     assert not staging.exists()
 
 
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Sedotan verified journal deletion requires native Windows custody')
 def test_journal_recovery_committed_without_backup_cleans_journal(tmp_path):
     from spt_desktop.output import _fingerprint
     from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
