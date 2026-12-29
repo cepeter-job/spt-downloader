@@ -50,6 +50,7 @@ def test_merge_reads_verified_mpn_and_keeps_literal_cells(scope, tmp_path, ambig
         assert '"411127"' in mpn['F17'].value and '"411127"' in mpn['F53'].value
         assert workbook['Badan']['D106'].value == '=IF(COUNT(D65,D24)=2,D21+MAX(0,D24),"")'
         assert workbook['PPh 21']['D69'].value.startswith('=IF(ISNUMBER(MPN!F17),')
+        assert workbook['PPN']['D127'].value == '=IF(ISNUMBER(D69),D69,"")'
         assert workbook['PPN']['D129'].value.startswith('=IF(ISNUMBER(MPN!F77),')
     finally:
         workbook.close()
