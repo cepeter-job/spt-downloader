@@ -31,6 +31,7 @@ from .audit_program import (
 from .audit_program_api import (
     AuditProgramApi, AuditProgramRefused, DATA_KEYS, UPLOAD_EMPTY_GUID, UPLOAD_MAX_BYTES,
     UPLOAD_SUFFIXES, _ATTACHMENT_ROW_ALLOWED_KEYS, attachment_row,
+    upload_row_name_matches,
 )
 from .audit_program_browser import AuditProgramPage
 from .audit_program_catalog import (
@@ -605,7 +606,7 @@ def _existing_upload_rows_ambiguous(rows, filename):
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if row.get('SupportingDocumentName') == filename:
+        if upload_row_name_matches(row.get('SupportingDocumentName'), filename):
             return True
         if 'SupportingDocumentAggregateIdentifier' not in row:
             continue

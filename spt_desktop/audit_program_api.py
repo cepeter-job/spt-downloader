@@ -543,6 +543,35 @@ def _upload_form_fields(case_id, filename, date_text, document_number):
     ]
 
 
+def upload_row_name_matches(stored_name, filename):
+    """Match an existing Lampirans name against the selected original file.
+
+    The live server stores an upload as ``<stem>_<DocumentNumber>.<suffix>``
+    with a generated ``DN<digits>`` number (captured ``Temp0.pdf`` became
+    ``Temp0_DN20261798526918574448.pdf``). Only the exact original name or that
+    captured rename pattern count as the same file.
+    """
+    if not isinstance(stored_name, str):
+        return False
+    if stored_name == filename:
+        return True
+    stem, _, suffix = filename.rpartition('.')
+    pattern = re.escape(stem) + r'_DN[0-9]+' + re.escape('.' + suffix)
+    return re.fullmatch(pattern, stored_name) is not None
+
+
+def _upload_stored_name_valid(filename, document_number, name):
+    if (not isinstance(name, str) or not name.strip() or len(name) > 512
+            or '/' in name or '\\' in name or '\x00' in name
+            or any(ord(ch) < 32 for ch in name)):
+        return False
+    # The live response renames the stored file (captured `Temp0.pdf` became
+    # `Temp0_DN<generated>.pdf`). Admit only the original basename or that
+    # exact rename tied to the response DocumentNumber.
+    stem, _, suffix = filename.rpartition('.')
+    return name in (filename, f'{stem}_{document_number}.{suffix}')
+
+
 def _upload_payload_valid(payload, case_id, filename):
     if type(payload) is not dict:
         return False
@@ -560,13 +589,12 @@ def _upload_payload_valid(payload, case_id, filename):
             or _GUID.fullmatch(payload['AggregateIdentifier']) is None):
         return False
     # The live response renames the stored file (e.g. `Temp0_DN<generated>.pdf`);
-    # accept any non-empty stored name that keeps the selected file's suffix.
-    name = payload.get('FileName')
-    if (not isinstance(name, str) or not name.strip() or len(name) > 512
-            or not name.lower().endswith('.' + filename.rsplit('.', 1)[-1].lower())):
-        return False
+    # accept the original basename or the exact rename tied to DocumentNumber.
     number = payload.get('DocumentNumber')
-    return isinstance(number, str) and bool(number.strip()) and len(number) <= 512
+    if (not isinstance(number, str) or not number.strip() or len(number) > 512
+            or any(ord(ch) < 32 or ch in '/\\' for ch in number)):
+        return False
+    return _upload_stored_name_valid(filename, number, payload.get('FileName'))
 
 
 def _upload_response_outcome(result, case_id, filename):

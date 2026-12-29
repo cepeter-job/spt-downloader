@@ -1807,10 +1807,12 @@ class _UploadConfiguredApi:
     routing_changed = False
     post_upload_route_changed = False
     upload_outcome = 'ok'
+    upload_file_name = None
     save_outcome = 'ok'
     on_upload = None
 
     def __init__(self, portal, check_cancel, case_id):
+        self.case_id = case_id
         self.upload_attempted = False
         self.dispatch_attempted = False
 
@@ -1842,17 +1844,35 @@ class _UploadConfiguredApi:
         return readback
 
     def upload(self, *, file_bytes, filename, document_number, date_text=None):
+        from spt_desktop.audit_program_api import _upload_response_outcome
+
         self.upload_attempted = True
         self.uploads.append((file_bytes, filename, document_number))
         if self.on_upload is not None:
             self.on_upload()
         if self.upload_outcome != 'ok':
             return self.upload_outcome, None
-        return 'ok', {
-            'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
-            'FileName': filename,
-            'DocumentNumber': 'DN-SYNTHETIC-1',
-        }
+        result = {'status': 200, 'json': {
+            'IsSuccessful': True, 'ErrorType': 0, 'ErrorCode': 0, 'Message': None,
+            'Payload': {
+                'DocumentTypeCode': 'AUD20053',
+                'DocumentTypeConfigurationAggregateIdentifier':
+                    '732d2025-b914-408e-893a-6dcd57225201',
+                'DocumentStatus': 'APPROVED',
+                'DocumentClassification': 'STANDARD',
+                'BusinessProcess': 'AUDIT',
+                'CaseAggregateIdentifier': self.case_id,
+                'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
+                'DocumentNumber': 'DN-SYNTHETIC-1',
+                'FileName': self.upload_file_name or filename,
+                'Version': 1,
+                'DocumentOriginality': 'Original',
+                'LanguageId': 'id-ID',
+            },
+        }}
+        outcome, _status, record = _upload_response_outcome(
+            result, self.case_id, filename)
+        return outcome, record
 
     def save(self, envelope):
         self.dispatch_attempted = True
@@ -1883,7 +1903,7 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
                        pre_same_name=False, pre_aggregate_id=None, pre_drift=None,
                        file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
                        label='Nomor Uji', on_request=None, on_upload=None,
-                       close_error=None, check_cancel=None):
+                       close_error=None, check_cancel=None, upload_file_name=None):
     from contextlib import contextmanager
     from test_audit_program_payload import CASE_URL as PAYLOAD_CASE_URL
     from spt_desktop import audit_program_load as load
@@ -1923,6 +1943,7 @@ def _run_worker_upload(monkeypatch, tmp_path, *, confirm=True, upload_outcome='o
     api_class.routing_changed = routing_changed
     api_class.post_upload_route_changed = post_upload_route_changed
     api_class.upload_outcome, api_class.save_outcome = upload_outcome, save_outcome
+    api_class.upload_file_name = upload_file_name
     api_class.on_upload = staticmethod(on_upload) if on_upload is not None else None
 
     def reply(packet):
@@ -2099,6 +2120,35 @@ def test_worker_upload_refuses_same_name_before_consent_and_dispatch(
 
     code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
         monkeypatch, tmp_path / 'dispatch', consent_drift=add_same_name)
+    assert code == 3 and closed == [True]
+    assert len(requests_seen) == 1 and uploads == [] and saved == []
+    assert len(views) == 2 and events[-1]['status'] == 'BLOCKED'
+
+
+def test_worker_upload_unrelated_same_suffix_ack_is_partial_without_save(
+        tmp_path, monkeypatch):
+    code, events, _, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path, upload_file_name='Other.pdf')
+    assert code == 2 and len(uploads) == 1 and saved == []
+    assert events[-1]['status'] == 'PARTIAL'
+    assert 'jangan unggah ulang' in events[-1]['message']
+
+
+def _existing_renamed_duplicate(view):
+    view['Data']['Lampirans'][0]['SupportingDocumentName'] = (
+        'Lampiran Uji_DN20261798526918574448.pdf')
+
+
+def test_worker_upload_refuses_previously_renamed_duplicate_before_writes(
+        tmp_path, monkeypatch):
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'before', pre_drift=_existing_renamed_duplicate)
+    assert code == 3 and closed == [True]
+    assert requests_seen == [] and uploads == [] and saved == []
+    assert len(views) == 1 and events[-1]['status'] == 'BLOCKED'
+
+    code, events, requests_seen, uploads, saved, views, closed, _ = _run_worker_upload(
+        monkeypatch, tmp_path / 'dispatch', consent_drift=_existing_renamed_duplicate)
     assert code == 3 and closed == [True]
     assert len(requests_seen) == 1 and uploads == [] and saved == []
     assert len(views) == 2 and events[-1]['status'] == 'BLOCKED'

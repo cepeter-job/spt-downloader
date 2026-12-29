@@ -185,13 +185,21 @@ The authorized Lampiran upload capture from the served
   `DocumentTypeCode: AUD20053`, configuration identifier, `BusinessProcess:
   AUDIT`, `DocumentStatus: APPROVED`, `DocumentClassification: STANDARD`,
   `DocumentOriginality: Original`, `LanguageId: id-ID`, `Version: 1`, a GUID
-  `AggregateIdentifier`, non-empty generated `DocumentNumber`, and a non-empty
-  `FileName` that keeps the selected file's suffix. The live server renames
-  the stored file (captured `Temp0.pdf` acknowledged as
-  `Temp0_DN<generated>.pdf`), so an exact-name match is not required.
+  `AggregateIdentifier`, non-empty generated `DocumentNumber`, and a `FileName`
+  equal to the selected basename or the captured rename tied to that response
+  number: `<stem>_<DocumentNumber>.<suffix>` (captured `Temp0.pdf` acknowledged
+  as `Temp0_DN<generated>.pdf`). Any unrelated name, wrong number, wrong
+  suffix, path separator or control character is treated as malformed. A
+  response that cannot be correlated stays `PARTIAL` with no Simpan.
   `IsSuccessful: false` is an explicit
   rejection (`BLOCKED`); malformed, empty, transport-loss or uncertain
   responses remain `PARTIAL` and never trigger Simpan or retry.
+- Duplicate preflight before consent and again before dispatch refuses a
+  pre-existing `Lampirans` row whose `SupportingDocumentName` equals the
+  selected basename or matches the captured rename pattern
+  `<stem>_DN<digits>.<suffix>` (the server-generated `DocumentNumber` shape
+  observed live), alongside the existing unverifiable-aggregate checks.
+  Post-upload aggregate collision remains a separate check.
 
 The live form-load response wraps `Payload` with `CaseAggregateIdentifier`,
 `CaseSubProcessIdentifier`, `FormId`, `Data` and `Portal: false`. Its `Data`

@@ -1129,7 +1129,11 @@ def test_upload_response_classification_never_retries(result):
     {'LanguageId': 'en-EN'},
     {'Version': 2},
     {'AggregateIdentifier': 'not-a-guid'},
+    {'FileName': 'Other.pdf'},
     {'FileName': 'Other.txt'},
+    {'FileName': 'Lampiran Uji_DN-SYNTHETIC-2.pdf'},
+    {'FileName': 'Lampiran Uji_DN-SYNTHETIC-1.txt'},
+    {'FileName': '../Lampiran Uji_DN-SYNTHETIC-1.pdf'},
     {'FileName': ''},
     {'DocumentNumber': ''},
 ])
@@ -1142,18 +1146,35 @@ def test_upload_success_requires_exact_captured_payload_evidence(change):
     assert outcome == 'malformed' and record is None
 
 
-def test_upload_accepts_server_renamed_filename_with_same_suffix():
+def test_upload_accepts_verified_rename_tied_to_response_document_number():
     from spt_desktop.audit_program_api import _upload_response_outcome
 
-    result = upload_response(FileName='Lampiran Uji_DN-SYNTHETIC-1.pdf')
+    result = upload_response(
+        DocumentNumber='DN20261798526918574448',
+        FileName='Lampiran Uji_DN20261798526918574448.pdf')
     outcome, _status, record = _upload_response_outcome(
         result, CASE_ID, 'Lampiran Uji.pdf')
     assert outcome == 'ok'
     assert record == {
         'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
-        'FileName': 'Lampiran Uji_DN-SYNTHETIC-1.pdf',
-        'DocumentNumber': 'DN-SYNTHETIC-1',
+        'FileName': 'Lampiran Uji_DN20261798526918574448.pdf',
+        'DocumentNumber': 'DN20261798526918574448',
     }
+
+
+@pytest.mark.parametrize(('stored', 'expected'), [
+    ('Lampiran Uji.pdf', True),
+    ('Lampiran Uji_DN20261798526918574448.pdf', True),
+    ('Other.pdf', False),
+    ('Lampiran Uji_other.pdf', False),
+    ('Lampiran Uji_DNabc.pdf', False),
+    ('Lampiran Uji_DN20261798526918574448.txt', False),
+    (None, False),
+])
+def test_upload_row_name_matches_only_original_or_captured_rename(stored, expected):
+    from spt_desktop.audit_program_api import upload_row_name_matches
+
+    assert upload_row_name_matches(stored, 'Lampiran Uji.pdf') is expected
 
 
 def test_upload_script_errors_before_fetch_refuse_without_dispatch_marker():
