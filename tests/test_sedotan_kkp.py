@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -441,6 +442,43 @@ def test_installed_output_swap_before_cleanup_retains_backup(tmp_path, monkeypat
     journals = list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
     assert len(backups) == 1 and backups[0].read_bytes() == b'old'
     assert len(journals) == 1
+
+
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Native committed deletion and post-close custody boundary')
+def test_post_commit_lock_failure_keeps_installed_output(tmp_path, monkeypatch):
+    from spt_desktop.output_windows import locked_file as real_locked_file
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+
+    @contextmanager
+    def failing_committed_locked_file(path):
+        if Path(path) != output:
+            with real_locked_file(path) as stream:
+                yield stream
+            return
+        with real_locked_file(path) as stream:
+            yield stream
+            raise OSError('Synthetic post-commit lock close failure')
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.locked_file', failing_committed_locked_file)
+
+    with pytest.raises(OSError, match='post-commit lock close'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
+
+    assert output.exists()
+    assert output.read_bytes() != b'old'
+    assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+    assert not list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
 
 
 def test_partial_first_move_retains_duplicate_and_journal(tmp_path, monkeypatch):

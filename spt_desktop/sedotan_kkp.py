@@ -537,6 +537,16 @@ def _verify_schedule(actual, expected, start):
             raise ValueError('Saved KKP MPN schedule differs from the projection')
 
 
+@dataclass
+class _PublishPhase:
+    verified: bool = False
+    committed: bool = False
+
+    def rollback_allowed(self, old_moved, installed):
+        return (old_moved and installed and not self.verified
+                and not self.committed)
+
+
 def _require_publish_consent(output, overwrite, consent_state):
     from spt_desktop.output import _fingerprint
 
@@ -577,16 +587,21 @@ def _begin_output_replacement(*, output, staged, backup, journal_path, overwrite
     return old_state, journal
 
 
-def _verify_and_commit_output(output, workbook, journal, journal_path, backup, old_state, new_state):
+def _verify_and_commit_output(output, workbook, journal, journal_path, backup, old_state,
+                             new_state, phase):
     from spt_desktop.output import _fingerprint
 
     with locked_file(output) as stream:
         _verify_staged(stream, workbook)
         if _fingerprint(output) != new_state:
             raise ValueError('Published output identity changed during verification')
+        phase.verified = True
         if journal is not None:
             journal['state'] = 'committed'
             _write_replace_journal(journal_path, journal)
+            # The committed journal is durable before old-backup cleanup. Once this
+            # flag is set, rollback must never delete the new output or old backup.
+            phase.committed = True
             try:
                 if backup.exists():
                     _delete_owned(backup, old_state)
@@ -597,11 +612,17 @@ def _verify_and_commit_output(output, workbook, journal, journal_path, backup, o
                 pass
 
 
-def _restore_verified_backup(output, backup, journal_path, old_state):
+def _assert_backup_custody(backup, old_state):
     from spt_desktop.output import _fingerprint
 
     if not backup.exists() or _fingerprint(backup) != old_state:
         raise ValueError('Verified Sedotan backup is unavailable; recovery retained')
+
+
+def _restore_verified_backup(output, backup, journal_path, old_state):
+    from spt_desktop.output import _fingerprint
+
+    _assert_backup_custody(backup, old_state)
     move_no_replace(backup, output)
     if _fingerprint(output) != old_state:
         raise ValueError('Recovered Sedotan output differs from its backup')
@@ -620,6 +641,8 @@ def _rollback_failed_install(output, backup, journal_path, old_state, new_state)
         current = _fingerprint(output)
     if current is not None and current != new_state:
         raise ValueError('Concurrent output blocks Sedotan rollback; recovery retained')
+    # Verify the old backup before removing the only installed replacement.
+    _assert_backup_custody(backup, old_state)
     if current == new_state:
         _delete_owned(output, new_state)
     if output.exists():
@@ -654,8 +677,8 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
     held.include(_directories(staging))
     old_moved = False
     installed = False
-    verified = False
     cleanup = False
+    phase = _PublishPhase()
     new_state = None
     old_state = None
     journal = None
@@ -683,11 +706,10 @@ def _publish(workbook, output, held, cancelled, *, overwrite=False, expected_out
             journal['state'] = 'installed'
             _write_replace_journal(journal_path, journal)
         _verify_and_commit_output(output, workbook, journal, journal_path, backup,
-                                 old_state, new_state)
-        verified = True
+                                 old_state, new_state, phase)
         cleanup = True
     except BaseException:
-        if old_moved and installed and not verified:
+        if phase.rollback_allowed(old_moved, installed):
             _rollback_failed_install(output, backup, journal_path, old_state, new_state)
             cleanup = True
         raise
