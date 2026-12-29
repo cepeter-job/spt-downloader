@@ -101,10 +101,14 @@ def test_merge_pph26_kjs_owner_writeback_and_d100_guard(
         assert mpn['C121'].value == '01012025'
         assert mpn['Q121'].value == expected_q
         assert mpn['R121'].value == '=IF(ISNUMBER(L121),-L121,"")'
-        # Guarded Badan review cell from the blank template survives merge; a
-        # missing examiner operand blanks D100 instead of raising #VALUE!.
+        # The template COUNT guard survives the MPN overlay: a missing examiner
+        # operand blanks D100 instead of raising #VALUE!. This scope is MPN-only
+        # (no KKP annual source), so the projection's no-source blank gate
+        # wraps Badan formulas in ISNUMBER(Sumber!$C$40); the inner COUNT /
+        # D17-Akun!K39 guard is the ported fix (sedotan_kkp_badan annual=None).
         assert workbook['Badan']['D100'].value == (
-            '=IF(COUNT(D17,Akun!K39)=2,D17-Akun!K39,"")')
+            '=IF(ISNUMBER(Sumber!$C$40),'
+            'IF(COUNT(D17,Akun!K39)=2,D17-Akun!K39,""),"")')
         # PPh 26 schedule labels are the exact SUMIFS keys and both guarded
         # monthly summary formulas are present in the copied MPN schedule.
         assert mpn['B17'].value == 'PPh 26 SPT 21/26'
