@@ -975,6 +975,27 @@ def _audit_program_save_request(app, editor, event):
         app.stop()
 
 
+def _audit_program_upload_request(app, editor, event):
+    if editor is None or not editor._upload_active:
+        app.controller.stop()
+        return
+    try:
+        packet = app.controller.read_request(event)
+    except (KeyError, OSError, RuntimeError, ValueError):
+        app.stop()
+        return
+    try:
+        reply = editor._confirm_upload(packet)
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+        reply = {'confirm': False}
+    try:
+        accepted = app.controller.respond('audit_program_upload', event['request_id'], reply)
+    except (KeyError, OSError, RuntimeError, ValueError):
+        accepted = False
+    if not accepted:
+        app.stop()
+
+
 def _handle_audit_program_event(app, event):
     editor = app._audit_program_window
     kind = event['type']
@@ -983,6 +1004,9 @@ def _handle_audit_program_event(app, event):
         return
     if kind == 'audit_program_save_required':
         _audit_program_save_request(app, editor, event)
+        return
+    if kind == 'audit_program_upload_required':
+        _audit_program_upload_request(app, editor, event)
         return
     display_message = _event_display_message(event, 'audit_program')
     display_message = _audit_program_load_status(editor, event, display_message)
@@ -1011,6 +1035,7 @@ class _KkpWindowsMixin:
             start_load=self._start_audit_program, stop_load=self.stop,
             start_sync=self._start_audit_program_sync,
             start_save=self._start_audit_program_save,
+            start_upload=self._start_audit_program_upload,
             catalog=load_audit_program_catalog(self.workspace),
             catalog_loader=lambda: load_audit_program_catalog(self.workspace),
             year=self.year.get(),
@@ -1027,7 +1052,13 @@ class _KkpWindowsMixin:
         return self._start_audit_program_job(url, sync_catalog=False, save=True,
                                              digest=digest, overlay=overlay)
 
-    def _start_audit_program_job(self, url, *, sync_catalog, save=False,
+    def _start_audit_program_upload(self, url, path, document_number, digest, overlay):
+        return self._start_audit_program_job(
+            url, sync_catalog=False, upload=True, file=path,
+            document_number=document_number, digest=digest, overlay=overlay)
+
+    def _start_audit_program_job(self, url, *, sync_catalog, save=False, upload=False,
+                                 file=None, document_number=None,
                                  digest=None, overlay=None):
         if self._closing or self._disposed or self._manual_prune_busy or self.controller.active:
             return False
@@ -1041,6 +1072,11 @@ class _KkpWindowsMixin:
                     url, self.preferences['browser'], self.preferences['headless'],
                     account=self.preferences['identifier'], save=True,
                     digest=digest, overlay=overlay)
+            elif upload:
+                self.controller.start_audit_program(
+                    url, self.preferences['browser'], self.preferences['headless'],
+                    account=self.preferences['identifier'], upload=True, file=file,
+                    document_number=document_number, digest=digest, overlay=overlay)
             else:
                 self.controller.start_audit_program(
                     url, self.preferences['browser'], self.preferences['headless'],
@@ -1052,7 +1088,8 @@ class _KkpWindowsMixin:
         self.view.set_busy(True)
         if self._settings_refresh is not None:
             self._settings_refresh(preserve_status=True)
-        self.status.set(copy_text('audit_program.post_loading' if save
+        self.status.set(copy_text('audit_program.upload_loading' if upload
+                                  else 'audit_program.post_loading' if save
                                   else 'audit_program.sync_loading' if sync_catalog
                                   else 'audit_program.loading'))
         return True
@@ -1476,6 +1513,56 @@ class _KkpEwsMixin:
 
 
 class _JobControlMixin:
+    def refresh_my_cases(self):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._resume_read_cancel is not None):
+            return
+        try:
+            self.controller.start_my_cases(self.preferences['browser'], self.preferences['headless'],
+                                           account=self.preferences['identifier'])
+        except (ValueError, RuntimeError):
+            self.view.show_my_cases('error', [])
+            return
+        self._poll_failed = False
+        self.view.show_my_cases('loading', [])
+        self.view.render(self._ui_state, active=True)
+        self.view.set_busy(True)
+
+    def _on_my_cases_event(self, event):
+        if event['type'] == 'login_required':
+            self.view.show_my_cases('login')
+        if event['type'] != 'terminal':
+            return
+        result = self.controller.take_my_cases_result()
+        if result is not None:
+            rows = result['rows']
+            status = 'partial' if result['partial'] else 'complete' if rows else 'empty'
+            self.view.show_my_cases(status, rows)
+        else:
+            self.view.show_my_cases('cancelled' if event['status'] == 'CANCELLED' else 'error')
+        self.view.render(self._ui_state, active=False)
+
+    def _stop_my_cases(self):
+        if self.controller.stop() is False:
+            return False
+        self.view.show_my_cases('stopping')
+        self.view.set_busy(True, stopping=True)
+        return True
+
+    def _stop_kkp(self):
+        if self.controller.stop() is False:
+            self.stop_button.state(['disabled'])
+            return
+        dialog = self._kkp_catalog_dialog or self._kkp_dialog
+        catalog_refresh = (self._kkp_catalog_dialog is not None or
+                           (dialog is not None and dialog._batch_config
+                            and dialog._batch_config.get('catalog_refresh') is True))
+        message = copy_text('kkp.catalog.stopping' if catalog_refresh else 'kkp.stopping')
+        self.status.set(message)
+        self.view.set_busy(True, stopping=True)
+        if dialog is not None:
+            dialog.update_job({'type': 'stopping', 'message': message})
+
     def start(self, *, mpn_only=False):
         if mpn_only:
             self.start_mpn()
@@ -1531,21 +1618,10 @@ class _JobControlMixin:
         if not self.controller.active:
             self._close_interaction()
             return True if resume_cancelled else None
+        if getattr(self.controller, 'operation', '') == 'my_cases':
+            return self._stop_my_cases()
         if getattr(self.controller, 'operation', '') == 'kkp':
-            if self.controller.stop() is False:
-                self.stop_button.state(['disabled'])
-                return
-            dialog = self._kkp_catalog_dialog or self._kkp_dialog
-            catalog_refresh = (self._kkp_catalog_dialog is not None or
-                               (dialog is not None and dialog._batch_config
-                                and dialog._batch_config.get('catalog_refresh') is True))
-            message = copy_text('kkp.catalog.stopping' if catalog_refresh else 'kkp.stopping')
-            self.status.set(message)
-            self.view.set_busy(True, stopping=True)
-            dialog = self._kkp_catalog_dialog or self._kkp_dialog
-            if dialog is not None:
-                dialog.update_job({'type': 'stopping', 'message': message})
-            return
+            return self._stop_kkp()
         if getattr(self.controller, 'operation', '') == 'audit_program':
             if self.controller.stop() is False:
                 self.stop_button.state(['disabled'])
@@ -1578,7 +1654,7 @@ class _JobControlMixin:
         kind = event['type']
         if kind == 'terminal' and self.controller.active:
             return
-        handler = {'kkp': self._on_kkp_event,
+        handler = {'kkp': self._on_kkp_event, 'my_cases': self._on_my_cases_event,
                    'audit_program': self._on_audit_program_event}.get(
                        getattr(self.controller, 'operation', ''))
         if handler is not None:
@@ -1645,7 +1721,10 @@ class _LifecycleMixin:
                 self._interaction_stopped_job = getattr(self.controller, 'job_id', None)
                 self._close_interaction()
                 self.controller.close()
-                self._ui_state = mark_stopping(self._ui_state)
+                if getattr(self.controller, 'operation', '') == 'my_cases':
+                    self.view.show_my_cases('stopping')
+                else:
+                    self._ui_state = mark_stopping(self._ui_state)
                 self.view.render(self._ui_state, active=self.controller.active)
             self.status.set(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
             if not self.controller.active and self._ui_state.job_id == getattr(self.controller, 'job_id', None):
@@ -2500,6 +2579,17 @@ def _settings_finish_close(app, traces, password, dialog, shutdown_request):
         shutdown_request()
 
 
+def _apply_saved_preferences(app, preferences):
+    if app.preferences['identifier'] != preferences['identifier']:
+        app.view.show_my_cases('idle', [])
+    app.preferences = preferences
+
+
+def _remove_saved_coretax_login(app):
+    delete_login(LOGIN_ORIGIN)
+    app.view.show_my_cases('idle', [])
+
+
 class _SettingsDialogMixin:
     def settings(self):
         if self._settings_dialog is not None:
@@ -2615,7 +2705,7 @@ class _SettingsDialogMixin:
                     credential_action = 'appportal_saved'
                 preferences=selected()
                 save_preferences(self.workspace,preferences)
-                self.preferences=preferences
+                _apply_saved_preferences(self, preferences)
                 if self._owns_controller:
                     self.controller.keep_jobs=preferences['keep_jobs']
             except ValueError as error:
@@ -2651,7 +2741,7 @@ class _SettingsDialogMixin:
                 delete_appportal_username()
                 appportal_account = ''
                 appportal_user.set('')
-                delete_login(LOGIN_ORIGIN)
+                _remove_saved_coretax_login(self)
             except OSError:
                 messagebox.showerror(copy_text('settings.dialog.title.tidak.dapat.menghapus'),copy_text('settings.dialog.body.windows.menolak.penghapusan.kredensial.aplikasi'),parent=dialog)
                 return
@@ -2777,7 +2867,7 @@ class App(
                             on_faktur=self.download_faktur, on_mpn=self.start_mpn,
                             on_kkp=self.show_kkp, on_kkp_ews=self.download_kkp_ews,
                             on_kkp_ews_upload=self.upload_kkp_ews,
-                            on_audit_program=self.show_audit_program)
+                            on_audit_program=self.show_audit_program, on_my_cases=self.refresh_my_cases)
         self.view.pack(fill='both', expand=True)
         for name in ('status', 'percent', 'start_button', 'stop_button', 'settings_button',
                      'open_button', 'bar', 'results_label'):

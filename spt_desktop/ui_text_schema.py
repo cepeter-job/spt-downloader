@@ -3,6 +3,8 @@
 COUNT_PARAMETERS = {
     'selection.summary': frozenset({'selected', 'visible', 'inventory'}),
     'overwrite.files_count': frozenset({'count'}),
+    'my_cases.complete': frozenset({'count'}),
+    'my_cases.partial': frozenset({'count'}),
     'download.details.body': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.detail_fallback': frozenset({'processed', 'total', 'verified'}),
@@ -57,7 +59,10 @@ DISPLAY_PARAMETERS = {
     'worker.progress.masa_grid': frozenset({'label', 'attachment_done', 'attachment_total'}),
     'worker.progress.masa_grid_unknown_total': frozenset({'label', 'attachment_done'}),
     'audit_program.post_confirm_body': frozenset({
-        'case_url', 'tin', 'taxpayer', 'period_start', 'period_end', 'papers', 'positions'}),
+        'case_url', 'tin', 'taxpayer', 'period_start', 'period_end', 'papers',
+        'positions'}),
+    'audit_program.upload_confirm_body': frozenset({
+        'case_url', 'tin', 'taxpayer', 'document_number', 'filename', 'size', 'sha256'}),
     'audit_program.suggest.row': frozenset({'tax', 'paper', 'note'}),
     'audit_program.suggest.note.return': frozenset({'return_type'}),
     'audit_program.suggest.scope': frozenset({'npwp', 'year', 'year_basis', 'period_start', 'period_end'}),

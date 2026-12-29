@@ -21,7 +21,7 @@ from urllib.parse import parse_qsl, unquote, urlparse
 from uuid import uuid4
 
 from spt_desktop.json_policy import SECRET_KEYS as _SECRET_KEYS, SECRET_TEXT as _SECRET_TEXT
-from coretax_json import (JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
+from coretax_json import (BindingLostError, JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
                           CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS,
                           CORPORATE_L4_REFERENCE_URLS, L10A_CATALOG_MAX_BYTES, L4_CATALOG_MAX_BYTES,
                           CORPORATE_REFERENCE_REQUESTS, CORPORATE_INDUK_REFERENCE_URLS,
@@ -849,7 +849,12 @@ class _CaptureBindingMixin:
         if (not self._active or self._bound is None or self._bound.is_closed()
                 or self._bound.context is not self.context or self._bound.url != self._bound_url
                 or not self._detail_matches(self._bound.url)):
-            raise JsonSafetyError('Verified detail page binding changed or is missing')
+            raise BindingLostError('Verified detail page binding changed or is missing')
+    def _binding_intact(self):
+        """Non-raising binding check for finalization; loss only voids custody."""
+        return (self._active and self._bound is not None and not self._bound.is_closed()
+                and self._bound.context is self.context and self._bound.url == self._bound_url
+                and self._detail_matches(self._bound.url))
     def _write(self, name, raw, check_cancel=None):
         self._cancel(check_cancel)
         directory = self.folder / self._relative
@@ -967,12 +972,39 @@ class _CaptureBindingMixin:
 
     def request_observations(self):
         """Expose detached bounded metadata for this attempt, including excluded replies."""
+        try:
+            snapshots = self._bound_observations()
+        except BindingLostError:
+            # Previously bound, detached metadata only: negative identity
+            # checks still run on a refused attempt without touching the
+            # lost page. No live page state is consulted here. Available
+            # both before drain (bound page object retained) and after.
+            if self._bound is None:
+                raise
+            bound = self._bound
+            snapshots = []
+            for item in self._observations:
+                if item['target'] is not bound:
+                    continue
+                request_json = item.get('request_json')
+                if not isinstance(request_json, (_FrozenDict, _FrozenList)):
+                    request_json = _freeze_observation_value(request_json)
+                snapshots.append({
+                    'url': item.get('url'), 'method': item.get('method'),
+                    'frame_url': item.get('frame_url'), 'sequence': item.get('sequence'),
+                    'request_json': request_json, 'status': item.get('status')})
         return [{key: _copy_observation_value(item.get(key)) for key in _OBSERVATION_KEYS}
-                for item in self._bound_observations()]
+                for item in snapshots]
 
 class _ComponentLifetimeMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
+    def _mark_binding_lost(self):
+        # A known component detour or replacement POST stays fatal even when
+        # availability loss also makes the verified binding unusable.
+        if self._component_invalid:
+            raise JsonSafetyError('Observed submitted component lifetime changed')
+        self._reason('binding-lost')
     def begin_readonly_view(self):
         """Called only after the controller inspects one exact View control."""
         self._cancel()
@@ -1751,13 +1783,23 @@ class _CaptureSealingMixin:
         return lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime
     def drain(self, check_cancel=None):
         self._cancel(check_cancel)
-        self._verify_binding()
         if self._result is not None:
             return json.loads(json.dumps(self._result))
+        if not self._binding_intact():
+            # Binding lost before finalization (redirect/close/navigation):
+            # custody is void, never fatal. The caller falls back to DOM.
+            self._mark_binding_lost()
+            self._counts['pending'] = len(self._requests)
+            self._requests.clear()
+            return self._finalize_manifest(check_cancel, clock_end=None,
+                                           lifetimes=(None, None, None, None, None))
         deadline = time.monotonic() + self._limits['drain_seconds']
         while self._requests:
             self._cancel(check_cancel)
-            self._verify_binding()
+            if not self._binding_intact():
+                self._mark_binding_lost()
+                self._counts['pending'] = len(self._requests)
+                break
             if time.monotonic() >= deadline:
                 self._counts['pending'] = len(self._requests)
                 self._reason('response-pending')
@@ -1765,33 +1807,62 @@ class _CaptureSealingMixin:
             ready = next(((request, entry) for request, entry in self._requests.items()
                           if entry['state'] in ('finished', 'failed')), None)
             if ready is None:
-                self._bound.wait_for_timeout(100)
+                try:
+                    self._bound.wait_for_timeout(100)
+                except Exception:
+                    # Closed/navigated page during wait: availability loss,
+                    # never a driver-text leak. Stop still wins via _cancel.
+                    self._cancel(check_cancel)
+                    if self._binding_intact():
+                        raise
+                    self._mark_binding_lost()
+                    self._counts['pending'] = len(self._requests)
+                    break
                 continue
             request, entry = ready
             try:
                 if entry['state'] == 'failed':
                     self._counts['failed'] += 1
                 else:
-                    self._process(entry, deadline, check_cancel)
+                    try:
+                        self._process(entry, deadline, check_cancel)
+                    except BindingLostError:
+                        self._mark_binding_lost()
+                        self._counts['pending'] = len(self._requests)
+                        self._requests.pop(request, None)
+                        break
             finally:
                 self._requests.pop(request, None)
             del request, entry, ready
         self._requests.clear()
         self._cancel(check_cancel)
-        self._verify_binding()
+        if not self._binding_intact():
+            self._mark_binding_lost()
+            return self._finalize_manifest(check_cancel, clock_end=None,
+                                           lifetimes=(None, None, None, None, None))
         seen_before_clock = self._seen
         clock_end = self._sample_clock(self._bound, check_cancel)
-        lifetime = self.observe_component_lifetime(check_cancel=check_cancel)
-        l8_lifetime = self.observe_l8_lifetime(check_cancel=check_cancel) if self._l8_requested else None
-        l7_lifetime = self.observe_l7_lifetime(check_cancel=check_cancel) if self._l7_requested else None
-        l10b_lifetime = self.observe_l10b_lifetime(check_cancel=check_cancel) if self._l10b_requested else None
-        # Produce every requested child candidate first; the joint snapshot may
-        # only narrow it, never create or repair it, and owns the final clock.
-        l10c_candidate = (self.observe_l10c_lifetime(check_cancel=check_cancel)
-                         if self._l10c_requested else None)
-        lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = self._final_lifetimes(
-            lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_candidate,
-            check_cancel=check_cancel)
+        try:
+            lifetime = self.observe_component_lifetime(check_cancel=check_cancel)
+            l8_lifetime = self.observe_l8_lifetime(check_cancel=check_cancel) if self._l8_requested else None
+            l7_lifetime = self.observe_l7_lifetime(check_cancel=check_cancel) if self._l7_requested else None
+            l10b_lifetime = self.observe_l10b_lifetime(check_cancel=check_cancel) if self._l10b_requested else None
+            # Produce every requested child candidate first; the joint snapshot may
+            # only narrow it, never create or repair it, and owns the final clock.
+            l10c_candidate = (self.observe_l10c_lifetime(check_cancel=check_cancel)
+                             if self._l10c_requested else None)
+        except BindingLostError:
+            self._mark_binding_lost()
+            return self._finalize_manifest(check_cancel, clock_end=None,
+                                           lifetimes=(None, None, None, None, None))
+        try:
+            lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = self._final_lifetimes(
+                lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_candidate,
+                check_cancel=check_cancel)
+        except BindingLostError:
+            self._mark_binding_lost()
+            return self._finalize_manifest(check_cancel, clock_end=None,
+                                           lifetimes=(None, None, None, None, None))
         if self._l10c_requested:
             # The joint snapshot owns the final clock. Only an actually offered
             # C fact needs its own last RPC to re-prove that clock; when C was
@@ -1800,7 +1871,12 @@ class _CaptureSealingMixin:
             if self._l10c_offered:
                 clock_end = None
                 if lifetime is not None and self._final_clock is not None:
-                    l10c_final = self.observe_l10c_lifetime(check_cancel=check_cancel, _final=True)
+                    try:
+                        l10c_final = self.observe_l10c_lifetime(check_cancel=check_cancel, _final=True)
+                    except BindingLostError:
+                        self._mark_binding_lost()
+                        return self._finalize_manifest(check_cancel, clock_end=None,
+                                                       lifetimes=(None, None, None, None, None))
                     if l10c_final is not None:
                         l10c_lifetime = l10c_final
                         clock_end = self._final_clock
@@ -1813,7 +1889,11 @@ class _CaptureSealingMixin:
                 # final clock, not a pre-final sample.
                 clock_end = self._final_clock
         self._cancel(check_cancel)
-        self._verify_binding()
+        binding_lost = not self._binding_intact()
+        if binding_lost:
+            self._mark_binding_lost()
+            clock_end = None
+            lifetime = l8_lifetime = l7_lifetime = l10b_lifetime = l10c_lifetime = None
         if self._requests or self._seen != seen_before_clock:
             # Evaluating environment metadata pumps browser events too. A late
             # reply may already be excluded by MIME and absent from _requests.
@@ -1821,22 +1901,52 @@ class _CaptureSealingMixin:
             self._counts['pending'] += len(self._requests)
             self._reason('response-after-final-drain')
             self._requests.clear()
+        return self._finalize_manifest(check_cancel, clock_end=clock_end,
+                                       lifetimes=(lifetime, l8_lifetime, l7_lifetime,
+                                                  l10b_lifetime, l10c_lifetime))
+
+class _CaptureManifestMixin:
+    """Cohesive DetailJsonCapture sealing manifest behavior; no instance state."""
+
+    def _reference_providers_for_manifest(self, lifetime):
+        if self._reference_providers is None or lifetime is None:
+            return None
+        providers = deepcopy(self._reference_providers)
+        l4_receipt = providers.get('l4_acquisition')
+        if l4_receipt and any((url, sequence) not in self._l4_successful_envelopes
+                or sum(item['url'] == url for item in self._observations) != 1
+                for url, sequence in l4_receipt.items()):
+            providers.pop('l4_acquisition')
+        receipt = providers.get('l10a_acquisition')
+        if receipt and (not _valid_l10a_receipt(receipt, self._responses,
+                self._l10a_successful_envelopes, self._bound_url)
+                or any(sum(item['url'] == url for item in self._observations) != 1
+                       for url in receipt['responses'])):
+            providers.pop('l10a_acquisition')
+        rate_receipt = providers.get('induk_rate_acquisition')
+        if rate_receipt and (not _valid_induk_rate_receipt(rate_receipt, self._responses,
+                self._induk_rate_successful_envelopes, self._bound_url)
+                or any(sum(item['url'] == url for item in self._observations) != 1
+                       for url in rate_receipt)):
+            providers.pop('induk_rate_acquisition')
+        return providers
+
+    def _finalize_manifest(self, check_cancel, *, clock_end, lifetimes):
+        lifetime, l8_lifetime, l7_lifetime, l10b_lifetime, l10c_lifetime = lifetimes
         self._record_unconsumed_masa_seeds()
         result = {'version': 1, 'attempt': self.attempt, 'record_id': self.record_id,
                   'scope': list(self.scope), 'source_url': self.source_url, 'detail_url': self._bound_url,
                   'limits': dict(self._limits), 'counts': dict(self._counts),
                   'complete': not self._reasons, 'reasons': list(self._reasons),
                   'responses': list(self._responses), 'credentials_accessed': False}
-        if lifetime is not None:
-            result['component_lifetime'] = lifetime
-        if l8_lifetime is not None:
-            result['corporate_l8_lifetime'] = l8_lifetime
-        if l7_lifetime is not None and lifetime is not None:
-            result['corporate_l7_lifetime'] = l7_lifetime
-        if l10b_lifetime is not None and lifetime is not None:
-            result['corporate_l10b_lifetime'] = l10b_lifetime
-        if l10c_lifetime is not None and lifetime is not None:
-            result['corporate_l10c_lifetime'] = l10c_lifetime
+        for key, value in (
+                ('component_lifetime', lifetime),
+                ('corporate_l8_lifetime', l8_lifetime),
+                ('corporate_l7_lifetime', l7_lifetime if lifetime is not None else None),
+                ('corporate_l10b_lifetime', l10b_lifetime if lifetime is not None else None),
+                ('corporate_l10c_lifetime', l10c_lifetime if lifetime is not None else None)):
+            if value is not None:
+                result[key] = value
         self._attach_masa_direct_summary(result)
         if self._clock_start is not None and clock_end is not None:
             try:
@@ -1845,27 +1955,10 @@ class _CaptureSealingMixin:
                     'end_ms': clock_end['epoch_ms'], 'timezone': clock_end['timezone']}, self.attempt)
             except JsonSafetyError:
                 pass  # An unavailable/reversed sample cannot authorize dated selection.
-        if (self._reference_providers is not None and lifetime is not None
-                and 'clock_interval' in result):
-            providers = deepcopy(self._reference_providers)
-            l4_receipt = providers.get('l4_acquisition')
-            if l4_receipt and any((url, sequence) not in self._l4_successful_envelopes
-                    or sum(item['url'] == url for item in self._observations) != 1
-                    for url, sequence in l4_receipt.items()):
-                providers.pop('l4_acquisition')
-            receipt = providers.get('l10a_acquisition')
-            if receipt and (not _valid_l10a_receipt(receipt, self._responses,
-                    self._l10a_successful_envelopes, self._bound_url)
-                    or any(sum(item['url'] == url for item in self._observations) != 1
-                           for url in receipt['responses'])):
-                providers.pop('l10a_acquisition')
-            rate_receipt = providers.get('induk_rate_acquisition')
-            if rate_receipt and (not _valid_induk_rate_receipt(rate_receipt, self._responses,
-                    self._induk_rate_successful_envelopes, self._bound_url)
-                    or any(sum(item['url'] == url for item in self._observations) != 1
-                           for url in rate_receipt)):
-                providers.pop('induk_rate_acquisition')
-            result['corporate_reference_providers'] = providers
+        if 'clock_interval' in result:
+            providers = self._reference_providers_for_manifest(lifetime)
+            if providers is not None:
+                result['corporate_reference_providers'] = providers
         raw = json.dumps(result, ensure_ascii=False, sort_keys=True).encode('utf-8')
         manifest = self._write('manifest.json', raw, check_cancel)
         self._cancel(check_cancel)
@@ -2050,6 +2143,10 @@ class _CaptureCustodyMixin:
         self._cancel(check_cancel)
         if self._result is None:
             raise JsonSafetyError('Capture must be drained before resolving body references')
+        # Binding-lost (and every other incompleteness) still resolves held
+        # bytes below for custody/hash/privacy and negative identity checks.
+        # Native eligibility stays false because manifest['complete'] is
+        # False; resolving refused bodies never grants projection.
         try:
             self._hold(self.folder / self._relative)
             with locked_file(self.folder / self._result['manifest']) as stream:
@@ -3622,7 +3719,7 @@ class _MasaGridMixin:
                 pages=pages, total=total,
                 duration_ms=(time.monotonic() - started) * 1000)
 
-class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSeedMixin):
+class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _CaptureManifestMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSeedMixin):
     """Enter before inspected View; bind only its verified page, then drain."""
 
     def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,

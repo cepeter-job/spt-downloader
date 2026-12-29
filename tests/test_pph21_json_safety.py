@@ -12,7 +12,7 @@ import coretax_browser as browser
 import coretax_pph21_observer as observer
 from coretax_json import JsonSafetyError, ORIGIN
 from coretax_masa_json import check_masa_request_identities
-from masa_json_fixtures import FOREIGN, RECORD, SCOPE, selected
+from masa_json_fixtures import FOREIGN, RECORD, SCOPE, TAXPAYER, selected
 
 TAX = 'PPh Pasal 21/26'
 GRIDS = ('l1a', 'l1b-bpa1', 'l1b-bpa2', 'l2-bpa1', 'l2-bpa2', 'l3-bp21', 'l3-bp26')
@@ -48,8 +48,9 @@ def test_pph21_contradiction_is_checked_after_missing_identity_for_every_masa_ta
 
 
 class Capture:
-    def __init__(self, phase):
+    def __init__(self, phase, *, detail_url=None):
         self.phase = phase
+        self.detail_url = detail_url
         self.observed = False
         self.drained = False
 
@@ -60,11 +61,29 @@ class Capture:
 
     def drain(self, **kwargs):
         self.drained = True
-        return {'complete': True, 'reasons': []}
+        manifest = {'complete': True, 'reasons': []}
+        if self.detail_url is not None:
+            manifest['detail_url'] = self.detail_url
+        return manifest
 
     def iter_bodies(self, **kwargs):
         assert self.drained
         return iter(())
+
+
+class Page:
+    """Minimal live-shaped selected Masa detail page for DOM fallback."""
+
+    def __init__(self, url):
+        self.url = url
+
+    def is_closed(self):
+        return False
+
+
+def detail_url():
+    return (ORIGIN + '/returnsheets/id-ID/synthetic-masa/'
+            + TAXPAYER + '/' + RECORD)
 
 
 @pytest.mark.parametrize('phase', ['initial', 'observe', 'drain'])
@@ -88,7 +107,8 @@ def test_dispatch_checks_pph21_identity_before_and_after_observation_and_final_d
 
 
 def test_pph21_unsupported_structure_falls_back_without_claiming_json(monkeypatch):
-    capture = Capture('never')
+    url = detail_url()
+    capture = Capture('never', detail_url=url)
 
     def observe(*args, **kwargs):
         assert not capture.drained
@@ -98,9 +118,9 @@ def test_pph21_unsupported_structure_falls_back_without_claiming_json(monkeypatc
     monkeypatch.setattr(observer, 'observe_pph21_forms', observe)
     monkeypatch.setattr(browser, 'capture_detail', lambda *a, **kw: {
         'capture_complete': True, 'sections': [{'name': 'Induk', 'fields': [], 'tables': []}]})
-    result = browser._hybrid_detail(SimpleNamespace(url='unused'), selected(TAX), SCOPE,
-                                   None, capture, 10, None)
+    result = browser._hybrid_detail(Page(url), selected(TAX), SCOPE, None, capture, 10, None)
     assert capture.observed and capture.drained
     assert result['detail_source']['requested'] == 'json-first'
     assert result['detail_source']['used'] == 'dom'
+    assert result['detail_source']['capture']['detail_url'] == url
     assert result['detail_source']['reason'] != 'verified_native_pph21_source'
