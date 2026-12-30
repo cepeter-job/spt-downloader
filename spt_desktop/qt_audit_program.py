@@ -580,6 +580,7 @@ class _AuditLiveLoad:
     def _start_load(self, url):
         if self._start(url, 'audit_program.loading'):
             if url != self._draft.case_url:
+                self._attachment_label = ''
                 self._invalidate_loaded()
             self.case_fields['case_url'].setText(url)
             self._draft = replace(self._draft, case_url=url)

@@ -78,7 +78,9 @@ remains a separate local-file action.
   month). The controller verifies the confirmation packet against the job-start
   `upload_fields`; the affirmative reply echoes that same snapshot, and any
   mismatch refuses agreement before dispatch. Templates, drafts and folder scans
-  never trigger automatic upload.
+  never trigger automatic upload. In Qt, switching to another case clears the
+  cached label and all upload defaults derived from it, even after a declined
+  upload. Selecting a file in the new case does not supply a label.
 - Before confirmation and before dispatch, verify the selected absolute file and
   every ancestor path are regular non-reparse paths with pinned filesystem
   identities, within live-verified type and size limits. After confirmation and
