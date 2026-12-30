@@ -1811,7 +1811,7 @@ def _workspace_ews_arguments(view):
     return {'workspace_scope': (view.scope.npwp, view.scope.year)}
 
 
-class _JobControlMixin:
+class _MyCasesMixin:
     def refresh_my_cases(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy):
             return
@@ -1847,6 +1847,8 @@ class _JobControlMixin:
         self.view.set_busy(True, stopping=True)
         return True
 
+
+class _JobControlMixin:
     def _stop_kkp(self):
         if self.controller.stop() is False:
             self.stop_button.state(['disabled'])
@@ -3245,6 +3247,7 @@ class App(
         _KkpEwsCaseMixin,
         _KkpEwsUploadMixin,
         _KkpEwsUploadConfirmMixin,
+        _MyCasesMixin,
         _JobControlMixin,
         _LifecycleMixin,
         _InteractionMixin,
