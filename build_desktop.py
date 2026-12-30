@@ -19,10 +19,10 @@ ROOT=Path(__file__).resolve().parent
 BUILD_DATA = WORKER_FILES + ('LICENSE', 'build-info.json')
 
 
-def build_command(root,output,uv_binary):
+def build_command(root,output,uv_binary, *, qt=False):
     root,output=Path(root),Path(output)
-    command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onefile',
-             '--windowed','--noupx','--name','SPTDownloader',
+    command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir' if qt else '--onefile',
+             '--windowed','--noupx','--name','SPTDownloaderQt' if qt else 'SPTDownloader',
              '--distpath',str(output),'--workpath',str(output/'_build'),
              '--specpath',str(output/'_spec')]
     for name in BUILD_DATA:
@@ -31,7 +31,9 @@ def build_command(root,output,uv_binary):
     command.extend(['--add-binary',str(uv_binary)+';tools'])
     for name in ('playwright','openpyxl','pytest','uv'):
         command.extend(['--exclude-module',name])
-    command.append(str(root/'spt_gui.py'))
+    if qt:
+        command.extend(['--exclude-module', 'tkinter'])
+    command.append(str(root/('spt_qt.py' if qt else 'spt_gui.py')))
     return command
 
 
@@ -82,7 +84,7 @@ def validate_report(data, python_profile='production'):
         raise RuntimeError('Packaged application sorting self-test failed')
 
 
-def build(output, python_profile='production'):
+def prepare_build(python_profile):
     expected = python_version(python_profile)
     if (sys.platform != 'win32' or struct.calcsize('P') != 8
             or platform.python_implementation() != 'CPython'
@@ -102,11 +104,10 @@ def build(output, python_profile='production'):
     # Compile reviewed XML before PyInstaller; frozen runtime reads only Python constants.
     from scripts.compile_ui_copy import generate
     generate()
-    output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
-    subprocess.run(build_command(ROOT,output,uv_binary),cwd=ROOT,check=True)
-    executable=output/'SPTDownloader.exe'
-    if not executable.is_file():raise FileNotFoundError('PyInstaller did not create the executable')
-    report=output/'build-selftest.json'
+    return uv_binary
+
+
+def exercise_executable(executable, report):
     report.unlink(missing_ok=True)
     with ProcessJob() as owned:
         process=owned.spawn([str(executable),'--self-test','--report',str(report)])
@@ -116,7 +117,18 @@ def build(output, python_profile='production'):
         finally:
             owned.close()
             process.wait(timeout=10)
-    data=json.loads(report.read_text(encoding='utf-8'))
+    return json.loads(report.read_text(encoding='utf-8'))
+
+
+def build(output, python_profile='production'):
+    uv_binary = prepare_build(python_profile)
+    expected = python_version(python_profile)
+    output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
+    subprocess.run(build_command(ROOT,output,uv_binary),cwd=ROOT,check=True)
+    executable=output/'SPTDownloader.exe'
+    if not executable.is_file():raise FileNotFoundError('PyInstaller did not create the executable')
+    report=output/'build-selftest.json'
+    data=exercise_executable(executable, report)
     validate_report(data, python_profile)
     data['build_profile'] = python_profile
     report.write_text(json.dumps(data, indent=2), encoding='utf-8')

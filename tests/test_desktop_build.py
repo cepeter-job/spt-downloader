@@ -20,6 +20,17 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
     assert not any('*' in arg for arg in command)
     exclusions=[command[i+1] for i,v in enumerate(command) if v=='--exclude-module']
     assert {'playwright','openpyxl','pytest'}.issubset(exclusions)
+    assert command[-1] == str(tmp_path/'source'/'spt_gui.py')
+
+
+def test_qt_candidate_freezes_the_layout_b_launcher_without_tk(tmp_path):
+    root = tmp_path / 'source'
+    command = builder().build_command(root, tmp_path / 'output', tmp_path / 'uv.exe', qt=True)
+    assert command[-1] == str(root / 'spt_qt.py')
+    assert command[command.index('--name') + 1] == 'SPTDownloaderQt'
+    assert '--onedir' in command and '--onefile' not in command
+    exclusions = [command[i + 1] for i, arg in enumerate(command) if arg == '--exclude-module']
+    assert {'tkinter', 'playwright', 'openpyxl'}.issubset(exclusions)
 
 
 

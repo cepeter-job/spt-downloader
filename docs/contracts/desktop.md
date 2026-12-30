@@ -241,7 +241,9 @@ only verified checkpoint candidates and passes their source identity to the
 existing launch guard. After a `PARTIAL` export, Qt offers one continuation
 prompt if the background scan reproduces the original certified identity.
 The prompt defaults to No. Qt rechecks the result folder evidence before opening
-the folder or copying its path. The packaged launcher still uses Tk.
+the folder or copying its path. The production package uses Tk. An opt-in Qt
+Windows candidate is built and checked by the [Windows Qt workflow](../ci-dan-rilis.md#qt-windows-candidate).
+The frozen candidate does not check the Tk update channel.
 
 Both desktop launchers render checked event codes through `event_display.py`.
 The copy catalog loader has no dependency on the worker event protocol.

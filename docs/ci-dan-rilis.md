@@ -411,6 +411,25 @@ Each CI package job downloads the upload results again using the **exact artifac
 
 Checksums in the same archive do not alone prove publisher identity. Success statements on PRs/releases must name the run, commit, and artifact actually read back.
 
+### Qt Windows candidate
+
+The **Windows Qt desktop** workflow builds the Qt Layout B candidate from
+`spt_qt.py` with the locked Qt and Windows build dependencies. An artifact named
+`SPTDownloaderQt-Windows-x64-<commit>-attempt<attempt>` contains a ZIP with the
+windowed `SPTDownloaderQt.exe`, its shared DLLs and runtime files, license and
+source notices, build identity, and the frozen Qt self-test report. Extract the
+entire ZIP and keep `_internal` beside the EXE.
+
+Use the artifact only after the run passes. CI reads it back by exact artifact
+ID, checks the whole ZIP digest, reopens the actual Qt workspace without an
+account, and verifies cold worker bootstrap, reuse and owned cancellation from
+the downloaded EXE. `qt-exe-evidence-<commit>-attempt<attempt>` retains the
+source, replay, and worker reports. The source and frozen GUI checks exercise
+wide Layout B, compact reflow and visible Stop with synthetic state.
+
+This candidate is for acceptance. It is separate from the production Tk
+package, distribution SBOM, release provenance and promotion workflow.
+
 <a id="sha-256-provenance-dan-authenticode"></a>
 ## SHA-256, provenance, and Authenticode
 
