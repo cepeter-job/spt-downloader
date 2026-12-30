@@ -1,6 +1,7 @@
 """Synthetic worker resume tests; no live browser or taxpayer data."""
 import hashlib
 import json
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -277,13 +278,52 @@ def test_resume_admission_refuses_drift_without_browser_or_mutation(
     assert not (root / 'jobs' / 'resumed-job').exists()
 
 
-def test_resume_swap_between_validation_and_load_never_reaches_browser(
+def test_resume_refuses_manifest_swap_deterministically_without_browser(
         tmp_path, monkeypatch):
-    """A same-scope replacement after identity validation must be refused.
+    """Old picker payload + replaced same-scope manifest must refuse exactly."""
+    from spt_desktop import worker
 
-    The worker derives the run from the inventory/selection snapshot read
-    under the lifetime guard; swapping selection.json mid-admission makes
-    the held digests disagree, so no browser starts and nothing mutates.
+    root = tmp_path / 'workspace'
+    folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
+    payload = _payload('source-job', folder)
+    inventory = json.loads((folder / 'inventory.json').read_text(encoding='utf-8'))
+    swapped = select_records(inventory, ['unifikasi'])
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
+    (scratch / 'inventory.json').write_bytes((folder / 'inventory.json').read_bytes())
+    persist_selection(swapped, scratch, detail_source='json-first')
+    (folder / 'selection.json').write_bytes((scratch / 'selection.json').read_bytes())
+    (folder / 'run.json').write_text(json.dumps(swapped), encoding='utf-8')
+    before = _snapshot(folder)
+    emitted, failures = [], []
+    real_record = worker.diagnostics.record
+
+    def record(event, **fields):
+        if event == 'operation.failed':
+            failures.append(fields.get('error'))
+        return real_record(event, **fields)
+
+    monkeypatch.setattr(worker.diagnostics, 'record', record)
+    monkeypatch.setattr(worker, 'playwright_factory',
+                        lambda: pytest.fail('Drifted resume must not start a browser'))
+    assert worker.run_job('0000000000000001', 2025, root, 'resumed-job',
+                          'msedge', True, emitted.append, lambda: False,
+                          resume_job=payload) == 1
+    assert emitted[-1]['status'] == 'ERROR'
+    assert failures and str(failures[-1]) == worker._RESUME_REFUSAL
+    assert _snapshot(folder) == before
+    assert not (root / 'jobs' / 'resumed-job').exists()
+
+
+def test_resume_swap_between_validation_and_load_never_replaces_subset(
+        tmp_path, monkeypatch):
+    """A concurrent manifest swap after validation cannot change the subset.
+
+    Replacement bytes are prepared before monkeypatching. One hook writes
+    them directly during capture admission. On Windows the held handles
+    deny the write (PermissionError); on portable platforms the write may
+    land, but the run derives from the held snapshot so the captured IDs
+    remain the approved original subset. Zero publication of swapped data.
     """
     from spt_desktop import worker
 
@@ -292,28 +332,92 @@ def test_resume_swap_between_validation_and_load_never_reaches_browser(
     payload = _payload('source-job', folder)
     inventory = json.loads((folder / 'inventory.json').read_text(encoding='utf-8'))
     swapped = select_records(inventory, ['unifikasi'])
-    real_selected = worker.__dict__.get('_selected')
-    from coretax_resume import _selected as real_selected_fn
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
+    (scratch / 'inventory.json').write_bytes((folder / 'inventory.json').read_bytes())
+    persist_selection(swapped, scratch, detail_source='json-first')
+    swapped_bytes = (scratch / 'selection.json').read_bytes()
+    assert swapped_bytes != (folder / 'selection.json').read_bytes()
 
-    def swapping_selected(inv, saved, digest):
-        # Simulate a concurrent same-scope writer replacing the manifest
-        # between the identity read and the subset derivation.
-        (folder / 'selection.json').unlink()
-        persist_selection(swapped, folder, detail_source='json-first')
+    from coretax_resume import _selected as real_selected_fn
+    attempts, denied = [], []
+
+    def one_shot_swap(inv, saved, digest):
+        if not attempts:
+            attempts.append(1)
+            try:
+                (folder / 'selection.json').write_bytes(swapped_bytes)
+            except PermissionError:
+                denied.append(True)
         return real_selected_fn(inv, saved, digest)
 
-    monkeypatch.setattr('coretax_resume._selected', swapping_selected)
-    before = _snapshot(folder)
-    emitted = []
-    monkeypatch.setattr(worker, 'playwright_factory',
-                        lambda: pytest.fail('Swapped resume must not start a browser'))
-    assert worker.run_job('0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
-                          emitted.append, lambda: False, resume_job=payload) == 1
-    assert emitted[-1]['status'] == 'ERROR'
-    # Only the simulated concurrent swap itself changed bytes; the worker
-    # wrote nothing (no new job folder, no checkpoint rewrite by resume).
+    monkeypatch.setattr('coretax_resume._selected', one_shot_swap)
+    emitted, captured = [], {}
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
+
+    def details(page, data, target, on_progress, check_cancel, **kwargs):
+        captured['ids'] = [record['record_id'] for record in data['records']]
+        data['complete'] = False
+        return data
+
+    monkeypatch.setattr(worker, 'collect_details', details)
+    monkeypatch.setattr(worker.coretax, 'save_output', lambda data, target: None)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    monkeypatch.setattr(worker, 'existing_outputs', lambda *args: None)
+    monkeypatch.setattr(worker, 'publish_workbooks',
+                        lambda *args, **kwargs: tmp_path / 'hasil-sintetis')
+    result = worker.run_job('0000000000000001', 2025, root, 'resumed-job',
+                            'msedge', True, emitted.append, lambda: False,
+                            detail_source='dom', resume_job=payload)
+    assert result == 2
+    assert captured['ids'] == ['21-january']
     assert not (root / 'jobs' / 'resumed-job').exists()
-    assert (folder / 'inventory.json').read_bytes() == before['inventory.json']
+
+
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='native file-sharing denial is Windows-only')
+def test_resume_holds_manifest_handles_and_denies_swap_during_capture(
+        tmp_path, monkeypatch):
+    """On Windows the held inventory/selection handles deny replacement."""
+    from spt_desktop import worker
+
+    root = tmp_path / 'workspace'
+    folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
+    payload = _payload('source-job', folder)
+    inventory = json.loads((folder / 'inventory.json').read_text(encoding='utf-8'))
+    swapped = select_records(inventory, ['unifikasi'])
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
+    (scratch / 'inventory.json').write_bytes((folder / 'inventory.json').read_bytes())
+    persist_selection(swapped, scratch, detail_source='json-first')
+    swapped_bytes = (scratch / 'selection.json').read_bytes()
+    emitted, captured = [], {}
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
+
+    def details(page, data, target, on_progress, check_cancel, **kwargs):
+        with pytest.raises(PermissionError):
+            (folder / 'selection.json').write_bytes(swapped_bytes)
+        captured['ids'] = [record['record_id'] for record in data['records']]
+        data['complete'] = False
+        return data
+
+    monkeypatch.setattr(worker, 'collect_details', details)
+    monkeypatch.setattr(worker.coretax, 'save_output', lambda data, target: None)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    monkeypatch.setattr(worker, 'existing_outputs', lambda *args: None)
+    monkeypatch.setattr(worker, 'publish_workbooks',
+                        lambda *args, **kwargs: tmp_path / 'hasil-sintetis')
+    assert worker.run_job('0000000000000001', 2025, root, 'resumed-job',
+                          'msedge', True, emitted.append, lambda: False,
+                          detail_source='dom', resume_job=payload) == 2
+    assert captured['ids'] == ['21-january']
+    # After the resume completes, custody is released and the manifest is
+    # writable again.
+    (folder / 'selection.json').write_bytes((folder / 'selection.json').read_bytes())
 
 
 def test_export_refuses_cli_only_source_before_workspace(tmp_path, monkeypatch):

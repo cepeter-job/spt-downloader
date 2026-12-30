@@ -44,7 +44,7 @@ from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
 from .job_maintenance import recent_catalog_facts, recent_direct_inventory
 from .job_pruning import SEAL as _JOB_SEAL, _PRUNE_LOCK, seal_completed_job
-from .output_windows import DirectoryGuard
+from .output_windows import DirectoryGuard, locked_file
 from .profile_lifecycle import _identity as _folder_identity
 
 
@@ -162,16 +162,51 @@ def _parse_resume_job(value):
     return payload['job_id'], payload['identity']
 
 
+def _held_checkpoint(path):
+    """Open a checkpoint under native custody; return (closer, value, digest).
+
+    The returned closer must be called only when the whole resume ends:
+    on Windows the held handle denies write/delete sharing, so a
+    concurrent manifest swap cannot replace the validated bytes during
+    capture/publication. ``locked_file`` is a context manager; entering
+    it here and deferring ``__exit__`` to the closer keeps that custody.
+    """
+    from coretax_run_json import RUN_JSON_MAX_BYTES, read_json_checkpoint
+
+    holder = locked_file(path)
+    stream = holder.__enter__()
+    try:
+        value, raw = read_json_checkpoint(
+            stream, filename=path.name, max_bytes=RUN_JSON_MAX_BYTES,
+            other_too_large='Resume inventory or selection exceeds the supported size')
+        if not isinstance(value, dict):
+            raise ValueError('Invalid resume inventory or selection')
+        return holder, value, hashlib.sha256(raw).hexdigest()
+    except BaseException:
+        holder.__exit__(None, None, None)
+        raise
+
+
+def _close_held(held):
+    """Release held checkpoint custody; safe to call more than once."""
+    if held is None:
+        return
+    for holder in held:
+        try:
+            holder.__exit__(None, None, None)
+        except Exception:
+            pass
+
+
 def _resume_bound_identity(source, expected, guard):
     """Recompute the picker identity under the lifetime guard; compare exactly.
 
     ``guard`` is the single populated lifetime guard created by
-    ``_resume_checkpoint``. This helper must not open a second temporary
-    guard: the folder identity pinned here stays held through capture
-    and publication.
+    ``_resume_checkpoint``. Inventory/selection streams opened here stay
+    open (returned in the custody tuple) for the whole resume on
+    Windows, denying concurrent replacement of the validated bytes.
     """
     from coretax_pdf import _directories
-    from coretax_resume import _read as _read_checkpoint
     from spt_desktop.profile_lifecycle import _ordinary
 
     from .job_pruning import _read_run_metadata
@@ -180,19 +215,33 @@ def _resume_bound_identity(source, expected, guard):
     info = source.lstat()
     if not _ordinary(info, directory=True):
         raise ValueError(_RESUME_REFUSAL)
-    inventory, inventory_digest = _read_checkpoint(source / 'inventory.json')
-    saved, selection_digest = _read_checkpoint(source / 'selection.json')
-    run_projection, _fp = _read_run_metadata(
-        source / 'run.json', deadline=time.monotonic() + 120,
-        context='resume_admission')
+    inventory_holder, inventory, inventory_digest = _held_checkpoint(
+        source / 'inventory.json')
+    try:
+        selection_holder, saved, selection_digest = _held_checkpoint(
+            source / 'selection.json')
+    except BaseException:
+        _close_held((inventory_holder,))
+        raise
+    held = (inventory_holder, selection_holder)
+    try:
+        run_projection, _fp = _read_run_metadata(
+            source / 'run.json', deadline=time.monotonic() + 120,
+            context='resume_admission')
+    except BaseException:
+        _close_held(held)
+        raise
     if not isinstance(run_projection, dict) or run_projection.get('complete') is not False:
+        _close_held(held)
         raise ValueError(_RESUME_REFUSAL)
     if ((run_projection.get('npwp'), run_projection.get('year'),
          run_projection.get('year_basis'))
             != (inventory.get('npwp'), inventory.get('year'),
                 inventory.get('year_basis'))):
+        _close_held(held)
         raise ValueError(_RESUME_REFUSAL)
     if 'cli_detail_scope' in saved:
+        _close_held(held)
         raise ValueError(_RESUME_REFUSAL)
     scope = saved.get('scope')
     actual = {
@@ -205,11 +254,13 @@ def _resume_bound_identity(source, expected, guard):
         'selected_ids_sha256': _resume_digest(saved.get('selected_ids')),
     }
     if actual != expected:
+        _close_held(held)
         raise ValueError(_RESUME_REFUSAL)
     if scope != {'npwp': inventory.get('npwp'), 'year': inventory.get('year'),
                  'year_basis': inventory.get('year_basis')}:
+        _close_held(held)
         raise ValueError(_RESUME_REFUSAL)
-    return actual, inventory, inventory_digest, saved
+    return actual, inventory, inventory_digest, saved, held
 
 
 def _admit_resume_run(source, identity, inventory, inventory_digest, saved):
@@ -269,13 +320,15 @@ def _resume_checkpoint(root, resume_job, identity):
         raise ValueError(_LEGACY_SELECTION_REFUSAL)
     _PRUNE_LOCK.acquire()
     guard = DirectoryGuard()
+    held = ()
     try:
-        _actual, inventory, inventory_digest, saved = _resume_bound_identity(
+        _actual, inventory, inventory_digest, saved, held = _resume_bound_identity(
             source, identity, guard)
         run, detail_source, npwp, year = _admit_resume_run(
             source, identity, inventory, inventory_digest, saved)
-        return source, run, npwp, year, detail_source, guard
+        return source, run, npwp, year, detail_source, (guard, held)
     except BaseException:
+        _close_held(held)
         guard.close()
         _PRUNE_LOCK.release()
         raise
@@ -286,7 +339,9 @@ def _prepare_export(root, job_id, npwp, year, detail_source, account, resume_job
 
     Returns ``(folder, run, npwp, year, detail_source, custody)`` where
     ``custody`` is ``None`` for a fresh job and, for a resume, a
-    ``(guard, lock_held)`` pair the caller must release after publication.
+    ``(guard, held_checkpoints)`` pair the caller must release after
+    publication (held inventory/selection handles deny concurrent
+    manifest replacement on Windows for the whole resume).
     """
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', job_id):
         raise ValueError('Invalid job identifier')
@@ -301,13 +356,20 @@ def _prepare_export(root, job_id, npwp, year, detail_source, account, resume_job
         folder.mkdir(parents=True, exist_ok=False)
         return folder, None, npwp, year, detail_source, None
     source_job, identity = _parse_resume_job(resume_job)
-    source, run, npwp, year, detail_source, guard = _resume_checkpoint(
+    source, run, npwp, year, detail_source, custody = _resume_checkpoint(
         root, source_job, identity)
-    return source, run, npwp, year, detail_source, (guard, True)
+    return source, run, npwp, year, detail_source, custody
 
 
 def _collect_selected_inventory(page, requests, root, folder, npwp, year, detail_source, progress, check_cancel):
-    """Collect a fresh inventory and persist the operator's selected subset."""
+    """Collect a fresh inventory and persist the operator's selected subset.
+
+    Returns ``(run, origin_identity)`` where ``origin_identity`` is the
+    worker-certified selection identity (folder object, inventory and
+    selection digests, scope, detail source, selected-IDs digest) the
+    GUI retains to bind any later PARTIAL continuation prompt to the
+    operator's original selection. ``None`` when nothing was selected.
+    """
     inventory_options = _inventory_options(root, folder, npwp, year, detail_source, check_cancel)
     run = collect_inventory(page, npwp, year, 'period', folder,
         on_progress=lambda item: progress.inventory(item['completed'], item['total'], item['scanned']),
@@ -324,7 +386,83 @@ def _collect_selected_inventory(page, requests, root, folder, npwp, year, detail
             raise ValueError('Invalid selection response')
         run = select_records(run, reply['selected_ids'])
         persist_selection(run, folder, detail_source=detail_source)
-    return run
+        # Certify the persisted selection under custody so the GUI can bind
+        # a later PARTIAL prompt to this exact subset, not a rescanned one.
+        from coretax_resume import _read as _read_checkpoint
+
+        with DirectoryGuard() as guard:
+            from coretax_pdf import _directories
+
+            guard.include(_directories(folder))
+            _inv, inventory_digest = _read_checkpoint(folder / 'inventory.json')
+            saved, selection_digest = _read_checkpoint(folder / 'selection.json')
+            info = folder.lstat()
+        origin = {
+            'folder': list(_folder_identity(info)),
+            'inventory_sha256': inventory_digest,
+            'selection_sha256': selection_digest,
+            'npwp': run.get('npwp'), 'year': run.get('year'),
+            'year_basis': run.get('year_basis'),
+            'detail_source': saved.get('detail_source'),
+            'selected_ids_sha256': _resume_digest(saved.get('selected_ids')),
+        }
+        emit_resume_attest(progress, origin)
+        return run, origin
+    return run, None
+
+
+def emit_resume_attest(progress, origin):
+    """Emit the worker-certified origin identity to the GUI (bounded digits)."""
+    progress.emit({'job_id': progress.job_id, 'type': 'resume_attest',
+                   'stage': 'selection', 'percent': progress.percent,
+                   'resume_identity': origin})
+
+
+def _publish_export(run, folder, progress, requests, root, job_id, resume_job,
+                    check_cancel, release_resume_custody):
+    """Publish a captured run: workbook save, overwrite consent, seal.
+
+    Extracted from ``run_job`` so the orchestrator stays under the length
+    ratchet; behavior and terminal semantics are unchanged.
+    """
+    check_cancel()
+    run['desktop_output_policy'] = DESKTOP_OUTPUT_POLICY
+    coretax.save_output(run, folder)
+    progress.exported()
+    check_cancel()
+    progress.publishing()
+    downloads = downloads_folder()
+    previous = existing_outputs(run, downloads)
+    overwrite = False
+    # The refreshed index is automatic; selected SPT/PDF bytes still need consent.
+    overwrite_files = ([] if previous is None else
+                       [name for name in previous['files'] if name != 'resume.xlsx'])
+    if overwrite_files:
+        reply = requests.request('overwrite', {'files': overwrite_files,
+                                               'folder': previous['target']}, progress.percent)
+        check_cancel()
+        if (not isinstance(reply, dict) or set(reply) != {'overwrite'}
+                or type(reply['overwrite']) is not bool):
+            raise ValueError('Invalid overwrite response')
+        if not reply['overwrite']:
+            raise CaptureCancelled('Existing files were kept by user choice')
+        overwrite = True
+    final = publish_workbooks(run, folder, downloads, job_id,
+                              check_cancel=check_cancel, overwrite=overwrite,
+                              expected_outputs=previous)
+    if run['complete'] is True and resume_job is None:
+        try:
+            # A private, optional seal authorizes later bounded pruning.
+            # Failure leaves the capture intact; it cannot invalidate an
+            # already verified and published output. Record it so a
+            # systemic seal failure stays visible without masking status.
+            seal_completed_job(root, job_id, run, final, downloads)
+        except Exception as error:  # nosec B110 - Optional retention seal; diagnosed, never masks verified export.
+            diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                               error=error, reason='seal_failed')
+    progress.finished(bool(run['complete']), final)
+    release_resume_custody()
+    return 0 if run['complete'] else 2
 
 
 def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
@@ -354,14 +492,20 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         emit({'job_id':job_id,'type':kind,'stage':'authentication',
               'percent':progress.percent,'message':message})
     def release_resume_custody():
-        # Release order: folder guard closes before the prune lock, matching
-        # acquisition in _resume_checkpoint. Best effort only; custody
-        # release must never replace the verified terminal outcome above.
+        # Release order: held checkpoint handles close before the folder
+        # guard, guard before the prune lock, matching acquisition in
+        # _resume_checkpoint. Best effort only; custody release must
+        # never replace the verified terminal outcome above.
         nonlocal resume_custody
         if resume_custody is None:
             return
-        guard, _held = resume_custody
+        guard, held = resume_custody
         resume_custody = None
+        try:
+            _close_held(held)
+        except Exception as error:  # nosec B110 - Release diagnostics only; terminal already emitted.
+            diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                               error=error, reason='resume_custody_release')
         try:
             guard.close()
         except Exception as error:  # nosec B110 - Release diagnostics only; terminal already emitted.
@@ -400,7 +544,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                     progress.mpn(run['mpn']['headers'], run['mpn']['headers'], len(run['mpn']['rows']))
                 else:
                     if resume_job is None:
-                        run = _collect_selected_inventory(
+                        run, _origin = _collect_selected_inventory(
                             page, requests, root, folder, npwp, year, detail_source, progress, check_cancel)
                     started_at = run.get('started_at')
                     if not isinstance(started_at, str) or not started_at.strip():
@@ -429,43 +573,8 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                 context.close()
         # Browser dan driver sudah ditutup sebelum ekspor workbook dimulai;
         # COMPLETE/PARTIAL baru dikirim setelah publikasi selesai.
-        check_cancel()
-        run['desktop_output_policy'] = DESKTOP_OUTPUT_POLICY
-        coretax.save_output(run,folder)
-        progress.exported()
-        check_cancel()
-        progress.publishing()
-        downloads = downloads_folder()
-        previous = existing_outputs(run, downloads)
-        overwrite = False
-        # The refreshed index is automatic; selected SPT/PDF bytes still need consent.
-        overwrite_files = ([] if previous is None else
-                           [name for name in previous['files'] if name != 'resume.xlsx'])
-        if overwrite_files:
-            reply = requests.request('overwrite', {'files': overwrite_files,
-                                                   'folder': previous['target']}, progress.percent)
-            check_cancel()
-            if (not isinstance(reply, dict) or set(reply) != {'overwrite'}
-                    or type(reply['overwrite']) is not bool):
-                raise ValueError('Invalid overwrite response')
-            if not reply['overwrite']:
-                raise CaptureCancelled('Existing files were kept by user choice')
-            overwrite = True
-        final=publish_workbooks(run,folder,downloads,job_id,check_cancel=check_cancel,
-                                overwrite=overwrite,expected_outputs=previous)
-        if run['complete'] is True and resume_job is None:
-            try:
-                # A private, optional seal authorizes later bounded pruning.
-                # Failure leaves the capture intact; it cannot invalidate an
-                # already verified and published output. Record it so a
-                # systemic seal failure stays visible without masking status.
-                seal_completed_job(root, job_id, run, final, downloads)
-            except Exception as error:  # nosec B110 - Optional retention seal; diagnosed, never masks verified export.
-                diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
-                                   error=error, reason='seal_failed')
-        progress.finished(bool(run['complete']),final)
-        release_resume_custody()
-        return 0 if run['complete'] else 2
+        return _publish_export(run, folder, progress, requests, root, job_id,
+                               resume_job, check_cancel, release_resume_custody)
     except CaptureCancelled as error:
         blocked = isinstance(error, (PortalAccessBlocked, SessionExpiring))
         expired = isinstance(error, SessionExpiring)

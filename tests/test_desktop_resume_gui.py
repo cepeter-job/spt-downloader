@@ -94,6 +94,15 @@ def begin(app):
     app.start()
 
 
+def attest(app, controller, job_id=None, identity=None):
+    """Deliver the worker-certified fresh-export origin before terminal."""
+    job = job_id or controller.job_id
+    if identity is None:
+        identity = resume_row(job)['source_identity']
+    app.on_event({'job_id': job, 'type': 'resume_attest', 'stage': 'selection',
+                  'percent': 30, 'resume_identity': identity})
+
+
 def pump(root, condition, *, timeout=5.0):
     """Run the Tk loop until a background resume scan is delivered."""
     import time as _time
@@ -105,6 +114,10 @@ def pump(root, condition, *, timeout=5.0):
             return
         _time.sleep(0.01)
     raise AssertionError('resume scan did not deliver in time')
+
+
+def has_resume_tree(dialog):
+    return any(widget.winfo_name() == 'resume_jobs' for widget in widgets(dialog))
 
 
 def resume_row(job_id, *, npwp=NPWP, year='2025', detail_source='json-first',
@@ -146,7 +159,9 @@ def test_main_view_has_resume_button_wired_to_callback():
             on_kkp=lambda: calls.append('kkp'), on_kkp_ews=lambda: calls.append('kkp_ews'),
             on_kkp_ews_upload=lambda: calls.append('kkp_ews_upload'),
             on_resume=lambda: calls.append('resume'),
-            on_audit_program=lambda: calls.append('audit_program'))
+            on_audit_program=lambda: calls.append('audit_program'),
+            on_my_cases=lambda: calls.append('my_cases'),
+            on_merge_sedotan=lambda: calls.append('merge_sedotan'))
         view.pack(fill='both', expand=True)
         root.update_idletasks()
         assert view.resume_button.cget('text') == copy_text('tools.resume')
@@ -188,7 +203,7 @@ def test_show_resume_lists_scanner_results_and_starts_selected_job(window, monke
     dialog = app._resume_dialog
     assert dialog is not None and dialog.title() == copy_text('tools.resume.title')
     assert dialog.grab_current() is dialog
-    pump(root, lambda: named_widget(dialog, 'resume_jobs') is not None)
+    pump(root, lambda: has_resume_tree(dialog))
     assert scanned == [app.workspace]
     tree = named_widget(dialog, 'resume_jobs')
     assert tree.heading('npwp', 'text') == copy_text('tools.resume.column_npwp')
@@ -258,6 +273,7 @@ def test_partial_terminal_prompts_and_resume_starts_same_job(window, monkeypatch
         return True
 
     monkeypatch.setattr(gui.messagebox, 'askyesno', confirm)
+    attest(app, controller)
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
     pump(root, lambda: bool(prompts))
@@ -394,6 +410,7 @@ def test_prompt_declined_starts_nothing(window, monkeypatch):
         return False
 
     monkeypatch.setattr(gui.messagebox, 'askyesno', decline)
+    attest(app, controller)
     controller.active = False
     event = terminal(controller, 'PARTIAL')
     app.on_event(event)
@@ -464,7 +481,7 @@ def test_start_failure_after_pick_shows_error_copy(window, monkeypatch):
                             (title, message, kwargs.get('parent'))))
     app.show_resume()
     dialog = app._resume_dialog
-    pump(root, lambda: named_widget(dialog, 'resume_jobs') is not None)
+    pump(root, lambda: has_resume_tree(dialog))
     tree = named_widget(dialog, 'resume_jobs')
     tree.selection_set('resume-0')
     tree.event_generate('<<TreeviewSelect>>')
@@ -489,6 +506,7 @@ def test_prompt_resume_failure_shows_error_copy(window, monkeypatch):
     monkeypatch.setattr(gui.messagebox, 'showerror',
                         lambda title, message, **kwargs: errors.append(
                             (title, message, kwargs.get('parent'))))
+    attest(app, controller)
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
     pump(root, lambda: bool(errors))
@@ -511,12 +529,12 @@ def test_close_before_scan_delivery_drops_stale_result(window, monkeypatch):
     app.show_resume()
     dialog = app._resume_dialog
     assert dialog is not None
-    assert named_widget(dialog, 'resume_jobs') is None
+    assert not has_resume_tree(dialog)
     app._close_resume()
     assert app._resume_dialog is None
     gate.set()
     root.update()
-    app._poll_resume_scan(0, 'picker', None, dialog)
+    app._poll_resume_scan(0, 'picker', (dialog, dialog))
     root.update()
     assert app._resume_dialog is None
     assert controller.resume_starts == [] and not controller.active
@@ -566,6 +584,32 @@ def test_terminal_prompt_refuses_identity_drift(window, monkeypatch):
     assert prompts == [] and len(controller.resume_starts) == 1
 
 
+def test_fresh_partial_prompt_refuses_same_id_same_count_different_subset(
+        window, monkeypatch):
+    from spt_desktop import app as gui
+
+    root, app, controller = window
+    begin(app)
+    job_id = controller.job_id
+    original = resume_row(job_id)['source_identity']
+    swapped = dict(original, selected_ids_sha256='f' * 64)
+    monkeypatch.setattr(
+        gui, 'resumable_jobs',
+        lambda workspace, *, check_cancel=None: [
+            resume_row(job_id, source_identity=swapped)])
+    prompts = []
+    monkeypatch.setattr(
+        gui.messagebox, 'askyesno',
+        lambda *args, **kwargs: prompts.append(args) or True)
+    attest(app, controller, job_id, original)
+    controller.active = False
+    app.on_event(terminal(controller, 'PARTIAL'))
+    root.update()
+    # Same job ID, NPWP, year and count, but a different selected subset:
+    # the certified fresh-export origin refuses automatic continuation.
+    assert prompts == [] and controller.resume_starts == []
+
+
 def test_close_reopen_old_result_first_then_new_picker_works(window, monkeypatch):
     from spt_desktop import app as gui
     import threading as _threading
@@ -588,7 +632,7 @@ def test_close_reopen_old_result_first_then_new_picker_works(window, monkeypatch
     dialog = app._resume_dialog
     assert dialog is not None
     gate.set()
-    pump(root, lambda: named_widget(dialog, 'resume_jobs') is not None)
+    pump(root, lambda: has_resume_tree(dialog))
     tree = named_widget(dialog, 'resume_jobs')
     assert tree.get_children() == ('resume-0',)
     assert tree.set('resume-0', 'npwp') == NPWP

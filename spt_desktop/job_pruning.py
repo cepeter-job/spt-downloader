@@ -158,11 +158,17 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
     return parsed, fingerprint
 
 
-def _stream_run_metadata(path, *, deadline):
-    """Validate and hash the same original bytes under checked native custody."""
+def _stream_run_metadata(path, *, deadline, max_bytes=None, check=None):
+    """Validate and hash the same original bytes under checked native custody.
+
+    ``max_bytes`` caps the streamed bytes to the caller's reservation (the
+    shared 128 MiB bound still applies); ``check`` is an extra cancellation
+    poll invoked alongside the deadline inside the streaming reader.
+    """
     _check_deadline(deadline)
+    limit = _MAX_RUN_BYTES if max_bytes is None else min(int(max_bytes), _MAX_RUN_BYTES)
     initial = _plain(path)
-    if initial.st_size > _MAX_RUN_BYTES:
+    if initial.st_size > limit:
         raise _MetadataTooLarge(RUN_JSON_TOO_LARGE)
     state = (initial.st_dev, initial.st_ino, initial.st_size, initial.st_mtime_ns)
     digest = hashlib.sha256()
@@ -172,21 +178,23 @@ def _stream_run_metadata(path, *, deadline):
         if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != state:
             raise ValueError('Job metadata changed while opening')
 
-        def check():
+        def poll():
             _check_deadline(deadline)
+            if check is not None:
+                check()
 
         def read(size):
             nonlocal received
-            check()
-            part = stream.read(min(size, _MAX_RUN_BYTES + 1 - received))
-            check()
+            poll()
+            part = stream.read(min(size, limit + 1 - received))
+            poll()
             received += len(part)
-            if received > _MAX_RUN_BYTES:
+            if received > limit:
                 raise _MetadataTooLarge(RUN_JSON_TOO_LARGE)
             digest.update(part)
             return part
 
-        projection = parse_run_metadata(read, check)
+        projection = parse_run_metadata(read, poll)
         after = os.fstat(stream.fileno())
         if (received != initial.st_size or
                 (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != state):
@@ -198,10 +206,11 @@ def _stream_run_metadata(path, *, deadline):
     return projection, ('F', *state, digest.hexdigest())
 
 
-def _read_run_metadata(path, *, deadline, context=None):
+def _read_run_metadata(path, *, deadline, context=None, max_bytes=None, check=None):
     """Shared streaming policy; a refusal is never evidence of absence."""
     try:
-        return _stream_run_metadata(path, deadline=deadline)
+        return _stream_run_metadata(path, deadline=deadline, max_bytes=max_bytes,
+                                    check=check)
     except _MetadataTooLarge:
         diagnostics.record('jobs.run_metadata_refused',
                            reason='run_metadata_too_large', job_metadata_context=context, level='WARNING')

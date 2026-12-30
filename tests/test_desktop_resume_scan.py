@@ -155,22 +155,18 @@ def test_scan_candidate_and_byte_budgets(tmp_path):
 def test_scan_tiny_budget_reads_no_checkpoint_content(tmp_path, monkeypatch):
     from spt_desktop import job_maintenance as maintenance
 
-    folder = _job(tmp_path, 'a' * 32, complete=False)
+    _job(tmp_path, 'a' * 32, complete=False)
     opened = []
-    real_open = maintenance.pruning._plain
 
-    def counting_plain(path, *, directory=False):
-        info = real_open(path, directory=directory)
-        return info
+    def counting_locked_file(path):
+        opened.append(path.name)
+        raise AssertionError('tiny budget must not open checkpoint content')
 
-    monkeypatch.setattr(maintenance.pruning, '_plain', counting_plain)
-    # A 10-byte budget must refuse at preflight: no result, and the scan
-    # stops instead of decoding every checkpoint.
+    monkeypatch.setattr(maintenance, 'locked_file', counting_locked_file)
+    # A 10-byte budget must refuse at preflight: no result, and no content
+    # stream is ever opened.
     assert resumable_jobs(tmp_path, max_bytes=10) == []
-    # Refused candidates charge their preflight size, so a second folder
-    # that would fit alone is still refused once the budget is spent.
-    _job(tmp_path, 'b' * 32, complete=False)
-    assert len(resumable_jobs(tmp_path, max_candidates=1)) == 1
+    assert opened == []
 
 
 def test_scan_charges_refused_candidates_against_budget(tmp_path):
@@ -178,12 +174,45 @@ def test_scan_charges_refused_candidates_against_budget(tmp_path):
     # older valid folder is not read beyond max_bytes.
     sealed = _job(tmp_path, 'b' * 32, complete=False, sealed=True)
     valid = _job(tmp_path, 'a' * 32, complete=False)
+    os.utime(sealed, (1_700_000_020, 1_700_000_020))
+    os.utime(valid, (1_700_000_010, 1_700_000_010))
     sealed_size = sum((sealed / name).stat().st_size
                       for name in ('inventory.json', 'selection.json', 'run.json'))
     valid_size = sum((valid / name).stat().st_size
                      for name in ('inventory.json', 'selection.json', 'run.json'))
     assert resumable_jobs(
         tmp_path, max_bytes=sealed_size + valid_size - 1) == []
+
+
+def test_scan_refuses_size_drift_between_preflight_and_open(tmp_path, monkeypatch):
+    from spt_desktop import job_maintenance as maintenance
+
+    folder = _job(tmp_path, 'a' * 32, complete=False)
+    real_preflight = maintenance._resume_preflight_sizes
+
+    def lying_preflight(folder_arg, byte_budget, check_cancel):
+        sizes = real_preflight(folder_arg, byte_budget, check_cancel)
+        # Pretend selection.json was smaller at preflight than it is now.
+        sizes['selection.json'] = max(1, sizes['selection.json'] - 1)
+        return sizes
+
+    monkeypatch.setattr(maintenance, '_resume_preflight_sizes', lying_preflight)
+    assert resumable_jobs(tmp_path) == []
+
+
+def test_scan_cancellation_while_reading_is_polled(tmp_path):
+    for char in 'ab':
+        _job(tmp_path, char * 32, complete=False)
+    calls = []
+
+    def cancelled():
+        calls.append(1)
+        if len(calls) >= 3:
+            raise RuntimeError('cancelled mid-scan')
+
+    with pytest.raises(RuntimeError, match='cancelled mid-scan'):
+        resumable_jobs(tmp_path, check_cancel=cancelled)
+    assert len(calls) >= 3
 
 
 def test_scan_aborts_when_cancelled(tmp_path):

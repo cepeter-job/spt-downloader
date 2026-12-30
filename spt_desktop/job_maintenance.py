@@ -59,22 +59,36 @@ def record_terminal_status(root, job_id, status):
                 pass
 
 
-def _job_directories(root):
+def _job_directories(root, *, check_cancel=None, deadline=None, max_entries=4096):
+    """List job folders newest-first with bounded enumeration.
+
+    ``os.scandir`` is consumed incrementally: enumeration stops (and
+    raises) as soon as more than ``max_entries`` names are seen, and the
+    caller-supplied cancellation/deadline polls run during listing so a
+    huge history cannot materialize unboundedly before checks start.
+    """
     jobs = Path(root).absolute() / 'jobs'
     if not jobs.is_dir():
         return [], False
     pruning._checked_ancestors(jobs)
-    with os.scandir(jobs) as scan:
-        entries = list(scan)
-    if len(entries) > 4096:
-        raise ValueError('Job inventory exceeds the safety bound')
-    recovery = any(entry.name.startswith('.spt-publish-') for entry in entries)
     found = []
-    for entry in entries:
-        if pruning._JOB.fullmatch(entry.name):
-            path = jobs / entry.name
-            info = pruning._plain(path, directory=True)
-            found.append((info.st_mtime_ns, entry.name, path))
+    recovery = False
+    count = 0
+    with os.scandir(jobs) as scan:
+        for entry in scan:
+            if check_cancel is not None:
+                check_cancel()
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError('Job enumeration deadline exceeded')
+            count += 1
+            if count > max_entries:
+                raise ValueError('Job inventory exceeds the safety bound')
+            if entry.name.startswith('.spt-publish-'):
+                recovery = True
+            if pruning._JOB.fullmatch(entry.name):
+                path = jobs / entry.name
+                info = pruning._plain(path, directory=True)
+                found.append((info.st_mtime_ns, entry.name, path))
     found.sort(reverse=True)
     return found, recovery
 
@@ -230,7 +244,7 @@ def _resume_checkpoint_values(folder, *, deadline, byte_budget, check_cancel,
     charge attempted reads even when a later check refuses the candidate.
     The deadline/cancel callback is polled before each content read.
     """
-    from coretax_run_json import RUN_JSON_MAX_BYTES, read_json_checkpoint
+    from coretax_run_json import read_json_checkpoint
 
     sizes = _resume_preflight_sizes(folder, byte_budget, check_cancel)
     if sizes is None:
@@ -249,10 +263,18 @@ def _resume_checkpoint_values(folder, *, deadline, byte_budget, check_cancel,
             check_cancel()
             if time.monotonic() >= deadline:
                 raise TimeoutError('Resume scan deadline exceeded')
+            reserved = sizes[name]
             with locked_file(folder / name) as handle:
+                opened_size = os.fstat(handle.fileno()).st_size
+                if opened_size != reserved:
+                    raise ValueError('Resume checkpoint changed size after preflight')
+                # Cap the actual read to the preflight reservation: a file
+                # grown between preflight and open cannot exceed budget.
                 value, raw = read_json_checkpoint(
-                    handle, filename=name, max_bytes=RUN_JSON_MAX_BYTES,
+                    handle, filename=name, max_bytes=reserved,
                     other_too_large='Resume checkpoint exceeds the supported size')
+                if len(raw) > reserved:
+                    raise ValueError('Resume checkpoint exceeds the scan byte budget')
             if not isinstance(value, dict):
                 raise ValueError('Invalid resume checkpoint')
             values[name], raws[name] = value, raw
@@ -275,10 +297,15 @@ def _resume_entry(job_id, folder, *, deadline, byte_budget, check_cancel,
     info, values, raws, run_path, sizes = _resume_checkpoint_values(
         folder, deadline=deadline, byte_budget=byte_budget,
         check_cancel=check_cancel, charge=charge)
-    # The run projection is streamed against the scan deadline, so a
-    # large checkpoint cannot run past the scan time budget.
+    # The run projection is streamed against the scan deadline and capped
+    # to its preflight reservation, so a grown run.json cannot exceed the
+    # charged budget; cancellation polls within the streaming reader too.
+    check_cancel()
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Resume scan deadline exceeded')
     run, _fingerprint = pruning._read_run_metadata(
-        run_path, deadline=deadline, context='resume_scan')
+        run_path, deadline=deadline, context='resume_scan',
+        max_bytes=sizes['run.json'], check=check_cancel)
     if not isinstance(run, dict) or run.get('complete') is not False:
         raise ValueError('Completed or unknown job is not resumable')
     inventory, selection = values['inventory.json'], values['selection.json']
@@ -350,8 +377,9 @@ def resumable_jobs(root, *, limit=20, check_cancel=lambda: None,
     # Deadline starts before enumeration so listing time counts too.
     deadline = time.monotonic() + float(timeout)
     try:
-        recent, _ = _job_directories(root)
-    except (OSError, ValueError):
+        recent, _ = _job_directories(root, check_cancel=check_cancel,
+                                     deadline=deadline)
+    except (OSError, ValueError, TimeoutError):
         return []
     check_cancel()
     spent = 0

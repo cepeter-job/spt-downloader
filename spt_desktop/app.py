@@ -1213,6 +1213,85 @@ class _ResumeScanCancelled(Exception):
     """Background resume scan was cancelled or its owner disposed."""
 
 
+class _ResumeScanMixin:
+    """Bounded, cancellable background resume scan with generation-checked delivery."""
+
+    def _begin_resume_scan(self, purpose, payload):
+        """Start one bounded scan off Tk; return its generation token."""
+        self._resume_scan_generation += 1
+        generation = self._resume_scan_generation
+        cancel = threading.Event()
+        self._resume_scan_cancel = cancel
+        self._resume_scan_after = self.root.after(
+            50, lambda: self._poll_resume_scan(generation, purpose, payload))
+        workspace = self.workspace
+
+        def cancelled():
+            if cancel.is_set() or self._disposed:
+                raise _ResumeScanCancelled
+
+        def work():
+            try:
+                jobs = resumable_jobs(workspace, check_cancel=cancelled)
+            except _ResumeScanCancelled:
+                self._resume_scan_results.put((generation, purpose, None, payload))
+                return
+            except (OSError, ValueError, TypeError, RuntimeError):
+                jobs = []
+            self._resume_scan_results.put((generation, purpose, jobs, payload))
+
+        threading.Thread(target=work, name='spt-resume-scan', daemon=True).start()
+        return generation, cancel
+
+    def _start_resume_scan(self, purpose, payload):
+        """Run one bounded resume scan off Tk; delivery is after-polled."""
+        return self._begin_resume_scan(purpose, payload)
+
+    def _poll_resume_scan(self, generation, purpose, payload):
+        self._resume_scan_after = None
+        if self._disposed or generation != self._resume_scan_generation:
+            return
+        # Drain stale generations without stopping: a cancelled old scan
+        # may enqueue after _cancel_resume_scan drained the queue, and
+        # dequeuing it must not strand the current picker in "checking".
+        while True:
+            try:
+                _gen, _purpose, jobs, _payload = self._resume_scan_results.get_nowait()
+            except queue.Empty:
+                self._resume_scan_after = self.root.after(
+                    50, lambda: self._poll_resume_scan(generation, purpose, payload))
+                return
+            if _gen != generation:
+                continue
+            break
+        if purpose == 'picker':
+            if payload is None:
+                return
+            placeholder, dialog = payload
+            self._deliver_picker_jobs(placeholder, dialog, jobs)
+        elif purpose == 'terminal':
+            self._deliver_terminal_scan(payload, jobs)
+
+    def _cancel_resume_scan(self):
+        """Invalidate any in-flight scan; stale results are dropped on poll."""
+        self._resume_scan_generation += 1
+        if self._resume_scan_cancel is not None:
+            self._resume_scan_cancel.set()
+            self._resume_scan_cancel = None
+        if self._resume_scan_after is not None:
+            try:
+                self.root.after_cancel(self._resume_scan_after)
+            except tk.TclError:
+                # Root teardown may already have retired the pending poll.
+                pass
+            self._resume_scan_after = None
+        while True:
+            try:
+                self._resume_scan_results.get_nowait()
+            except queue.Empty:
+                break
+
+
 class _ResumePickerMixin:
     def show_resume(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
@@ -1260,88 +1339,7 @@ class _ResumePickerMixin:
         dialog.grab_set()
         dialog.lift()
         close_button.focus_set()
-        self._resume_scan_generation += 1
-        generation = self._resume_scan_generation
-        cancel = threading.Event()
-        self._resume_scan_cancel = cancel
-        self._resume_scan_after = self.root.after(
-            50, lambda: self._poll_resume_scan(
-                generation, 'picker', placeholder, dialog))
-        workspace = self.workspace
-
-        def cancelled():
-            if cancel.is_set() or self._disposed:
-                raise _ResumeScanCancelled
-
-        def work():
-            try:
-                jobs = resumable_jobs(workspace, check_cancel=cancelled)
-            except _ResumeScanCancelled:
-                self._resume_scan_results.put((generation, 'picker', None, None))
-                return
-            except (OSError, ValueError, TypeError, RuntimeError):
-                jobs = []
-            self._resume_scan_results.put((generation, 'picker', jobs, None))
-
-        threading.Thread(target=work, name='spt-resume-scan', daemon=True).start()
-
-    def _start_resume_scan(self, purpose, on_done):
-        """Run one bounded resume scan off Tk; deliver via after-polling.
-
-        ``purpose`` is ``'picker'`` (delivery bound to the open dialog) or
-        ``'terminal'`` (delivery through ``_deliver_terminal_scan``).
-        """
-        self._resume_scan_generation += 1
-        generation = self._resume_scan_generation
-        cancel = threading.Event()
-        self._resume_scan_cancel = cancel
-        self._resume_scan_after = self.root.after(
-            50, lambda: self._poll_resume_scan(generation, purpose, None, on_done))
-        workspace = self.workspace
-
-        def cancelled():
-            if cancel.is_set() or self._disposed:
-                raise _ResumeScanCancelled
-
-        def work():
-            try:
-                jobs = resumable_jobs(workspace, check_cancel=cancelled)
-            except _ResumeScanCancelled:
-                self._resume_scan_results.put((generation, purpose, None, on_done))
-                return
-            except (OSError, ValueError, TypeError, RuntimeError):
-                jobs = []
-            self._resume_scan_results.put((generation, purpose, jobs, on_done))
-
-        threading.Thread(target=work, name='spt-resume-scan', daemon=True).start()
-        return generation, cancel
-
-    def _poll_resume_scan(self, generation, purpose, body, payload):
-        self._resume_scan_after = None
-        if self._disposed or generation != self._resume_scan_generation:
-            return
-        # Drain stale generations without stopping: a cancelled old scan
-        # may enqueue after _cancel_resume_scan drained the queue, and
-        # dequeuing it must not strand the current picker in "checking".
-        while True:
-            try:
-                _gen, _purpose, jobs, on_done = self._resume_scan_results.get_nowait()
-            except queue.Empty:
-                self._resume_scan_after = self.root.after(
-                    50, lambda: self._poll_resume_scan(
-                        generation, purpose, body, payload))
-                return
-            if _gen != generation:
-                continue
-            break
-        if purpose == 'picker':
-            if body is None:
-                return
-            self._deliver_picker_jobs(body, payload, jobs)
-        elif purpose == 'terminal':
-            self._deliver_terminal_scan(payload, jobs)
-        elif callable(on_done):
-            on_done(jobs)
+        self._begin_resume_scan('picker', (placeholder, dialog))
 
     def _deliver_picker_jobs(self, placeholder, dialog, jobs):
         if self._disposed or self._resume_dialog is not dialog:
@@ -1426,25 +1424,6 @@ class _ResumePickerMixin:
         self._close_resume()
         self._start_resume(job_id, identity)
 
-    def _cancel_resume_scan(self):
-        """Invalidate any in-flight scan; stale results are dropped on poll."""
-        self._resume_scan_generation += 1
-        if self._resume_scan_cancel is not None:
-            self._resume_scan_cancel.set()
-            self._resume_scan_cancel = None
-        if self._resume_scan_after is not None:
-            try:
-                self.root.after_cancel(self._resume_scan_after)
-            except tk.TclError:
-                # Root teardown may already have retired the pending poll.
-                pass
-            self._resume_scan_after = None
-        while True:
-            try:
-                self._resume_scan_results.get_nowait()
-            except queue.Empty:
-                break
-
     def _close_resume(self):
         self._cancel_resume_scan()
         dialog, self._resume_dialog = self._resume_dialog, None
@@ -1477,6 +1456,8 @@ class _ResumePickerMixin:
             return False
         self._resume_source_job = source_job_id
         self._resume_source_identity = source_identity
+        self._fresh_origin_job = None
+        self._fresh_origin_identity = None
         self._interaction_seen.clear()
         self._interaction_stopped_job = None
         self._poll_failed = False
@@ -1880,6 +1861,8 @@ class _JobControlMixin:
         self._interaction_stopped_job = None
         self._resume_source_job = None
         self._resume_source_identity = None
+        self._fresh_origin_job = None
+        self._fresh_origin_identity = None
         self._poll_failed = False
         self._result = None
         status_key = 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt'
@@ -1938,6 +1921,17 @@ class _JobControlMixin:
         if handler is not None:
             handler(event)
             return
+        if kind == 'resume_attest':
+            # Worker-certified fresh-export origin (this job's persisted
+            # selection). Retain it so a later PARTIAL prompt binds to the
+            # operator's original subset, never a rescanned identity.
+            identity = event.get('resume_identity')
+            folder = identity.get('folder') if isinstance(identity, dict) else None
+            if (isinstance(identity, dict) and isinstance(folder, (list, tuple))
+                    and len(folder) == 2):
+                self._fresh_origin_job = job_id
+                self._fresh_origin_identity = identity
+            return
         if kind in ('selection_required', 'overwrite_required', 'upload_required', 'case_required'):
             if (not self._consent_job_active(job_id, kind.removesuffix('_required'))
                     or (job_id, event.get('request_id')) in self._interaction_seen):
@@ -1981,6 +1975,10 @@ class _JobControlMixin:
                                     parent=self.root)
             self._prompt_resume_partial()
 
+
+class _ResumePromptMixin:
+    """PARTIAL terminal continuation prompt bound to the certified origin identity."""
+
     def _prompt_resume_partial(self):
         if (self._closing or self._disposed or self._manual_prune_busy
                 or self.controller.active
@@ -1990,12 +1988,20 @@ class _JobControlMixin:
         job_id = getattr(self.controller, 'job_id', None)
         if not isinstance(job_id, str) or not job_id or job_id == self._resume_prompted_job:
             return
-        # Bind continuation to the originating selection identity. A fresh
-        # export has none (its folder was just created); a resumed export
-        # carries the picker identity saved at _start_resume. The background
-        # scan must reproduce that exact identity before any prompt.
+        # Bind continuation to the originating selection identity. A resumed
+        # export carries the picker identity saved at _start_resume; a fresh
+        # export carries the worker-certified identity from resume_attest.
+        # The background scan must reproduce that exact identity before any
+        # prompt -- a different scope/subset/source refuses silently.
         expected_job = self._resume_source_job
         expected_identity = self._resume_source_identity
+        if expected_identity is None and self._fresh_origin_job == job_id:
+            expected_job = job_id
+            expected_identity = self._fresh_origin_identity
+        if expected_identity is None:
+            # No certified origin (pre-attest builds / empty selection):
+            # suppress automatic continuation; the picker remains available.
+            return
         if expected_job is None:
             expected_job = job_id
         # The scan runs off Tk with a generation token; a stale result
@@ -2012,15 +2018,10 @@ class _JobControlMixin:
             None)
         if entry is None:
             return None
-        if expected_identity is not None:
-            # Successive-resume case: the scan must reproduce the exact
-            # originating identity. Any scope/subset/source drift refuses
-            # silently; the operator can still pick the folder explicitly.
-            return entry if entry.get('source_identity') == expected_identity else None
-        # Fresh-export case: the job just finished PARTIAL in this session.
-        # Its scan identity becomes the approved continuation only if it
-        # still describes this terminal job; the worker revalidates it.
-        return entry if entry['job_id'] == terminal_job else None
+        # Successive-resume and fresh-export cases both require the exact
+        # originating identity; any drift refuses silently and the operator
+        # can still pick the folder explicitly in the picker.
+        return entry if entry.get('source_identity') == expected_identity else None
 
     def _deliver_terminal_scan(self, candidates, jobs):
         if self._disposed or self.controller.active:
@@ -3153,7 +3154,9 @@ class App(
         _IncompleteCleanupMixin,
         _ToolWindowsMixin,
         _KkpWindowsMixin,
+        _ResumeScanMixin,
         _ResumePickerMixin,
+        _ResumePromptMixin,
         _SedotanMergeMixin,
         _KkpEwsMixin,
         _KkpEwsCaseMixin,
@@ -3189,6 +3192,8 @@ class App(
         self._resume_prompted_job = None
         self._resume_source_job = None
         self._resume_source_identity = None
+        self._fresh_origin_job = None
+        self._fresh_origin_identity = None
         self._resume_start_button = None
         self._resume_close_button = None
         self._resume_scan_generation = 0

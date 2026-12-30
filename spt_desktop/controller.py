@@ -328,6 +328,36 @@ def _preserved_upload_terminal(controller, event, exit_mismatch=False):
     return event, False, False
 
 
+def _valid_resume_attest(event, operation, kind):
+    """Worker-certified fresh-export origin: exact bounded identity shape."""
+    if 'resume_identity' not in event:
+        return True
+    return (operation == 'export' and kind == 'resume_attest'
+            and event.get('stage') == 'selection'
+            and _valid_source_identity(event.get('resume_identity')))
+
+
+def _valid_terminal_event(event, operation, percent, kind):
+    """Validate terminal/attest tails shared by every export-family event."""
+    if 'message_code' in event and not valid_message_code(event, operation):
+        return False
+    if not _valid_resume_attest(event, operation, kind):
+        return False
+    if kind != 'terminal':
+        return percent != 100
+    status = event.get('status')
+    if status not in ('COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR'):
+        return False
+    if (status == 'COMPLETE') != (percent == 100):
+        return False
+    output = event.get('output')
+    if output is not None and (not isinstance(output, str) or len(output) > 4096):
+        return False
+    if operation in ('kkp', 'audit_program', 'my_cases'):
+        return output is None
+    return not (status == 'COMPLETE' and not output)
+
+
 def parse_event(line,job_id,operation='export'):
     # Stdout worker adalah kanal protokol; hanya event terbatas milik job
     # dan operasi aktif yang boleh diteruskan ke state GUI.
@@ -337,7 +367,7 @@ def parse_event(line,job_id,operation='export'):
     if not isinstance(event,dict) or event.get('job_id')!=job_id:return None
     allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id',
              'message_code','kkp_create_row','kkp_create_rejected','attachment','attachment_done','attachment_total',
-             'attachment_verified','attachment_mode'}
+             'attachment_verified','attachment_mode','resume_identity'}
     if set(event)-allowed:return None
     percent=event.get('percent')
     if type(percent) is not int or not 0<=percent<=100:return None
@@ -345,7 +375,7 @@ def parse_event(line,job_id,operation='export'):
     if not isinstance(kind, str):return None
     interaction_kind = kind.removesuffix('_required')
     interaction = kind.endswith('_required') and interaction_kind in REQUEST_OPERATIONS
-    if not interaction and kind not in ('progress','login_required','terminal'):return None
+    if not interaction and kind not in ('progress','login_required','terminal','resume_attest'):return None
     if interaction:
         if operation not in REQUEST_OPERATIONS[interaction_kind] or not isinstance(event.get('request_id'),str) or not re.fullmatch(r'[0-9a-f]{32}',event['request_id']):return None
     elif 'request_id' in event:return None
@@ -360,18 +390,8 @@ def parse_event(line,job_id,operation='export'):
     if 'kkp_create_rejected' in event:
         if (event['kkp_create_rejected'] is not True or kind!='terminal' or event.get('status')!='PARTIAL'
                 or 'kkp_create_row' not in event or event['kkp_create_row']!=event['processed']+1):return None
-    if 'message_code' in event and not valid_message_code(event, operation):
+    if not _valid_terminal_event(event, operation, percent, kind):
         return None
-    if kind=='terminal':
-        status=event.get('status')
-        if status not in ('COMPLETE','PARTIAL','CANCELLED','BLOCKED','ERROR'):return None
-        if (status=='COMPLETE')!=(percent==100):return None
-        output=event.get('output')
-        if output is not None and (not isinstance(output,str) or len(output)>4096):return None
-        if operation in ('kkp', 'audit_program', 'my_cases'):
-            if output is not None:return None
-        elif status=='COMPLETE' and not output:return None
-    elif percent==100:return None
     return event
 
 
@@ -465,25 +485,7 @@ def _resume_identity_payload(source, identity):
                       separators=(',', ':'), ensure_ascii=True)
 
 
-class _JobLaunchMixin:
-    def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
-              account='', mpn_only=False, mpn_scoped_only=False):
-        if self.active:raise RuntimeError('Pekerjaan masih berjalan.')
-        if mpn_scoped_only and not mpn_only:
-            raise ValueError('Cakupan tahun terbatas hanya tersedia untuk Unduh MPN.')
-        validate_detail_source(detail_source)
-        if detail_source == 'json-only':
-            raise ValueError('json-only is a Corporate CLI-only mode')
-        npwp,year=validate_job_scope(npwp,year)
-        if not isinstance(account,str) or (account and (not account.strip() or len(account)>256 or '\0' in account)):
-            raise ValueError('Akun login tidak valid; simpan ulang Pengaturan.')
-        arguments=['--npwp',npwp,'--year',str(year),'--detail-source',detail_source]
-        if account:arguments.extend(['--account',account])
-        if mpn_only:arguments.append('--mpn-only')
-        if mpn_scoped_only:
-            arguments.append('--mpn-scoped-only')
-        return self._start_worker(arguments,browser,headless,'export')
-
+class _ResumeLaunchMixin:
     def start_resume(self, source_job_id, browser='msedge', headless=True, *,
                      account='', source_identity=None):
         if self.active:
@@ -504,6 +506,26 @@ class _JobLaunchMixin:
         if account:
             arguments.extend(['--account', account])
         return self._start_worker(arguments, browser, headless, 'export')
+
+
+class _JobLaunchMixin:
+    def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
+              account='', mpn_only=False, mpn_scoped_only=False):
+        if self.active:raise RuntimeError('Pekerjaan masih berjalan.')
+        if mpn_scoped_only and not mpn_only:
+            raise ValueError('Cakupan tahun terbatas hanya tersedia untuk Unduh MPN.')
+        validate_detail_source(detail_source)
+        if detail_source == 'json-only':
+            raise ValueError('json-only is a Corporate CLI-only mode')
+        npwp,year=validate_job_scope(npwp,year)
+        if not isinstance(account,str) or (account and (not account.strip() or len(account)>256 or '\0' in account)):
+            raise ValueError('Akun login tidak valid; simpan ulang Pengaturan.')
+        arguments=['--npwp',npwp,'--year',str(year),'--detail-source',detail_source]
+        if account:arguments.extend(['--account',account])
+        if mpn_only:arguments.append('--mpn-only')
+        if mpn_scoped_only:
+            arguments.append('--mpn-scoped-only')
+        return self._start_worker(arguments,browser,headless,'export')
 
     def start_faktur(self, npwp, year, browser='msedge', headless=True):
         if self.active:
@@ -1297,7 +1319,7 @@ class _JobLifecycleMixin:
             self._job=None
 
 
-class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
+class JobController(_ResumeLaunchMixin, _JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
     def __init__(self,root,on_event):
         self.root=Path(root)
         self.on_event=on_event

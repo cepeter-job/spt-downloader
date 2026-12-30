@@ -46,6 +46,25 @@ def test_start_resume_launches_worker_with_bound_payload(tmp_path, monkeypatch):
                             'chrome', False, 'export')
 
 
+def test_parse_event_binds_fresh_origin_attest():
+    from spt_desktop import controller as jobs
+
+    identity = {'folder': [1, 2], 'inventory_sha256': '0' * 64,
+                'selection_sha256': '1' * 64, 'npwp': '0000000000000001',
+                'year': 2025, 'year_basis': 'period',
+                'detail_source': 'json-first',
+                'selected_ids_sha256': '2' * 64}
+    line = json.dumps({'job_id': 'job-1', 'type': 'resume_attest',
+                       'stage': 'selection', 'percent': 30,
+                       'resume_identity': identity}, separators=(',', ':'))
+    assert jobs.parse_event(line, 'job-1', operation='export') is not None
+    bad = json.dumps({'job_id': 'job-1', 'type': 'resume_attest',
+                      'stage': 'selection', 'percent': 30,
+                      'resume_identity': {'folder': [1, 2]}},
+                     separators=(',', ':'))
+    assert jobs.parse_event(bad, 'job-1', operation='export') is None
+
+
 def test_start_resume_requires_bound_identity(tmp_path, monkeypatch):
     from spt_desktop import controller as jobs
 

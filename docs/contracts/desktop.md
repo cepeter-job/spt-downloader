@@ -88,12 +88,17 @@ collection and the completion seal, and keeps the existing publication and
 overwrite-consent gates unchanged. Only desktop job folders with
 `inventory.json`, `selection.json` and a readable `run.json` whose
 `complete` is not `True` qualify; the picker lists them newest-first with
-NPWP, tax year, detail source and selected count. After an export job ends
-`PARTIAL` with a resumable checkpoint, the GUI may offer one
-operator-confirmed resume prompt for that job id; it is never automatic,
-never repeats for the same job id, and never appears for `CANCELLED`,
-`BLOCKED` or `ERROR` terminals. Stop remains honored and no silent
-auto-retry exists.
+NPWP, tax year, detail source and selected count. Admission holds the source
+directory and the inventory/selection file handles through capture and
+publication (native Windows sharing denial blocks concurrent manifest swaps).
+A fresh export certifies its persisted selection identity to the GUI; after
+an export job ends `PARTIAL` with a resumable checkpoint, the GUI may offer
+one operator-confirmed resume prompt only when the rescan reproduces that
+exact certified identity (same job, scope, source mode and selected IDs) or
+the picker identity for a resumed job. It is never automatic, never repeats
+for the same job id, and never appears for `CANCELLED`, `BLOCKED` or `ERROR`
+terminals. Drifted identity suppresses the prompt; explicit picker selection
+remains available. Stop remains honored and no silent auto-retry exists.
 
 Audit Program Generator opens a nontransient Tk window for local drafts. The
 editor validates the Case Flow link and saves/opens version-1 JSON files. The
