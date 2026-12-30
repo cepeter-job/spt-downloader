@@ -424,7 +424,8 @@ NATIVE_PAGINATOR_CLICK_JS = r'''(owner, {selector, marker}) => {
 # Private remote object only: no page globals, persistent state or hashed rows.
 TABLE_CURSOR_INIT_JS = r'''(owner, table) => ({
  owner,
- pinned:Boolean(table && table.isConnected),
+ pinned:Boolean(table && table.isConnected &&
+   (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner),
  table:table || null,
  document:owner.ownerDocument, href:owner.ownerDocument.location.href,
  created:performance.now(), deadline:null, seen:new Set(), pending:null
@@ -551,7 +552,7 @@ TABLE_VERIFIED_JS = r'''async (owner, cursor) => {
      await new Promise(resolve=>setTimeout(resolve,Math.min(40,sliceEnd-now)));
    }
  }
- const started=cursor ? performance.now() : null;
+  const started=cursor ? performance.now() : null;
  if(!owner.isConnected) return {refusal:'owner_changed'};
  let captureTable;
  if(cursor && cursor.pinned){
@@ -2002,9 +2003,9 @@ def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_si
         # deadline: the extra browser RPC would buy nothing.
         # Production detail capture creates the cursor even on a single-page
         # grid, because a Next control can appear after the initial probe and
-        # an unpinned legacy Next would lose the route guard. A table outside
-        # the pinned owner keeps the legacy path: the cursor owner must contain
-        # the table for the cursor to verify it.
+        # an unpinned legacy Next would lose the route guard. The cursor pins
+        # the inspected table itself, so owner checks no longer depend on the
+        # paginator parent owning exactly one table.
         _check_cancel(check_cancel)
         with _timed_existing_rpc('cursor_init', ordinal, max_page_size,
                                  passive_rpc_slots):
