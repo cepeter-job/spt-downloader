@@ -72,6 +72,67 @@ def validate_job_scope(npwp,year):
     return npwp,int(text)
 
 
+def read_workspace_results(root, npwp, year, cancelled):
+    """Run one bounded offline reader without putting taxpayer scope in argv."""
+    deadline = time.monotonic() + 45
+
+    def expired():
+        return cancelled() or time.monotonic() >= deadline
+
+    if not _acquire_runtime_prepare(expired):
+        return None
+    try:
+        python = ensure_runtime(root, lambda _message: None, expired)
+    finally:
+        _RUNTIME_PREPARE_LOCK.release()
+    if expired():
+        return None
+    storage = snapshot_storage_folder(root, downloads_folder)
+    argv = [str(python), '-u', '-m', 'spt_desktop.worker', '--workspace-reader',
+            '--root', str(root), '--job-id', uuid.uuid4().hex]
+    packet = _encode_start_frame({'npwp': npwp, 'year': year, 'storage_folder': storage})
+    with ProcessJob() as job:
+        child = job.spawn(argv, cwd=worker_source(root), env=worker_environment(),
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, encoding='utf-8', errors='replace')
+        output = _collect_workspace_results(child, packet, expired)
+        if output is None:
+            return None
+    if expired() or child.returncode != 0 or len(output) > 8192:
+        return None
+    publication_folder(root, storage, downloads_folder)
+    result = json.loads(output)
+    _validate_workspace_results(result)
+    return result, storage
+
+
+def _validate_workspace_results(result):
+    unknown = ('missing', 'unverified')
+    if (not isinstance(result, dict)
+            or set(result) != {'folder', 'proof', 'spt', 'mpn', 'faktur', 'kkp_ews'}
+            or result['spt'] not in (*unknown, 'receipt')
+            or result['mpn'] not in (*unknown, 'partial', 'complete')
+            or any(result[key] not in unknown for key in ('faktur', 'kkp_ews'))):
+        raise ValueError('Invalid workspace inventory response')
+    if result['folder'] is None and result['proof'] is None:
+        return
+    if (not isinstance(result['folder'], str) or not isinstance(result['proof'], str)
+            or not re.fullmatch(r'[0-9a-f]{64}', result['proof'])
+            or 'unverified' in (result['spt'], result['mpn'])
+            or (result['spt'], result['mpn']) == ('missing', 'missing')):
+        raise ValueError('Invalid workspace inventory response')
+
+
+def _collect_workspace_results(child, packet, expired):
+    while not expired():
+        try:
+            output, _ = child.communicate(packet, timeout=0.2)
+            return output
+        except subprocess.TimeoutExpired:
+            packet = None
+    return None
+
+
 def _audit_program_case(operation, start_payload):
     if operation != 'audit_program' or not isinstance(start_payload, dict):
         return None
@@ -466,6 +527,22 @@ def _worker_start_item(job_id, start_payload, storage_folder, *, cancelled):
     return item
 
 
+def _export_start_arguments(npwp, year, account, case_bound):
+    if case_bound:
+        return ['--workspace-scope'], {'start_payload': {'npwp': npwp, 'year': str(year), 'account': account}}
+    arguments = ['--npwp', npwp, '--year', str(year)]
+    if account:
+        arguments.extend(['--account', account])
+    return arguments, {}
+
+
+def _with_workspace_scope(payload, workspace_scope):
+    if workspace_scope is not None:
+        npwp, year = validate_job_scope(*workspace_scope)
+        return {**payload, 'workspace_scope': [npwp, str(year)]}
+    return payload
+
+
 class StartFrameError(ValueError):
     """The private worker start packet exceeds the supported size."""
 
@@ -552,7 +629,7 @@ class _ResumeLaunchMixin:
 
 class _JobLaunchMixin:
     def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
-              account='', mpn_only=False, mpn_scoped_only=False):
+              account='', mpn_only=False, mpn_scoped_only=False, case_bound=False):
         if self.active:raise RuntimeError('Pekerjaan masih berjalan.')
         if mpn_scoped_only and not mpn_only:
             raise ValueError('Cakupan tahun terbatas hanya tersedia untuk Unduh MPN.')
@@ -562,19 +639,19 @@ class _JobLaunchMixin:
         npwp,year=validate_job_scope(npwp,year)
         if not isinstance(account,str) or (account and (not account.strip() or len(account)>256 or '\0' in account)):
             raise ValueError('Akun login tidak valid; simpan ulang Pengaturan.')
-        arguments=['--npwp',npwp,'--year',str(year),'--detail-source',detail_source]
-        if account:arguments.extend(['--account',account])
+        arguments, launch = _export_start_arguments(npwp, year, account, case_bound)
+        arguments.extend(['--detail-source', detail_source])
         if mpn_only:arguments.append('--mpn-only')
         if mpn_scoped_only:
             arguments.append('--mpn-scoped-only')
-        return self._start_worker(arguments,browser,headless,'export')
+        return self._start_worker(arguments, browser, headless, 'export', **launch)
 
-    def start_faktur(self, npwp, year, browser='msedge', headless=True):
+    def start_faktur(self, npwp, year, browser='msedge', headless=True, *, case_bound=False):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         npwp, year = validate_job_scope(npwp, year)
-        arguments = ['--npwp', npwp, '--year', str(year), '--faktur']
-        job_id = self._start_worker(arguments, browser, headless, 'faktur')
+        arguments, launch = _export_start_arguments(npwp, year, '', case_bound)
+        job_id = self._start_worker([*arguments, '--faktur'], browser, headless, 'faktur', **launch)
         self._faktur_scope = (npwp, year)
         return job_id
 
@@ -589,7 +666,7 @@ class _JobLaunchMixin:
             raise ValueError('Batch Kertas Kerja belum dapat dimulai.')
         return self._start_worker(['--kkp'], browser, headless, 'kkp', start_payload=payload)
 
-    def start_kkp_ews(self, browser='msedge', headless=True, *, account='', unblock=False):
+    def start_kkp_ews(self, browser='msedge', headless=True, *, account='', unblock=False, workspace_scope=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
@@ -598,10 +675,10 @@ class _JobLaunchMixin:
             raise ValueError('Mode browser tidak valid.')
         if type(unblock) is not bool:
             raise ValueError('Opsi unblock KKP tidak valid.')
-        return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews',
-                                  start_payload={'account': account, 'unblock': unblock})
+        payload = _with_workspace_scope({'account': account, 'unblock': unblock}, workspace_scope)
+        return self._start_worker(['--kkp-ews'], browser, headless, 'kkp_ews', start_payload=payload)
 
-    def start_kkp_ews_upload(self, folder, browser='msedge', headless=True, *, account=''):
+    def start_kkp_ews_upload(self, folder, browser='msedge', headless=True, *, account='', workspace_scope=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
@@ -614,8 +691,8 @@ class _JobLaunchMixin:
         if type(headless) is not bool:
             raise ValueError('Mode browser tidak valid.')
         self._kkp_ews_folder = Path(folder).resolve()
-        return self._start_worker(['--kkp-ews-upload'], browser, headless, 'kkp_ews_upload',
-                                  start_payload={'account': account, 'folder': folder})
+        payload = _with_workspace_scope({'account': account, 'folder': folder}, workspace_scope)
+        return self._start_worker(['--kkp-ews-upload'], browser, headless, 'kkp_ews_upload', start_payload=payload)
 
     def start_audit_program(self, url, browser='msedge', headless=True, *, account='',
                             sync_catalog=False, save=False, upload=False, file=None,

@@ -31,18 +31,14 @@ block jobs; keep synthetic offline tests and frozen GUI self-test gates. See
 
 The selection dialog offers All, Pemb. Terakhir, SPT PPh 21, SPT Unifikasi and PPN checkboxes.
 They prepare visible selections only and still require explicit confirmation.
-The selection reply contains only the confirmed SPT IDs. The main window has an
-action column with **Download SPT** and direct buttons for every tool, beside an
-information/progress column. No NPWP/year field is shown on the main window;
-**Download SPT** opens a modal scope dialog that asks for and validates NPWP and
-tax year before starting. Each tool opens its own dialog or window:
-**Unduh MPN** and **Unduh detail faktur** ask for their own NPWP and tax year,
-**Coretax KKP Generator** uses its own case and period fields, **Download KKP
-EWS** and **Upload KKP EWS** log in automatically and ask the operator to select
-one case (WP name and tax year) from the EWS My Task list, the uploader also
-uses a folder dialog, and the uploader requires private upload confirmation
-showing verified taxpayer/year scope and file list before any POST, and
-**Audit Program Generator** opens its editor.
+The selection reply contains only the confirmed SPT IDs. In the desktop
+workspace, **Download SPT**, **Unduh MPN**, and **Unduh detail faktur** use the
+selected Coretax case and tax year. **Coretax KKP Generator** uses its own case
+and period fields. **Download KKP EWS** and **Upload KKP EWS** ask the operator
+to select a matching case from the EWS My Task list. The uploader also asks
+for a folder and requires private confirmation showing the verified taxpayer,
+tax year, and file list before any POST. **Audit Program Generator** opens
+its editor.
 **Unduh MPN** uses the scoped-only acquisition described in the
 [MPN contract](mpn.md) for that year.
 **Merge Sedotan SPT** takes a local download folder and a new workbook destination.
@@ -187,7 +183,8 @@ folder controls.
 
 The controller resolves the selected root, including the Downloads default,
 and captures its directory identity and each ancestor's identity. Jobs that
-publish to that root receive the snapshot in the private start message.
+publish to that root and the offline workspace inventory reader receive the
+snapshot in a private start message before opening any results.
 An SPT continuation uses the current authorized results folder and retains
 its original private checkpoint folder.
 The Windows worker holds that authorized directory chain during
@@ -204,14 +201,46 @@ Storage validation and guard failures retain sanitized exception categories and
 numeric OS error codes in local diagnostics. GUI errors omit paths and raw
 exception text.
 
-### Coretax case panel
+### Coretax workspace
 
-**Kasus Saya** is the third main-window panel on wide windows. In compact
-windows it follows the existing action and progress panels. **Muat ulang**
-starts a read-only refresh through the owned worker and respects Stop.
+The main window selects a case from **Kasus Saya** and requires a separate
+tax-year choice. Case numbers distinguish multiple cases with the same NPWP.
+Year hints, when present, only change the order of the choices. Account changes
+clear the selection. Active jobs lock it until the owned worker has exited.
+**Muat ulang** starts a read-only refresh and respects Stop. A verified partial
+list remains selectable with a visible warning.
+
+The native Design B workspace places its four download cards beside **Folder
+hasil** at reference widths. Narrow windows stack the folder panel below the
+actions. The workspace body scrolls while the progress and Stop dock stays
+visible. **Upload KKP EWS** has a separate preparation panel that explains
+the send and confirmation steps.
+Source and frozen GUI self-tests check the wide and narrow placement and the
+visible Stop control during a synthetic job.
+
+New SPT, MPN and Faktur jobs receive the selected NPWP and year through the private
+worker start packet. KKP EWS keeps the separate **My Task** selection filtered
+to that taxpayer and year, then verifies the live case scope again. KKP and
+Audit Program keep their own verification and consent.
+**Lanjutkan unduhan** opens the SPT checkpoint picker from the workspace.
+Continuation uses the selected checkpoint's verified scope and source mode.
+
+The results cards distinguish selected SPT receipts and scoped MPN workbook
+proof. Existing Faktur and KKP EWS folders show as unverified until a tool-specific
+offline receipt can prove their contents. Live job outcomes still appear in job
+status. SPT receipts do not prove annual coverage.
+
+The offline reader rejects ambiguous roots and contradictory tax-period receipts
+before enabling **Buka folder hasil**. Workbook inspection stays in the owned
+worker. Scope or storage changes clear the visible evidence and discard older
+reader responses. Reader exceptions leave results unverified and record a
+sanitized warning in local diagnostics. Open Folder rechecks the chosen
+storage, exact taxpayer/year directory identities, and the names, identities,
+and bytes of the receipts used for the current result. On Windows it holds
+those directories and files until the shell dispatch returns.
+
 The panel scope is the signed-in operator's assigned **Kasus Saya** list, with
 exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**.
-It does not supply or change the scope of an SPT or other tool job.
 
 The worker opens `/case-management/id-ID/my-cases`, applies exact filters
 to each observed list POST, and uses the same document's authenticated

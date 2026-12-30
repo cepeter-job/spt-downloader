@@ -1012,7 +1012,8 @@ def test_main_accepts_resume_job_without_scope_flags(tmp_path, monkeypatch):
     assert seen[0].npwp is None and seen[0].year is None
 
 
-def test_main_rejects_resume_job_with_mpn_flags_or_invalid_id(tmp_path, monkeypatch):
+@pytest.mark.parametrize('other_tool', ['--mpn-only', '--workspace-scope', '--workspace-reader', '--faktur'])
+def test_main_rejects_resume_job_with_other_tool_or_invalid_id(tmp_path, monkeypatch, other_tool):
     from spt_desktop import worker
 
     entered = []
@@ -1025,7 +1026,7 @@ def test_main_rejects_resume_job_with_mpn_flags_or_invalid_id(tmp_path, monkeypa
                          separators=(',', ':'), ensure_ascii=True)
     with pytest.raises(SystemExit, match='2'):
         worker.main(['--root', str(tmp_path), '--job-id', 'resumed-job',
-                     '--resume-job', payload, '--mpn-only'])
+                     '--resume-job', payload, other_tool])
     assert worker.main(['--root', str(tmp_path), '--job-id', 'resumed-job',
                         '--resume-job', 'bad id!']) == 1
     assert entered == []

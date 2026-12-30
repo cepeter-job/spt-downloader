@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Literal
 from xml.etree.ElementTree import ParseError  # nosec B405 - Exception type only; no XML is parsed here.
 from zipfile import BadZipFile
+import json
+import sys
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
@@ -13,18 +15,21 @@ from openpyxl.utils.exceptions import InvalidFileException
 from coretax_exporter import validate_scope
 from coretax_mpn_export import read_mpn_proof
 from .output_windows import locked_file
-from .paths import FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER
+from .interaction import START_FRAME_LIMIT
+from .paths import (FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
+                    downloads_folder, held_storage_folder)
 from .sedotan_kkp_package import check_package
+from .workspace_evidence import YEAR_ENTRY_LIMIT, hold_workspace_evidence
 
 
 ResultStatus = Literal['missing', 'unverified', 'receipt', 'partial', 'complete']
 _READ_FAILURES = (OSError, ValueError, KeyError, ParseError, BadZipFile, InvalidFileException)
-_YEAR_ENTRY_LIMIT = 256
 
 
 @dataclass(frozen=True)
 class WorkspaceInventory:
     folder: Path | None = field(default=None, repr=False)
+    proof: str | None = field(default=None, repr=False)
     spt: ResultStatus = 'missing'
     mpn: ResultStatus = 'missing'
     faktur: ResultStatus = 'missing'
@@ -64,7 +69,7 @@ def _spt_status(folder, npwp, year) -> ResultStatus:
 
     try:
         receipts = _year_receipts(folder, npwp, year, read_receipt=_read_period_receipt,
-                                  entry_limit=_YEAR_ENTRY_LIMIT)
+                                  entry_limit=YEAR_ENTRY_LIMIT)
         if receipts:
             return 'receipt'
         for child in folder.iterdir():
@@ -115,7 +120,10 @@ def inspect_workspace(storage_folder, npwp, year) -> WorkspaceInventory:
         if len(roots) != 1:
             return invalid
         folder = _safe_path(roots[0] / str(year))
-        scope = _inspect_year(folder, npwp, year)
+        with hold_workspace_evidence(folder) as proof:
+            scope = _inspect_year(folder, npwp, year)
+            if scope.folder is not None:
+                scope = replace(scope, proof=proof)
     except FileNotFoundError:
         return WorkspaceInventory()
     except _READ_FAILURES:
@@ -124,7 +132,6 @@ def inspect_workspace(storage_folder, npwp, year) -> WorkspaceInventory:
 
 
 def _inspect_year(folder, npwp, year):
-    folder.lstat()
     spt = _spt_status(folder, npwp, year)
     mpn = _mpn_status(folder / f'MPN_{year}.xlsx', npwp, year)
     results = WorkspaceInventory(
@@ -135,3 +142,26 @@ def _inspect_year(folder, npwp, year):
     if spt == 'receipt' or mpn in ('complete', 'partial'):
         return replace(results, folder=folder)
     return results
+
+
+def read_workspace_inventory(root):
+    """Return a bounded inventory over the owned reader pipe."""
+    try:
+        line = sys.stdin.readline(START_FRAME_LIMIT + 1)
+        if not line.endswith('\n') or len(line.encode('utf-8')) > START_FRAME_LIMIT:
+            return 1
+        packet = json.loads(line)
+        if not isinstance(packet, dict) or set(packet) != {'npwp', 'year', 'storage_folder'}:
+            return 1
+        if not isinstance(packet['storage_folder'], dict):
+            return 1
+        with held_storage_folder(root, packet['storage_folder'], downloads_folder) as storage:
+            inventory = inspect_workspace(storage, packet['npwp'], packet['year'])
+    except (OSError, ValueError):
+        return 1
+    print(json.dumps({
+        'folder': str(inventory.folder) if inventory.folder is not None else None,
+        'proof': inventory.proof,
+        'spt': inventory.spt, 'mpn': inventory.mpn, 'faktur': inventory.faktur, 'kkp_ews': inventory.kkp_ews,
+    }, ensure_ascii=False))
+    return 0

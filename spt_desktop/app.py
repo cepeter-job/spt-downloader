@@ -25,6 +25,7 @@ from .ui_state import ExportState, begin_export, scope_errors, reduce_export, ma
 from .ui_views import MainView
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .app_sedotan_kkp import _SedotanMergeMixin
+from .app_workspace import WorkspaceMainView
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs, resumable_jobs
@@ -824,12 +825,18 @@ class _ToolWindowsMixin:
         self._tools_dialog = None
 
     def start_mpn(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.start('mpn')
         self._show_tool_scope(mode='mpn', trigger=self.view.mpn_button)
 
     def download_faktur(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.start('faktur')
         self._show_tool_scope(mode='faktur', trigger=self.view.faktur_button)
 
     def download_spt(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.start('spt')
         self._show_tool_scope(mode='export', trigger=self.start_button)
 
     def _prepare_tool_scope(self):
@@ -1574,7 +1581,7 @@ class _KkpEwsUploadMixin:
         try:
             job_id = self.controller.start_kkp_ews_upload(
                 folder, self.preferences['browser'], self.preferences['headless'],
-                account=self.preferences['identifier'])
+                account=self.preferences['identifier'], **_workspace_ews_arguments(self.view))
         except (RuntimeError, ValueError, OSError):
             messagebox.showerror(title, copy_text('tools.kkp_ews_upload.start_failed'), parent=self.root)
             return
@@ -1904,7 +1911,7 @@ class _KkpEwsMixin:
         try:
             job_id = self.controller.start_kkp_ews(
                 self.preferences['browser'], self.preferences['headless'],
-                account=self.preferences['identifier'], unblock=unblock)
+                account=self.preferences['identifier'], unblock=unblock, **_workspace_ews_arguments(self.view))
         except (RuntimeError, ValueError, OSError):
             messagebox.showerror(title, copy_text('tools.kkp_ews.start_failed'), parent=self.root)
             return
@@ -1916,6 +1923,14 @@ class _KkpEwsMixin:
         self.status.set(copy_text('tools.kkp_ews.preparing'))
         self.view.render(self._ui_state, active=True)
         self.stop_button.focus_set()
+
+
+def _workspace_ews_arguments(view):
+    if not isinstance(view, WorkspaceMainView):
+        return {}
+    if view.scope is None:
+        raise ValueError('Pilih kasus terverifikasi dan tahun pajak.')
+    return {'workspace_scope': (view.scope.npwp, view.scope.year)}
 
 
 class _MyCasesMixin:
@@ -1981,6 +1996,8 @@ class _JobControlMixin:
             dialog.update_job({'type': 'stopping', 'message': message})
 
     def start(self, *, mpn_only=False):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.start('mpn' if mpn_only else 'spt')
         if mpn_only:
             self.start_mpn()
             return
@@ -1993,7 +2010,7 @@ class _JobControlMixin:
             return
         self._start_scope(*values)
 
-    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False):
+    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False, case_bound=False):
         if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
             return
         self._close_interaction()
@@ -2004,11 +2021,13 @@ class _JobControlMixin:
                 options['account']=self.preferences['identifier']
             if mpn_only:
                 options.update(mpn_only=True, mpn_scoped_only=True)
+            scope_options = {'case_bound': True} if case_bound else {}
             if faktur:
                 job_id = self.controller.start_faktur(
-                    npwp, str(year), self.preferences['browser'], self.preferences['headless'])
+                    npwp, str(year), self.preferences['browser'], self.preferences['headless'], **scope_options)
             else:
-                job_id = self.controller.start(npwp, str(year), self.preferences['browser'], self.preferences['headless'], **options)
+                job_id = self.controller.start(
+                    npwp, str(year), self.preferences['browser'], self.preferences['headless'], **options, **scope_options)
             self._ui_state = begin_export(job_id, npwp, str(year))
         except (ValueError, RuntimeError) as error:
             messagebox.showerror(copy_text('main.dialog.title.tidak.dapat.mulai'), str(error), parent=self.root)
@@ -2120,6 +2139,8 @@ class _JobControlMixin:
         elif kind == 'case_required':
             self.case_dialog(event)
         elif kind == 'terminal':
+            if isinstance(self.view, WorkspaceMainView):
+                self.view.refresh_after_job(getattr(self.controller, 'operation', None))
             # The result pane may have scrolled the form out of view.
             # Keep keyboard focus on a visible action rather than the hidden input.
             target = self.open_button if self.open_button.instate(['!disabled']) else self.start_button
@@ -2219,6 +2240,8 @@ class _LifecycleMixin:
             # Pengurasan antrean dan callback UI tetap di thread Tk; thread latar
             # menyerahkan event lewat antrean tanpa menyentuh widget.
             self.controller.poll()
+            if isinstance(self.view, WorkspaceMainView):
+                self.view.poll_results()
         except Exception as error:
             diagnostics.record('gui.poll_failed', error=error, level='ERROR')
             # A monitoring error is not proof that the owned process has exited.
@@ -2337,6 +2360,8 @@ class _LifecycleMixin:
             self.root.destroy()
 
     def open_result(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.open_verified_folder()
         if self._result and self._result.is_dir():os.startfile(str(self._result))  # nosec B606 - Open an inspected existing output/log folder, not a generated command.
         else:messagebox.showerror(copy_text('main.dialog.title.hasil.tidak.ditemukan'),copy_text('main.dialog.body.folder.hasil.tidak.lagi.tersedia'),parent=self.root)
 
@@ -3130,9 +3155,12 @@ def _settings_finish_close(app, traces, password, dialog, shutdown_request):
 
 
 def _apply_saved_preferences(app, preferences):
+    storage_changed = app.preferences.get('storage_folder') != preferences.get('storage_folder')
     if app.preferences['identifier'] != preferences['identifier']:
         app.view.show_my_cases('idle', [])
     app.preferences = preferences
+    if storage_changed and isinstance(app.view, WorkspaceMainView):
+        app.view.refresh_results()
 
 
 def _remove_saved_coretax_login(app):
@@ -3365,7 +3393,7 @@ class App(
         _OverwriteDialogMixin,
         _SettingsWidgetsMixin,
         _SettingsDialogMixin):
-    def __init__(self,root,workspace,controller=None):
+    def __init__(self,root,workspace,controller=None, *, design_b=False):
         self.root=root
         self.workspace=Path(workspace)
         self._previous_callback = root.report_callback_exception
@@ -3430,7 +3458,7 @@ class App(
         root.title(copy_text('app.title'))
         self.npwp = tk.StringVar(root, value='')
         self.year = tk.StringVar(root, value=str(date.today().year))
-        self.view = MainView(root, on_start=self.download_spt, on_stop=self.stop,
+        self.view = WorkspaceMainView(self) if design_b else MainView(root, on_start=self.download_spt, on_stop=self.stop,
                             on_settings=self.settings, on_open_result=self.open_result,
                             on_faktur=self.download_faktur, on_mpn=self.start_mpn,
                             on_kkp=self.show_kkp, on_kkp_ews=self.download_kkp_ews,

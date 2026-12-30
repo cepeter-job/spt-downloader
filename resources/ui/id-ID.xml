@@ -842,9 +842,14 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.case">WP dari Kasus Saya</string>
   <string id="workspace.year">Tahun Pajak</string>
   <string id="workspace.partial_cases">Daftar kasus belum lengkap. Kasus yang sudah terverifikasi tetap dapat dipilih.</string>
-  <string id="workspace.outputs">Hasil untuk WP dan Tahun Pajak</string>
+  <string id="workspace.downloads">Unduhan untuk lingkup terpilih</string>
+  <string id="workspace.tool.spt">SPT</string>
+  <string id="workspace.tool.faktur">Detail faktur</string>
+  <string id="workspace.tool.kkp_ews">KKP EWS</string>
+  <string id="workspace.outputs">Folder hasil</string>
   <string id="workspace.outputs_unverified">Folder hasil belum terverifikasi</string>
-  <string id="workspace.actions">Editor dan Unggah</string>
+  <string id="workspace.upload_notice">Mengirim berkas ke Coretax. Periksa folder dan konfirmasi sebelum mengirim.</string>
+  <string id="workspace.upload_prepare">Siapkan…</string>
   <string id="workspace.open">Buka folder hasil</string>
   <string id="workspace.result.missing">Belum ada hasil</string>
   <string id="workspace.result.unverified">Belum terverifikasi</string>

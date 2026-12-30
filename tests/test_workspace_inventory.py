@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from openpyxl import Workbook
 
@@ -32,6 +34,55 @@ def write_resume(path, *, basis='Masa/Tahun Pajak', year=YEAR):
         audit.cell(3, column, value)
     book.save(path)
     book.close()
+
+
+@pytest.mark.parametrize('replace_storage', [False, True], ids=['pinned-root', 'replaced-root'])
+def test_owned_reader_accepts_results_only_from_its_pinned_storage(tmp_path, monkeypatch, replace_storage):
+    from contextlib import nullcontext, redirect_stdout
+    from io import StringIO
+    import sys
+    from types import SimpleNamespace
+
+    from spt_desktop import controller, worker
+
+    workspace = tmp_path / 'private'
+    downloads = tmp_path / 'Downloads'
+    folder = downloads / f'{NPWP} - Synthetic WP' / str(YEAR)
+    folder.mkdir(parents=True)
+    write_resume(folder / 'resume.xlsx')
+    monkeypatch.setattr(controller, 'downloads_folder', lambda: downloads)
+    monkeypatch.setattr(controller, 'ensure_runtime', lambda *_: tmp_path / 'python.exe')
+    monkeypatch.setattr(controller, 'worker_source', lambda _: tmp_path)
+
+    def spawn(argv, **_options):
+        assert NPWP not in argv and str(YEAR) not in argv
+        assert argv[4] == '--workspace-reader'
+        child = SimpleNamespace()
+
+        def communicate(packet, *, timeout):
+            if replace_storage:
+                previous = downloads.rename(tmp_path / 'Previous Downloads')
+                folder.mkdir(parents=True)
+                (previous / folder.relative_to(downloads) / 'resume.xlsx').replace(folder / 'resume.xlsx')
+            with monkeypatch.context() as process, redirect_stdout(StringIO()) as stdout:
+                process.setattr(sys, 'stdin', StringIO(packet))
+                child.returncode = worker.main(argv[4:])
+                return stdout.getvalue(), ''
+
+        child.communicate = communicate
+        return child
+
+    monkeypatch.setattr(controller, 'ProcessJob', lambda: nullcontext(SimpleNamespace(spawn=spawn)))
+    result = controller.read_workspace_results(workspace, NPWP, str(YEAR), lambda: False)
+    if replace_storage:
+        assert result is None
+    else:
+        evidence, storage = result
+        assert storage['path'] == str(downloads)
+        proof = evidence.pop('proof')
+        assert evidence == {'folder': str(folder), 'spt': 'receipt',
+                            'mpn': 'missing', 'faktur': 'missing', 'kkp_ews': 'missing'}
+        assert len(proof) == 64
 
 
 def test_empty_folders_do_not_verify_outputs(scope):
@@ -89,3 +140,37 @@ def test_ambiguous_taxpayer_folder_is_never_openable(scope):
     results = inventory.inspect_workspace(root, NPWP, YEAR)
     assert results.folder is None
     assert results.spt == results.mpn == results.faktur == results.kkp_ews == 'unverified'
+
+
+@pytest.mark.parametrize('change', ['folder', 'removed', 'changed', 'added'])
+def test_open_evidence_changes_with_folder_or_receipt(scope, change):
+    from spt_desktop.workspace_evidence import hold_workspace_evidence
+
+    root = scope.parent.parent
+    receipt = scope / 'resume.xlsx'
+    write_resume(receipt)
+    result = inventory.inspect_workspace(root, NPWP, YEAR)
+    assert result.folder == scope
+    with hold_workspace_evidence(scope, expected=result.proof) as proof:
+        assert proof == result.proof
+
+    if change == 'folder':
+        prior = scope.with_name('prior')
+        scope.rename(prior)
+        scope.mkdir()
+        (prior / 'resume.xlsx').replace(receipt)
+    elif change == 'removed':
+        receipt.unlink()
+    elif change == 'added':
+        historical = scope / '20250101-120000-000000-synthetic'
+        historical.mkdir()
+        write_resume(historical / 'resume.xlsx', year=YEAR - 1)
+    else:
+        info = receipt.stat()
+        with receipt.open('r+b') as stream:
+            stream.write(b'XX')
+        os.utime(receipt, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    with pytest.raises(ValueError, match='Workspace receipts changed'), hold_workspace_evidence(
+            scope, expected=result.proof):
+        pytest.fail('Changed evidence must be refused before opening the folder')

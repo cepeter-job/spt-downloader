@@ -1104,10 +1104,20 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
             pass
 
 
+def _check_workspace_arguments(parser, args):
+    if args.workspace_scope and (args.npwp is not None or args.year is not None or args.account is not None
+                                 or args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program
+                                 or args.my_cases or args.workspace_reader):
+        parser.error('--workspace-scope requires the private export start payload')
+
+
 def _validate_resume_job(parser, args):
     """Resume is an export variant: bound payload, no MPN tool flags."""
     if args.resume_job is None:
         return True
+    if (args.workspace_scope or args.workspace_reader or args.faktur or args.kkp
+            or args.kkp_ews or args.kkp_ews_upload or args.audit_program or args.my_cases):
+        parser.error('--resume-job requires an SPT continuation')
     try:
         _parse_resume_job(args.resume_job)
     except ValueError:
@@ -1122,6 +1132,7 @@ def main(argv=None):
     parser.add_argument('--npwp')
     parser.add_argument('--year')
     parser.add_argument('--account')
+    parser.add_argument('--workspace-scope', action='store_true')
     parser.add_argument('--root',required=True,type=Path)
     parser.add_argument('--job-id',required=True)
     parser.add_argument('--browser',choices=['msedge','chrome'],default='msedge')
@@ -1134,21 +1145,26 @@ def main(argv=None):
     tool.add_argument('--kkp-ews-upload', action='store_true')
     tool.add_argument('--audit-program', action='store_true')
     tool.add_argument('--my-cases', action='store_true')
+    tool.add_argument('--workspace-reader', action='store_true')
     parser.add_argument('--mpn-scoped-only', action='store_true')
     parser.add_argument('--detail-source',choices=['dom','json-first'],default='dom')
     parser.add_argument('--resume-job')
     args=parser.parse_args(argv)
     if args.mpn_scoped_only and not args.mpn_only:
         parser.error('--mpn-scoped-only requires --mpn-only')
+    _check_workspace_arguments(parser, args)
     if not _validate_resume_job(parser, args):
         return 1
     if args.account is not None and (len(args.account)>256 or '\0' in args.account or (args.account and not args.account.strip())):
         return 1
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
+    if args.workspace_reader:
+        from .workspace_inventory import read_workspace_inventory
+        return read_workspace_inventory(args.root)
     if not (args.kkp or args.kkp_ews or args.kkp_ews_upload or args.audit_program or args.my_cases
-            or args.resume_job is not None):
+            or args.workspace_scope or args.resume_job is not None):
         try:validate_scope(args.npwp,args.year)
         except ValueError:return 1
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.job_id):return 1
     return _authorized(args)
 
 
@@ -1166,6 +1182,45 @@ def _operation_name(args):
     if args.faktur:
         return 'faktur'
     return 'export'
+
+
+def _export_start_values(args, payload):
+    if not getattr(args, 'workspace_scope', False):
+        return args.npwp, args.year, args.account or ''
+    if not isinstance(payload, dict) or set(payload) != {'npwp', 'year', 'account'}:
+        raise ValueError('Invalid workspace authorization')
+    account = payload['account']
+    if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
+        raise ValueError('Invalid workspace account')
+    validate_scope(payload['npwp'], payload['year'])
+    return payload['npwp'], str(payload['year']), account
+
+
+def _run_scoped_export(args, start_payload, emit, cancelled, requests, storage_options):
+    if getattr(args, 'workspace_scope', False) and cancelled.is_set():
+        Progress(args.job_id, emit).finished(
+            False, None, status='CANCELLED', message='Dihentikan. Checkpoint lokal dipertahankan.')
+        return 4
+    try:
+        npwp, year, account = _export_start_values(args, start_payload)
+    except ValueError:
+        Progress(args.job_id, emit).finished(
+            False, None, status='BLOCKED', message='Worker tidak menerima izin mulai dari GUI.')
+        return 3
+    if args.faktur:
+        return run_faktur(npwp, year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
+                          headless=not args.visible, requests=requests, **storage_options)
+    source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
+    source_options['account'] = account
+    resume_job = getattr(args, 'resume_job', None)
+    if resume_job is not None:
+        source_options['resume_job'] = resume_job
+    if args.mpn_only:
+        source_options['mpn_only'] = True
+    if args.mpn_scoped_only:
+        source_options['mpn_scoped_only'] = True
+    return run_job(npwp, year, args.root, args.job_id, args.browser, not args.visible,
+                   emit, cancelled.is_set, requests=requests, **source_options, **storage_options)
 
 
 def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled, *, storage_folder=None):
@@ -1188,20 +1243,7 @@ def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled,
     if getattr(args, 'kkp', False):
         return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
                        emit, check_cancel, requests)
-    if args.faktur:
-        return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
-                          headless=not args.visible, requests=requests, **storage_options)
-    source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
-    source_options['account']=args.account or ''
-    resume_job = getattr(args, 'resume_job', None)
-    if resume_job is not None:
-        source_options['resume_job'] = resume_job
-    if args.mpn_only:
-        source_options['mpn_only'] = True
-    if args.mpn_scoped_only:
-        source_options['mpn_scoped_only'] = True
-    return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
-                   emit,cancelled.is_set,requests=requests,**source_options,**storage_options)
+    return _run_scoped_export(args, start_payload, emit, cancelled, requests, storage_options)
 
 
 def _authorized(args):

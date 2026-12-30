@@ -61,7 +61,7 @@ class ResumeController:
 
 
 @pytest.fixture
-def window(tmp_path):
+def window(tmp_path, request):
     from spt_desktop import app as gui
 
     root = tk.Tk()
@@ -69,7 +69,7 @@ def window(tmp_path):
     errors = []
     root.report_callback_exception = lambda *args: errors.append(args)
     controller = ResumeController()
-    app = gui.App(root, tmp_path, controller=controller)
+    app = gui.App(root, tmp_path, controller=controller, design_b=getattr(request, 'param', False))
     try:
         yield root, app, controller
     finally:
@@ -181,6 +181,7 @@ def test_main_view_has_resume_button_wired_to_callback():
         assert not errors, errors
 
 
+@pytest.mark.parametrize('window', [False, True], indirect=True, ids=['legacy', 'workspace'])
 def test_show_resume_lists_scanner_results_and_starts_selected_job(window, monkeypatch):
     from spt_desktop import app as gui
 
@@ -199,7 +200,7 @@ def test_show_resume_lists_scanner_results_and_starts_selected_job(window, monke
         return rows
 
     monkeypatch.setattr(gui, 'resumable_jobs', scan)
-    app.show_resume()
+    app.view.resume_button.invoke()
     dialog = app._resume_dialog
     assert dialog is not None and dialog.title() == copy_text('tools.resume.title')
     assert dialog.grab_current() is dialog
