@@ -86,7 +86,8 @@ def _open_source_lock_fd(path):
 
 
 def _source_lock_slot(job_id):
-    digest = hashlib.sha256(job_id.encode('utf-8')).digest()
+    key = job_id.casefold() if sys.platform == 'win32' else job_id
+    digest = hashlib.sha256(key.encode('utf-8')).digest()
     return int.from_bytes(digest[:2], 'big') % _SOURCE_LOCK_SLOTS
 
 

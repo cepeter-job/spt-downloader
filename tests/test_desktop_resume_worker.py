@@ -907,6 +907,69 @@ def test_source_fence_recovers_after_holder_process_death(tmp_path):
         assert fence is not None
 
 
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Windows case-insensitive path alias regression')
+def test_windows_case_alias_retains_same_source_fence(tmp_path, monkeypatch):
+    from spt_desktop import job_pruning as pruning
+    from spt_desktop import worker
+    from spt_desktop.job_maintenance import (
+        delete_incomplete_jobs, inspect_job_storage, record_terminal_status)
+
+    root = tmp_path / 'workspace'
+    source_job = 'abcdef0123456789abcdef0123456789'
+    alias = source_job.upper()
+    folder, _, _ = resumable_folder(root, source_job, ('21-january',))
+    assert record_terminal_status(root, source_job, 'PARTIAL')
+    preview = inspect_job_storage(root)
+    approvals = tuple((row['id'], row['digest']) for row in preview['removable'])
+    assert source_job in {row['id'] for row in preview['removable']}
+    ready, release = tmp_path / 'ready', tmp_path / 'release'
+    script = textwrap.dedent('''
+        import sys, time
+        from pathlib import Path
+        from spt_desktop.job_pruning import SourceResumeFence
+        root = Path(sys.argv[1])
+        fence = SourceResumeFence(root, sys.argv[3])
+        fence.acquire()
+        Path(sys.argv[2]).write_text('ready', encoding='utf-8')
+        while not Path(sys.argv[4]).exists():
+            time.sleep(0.02)
+        fence.release()
+    ''')
+    child = _start_child(script, [
+        str(root), str(ready), source_job, str(release)])
+    emitted, failures = [], []
+    real_record = worker.diagnostics.record
+
+    def record(event, **fields):
+        if event == 'operation.failed':
+            failures.append(fields.get('error'))
+        return real_record(event, **fields)
+
+    monkeypatch.setattr(worker.diagnostics, 'record', record)
+    monkeypatch.setattr(
+        worker, 'playwright_factory',
+        lambda: pytest.fail('Case alias must not launch a browser'))
+    monkeypatch.setattr(pruning, '_windows', lambda: True)
+    try:
+        _wait_child_file(child, ready)
+        payload = _payload(alias, folder)
+        before = _snapshot(folder)
+        assert worker.run_job(
+            '0000000000000001', 2025, root, 'resumed-alias', 'msedge', True,
+            emitted.append, lambda: False, resume_job=payload) == 1
+        assert emitted[-1]['type'] == 'terminal'
+        assert emitted[-1]['status'] == 'ERROR'
+        assert failures and str(failures[-1]) == worker._RESUME_REFUSAL
+        assert _snapshot(folder) == before
+        result = delete_incomplete_jobs(root, approvals, report_reasons=True)
+        assert result == {'removed': 0, 'incomplete': True,
+                          'rejected': ('active_resume',)}
+        assert folder.is_dir()
+    finally:
+        _stop_child(child, release)
+
+
 def test_export_refuses_cli_only_source_before_workspace(tmp_path, monkeypatch):
     from spt_desktop import worker
 
