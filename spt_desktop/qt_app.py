@@ -81,7 +81,7 @@ class QtWorkspaceApp(WorkspaceWindow):
         self.stop_button.setFocus()
 
     def refresh_cases(self):
-        if self.controller.active or self._closing:
+        if self.controller.active or self._tool_dialog is not None or self._closing:
             return
         try:
             job_id = self.controller.start_my_cases(
@@ -127,7 +127,8 @@ class QtWorkspaceApp(WorkspaceWindow):
             return
         self._cancel_resume_scan()
         dialog = SettingsDialog(self, self.workspace, self.preferences, self._apply_preferences,
-                                self._clear_scope, self._open_logs)
+                                self._clear_scope, self._open_logs,
+                                controller=self.controller, executor=self._executor)
         self._tool_dialog = dialog
 
         def finished():
@@ -295,7 +296,7 @@ class QtWorkspaceApp(WorkspaceWindow):
 
     def _start_download(self, tool):
         scope = self.selection.scope
-        if scope is None or self.controller.active or self._closing:
+        if scope is None or self.controller.active or self._tool_dialog is not None or self._closing:
             return
         browser, headless = self.preferences['browser'], self.preferences['headless']
         try:

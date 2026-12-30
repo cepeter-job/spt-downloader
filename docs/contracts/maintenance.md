@@ -108,3 +108,9 @@ Storage dashboard reports count of newest jobs covered by retention
 and count of oversized job metadata encountered during bounded inventory.
 Treat oversize count as lower bound when scan incomplete. Keep
 128 MiB limit and existing seal, output verification and deletion rules.
+
+The opt-in Qt Settings dashboard inspects private storage in the background
+when opened. Qt requires a complete scan before offering either cleanup
+confirmation. The incomplete-job picker shows only anonymous row numbers,
+status, timestamp and estimated size. Manual cleanup holds Settings and the
+workspace idle through preview, consent and revalidation.

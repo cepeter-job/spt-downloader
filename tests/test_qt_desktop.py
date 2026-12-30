@@ -297,7 +297,6 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
 
 @pytest.mark.parametrize('choice', ['incomplete_scan', 'decline', 'approve'])
 def test_qt_incomplete_cleanup_requires_complete_scan_and_exact_consent(qt, tmp_path, monkeypatch, choice):
-    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QMessageBox
 
     from spt_desktop import qt_settings
@@ -322,7 +321,8 @@ def test_qt_incomplete_cleanup_requires_complete_scan_and_exact_consent(qt, tmp_
         dialog = window._tool_dialog
         dialog.tabs.setCurrentWidget(dialog.maintenance_page)
         dialog.remove_incomplete.click()
-        assert QTest.qWaitFor(lambda: dialog.maintenance_picker is not None or not dialog.maintenance_busy, 3000)
+        dialog._maintenance_task[0].result(timeout=5)
+        dialog._poll_maintenance()
         if choice == 'incomplete_scan':
             assert dialog.maintenance_picker is None
             assert not deleted
@@ -338,7 +338,9 @@ def test_qt_incomplete_cleanup_requires_complete_scan_and_exact_consent(qt, tmp_
         response = QMessageBox.StandardButton.Yes if choice == 'approve' else QMessageBox.StandardButton.No
         prompt.button(response).click()
         if choice == 'approve':
-            assert QTest.qWaitFor(lambda: not dialog.maintenance_busy, 3000)
+            dialog._maintenance_task[0].result(timeout=5)
+            dialog._poll_maintenance()
+            assert not dialog.maintenance_busy
             assert deleted == [(tmp_path, ((item['id'], item['digest']),),
                                 {'active_id': None, 'report_reasons': True})]
         else:
@@ -347,6 +349,49 @@ def test_qt_incomplete_cleanup_requires_complete_scan_and_exact_consent(qt, tmp_
     finally:
         if dialog is not None and getattr(dialog, 'maintenance_picker', None) is not None:
             dialog.maintenance_picker.reject()
+        window.close()
+
+
+def test_qt_sealed_prune_uses_only_previewed_candidates(qt, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_settings
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    downloads = tmp_path / 'synthetic-downloads'
+    candidate = 'private-sealed-id'
+    calls = []
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'downloads_folder', lambda: downloads)
+    monkeypatch.setattr(qt_settings, 'preview_published_jobs', lambda *args, **kwargs: {
+        'eligible_jobs': 1, 'estimated_bytes': 1024, 'candidate_ids': (candidate,), 'scan_complete': True,
+    })
+
+    def prune(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {'removed': 1, 'incomplete': False}
+
+    monkeypatch.setattr(qt_settings, 'prune_published_jobs', prune)
+    window = QtWorkspaceApp(tmp_path)
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        dialog.tabs.setCurrentWidget(dialog.maintenance_page)
+        for response in (QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes):
+            dialog.prune_complete.click()
+            dialog._maintenance_task[0].result(timeout=5)
+            dialog._poll_maintenance()
+            assert not calls
+            prompt = dialog.maintenance_prompt
+            assert candidate not in prompt.text()
+            assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+            prompt.button(response).click()
+        dialog._maintenance_task[0].result(timeout=5)
+        dialog._poll_maintenance()
+        assert calls == [((tmp_path, downloads, window.preferences['keep_jobs']), {
+            'exclude': None, 'allowed_ids': (candidate,), 'report': True,
+        })]
+    finally:
         window.close()
 
 

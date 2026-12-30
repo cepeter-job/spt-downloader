@@ -65,7 +65,7 @@ def _field(layout, key, field):
 class RowPickerDialog(QDialog):
     """Pick an existing private row without rendering its transport identity."""
 
-    def __init__(self, parent, *, title, headings, rows, help_key, confirm, decline):
+    def __init__(self, parent, *, title, headings, rows, help_key, confirm, decline, multiple=False):
         super().__init__(parent)
         self.setWindowTitle(copy_text(title))
         self.resize(760, 480)
@@ -75,9 +75,18 @@ class RowPickerDialog(QDialog):
         self.model = _TableModel(headings, rows, self)
         self.table = _table(self.model, title)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        mode = QAbstractItemView.SelectionMode
+        self.table.setSelectionMode(mode.ExtendedSelection if multiple else mode.SingleSelection)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table, 1)
+        if multiple:
+            select_all = QCheckBox(copy_text('settings.widget.select.all'))
+            select_all.clicked.connect(lambda selected: self.table.selectAll() if selected
+                                       else self.table.clearSelection())
+            self.table.selectionModel().selectionChanged.connect(
+                lambda: select_all.setChecked(bool(rows) and len(self.selected_rows()) == len(rows)))
+            layout.addWidget(select_all)
+            layout.addWidget(plain_label(copy_text('settings.widget.gunakan.ctrl.shift.untuk.memilih')))
         actions = QHBoxLayout()
         actions.addStretch()
         self.decline = action_button(decline, self.reject)
@@ -92,8 +101,11 @@ class RowPickerDialog(QDialog):
         self.table.setFocus()
 
     def selected_row(self):
-        indexes = self.table.selectionModel().selectedRows()
-        return indexes[0].row() if indexes else None
+        rows = self.selected_rows()
+        return rows[0] if rows else None
+
+    def selected_rows(self):
+        return sorted(index.row() for index in self.table.selectionModel().selectedRows())
 
     def accept(self):
         if self.selected_row() is not None:
