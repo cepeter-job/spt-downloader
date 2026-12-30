@@ -793,6 +793,114 @@ def _check_kkp_preview(dialog, controller, mode, digest):
         assert controller.replies == [('kkp', 'a' * 32, {'confirm': True, 'digest': digest})]
 
 
+def test_kkp_retry_restores_reviewed_form_and_requires_new_consent(qt):
+    from spt_desktop.kkp_plan import preview_digest
+    from spt_desktop.qt_kkp import KkpDialog
+
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-pinned-components/'
+           '00000000-0000-4000-8000-000000000001')
+    row = {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'worksheet': 'Reviewed worksheet',
+           'tax_object': 'Reviewed object', 'exists': False}
+    packet = {'step': 'confirm', 'rows': [row], 'tin_suffix': '0001', 'process': 'Pemeriksaan',
+              'plan_digest': 'a' * 64}
+    catalog = {'ppn': {'Reviewed worksheet': ['Other object', 'Reviewed object'],
+                       'Other worksheet': ['Other object']}}
+    starts, replies = [], []
+
+    def start(config):
+        starts.append(config)
+        return True
+
+    def respond(request_id, payload):
+        replies.append((request_id, payload))
+        return True
+
+    dialog = KkpDialog(None, 2025, catalog, lambda: None, start, respond, lambda: None)
+    try:
+        dialog.apply_case_selection({'url': url})
+        dialog.dates['end'][0].setCurrentText('01')
+        dialog.taxes['ppn'].setChecked(True)
+        choice = dialog.choices['ppn']
+        choice.worksheet.setCurrentText('Reviewed worksheet')
+        choice.objects.item(1).setSelected(True)
+        dialog.actions['create'].click()
+        dialog.present('original', packet)
+        dialog.advance.click()
+        dialog.update_job({'type': 'terminal', 'status': 'PARTIAL', 'processed': 0, 'total': 1,
+                           'kkp_create_row': 1}, 'Partial')
+        assert not dialog.retry.isHidden()
+
+        dialog.dates['start'][1].setText('2026')
+        dialog.dates['end'][0].setCurrentText('02')
+        dialog.taxes['ppn'].setChecked(False)
+        dialog.taxes['rupiah'].setChecked(True)
+        choice.worksheet.setCurrentText('Other worksheet')
+        dialog.retry.click()
+
+        original = {'url': url, 'start': '2025-01', 'end': '2025-01', 'taxes': ['ppn'],
+                    'choices': {'ppn': {'worksheet': 'Reviewed worksheet', 'tax_objects': ['Reviewed object']}}}
+        assert starts == [original, dict(original, retry={'plan_digest': 'a' * 64, 'required_existing': 1})]
+        assert dialog.dates['start'][1].text() == '2025'
+        assert dialog.dates['end'][0].currentText() == '01'
+        assert dialog.taxes['ppn'].isChecked()
+        assert not dialog.taxes['rupiah'].isChecked()
+        assert choice.worksheet.currentText() == 'Reviewed worksheet'
+        assert [item.text() for item in choice.objects.selectedItems()] == ['Reviewed object']
+
+        refreshed = dict(packet, rows=[dict(row, exists=True)])
+        dialog.present('retry', refreshed)
+        assert replies == [('original', {'confirm': True, 'digest': preview_digest(packet)})]
+        dialog.advance.click()
+        assert replies[-1] == ('retry', {'confirm': True, 'digest': preview_digest(refreshed)})
+    finally:
+        dialog.set_busy(False, '')
+        dialog.close()
+
+
+def test_kkp_delete_toggles_non_adjacent_rows_without_modifiers(qt):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from spt_desktop.kkp_plan import preview_digest
+    from spt_desktop.qt_kkp import KkpDialog
+
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-pinned-components/'
+           '00000000-0000-4000-8000-000000000001')
+    row = {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'tax_object': 'Synthetic object'}
+    packet = {'step': 'delete', 'tin_suffix': '0001',
+              'rows': [dict(row, worksheet=f'Synthetic worksheet {index}', owner_suffix=f'{index:08}')
+                       for index in range(3)]}
+    replies = []
+
+    def respond(request_id, payload):
+        replies.append((request_id, payload))
+        return True
+
+    dialog = KkpDialog(None, 2025, {}, lambda: None, lambda _: True, respond, lambda: None)
+    try:
+        dialog.apply_case_selection({'url': url})
+        dialog.actions['delete'].click()
+        dialog.present('delete', packet)
+        dialog.show()
+        qt.processEvents()
+        for row_index, selected in ((0, [0]), (2, [0, 2]), (0, [2]), (0, [0, 2])):
+            index = dialog.model.index(row_index, 0)
+            position = dialog.preview.visualRect(index).center()
+            QTest.mouseClick(dialog.preview.viewport(), Qt.MouseButton.LeftButton, pos=position)
+            assert dialog._row_indices() == selected
+        dialog.advance.click()
+        prompt = dialog.delete_prompt
+        assert prompt.no.isDefault()
+        assert [line.split(' | ')[2] for line in prompt.details.toPlainText().splitlines()] == [
+            'Synthetic worksheet 0', 'Synthetic worksheet 2']
+        assert not replies
+        prompt.yes.click()
+        assert replies == [('delete', {'delete_indices': [0, 2], 'digest': preview_digest(packet), 'confirm': True})]
+    finally:
+        dialog.set_busy(False, '')
+        dialog.close()
+
+
 @pytest.fixture
 def qt_audit(qt, tmp_path, monkeypatch):
     from spt_desktop import qt_app
