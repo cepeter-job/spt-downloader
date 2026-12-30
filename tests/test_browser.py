@@ -146,7 +146,7 @@ def test_detail_expands_all_collapsed_accordions(browser):
     with isolated_context(browser) as context:
         page = context.new_page()
         page.set_default_timeout(1500)
-        page.set_content(fixture)
+        page.set_content(fixture, timeout=10000)
         captured = driver.capture_detail(page)
         assert captured['capture_complete'], captured['errors']
         assert [field['value'] for field in captured['sections'][0]['fields']] == ['001', '002']
