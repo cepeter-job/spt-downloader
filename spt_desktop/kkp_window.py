@@ -5,6 +5,7 @@ import tkinter as tk
 import tkinter.messagebox as messagebox
 import tkinter.ttk as ttk
 
+from . import diagnostics
 from .kkp_plan import (
     MULTI_OBJECT_TAXES, TAXES, KkpRefused, inventory_display_rows, parse_input, preview_digest,
     select_tax_objects, valid_tax_objects,
@@ -284,57 +285,65 @@ class _KkpActionsMixin:
     def _start(self):
         if self._active or (not self.catalog_refresh and not self._require_url()):
             return
-        if self.catalog_refresh:
-            year = date.today().year
-            start, end = f'{year}-01', f'{year}-12'
-            taxes = list(TAXES)
-        else:
-            taxes = [kind for kind, variable in self.taxes.items() if variable.get()]
-            if not taxes:
-                message = copy_text('kkp.error.taxes')
-                self.status.set(message)
-                messagebox.showwarning(copy_text('tools.kkp'), message, parent=self)
-                return
-            start, end = (f'{year.get()}-{month.get()}' for month, year in self.dates)
-        config = {'url': self.url.get(), 'start': start, 'end': end, 'taxes': taxes}
         try:
-            if self.catalog_refresh:
-                config['catalog_refresh'] = True
-            else:
-                parse_input(config)
-                choices = {}
-                for kind in taxes:
-                    fields = self.choice_fields[kind]
-                    try:
-                        selected = fields.selection()
-                    except KkpRefused as error:
-                        self._choice_tabs.select(fields)
-                        widget = fields.worksheet if error.reason == 'worksheet' else fields.objects
-                        widget.focus_set()
-                        if error.reason == 'worksheet':
-                            message = format_text('kkp.catalog.choose_worksheet', tax=self._tax_labels[kind])
-                        elif error.reason == 'objects':
-                            message = format_text('kkp.catalog.choose_objects', tax=self._tax_labels[kind])
-                        elif error.reason == 'object_combination':
-                            message = copy_text('kkp.catalog.multi.invalid')
-                        else:
-                            message = format_text('kkp.catalog.choices', tax=self._tax_labels[kind])
-                        self.status.set(message)
-                        return
-                    if selected is not None:
-                        choices[kind] = selected
-                if choices:
-                    config['choices'] = choices
+            config = self._catalog_config() if self.catalog_refresh else self._generator_config()
+            if config is None:
+                return
             parse_input(config)
             self._begin(config)
         except KkpRefused as error:
             messages = {'route': copy_text('kkp.error.route'), 'period': copy_text('kkp.error.period'),
                         'taxes': copy_text('kkp.error.taxes')}
             self.status.set(messages.get(error.reason, copy_text('kkp.error.start')))
-            return
-        except (ValueError, RuntimeError):
+        except (ValueError, RuntimeError) as error:
+            diagnostics.record('gui.callback_failed', error=error, level='ERROR')
             self.status.set(copy_text('kkp.catalog.start_error' if self.catalog_refresh else 'kkp.error.start'))
-            return
+
+    def _catalog_config(self):
+        year = date.today().year
+        return {'url': self.url.get(), 'start': f'{year}-01', 'end': f'{year}-12',
+                'taxes': list(TAXES), 'catalog_refresh': True}
+
+    def _generator_config(self):
+        taxes = [kind for kind, variable in self.taxes.items() if variable.get()]
+        if not taxes:
+            message = copy_text('kkp.error.taxes')
+            self.status.set(message)
+            messagebox.showwarning(copy_text('tools.kkp'), message, parent=self)
+            return None
+        start, end = (f'{year.get()}-{month.get()}' for month, year in self.dates)
+        config = {'url': self.url.get(), 'start': start, 'end': end, 'taxes': taxes}
+        parse_input(config)
+        choices = self._resolve_tax_choices(taxes)
+        if choices is None:
+            return None
+        if choices:
+            config['choices'] = choices
+        return config
+
+    def _resolve_tax_choices(self, taxes):
+        choices = {}
+        for kind in taxes:
+            fields = self.choice_fields[kind]
+            try:
+                selected = fields.selection()
+            except KkpRefused as error:
+                self._choice_tabs.select(fields)
+                widget = fields.worksheet if error.reason == 'worksheet' else fields.objects
+                widget.focus_set()
+                if error.reason == 'worksheet':
+                    message = format_text('kkp.catalog.choose_worksheet', tax=self._tax_labels[kind])
+                elif error.reason == 'objects':
+                    message = format_text('kkp.catalog.choose_objects', tax=self._tax_labels[kind])
+                elif error.reason == 'object_combination':
+                    message = copy_text('kkp.catalog.multi.invalid')
+                else:
+                    message = format_text('kkp.catalog.choices', tax=self._tax_labels[kind])
+                self.status.set(message)
+                return None
+            if selected is not None:
+                choices[kind] = selected
+        return choices
 
     def _begin(self, config):
         self.start_batch(config)
@@ -357,10 +366,7 @@ class _KkpActionsMixin:
     def _start_catalog(self):
         if self._active or self.catalog_refresh or not self._require_url():
             return
-        year = date.today().year
-        config = {'url': self.url.get(), 'start': f'{year}-01', 'end': f'{year}-12',
-                  'taxes': list(TAXES), 'catalog_refresh': True}
-        self._start_read(config)
+        self._start_read(self._catalog_config())
 
     def _start_inventory(self):
         if self._active or self.catalog_refresh or not self._require_url():

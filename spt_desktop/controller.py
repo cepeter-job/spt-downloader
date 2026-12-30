@@ -637,6 +637,8 @@ class _JobLaunchMixin:
                 not isinstance(selection, str) or selection not in MY_CASE_PICKER_ROUTES):
             raise ValueError('Invalid case picker selection')
         self._my_cases_result = None
+        # GUI launch and poll own this binding. Background threads use only the
+        # captured start payload and the event queue.
         self._my_cases_selection = selection
         payload = {'account': account}
         if selection is not None:
@@ -1401,7 +1403,7 @@ class JobController(_ResumeLaunchMixin, _JobLaunchMixin, _JobConsentMixin, _JobL
         self._kkp_ews_folder=None
         self._kkp_ews_upload_counts=None
         self._my_cases_result=None
-        self._my_cases_selection=None
+        self._my_cases_selection = None
         self.job_id=None
         self.process=None
         self._job=None

@@ -1,4 +1,6 @@
 """Simple native Windows interface; settings persist no password/token values."""
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime
 import json
 import os
@@ -1586,6 +1588,17 @@ class _KkpEwsUploadMixin:
         self.stop_button.focus_set()
 
 
+@dataclass(frozen=True)
+class _WpScan:
+    job_id: str
+    owner: tk.Toplevel
+    selection: str
+    dialog: tk.Toplevel
+    status: tk.StringVar
+    stop: ttk.Button
+    close: Callable[[], None]
+
+
 class _WpCaseMixin:
     def case_dialog(self, event):
         request = self._read_interaction(event, 'case')
@@ -1720,47 +1733,48 @@ class _WpCaseMixin:
             if previous_grab is not None and previous_grab.winfo_exists() and not self._closing:
                 previous_grab.grab_set()
 
-        self._wp_scan = (job_id, owner, selection, dialog, status, stop, close)
+        self._wp_scan = _WpScan(job_id, owner, selection, dialog, status, stop, close)
         dialog.protocol('WM_DELETE_WINDOW', close)
         dialog.bind('<Escape>', lambda _event: (close(), 'break')[1])
         dialog.grab_set()
         stop.focus_set()
         self.view.set_busy(True)
 
-    def _on_wp_scan_event(self, event):
-        job_id, owner, selection, dialog, status, stop, close = self._wp_scan
+    def _on_wp_scan_event(self, event, scan):
+        dialog = scan.dialog
         if event['type'] != 'terminal':
             if (event['type'] == 'login_required' and self._tool_scope_dialog is dialog
-                    and not stop.instate(['disabled'])):
-                status.set(copy_text('wp_picker.login'))
+                    and not scan.stop.instate(['disabled'])):
+                scan.status.set(copy_text('wp_picker.login'))
             return
         self._wp_scan = None
         result = self.controller.take_my_cases_result()
         self.view.render(self._ui_state, active=False)
         if self._tool_scope_dialog is not dialog or self._closing:
             return
-        if event['status'] == 'CANCELLED' or stop.instate(['disabled']):
-            close()
+        if event['status'] == 'CANCELLED' or scan.stop.instate(['disabled']):
+            scan.close()
             return
-        message = _wp_picker_result_message(event['status'], result, selection)
+        message = _wp_picker_result_message(event['status'], result, scan.selection)
         if message is not None:
-            status.set(copy_text(message))
-            stop.configure(text=copy_text('tools.close'), command=close)
-            stop.state(['!disabled'])
+            scan.status.set(copy_text(message))
+            scan.stop.configure(text=copy_text('tools.close'), command=scan.close)
+            scan.stop.state(['!disabled'])
             return
         for widget in dialog.winfo_children():
             widget.destroy()
 
         def decide(option):
             if (self._tool_scope_dialog is not dialog or self.controller.active
-                    or self.controller.job_id != job_id or self._closing or self._disposed):
+                    or self.controller.job_id != scan.job_id or self._closing or self._disposed):
                 return
-            close()
-            if option is not None and owner.winfo_exists():
-                owner.apply_case_selection(option)
+            scan.close()
+            if option is not None and scan.owner.winfo_exists():
+                scan.owner.apply_case_selection(option)
 
-        help_key = 'wp_picker.help_audit' if selection == 'audit_program' else 'wp_picker.help_kkp'
-        self._populate_wp_picker(dialog, result['rows'], copy_text(help_key), decide)
+        help_text = copy_text(
+            'wp_picker.help_audit' if scan.selection == 'audit_program' else 'wp_picker.help_kkp')
+        self._populate_wp_picker(dialog, result['rows'], help_text, decide)
 
 
 def _wp_picker_result_message(status, result, selection):
@@ -1904,7 +1918,7 @@ class _KkpEwsMixin:
         self.stop_button.focus_set()
 
 
-class _JobControlMixin:
+class _MyCasesMixin:
     def refresh_my_cases(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy):
             return
@@ -1920,8 +1934,9 @@ class _JobControlMixin:
         self.view.set_busy(True)
 
     def _on_my_cases_event(self, event):
-        if self._wp_scan is not None and event['job_id'] == self._wp_scan[0]:
-            self._on_wp_scan_event(event)
+        scan = self._wp_scan
+        if scan is not None and event['job_id'] == scan.job_id:
+            self._on_wp_scan_event(event, scan)
             return
         if event['type'] == 'login_required':
             self.view.show_my_cases('login')
@@ -1938,10 +1953,10 @@ class _JobControlMixin:
 
     def _stop_my_cases(self):
         stopped = self.controller.stop()
-        if self._wp_scan is not None:
-            _job_id, _owner, _selection, _dialog, status, stop, _close = self._wp_scan
-            status.set(copy_text('wp_picker.stopping'))
-            stop.state(['disabled'])
+        scan = self._wp_scan
+        if scan is not None:
+            scan.status.set(copy_text('wp_picker.stopping'))
+            scan.stop.state(['disabled'])
         elif stopped is False:
             return False
         else:
@@ -1949,6 +1964,8 @@ class _JobControlMixin:
         self.view.set_busy(True, stopping=True)
         return True
 
+
+class _JobControlMixin:
     def _stop_kkp(self):
         if self.controller.stop() is False:
             self.stop_button.state(['disabled'])
@@ -2218,7 +2235,8 @@ class _LifecycleMixin:
                     self._ui_state = mark_stopping(self._ui_state)
                 self.view.render(self._ui_state, active=self.controller.active)
             self.status.set(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
-            job_id = self._wp_scan[0] if self._wp_scan is not None else self._ui_state.job_id
+            scan = self._wp_scan
+            job_id = scan.job_id if scan is not None else self._ui_state.job_id
             if not self.controller.active and job_id == getattr(self.controller, 'job_id', None):
                 self.on_event({'job_id': job_id, 'type': 'terminal', 'status': 'ERROR',
                     'percent': min(99, self._ui_state.percent or 0), 'output': None,
@@ -3338,6 +3356,7 @@ class App(
         _WpCaseMixin,
         _KkpEwsUploadMixin,
         _KkpEwsUploadConfirmMixin,
+        _MyCasesMixin,
         _JobControlMixin,
         _LifecycleMixin,
         _InteractionMixin,

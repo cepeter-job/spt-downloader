@@ -3213,6 +3213,37 @@ def test_kkp_preview_starts_without_refresh_for_uncatalogued_tax(window, monkeyp
     assert not messages and not dialog.confirmed
 
 
+@pytest.mark.parametrize('failure', [ValueError, RuntimeError])
+def test_kkp_launch_failure_keeps_safe_ui_status_and_records_error_type(window, monkeypatch, failure):
+    from spt_desktop import diagnostics
+
+    root, app, controller, _messages = window
+    recorded = []
+
+    def fail_launch(*_args, **_kwargs):
+        raise failure('Synthetic private details')
+
+    monkeypatch.setattr(controller, 'start_kkp', fail_launch, raising=False)
+    monkeypatch.setattr(diagnostics, 'record',
+                        lambda event, **fields: recorded.append((event, fields)))
+    app.show_kkp()
+    dialog = app._kkp_dialog
+    dialog.apply_case_selection({'url': (
+        'https://coretax.intranet.pajak.go.id/case-management/id-ID/'
+        'case-pinned-components/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')})
+    dialog.taxes['ppn'].set(True)
+    dialog.set_catalog({})
+    root.update()
+    dialog.load.invoke()
+
+    assert dialog.status.get() == copy_text('kkp.error.start')
+    assert dialog.load.instate(['!disabled'])
+    errors = [diagnostics._error_summary(fields['error']) for event, fields in recorded
+              if event == 'gui.callback_failed']
+    assert [error['type'] for error in errors] == [failure.__name__]
+    assert 'Synthetic private details' not in str(errors)
+
+
 def test_kkp_fresh_profile_has_every_tax_and_preserves_valid_selections(window):
     from spt_desktop.kkp_catalog import load_catalog
     from spt_desktop.kkp_plan import TAXES
