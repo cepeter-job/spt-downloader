@@ -202,10 +202,40 @@ def _resume_digest(*parts):
     return digest.hexdigest()
 
 
-def _resume_checkpoint_values(folder):
-    """Read inventory/selection bytes and the run projection under custody."""
+def _resume_preflight_sizes(folder, byte_budget, check_cancel):
+    """Charge checkpoint sizes before reading any of them.
+
+    Returns ``(inventory, selection, run)`` sizes, or ``None`` when the
+    candidate cannot fit the remaining byte budget. Sizes come from
+    checked ``lstat`` before any content read, so a tiny budget refuses
+    without decoding whole checkpoints; the caller charges attempted
+    reads (including refusals) against the scan budget.
+    """
+    check_cancel()
+    sizes = {}
+    for name in ('inventory.json', 'selection.json', 'run.json'):
+        sizes[name] = pruning._plain(folder / name).st_size
+    total = sum(sizes.values())
+    if total > byte_budget:
+        return None
+    return sizes
+
+
+def _resume_checkpoint_values(folder, *, deadline, byte_budget, check_cancel,
+                              charge):
+    """Read inventory/selection bytes and the run projection under custody.
+
+    ``byte_budget`` is the remaining scan budget; preflight sizes are
+    stored in ``charge[0]`` before any content is read so the caller can
+    charge attempted reads even when a later check refuses the candidate.
+    The deadline/cancel callback is polled before each content read.
+    """
     from coretax_run_json import RUN_JSON_MAX_BYTES, read_json_checkpoint
 
+    sizes = _resume_preflight_sizes(folder, byte_budget, check_cancel)
+    if sizes is None:
+        raise ValueError('Resume checkpoint exceeds the scan byte budget')
+    charge[0] = sum(sizes.values())
     with DirectoryGuard() as guard:
         guard.include(pruning._checked_ancestors(folder))
         info = pruning._plain(folder, directory=True)
@@ -214,10 +244,12 @@ def _resume_checkpoint_values(folder):
         if any(child.name.startswith('publication-recovery-')
                for child in folder.iterdir()):
             raise ValueError('Job with publication recovery is not resumable')
-        values, raws, sizes = {}, {}, {}
+        values, raws = {}, {}
         for name in ('inventory.json', 'selection.json'):
+            check_cancel()
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Resume scan deadline exceeded')
             with locked_file(folder / name) as handle:
-                sizes[name] = os.fstat(handle.fileno()).st_size
                 value, raw = read_json_checkpoint(
                     handle, filename=name, max_bytes=RUN_JSON_MAX_BYTES,
                     other_too_large='Resume checkpoint exceeds the supported size')
@@ -225,19 +257,26 @@ def _resume_checkpoint_values(folder):
                 raise ValueError('Invalid resume checkpoint')
             values[name], raws[name] = value, raw
         run_path = folder / 'run.json'
-        sizes['run.json'] = pruning._plain(run_path).st_size
         return info, values, raws, run_path, sizes
 
 
-def _resume_entry(job_id, folder, *, deadline, byte_budget):
+def _resume_entry(job_id, folder, *, deadline, byte_budget, check_cancel,
+                  charge):
     """Build one resumable-job summary; raise when the folder is ineligible.
 
     The returned ``source_identity`` binds the exact folder object
     (device/inode), inventory and selection bytes, scope, detail source
     and selected IDs shown to the operator; the worker revalidates it
     under custody before launching a browser.
+
+    ``charge[0]`` holds the preflight byte total once sizes are known;
+    the caller charges it even when this candidate is then refused.
     """
-    info, values, raws, run_path, sizes = _resume_checkpoint_values(folder)
+    info, values, raws, run_path, sizes = _resume_checkpoint_values(
+        folder, deadline=deadline, byte_budget=byte_budget,
+        check_cancel=check_cancel, charge=charge)
+    # The run projection is streamed against the scan deadline, so a
+    # large checkpoint cannot run past the scan time budget.
     run, _fingerprint = pruning._read_run_metadata(
         run_path, deadline=deadline, context='resume_scan')
     if not isinstance(run, dict) or run.get('complete') is not False:
@@ -308,11 +347,13 @@ def resumable_jobs(root, *, limit=20, check_cancel=lambda: None,
     _validate_resume_scan_budgets(limit, max_candidates, max_bytes, timeout)
     if limit == 0 or max_candidates == 0 or max_bytes == 0:
         return []
+    # Deadline starts before enumeration so listing time counts too.
+    deadline = time.monotonic() + float(timeout)
     try:
         recent, _ = _job_directories(root)
     except (OSError, ValueError):
         return []
-    deadline = time.monotonic() + float(timeout)
+    check_cancel()
     spent = 0
     found = []
     inspected = 0
@@ -323,14 +364,19 @@ def resumable_jobs(root, *, limit=20, check_cancel=lambda: None,
             break
         check_cancel()
         inspected += 1
+        charge = [0]
         try:
-            entry, size = _resume_entry(job_id, folder, deadline=deadline,
-                                        byte_budget=max_bytes - spent)
+            entry, size = _resume_entry(
+                job_id, folder, deadline=deadline,
+                byte_budget=max_bytes - spent, check_cancel=check_cancel,
+                charge=charge)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            # Refused candidates still charge every byte actually read.
+            spent += charge[0]
             continue
-        if spent + size > max_bytes:
+        spent += charge[0] if charge[0] else size
+        if spent > max_bytes:
             break
-        spent += size
         found.append(entry)
     return found
 

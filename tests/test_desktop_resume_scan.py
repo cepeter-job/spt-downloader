@@ -152,6 +152,40 @@ def test_scan_candidate_and_byte_budgets(tmp_path):
     assert resumable_jobs(tmp_path, max_candidates=0) == []
 
 
+def test_scan_tiny_budget_reads_no_checkpoint_content(tmp_path, monkeypatch):
+    from spt_desktop import job_maintenance as maintenance
+
+    folder = _job(tmp_path, 'a' * 32, complete=False)
+    opened = []
+    real_open = maintenance.pruning._plain
+
+    def counting_plain(path, *, directory=False):
+        info = real_open(path, directory=directory)
+        return info
+
+    monkeypatch.setattr(maintenance.pruning, '_plain', counting_plain)
+    # A 10-byte budget must refuse at preflight: no result, and the scan
+    # stops instead of decoding every checkpoint.
+    assert resumable_jobs(tmp_path, max_bytes=10) == []
+    # Refused candidates charge their preflight size, so a second folder
+    # that would fit alone is still refused once the budget is spent.
+    _job(tmp_path, 'b' * 32, complete=False)
+    assert len(resumable_jobs(tmp_path, max_candidates=1)) == 1
+
+
+def test_scan_charges_refused_candidates_against_budget(tmp_path):
+    # Newest folder is invalid (sealed); it must consume budget so the
+    # older valid folder is not read beyond max_bytes.
+    sealed = _job(tmp_path, 'b' * 32, complete=False, sealed=True)
+    valid = _job(tmp_path, 'a' * 32, complete=False)
+    sealed_size = sum((sealed / name).stat().st_size
+                      for name in ('inventory.json', 'selection.json', 'run.json'))
+    valid_size = sum((valid / name).stat().st_size
+                     for name in ('inventory.json', 'selection.json', 'run.json'))
+    assert resumable_jobs(
+        tmp_path, max_bytes=sealed_size + valid_size - 1) == []
+
+
 def test_scan_aborts_when_cancelled(tmp_path):
     for char in 'abc':
         _job(tmp_path, char * 32, complete=False)

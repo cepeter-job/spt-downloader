@@ -262,7 +262,8 @@ def test_partial_terminal_prompts_and_resume_starts_same_job(window, monkeypatch
     app.on_event(terminal(controller, 'PARTIAL'))
     pump(root, lambda: bool(prompts))
     assert prompts == [(copy_text('resume.prompt_title'),
-                        format_text('resume.prompt_body', job=job_id), app.root)]
+                        format_text('resume.prompt_body', job=job_id,
+                                    npwp=NPWP, year='2025', count='2'), app.root)]
     assert controller.resume_starts == [
         (job_id, app.preferences['browser'], app.preferences['headless'],
          app.preferences['identifier'],
@@ -292,8 +293,9 @@ def test_resumed_partial_terminal_prompts_again_with_source_job(window, monkeypa
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
     pump(root, lambda: len(prompts) == 1)
-    assert prompts == [(copy_text('resume.prompt_title'),
-                        format_text('resume.prompt_body', job=source_job), app.root)]
+    prompt_body = format_text('resume.prompt_body', job=source_job,
+                              npwp=NPWP, year='2025', count='2')
+    assert prompts == [(copy_text('resume.prompt_title'), prompt_body, app.root)]
     assert len(controller.resume_starts) == 2
     assert controller.resume_starts[-1] == (
         source_job, app.preferences['browser'], app.preferences['headless'],
@@ -303,7 +305,7 @@ def test_resumed_partial_terminal_prompts_again_with_source_job(window, monkeypa
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
     pump(root, lambda: len(prompts) == 2)
-    assert prompts[-1][1] == format_text('resume.prompt_body', job=source_job)
+    assert prompts[-1][1] == prompt_body
     assert len(controller.resume_starts) == 2
     app._prompt_resume_partial()
     root.update()
@@ -539,3 +541,58 @@ def test_terminal_scan_stale_generation_never_prompts(window, monkeypatch):
     app._cancel_resume_scan()
     root.update()
     assert prompts == [] and controller.resume_starts == []
+
+
+def test_terminal_prompt_refuses_identity_drift(window, monkeypatch):
+    from spt_desktop import app as gui
+
+    root, app, controller = window
+    source_job = 'a' * 32
+    identity = resume_row(source_job)['source_identity']
+    drifted = resume_row(source_job, npwp='0000000000000099')
+    monkeypatch.setattr(
+        gui, 'resumable_jobs',
+        lambda workspace, *, check_cancel=None: [drifted])
+    prompts = []
+    monkeypatch.setattr(
+        gui.messagebox, 'askyesno',
+        lambda *args, **kwargs: prompts.append(args) or True)
+    assert app._start_resume(source_job, identity)
+    controller.active = False
+    app.on_event(terminal(controller, 'PARTIAL'))
+    root.update()
+    # The background scan reproduced a different scope/identity than the
+    # originating selection: no prompt, no restart.
+    assert prompts == [] and len(controller.resume_starts) == 1
+
+
+def test_close_reopen_old_result_first_then_new_picker_works(window, monkeypatch):
+    from spt_desktop import app as gui
+    import threading as _threading
+
+    root, app, controller = window
+    gate = _threading.Event()
+    calls = []
+
+    def scan(workspace, *, check_cancel=None):
+        calls.append(1)
+        if len(calls) == 1:
+            gate.wait(5)
+            return [resume_row('a' * 32)]
+        return [resume_row('b' * 32)]
+
+    monkeypatch.setattr(gui, 'resumable_jobs', scan)
+    app.show_resume()
+    app._close_resume()
+    app.show_resume()
+    dialog = app._resume_dialog
+    assert dialog is not None
+    gate.set()
+    pump(root, lambda: named_widget(dialog, 'resume_jobs') is not None)
+    tree = named_widget(dialog, 'resume_jobs')
+    assert tree.get_children() == ('resume-0',)
+    assert tree.set('resume-0', 'npwp') == NPWP
+    tree.selection_set('resume-0')
+    tree.event_generate('<<TreeviewSelect>>')
+    root.update()
+    assert button(dialog, copy_text('tools.resume.start')).instate(['!disabled'])

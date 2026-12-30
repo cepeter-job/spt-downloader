@@ -17,7 +17,7 @@ from coretax_browser import (CaptureCancelled, CoretaxLanguageMismatch, PortalAc
                              SessionExpiring, TaxpayerSearchTimeout,
                              bind_mpn_taxpayer,
                              collect_inventory, collect_details, _atomic_checkpoint)
-from coretax_resume import load_resume_inventory, persist_selection
+from coretax_resume import persist_selection
 from coretax_run_json import RunJsonTooLarge
 from coretax_transport import system_ca_manager
 from coretax_mpn_browser import collect_mpn
@@ -162,62 +162,76 @@ def _parse_resume_job(value):
     return payload['job_id'], payload['identity']
 
 
-def _resume_bound_identity(source, expected):
-    """Recompute the picker identity under custody and compare exactly."""
+def _resume_bound_identity(source, expected, guard):
+    """Recompute the picker identity under the lifetime guard; compare exactly.
+
+    ``guard`` is the single populated lifetime guard created by
+    ``_resume_checkpoint``. This helper must not open a second temporary
+    guard: the folder identity pinned here stays held through capture
+    and publication.
+    """
     from coretax_pdf import _directories
     from coretax_resume import _read as _read_checkpoint
     from spt_desktop.profile_lifecycle import _ordinary
 
     from .job_pruning import _read_run_metadata
 
-    with DirectoryGuard() as guard:
-        guard.include(_directories(source))
-        info = source.lstat()
-        if not _ordinary(info, directory=True):
-            raise ValueError(_RESUME_REFUSAL)
-        inventory, inventory_digest = _read_checkpoint(source / 'inventory.json')
-        saved, selection_digest = _read_checkpoint(source / 'selection.json')
-        run_projection, _fp = _read_run_metadata(
-            source / 'run.json', deadline=time.monotonic() + 120,
-            context='resume_admission')
-        if not isinstance(run_projection, dict) or run_projection.get('complete') is not False:
-            raise ValueError(_RESUME_REFUSAL)
-        if ((run_projection.get('npwp'), run_projection.get('year'),
-             run_projection.get('year_basis'))
-                != (inventory.get('npwp'), inventory.get('year'),
-                    inventory.get('year_basis'))):
-            raise ValueError(_RESUME_REFUSAL)
-        if 'cli_detail_scope' in saved:
-            raise ValueError(_RESUME_REFUSAL)
-        scope = saved.get('scope')
-        actual = {
-            'folder': list(_folder_identity(info)),
-            'inventory_sha256': inventory_digest,
-            'selection_sha256': selection_digest,
-            'npwp': inventory.get('npwp'), 'year': inventory.get('year'),
-            'year_basis': inventory.get('year_basis'),
-            'detail_source': saved.get('detail_source'),
-            'selected_ids_sha256': _resume_digest(saved.get('selected_ids')),
-        }
-        if actual != expected:
-            raise ValueError(_RESUME_REFUSAL)
-        if scope != {'npwp': inventory.get('npwp'), 'year': inventory.get('year'),
-                     'year_basis': inventory.get('year_basis')}:
-            raise ValueError(_RESUME_REFUSAL)
-        return actual
+    guard.include(_directories(source))
+    info = source.lstat()
+    if not _ordinary(info, directory=True):
+        raise ValueError(_RESUME_REFUSAL)
+    inventory, inventory_digest = _read_checkpoint(source / 'inventory.json')
+    saved, selection_digest = _read_checkpoint(source / 'selection.json')
+    run_projection, _fp = _read_run_metadata(
+        source / 'run.json', deadline=time.monotonic() + 120,
+        context='resume_admission')
+    if not isinstance(run_projection, dict) or run_projection.get('complete') is not False:
+        raise ValueError(_RESUME_REFUSAL)
+    if ((run_projection.get('npwp'), run_projection.get('year'),
+         run_projection.get('year_basis'))
+            != (inventory.get('npwp'), inventory.get('year'),
+                inventory.get('year_basis'))):
+        raise ValueError(_RESUME_REFUSAL)
+    if 'cli_detail_scope' in saved:
+        raise ValueError(_RESUME_REFUSAL)
+    scope = saved.get('scope')
+    actual = {
+        'folder': list(_folder_identity(info)),
+        'inventory_sha256': inventory_digest,
+        'selection_sha256': selection_digest,
+        'npwp': inventory.get('npwp'), 'year': inventory.get('year'),
+        'year_basis': inventory.get('year_basis'),
+        'detail_source': saved.get('detail_source'),
+        'selected_ids_sha256': _resume_digest(saved.get('selected_ids')),
+    }
+    if actual != expected:
+        raise ValueError(_RESUME_REFUSAL)
+    if scope != {'npwp': inventory.get('npwp'), 'year': inventory.get('year'),
+                 'year_basis': inventory.get('year_basis')}:
+        raise ValueError(_RESUME_REFUSAL)
+    return actual, inventory, inventory_digest, saved
 
 
-def _admit_resume_run(source, identity):
-    """Load the admitted run and enforce desktop/incomplete admission rules."""
+def _admit_resume_run(source, identity, inventory, inventory_digest, saved):
+    """Derive the run from the held snapshot; enforce admission rules.
+
+    The run is built from the inventory/selection values already read
+    under the lifetime guard (``_selected``), never by re-reading the
+    folder, so a same-scope replacement between validation and load
+    cannot alter the approved subset.
+    """
+    from coretax_resume import _selected
+
     if (source / _JOB_SEAL).exists() or (source / _JOB_SEAL).is_symlink():
         raise ValueError(_RESUME_REFUSAL)
     if any(child.name.startswith('publication-recovery-')
            for child in source.iterdir()):
         raise ValueError(_RESUME_REFUSAL)
-    run, detail_source = load_resume_inventory(source)
+    run = _selected(inventory, saved, inventory_digest)
+    detail_source = saved.get('detail_source')
     if detail_source == 'json-only':
         raise ValueError('json-only is a Corporate CLI-only mode')
-    if run.get('cli_detail_scope') is not None:
+    if 'cli_detail_scope' in saved:
         raise ValueError(_RESUME_REFUSAL)
     if run.get('complete') is True:
         raise ValueError(_RESUME_REFUSAL)
@@ -228,8 +242,13 @@ def _admit_resume_run(source, identity):
         raise ValueError(_RESUME_REFUSAL)
     npwp, year = validate_scope(run['npwp'], run['year'])
     if (identity.get('npwp'), identity.get('year'),
-            identity.get('year_basis'), identity.get('detail_source')) != (
-            npwp, year, run.get('year_basis'), detail_source):
+            identity.get('year_basis'), identity.get('detail_source'),
+            identity.get('selected_ids_sha256')) != (
+            npwp, year, run.get('year_basis'), detail_source,
+            _resume_digest(saved.get('selected_ids'))):
+        raise ValueError(_RESUME_REFUSAL)
+    # The held run must be the validated subset: same digest, same scope.
+    if run.get('selection', {}).get('selected_ids') != saved.get('selected_ids'):
         raise ValueError(_RESUME_REFUSAL)
     return run, detail_source, npwp, year
 
@@ -251,8 +270,10 @@ def _resume_checkpoint(root, resume_job, identity):
     _PRUNE_LOCK.acquire()
     guard = DirectoryGuard()
     try:
-        _resume_bound_identity(source, identity)
-        run, detail_source, npwp, year = _admit_resume_run(source, identity)
+        _actual, inventory, inventory_digest, saved = _resume_bound_identity(
+            source, identity, guard)
+        run, detail_source, npwp, year = _admit_resume_run(
+            source, identity, inventory, inventory_digest, saved)
         return source, run, npwp, year, detail_source, guard
     except BaseException:
         guard.close()

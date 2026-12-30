@@ -1320,14 +1320,20 @@ class _ResumePickerMixin:
         self._resume_scan_after = None
         if self._disposed or generation != self._resume_scan_generation:
             return
-        try:
-            _gen, _purpose, jobs, on_done = self._resume_scan_results.get_nowait()
-        except queue.Empty:
-            self._resume_scan_after = self.root.after(
-                50, lambda: self._poll_resume_scan(generation, purpose, body, payload))
-            return
-        if _gen != generation:
-            return
+        # Drain stale generations without stopping: a cancelled old scan
+        # may enqueue after _cancel_resume_scan drained the queue, and
+        # dequeuing it must not strand the current picker in "checking".
+        while True:
+            try:
+                _gen, _purpose, jobs, on_done = self._resume_scan_results.get_nowait()
+            except queue.Empty:
+                self._resume_scan_after = self.root.after(
+                    50, lambda: self._poll_resume_scan(
+                        generation, purpose, body, payload))
+                return
+            if _gen != generation:
+                continue
+            break
         if purpose == 'picker':
             if body is None:
                 return
@@ -1984,34 +1990,65 @@ class _JobControlMixin:
         job_id = getattr(self.controller, 'job_id', None)
         if not isinstance(job_id, str) or not job_id or job_id == self._resume_prompted_job:
             return
-        candidates = [job_id]
-        source_job = self._resume_source_job
-        if isinstance(source_job, str) and source_job and source_job != job_id:
-            candidates.append(source_job)
+        # Bind continuation to the originating selection identity. A fresh
+        # export has none (its folder was just created); a resumed export
+        # carries the picker identity saved at _start_resume. The background
+        # scan must reproduce that exact identity before any prompt.
+        expected_job = self._resume_source_job
+        expected_identity = self._resume_source_identity
+        if expected_job is None:
+            expected_job = job_id
         # The scan runs off Tk with a generation token; a stale result
         # (dialog closed, app disposed, or a newer scan started) is dropped.
-        self._start_resume_scan('terminal', candidates)
+        self._start_resume_scan(
+            'terminal', (expected_job, expected_identity, job_id))
+
+    def _approved_terminal_entry(self, expected_job, expected_identity,
+                                 terminal_job, jobs):
+        """Return the scanned entry only when it matches the approved origin."""
+        entry = next(
+            (job for job in (jobs or [])
+             if isinstance(job, dict) and job.get('job_id') == expected_job),
+            None)
+        if entry is None:
+            return None
+        if expected_identity is not None:
+            # Successive-resume case: the scan must reproduce the exact
+            # originating identity. Any scope/subset/source drift refuses
+            # silently; the operator can still pick the folder explicitly.
+            return entry if entry.get('source_identity') == expected_identity else None
+        # Fresh-export case: the job just finished PARTIAL in this session.
+        # Its scan identity becomes the approved continuation only if it
+        # still describes this terminal job; the worker revalidates it.
+        return entry if entry['job_id'] == terminal_job else None
 
     def _deliver_terminal_scan(self, candidates, jobs):
         if self._disposed or self.controller.active:
             return
-        terminal_job = getattr(self.controller, 'job_id', None)
+        # candidates is (expected_job, expected_identity, terminal_job).
+        try:
+            expected_job, expected_identity, terminal_job = candidates
+        except (TypeError, ValueError):
+            return
         if not isinstance(terminal_job, str) or not terminal_job:
             return
-        if terminal_job not in candidates:
+        if getattr(self.controller, 'job_id', None) != terminal_job:
             return
-        entry = next(
-            (job for job in (jobs or [])
-             if isinstance(job, dict) and job.get('job_id') in candidates),
-            None)
+        if terminal_job == self._resume_prompted_job:
+            return
+        entry = self._approved_terminal_entry(
+            expected_job, expected_identity, terminal_job, jobs)
         if entry is None:
             return
         resumable_id = entry['job_id']
-        if terminal_job == self._resume_prompted_job:
-            return
         self._resume_prompted_job = terminal_job
+        identity = entry.get('source_identity') or {}
         if messagebox.askyesno(copy_text('resume.prompt_title'),
-                               format_text('resume.prompt_body', job=resumable_id),
+                               format_text('resume.prompt_body',
+                                           job=resumable_id,
+                                           npwp=str(identity.get('npwp', '')),
+                                           year=str(identity.get('year', '')),
+                                           count=str(entry.get('selected_count', ''))),
                                parent=self.root, default='no'):
             self._start_resume(resumable_id, entry.get('source_identity'))
 

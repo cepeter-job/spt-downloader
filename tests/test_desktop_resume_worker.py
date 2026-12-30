@@ -277,6 +277,45 @@ def test_resume_admission_refuses_drift_without_browser_or_mutation(
     assert not (root / 'jobs' / 'resumed-job').exists()
 
 
+def test_resume_swap_between_validation_and_load_never_reaches_browser(
+        tmp_path, monkeypatch):
+    """A same-scope replacement after identity validation must be refused.
+
+    The worker derives the run from the inventory/selection snapshot read
+    under the lifetime guard; swapping selection.json mid-admission makes
+    the held digests disagree, so no browser starts and nothing mutates.
+    """
+    from spt_desktop import worker
+
+    root = tmp_path / 'workspace'
+    folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
+    payload = _payload('source-job', folder)
+    inventory = json.loads((folder / 'inventory.json').read_text(encoding='utf-8'))
+    swapped = select_records(inventory, ['unifikasi'])
+    real_selected = worker.__dict__.get('_selected')
+    from coretax_resume import _selected as real_selected_fn
+
+    def swapping_selected(inv, saved, digest):
+        # Simulate a concurrent same-scope writer replacing the manifest
+        # between the identity read and the subset derivation.
+        (folder / 'selection.json').unlink()
+        persist_selection(swapped, folder, detail_source='json-first')
+        return real_selected_fn(inv, saved, digest)
+
+    monkeypatch.setattr('coretax_resume._selected', swapping_selected)
+    before = _snapshot(folder)
+    emitted = []
+    monkeypatch.setattr(worker, 'playwright_factory',
+                        lambda: pytest.fail('Swapped resume must not start a browser'))
+    assert worker.run_job('0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
+                          emitted.append, lambda: False, resume_job=payload) == 1
+    assert emitted[-1]['status'] == 'ERROR'
+    # Only the simulated concurrent swap itself changed bytes; the worker
+    # wrote nothing (no new job folder, no checkpoint rewrite by resume).
+    assert not (root / 'jobs' / 'resumed-job').exists()
+    assert (folder / 'inventory.json').read_bytes() == before['inventory.json']
+
+
 def test_export_refuses_cli_only_source_before_workspace(tmp_path, monkeypatch):
     from spt_desktop import worker
 
