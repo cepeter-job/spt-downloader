@@ -412,6 +412,109 @@ def test_partial_resume_requires_matching_origin_and_explicit_confirmation(qt, t
         window.close()
 
 
+@pytest.mark.parametrize('mode', ['create', 'delete', 'inventory'])
+def test_kkp_qt_uses_verified_case_and_private_consent(qt, tmp_path, monkeypatch, mode):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_app
+    from spt_desktop.kkp_plan import preview_digest
+
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-pinned-components/'
+           '00000000-0000-4000-8000-000000000001')
+    row = {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic worksheet',
+           'tax_object': 'Synthetic object'}
+    packets = {
+        'create': {'step': 'confirm', 'rows': [dict(row, exists=False)],
+                   'tin_suffix': '0001', 'process': 'Pemeriksaan', 'plan_digest': 'a' * 64},
+        'delete': {'step': 'delete', 'rows': [dict(row, owner_suffix='0002')],
+                   'tin_suffix': '0001'},
+        'inventory': {'step': 'inventory', 'rows': [row]},
+    }
+
+    class Controller:
+        active = False
+        job_id = None
+
+        def __init__(self, root, callback):
+            self.callback = callback
+            self.starts = []
+            self.replies = []
+
+        def start_my_cases(self, *args, account, selection):
+            assert selection == 'kkp'
+            self.active, self.job_id, self.operation = True, 'synthetic-picker', 'my_cases'
+            return self.job_id
+
+        def take_my_cases_result(self):
+            return {'rows': [{'url': url, 'taxpayer_name': 'Synthetic WP', 'tax_year': '2025',
+                              'case_number': 'SYN-A'}], 'partial': False}
+
+        def start_kkp(self, config, *args, account):
+            self.starts.append(config)
+            self.active, self.job_id, self.operation = True, 'synthetic-kkp', 'kkp'
+            return self.job_id
+
+        def read_request(self, event):
+            return packets[mode]
+
+        def respond(self, kind, request_id, payload):
+            self.replies.append((kind, request_id, payload))
+            return True
+
+        def close(self):
+            self.active = False
+
+    monkeypatch.setattr(qt_app, 'load_kkp_catalog', lambda _: {})
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
+    window._timer.stop()
+    controller = window.controller
+    try:
+        assert 'kkp' in window.editor_buttons
+        window.editor_buttons['kkp'].click()
+        dialog = window._tool_dialog
+        dialog.case_picker_button.click()
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-picker', 'status': 'COMPLETE', 'percent': 100})
+        picker = window.interaction
+        picker.table.selectRow(0)
+        picker.confirm.click()
+        assert not controller.starts
+        assert dialog.url.text() == url
+        if mode == 'create':
+            dialog.taxes['ppn'].setChecked(True)
+        dialog.actions[mode].click()
+        assert len(controller.starts) == 1
+        assert controller.starts[0]['url'] == url
+        packet = packets[mode]
+        controller.callback({'type': 'kkp_required', 'job_id': 'synthetic-kkp', 'request_id': 'a' * 32})
+        digest = preview_digest(packet)
+        if mode == 'inventory':
+            assert controller.replies == [('kkp', 'a' * 32, {'received': True, 'digest': digest})]
+            controller.active = False
+            controller.callback({'type': 'terminal', 'job_id': 'synthetic-kkp', 'status': 'COMPLETE',
+                                 'percent': 100, 'total': 1, 'processed': 1})
+            assert dialog.preview.model().rowCount() == 1
+            return
+        assert not controller.replies
+        if mode == 'delete':
+            assert not dialog.advance.isEnabled()
+            dialog.preview.selectRow(0)
+            dialog.advance.click()
+            assert not controller.replies
+            confirm = dialog.findChild(QMessageBox)
+            assert 'Synthetic worksheet' in confirm.text()
+            assert confirm.defaultButton() == confirm.button(QMessageBox.StandardButton.No)
+            confirm.button(QMessageBox.StandardButton.No).click()
+            assert controller.replies == [('kkp', 'a' * 32, {
+                'delete_indices': [0], 'digest': digest, 'confirm': False})]
+        else:
+            dialog.advance.click()
+            assert controller.replies == [('kkp', 'a' * 32, {'confirm': True, 'digest': digest})]
+    finally:
+        controller.active = False
+        window.close()
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':
