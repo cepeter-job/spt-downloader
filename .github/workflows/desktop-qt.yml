@@ -12,6 +12,7 @@ on:
       - 'spt_qt.py'
       - 'resources/ui/**'
       - 'tests/test_qt_desktop.py'
+      - 'tests/test_workspace_inventory.py'
 
 permissions:
   contents: read
@@ -41,7 +42,7 @@ jobs:
           PYTHONUTF8: '1'
           SPT_QT_TEST_REQUIRED: '1'
           SPT_QT_LAYOUT_ARTIFACT: ${{ runner.temp }}/qt-layout/layout-b-qt.png
-        run: .qt/Scripts/python.exe -m pytest tests/test_qt_desktop.py -q
+        run: .qt/Scripts/python.exe -m pytest tests/test_qt_desktop.py tests/test_workspace_inventory.py -q
       - name: Upload synthetic Layout B preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

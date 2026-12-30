@@ -133,17 +133,19 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
         window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025', '2024'))],
                          partial=False, selected_case='SYN-A', year='2025')
         generation = window.results_generation
-        window.set_results(tmp_path, {'spt': 'complete'}, generation=generation)
+        window.set_results(tmp_path, {'spt': 'receipt', 'receipts': ['resume.xlsx']}, generation=generation)
         assert window.open_button.isEnabled()
         assert window.copy_path.isEnabled()
+        assert window.result_receipts.item(0).text() == 'resume.xlsx'
         window.copy_path.click()
         assert qt.clipboard().text() == str(tmp_path)
         window.change_scope.click()
         window.year_picker.setCurrentText('2024')
-        window.set_results(tmp_path, {'spt': 'complete'}, generation=generation)
+        window.set_results(tmp_path, {'spt': 'receipt', 'receipts': ['resume.xlsx']}, generation=generation)
         assert not window.open_button.isEnabled()
         assert not window.copy_path.isEnabled()
         assert window.output_path.text() == 'Folder hasil belum terverifikasi'
+        assert window.result_receipts.count() == 0
     finally:
         qt.clipboard().clear()
         window.close()
@@ -239,7 +241,8 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
                          selected_case='SYN-B', year='2025',
                          context={'SYN-B': ('PT Contoh Fiktif', 'NPWP 0000000000000000 · SYN-B')})
         window.set_results(r'C:\Synthetic\PT Contoh Fiktif\2025',
-                           {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing', 'kkp_ews': 'missing'},
+                           {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing', 'kkp_ews': 'missing',
+                            'receipts': ['resume.xlsx', 'MPN_2025.xlsx']},
                            generation=window.results_generation)
         window.resize(960, 640)
         window.show()
