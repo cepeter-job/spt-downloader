@@ -18,7 +18,7 @@ before results are moved, with no deletion fallback based on path name.
 ## Operator steps
 
 1. Stop the application and make sure its jobs/browsers have ended. Close Excel if it has the results open. Do not run recovery together with a new export.
-2. Keep a private copy of the entire job, notices, recovery folder and affected results according to agency policy. Do not move the original location: the journal binds the directory identity and the actual Downloads location.
+2. Keep a private copy of the entire job, notices, recovery folder and affected results according to agency policy. Do not move the original location: the journal binds the directory identity and the original storage location.
 3. From a checkout of the matching version and a prepared CLI environment, run the command below with the real job ID.
 4. Check the output. A `pending` journal restores the previous result bytes; `restored` re-checks the recovered result; `committed` verifies the publication that completed before the cleanup interruption. Exit 0 only states that the local recovery check succeeded, not that the SPT capture is COMPLETE.
 5. Privately check the workbook, scope, counts and links. Retain backups/journals until the data owner approves cleanup through the [maintenance procedure](pemeliharaan-privat.md).
@@ -28,6 +28,9 @@ before results are moved, with no deletion fallback based on path name.
 ```bat
 .venv\Scripts\python.exe -m spt_desktop.publication_recovery --job "%LOCALAPPDATA%\SPTDownloader\jobs\JOB_ID_ASLI"
 ```
+
+For a publication outside Windows Downloads, add `--storage-folder` with the
+exact original root. Recovery does not use the current Settings selection.
 
 <a id="bila-pemulihan-ditolak"></a>
 ## When recovery is refused

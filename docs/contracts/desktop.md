@@ -176,6 +176,34 @@ or recovery decoupling; filesystem, source and completion gates are unchanged.
 - Application-owned CLI and desktop download contexts explicitly use browser locale `id-ID` and timezone `Asia/Jakarta`, matching the reviewed Indonesian display/date consumers. Keep service workers blocked and native observer environment checks strict. External reused browsers retain their own environment and unsupported environments use explicit whole-record DOM fallback; never infer the browser locale from the workstation or portal URL.
 - Exercise both source and frozen GUI self-tests without real accounts. The Windows CI artifact must be read back by exact run/commit/artifact ID before reporting build success. Do not include private diagnostic logs or local test tax output in artifacts. Preserve source-level COMPLETE/PARTIAL checks and relative Excel links when staging/publishing to Known Folder Downloads.
 
+### Output folder setting
+
+**Pengaturan → Folder Penyimpanan** chooses an existing desktop results folder.
+New and older settings without an override use Windows Known Folder Downloads.
+**Gunakan Downloads** clears the override when saved. Changing the setting
+does not move results or change private workspace storage. The Settings
+dialog keeps the account fields and action buttons visible alongside the new
+folder controls.
+
+The controller resolves the selected root, including the Downloads default,
+and captures its directory identity and each ancestor's identity. Jobs that
+publish to that root receive the snapshot in the private start message.
+An SPT continuation uses the current authorized results folder and retains
+its original private checkpoint folder.
+The Windows worker holds that authorized directory chain during
+result reads, overwrite and upload consent, and publication. Terminal checking
+reacquires the same identities. A missing or replaced directory blocks access
+to local results. For an EWS upload already dispatched, invalid local storage
+withholds the folder link and preserves the remote outcome and retry caution.
+A later change
+to the Downloads Known Folder does not redirect an authorized job. The start
+message is bounded to 32 KiB of UTF-8 before spawning. Settings refuses reparse
+points and folders that overlap the private workspace. Automatic cache pruning
+still uses Windows Downloads only.
+Storage validation and guard failures retain sanitized exception categories and
+numeric OS error codes in local diagnostics. GUI errors omit paths and raw
+exception text.
+
 ### Coretax case panel
 
 **Kasus Saya** is the third main-window panel on wide windows. In compact

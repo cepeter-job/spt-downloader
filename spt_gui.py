@@ -210,6 +210,12 @@ def _self_test_settings(app, root, folder):
     require(not any('read-only' in text or 'data perpajakan rahasia' in text
                     for text in main_labels), "private/readonly labels absent")
     widgets = list(_descendants(dialog))
+    require(any(w.winfo_class() == 'TLabelframe'
+                and w.cget('text') == copy_text('settings.storage_folder.label') for w in widgets),
+            "storage folder setting label")
+    require(any(w.winfo_name() == 'storage_folder_path' and w.instate(['readonly'])
+                and w.get() == copy_text('settings.storage_folder.default') for w in widgets),
+            "default Windows Downloads storage folder")
     from spt_desktop.credentials import LOGIN_ORIGIN, ALLOWED_ORIGINS
     origin_selector = any(
         w.winfo_class() == 'TCombobox'

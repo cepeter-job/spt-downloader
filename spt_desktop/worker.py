@@ -31,7 +31,7 @@ from .faktur import (FakturBrowserFailure, FakturManualLogin, FakturRefused,
                      faktur_checkpoint_scope, open_faktur)
 from .faktur_checkpoint import FakturCheckpointUnavailable, open_checkpoint
 from . import diagnostics
-from .interaction import ConsentTimeout, Requests, replacement_consent, select_records
+from .interaction import START_FRAME_LIMIT, ConsentTimeout, Requests, replacement_consent, select_records
 from .kkp_api import KkpApi, case_id_from_url, read_api_catalog, read_api_inventory, run_api_batch, run_api_deletion
 from .kkp_browser import OPEN_BUTTON_REFUSALS, WorkingPaperPage
 from .kkp_catalog import save_catalog
@@ -40,7 +40,7 @@ from .kkp_runtime_probe import monitor as kkp_runtime_monitor
 from .kkp_plan import KkpDeletion, KkpInventory, KkpRefused, parse_input, preview_digest, select_kkp_deletion
 from .my_cases import run_my_cases
 from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, publish_workbooks
-from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
+from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder, held_storage_folder
 from .profile_lifecycle import temporary_profile
 from .job_maintenance import recent_catalog_facts, recent_direct_inventory
 from .job_pruning import SEAL as _JOB_SEAL, SourceResumeFence, _PRUNE_LOCK, seal_completed_job
@@ -565,7 +565,7 @@ def emit_resume_attest(progress, origin):
 
 
 def _publish_export(run, folder, progress, requests, root, job_id, resume_job,
-                    check_cancel, release_resume_custody, verify_resume_custody):
+                    check_cancel, release_resume_custody, verify_resume_custody, storage_folder):
     """Publish a captured run: workbook save, overwrite consent, seal.
 
     Extracted from ``run_job`` so the orchestrator stays under the length
@@ -578,42 +578,43 @@ def _publish_export(run, folder, progress, requests, root, job_id, resume_job,
     progress.exported()
     check_cancel()
     progress.publishing()
-    downloads = downloads_folder()
-    previous = existing_outputs(run, downloads)
-    overwrite = False
-    # The refreshed index is automatic; selected SPT/PDF bytes still need consent.
-    overwrite_files = ([] if previous is None else
-                       [name for name in previous['files'] if name != 'resume.xlsx'])
-    if overwrite_files:
-        reply = requests.request('overwrite', {'files': overwrite_files,
-                                               'folder': previous['target']}, progress.percent)
-        check_cancel()
-        if (not isinstance(reply, dict) or set(reply) != {'overwrite'}
-                or type(reply['overwrite']) is not bool):
-            raise ValueError('Invalid overwrite response')
-        if not reply['overwrite']:
-            raise CaptureCancelled('Existing files were kept by user choice')
-        overwrite = True
-    final = publish_workbooks(run, folder, downloads, job_id,
-                              check_cancel=check_cancel, overwrite=overwrite,
-                              expected_outputs=previous)
-    if run['complete'] is True and resume_job is None:
-        try:
-            # A private, optional seal authorizes later bounded pruning.
-            # Failure leaves the capture intact; it cannot invalidate an
-            # already verified and published output. Record it so a
-            # systemic seal failure stays visible without masking status.
-            seal_completed_job(root, job_id, run, final, downloads)
-        except (OSError, ValueError, RuntimeError) as error:
-            diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
-                               error=error, reason='seal_failed')
-    progress.finished(bool(run['complete']), final)
+    with held_storage_folder(root, storage_folder, downloads_folder) as storage_root:
+        previous = existing_outputs(run, storage_root)
+        overwrite = False
+        # The refreshed index is automatic; selected SPT/PDF bytes still need consent.
+        overwrite_files = ([] if previous is None else
+                           [name for name in previous['files'] if name != 'resume.xlsx'])
+        if overwrite_files:
+            reply = requests.request('overwrite', {'files': overwrite_files,
+                                                   'folder': previous['target']}, progress.percent)
+            check_cancel()
+            if (not isinstance(reply, dict) or set(reply) != {'overwrite'}
+                    or type(reply['overwrite']) is not bool):
+                raise ValueError('Invalid overwrite response')
+            if not reply['overwrite']:
+                raise CaptureCancelled('Existing files were kept by user choice')
+            overwrite = True
+        final = publish_workbooks(run, folder, storage_root, job_id,
+                                  check_cancel=check_cancel, overwrite=overwrite,
+                                  expected_outputs=previous)
+        if run['complete'] is True and resume_job is None:
+            try:
+                # A private, optional seal authorizes later bounded pruning.
+                # Failure leaves the capture intact; it cannot invalidate an
+                # already verified and published output. Record it so a
+                # systemic seal failure stays visible without masking status.
+                seal_completed_job(root, job_id, run, final, storage_root)
+            except (OSError, ValueError, RuntimeError) as error:
+                diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                                   error=error, reason='seal_failed')
+        progress.finished(bool(run['complete']), final)
     release_resume_custody()
     return 0 if run['complete'] else 2
 
 
 def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, requests=None,
-            detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False, resume_job=None):
+            detail_source='dom', account=None, mpn_only=False, mpn_scoped_only=False,
+            resume_job=None, storage_folder=None):
     """Run one owned read-only export and emit its bounded terminal protocol.
     Validate literal scope/job identity, obtain operator selection/overwrite
     consent, capture SPT or standalone MPN, verify outputs and publish under byte
@@ -718,7 +719,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         # COMPLETE/PARTIAL baru dikirim setelah publikasi selesai.
         return _publish_export(run, folder, progress, requests, root, job_id,
                                resume_job, check_cancel, release_resume_custody,
-                               verify_resume_custody)
+                               verify_resume_custody, storage_folder)
     except CaptureCancelled as error:
         blocked = isinstance(error, (PortalAccessBlocked, SessionExpiring))
         expired = isinstance(error, SessionExpiring)
@@ -812,7 +813,8 @@ def _faktur_browser(playwright, profile, browser, headless, check_cancel):
                     raise
 
 
-def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True, requests=None):
+def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=True, requests=None,
+               storage_folder=None):
     diagnostics.record('operation.started', job_id=job_id, operation='faktur', headless=headless)
     progress = Progress(job_id, emit)
 
@@ -868,8 +870,9 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         progress.faktur_publishing()
         scope = {'npwp': npwp, 'year': year, 'year_basis': 'period', 'taxpayer_name': taxpayer_name}
         with diagnostics.measure('faktur', operation='faktur', faktur_boundary='publish'):
+            downloads = checkpoint_resources.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
             final, audit_only = publish_faktur(
-                source, downloads_folder(), job_id, digests, check_cancel, scope=scope, complete=complete,
+                source, downloads, job_id, digests, check_cancel, scope=scope, complete=complete,
                 confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
                                      if requests is not None else None))
         if audit_only:
@@ -905,7 +908,8 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
         return 3
     except Exception as error:
         diagnostics.record('operation.failed', job_id=job_id, level='ERROR', error=error, status='ERROR')
-        progress.finished(False, None, status='ERROR', message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.')
+        progress.finished(False, None, status='ERROR',
+                          message='Unduhan detail faktur gagal. Periksa akses Appportal dan folder penyimpanan.')
         return 1
     finally:
         checkpoint_resources.close()
@@ -1164,7 +1168,8 @@ def _operation_name(args):
     return 'export'
 
 
-def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled):
+def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled, *, storage_folder=None):
+    storage_options = {} if storage_folder is None else {'storage_folder': storage_folder}
     if getattr(args, 'my_cases', False):
         return run_my_cases(start_payload, args.root, args.job_id, args.browser, not args.visible,
                             emit, check_cancel, playwright_factory)
@@ -1175,17 +1180,17 @@ def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled)
     if getattr(args, 'kkp_ews_upload', False):
         return run_kkp_ews_upload(start_payload, args.root, args.job_id, args.browser, emit,
                                   check_cancel, headless=not args.visible,
-                                  playwright_factory=playwright_factory, requests=requests)
+                                  playwright_factory=playwright_factory, requests=requests, **storage_options)
     if getattr(args, 'kkp_ews', False):
         return run_kkp_ews(start_payload, args.root, args.job_id, args.browser, emit, check_cancel,
                            headless=not args.visible, playwright_factory=playwright_factory,
-                           requests=requests)
+                           requests=requests, **storage_options)
     if getattr(args, 'kkp', False):
         return run_kkp(start_payload, args.root, args.job_id, args.browser, not args.visible,
                        emit, check_cancel, requests)
     if args.faktur:
         return run_faktur(args.npwp, args.year, args.root, args.job_id, args.browser, emit, cancelled.is_set,
-                          headless=not args.visible, requests=requests)
+                          headless=not args.visible, requests=requests, **storage_options)
     source_options = {'detail_source': args.detail_source} if args.detail_source == 'json-first' else {}
     source_options['account']=args.account or ''
     resume_job = getattr(args, 'resume_job', None)
@@ -1196,7 +1201,7 @@ def _run_operation(args, start_payload, emit, check_cancel, requests, cancelled)
     if args.mpn_scoped_only:
         source_options['mpn_scoped_only'] = True
     return run_job(args.npwp,args.year,args.root,args.job_id,args.browser,not args.visible,
-                   emit,cancelled.is_set,requests=requests,**source_options)
+                   emit,cancelled.is_set,requests=requests,**source_options,**storage_options)
 
 
 def _authorized(args):
@@ -1213,6 +1218,7 @@ def _authorized(args):
                         else () if operation == 'my_cases'
                         else ('selection', 'overwrite'))
     start_payload = None
+    storage_folder = None
     # Simpan stdout asli untuk JSON event; keluaran library dialihkan ke
     # stderr agar tidak mencemari protokol yang dibaca controller.
     output=sys.stdout
@@ -1225,19 +1231,21 @@ def _authorized(args):
     requests = Requests(
         args.root/'jobs'/args.job_id, args.job_id, emit, check_cancel)
     def listen():
-        nonlocal start_payload
+        nonlocal start_payload, storage_folder
         while True:
-            line=sys.stdin.readline(8193)
+            limit = 8192 if started.is_set() else START_FRAME_LIMIT
+            line=sys.stdin.readline(limit + 1)
             if not line:
                 cancelled.set();return
-            if len(line)>8192:
+            if len(line.encode('utf-8')) > limit or not line.endswith('\n'):
                 cancelled.set();return
             try:item=json.loads(line)
             except ValueError:continue
             if not isinstance(item,dict) or item.get('job_id')!=args.job_id:continue
             if item.get('command')=='start':
-                if (kkp or kkp_ews or kkp_ews_upload or audit_program or operation == 'my_cases') and not started.is_set():
+                if not started.is_set():
                     start_payload = item.get('payload')
+                    storage_folder = item.get('storage_folder')
                 started.set()
             elif item.get('command')=='stop':
                 first_stop = not cancelled.is_set()
@@ -1260,7 +1268,8 @@ def _authorized(args):
     diagnostic_session = (contextlib.nullcontext() if cancelled.is_set() else
         diagnostics.session(diagnostics.default_root(args.root), 'worker', job_id=args.job_id))
     with diagnostic_session, contextlib.redirect_stdout(sys.stderr):
-        return _run_operation(args, start_payload, emit, check_cancel, requests, cancelled)
+        return _run_operation(args, start_payload, emit, check_cancel, requests, cancelled,
+                              storage_folder=storage_folder)
 
 
 if __name__=='__main__':
