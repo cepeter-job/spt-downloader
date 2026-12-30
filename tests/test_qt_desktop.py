@@ -1125,6 +1125,68 @@ def test_qt_audit_lampiran_requires_private_consent(qt_audit, tmp_path, monkeypa
     assert dialog.buttons['upload_attachment'].isEnabled() is (not approve)
 
 
+def test_qt_audit_lampiran_does_not_reuse_declined_label_in_another_case(qt_audit, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    case_a = controller.packets['audit_program_save']['case_url']
+    case_b = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+              '00000000-0000-4000-8000-000000000002')
+    path_a, path_b = tmp_path / 'synthetic-a.pdf', tmp_path / 'synthetic-b.pdf'
+    for path in (path_a, path_b):
+        path.write_bytes(b'%PDF-1.7\n%%EOF\n')
+    paths = iter((path_a, path_b))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(next(paths)), ''))
+    choose = copy_text('audit_program.upload.choose_file')
+
+    dialog.apply_case_selection({'url': case_a})
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    dialog.sections.setCurrentRow(6)
+    dialog.buttons['upload_attachment'].click()
+    form = dialog.form_dialog
+    form.fields['label'].setText('SYNTHETIC-CASE-A-LABEL')
+    next(button for button in form.findChildren(QPushButton) if button.text() == choose).click()
+    form.apply.click()
+    case, upload = controller.starts[-1]
+    assert case == case_a
+    assert upload['document_number'] == 'SYNTHETIC-CASE-A-LABEL'
+    controller.packets['audit_program_upload'] = {
+        'case_url': case_a, 'taxpayer': 'Synthetic WP A', 'tin': '0000000000000000',
+        'filename': path_a.name, 'size': path_a.stat().st_size, 'sha256': 'd' * 64,
+        'document_number': upload['document_number'], 'upload_fields': upload['upload_fields'],
+    }
+    controller.request('audit_program_upload', 'b' * 32)
+    dialog.prompt.button(QMessageBox.StandardButton.No).click()
+    assert controller.replies[-1] == ('audit_program_upload', 'b' * 32, {'confirm': False})
+    controller.finish('CANCELLED')
+
+    load = controller.packets['audit_program']
+    controller.packets['audit_program'] = dict(load, draft=dict(load['draft'], case_url=case_b), lampirans=[])
+    dialog.apply_case_selection({'url': case_b})
+    assert controller.starts[-1] == (case_b, {})
+    controller.request('audit_program', 'c' * 32)
+    assert controller.replies[-1][2]['received'] is True
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    dialog.sections.setCurrentRow(6)
+    assert dialog.buttons['upload_attachment'].isEnabled()
+    dialog.buttons['upload_attachment'].click()
+    form = dialog.form_dialog
+    for field in ('label', 'document_no', 'sender', 'description', 'notes', 'tag'):
+        assert form.fields[field].text() == '', field
+    next(button for button in form.findChildren(QPushButton) if button.text() == choose).click()
+    assert form.file_name.text() == path_b.name
+    form.apply.click()
+    assert len(controller.starts) == 3
+    assert dialog.form_dialog is form
+    assert form.error.text() == copy_text('audit_program.error.upload_label')
+    form.reject()
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':
