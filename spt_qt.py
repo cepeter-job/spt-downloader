@@ -44,6 +44,16 @@ def _run_gui(application, workspace):
             window.controller.close()
 
 
+def _run_gui_self_test(report):
+    try:
+        from spt_desktop.qt_self_test import self_test
+        return self_test(report)
+    except Exception:
+        if sys.stderr is not None:
+            print('Qt GUI self-test failed.', file=sys.stderr)
+        return 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
@@ -57,8 +67,7 @@ def main(argv=None):
         if args.runtime_self_test:
             from scripts.ci_runtime import packaged_self_test
             return packaged_self_test(args.report)
-        from spt_desktop.qt_self_test import self_test
-        return self_test(args.report)
+        return _run_gui_self_test(args.report)
     if args.report is not None:
         parser.error('--report requires a self-test mode')
     application = QApplication([])

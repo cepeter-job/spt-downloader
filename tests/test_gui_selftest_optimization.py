@@ -96,4 +96,4 @@ def test_frozen_build_still_executes_gui_self_test_release_gate():
     tree = ast.parse(build)
     assert any(isinstance(node, ast.Constant) and node.value == '--self-test'
                for node in ast.walk(tree))
-    assert 'validate_report(data, python_profile)' in build
+    assert 'validate_qt_report(data, python_profile)' in build

@@ -421,6 +421,8 @@ refuses bundled Tcl/Tk. File names and main-push provenance stay the same.
 The package job opens the real Qt workspace at source, frozen build, and
 exact artifact readback. The checks verify wide Layout B, compact reflow,
 visible Stop, selection sorting and safe diagnostic logs with synthetic data.
+The build requires the source and frozen reports to match except for frozen
+mode and the bundled uv binary.
 The `qt-workspace-python<version>-<commit>-attempt<attempt>` artifact retains
 the source and readback reports. The separate worker bootstrap report still
 binds the EXE hash and artifact ID to cold setup, reuse and owned cancellation.

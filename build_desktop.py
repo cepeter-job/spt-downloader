@@ -151,7 +151,14 @@ def replay_executable(folder, report, python_profile):
         raise RuntimeError('Downloaded executable did not reproduce its frozen Qt report.')
 
 
-def build(output, python_profile='production'):
+def compare_source_report(path, frozen):
+    source = json.loads(path.read_text(encoding='utf-8'))
+    if (source.get('frozen') is not False or type(source.get('uv_bundled')) is not bool
+            or {**source, 'frozen': True, 'uv_bundled': True} != frozen):
+        raise RuntimeError('The source and frozen Qt self-test reports do not match.')
+
+
+def build(output, python_profile='production', *, source_report=None):
     uv_binary = prepare_build(python_profile)
     expected = python_version(python_profile)
     output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
@@ -163,6 +170,8 @@ def build(output, python_profile='production'):
     validate_qt_report(data, python_profile)
     if data['build_info'] != read_build_info(ROOT):
         raise RuntimeError('Frozen Qt self-test belongs to another build.')
+    if source_report is not None:
+        compare_source_report(source_report, data)
     data['build_profile'] = python_profile
     report.write_text(json.dumps(data, indent=2), encoding='utf-8')
     shutil.copy2(ROOT/'LICENSE',output/'LICENSE.txt')
@@ -183,18 +192,17 @@ def build(output, python_profile='production'):
         'Dependency worker memakai lock SHA-256 yang disertakan; Python sistem dan registry tidak diubah.\n'
         'Persiapan pertama memerlukan internet; ekspor membutuhkan akses intranet yang sah dan Edge/Chrome.\n'
         'Masukkan akun/sandi melalui Pengaturan; sandi disimpan di Windows Credential Manager.\n'
-        'Simpan pengaturan, lalu pilih Mulai unduh; login diverifikasi saat proses dimulai.\n'
-        'Lanjut unduh setelah Pencarian WP terverifikasi; CAPTCHA/MFA tetap diselesaikan manual.\n'
-        'NPWP harus tepat 16 digit ASCII; tahun pajak empat digit. Mulai menjalankan satu pekerjaan baca-saja.\n'
+        'Pilih WP dari Kasus Saya dan Tahun Pajak, lalu pilih Download SPT.\n'
         'Setelah inventaris, pilih SPT lalu klik Sedot SPT terpilih. Tidak ada pilihan otomatis.\n'
-        'Setelah detail SPT, MPN diambil otomatis menurut masa/tahun pajak detail, termasuk pembayaran pada tahun berikutnya.\n'
-        'Hasil memuat MPN_<tahun>.xlsx terpisah; kegagalan MPN membuat job PARTIAL.\n'
-        'resume.xlsx memakai template operator dan diperbarui setelah verifikasi scope; file SPT/MPN/PDF yang sudah ada memerlukan konfirmasi.\n'
-        'Periksa folder dan daftar SPT/MPN/PDF pada konfirmasi; setiap file disetujui diganti seluruhnya sesuai pilihan saat ini.\n'
+        'Untuk riwayat pembayaran, pilih Unduh MPN pada lingkup yang sama. Status Download SPT tidak mencakup MPN.\n'
+        'Hasil pembayaran ditulis ke MPN_<tahun>.xlsx; verifikasi statusnya pada pekerjaan Unduh MPN.\n'
+        'resume.xlsx diperbarui setelah verifikasi lingkup SPT; file hasil yang sudah ada memerlukan konfirmasi penggantian.\n'
+        'Periksa folder dan daftar file pada konfirmasi; file yang disetujui diganti sesuai pilihan saat ini.\n'
         'Jangan ganti mempertahankan file lama. Workbook masa lain tetap tersimpan; resume.xlsx mengindeks seluruh workbook dalam folder yang scope-nya terverifikasi.\n'
         'Selesaikan CAPTCHA/MFA dan halaman login yang belum dikenali secara manual di browser aplikasi.\n'
         'Stop mempertahankan checkpoint PARTIAL lokal; hanya proses browser milik aplikasi yang ditutup.\n'
-        'Hasil: folder Downloads\\NPWP - NAMA WP\\TAHUN PAJAK\\WAKTU EKSPOR. Simpan semua Excel bersama.\n'
+        'Hasil SPT dan MPN memakai folder tahun pajak terverifikasi, biasanya Downloads\\NPWP - NAMA WP\\TAHUN PAJAK.\n'
+        'Gunakan Folder hasil untuk membuka folder saat tombolnya tersedia. Simpan semua Excel bersama.\n'
         '100% berarti COMPLETE terverifikasi untuk pilihan yang dikonfirmasi. Pekerjaan parsial, terhalang, atau dibatalkan tidak dinyatakan berhasil.\n'
         'Diagnostik lokal: Pengaturan > Buka folder log. INFO default; SPT_LOG_LEVEL=DEBUG menambah detail tanpa data pajak.\n'
         'Executable belum bertanda tangan. Verifikasi build/sumber GitHub; jangan nonaktifkan Defender atau TLS.\n',
@@ -209,10 +217,13 @@ def main(argv=None):
     parser.add_argument('--python-profile', choices=tuple(PYTHON_PROFILES), default='production',
                         help='Profil build terverifikasi; kandidat belum mengubah default worker.')
     parser.add_argument('--replay-report', type=Path)
+    parser.add_argument('--source-report', type=Path)
     args=parser.parse_args(argv)
     if args.replay_report is None:
-        build(args.output, args.python_profile)
+        build(args.output, args.python_profile, source_report=args.source_report)
     else:
+        if args.source_report is not None:
+            parser.error('--source-report is only available when building')
         replay_executable(args.output, args.replay_report, args.python_profile)
 
 

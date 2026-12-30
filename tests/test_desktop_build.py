@@ -57,6 +57,19 @@ def test_readback_reopens_the_downloaded_exe_and_rejects_different_build(tmp_pat
         build.replay_executable(tmp_path, report_path, 'production')
 
 
+def test_source_and_frozen_reports_must_match(tmp_path):
+    frozen = qt_report()
+    source = {**frozen, 'frozen': False, 'uv_bundled': False}
+    path = tmp_path / 'source.json'
+    path.write_text(json.dumps(source), encoding='utf-8')
+    build = builder()
+    build.compare_source_report(path, frozen)
+    source['shiboken6'] = '6.12.0'
+    path.write_text(json.dumps(source), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='source and frozen'):
+        build.compare_source_report(path, frozen)
+
+
 def test_frozen_gate_accepts_complete_observed_chronological_sorting():
     builder().validate_report(report())
 

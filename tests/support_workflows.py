@@ -242,6 +242,11 @@ def _runs(step, *prefix):
     return any(command[:len(prefix)] == list(prefix) for command in _commands(step))
 
 
+def _desktop_build(step, *, replay=False):
+    return any(command[0] == 'build_desktop.py' and ('--replay-report' in command[1:]) == replay
+               for command in _commands(step) if command)
+
+
 def _action(step, name):
     return step.get('uses', '').split('@', 1)[0] == name
 
@@ -404,7 +409,10 @@ def validate_production(document):
     _inventory_command(inventory)
     identity_i, _ = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_artifact', 'build-info'))
     source_i, _ = _one(steps, lambda s: _runs(s, 'spt_qt.py', '--self-test'))
-    build_i, _ = _one(steps, lambda s: _runs(s, 'build_desktop.py') and not _runs(s, '--replay-report'))
+    build_i, build = _one(steps, _desktop_build)
+    assert _single_command(build) == [
+        'build_desktop.py', '--python-profile', '$env:PYTHON_PROFILE', '--output', 'dist',
+        '--source-report', '$env:RUNNER_TEMP/source-selftest.json']
     sbom_i, _ = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_sbom', 'create'))
     update_i, update_step = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_artifact', 'update-json'))
     assert _expression(update_step['if']) == "github.event_name=='push'&&github.ref=='refs/heads/main'"
@@ -422,7 +430,7 @@ def validate_production(document):
     assert _expression(readback['with']['artifact-ids']) == 'steps.upload.outputs.artifact-id'
     assert 'name' not in readback['with']
     verify_i, _ = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_artifact', 'verify'))
-    replay_i, replay = _one(steps, lambda s: _runs(s, 'build_desktop.py', '--replay-report'))
+    replay_i, replay = _one(steps, lambda s: _desktop_build(s, replay=True))
     assert _single_command(replay) == [
         'build_desktop.py', '--python-profile', '$env:PYTHON_PROFILE',
         '--output', '$env:RUNNER_TEMP/artifact-readback', '--replay-report',
@@ -594,7 +602,7 @@ def validate_windows_coverage(document):
         '--output', '$env:RUNNER_TEMP/coverage-proof']
     assert _expression(gate['env']['COVERAGE_BASE']) == "github.event.pull_request.base.sha||github.event.before||''"
     inventory_i, _ = _one(package, lambda s: s.get('id') == 'inventory')
-    build_i, _ = _one(package, lambda s: _runs(s, 'build_desktop.py'))
+    build_i, _ = _one(package, _desktop_build)
     assert inventory_i < gate_i < build_i
     for slot in ('serial', *(f'shard-{i}' for i in range(12))):
         download_i, download = _one(package, lambda s: s.get('id') == 'coverage-' + slot)

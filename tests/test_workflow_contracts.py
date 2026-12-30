@@ -53,6 +53,23 @@ def test_current_production_workflow_preserves_real_gate_and_artifact_order():
     contract().validate_production(production())
 
 
+@pytest.mark.parametrize('mutation', ['missing', 'duplicate', 'before-readback'])
+def test_qt_replay_must_run_once_after_artifact_verification(mutation):
+    workflow = production()
+    steps = workflow['jobs']['package']['steps']
+    replay = next(step for step in steps if '--replay-report' in step.get('run', ''))
+    if mutation == 'missing':
+        steps.remove(replay)
+    elif mutation == 'duplicate':
+        steps.insert(steps.index(replay), deepcopy(replay))
+    else:
+        readback = next(step for step in steps if 'artifact-ids' in step.get('with', {}))
+        steps.remove(replay)
+        steps.insert(steps.index(readback), replay)
+    with pytest.raises(AssertionError):
+        contract().validate_production(workflow)
+
+
 @pytest.mark.parametrize('permissions', [
     {'contents': 'write', 'actions': 'read'},
     {'contents': 'read', 'actions': 'write'},

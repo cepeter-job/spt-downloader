@@ -20,6 +20,26 @@ def test_launcher_self_test_opens_qt_layout_without_account_or_portal(qt, tmp_pa
     assert evidence['live_scrape'] is False
 
 
+@pytest.mark.parametrize('failure', ['layout', 'report'])
+def test_launcher_self_test_exits_without_dialog_or_private_paths(qt, tmp_path, monkeypatch, capsys, failure):
+    import spt_qt
+    from spt_desktop import qt_self_test
+
+    def unexpected_dialog(*args):
+        pytest.fail('An offline self-test must never open a startup error dialog')
+
+    monkeypatch.setattr(spt_qt.QMessageBox, 'critical', unexpected_dialog)
+    report = tmp_path / 'selftest.json'
+    if failure == 'layout':
+        monkeypatch.setattr(qt_self_test, '_check_layout', lambda *_: {'layout_b_wide': False})
+    else:
+        report.mkdir()
+
+    assert spt_qt.main(['--self-test', '--report', str(report)]) != 0
+    assert not report.is_file()
+    assert capsys.readouterr().err == 'Qt GUI self-test failed.\n'
+
+
 def test_inventory_filter_clears_consent_and_keeps_source_order(qt):
     from PySide6.QtCore import QItemSelectionModel
 

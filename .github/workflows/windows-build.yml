@@ -719,7 +719,9 @@ jobs:
       - name: Exercise the source GUI without accounts
         run: .venv/Scripts/python.exe spt_qt.py --self-test --report "$env:RUNNER_TEMP/source-selftest.json"
       - name: Build and exercise the frozen GUI
-        run: .venv/Scripts/python.exe build_desktop.py --python-profile "$env:PYTHON_PROFILE" --output dist
+        run: >-
+          .venv/Scripts/python.exe build_desktop.py --python-profile "$env:PYTHON_PROFILE"
+          --output dist --source-report "$env:RUNNER_TEMP/source-selftest.json"
       - name: Inventory the actual packaged native bytes and managed worker dependencies
         run: .venv/Scripts/python.exe -m scripts.ci_sbom create dist --python-version "$env:PYTHON_VERSION"
       - name: Create update.json only for a trusted main push
