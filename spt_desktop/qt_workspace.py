@@ -4,7 +4,7 @@ from datetime import date
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QBoxLayout, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -51,25 +51,16 @@ class _WorkspaceLayout:
         outer = QVBoxLayout(shell)
         outer.setContentsMargins(16, 12, 16, 12)
         outer.setSpacing(12)
-        heading = QHBoxLayout()
-        title = plain_label(copy_text('workspace.scope'))
-        font = title.font()
-        font.setPointSize(font.pointSize() + 6)
-        font.setBold(True)
-        title.setFont(font)
-        heading.addWidget(title, 1)
-        self.settings_button = action_button('settings.title', self.actions.get('settings'))
-        if 'settings' in self.actions:
-            heading.addWidget(self.settings_button)
-        outer.addLayout(heading)
+        self._build_scope(outer)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
         body_layout.setSpacing(12)
-        self._build_scope(body_layout)
         self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.columns.setSpacing(12)
         self._build_tools()
@@ -81,7 +72,25 @@ class _WorkspaceLayout:
         self.setCentralWidget(shell)
 
     def _build_scope(self, body):
-        layout = QGridLayout()
+        panel = QGroupBox(copy_text('workspace.scope'))
+        scope_layout = QVBoxLayout(panel)
+        heading = QHBoxLayout()
+        self.scope_summary = plain_label(copy_text('workspace.scope_unselected'))
+        font = self.scope_summary.font()
+        font.setPointSizeF(font.pointSizeF() + 3)
+        font.setBold(True)
+        self.scope_summary.setFont(font)
+        heading.addWidget(self.scope_summary, 1)
+        self.change_scope = action_button('workspace.change_scope', self._toggle_scope_editor)
+        heading.addWidget(self.change_scope)
+        self.settings_button = action_button('settings.title', self.actions.get('settings'))
+        if 'settings' in self.actions:
+            heading.addWidget(self.settings_button)
+        scope_layout.addLayout(heading)
+
+        self.scope_editor = QWidget()
+        layout = QGridLayout(self.scope_editor)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.case_picker = QComboBox()
         self.case_picker.setObjectName('workspace_case')
         self.case_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -104,8 +113,9 @@ class _WorkspaceLayout:
         layout.setColumnStretch(0, 1)
         self.case_warning = plain_label(copy_text('workspace.partial_cases'))
         self.case_warning.hide()
-        layout.addWidget(self.case_warning, 2, 0, 1, 3)
-        body.addLayout(layout)
+        scope_layout.addWidget(self.scope_editor)
+        scope_layout.addWidget(self.case_warning)
+        body.addWidget(panel)
 
     def _build_tools(self):
         tools = QWidget()
@@ -117,7 +127,11 @@ class _WorkspaceLayout:
         for index, (key, caption, label) in enumerate(row for row in DOWNLOADS if row[0] in self.actions):
             card = QGroupBox(copy_text(caption))
             content = QVBoxLayout(card)
+            content.addWidget(plain_label(copy_text(f'workspace.tool.{key}.description')))
             badge = plain_label()
+            font = badge.font()
+            font.setBold(True)
+            badge.setFont(font)
             content.addWidget(badge, 1)
             button = action_button(label, self.actions[key])
             content.addWidget(button)
@@ -128,15 +142,17 @@ class _WorkspaceLayout:
         if self.tool_buttons:
             layout.addWidget(section)
         self.editor_buttons = {}
-        for key, caption in EDITORS:
-            if key in self.actions:
-                button = action_button(caption, self.actions[key])
-                self.editor_buttons[key] = button
-                layout.addWidget(button)
+        editors = QGridLayout()
+        for index, (key, caption) in enumerate(row for row in EDITORS if row[0] in self.actions):
+            button = action_button(caption, self.actions[key])
+            self.editor_buttons[key] = button
+            editors.addWidget(button, *divmod(index, 2))
+        if self.editor_buttons:
+            layout.addLayout(editors)
         if 'upload' in self.actions:
             upload = QGroupBox(copy_text('tools.kkp_ews_upload'))
-            upload_layout = QVBoxLayout(upload)
-            upload_layout.addWidget(plain_label(copy_text('workspace.upload_notice')))
+            upload_layout = QHBoxLayout(upload)
+            upload_layout.addWidget(plain_label(copy_text('workspace.upload_notice')), 1)
             button = action_button('workspace.upload_prepare', self.actions['upload'])
             self.editor_buttons['upload'] = button
             upload_layout.addWidget(button)
@@ -150,25 +166,41 @@ class _WorkspaceLayout:
         self.output_path = QLineEdit(readOnly=True)
         self.output_path.setAccessibleName(copy_text('workspace.outputs'))
         layout.addWidget(self.output_path)
+        actions = QHBoxLayout()
         self.open_button = action_button('workspace.open', self.actions.get('open'))
         if 'open' in self.actions:
-            layout.addWidget(self.open_button)
+            actions.addWidget(self.open_button)
+        self.copy_path = action_button('workspace.copy_path', self.actions.get('copy_path', self._copy_path))
+        actions.addWidget(self.copy_path)
+        layout.addLayout(actions)
         layout.addStretch()
         self.columns.addWidget(self.folder_panel, 1)
 
     def _build_dock(self, outer):
         self.status = plain_label(copy_text('my_cases.idle'))
-        outer.addWidget(self.status)
-        dock = QHBoxLayout()
+        dock = QVBoxLayout()
+        dock.addWidget(self.status)
+        self.job_controls = QWidget()
+        controls = QHBoxLayout(self.job_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
         self.progress = QProgressBar()
         self.progress.setAccessibleName(copy_text('workspace.downloads'))
         self.progress.setValue(0)
-        dock.addWidget(self.progress, 1)
+        controls.addWidget(self.progress, 1)
         self.stop_button = action_button('action.stop', self.actions.get('stop'))
         if 'stop' in self.actions:
-            dock.addWidget(self.stop_button)
+            controls.addWidget(self.stop_button)
+        dock.addWidget(self.job_controls)
+        if 'logs' in self.actions:
+            dock.addWidget(action_button('workspace.open_logs', self.actions['logs']),
+                           alignment=Qt.AlignmentFlag.AlignRight)
         outer.addLayout(dock)
-        outer.addWidget(plain_label(copy_text('app.bugreport')))
+        contact = plain_label(copy_text('app.bugreport'))
+        font = contact.font()
+        font.setPointSize(12)
+        contact.setFont(font)
+        contact.setAlignment(Qt.AlignmentFlag.AlignRight)
+        outer.addWidget(contact)
 
 
 class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
@@ -177,6 +209,7 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
         self.actions = actions
         self._on_scope = on_scope
         self._active = False
+        self._stopping = False
         self._scoped = False
         self._folder = None
         self.results_generation = 0
@@ -204,8 +237,15 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
             self.case_picker.setCurrentIndex(selected)
         self._fill_years(year)
         self.case_warning.setVisible(partial)
-        self.set_job_state(active=self._active, scoped=selected >= 0 and bool(year),
-                           stopping=self._active and not self.stop_button.isEnabled())
+        self.set_job_state(active=self._active, scoped=selected >= 0 and self.year_picker.currentIndex() >= 0,
+                           stopping=self._stopping)
+
+    def _toggle_scope_editor(self):
+        editing = self.scope_editor.isHidden()
+        self.scope_editor.setVisible(editing)
+        self.change_scope.setText(copy_text('workspace.close_scope' if editing else 'workspace.change_scope'))
+        if editing:
+            self.case_picker.setFocus()
 
     def _fill_years(self, year=''):
         data = self.case_picker.currentData()
@@ -227,6 +267,8 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
         if not self._active and data is not None and index >= 0:
             self.invalidate_results()
             self._on_scope(data[0], self.year_picker.currentText())
+            if self._scoped:
+                self._update_scope_summary()
 
     def invalidate_results(self):
         self.results_generation += 1
@@ -245,14 +287,34 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
         self._enable_open()
 
     def _enable_open(self):
-        self.open_button.setEnabled(
-            'open' in self.actions and self._folder is not None and self._scoped and not self._active)
+        enabled = self._folder is not None and self._scoped and not self._active
+        self.open_button.setEnabled('open' in self.actions and enabled)
+        self.copy_path.setEnabled(enabled)
+
+    def _copy_path(self):
+        if self.copy_path.isEnabled():
+            QApplication.clipboard().setText(str(self._folder))
+
+    def _update_scope_summary(self):
+        text = (f'{self.case_picker.currentText()} · {self.year_picker.currentText()}' if self._scoped
+                else copy_text('workspace.scope_unselected'))
+        self.scope_summary.setText(text)
 
     def set_job_state(self, *, active, scoped, stopping):
         self._active = active
+        self._stopping = stopping
+        was_scoped = self._scoped
         if self._scoped and not scoped:
             self.invalidate_results()
         self._scoped = scoped
+        self._update_scope_summary()
+        if scoped and not was_scoped:
+            self.scope_editor.hide()
+            self.change_scope.setText(copy_text('workspace.change_scope'))
+        elif not scoped:
+            self.scope_editor.show()
+        self.change_scope.setVisible(scoped)
+        self.change_scope.setEnabled(scoped and not active)
         self.case_picker.setEnabled(bool(self.case_picker.count()) and not active)
         self.year_picker.setEnabled(self.case_picker.currentIndex() >= 0 and not active)
         self.settings_button.setEnabled('settings' in self.actions and not active)
@@ -262,4 +324,5 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
         for button in self.tool_buttons.values():
             button.setEnabled(scoped and not active)
         self.stop_button.setEnabled('stop' in self.actions and active and not stopping)
+        self.job_controls.setVisible(active)
         self._enable_open()

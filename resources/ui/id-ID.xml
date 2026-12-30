@@ -839,6 +839,9 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp_ews_upload.select_case">Pilih kasus EWS dari daftar My Task.</string>
   <string id="worker.consent.upload">Konfirmasi unggahan KKP EWS.</string>
   <string id="workspace.scope">Lingkup Pemeriksaan</string>
+  <string id="workspace.scope_unselected">Pilih kasus dan tahun pajak</string>
+  <string id="workspace.change_scope">Ganti lingkup…</string>
+  <string id="workspace.close_scope">Tutup pilihan lingkup</string>
   <string id="workspace.case">WP dari Kasus Saya</string>
   <string id="workspace.year">Tahun Pajak</string>
   <string id="workspace.partial_cases">Daftar kasus belum lengkap. Kasus yang sudah terverifikasi tetap dapat dipilih.</string>
@@ -846,11 +849,17 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.tool.spt">SPT</string>
   <string id="workspace.tool.faktur">Detail faktur</string>
   <string id="workspace.tool.kkp_ews">KKP EWS</string>
+  <string id="workspace.tool.spt.description">PPh 21/26, Unifikasi, PPN, dan PPh Badan</string>
+  <string id="workspace.tool.mpn.description">Pembayaran Accounting</string>
+  <string id="workspace.tool.faktur.description">Faktur penjual dan pembeli</string>
+  <string id="workspace.tool.kkp_ews.description">Berkas dari My Task EWS</string>
   <string id="workspace.outputs">Folder hasil</string>
   <string id="workspace.outputs_unverified">Folder hasil belum terverifikasi</string>
   <string id="workspace.upload_notice">Mengirim berkas ke Coretax. Periksa folder dan konfirmasi sebelum mengirim.</string>
   <string id="workspace.upload_prepare">Siapkan…</string>
   <string id="workspace.open">Buka folder hasil</string>
+  <string id="workspace.copy_path">Salin path</string>
+  <string id="workspace.open_logs">Buka folder log</string>
   <string id="workspace.result.missing">Belum ada hasil</string>
   <string id="workspace.result.unverified">Belum terverifikasi</string>
   <string id="workspace.result.receipt">Hasil pilihan terverifikasi</string>
