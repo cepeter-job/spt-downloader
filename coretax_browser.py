@@ -293,8 +293,9 @@ OWNED_PILOT_LABEL_TEXT_JS = r'''owner => {
  // query. A negative result is a pilot proof, never a click permission.
  const firstAbsence=owner.querySelector(
    '.p-paginator-first:not([disabled]):not(.p-disabled)')===null;
- return {text:label ? label.innerText : '', first_absent:firstAbsence,
-         renderer_ms:performance.now()-started};
+ return {text:label ? label.innerText : '', present:label!==null,
+         paginator:owner.querySelector('.p-paginator')!==null,
+         first_absent:firstAbsence, renderer_ms:performance.now()-started};
 }'''
 
 # Only the no-First 500-row pilot path may reuse its observed negative lookup.
@@ -786,7 +787,9 @@ def _table_reports_no_rows(container, check):
     return bool(re.search(r'(?:dari|of)\s+0\s', total_text, re.I))
 
 
-def _enforce_page_size_cap(container, max_page_size, check):
+def _enforce_page_size_cap(container, max_page_size, check, enforce=True):
+    if not enforce:
+        return
     current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
     check()
     if not current:
@@ -845,12 +848,10 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
             _overlay_wait(page, deadline, check_cancel)
         else:
             wait_idle(page, timeout_ms=TABLE_OVERLAY_TIMEOUT_MS)
-        return True
     else:
         page.keyboard.press('Escape')
-        if enforce_cap:
-            _enforce_page_size_cap(container, max_page_size, check)
-    return False
+    _enforce_page_size_cap(container, max_page_size, check, enforce_cap)
+    return bool(numeric)
 
 
 def _click_table_paginator(control, container, check_cancel):
@@ -1175,12 +1176,13 @@ def _observe_dom_rpc_delay(owner, selector, *, stage, ordinal, max_page_size,
 
 
 def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100,
-                  on_page_progress=None):
+                  on_page_progress=None, pin_ownership=False):
     """Baca tabel dengan Stop, batas halaman dan batas waktu satu tabel."""
     with ExitStack() as resources:
         result = _capture_table(page, table, ordinal, max_pages, check_cancel,
                                 max_page_size=max_page_size, resources=resources,
-                                on_page_progress=on_page_progress)
+                                on_page_progress=on_page_progress,
+                                pin_ownership=pin_ownership)
     # Disposal is allowed during Stop, but must not authorize a successful
     # return (or another capture probe) if cancellation arrived during it.
     _check_cancel(check_cancel)
@@ -1199,13 +1201,15 @@ def _dispose_table_handle(handle):
 
 
 def _table_pilot_guard(container_handle, ordinal, max_page_size, pre_read_deadline,
-                       check_cancel, passive_rpc_slots, host_cpu_slots):
+                       check_cancel, passive_rpc_slots, host_cpu_slots, *,
+                       enforce_selected=False):
     guard_started = _diagnostic_clock()
     pilot_absence_proved = False
     pilot_selected = None
+    pilot_paginated = False
     try:
         _require_deadline(pre_read_deadline, check_cancel)
-        if max_page_size >= 250:
+        if max_page_size >= 250 or enforce_selected:
             # A previously selected larger page must not bypass the pilot limit.
             # Resolve the same displayed label from the held paginator owner
             # in one browser RPC (not query_selector + remote inner_text).
@@ -1218,21 +1222,25 @@ def _table_pilot_guard(container_handle, ordinal, max_page_size, pre_read_deadli
                         timing['renderer_ms'] = label_read.get('renderer_ms')
             # The result is only a bounded structural label, never business
             # data or capture authority. Unexpected shapes fail closed.
-            with _timed_first_page_operation('pilot_label_text', ordinal, max_page_size):
-                if type(label_read) is not dict or type(label_read.get('text')) is not str:
-                    raise RuntimeError('L3-B page size exceeds inspected pilot limit')
-                selected = label_read['text'].strip()
-            if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
+            if type(label_read) is not dict:
                 raise RuntimeError('L3-B page size exceeds inspected pilot limit')
-            pilot_selected = selected
-            # Only the admitted 500-row branch may reuse the read-only
-            # negative First result; a positive result uses the old guarded
-            # Python lookup + click path without extra browser dispatches.
-            pilot_absence_proved = (max_page_size >= 500 and int(selected) == 500
-                                    and label_read.get('first_absent') is True)
-        return False, pilot_absence_proved, pilot_selected
+            pilot_paginated = label_read.get('paginator') is True
+            if max_page_size >= 250 or (pilot_paginated and label_read.get('present') is True):
+                with _timed_first_page_operation('pilot_label_text', ordinal, max_page_size):
+                    if type(label_read.get('text')) is not str:
+                        raise RuntimeError('L3-B page size exceeds inspected pilot limit')
+                    selected = label_read['text'].strip()
+                if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
+                    raise RuntimeError('L3-B page size exceeds inspected pilot limit')
+                pilot_selected = selected
+                # Only the admitted 500-row branch may reuse the read-only
+                # negative First result; a positive result uses the old guarded
+                # Python lookup + click path without extra browser dispatches.
+                pilot_absence_proved = (max_page_size >= 500 and int(selected) == 500
+                                        and label_read.get('first_absent') is True)
+        return False, pilot_absence_proved, pilot_selected, pilot_paginated
     except _DeadlineExpired:
-        return True, pilot_absence_proved, pilot_selected
+        return True, pilot_absence_proved, pilot_selected, pilot_paginated
     finally:
         _record_large_table_reset('pilot_guard', guard_started, ordinal, max_page_size, 1)
 
@@ -1397,7 +1405,8 @@ def _table_previous_rewind(page, container_handle, ordinal, max_page_size, max_p
                                   rewind_clicks[0])
 
 
-def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources,
+                           pin_ownership=False):
     _check_cancel(check_cancel)
     capture_started = time.monotonic()
     # One absolute ceiling governs both phases; each phase gets its own
@@ -1448,9 +1457,9 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
         _record_large_table_reset('size_action', size_started, ordinal, max_page_size, 1)
     if observer is not None:
         observer.emit('size_complete')
-    pilot_expired, pilot_absence_proved, pilot_selected = _table_pilot_guard(
+    pilot_expired, pilot_absence_proved, pilot_selected, pilot_paginated = _table_pilot_guard(
         container_handle, ordinal, max_page_size, pre_read_deadline, check_cancel,
-        passive_rpc_slots, host_cpu_slots)
+        passive_rpc_slots, host_cpu_slots, enforce_selected=pin_ownership)
     preparation_expired = pilot_expired
     first_expired = _table_first_page_reset(
         page, container_handle, ordinal, max_page_size, pre_read_deadline,
@@ -1475,7 +1484,7 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
         _record_preparation_overrun(preparation_started)
         return None
     return (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
-            pilot_absence_proved, pilot_selected)
+            pilot_absence_proved, pilot_selected, pilot_paginated)
 
 
 def _capture_table_initial(table, container_handle, ordinal, max_page_size,
@@ -1930,10 +1939,11 @@ def _finalize_table_result(result, container_handle, capture_deadline, check_can
 
 
 def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_size,
-                                  passive_rpc_slots, resources, capture_deadline, check_cancel):
+                                  passive_rpc_slots, resources, capture_deadline, check_cancel,
+                                  *, pin_ownership=False, pilot_paginated=False):
     cursor = None
     cursor_started = 0.0
-    if max_page_size >= 250 and result['complete']:
+    if (max_page_size >= 250 or (pin_ownership and pilot_paginated)) and result['complete']:
         # No cursor is created when the initial snapshot already failed its
         # deadline: the extra browser RPC would buy nothing.
         _check_cancel(check_cancel)
@@ -2004,13 +2014,14 @@ def _capture_table_apply_initial_budget(result, capture_deadline, first_read_ms)
 
 
 def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources,
-                   on_page_progress=None):
+                   on_page_progress=None, pin_ownership=False):
     prepared = _prepare_table_capture(
-        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
+        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources,
+        pin_ownership=pin_ownership)
     if prepared is None:
         return _empty_partial_table(ordinal)
     (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
-     pilot_absence_proved, pilot_selected) = prepared
+     pilot_absence_proved, pilot_selected, pilot_paginated) = prepared
     capture_deadline = min(capture_ceiling,
                            time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
     result, first_read_ms = _capture_table_initial(
@@ -2025,7 +2036,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     # Only meaningful when a cursor exists; set immediately before creation.
     cursor, cursor_started = _capture_table_prepare_cursor(
         container_handle, result, ordinal, max_page_size, passive_rpc_slots,
-        resources, capture_deadline, check_cancel)
+        resources, capture_deadline, check_cancel, pin_ownership=pin_ownership,
+        pilot_paginated=pilot_paginated)
     _capture_table_notify_progress(result, on_page_progress, check_cancel)
     while True:
         _check_cancel(check_cancel)
@@ -2763,7 +2775,7 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
     try:
         if _recover_l9_dom_table(page, table, structure, check_cancel):
             retry = capture_table(page, table, ordinal, max_pages, check_cancel=check_cancel,
-                                  max_page_size=max_page_size)
+                                  max_page_size=max_page_size, pin_ownership=True)
             if table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure:
                 retry['source_structure'] = structure
                 if _l9_dom_count_matches(retry, expected):
@@ -2849,7 +2861,8 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                     try:
                         captured = capture_table(page, table, i + 1, max_pages, check_cancel=check_cancel,
                                                  max_page_size=max_page_size,
-                                                 on_page_progress=table_progress)
+                                                 on_page_progress=table_progress,
+                                                 pin_ownership=True)
                     finally:
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),

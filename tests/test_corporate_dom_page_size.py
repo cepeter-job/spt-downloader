@@ -231,6 +231,57 @@ def test_detail_cap_50_refuses_unbounded_current_ui_option(page):
     assert page.locator('.p-dropdown-items').is_hidden()
 
 
+def test_detail_route_change_on_next_keeps_first_50_rows_and_no_second_click(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=100)
+    page.evaluate("""() => {
+        const next = document.querySelector('.p-paginator-next');
+        const advance = next.onclick;
+        next.onclick = () => {
+            history.replaceState({}, '', '#different-document-route');
+            advance();
+        };
+    }""")
+    table = captured_table(capture(page))
+    assert not table['complete']
+    assert table['warning'] == 'Table ownership or uniqueness changed during pagination'
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 50
+    assert table['source_total'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(50)] + [['TOTAL', '0']]
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [50], 'moves': 1, 'size': 50, 'at': 1}
+
+
+def test_detail_ignored_size_click_refuses_oversized_selection_before_snapshot(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=500)
+    page.evaluate("""() => {
+        const options = document.querySelector('.p-dropdown-items');
+        options.querySelectorAll('li').forEach(li => {
+            li.onclick = () => { options.hidden = true; };
+        });
+    }""")
+    result = capture(page)
+    assert result['sections'][0]['tables'] == []
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 0, 'size': 500, 'at': 0}
+    assert page.locator('.p-dropdown-items').is_hidden()
+
+
+def test_detail_1000_only_fixture_fails_closed_without_size_change_or_rows(page):
+    fixture(page, total=601, sizes=(1000,), selected=1000)
+    result = capture(page)
+    assert result['sections'][0]['tables'] == []
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 0, 'size': 1000, 'at': 0}
+    assert page.locator('.p-dropdown-items').is_hidden()
+
+
 @pytest.mark.parametrize('override', [
     {'component': 'unknown-grid'},
     {'caption': 'OTHER GROUP'},

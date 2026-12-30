@@ -45,13 +45,15 @@ def test_pagination_uses_largest_supported_page_size(browser):
         page = context.new_page()
         page.set_content(HTML)
         page.evaluate('''() => {
+          const picker=document.createElement('div'); picker.className='p-paginator-rpp-options';
+          const label=document.createElement('span'); label.className='p-dropdown-label'; label.textContent='10';
           const trigger=document.createElement('div'); trigger.className='p-dropdown-trigger'; trigger.textContent='page size';
           trigger.onclick=()=>{
             let list=document.createElement('ul'); list.className='p-dropdown-items';
             [10,25,50].forEach(n=>{let li=document.createElement('li'); li.textContent=n; li.onclick=()=>{
-              document.body.dataset.chosen=String(n); list.remove();
+              document.body.dataset.chosen=String(n); label.textContent=String(n); list.remove();
             }; list.appendChild(li);}); document.body.appendChild(list);
-          }; document.querySelector('.p-paginator').appendChild(trigger);
+          }; picker.append(label,trigger); document.querySelector('.p-paginator').appendChild(picker);
         }''')
         result = driver.capture_detail(page, max_pages=5)
         assert page.locator('body').get_attribute('data-chosen') == '50', 'Largest supported UI page size was not selected'
