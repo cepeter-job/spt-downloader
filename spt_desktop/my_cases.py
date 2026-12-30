@@ -24,6 +24,8 @@ _CASE_TYPE = 'Pemeriksaan Lengkap di KPP'
 _CASE_STATUS = 'In Progress'
 _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
 _NEXT = 'csm-my-cases-list-grid p-paginator button.p-paginator-next'
+_REFRESH = 'csm-my-cases-list-grid button:has(span.pi-refresh)'
+_AUTO_REQUEST_GRACE_MS = 1_500
 _TIMEOUT_MS = 12_000
 _MAX_PAGE_BYTES = 1024 * 1024
 _REQUEST_TAG = 'SPT-CASE/1 '
@@ -136,6 +138,28 @@ def _embedded_json(value):
     return result
 
 
+def _embedded_items(raw):
+    if not isinstance(raw, str):
+        raise MyCasesError('Invalid embedded case form data')
+    data = _decode_case_json(raw)
+    if isinstance(data, dict):
+        items = data.get('Items')
+    elif isinstance(data, list):
+        items = data
+    else:
+        raise MyCasesError('Invalid embedded case form object')
+    return items if isinstance(items, list) else None
+
+
+def _item_period_years(value):
+    form_raw = value.get('FormData')
+    if isinstance(form_raw, str):
+        form = _embedded_json(form_raw)
+        return filter(None, [_tax_year_from_period_code(form.get('TaxPeriodCode'))])
+    return filter(None, (_tax_year_from_period_code(value.get(field))
+                         for field in ('StartTaxablePeriod', 'EndTaxablePeriod')))
+
+
 def _extract_case_years(processing_rows):
     years = set()
     if not isinstance(processing_rows, list):
@@ -143,21 +167,14 @@ def _extract_case_years(processing_rows):
     for request in processing_rows:
         if not isinstance(request, dict) or not request.get('Data'):
             continue
-        data = _embedded_json(request['Data'])
-        items = data.get('Items')
-        if not isinstance(items, list):
+        items = _embedded_items(request['Data'])
+        if items is None:
             continue
         for item in items:
             if not isinstance(item, dict) or not isinstance(item.get('Value'), str):
                 continue
             value = _embedded_json(item['Value'])
-            form_raw = value.get('FormData')
-            if not isinstance(form_raw, str):
-                continue
-            form = _embedded_json(form_raw)
-            year = _tax_year_from_period_code(form.get('TaxPeriodCode'))
-            if year:
-                years.add(year)
+            years.update(_item_period_years(value))
     return sorted(years)
 
 
@@ -360,7 +377,7 @@ def _split_tagged_request(raw):
         raise MyCasesError('Case list request has no bounded local marker')
     marker, _, original = raw.partition(b'\n')
     match = re.fullmatch(
-        re.escape(_REQUEST_TAG.encode('ascii')) + rb'([a-f0-9-]{36}) ([a-f0-9]{32})? ([A-Za-z0-9_.:-]{0,128})',
+        re.escape(_REQUEST_TAG.encode('ascii')) + rb'([a-f0-9-]{36}) ([a-f0-9]{32})? ([A-Za-z0-9_.:/+=-]{0,128})',
         marker)
     if match is None or not original:
         raise MyCasesError('Invalid case list request marker')
@@ -430,6 +447,8 @@ class _CaseGrid:
     def on_navigation(self, frame):
         if frame != self.page.main_frame:
             return
+        if self.committed and frame.url == _PAGE_URL:
+            return
         if self.committed or frame.url != _PAGE_URL:
             self.invalid = True
         self.committed = True
@@ -484,6 +503,14 @@ class _CaseGrid:
             with suppress(PlaywrightError):
                 route.abort()
 
+    def _request_first_page(self):
+        deadline = time.monotonic() + _AUTO_REQUEST_GRACE_MS / 1000
+        while self.held is None and time.monotonic() < deadline:
+            self.check()
+            self.page.wait_for_timeout(25)
+        if self.held is None:
+            self.page.locator(_REFRESH).click(timeout=_TIMEOUT_MS)
+
     def _wait_for_request(self):
         deadline = time.monotonic() + _TIMEOUT_MS / 1000
         while self.held is None:
@@ -502,6 +529,7 @@ class _CaseGrid:
                 self.page.goto(_PAGE_URL, wait_until='domcontentloaded', timeout=_TIMEOUT_MS)
                 self.check()
                 self.document = self.page.evaluate_handle('() => document')
+                self._request_first_page()
             else:
                 self.check_document()
                 self.page.locator(_NEXT).click(timeout=_TIMEOUT_MS)

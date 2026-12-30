@@ -117,6 +117,17 @@ def test_processing_period_code_projects_year_and_skips_absent_forms():
 
     assert cases._extract_case_years(detail_rows) == ["2024", "2025"]
 
+    audit_rows = [
+        {"Data": json.dumps([
+            {"Value": json.dumps({"StartTaxablePeriod": "01012025",
+                                  "EndTaxablePeriod": "12122025"})},
+            {"Value": json.dumps({"StartTaxablePeriod": "01012024",
+                                  "EndTaxablePeriod": "31122024"})},
+            {"Value": json.dumps({"StartTaxablePeriod": "2025"})},
+        ])},
+    ]
+    assert cases._extract_case_years(audit_rows) == ["2024", "2025"]
+
 
 def test_case_row_validation_allows_blank_year_but_rejects_bad_year():
     from spt_desktop.interaction import validate_my_case_row
@@ -372,6 +383,69 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, m
         ["0000000000001234", "Synthetic Taxpayer", "2025", f"TEST-{i:03d}", "Synthetic step"]
         for i in range(11)
     ]
+
+
+@pytest.mark.parametrize("transport", ["fetch", "xhr"])
+def test_refresh_clicks_grid_refresh_and_keeps_same_url_navigation(browser, transport):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    seen = []
+    with isolated_context(browser) as context:
+        context.add_cookies([{"url": cases.CORETAX_ORIGIN, "name": "synthetic_session",
+                              "value": "owned", "httpOnly": True, "secure": True}])
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button"><span class="pi pi-refresh"></span></button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    history.replaceState(null, '', location.href);
+                    document.querySelector('button').onclick = () => {
+                        const headers = {'Content-Type': 'application/json',
+                                         'X-Correlation-Id': '59954048.wnma+0b/0=',
+                                         'Authorization': 'Bearer synthetic'};
+                        const body = JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                                     Filters: [], LanguageId: 'id-ID'});
+                        if (TRANSPORT === 'fetch') {
+                            fetch('/casemanagement/api/caselist/mycases',
+                                  {method: 'POST', headers, body}).catch(() => {});
+                            return;
+                        }
+                        const xhr = new XMLHttpRequest();
+                        xhr.open('POST', '/casemanagement/api/caselist/mycases');
+                        for (const [name, value] of Object.entries(headers))
+                            xhr.setRequestHeader(name, value);
+                        xhr.send(body);
+                    };
+                    </script>
+                """.replace("TRANSPORT", json.dumps(transport)))
+            elif request.url == cases._PROCESSING_LIST_URL:
+                body = request.post_data_json
+                form_data = json.dumps({"TaxType": "ICT_RCIT", "TaxPeriodCode": "01122025"})
+                value = json.dumps({"FormData": form_data})
+                data = json.dumps({"Items": [{"Key": "synthetic", "Value": value}]})
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "TotalRecords": 1,
+                    "Data": [{"ProcessingRequestIdentifier": "synthetic-pr",
+                              "CaseAggregateIdentifier": body["CaseIdentifier"], "Data": data}],
+                }})
+            elif request.url == cases._LIST_URL:
+                seen.append((request.post_data_json, request.all_headers().get("x-correlation-id")))
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        result = cases._read_live(page, lambda: None)
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "2025", "TEST-001", "Synthetic step"]]}
+    assert seen == [(cases._filtered_body(0), "59954048.wnma+0b/0=")]
 
 
 def test_refresh_refuses_processing_response_for_another_case(browser):
