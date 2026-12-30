@@ -2981,7 +2981,20 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
                        'processed': processed, 'total': 3})
     assert reminders == expected_reminders
     root.update()
-    assert dialog._choice_tabs.winfo_viewable() and dialog.preview.winfo_viewable()
+    assert dialog._choice_tabs.winfo_viewable()
+    table = dialog.preview.master
+    results = table.master
+    panes = results.master
+    layout = {
+        name: (widget.winfo_geometry(), widget.winfo_ismapped(),
+               widget.winfo_reqwidth(), widget.winfo_reqheight())
+        for name, widget in (
+            ('window', dialog), ('case field', url_entry.master), ('body', panes.master),
+            ('panes', panes), ('choices', dialog._choice_tabs), ('results', results),
+            ('table', table), ('preview', dialog.preview),
+        )
+    }
+    assert dialog.preview.winfo_viewable(), (layout, panes.sashpos(0))
     assert dialog.preview.winfo_rootx() >= dialog._choice_tabs.winfo_rootx() + dialog._choice_tabs.winfo_width()
     assert dialog.preview['displaycolumns'][0] == 'status'
     assert bool(dialog.retry.winfo_ismapped()) is retry_visible
@@ -3448,7 +3461,7 @@ def test_kkp_empty_url_inline_validation_precedes_other_choices(window, monkeypa
     getattr(dialog, button_name).invoke()
     root.update()
     assert dialog.url_error.winfo_ismapped()
-    assert dialog.url_error.cget('text') == 'isi url komponen disematkan dulu'
+    assert dialog.url_error.cget('text') == copy_text('kkp.error.url_empty')
     assert str(dialog.url_error.cget('foreground')) == '#b91c1c'
     assert dialog.settings[0].instate(['invalid'])
     assert not starts and not warnings and not controller.active
