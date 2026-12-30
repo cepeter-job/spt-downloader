@@ -3,6 +3,7 @@ from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 from spt_desktop import diagnostics
 import hashlib
+from itertools import islice
 import os
 from pathlib import Path
 import re
@@ -142,15 +143,20 @@ def _scope_receipt(path, npwp, year, *, reader=locked_file):
             workbook.close()
 
 
-def _year_receipts(folder, npwp, year, *, read_receipt=_scope_receipt):
+def _year_receipts(folder, npwp, year, *, read_receipt=_scope_receipt, entry_limit=None):
     """Read all recognizable receipts without modifying any historical run."""
     folder = _safe_path(folder)
     if not folder.exists():
         return []
     if not folder.is_dir():
         raise ValueError('Invalid Downloads taxpayer year directory')
+    entries = folder.iterdir()
+    if entry_limit is not None:
+        entries = list(islice(entries, entry_limit + 1))
+        if len(entries) > entry_limit:
+            raise ValueError('Taxpayer year directory exceeds the evidence scan limit')
     receipts = [folder / 'resume.xlsx']
-    receipts.extend(child / 'resume.xlsx' for child in sorted(folder.iterdir(), reverse=True)
+    receipts.extend(child / 'resume.xlsx' for child in sorted(entries, reverse=True)
                     if SPT_EXPORT_FOLDER.fullmatch(child.name))
     result = []
     for receipt in receipts:
