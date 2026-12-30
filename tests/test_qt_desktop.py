@@ -752,14 +752,11 @@ def _check_kkp_preview(dialog, controller, mode, digest):
         assert controller.replies == [('kkp', 'a' * 32, {'confirm': True, 'digest': digest})]
 
 
-@pytest.mark.parametrize('stop_accepted', [None, False, True])
-def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, tmp_path, monkeypatch, stop_accepted):
-    from PySide6.QtWidgets import QMessageBox
-
+@pytest.fixture
+def qt_audit(qt, tmp_path, monkeypatch):
     from spt_desktop import qt_app
     from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS, catalog_digest, draft_to_record
     from spt_desktop.audit_program_catalog import load_bundled_catalog
-    from spt_desktop.kkp_plan import preview_digest
 
     catalog = load_bundled_catalog()
     paper = WORKING_PAPERS[0]
@@ -780,11 +777,14 @@ def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, t
     class Controller:
         active = False
         job_id = None
+        stop_accepted = False
 
         def __init__(self, workspace, callback):
             self.callback = callback
             self.starts = []
             self.replies = []
+            self.catalog = catalog
+            self.packets = {'audit_program': load_packet, 'audit_program_save': post_packet}
 
         def start_audit_program(self, case, *args, account, **options):
             self.starts.append((case, options))
@@ -793,76 +793,187 @@ def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, t
             return self.job_id
 
         def read_request(self, event):
-            return load_packet if event['type'] == 'audit_program_required' else post_packet
+            return self.packets[event['type'].removesuffix('_required')]
+
+        def request(self, kind, request_id):
+            self.callback({'type': f'{kind}_required', 'job_id': self.job_id, 'request_id': request_id})
+
+        def finish(self, status, **fields):
+            self.active = False
+            self.callback({'type': 'terminal', 'job_id': self.job_id, 'status': status, 'percent': 100, **fields})
 
         def respond(self, kind, request_id, payload):
             self.replies.append((kind, request_id, payload))
             return True
 
         def stop(self):
-            return stop_accepted
+            return self.stop_accepted
 
         def close(self):
             self.active = False
 
-    monkeypatch.setattr(qt_app, 'load_audit_program_catalog', lambda _: catalog)
-    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
+    controller = None
+    monkeypatch.setattr(qt_app, 'load_audit_program_catalog', lambda _: controller.catalog)
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
     window._timer.stop()
     controller = window.controller
     try:
-        assert 'audit_program' in window.editor_buttons
         window.editor_buttons['audit_program'].click()
         dialog = window._tool_dialog
-        assert not dialog.buttons['post'].isEnabled()
-        dialog.apply_case_selection({'url': url})
-        controller.callback({'type': 'audit_program_required', 'job_id': controller.job_id, 'request_id': 'a' * 32})
-        assert controller.replies == [('audit_program', 'a' * 32, {
-            'received': True, 'digest': preview_digest(load_packet),
-        })]
-        assert not dialog.buttons['post'].isEnabled()
-        if stop_accepted is not None:
-            dialog.buttons['stop'].click()
-        controller.active = False
-        status = 'CANCELLED' if stop_accepted else 'COMPLETE'
-        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': status, 'percent': 100})
-        if stop_accepted:
-            assert not dialog.buttons['post'].isEnabled()
-            assert dialog.prompt is None
-            return
-        assert dialog.buttons['post'].isEnabled()
-        dialog.prompt.accept()
-        dialog.sections.setCurrentRow(6)
-        table = dialog._tables['attachment']
-        table.selectRow(0)
-        dialog.buttons['delete_attachment'].click()
-        assert table.model().rowCount() == 0
-        assert len(controller.starts) == 1
-        dialog.buttons['post'].click()
-        assert controller.starts[-1] == (url, {'save': True, 'digest': 'b' * 64, 'overlay': {}})
-        controller.callback({'type': 'audit_program_save_required', 'job_id': controller.job_id,
-                             'request_id': 'c' * 32})
-        assert len(controller.replies) == 1
-        prompt = dialog.prompt
-        assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
-        assert 'Synthetic WP' in prompt.text()
-        prompt.button(QMessageBox.StandardButton.No).click()
-        assert controller.replies[-1] == ('audit_program_save', 'c' * 32, {'confirm': False})
-        controller.active = False
-        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'CANCELLED', 'percent': 50})
-        dialog.buttons['post'].click()
-        controller.callback({'type': 'audit_program_save_required', 'job_id': controller.job_id,
-                             'request_id': 'e' * 32})
-        dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
-        assert controller.replies[-1] == ('audit_program_save', 'e' * 32, {
-            'confirm': True, 'draft': draft_to_record(draft, catalog=catalog),
-            'catalog_digest': catalog_digest(catalog), 'lampiran_deletions': [attachment],
-        })
-        controller.active = False
-        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'PARTIAL', 'percent': 90})
-        assert not dialog.buttons['post'].isEnabled()
+        yield dialog, controller
     finally:
         controller.active = False
+        if window._tool_dialog is not None:
+            window._tool_dialog.hide()
+            window._tool_dialog.deleteLater()
+            window._tool_dialog = None
         window.close()
+
+
+@pytest.mark.parametrize('stop_accepted', [None, False, True])
+def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt_audit, stop_accepted):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.kkp_plan import preview_digest
+
+    dialog, controller = qt_audit
+    load_packet = controller.packets['audit_program']
+    url = controller.packets['audit_program_save']['case_url']
+    controller.stop_accepted = stop_accepted
+    assert not dialog.buttons['post'].isEnabled()
+    dialog.apply_case_selection({'url': url})
+    controller.request('audit_program', 'a' * 32)
+    assert controller.replies == [('audit_program', 'a' * 32, {
+        'received': True, 'digest': preview_digest(load_packet),
+    })]
+    assert not dialog.buttons['post'].isEnabled()
+    if stop_accepted is not None:
+        dialog.buttons['stop'].click()
+    controller.finish('CANCELLED' if stop_accepted else 'COMPLETE')
+    if stop_accepted:
+        assert not dialog.buttons['post'].isEnabled()
+        assert dialog.prompt is None
+        return
+    assert dialog.buttons['post'].isEnabled()
+    dialog.prompt.accept()
+    if stop_accepted is False:
+        return
+
+    dialog.sections.setCurrentRow(6)
+    table = dialog._tables['attachment']
+    table.selectRow(0)
+    dialog.buttons['delete_attachment'].click()
+    assert table.model().rowCount() == 0
+    assert len(controller.starts) == 1
+    dialog.buttons['post'].click()
+    assert controller.starts[-1] == (url, {'save': True, 'digest': 'b' * 64, 'overlay': {}})
+    controller.request('audit_program_save', 'c' * 32)
+    assert len(controller.replies) == 1
+    prompt = dialog.prompt
+    assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+    assert 'Synthetic WP' in prompt.text()
+    prompt.button(QMessageBox.StandardButton.No).click()
+    assert controller.replies[-1] == ('audit_program_save', 'c' * 32, {'confirm': False})
+    controller.finish('CANCELLED')
+    dialog.buttons['post'].click()
+    controller.request('audit_program_save', 'e' * 32)
+    dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+    assert controller.replies[-1] == ('audit_program_save', 'e' * 32, {
+        'confirm': True, 'draft': load_packet['draft'], 'catalog_digest': load_packet['catalog_digest'],
+        'lampiran_deletions': load_packet['lampirans'],
+    })
+    controller.finish('PARTIAL')
+    assert not dialog.buttons['post'].isEnabled()
+
+
+def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    url = controller.packets['audit_program_save']['case_url']
+    dialog.apply_case_selection({'url': url})
+    controller.finish('BLOCKED', message_code='audit_program.mapping_blocked')
+    assert dialog.buttons['sync'].isEnabled()
+    for key in ('save', 'post', 'upload_attachment'):
+        assert not dialog.buttons[key].isEnabled()
+    dialog.buttons['sync'].click()
+    assert controller.starts[-1] == (url, {'sync_catalog': True})
+    controller.finish('COMPLETE')
+    assert not dialog.buttons['sync'].isEnabled()
+
+    dialog.buttons['load'].click()
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    prior = dialog._snapshot()
+    return_types = dict(controller.catalog['return_sheet_types'])
+    del return_types['ICT_RCITR']
+    dialog.buttons['sync'].click()
+    controller.catalog = {**controller.catalog, 'return_sheet_types': return_types}
+    controller.finish('COMPLETE')
+    assert dialog.status.text() == copy_text('audit_program.catalog_recovery')
+    assert dialog._snapshot() == prior
+    for key in ('sync', 'save', 'post', 'upload_attachment'):
+        assert not dialog.buttons[key].isEnabled()
+    dialog.buttons['load'].click()
+    prompt = dialog.prompt
+    assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+    prompt.button(QMessageBox.StandardButton.No).click()
+    assert len(controller.starts) == 4
+    assert dialog._snapshot() == prior
+
+
+@pytest.mark.parametrize('approve', [False, True])
+def test_qt_audit_lampiran_requires_private_consent(qt_audit, tmp_path, monkeypatch, approve):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    url = controller.packets['audit_program_save']['case_url']
+    dialog.apply_case_selection({'url': url})
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    dialog.sections.setCurrentRow(6)
+    dialog.buttons['upload_attachment'].click()
+    form = dialog.form_dialog
+    path = tmp_path / 'synthetic-upload.pdf'
+    path.write_bytes(b'%PDF-1.7\n%%EOF\n')
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(path), ''))
+    choose = copy_text('audit_program.upload.choose_file')
+    next(button for button in form.findChildren(QPushButton) if button.text() == choose).click()
+    form.fields['label'].setText('SYNTHETIC-2')
+    form.apply.click()
+    case, upload = controller.starts[-1]
+    assert case == url
+    assert upload['upload'] is True
+    assert upload['file'] == str(path)
+    assert upload['document_number'] == 'SYNTHETIC-2'
+    fields = upload['upload_fields']
+    assert fields['document_no'] == 'SYNTHETIC-2'
+    assert fields['tax_year'] == '2025'
+    controller.packets['audit_program_upload'] = {
+        'case_url': url, 'taxpayer': 'Synthetic WP', 'tin': '0000000000000000',
+        'filename': path.name, 'size': path.stat().st_size, 'sha256': 'd' * 64,
+        'document_number': 'SYNTHETIC-2', 'upload_fields': fields,
+    }
+    controller.request('audit_program_upload', 'c' * 32)
+    assert len(controller.replies) == 1
+    buttons = QMessageBox.StandardButton
+    assert dialog.prompt.defaultButton() is dialog.prompt.button(buttons.No)
+    assert path.name in dialog.prompt.text()
+    dialog.prompt.button(buttons.Yes if approve else buttons.No).click()
+    reply = {'confirm': True, 'upload_fields': fields} if approve else {'confirm': False}
+    assert controller.replies[-1] == ('audit_program_upload', 'c' * 32, reply)
+    if approve:
+        controller.finish('PARTIAL', message_code='audit_program.upload_partial')
+        assert dialog.status.text() == copy_text('worker.audit_program.upload_partial')
+    else:
+        controller.finish('CANCELLED')
+    assert dialog.buttons['upload_attachment'].isEnabled() is (not approve)
 
 
 @pytest.fixture

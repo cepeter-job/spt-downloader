@@ -609,9 +609,10 @@ class _WorkspaceResume:
 class _WorkspaceJobs:
     def stop(self):
         if not self.controller.active or not self.stop_button.isEnabled():
-            return
+            return False
+        if self.controller.stop() is False:
+            return False
         self._dismiss_interaction()
-        self.controller.stop()
         self.state = mark_stopping(self.state)
         key = {
             'my_cases': 'wp_picker.stopping' if self._generator_case else 'my_cases.stopping',
@@ -626,6 +627,7 @@ class _WorkspaceJobs:
         elif isinstance(self._tool_dialog, KkpDialog):
             self._tool_dialog.stopping(message)
         self._render_job(message)
+        return True
 
     def on_event(self, event):
         if event.get('job_id') != self.controller.job_id or not self.controller.job_id:
