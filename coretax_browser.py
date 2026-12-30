@@ -842,6 +842,10 @@ def _click_table_paginator(control, container, check_cancel):
         raise RuntimeError('Unavailable or unsupported pagination control')
 
 
+# Production SPT detail grids prefer 50 rows per DOM page. The paginator
+# helper still chooses the largest visible numeric option at or below this
+# cap, so a grid that only offers 10 or 25 keeps its supported option.
+DETAIL_TABLE_PAGE_SIZE = 50
 TABLE_CAPTURE_BUDGET_SECONDS = 180
 # Preparation (page-size selection, pilot guard, first-page navigation,
 # Previous-control inspection and rewind) is bounded separately from
@@ -2814,17 +2818,10 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
             if belongs != owner:
                 continue
             try:
-                max_page_size = 100
+                max_page_size = DETAIL_TABLE_PAGE_SIZE
                 is_l3b = financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
                     'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
                     'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}
-                if is_l3b:
-                    # Live 5 Nov: 250 rows/page exhausted the 180s table
-                    # budget on a 2250+ row table (~20s/page server-bound).
-                    # Use an inspected <=500 option; the selected option
-                    # must pass the bound check. Cursor renderer cost at
-                    # 500 rows stays negligible versus the grid fetch.
-                    max_page_size = 500
                 table_progress = _dom_table_progress_callback(is_l3b, on_l3b_dom_progress)
                 with diagnostics.measure('table', form_ordinal=len(sections) + 1, table_ordinal=i + 1) as timing:
                     form_token = _INITIAL_FORM_ORDINAL.set(len(sections) + 1)

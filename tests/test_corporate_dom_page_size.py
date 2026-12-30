@@ -99,13 +99,17 @@ def assert_rows(table, total):
     assert 'source_structure' not in table  # No new output/eligibility declaration.
 
 
-def test_corporate_l3_b_4654_rows_cap_at_500_without_losing_rows_or_footer(page):
+def test_detail_table_page_size_policy_is_50():
+    assert driver.DETAIL_TABLE_PAGE_SIZE == 50
+
+
+def test_corporate_l3_b_4654_rows_uses_detail_cap_50_without_losing_rows_or_footer(page):
     fixture(page)
     captured = captured_table(capture(page))
-    assert captured['pages'] == 10
+    assert captured['pages'] == 94
     assert_rows(captured, 4654)
-    assert page.evaluate('({sizeChanges,moves,size})') == {'sizeChanges': [500], 'moves': 9, 'size': 500}
-    # A previous 1000-row selection must be downsized via the inspected UI.
+    assert page.evaluate('({sizeChanges,moves,size})') == {'sizeChanges': [50], 'moves': 93, 'size': 50}
+    # The low-level helper still accepts an explicit reviewed 500-row cap.
     table = fixture(page, sizes=(10, 25, 50, 100, 250, 500, 1000), selected=1000)
     reduced = driver.capture_table(page, table, 1, max_pages=1000, max_page_size=500)
     assert_rows(reduced, 4654)
@@ -122,16 +126,16 @@ def test_l3b_dom_fallback_progress_reports_each_verified_page_once(page):
 
     table = captured_table(result)
     assert table['complete']
-    assert table['pages'] == 3
-    assert pages == [1, 2, 3]
+    assert table['pages'] == 25
+    assert pages == list(range(1, 26))
 
 
 @pytest.mark.parametrize('sizes,selected,chosen,changes', [
-    ((10, 100, 250, 500, 1000), 100, 500, [500]),
-    ((10, 100, 250), 100, 250, [250]),
-    ((10, 100, 250), 250, 250, []),
-    ((10, 100), 100, 100, []),
-    ((10, 100, 500, 1000), 1000, 500, [500]),
+    ((10, 25, 50, 100), 10, 50, [50]),
+    ((10, 25), 10, 25, [25]),
+    ((10, 25), 25, 25, []),
+    ((10, 50), 50, 50, []),
+    ((10, 100), 100, 10, [10]),
 ])
 def test_corporate_size_uses_only_available_bounded_options_and_avoids_reload(page, sizes, selected, chosen, changes):
     fixture(page, total=601, sizes=sizes, selected=selected)
@@ -225,29 +229,29 @@ def test_guarded_500_cap_refuses_unbounded_current_ui_option(page):
     {'form': 'foreign-form'},
     {'tab': 'L4'},
 ])
-def test_unproved_or_other_corporate_table_keeps_existing_hundred_row_cap(page, override):
+def test_unproved_or_other_corporate_table_uses_detail_cap_50(page, override):
     fixture(page, total=201, **override)
     result = captured_table(capture(page))
     assert_rows(result, 201)
-    assert result['pages'] == 3
-    assert page.evaluate('sizeChanges') == []
+    assert result['pages'] == 5
+    assert page.evaluate('sizeChanges') == [50]
 
 
 @pytest.mark.parametrize('record', [None, {'meta': {'Jenis Pajak': 'PPh Pasal 21/26'}}])
-def test_noncorporate_detail_keeps_existing_hundred_row_cap(page, record):
+def test_noncorporate_detail_uses_detail_cap_50(page, record):
     fixture(page, total=201)
     result = driver.capture_detail(page, record=record)
     table = result['sections'][0]['tables'][0]
     assert_rows(table, 201)
-    assert table['pages'] == 3
-    assert page.evaluate('sizeChanges') == []
+    assert table['pages'] == 5
+    assert page.evaluate('sizeChanges') == [50]
 
 
 def test_large_page_capture_preserves_partial_count_and_page_limit(page):
     fixture(page, total=601)
     limited = captured_table(capture(page, max_pages=1))
     assert not limited['complete'] and limited['pages'] == 1
-    assert limited['body_row_count'] == 500 and limited['source_total'] == 601
+    assert limited['body_row_count'] == 50 and limited['source_total'] == 601
     assert page.evaluate('moves') == 0
     fixture(page, total=601, reported=602)
     mismatch = captured_table(capture(page))
@@ -264,7 +268,7 @@ def test_large_page_capture_stop_after_first_move_propagates(page):
 
     with pytest.raises(driver.CaptureCancelled):
         capture(page, check_cancel=stop)
-    assert page.evaluate('sizeChanges') == [500]
+    assert page.evaluate('sizeChanges') == [50]
     assert page.evaluate('moves') == 1
 
 
