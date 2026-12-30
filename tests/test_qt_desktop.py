@@ -226,6 +226,73 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
         window.close()
 
 
+@pytest.mark.parametrize('open_update', [False, True])
+def test_automatic_update_waits_for_settings_to_close(qt, tmp_path, monkeypatch, open_update):
+    import json
+    import threading
+    from time import monotonic
+    import webbrowser
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import build_info, diagnostics, update_notice
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    installed = {'schema': 1, 'commit': 'a' * 40, 'run_id': '419', 'run_attempt': 1}
+    (tmp_path / 'build-info.json').write_text(json.dumps(installed), encoding='utf-8')
+    monkeypatch.setattr(build_info, 'resource_root', lambda: tmp_path)
+    requests, outcomes, opened = [], [], []
+
+    def fetch(url, build):
+        requests.append((url, build, threading.current_thread() is threading.main_thread()))
+        return update_notice.UpdateNotice('b' * 40, '420', 1)
+
+    def record(event, **fields):
+        if event == 'update.check':
+            outcomes.append(fields['update_check_result'])
+
+    def open_folder(url, *, new):
+        opened.append((url, new))
+        return True
+
+    def wait_for(condition):
+        deadline = monotonic() + 5
+        while not condition() and monotonic() < deadline:
+            QTest.qWait(20)
+        return condition()
+
+    monkeypatch.setattr(update_notice, 'fetch_notice', fetch)
+    monkeypatch.setattr(diagnostics, 'record', record)
+    monkeypatch.setattr(webbrowser, 'open', open_folder)
+    window = QtWorkspaceApp(tmp_path)
+    try:
+        window.show()
+        window.settings_button.click()
+        settings = qt.activeModalWidget()
+        assert settings is not None
+        assert wait_for(lambda: 'notice_deferred' in outcomes)
+        assert qt.activeModalWidget() is settings
+        assert requests == [(update_notice.MANIFEST_URL, installed, False)]
+        assert opened == []
+
+        QTest.keyClick(settings, Qt.Key.Key_Escape)
+        assert wait_for(lambda: isinstance(qt.activeModalWidget(), QMessageBox))
+        notice = qt.activeModalWidget()
+        assert notice.text() == 'update tersedia'
+        assert opened == []
+        if open_update:
+            next(button for button in notice.buttons() if button.text() == 'Update').click()
+            assert opened == [(update_notice.UPDATE_FOLDER_URL, 2)]
+        else:
+            QTest.keyClick(notice, Qt.Key.Key_Escape)
+            assert opened == []
+        assert not notice.isVisible()
+    finally:
+        window.close()
+
+
 def test_layout_b_reflows_and_keeps_stop_visible(qt):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
