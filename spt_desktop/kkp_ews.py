@@ -31,7 +31,7 @@ from .kkp_monitor import _MAX_CASE_ROWS, read_monitor, write_monitor as _write_m
 from .kkp_plan import TAXES, format_period_label
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, KKP_EWS_OUTPUT_FOLDER, kkp_ews_case_parts,
                     downloads_folder, kkp_ews_output, kkp_ews_scope, safe_taxpayer_name,
-                    reject_windows_device_component)
+                     held_storage_folder, reject_windows_device_component)
 
 
 _MAX_MYTASK_PAGES = 20
@@ -1502,7 +1502,7 @@ def _select_case(requests, cases, progress):
     raise EwsRefused('selection')
 
 
-def _verify_selected_scope(scope, option):
+def _verify_selected_scope(scope, option, workspace_scope=None):
     """Bind the verified case scope to the metadata shown in the selection list."""
     npwp, _, name = scope.parent.name.partition(' - ')
     try:
@@ -1510,6 +1510,8 @@ def _verify_selected_scope(scope, option):
     except ValueError:
         raise EwsRefused('selection') from None
     if npwp != option['tin'] or name != expected_name or scope.name != option['tax_year']:
+        raise EwsRefused('selection')
+    if workspace_scope is not None and workspace_scope != [npwp, scope.name]:
         raise EwsRefused('selection')
 
 
@@ -2008,6 +2010,27 @@ def _download_arguments(payload, headless, requests):
     return account, unblock
 
 
+def _split_workspace_scope(payload):
+    if not isinstance(payload, dict) or 'workspace_scope' not in payload:
+        return payload, None
+    remaining = payload.copy()
+    scope = remaining.pop('workspace_scope')
+    if (not isinstance(scope, list) or len(scope) != 2 or not all(isinstance(part, str) for part in scope)
+            or not re.fullmatch(r'[0-9]{16}', scope[0])
+            or not re.fullmatch(r'[0-9]{4}', scope[1]) or not 1900 <= int(scope[1]) <= 2100):
+        raise EwsRefused('selection')
+    return remaining, scope
+
+
+def _cases_in_workspace(cases, scope):
+    if scope is None:
+        return cases
+    matches = [item for item in cases if [item['tin'], item['tax_year']] == scope]
+    if not matches:
+        raise EwsRefused('selection')
+    return matches
+
+
 def _download_refused_message(code):
     return {
         'my_task_empty': 'Tidak ada kasus aktif di My Task EWS.',
@@ -2026,14 +2049,15 @@ def _download_refused_message(code):
 
 
 def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory,
-                requests=None):
+                requests=None, storage_folder=None):
     progress = Progress(job_id, emit)
     guard = _EwsRunGuard(operation='kkp_ews', event='kkp_ews.boundary',
                          job_id=job_id, emit=emit)
 
     def steps():
         check_cancel()
-        account, unblock = _download_arguments(payload, headless, requests)
+        inputs, workspace_scope = _split_workspace_scope(payload)
+        account, unblock = _download_arguments(inputs, headless, requests)
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews',
                            headless=headless, kkp_ews_unblock=unblock)
         guard.boundary = 'browser'
@@ -2047,7 +2071,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 launch, context, page, account, check_cancel, guard.login_required)
             guard.boundary_event('verified')
             guard.boundary = 'selection'
-            selected = _select_case(requests, cases, progress)
+            selected = _select_case(requests, _cases_in_workspace(cases, workspace_scope), progress)
             if selected is None:
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unduhan KKP EWS dihentikan.')
@@ -2062,8 +2086,9 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             inventory = reader.inventory()
             guard.boundary_event('verified')
             guard.boundary = 'metadata'
-            scope = reader.case_scope(downloads_folder(), inventory=inventory)
-            _verify_selected_scope(scope, option)
+            downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
+            scope = reader.case_scope(downloads, inventory=inventory)
+            _verify_selected_scope(scope, option, workspace_scope)
             guard.boundary_event('verified')
             guard.boundary = 'publication'
             unblock_failed = 0
@@ -2073,7 +2098,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 unblock_failed += 1
 
             output, saved, total = collect_ews(
-                case, inventory, reader.save, downloads_folder(), job_id,
+                case, inventory, reader.save, downloads, job_id,
                 check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close,
                 catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed,
                 confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
@@ -2101,19 +2126,20 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         guard, progress, job_id, steps,
         cancelled_message='Unduhan KKP EWS dihentikan.',
         blocked_message='Login atau akses kasus EWS belum terverifikasi.',
-        error_message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.',
+        error_message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder penyimpanan.',
         refused_message=_download_refused_message)
 
 
 def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, headless,
-                       playwright_factory, requests=None):
+                       playwright_factory, requests=None, storage_folder=None):
     progress = Progress(job_id, emit)
     guard = _EwsRunGuard(operation='kkp_ews_upload', event='kkp_ews_upload.boundary',
                          job_id=job_id, emit=emit)
 
     def steps():
         check_cancel()
-        account, folder = _upload_arguments(payload, headless, requests)
+        inputs, workspace_scope = _split_workspace_scope(payload)
+        account, folder = _upload_arguments(inputs, headless, requests)
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews_upload',
                            headless=headless)
         guard.boundary = 'browser'
@@ -2127,7 +2153,7 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
                 launch, context, page, account, check_cancel, guard.login_required)
             guard.boundary_event('verified')
             guard.boundary = 'selection'
-            selected = _select_case(requests, cases, progress)
+            selected = _select_case(requests, _cases_in_workspace(cases, workspace_scope), progress)
             if selected is None:
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unggahan KKP EWS dihentikan.')
@@ -2142,9 +2168,9 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
             inventory = reader.inventory()
             guard.boundary_event('verified')
             guard.boundary = 'metadata'
-            downloads = downloads_folder()
+            downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
             scope = reader.case_scope(downloads, inventory=inventory)
-            _verify_selected_scope(scope, option)
+            _verify_selected_scope(scope, option, workspace_scope)
             guard.boundary_event('verified')
             guard.boundary = 'upload_preflight'
             uploads, status_update, field_name = plan_ews_uploads(

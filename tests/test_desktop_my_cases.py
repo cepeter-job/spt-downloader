@@ -54,6 +54,62 @@ def test_refresh_accepts_verified_empty_result():
     }
 
 
+@pytest.mark.parametrize(("selection", "route", "numbers"), [
+    ("audit_program", "case-routing", ["TEST-001"]),
+    ("kkp", "case-pinned-components", ["TEST-001", "TEST-002", "TEST-003", "TEST-004"]),
+])
+def test_picker_projects_only_eligible_cases_to_the_requested_route(selection, route, numbers):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    audit = dict(_source_row(), WorkflowStep="Create Audit Program",
+                 AggregateIdentifier="AB111111-2222-4333-8444-000000000001")
+    rows = [
+        audit,
+        dict(_source_row("TEST-002"), WorkflowStep="Create Audit Program Later"),
+        dict(_source_row("TEST-003"), WorkflowStep="Create Audit Program "),
+        dict(_source_row("TEST-004"), WorkflowStep="create audit program"),
+    ]
+    enriched = []
+
+    def enrich(rows, _check_cancel):
+        for row in rows:
+            enriched.append(row["CaseNumber"])
+            row["_case_tax_year"] = "2025"
+        return True
+
+    result = cases.collect_my_cases(
+        lambda _: (len(rows), rows), lambda: None, enrich, selection=selection)
+    assert result["partial"] is False
+    assert enriched == numbers
+    assert [item["case_number"] for item in result["rows"]] == numbers
+    assert result["rows"][0] == {
+        "url": f"https://coretax.intranet.pajak.go.id/case-management/id-ID/{route}/"
+               "AB111111-2222-4333-8444-000000000001",
+        "taxpayer_name": "Synthetic Taxpayer", "tax_year": "2025", "case_number": "TEST-001",
+    }
+
+
+def test_audit_picker_does_not_report_incomplete_scan_as_empty():
+    cases = importlib.import_module("spt_desktop.my_cases")
+
+    assert cases.collect_my_cases(
+        lambda _: (2, [_source_row()]), lambda: None, selection="audit_program"
+    ) == {"partial": True, "rows": []}
+
+
+def test_audit_picker_scans_past_a_page_without_matches():
+    cases = importlib.import_module("spt_desktop.my_cases")
+    pages = {
+        0: [_source_row(f"TEST-{i:03d}") for i in range(10)],
+        10: [dict(_source_row("TEST-010"), WorkflowStep="Create Audit Program")],
+    }
+
+    result = cases.collect_my_cases(
+        lambda first: (11, pages[first]), lambda: None, selection="audit_program")
+
+    assert result["partial"] is False
+    assert [row["case_number"] for row in result["rows"]] == ["TEST-010"]
+
+
 def test_collect_admits_valid_pages_before_enrichment_and_blocks_bad_pages():
     cases = importlib.import_module("spt_desktop.my_cases")
     calls = []
@@ -600,6 +656,22 @@ def test_case_worker_terminal_rejects_public_result_values():
     assert parse_event(json.dumps(terminal), "case-job", "my_cases") == terminal
     assert parse_event(json.dumps(terminal), "case-job", "export") is None
     assert parse_event(json.dumps({**terminal, "rows": [_source_row()]}), "case-job", "my_cases") is None
+
+
+def test_private_picker_result_cannot_be_used_by_the_other_generator(tmp_path):
+    from spt_desktop.interaction import consume_my_cases_result, write_my_cases_result
+
+    job_id = "a" * 32
+    folder = tmp_path / job_id
+    result = {"partial": False, "rows": [{
+        "url": ("https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/"
+                "11111111-2222-4333-8444-000000000001"),
+        "taxpayer_name": "Synthetic", "tax_year": "", "case_number": "TEST-001",
+    }]}
+    write_my_cases_result(folder, job_id, result, selection="audit_program")
+    with pytest.raises(ValueError, match="Invalid case picker row"):
+        consume_my_cases_result(folder, job_id, "COMPLETE", selection="kkp")
+    assert not folder.exists()
 
 
 @pytest.mark.parametrize(("mode", "error"), [

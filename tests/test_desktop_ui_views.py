@@ -11,6 +11,171 @@ def widgets(root):
         yield from widgets(child)
 
 
+def test_design_b_view_requires_selected_scope_and_keeps_stop_available(shell):
+    from spt_desktop.workspace_view import WorkspaceView
+
+    root, legacy, calls = shell
+    actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+               'audit_program', 'merge_sedotan', 'resume', 'upload', 'open', 'stop')
+    handlers = {action: lambda key=action: calls.append(key) for action in actions}
+    view = WorkspaceView(root, handlers, lambda case, year: calls.append((case, year)))
+    legacy.pack_forget()
+    view.pack(fill='both', expand=True)
+    root.update()
+    view.set_cases([('CASE-1', 'Synthetic WP | CASE-1', ('2025',))], partial=True)
+    assert view.year.get() == ''
+    assert view.download_buttons['spt'].instate(['disabled'])
+    view.resume_button.invoke()
+    assert calls[-1] == 'resume'
+    view.case_picker.current(0)
+    view.case_picker.event_generate('<<ComboboxSelected>>')
+    assert view.year.get() == ''
+    assert calls[-1] == ('CASE-1', '')
+    view.year.set('2025')
+    view.year_picker.event_generate('<<ComboboxSelected>>')
+    assert calls[-1] == ('CASE-1', '2025')
+    view.set_job_state(active=True, scoped=True, stopping=False)
+    assert view.download_buttons['spt'].instate(['disabled'])
+    assert view.resume_button.instate(['disabled'])
+    view.stop_button.invoke()
+    assert calls[-1] == 'stop'
+
+
+def test_design_b_keeps_results_beside_cards_at_reference_width(shell):
+    from spt_desktop.workspace_view import WorkspaceView
+
+    root, legacy, _ = shell
+    actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+               'audit_program', 'merge_sedotan', 'resume', 'upload', 'open', 'stop')
+    view = WorkspaceView(root, dict.fromkeys(actions, lambda: None), lambda case, year: None)
+    legacy.pack_forget()
+    view.pack(fill='both', expand=True)
+    for width in (900, 540):
+        root.geometry(f'{view.px(width)}x{view.px(390)}')
+        root.update()
+        body = view.open_button.master
+        first = view.download_buttons['spt']
+        last = view.download_buttons['kkp_ews']
+        assert body.winfo_ismapped()
+        if width == 900:
+            assert body.winfo_rootx() > last.winfo_rootx() + last.winfo_width()
+            assert body.winfo_rooty() < first.winfo_rooty()
+        else:
+            assert body.winfo_rootx() < last.winfo_rootx()
+            assert body.winfo_rooty() > last.winfo_rooty()
+        assert view.stop_button.winfo_ismapped()
+        assert view.stop_button.winfo_rooty() + view.stop_button.winfo_height() <= (
+            view.winfo_rooty() + view.winfo_height())
+
+
+def test_design_b_scope_change_refuses_delayed_result(shell):
+    from spt_desktop.workspace_view import WorkspaceView
+
+    root, legacy, _ = shell
+    actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+               'audit_program', 'merge_sedotan', 'resume', 'upload', 'open', 'stop')
+    view = WorkspaceView(root, dict.fromkeys(actions, lambda: None), lambda case, year: None)
+    legacy.pack_forget()
+    view.pack()
+    root.update()
+    cases = [('A', 'Synthetic A', ()), ('B', 'Synthetic B', ())]
+    view.set_cases(cases, partial=False, selected_case='A', year='2025')
+    view.set_job_state(active=False, scoped=True, stopping=False)
+    generation = view.results_generation
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'}, generation=generation)
+    assert view.open_button.instate(['!disabled'])
+
+    view.case_picker.current(1)
+    view.case_picker.event_generate('<<ComboboxSelected>>')
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'})
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'}, generation=generation)
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'}, generation=view.results_generation)
+    assert view.year.get() == ''
+    assert view.download_buttons['spt'].instate(['disabled'])
+    assert view.open_button.instate(['disabled'])
+    assert view.badges['spt'].cget('text') == copy_text('workspace.result.unverified')
+
+    view.set_cases(cases, partial=False, selected_case='B', year='2025')
+    view.set_job_state(active=False, scoped=True, stopping=False)
+    view.set_results('Synthetic B/2025', {'spt': 'receipt'}, generation=view.results_generation)
+    assert view.open_button.instate(['!disabled'])
+    view.set_cases(cases[:1], partial=False)
+    view.set_results('Synthetic B/2025', {'spt': 'receipt'})
+    assert view.open_button.instate(['disabled'])
+    assert view.download_buttons['spt'].instate(['disabled'])
+
+
+def test_design_b_terminal_status_does_not_override_fresh_badges(shell, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from spt_desktop import app_workspace
+    from spt_desktop.app import App
+    from spt_gui import _SelfTestController
+
+    root, legacy, _ = shell
+    legacy.pack_forget()
+    folder = tmp_path / '0000000000000001 - Synthetic WP' / '2025'
+    receipt = {
+        'folder': str(folder), 'proof': 'a' * 64,
+        'spt': 'missing', 'mpn': 'complete', 'faktur': 'unverified', 'kkp_ews': 'missing',
+    }
+    monkeypatch.setattr(app_workspace, 'read_workspace_results',
+                        lambda *_: (receipt.copy(), {}))
+    app = App(root, tmp_path / 'private', controller=_SelfTestController(), design_b=True)
+    try:
+        view = app.view
+        view.show_my_cases('complete', [['0000000000000001', 'Synthetic WP', '', 'A', 'Review']])
+        view._select_scope('A', '2025')
+        view._future[1].result(timeout=5)
+        view.poll_results()
+        assert view.badges['mpn'].cget('text') == copy_text('workspace.result.complete')
+
+        receipt['mpn'] = 'partial'
+        app.controller.operation = 'faktur'
+        app._ui_state = replace(app._ui_state, terminal_status='COMPLETE',
+                                output=str(folder / 'Detail Faktur'))
+        app._dispatch_event_followup('terminal', {})
+        view._future[1].result(timeout=5)
+        view.poll_results()
+        assert view.badges['faktur'].cget('text') == copy_text('workspace.result.unverified')
+        assert view.badges['mpn'].cget('text') == copy_text('workspace.result.partial')
+    finally:
+        app._dispose()
+        app.view.destroy()
+
+
+def test_design_b_reader_failure_logs_without_exposing_result_details(shell, tmp_path):
+    from concurrent.futures import Future
+    import json
+
+    from spt_desktop import diagnostics
+    from spt_desktop.app import App
+    from spt_gui import _SelfTestController
+    from test_diagnostics import records
+
+    root, legacy, _ = shell
+    legacy.pack_forget()
+    app = App(root, tmp_path / 'private', controller=_SelfTestController(), design_b=True)
+    try:
+        view = app.view
+        failed = Future()
+        failed.set_exception(ValueError('SYNTHETIC PRIVATE READER OUTPUT'))
+        view._future = (view.results_generation, failed)
+        logs = tmp_path / 'logs'
+        with diagnostics.session(logs, 'gui', level='INFO') as log:
+            view.poll_results()
+            assert log.flush()
+        assert view.open_button.instate(['disabled'])
+        rows = records(logs)
+        failure, = [row for row in rows if row['event'] == 'gui.poll_failed']
+        assert failure['operation'] == 'offline'
+        assert failure['error']['type'] == 'ValueError'
+        assert 'SYNTHETIC PRIVATE READER OUTPUT' not in json.dumps(rows)
+    finally:
+        app._dispose()
+        app.view.destroy()
+
+
 def settle(root):
     import tkinter as tk
     finished = tk.BooleanVar(root)

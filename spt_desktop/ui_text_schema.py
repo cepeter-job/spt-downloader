@@ -30,6 +30,7 @@ COUNT_PARAMETERS = {
     'worker.kkp_ews_upload.partial': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.partial_cancelled': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.partial_uncertain': frozenset({'verified', 'total'}),
+    'worker.kkp_ews_upload.partial_path_unavailable': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.controller_uncertain': frozenset({'verified', 'total'}),
 }
 

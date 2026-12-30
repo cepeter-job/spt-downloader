@@ -166,7 +166,9 @@ def _reduce_terminal(state: ExportState, event: Mapping[str, object], *,
     output = event.get('output')
     if output is not None and (not isinstance(output, str) or not output or len(output) > 4096):
         return state
-    if status == 'COMPLETE' and not output:
+    if (status == 'COMPLETE' and not output
+            and (operation != 'kkp_ews_upload'
+                 or event.get('message_code') != 'kkp_ews_upload.complete_path_unavailable')):
         return state
     view_state = _TERMINAL_STATES[status]
     if (status == 'COMPLETE' and state.details is not None

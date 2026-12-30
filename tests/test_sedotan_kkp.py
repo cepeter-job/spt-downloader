@@ -46,11 +46,14 @@ def test_merge_success_only_opens_workbook_on_yes(tmp_path, monkeypatch, open_fi
     assert opened == ([str(result)] if open_file else [])
 
 
-def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
+@pytest.mark.parametrize('custom_storage', [False, True])
+def test_merge_button_uses_bundled_template(tmp_path, monkeypatch, custom_storage):
     from spt_desktop import app_sedotan_kkp
+    from spt_desktop.app import save_preferences
 
     class App(app_sedotan_kkp._SedotanMergeMixin):
         root = object()
+        workspace = tmp_path / 'private'
 
         def _prepare_tool_scope(self):
             return True
@@ -58,8 +61,21 @@ def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
         def _start_merge_sedotan(self, scope, template, output, **kwargs):
             self.selection = scope, template, output, kwargs
 
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    monkeypatch.setattr(app_sedotan_kkp, 'downloads_folder', lambda: downloads)
+    initial = downloads
+    if custom_storage:
+        initial = tmp_path / 'Custom storage'
+        initial.mkdir()
+        save_preferences(App.workspace, {'storage_folder': str(initial)})
+
+    def choose_scope(*, initialdir, **_):
+        assert initialdir == initial
+        return str(tmp_path)
+
     output = tmp_path / 'result.xlsx'
-    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', lambda **_: str(tmp_path))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', choose_scope)
     monkeypatch.setattr(app_sedotan_kkp.filedialog, 'asksaveasfilename', lambda **_: str(output))
     monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askopenfilename',
                         lambda **_: pytest.fail('The bundled template should not need a file picker'))
@@ -86,6 +102,7 @@ def test_existing_output_requires_confirmation_and_passes_digest(tmp_path, monke
 
     class App(app_sedotan_kkp._SedotanMergeMixin):
         root = object()
+        workspace = tmp_path / 'private'
 
         def _prepare_tool_scope(self):
             return True
@@ -130,6 +147,7 @@ def test_dialog_time_same_bytes_swap_keeps_pinned_gui_fingerprint(tmp_path, monk
 
     class App(app_sedotan_kkp._SedotanMergeMixin):
         root = object()
+        workspace = tmp_path / 'private'
 
         def _prepare_tool_scope(self):
             return True

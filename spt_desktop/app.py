@@ -1,4 +1,6 @@
 """Simple native Windows interface; settings persist no password/token values."""
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime
 import json
 import os
@@ -23,10 +25,11 @@ from .ui_state import ExportState, begin_export, scope_errors, reduce_export, ma
 from .ui_views import MainView
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .app_sedotan_kkp import _SedotanMergeMixin
+from .app_workspace import WorkspaceMainView
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs, resumable_jobs
-from .paths import downloads_folder
+from .paths import StorageFolderError, downloads_folder, validate_storage_folder
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog as load_kkp_catalog
 from .kkp_plan import preview_digest
@@ -49,7 +52,8 @@ UPDATE_FOLDER_URL = ('https://kemenkeu-my.sharepoint.com/my?'
 
 #punto ami priyono
 
-DEFAULTS={'browser':'msedge','headless':True,'login_origin':LOGIN_ORIGIN,'identifier':'','detail_source':'json-first','keep_jobs':DEFAULT_KEEP_JOBS}
+DEFAULTS={'browser':'msedge','headless':True,'login_origin':LOGIN_ORIGIN,'identifier':'','detail_source':'json-first',
+          'keep_jobs':DEFAULT_KEEP_JOBS,'storage_folder':''}
 DETAIL_SOURCE_LABELS={'dom':copy_text('main.source.label.dom'),'json-first':copy_text('main.source.label.json.hybrid.pilot')}
 
 
@@ -191,6 +195,8 @@ def load_preferences(root):
         result['detail_source']=data['detail_source']
     if type(data.get('keep_jobs')) is int and 0 <= data['keep_jobs'] <= 100:
         result['keep_jobs']=data['keep_jobs']
+    if isinstance(data.get('storage_folder'), str):
+        result['storage_folder'] = data['storage_folder']
     return result
 
 
@@ -205,6 +211,8 @@ def save_preferences(root,data):
         raise ValueError('Preferensi browser/origin tidak valid.')
     if type(allowed['headless']) is not bool or not isinstance(allowed['identifier'],str):
         raise ValueError('Preferensi tidak valid.')
+    if not isinstance(allowed['storage_folder'], str):
+        raise ValueError('Preferensi tidak valid.')
     root=Path(root)
     root.mkdir(parents=True,exist_ok=True)
     temporary=root/'preferences.tmp'
@@ -212,20 +220,28 @@ def save_preferences(root,data):
     temporary.replace(root/'preferences.json')
 
 
-def _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier):
+def _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier, storage_folder):
     mode = next(key for key, label in DETAIL_SOURCE_LABELS.items() if label == detail_source.get())
     count = keep_jobs.get()
     parsed = int(count) if re.fullmatch(r'[0-9]{1,3}', count) else count
     return {'browser': browser.get(), 'headless': hidden.get(), 'login_origin': LOGIN_ORIGIN,
-            'identifier': identifier.get(), 'detail_source': mode, 'keep_jobs': parsed}
+            'identifier': identifier.get(), 'detail_source': mode, 'keep_jobs': parsed,
+            'storage_folder': storage_folder.get()}
 
 
 def _settings_validation_message(error):
     """Keep CLI-only mode errors distinct from unrelated settings errors."""
+    if isinstance(error, StorageFolderError):
+        return copy_text('settings.storage_folder.invalid')
     key = ('settings.dialog.body.sumber.detail.hanya.cli'
            if isinstance(error, UnsupportedDesktopDetailSourceError)
            else 'settings.dialog.body.periksa.akun.password.dan.jumlah')
     return copy_text(key)
+
+
+def _validate_changed_storage_folder(value, app):
+    if value and value != app.preferences['storage_folder']:
+        validate_storage_folder(value, app.workspace)
 
 
 def _event_display_message(event, operation):
@@ -809,12 +825,18 @@ class _ToolWindowsMixin:
         self._tools_dialog = None
 
     def start_mpn(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.start('mpn')
         self._show_tool_scope(mode='mpn', trigger=self.view.mpn_button)
 
     def download_faktur(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.start('faktur')
         self._show_tool_scope(mode='faktur', trigger=self.view.faktur_button)
 
     def download_spt(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.start('spt')
         self._show_tool_scope(mode='export', trigger=self.start_button)
 
     def _prepare_tool_scope(self):
@@ -1033,6 +1055,8 @@ class _KkpWindowsMixin:
         self._audit_program_window = AuditProgramWindow(
             self.root, self._close_audit_program,
             start_load=self._start_audit_program, stop_load=self.stop,
+            select_case=lambda: self._start_wp_selection(
+                self._audit_program_window, 'audit_program'),
             start_sync=self._start_audit_program_sync,
             start_save=self._start_audit_program_save,
             start_upload=self._start_audit_program_upload,
@@ -1100,6 +1124,8 @@ class _KkpWindowsMixin:
 
     def _close_audit_program(self):
         editor = self._audit_program_window
+        if self._raise_owned_wp_picker(editor):
+            return
         if (editor is not None and self.controller.active
                 and getattr(self.controller, 'operation', '') == 'audit_program'
                 and editor._load_active):
@@ -1135,7 +1161,8 @@ class _KkpWindowsMixin:
         dialog = KkpWindow(self.root, year, self._start_kkp, self._reply_kkp,
                            lambda: self._close_kkp(catalog_refresh=catalog_refresh),
                            catalog=None if catalog_refresh else load_kkp_catalog(self.workspace),
-                           catalog_refresh=catalog_refresh, parent=parent)
+                           catalog_refresh=catalog_refresh, parent=parent,
+                           select_case=lambda: self._start_wp_selection(dialog, 'kkp'))
         if catalog_refresh:
             self._kkp_catalog_dialog = dialog
             dialog.grab_set()
@@ -1158,7 +1185,7 @@ class _KkpWindowsMixin:
 
     def _close_kkp(self, *, catalog_refresh=False):
         dialog = self._kkp_catalog_dialog if catalog_refresh else self._kkp_dialog
-        if dialog is None:
+        if dialog is None or self._raise_owned_wp_picker(dialog):
             return
         current = self._kkp_catalog_dialog or self._kkp_dialog
         if dialog is current and self.controller.active and getattr(self.controller, 'operation', '') == 'kkp':
@@ -1554,7 +1581,7 @@ class _KkpEwsUploadMixin:
         try:
             job_id = self.controller.start_kkp_ews_upload(
                 folder, self.preferences['browser'], self.preferences['headless'],
-                account=self.preferences['identifier'])
+                account=self.preferences['identifier'], **_workspace_ews_arguments(self.view))
         except (RuntimeError, ValueError, OSError):
             messagebox.showerror(title, copy_text('tools.kkp_ews_upload.start_failed'), parent=self.root)
             return
@@ -1568,7 +1595,18 @@ class _KkpEwsUploadMixin:
         self.stop_button.focus_set()
 
 
-class _KkpEwsCaseMixin:
+@dataclass(frozen=True)
+class _WpScan:
+    job_id: str
+    owner: tk.Toplevel
+    selection: str
+    dialog: tk.Toplevel
+    status: tk.StringVar
+    stop: ttk.Button
+    close: Callable[[], None]
+
+
+class _WpCaseMixin:
     def case_dialog(self, event):
         request = self._read_interaction(event, 'case')
         if request is None:
@@ -1588,16 +1626,20 @@ class _KkpEwsCaseMixin:
         if not self._consent_job_active(key[0], 'case'):
             return
         interaction = self._new_interaction(key, copy_text('tools.kkp_ews.select_case'))
-        dialog = interaction['dialog']
-        configure_dialog(dialog, self.root, size_dip=(760, 480))
+        self._populate_wp_picker(
+            interaction['dialog'], cases, copy_text('tools.kkp_ews.select_case.help'),
+            lambda option: self._reply_interaction(interaction, {'case': option['url'] if option else ''}))
+
+    def _populate_wp_picker(self, dialog, cases, help_text, decide):
+        configure_dialog(dialog, dialog.master, size_dip=(760, 480))
         px = self.view.px
-        frame = ttk.Frame(dialog, padding=px(12), style='SPT.Card.TFrame')
+        frame = ttk.Frame(dialog, name='picker', padding=px(12), style='SPT.Card.TFrame')
         frame.pack(fill='both', expand=True)
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(1, weight=1)
-        ttk.Label(frame, text=copy_text('tools.kkp_ews.select_case.help'), style='SPT.Caption.TLabel',
+        ttk.Label(frame, text=help_text, style='SPT.Caption.TLabel',
                   wraplength=px(700)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
-        table = ttk.Frame(frame, style='SPT.Card.TFrame')
+        table = ttk.Frame(frame, name='table', style='SPT.Card.TFrame')
         table.grid(row=1, column=0, sticky='nsew')
         table.columnconfigure(0, weight=1)
         table.rowconfigure(0, weight=1)
@@ -1616,40 +1658,140 @@ class _KkpEwsCaseMixin:
         horizontal = ttk.Scrollbar(table, orient='horizontal', command=tree.xview, takefocus=False)
         horizontal.grid(row=1, column=0, sticky='ew')
         tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
-        urls = {}
         for index, item in enumerate(cases):
-            iid = f'case-{index}'
-            urls[iid] = item['url']
-            tree.insert('', 'end', iid=iid, values=(
-                item['taxpayer_name'], item['tax_year'], item['case_number']))
+            tree.insert('', 'end', iid=f'case-{index}', values=(
+                item['taxpayer_name'], item['tax_year'] or copy_text('wp_picker.year_unknown'),
+                item['case_number']))
         buttons = ttk.Frame(frame, style='SPT.Card.TFrame')
         buttons.grid(row=2, column=0, sticky='e', pady=(px(12), 0))
-
-        def decide(url):
-            return self._reply_interaction(interaction, {'case': url})
 
         def confirm():
             selected = tree.selection()
             if selected:
-                decide(urls[selected[0]])
+                decide(cases[tree.index(selected[0])])
 
         def selection_changed(_event=None):
             confirm_button.state(['!disabled' if tree.selection() else 'disabled'])
 
+        def confirm_clicked(event):
+            row = tree.identify_row(event.y)
+            if row:
+                decide(cases[tree.index(row)])
+                return 'break'
+            return None
+
         ttk.Button(buttons, name='cancel', text=copy_text('tools.kkp_ews.select_case.cancel'),
-                   style='SPT.TButton', command=lambda: decide('')).pack(side='left', padx=(0, px(8)))
+                   style='SPT.TButton', command=lambda: decide(None)).pack(side='left', padx=(0, px(8)))
         confirm_button = ttk.Button(buttons, name='confirm',
                                     text=copy_text('tools.kkp_ews.select_case.confirm'),
                                     style='SPT.Primary.TButton', command=confirm)
         confirm_button.pack(side='left')
         confirm_button.state(['disabled'])
         tree.bind('<<TreeviewSelect>>', selection_changed)
-        tree.bind('<Double-Button-1>', lambda _event: confirm())
-        dialog.protocol('WM_DELETE_WINDOW', lambda: decide(''))
-        dialog.bind('<Escape>', lambda _event: (decide(''), 'break')[1])
+        tree.bind('<Double-Button-1>', confirm_clicked)
+        dialog.protocol('WM_DELETE_WINDOW', lambda: decide(None))
+        dialog.bind('<Escape>', lambda _event: (decide(None), 'break')[1])
         dialog.bind('<Return>', lambda _event: (confirm(), 'break')[1])
         dialog.lift()
         tree.focus_set()
+
+    def _raise_owned_wp_picker(self, owner):
+        dialog = self._tool_scope_dialog
+        if dialog is None or dialog.master is not owner or self._disposed or self._closing:
+            return False
+        dialog.lift()
+        dialog.focus_lastfor().focus_set()
+        return True
+
+    def _start_wp_selection(self, owner, selection):
+        if (owner is None or self.controller.active or self._closing or self._disposed
+                or self._manual_prune_busy or self._tool_scope_dialog is not None):
+            return
+        previous_grab = self.root.grab_current()
+        if previous_grab not in (None, owner):
+            return
+        try:
+            job_id = self.controller.start_my_cases(
+                self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], selection=selection)
+        except (OSError, RuntimeError, ValueError):
+            owner.status.set(copy_text('wp_picker.error'))
+            return
+        self._poll_failed = False
+        dialog = tk.Toplevel(owner)
+        dialog.title(copy_text('wp_picker.title'))
+        dialog.transient(owner)
+        configure_dialog(dialog, owner, size_dip=(465, 135))
+        self._tool_scope_dialog = dialog
+        self._tool_scope_trigger = owner.case_picker_button
+        frame = ttk.Frame(dialog, padding=self.view.px(12), style='SPT.Card.TFrame')
+        frame.pack(fill='both', expand=True)
+        status = tk.StringVar(dialog, value=copy_text('wp_picker.loading'))
+        ttk.Label(frame, textvariable=status, wraplength=self.view.px(410),
+                  style='SPT.Caption.TLabel').pack(anchor='w')
+        stop = ttk.Button(frame, text=copy_text('action.stop'), command=self.stop)
+        stop.pack(anchor='e', pady=self.view.px(8))
+
+        def close():
+            if self.controller.active and self.controller.job_id == job_id:
+                self.stop()
+                return
+            self._close_tool_scope_dialog()
+            if previous_grab is not None and previous_grab.winfo_exists() and not self._closing:
+                previous_grab.grab_set()
+
+        self._wp_scan = _WpScan(job_id, owner, selection, dialog, status, stop, close)
+        dialog.protocol('WM_DELETE_WINDOW', close)
+        dialog.bind('<Escape>', lambda _event: (close(), 'break')[1])
+        dialog.grab_set()
+        stop.focus_set()
+        self.view.set_busy(True)
+
+    def _on_wp_scan_event(self, event, scan):
+        dialog = scan.dialog
+        if event['type'] != 'terminal':
+            if (event['type'] == 'login_required' and self._tool_scope_dialog is dialog
+                    and not scan.stop.instate(['disabled'])):
+                scan.status.set(copy_text('wp_picker.login'))
+            return
+        self._wp_scan = None
+        result = self.controller.take_my_cases_result()
+        self.view.render(self._ui_state, active=False)
+        if self._tool_scope_dialog is not dialog or self._closing:
+            return
+        if event['status'] == 'CANCELLED' or scan.stop.instate(['disabled']):
+            scan.close()
+            return
+        message = _wp_picker_result_message(event['status'], result, scan.selection)
+        if message is not None:
+            scan.status.set(copy_text(message))
+            scan.stop.configure(text=copy_text('tools.close'), command=scan.close)
+            scan.stop.state(['!disabled'])
+            return
+        for widget in dialog.winfo_children():
+            widget.destroy()
+
+        def decide(option):
+            if (self._tool_scope_dialog is not dialog or self.controller.active
+                    or self.controller.job_id != scan.job_id or self._closing or self._disposed):
+                return
+            scan.close()
+            if option is not None and scan.owner.winfo_exists():
+                scan.owner.apply_case_selection(option)
+
+        help_text = copy_text(
+            'wp_picker.help_audit' if scan.selection == 'audit_program' else 'wp_picker.help_kkp')
+        self._populate_wp_picker(dialog, result['rows'], help_text, decide)
+
+
+def _wp_picker_result_message(status, result, selection):
+    if result is None or status not in ('COMPLETE', 'PARTIAL'):
+        return 'wp_picker.error'
+    if status == 'PARTIAL' or result['partial']:
+        return 'wp_picker.partial'
+    if not result['rows']:
+        return 'wp_picker.empty_audit' if selection == 'audit_program' else 'wp_picker.empty'
+    return None
 
 
 class _KkpEwsUploadConfirmMixin:
@@ -1769,7 +1911,7 @@ class _KkpEwsMixin:
         try:
             job_id = self.controller.start_kkp_ews(
                 self.preferences['browser'], self.preferences['headless'],
-                account=self.preferences['identifier'], unblock=unblock)
+                account=self.preferences['identifier'], unblock=unblock, **_workspace_ews_arguments(self.view))
         except (RuntimeError, ValueError, OSError):
             messagebox.showerror(title, copy_text('tools.kkp_ews.start_failed'), parent=self.root)
             return
@@ -1783,7 +1925,15 @@ class _KkpEwsMixin:
         self.stop_button.focus_set()
 
 
-class _JobControlMixin:
+def _workspace_ews_arguments(view):
+    if not isinstance(view, WorkspaceMainView):
+        return {}
+    if view.scope is None:
+        raise ValueError('Pilih kasus terverifikasi dan tahun pajak.')
+    return {'workspace_scope': (view.scope.npwp, view.scope.year)}
+
+
+class _MyCasesMixin:
     def refresh_my_cases(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy):
             return
@@ -1799,6 +1949,10 @@ class _JobControlMixin:
         self.view.set_busy(True)
 
     def _on_my_cases_event(self, event):
+        scan = self._wp_scan
+        if scan is not None and event['job_id'] == scan.job_id:
+            self._on_wp_scan_event(event, scan)
+            return
         if event['type'] == 'login_required':
             self.view.show_my_cases('login')
         if event['type'] != 'terminal':
@@ -1813,12 +1967,20 @@ class _JobControlMixin:
         self.view.render(self._ui_state, active=False)
 
     def _stop_my_cases(self):
-        if self.controller.stop() is False:
+        stopped = self.controller.stop()
+        scan = self._wp_scan
+        if scan is not None:
+            scan.status.set(copy_text('wp_picker.stopping'))
+            scan.stop.state(['disabled'])
+        elif stopped is False:
             return False
-        self.view.show_my_cases('stopping')
+        else:
+            self.view.show_my_cases('stopping')
         self.view.set_busy(True, stopping=True)
         return True
 
+
+class _JobControlMixin:
     def _stop_kkp(self):
         if self.controller.stop() is False:
             self.stop_button.state(['disabled'])
@@ -1834,6 +1996,8 @@ class _JobControlMixin:
             dialog.update_job({'type': 'stopping', 'message': message})
 
     def start(self, *, mpn_only=False):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.start('mpn' if mpn_only else 'spt')
         if mpn_only:
             self.start_mpn()
             return
@@ -1846,7 +2010,7 @@ class _JobControlMixin:
             return
         self._start_scope(*values)
 
-    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False):
+    def _start_scope(self, npwp, year, *, mpn_only=False, faktur=False, case_bound=False):
         if self.controller.active or self._closing or self._disposed or self._manual_prune_busy:
             return
         self._close_interaction()
@@ -1857,11 +2021,13 @@ class _JobControlMixin:
                 options['account']=self.preferences['identifier']
             if mpn_only:
                 options.update(mpn_only=True, mpn_scoped_only=True)
+            scope_options = {'case_bound': True} if case_bound else {}
             if faktur:
                 job_id = self.controller.start_faktur(
-                    npwp, str(year), self.preferences['browser'], self.preferences['headless'])
+                    npwp, str(year), self.preferences['browser'], self.preferences['headless'], **scope_options)
             else:
-                job_id = self.controller.start(npwp, str(year), self.preferences['browser'], self.preferences['headless'], **options)
+                job_id = self.controller.start(
+                    npwp, str(year), self.preferences['browser'], self.preferences['headless'], **options, **scope_options)
             self._ui_state = begin_export(job_id, npwp, str(year))
         except (ValueError, RuntimeError) as error:
             messagebox.showerror(copy_text('main.dialog.title.tidak.dapat.mulai'), str(error), parent=self.root)
@@ -1973,6 +2139,8 @@ class _JobControlMixin:
         elif kind == 'case_required':
             self.case_dialog(event)
         elif kind == 'terminal':
+            if isinstance(self.view, WorkspaceMainView):
+                self.view.refresh_after_job(getattr(self.controller, 'operation', None))
             # The result pane may have scrolled the form out of view.
             # Keep keyboard focus on a visible action rather than the hidden input.
             target = self.open_button if self.open_button.instate(['!disabled']) else self.start_button
@@ -2072,6 +2240,8 @@ class _LifecycleMixin:
             # Pengurasan antrean dan callback UI tetap di thread Tk; thread latar
             # menyerahkan event lewat antrean tanpa menyentuh widget.
             self.controller.poll()
+            if isinstance(self.view, WorkspaceMainView):
+                self.view.poll_results()
         except Exception as error:
             diagnostics.record('gui.poll_failed', error=error, level='ERROR')
             # A monitoring error is not proof that the owned process has exited.
@@ -2082,13 +2252,16 @@ class _LifecycleMixin:
                 self._close_interaction()
                 self.controller.close()
                 if getattr(self.controller, 'operation', '') == 'my_cases':
-                    self.view.show_my_cases('stopping')
+                    if self._wp_scan is None:
+                        self.view.show_my_cases('stopping')
                 else:
                     self._ui_state = mark_stopping(self._ui_state)
                 self.view.render(self._ui_state, active=self.controller.active)
             self.status.set(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
-            if not self.controller.active and self._ui_state.job_id == getattr(self.controller, 'job_id', None):
-                self.on_event({'job_id': self._ui_state.job_id, 'type': 'terminal', 'status': 'ERROR',
+            scan = self._wp_scan
+            job_id = scan.job_id if scan is not None else self._ui_state.job_id
+            if not self.controller.active and job_id == getattr(self.controller, 'job_id', None):
+                self.on_event({'job_id': job_id, 'type': 'terminal', 'status': 'ERROR',
                     'percent': min(99, self._ui_state.percent or 0), 'output': None,
                     'message': copy_text('main.poll.error')})
         if self._interaction is not None and not self._interaction_current(self._interaction):
@@ -2110,6 +2283,7 @@ class _LifecycleMixin:
         self._disposed = True
         self._cancel_merge_sedotan()
         self._close_tool_scope_dialog()
+        self._wp_scan = None
         self._close_resume()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
@@ -2175,8 +2349,9 @@ class _LifecycleMixin:
             if not messagebox.askyesno(copy_text('main.dialog.title.hentikan.pekerjaan'), copy_text('main.dialog.body.hentikan.worker.milik.aplikasi.dan'),
                                        parent=self._kkp_catalog_dialog or self.root, default='no'):
                 return
-            self._close_audit_program()
             self._closing = True
+            if self._wp_scan is None:
+                self._close_audit_program()
             self.stop()
         else:
             self._close_interaction()
@@ -2185,6 +2360,8 @@ class _LifecycleMixin:
             self.root.destroy()
 
     def open_result(self):
+        if isinstance(self.view, WorkspaceMainView):
+            return self.view.open_verified_folder()
         if self._result and self._result.is_dir():os.startfile(str(self._result))  # nosec B606 - Open an inspected existing output/log folder, not a generated command.
         else:messagebox.showerror(copy_text('main.dialog.title.hasil.tidak.ditemukan'),copy_text('main.dialog.body.folder.hasil.tidak.lagi.tersedia'),parent=self.root)
 
@@ -2860,13 +3037,44 @@ class _OverwriteDialogMixin:
 
 
 class _SettingsWidgetsMixin:
+    def _storage_folder_widgets(self, frame, dialog):
+        setting = tk.StringVar(dialog, value=self.preferences['storage_folder'])
+        display = tk.StringVar(dialog)
+
+        def reflect(*_):
+            display.set(setting.get() or copy_text('settings.storage_folder.default'))
+
+        def choose():
+            try:
+                initial = setting.get() or str(downloads_folder())
+            except OSError:
+                initial = ''
+            selected = filedialog.askdirectory(parent=dialog, initialdir=initial, mustexist=True,
+                                               title=copy_text('settings.storage_folder.label'))
+            if selected:
+                setting.set(selected)
+
+        group = ttk.LabelFrame(frame, text=copy_text('settings.storage_folder.label'), padding=10)
+        group.grid(row=12, column=0, columnspan=2, sticky='ew', pady=(8, 4))
+        group.columnconfigure(0, weight=1)
+        path = ttk.Entry(group, name='storage_folder_path', textvariable=display, state='readonly')
+        path.grid(row=0, column=0, sticky='ew', padx=(0, 8))
+        pick = ttk.Button(group, text=copy_text('settings.storage_folder.choose'), command=choose)
+        pick.grid(row=0, column=1, padx=(0, 8))
+        reset = ttk.Button(group, text=copy_text('settings.storage_folder.reset'), command=lambda: setting.set(''))
+        reset.grid(row=0, column=2)
+        ttk.Label(group, text=copy_text('settings.storage_folder.help'), wraplength=520).grid(
+            row=1, column=0, columnspan=3, sticky='w', pady=(5, 0))
+        reflect()
+        return setting, setting.trace_add('write', reflect), (pick, reset)
+
     def _settings_dialog_widgets(self):
         dialog=tk.Toplevel(self.root)
         dialog.title(copy_text('settings.window.title.pengaturan.spt.downloader'))
         self._settings_dialog=dialog
         dialog.transient(self.root)
         dialog.grab_set()
-        frame=ttk.Frame(dialog,padding=20)
+        frame=ttk.Frame(dialog,padding=(20, 12))
         frame.pack(fill='both',expand=True)
         frame.columnconfigure(1,weight=1)
         identifier=tk.StringVar(dialog,value=self.preferences['identifier'])
@@ -2891,19 +3099,20 @@ class _SettingsWidgetsMixin:
                   (copy_text('settings.field.label.jumlah.cache.job.0.nonaktif'),ttk.Spinbox(frame,from_=0,to=100,
                     textvariable=keep_jobs,width=8))]
         for row,(label,widget) in enumerate(controls):
-            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=5)
-            widget.grid(row=row,column=1,sticky='ew',pady=5)
+            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=2)
+            widget.grid(row=row,column=1,sticky='ew',pady=2)
         ttk.Label(frame,text=copy_text('settings.appportal.shared_password'),wraplength=520).grid(
             row=6,column=0,columnspan=2,sticky='w',pady=5)
         hidden_button=ttk.Checkbutton(frame,text=copy_text('settings.background.label'),variable=hidden)
-        hidden_button.grid(row=7,column=0,sticky='w',pady=8)
-        ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=8)
+        hidden_button.grid(row=7,column=0,sticky='w',pady=4)
+        ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=4)
         buttons=ttk.Frame(frame)
-        buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
-        ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=8)
+        buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=4)
+        ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=4)
         ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=11,column=0,columnspan=2,sticky='w',pady=(4,0))
+        folder, folder_trace, folder_buttons = self._storage_folder_widgets(frame, dialog)
         storage_frame=ttk.LabelFrame(frame, text=copy_text('settings.widget.dashboard.penyimpanan.job'), padding=10)
-        storage_frame.grid(row=12,column=0,columnspan=2,sticky='ew',pady=(12,4))
+        storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(8,4))
         self._storage_vars={
             name:tk.StringVar(dialog, value=copy_text('settings.storage.unavailable'))
             for name in ('total','complete','partial','failed','protected','retained','oversized','size')}
@@ -2912,7 +3121,7 @@ class _SettingsWidgetsMixin:
                 ('partial',copy_text('settings.storage.label.partial')),('failed',copy_text('settings.storage.label.gagal.dibatalkan')),
                 ('protected',copy_text('settings.storage.label.protected.auto.clean')),('size',copy_text('settings.storage.label.ruang.data.privat')),
                 ('retained',copy_text('settings.storage.label.retained')),('oversized',copy_text('settings.storage.label.oversized')))):
-            cell=ttk.Frame(storage_frame, padding=(8,4))
+            cell=ttk.Frame(storage_frame, padding=(8,2))
             cell.grid(row=index // 3,column=index % 3,sticky='w',padx=(0,12))
             ttk.Label(cell,text=caption).pack(anchor='w')
             ttk.Label(cell,textvariable=self._storage_vars[key]).pack(anchor='w')
@@ -2926,7 +3135,7 @@ class _SettingsWidgetsMixin:
         self._paint_storage()
         return (dialog, identifier, password, appportal_account, appportal_user, browser, hidden,
                 detail_source, keep_jobs, controls, hidden_button, buttons, storage_actions,
-                storage_refresh_button)
+                storage_refresh_button, folder, folder_trace, folder_buttons)
 
 
 def _settings_finish_close(app, traces, password, dialog, shutdown_request):
@@ -2946,9 +3155,12 @@ def _settings_finish_close(app, traces, password, dialog, shutdown_request):
 
 
 def _apply_saved_preferences(app, preferences):
+    storage_changed = app.preferences.get('storage_folder') != preferences.get('storage_folder')
     if app.preferences['identifier'] != preferences['identifier']:
         app.view.show_my_cases('idle', [])
     app.preferences = preferences
+    if storage_changed and isinstance(app.view, WorkspaceMainView):
+        app.view.refresh_results()
 
 
 def _remove_saved_coretax_login(app):
@@ -2965,8 +3177,8 @@ class _SettingsDialogMixin:
             return None
         (dialog, identifier, password, appportal_account, appportal_user, browser, hidden,
          detail_source, keep_jobs, controls, hidden_button, buttons, storage_actions,
-         storage_refresh_button) = self._settings_dialog_widgets()
-        traces=[]
+         storage_refresh_button, folder, folder_trace, folder_buttons) = self._settings_dialog_widgets()
+        traces=[(folder, folder_trace)]
         decision_dialog = None
         pending_preferences = False
         credential_account = self.preferences['identifier']
@@ -2974,14 +3186,14 @@ class _SettingsDialogMixin:
         credential_action = None
         shutdown_request = None
         def selected():
-            return _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier)
+            return _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier, folder)
         def dirty():
             return (pending_preferences or bool(password.get())
                     or appportal_user.get() != appportal_account or selected()!=self.preferences)
         def refresh(*args,preserve_status=False):
             active=self.controller.active
             for widget in [w for _,w in controls]+[hidden_button,save_button,remove_button,
-                    prune_button,incomplete_button,storage_refresh_button]:
+                    prune_button,incomplete_button,storage_refresh_button,*folder_buttons]:
                 widget.state(['disabled' if active or self._manual_prune_busy else '!disabled'])
             if not active and not preserve_status:
                 self._credential_status.set((copy_text('settings.status.perubahan.belum.disimpan.pilih.simpan') if dirty() else copy_text('settings.status.akun.tersimpan.dipakai.saat.mulai')))
@@ -3049,6 +3261,8 @@ class _SettingsDialogMixin:
             nonlocal pending_preferences, credential_account, credential_changed, credential_action, appportal_account
             if self.controller.active or self._manual_prune_busy:return False
             try:
+                preferences = selected()
+                _validate_changed_storage_folder(preferences['storage_folder'], self)
                 appportal_username = appportal_user.get()
                 appportal_changed = appportal_username != appportal_account
                 if appportal_changed and (not appportal_username.strip() or '\0' in appportal_username):
@@ -3069,7 +3283,6 @@ class _SettingsDialogMixin:
                     appportal_account = appportal_username
                     credential_changed = pending_preferences = True
                     credential_action = 'appportal_saved'
-                preferences=selected()
                 save_preferences(self.workspace,preferences)
                 _apply_saved_preferences(self, preferences)
                 if self._owns_controller:
@@ -3145,7 +3358,7 @@ class _SettingsDialogMixin:
         ttk.Button(buttons,text=copy_text('settings.widget.tutup'),command=close).pack(side='left')
         self._settings_close=close
         self._settings_refresh=refresh
-        for variable in (identifier,password,appportal_user,browser,hidden,detail_source,keep_jobs):
+        for variable in (identifier,password,appportal_user,browser,hidden,detail_source,keep_jobs,folder):
             traces.append((variable,variable.trace_add('write',refresh)))
         dialog.protocol('WM_DELETE_WINDOW',close)
         dialog.bind('<Escape>',lambda e:close())
@@ -3168,9 +3381,10 @@ class App(
         _ResumePromptMixin,
         _SedotanMergeMixin,
         _KkpEwsMixin,
-        _KkpEwsCaseMixin,
+        _WpCaseMixin,
         _KkpEwsUploadMixin,
         _KkpEwsUploadConfirmMixin,
+        _MyCasesMixin,
         _JobControlMixin,
         _LifecycleMixin,
         _InteractionMixin,
@@ -3179,7 +3393,7 @@ class App(
         _OverwriteDialogMixin,
         _SettingsWidgetsMixin,
         _SettingsDialogMixin):
-    def __init__(self,root,workspace,controller=None):
+    def __init__(self,root,workspace,controller=None, *, design_b=False):
         self.root=root
         self.workspace=Path(workspace)
         self._previous_callback = root.report_callback_exception
@@ -3196,6 +3410,7 @@ class App(
         self._result=None
         self._tools_dialog = None
         self._tool_scope_dialog = None
+        self._wp_scan = None
         self._tool_scope_trigger = None
         self._resume_dialog = None
         self._resume_prompted_job = None
@@ -3243,7 +3458,7 @@ class App(
         root.title(copy_text('app.title'))
         self.npwp = tk.StringVar(root, value='')
         self.year = tk.StringVar(root, value=str(date.today().year))
-        self.view = MainView(root, on_start=self.download_spt, on_stop=self.stop,
+        self.view = WorkspaceMainView(self) if design_b else MainView(root, on_start=self.download_spt, on_stop=self.stop,
                             on_settings=self.settings, on_open_result=self.open_result,
                             on_faktur=self.download_faktur, on_mpn=self.start_mpn,
                             on_kkp=self.show_kkp, on_kkp_ews=self.download_kkp_ews,

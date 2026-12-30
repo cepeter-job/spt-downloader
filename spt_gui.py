@@ -63,9 +63,10 @@ class _SelfTestController:
     operation = 'export'
     job_id = None
 
-    def start(self, npwp, year, browser, headless, *, detail_source='dom', account=''):
+    def start(self, npwp, year, browser, headless, *, detail_source='dom', account='', case_bound=False):
         self.detail_source = detail_source
         self.account = account
+        self.workspace_start = (npwp, year) if case_bound else None
         self.job_id = 'synthetic-self-test'
         self.active = True
         return self.job_id
@@ -210,6 +211,12 @@ def _self_test_settings(app, root, folder):
     require(not any('read-only' in text or 'data perpajakan rahasia' in text
                     for text in main_labels), "private/readonly labels absent")
     widgets = list(_descendants(dialog))
+    require(any(w.winfo_class() == 'TLabelframe'
+                and w.cget('text') == copy_text('settings.storage_folder.label') for w in widgets),
+            "storage folder setting label")
+    require(any(w.winfo_name() == 'storage_folder_path' and w.instate(['readonly'])
+                and w.get() == copy_text('settings.storage_folder.default') for w in widgets),
+            "default Windows Downloads storage folder")
     from spt_desktop.credentials import LOGIN_ORIGIN, ALLOWED_ORIGINS
     origin_selector = any(
         w.winfo_class() == 'TCombobox'
@@ -406,6 +413,69 @@ def _self_test_progress(app):
     require(app.percent.get() == '42%', "progress percentage rendered")
 
 
+def _self_test_workspace_layout(root, view):
+    last_download = view.kkp_ews_button
+    folder = view.folder_panel
+    stop = view.stop_button
+    for width in (900, 540):
+        root.geometry(f'{view.px(width)}x{view.px(390)}')
+        root.update()
+        require(folder.winfo_ismapped(), 'workspace results panel mapped')
+        if width == 900:
+            require(folder.winfo_rootx() > last_download.winfo_rootx() + last_download.winfo_width(),
+                    'workspace results beside download cards')
+        else:
+            require(folder.winfo_rooty() > last_download.winfo_rooty(),
+                    'compact workspace results below download cards')
+        require(stop.winfo_ismapped() and stop.instate(['!disabled']) and
+                stop.winfo_rooty() + stop.winfo_height() <= view.winfo_rooty() + view.winfo_height(),
+                'workspace Stop visible while working')
+
+
+def _self_test_workspace(root, folder):
+    app = App(root, folder, controller=_SelfTestController(), design_b=True)
+    view = app.view
+    try:
+        view.refresh_results = lambda: None
+        view.show_my_cases('partial', [
+            ['0000000000000001', 'Synthetic WP', '2025', 'CASE-1', 'Review'],
+            ['0000000000000001', 'Synthetic WP', '', 'CASE-2', 'Review'],
+        ])
+        root.deiconify()
+        root.update()
+        require(view.case_warning.winfo_ismapped(), 'workspace partial cases warning')
+        view.case_picker.current(0)
+        view.case_picker.event_generate('<<ComboboxSelected>>')
+        require(view.year.get() == '' and view.start_button.instate(['disabled']), 'workspace explicit year')
+        view.year.set('2025')
+        view.year_picker.event_generate('<<ComboboxSelected>>')
+        view.start_button.invoke()
+        require(getattr(app.controller, 'workspace_start', None) == ('0000000000000001', '2025'),
+                'workspace scoped launch')
+        require(view.case_picker.instate(['disabled']) and view.stop_button.instate(['!disabled']),
+                'workspace scope is locked and Stop is available')
+        _self_test_workspace_layout(root, view)
+        app.controller.close()
+        view.set_busy(False)
+        generation = view.results_generation
+        view.set_results('Synthetic 2025', {'spt': 'receipt'}, generation=generation)
+        require(view.open_button.instate(['!disabled']), 'workspace can show verified results')
+        view.case_picker.current(1)
+        view.case_picker.event_generate('<<ComboboxSelected>>')
+        view.set_results('Synthetic 2025', {'spt': 'receipt'}, generation=generation)
+        require(view.open_button.instate(['disabled']) and view.start_button.instate(['disabled']),
+                'workspace ignores prior results after scope changes')
+        view.show_my_cases('idle', [])
+        require(view.scope is None, 'workspace account reset clears scope')
+    finally:
+        app.controller.close()
+        app._dispose()
+        view.destroy()
+        root.withdraw()
+        root.geometry('')
+    return True
+
+
 def _self_test_report(report, folder, root, diagnostic_report, **controls):
     data = {
         'diagnostics': diagnostic_report,
@@ -423,6 +493,7 @@ def _self_test_report(report, folder, root, diagnostic_report, **controls):
         'gui_controls': controls['gui_controls'],
         'detail_source_control': controls['mode_control'],
         'selection_sorting_control': controls['sorting'],
+        'workspace_scope_control': controls['workspace_scope'],
         'selection_shortcuts_control': controls['shortcut_report'],
         'automatic_login_controls': controls['automatic_login'],
         'bugreport_footer': controls['bugreport_footer'],
@@ -449,6 +520,7 @@ def self_test(report=None):
     app = None
     try:
         with tempfile.TemporaryDirectory(prefix='spt-desktop-selftest-') as folder:
+            workspace_scope = _self_test_workspace(root, Path(folder))
             app = App(root, Path(folder), controller=_SelfTestController())
             root.update_idletasks()
             # A mapped window is required: grid options alone do not prove placement.
@@ -469,7 +541,7 @@ def self_test(report=None):
             diagnostic_report = diagnostics.self_test(Path(folder) / 'diagnostic-test')
             return _self_test_report(
                 report, folder, root, diagnostic_report,
-                gui_controls=gui_controls, mode_control=mode_control, sorting=sorting,
+                gui_controls=gui_controls, mode_control=mode_control, sorting=sorting, workspace_scope=workspace_scope,
                 shortcut_report=shortcut_report, automatic_login=automatic_login,
                 bugreport_footer=bugreport_footer, personal_use_labels=personal_use_labels,
                 ui_text=ui_text)
@@ -538,7 +610,7 @@ def _run_gui():
                 messagebox.showerror(copy_text('bootstrap.dialog.title.spt.downloader'),message,parent=root)
                 return 1
             diagnostics.record('runtime.cache_ownership',ownership_repaired_count=repaired)
-            app=App(root,workspace)
+            app=App(root,workspace,design_b=True)
             root.deiconify()
             root.mainloop()
         return 0

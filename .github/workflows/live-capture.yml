@@ -1,0 +1,63 @@
+name: Live authorized capture receipt
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/evidence/live-capture-receipts/*.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-authorized-capture-receipt
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish validated content-free receipts
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && github.repository == 'cepeter-job/spt-downloader'
+      && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          checksum: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+          python-version: '3.14.8'
+          enable-cache: false
+      - name: Install the reviewed hash-locked Python environment
+        env:
+          PYTHON_VERSION: '3.14.8'
+        run: |
+          uv python install "cpython-${PYTHON_VERSION}-linux-x86_64-gnu" --no-bin --no-registry
+          uv venv --managed-python --python "$PYTHON_VERSION+gil" .venv
+          uv pip sync --python .venv/bin/python --require-hashes --only-binary :all: locks/runtime.txt
+          uv pip check --python .venv/bin/python
+      - name: Validate reviewed receipts and write canonical bytes
+        run: |
+          mkdir -p "$RUNNER_TEMP/canonical"
+          shopt -s nullglob
+          receipts=(docs/evidence/live-capture-receipts/*.json)
+          if [ ${#receipts[@]} -eq 0 ]; then
+            echo 'No reviewed receipt files are committed.'
+            exit 1
+          fi
+          for file in "${receipts[@]}"; do
+            .venv/bin/python -m scripts.live_capture_receipt validate \
+              --receipt "$file" --output "$RUNNER_TEMP/canonical/$(basename "$file")"
+          done
+      - name: Retain only canonical content-free receipts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-capture-receipts-${{ github.run_id }}-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/canonical
+          if-no-files-found: error
+          retention-days: 7

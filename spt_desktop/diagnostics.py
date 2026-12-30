@@ -161,7 +161,8 @@ _RUNTIME_RESOURCE_NAMES = frozenset((
     'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
     'spt_desktop/my_cases.py',
     'spt_desktop/sedotan_kkp.py', 'spt_desktop/sedotan_kkp_projection.py', 'spt_desktop/sedotan_kkp_badan.py',
-    'spt_desktop/sedotan_kkp_package.py', 'spt_desktop/sedotan_kkp_mpn.py',
+    'spt_desktop/sedotan_kkp_package.py', 'spt_desktop/sedotan_kkp_mpn.py', 'spt_desktop/workspace_inventory.py',
+    'spt_desktop/workspace_evidence.py',
     'resources/sedotan_spt.xlsx', 'resources/sedotan_spt_mpn.xlsx',
     'resources/audit-program-catalog-default.json',
     'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
@@ -592,7 +593,8 @@ ENUMS = {
         'downloads_mismatch', 'no_published_files', 'target_escape',
         'missing_resume', 'run_metadata_too_large', 'run_metadata_malformed',
         'run_metadata_budget', 'run_json_too_large',
-        'active_resume', 'resume_custody_release', 'resume_scan_refused'}),
+        'active_resume', 'resume_custody_release', 'resume_scan_refused',
+        'storage_folder_unavailable'}),
 }
 COUNTERS = frozenset({
     'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',

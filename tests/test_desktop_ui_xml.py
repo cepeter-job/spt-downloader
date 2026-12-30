@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+import xml.etree.ElementTree as ET  # nosec B405 - Parses only the checked-in developer catalog.
 
 import pytest
 
@@ -16,13 +17,26 @@ def test_xml_catalog_matches_active_source_view():
 
 
 def test_catalog_capacity_covers_reviewed_entries():
-    # PR #661 regression: 780 reviewed IDs exceeded _MAX_ENTRIES=768 and
-    # every Windows shard failed at import before running a test.
-    from spt_desktop import ui_text_xml
+    entries = ET.parse(CATALOG_FILE).getroot().findall('string')  # nosec B314 - Reviewed fixture.
+    assert list(load_strings()) == [entry.attrib['id'] for entry in entries]
 
-    assert len(load_strings()) > 768
-    assert len(load_strings()) <= ui_text_xml._MAX_ENTRIES
-    assert CATALOG_FILE.stat().st_size <= ui_text_xml._MAX_BYTES
+
+def test_loader_and_compiler_reject_catalog_over_capacity(tmp_path):
+    from spt_desktop.ui_text_xml import _MAX_BYTES, _MAX_ENTRIES
+
+    source = CATALOG_FILE.read_text(encoding='utf-8')
+    excess = _MAX_ENTRIES - len(load_strings()) + 1
+    extra = ''.join(f'<string id="synthetic.extra.{index}">Test</string>' for index in range(excess))
+    oversized = tmp_path / 'oversized.xml'
+    oversized.write_text(source.replace('</resources>', extra + '</resources>'), encoding='utf-8')
+    assert oversized.stat().st_size <= _MAX_BYTES
+    target = tmp_path / 'generated.py'
+
+    with pytest.raises(ValueError, match='Invalid UI XML element'):
+        load_strings(oversized)
+    with pytest.raises(ValueError, match='Invalid UI XML element'):
+        generate(oversized, target)
+    assert not target.exists()
 
 
 def test_compiler_generates_identical_python_constants(tmp_path):
