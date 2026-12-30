@@ -1,7 +1,23 @@
+import json
 import os
 from pathlib import Path
 
 import pytest
+
+
+def test_launcher_self_test_opens_qt_layout_without_account_or_portal(qt, tmp_path):
+    import spt_qt
+
+    report = tmp_path / 'selftest.json'
+    assert spt_qt.main(['--self-test', '--report', str(report)]) == 0
+    evidence = json.loads(report.read_text(encoding='utf-8'))
+    assert evidence['frontend'] == 'qt-widgets'
+    assert evidence['frozen'] is False
+    assert evidence['checks'] == {
+        'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': True,
+    }
+    assert evidence['credentials_accessed'] is False
+    assert evidence['live_scrape'] is False
 
 
 def test_inventory_filter_clears_consent_and_keeps_source_order(qt):
