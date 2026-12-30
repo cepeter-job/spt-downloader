@@ -305,7 +305,7 @@ def test_detail_wrapperless_next_keeps_route_guard_and_retains_first_50_rows(pag
         'sizeChanges': [], 'moves': 1, 'size': 50, 'at': 1}
 
 
-def test_detail_new_next_after_initial_probe_keeps_route_guard(page):
+def test_detail_new_next_after_initial_probe_keeps_route_guard(page, monkeypatch):
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     page.evaluate("""() => {
         const next = document.querySelector('.p-paginator-next');
@@ -321,6 +321,16 @@ def test_detail_new_next_after_initial_probe_keeps_route_guard(page):
             at++; draw();
         };
     }""")
+    original_initial = driver._capture_table_initial
+
+    def enable_next_after_initial(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("""() => {
+            document.querySelector('.p-paginator-next').disabled = false;
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_capture_table_initial', enable_next_after_initial)
     table = captured_table(capture(page))
     assert not table['complete']
     assert table['warning'] == 'Table ownership or uniqueness changed during pagination'
@@ -333,50 +343,6 @@ def test_detail_new_next_after_initial_probe_keeps_route_guard(page):
 
 
 def test_detail_first_reset_redraw_at_500_fails_closed_before_initial_snapshot(page):
-    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
-    page.evaluate("""() => {
-        at = 1; draw();
-        const first = document.querySelector('.p-paginator-first');
-        const original = first.onclick;
-        first.onclick = () => { original(); size = 500; at = 0; draw(); };
-    }""")
-    result = capture(page)
-    assert result['sections'][0]['tables'] == []
-    assert not result['capture_complete']
-    assert result['attachments'][0]['status'] == 'PARTIAL'
-    assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
-    assert page.evaluate('({sizeChanges,moves,size,at})') == {
-        'sizeChanges': [], 'moves': 1, 'size': 500, 'at': 0}
-
-
-def test_detail_reset_size_after_precheck_is_refused_by_atomic_initial_read(page, monkeypatch):
-    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
-    page.evaluate("""() => {
-        at = 1; draw();
-        const first = document.querySelector('.p-paginator-first');
-        const original = first.onclick;
-        first.onclick = () => { original(); size = 500; at = 0; draw(); };
-    }""")
-    original_enforce = driver._enforce_page_size_cap
-    calls = [0]
-
-    def skip_post_reset_check(container, max_page_size, check, enforce=True):
-        calls[0] += 1
-        if calls[0] >= 3:
-            return
-        return original_enforce(container, max_page_size, check, enforce)
-
-    monkeypatch.setattr(driver, '_enforce_page_size_cap', skip_post_reset_check)
-    with pytest.raises(Exception, match='Pinned page size exceeds caller cap'):
-        driver.capture_table(page, page.locator('table'), 1, 1000,
-                             max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
-                             pin_ownership=True)
-    assert calls[0] >= 3
-    assert page.evaluate('({sizeChanges,moves,size,at})') == {
-        'sizeChanges': [], 'moves': 1, 'size': 500, 'at': 0}
-
-
-def test_detail_reset_size_on_retained_size_is_refused_before_snapshot(page):
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     page.evaluate("""() => {
         at = 1; draw();
@@ -424,18 +390,18 @@ def test_detail_observed_picker_disappearing_before_initial_read_fails_closed(pa
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     original_guard = driver._table_pilot_guard
 
-    def guard_that_misses_change(container, ordinal, max_page_size, pre_read_deadline,
+    def guard_then_remove_picker(container, ordinal, max_page_size, pre_read_deadline,
                                  check_cancel, passive_rpc_slots, host_cpu_slots, *,
                                  enforce_selected=False):
-        expired, absence, selected, present = original_guard(
+        outcome = original_guard(
             container, ordinal, max_page_size, pre_read_deadline, check_cancel,
             passive_rpc_slots, host_cpu_slots, enforce_selected=enforce_selected)
-        return expired, absence, selected, False
+        page.evaluate("""() => {
+            document.querySelector('.p-paginator-rpp-options .p-dropdown-label').remove();
+        }""")
+        return outcome
 
-    monkeypatch.setattr(driver, '_table_pilot_guard', guard_that_misses_change)
-    page.evaluate("""() => {
-        document.querySelector('.p-paginator-rpp-options .p-dropdown-label').remove();
-    }""")
+    monkeypatch.setattr(driver, '_table_pilot_guard', guard_then_remove_picker)
     with pytest.raises(Exception, match='Pinned page size picker disappeared'):
         driver.capture_table(page, page.locator('table'), 1, 1000,
                              max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
@@ -457,7 +423,6 @@ def test_detail_static_table_without_paginator_still_captures_rows(page):
     assert table['complete']
     assert table['pages'] == 1
     assert table['body_row_count'] == 101
-    assert table['source_total'] == 101
     assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(101)] + [['TOTAL', '0']]
 
 

@@ -322,9 +322,7 @@ TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected}) => {
 # default. A previously observed picker that disappears or reappears oversized
 # fails closed.
 TABLE_PINNED_INITIAL_JS = r'''(table, {owner, cap, require_picker}) => {
- const actual=table.closest('p-table')||table.closest('.p-datatable')||table.parentElement;
- if(!owner.isConnected || owner.ownerDocument!==document ||
-    !table.isConnected || actual!==owner)
+ if(!owner.isConnected || owner.ownerDocument!==document || !table.isConnected)
    throw new Error('Inspected paginator owner changed before initial snapshot');
  const label=owner.querySelector('.p-paginator-rpp-options .p-dropdown-label');
  if(require_picker && !label)
@@ -424,8 +422,11 @@ NATIVE_PAGINATOR_CLICK_JS = r'''(owner, {selector, marker}) => {
 
 
 # Private remote object only: no page globals, persistent state or hashed rows.
-TABLE_CURSOR_INIT_JS = r'''owner => ({
- owner, document:owner.ownerDocument, href:owner.ownerDocument.location.href,
+TABLE_CURSOR_INIT_JS = r'''(owner, table) => ({
+ owner,
+ pinned:Boolean(table && table.isConnected),
+ table:table || null,
+ document:owner.ownerDocument, href:owner.ownerDocument.location.href,
  created:performance.now(), deadline:null, seen:new Set(), pending:null
 })'''
 
@@ -434,6 +435,12 @@ TABLE_CURSOR_OWNER_JS = r'''cursor => {
  if(!owner.isConnected || owner.ownerDocument!==cursor.document ||
     document!==cursor.document || document.location.href!==cursor.href)
    return 'owner_changed';
+ if(cursor.pinned){
+   if(!cursor.table || !cursor.table.isConnected)
+     return 'table_missing';
+   const actual=cursor.table.closest('p-table')||cursor.table.closest('.p-datatable')||cursor.table.parentElement;
+   return actual===owner ? '' : 'owner_changed';
+ }
  const owned=[...owner.querySelectorAll('table')].filter(table =>
    table.isConnected &&
    (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner);
@@ -546,12 +553,21 @@ TABLE_VERIFIED_JS = r'''async (owner, cursor) => {
  }
  const started=cursor ? performance.now() : null;
  if(!owner.isConnected) return {refusal:'owner_changed'};
- const owned=[...owner.querySelectorAll('table')].filter(table =>
-    table.isConnected &&
-    (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner);
- if(owned.length!==1)
-    return {refusal:owned.length?'table_ambiguous':'table_missing'};
- const data=(CAPTURE_TABLE)(owned[0]);
+ let captureTable;
+ if(cursor && cursor.pinned){
+   captureTable=cursor.table;
+   if(!captureTable || !captureTable.isConnected) return {refusal:'table_missing'};
+   if((captureTable.closest('p-table')||captureTable.closest('.p-datatable')||captureTable.parentElement)!==owner)
+     return {refusal:'owner_changed'};
+ } else {
+   const owned=[...owner.querySelectorAll('table')].filter(table =>
+      table.isConnected &&
+      (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner);
+   if(owned.length!==1)
+      return {refusal:owned.length?'table_ambiguous':'table_missing'};
+   captureTable=owned[0];
+ }
+ const data=(CAPTURE_TABLE)(captureTable);
  const state=(CAPTURE_STATE)(owner);
  if(cursor){
    if(cursor.pending===null || cursor.seen.has(state)) return {refusal:'repeated_state'};
@@ -1978,7 +1994,7 @@ def _finalize_table_result(result, container_handle, capture_deadline, check_can
 
 def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_size,
                                   passive_rpc_slots, resources, capture_deadline, check_cancel,
-                                  *, pin_ownership=False):
+                                  *, pin_ownership=False, table=None):
     cursor = None
     cursor_started = 0.0
     if (max_page_size >= 250 or pin_ownership) and result['complete']:
@@ -1986,11 +2002,14 @@ def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_si
         # deadline: the extra browser RPC would buy nothing.
         # Production detail capture creates the cursor even on a single-page
         # grid, because a Next control can appear after the initial probe and
-        # an unpinned legacy Next would lose the route guard.
+        # an unpinned legacy Next would lose the route guard. A table outside
+        # the pinned owner keeps the legacy path: the cursor owner must contain
+        # the table for the cursor to verify it.
         _check_cancel(check_cancel)
         with _timed_existing_rpc('cursor_init', ordinal, max_page_size,
                                  passive_rpc_slots):
-            cursor = container_handle.evaluate_handle(TABLE_CURSOR_INIT_JS)
+            cursor = container_handle.evaluate_handle(
+                TABLE_CURSOR_INIT_JS, table.element_handle() if table is not None else None)
         resources.callback(_dispose_table_handle, cursor)
         # Creation is itself a synchronous RPC that can overrun. The renderer
         # deadline is mapped from the instant the cursor actually exists, not
@@ -2078,7 +2097,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     # Only meaningful when a cursor exists; set immediately before creation.
     cursor, cursor_started = _capture_table_prepare_cursor(
         container_handle, result, ordinal, max_page_size, passive_rpc_slots,
-        resources, capture_deadline, check_cancel, pin_ownership=pin_ownership)
+        resources, capture_deadline, check_cancel, pin_ownership=pin_ownership, table=table)
     _capture_table_notify_progress(result, on_page_progress, check_cancel)
     while True:
         _check_cancel(check_cancel)
