@@ -79,22 +79,15 @@ def _job_directories(root, *, check_cancel=None, deadline=None, max_entries=4096
     pruning._checked_ancestors(jobs)
     found = []
     recovery = False
-    count = 0
-    with os.scandir(jobs) as scan:
-        for entry in scan:
-            if check_cancel is not None:
-                check_cancel()
-            if deadline is not None and time.monotonic() >= deadline:
-                raise TimeoutError('Job enumeration deadline exceeded')
-            count += 1
-            if count > max_entries:
-                raise ValueError('Job inventory exceeds the safety bound')
-            if entry.name.startswith('.spt-publish-'):
-                recovery = True
-            if pruning._JOB.fullmatch(entry.name):
-                path = jobs / entry.name
-                info = pruning._plain(path, directory=True)
-                found.append((info.st_mtime_ns, entry.name, path))
+    for entry in pruning._iter_job_entries(
+            jobs, max_entries=max_entries, check_cancel=check_cancel,
+            deadline=deadline):
+        if entry.name.startswith('.spt-publish-'):
+            recovery = True
+        if pruning._JOB.fullmatch(entry.name):
+            path = jobs / entry.name
+            info = pruning._plain(path, directory=True)
+            found.append((info.st_mtime_ns, entry.name, path))
     found.sort(reverse=True)
     return found, recovery
 

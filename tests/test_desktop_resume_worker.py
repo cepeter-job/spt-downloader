@@ -826,6 +826,87 @@ def test_separate_process_fence_blocks_fresh_resume_and_maintenance(
         _stop_child(child, release)
 
 
+def test_source_fence_slots_are_bounded_and_collisions_refuse(tmp_path):
+    from spt_desktop import job_pruning as pruning
+
+    root = tmp_path / 'workspace'
+    slots = {}
+    first = second = None
+    for index in range(pruning._SOURCE_LOCK_SLOTS + 1):
+        job_id = f'{index:032x}'
+        slot = pruning._source_lock_slot(job_id)
+        if slot in slots:
+            first, second = slots[slot], job_id
+            break
+        slots[slot] = job_id
+    assert first is not None and second is not None
+    fence = pruning.SourceResumeFence(root, first)
+    fence.acquire()
+    try:
+        with pytest.raises(RuntimeError, match='Resume source is busy'):
+            pruning.SourceResumeFence(root, second).acquire()
+    finally:
+        fence.release()
+    for index in range(pruning._SOURCE_LOCK_SLOTS + 100):
+        with pruning.SourceResumeFence(root, f'{index:032x}'):
+            pass
+    lock_dir = root / '.spt-source-locks'
+    assert len(list(lock_dir.iterdir())) <= pruning._SOURCE_LOCK_SLOTS
+    jobs_dir = root / 'jobs'
+    assert not jobs_dir.exists() or not list(jobs_dir.glob('.spt-resume-*'))
+
+
+def test_legacy_resume_lock_tombstones_do_not_poison_job_enumeration(tmp_path):
+    from spt_desktop import job_maintenance as maintenance
+    from spt_desktop import job_pruning as pruning
+
+    root = tmp_path / 'workspace'
+    folder, _, _ = resumable_folder(root, 'a' * 32, ('21-january',))
+    jobs_dir = root / 'jobs'
+    for index in range(4500):
+        (jobs_dir / ('.spt-resume-' + f'{index:032x}' + '.lock')).write_bytes(b'')
+    found, recovery = maintenance._job_directories(root)
+    assert [name for _, name, _ in found] == ['a' * 32] and not recovery
+    assert [job['job_id'] for job in maintenance.resumable_jobs(root)] == ['a' * 32]
+    assert pruning._candidates(root, 0, None) == [folder]
+
+
+def test_source_fence_recovers_after_holder_process_death(tmp_path):
+    from spt_desktop.job_pruning import SourceResumeFence
+
+    root = tmp_path / 'workspace'
+    job_id = 'a' * 32
+    ready = tmp_path / 'ready'
+    script = textwrap.dedent('''
+        import sys, time
+        from pathlib import Path
+        from spt_desktop.job_pruning import SourceResumeFence
+        root = Path(sys.argv[1])
+        fence = SourceResumeFence(root, sys.argv[3])
+        fence.acquire()
+        Path(sys.argv[2]).write_text('ready', encoding='utf-8')
+        while True:
+            time.sleep(1)
+    ''')
+    child = _start_child(script, [str(root), str(ready), job_id])
+    try:
+        _wait_child_file(child, ready)
+        with pytest.raises(RuntimeError, match='Resume source is busy'):
+            SourceResumeFence(root, job_id).acquire()
+        child.kill()
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+        if child.stdout is not None:
+            child.stdout.close()
+        if child.stderr is not None:
+            child.stderr.close()
+    with SourceResumeFence(root, job_id) as fence:
+        assert fence is not None
+
+
 def test_export_refuses_cli_only_source_before_workspace(tmp_path, monkeypatch):
     from spt_desktop import worker
 

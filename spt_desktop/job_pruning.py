@@ -25,6 +25,9 @@ MAX_KEEP_JOBS = 100
 SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
 _RESUME_SOURCE = re.compile(r'[A-Za-z0-9_-]{1,64}')
+_LEGACY_RESUME_LOCK = re.compile(r'\.spt-resume-[A-Za-z0-9_-]{1,64}\.lock')
+_SOURCE_LOCK_SLOTS = 1024
+_MAX_SCANNED_JOB_ENTRIES = 65536
 _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
 # Issue #413: bounded streaming supports observed ~79 MiB metadata.
@@ -82,16 +85,23 @@ def _open_source_lock_fd(path):
         raise
 
 
+def _source_lock_slot(job_id):
+    digest = hashlib.sha256(job_id.encode('utf-8')).digest()
+    return int.from_bytes(digest[:2], 'big') % _SOURCE_LOCK_SLOTS
+
+
 class SourceResumeFence:
     """Exclusive filesystem-backed fence for one job's desktop ownership.
 
-    Every platform keys a dot-prefixed lock file in ``jobs/`` by the
-    resolved workspace and validated job identifier. Windows holds it with a
-    deny-all-sharing native handle (across processes and logon sessions on
-    the same filesystem); portable platforms hold a non-blocking ``flock``.
-    Access refusal is fail-closed. The kernel releases the handle on process
-    death, and the lock file is ignored by the job inventory regex. Fresh
-    exports, resumes and manual incomplete-job deletion share this fence.
+    Every platform hashes the validated job identifier into one of a fixed
+    number of stable slot files under ``.spt-source-locks/`` outside the
+    enumerated ``jobs/`` tree. Windows holds a slot with a deny-all-sharing
+    native handle (across processes and logon sessions on the same
+    filesystem); portable platforms hold a non-blocking ``flock``. Slot
+    collisions fail closed as busy rather than sharing ownership. Access
+    refusal is fail-closed, the kernel releases the handle on process death,
+    and the slot pool cannot accumulate per-job tombstones. Fresh exports,
+    resumes, pruning and manual incomplete-job deletion share this fence.
     """
 
     def __init__(self, root, job_id):
@@ -105,10 +115,11 @@ class SourceResumeFence:
     def acquire(self):
         if self._fd is not None:
             raise RuntimeError('Resume source fence already held')
-        lock_dir = self._root / 'jobs'
+        lock_dir = self._root / '.spt-source-locks'
         lock_dir.mkdir(parents=True, exist_ok=True)
         _checked_ancestors(lock_dir)
-        lock_path = lock_dir / ('.spt-resume-' + self._job_id + '.lock')
+        lock_path = lock_dir / (
+            '.spt-resume-' + f'{_source_lock_slot(self._job_id):04d}' + '.lock')
         before = None
         if lock_path.exists() or lock_path.is_symlink():
             before = lock_path.lstat()
@@ -880,6 +891,34 @@ def _revalidate_missing_output(job, downloads, *, guard, expected_output,
     raise ValueError('Published output reappeared before deletion')
 
 
+def _iter_job_entries(jobs, *, max_entries=4096,
+                      max_scanned=_MAX_SCANNED_JOB_ENTRIES,
+                      check_cancel=None, deadline=None,
+                      max_message='Job inventory exceeds the safety bound'):
+    """Yield accepted job entries with separate accepted/total scan bounds.
+
+    Legacy per-job ``.spt-resume-*.lock`` tombstones are ignored without
+    consuming the accepted job bound; raw entries are still capped separately
+    so a hostile directory cannot make enumeration unbounded.
+    """
+    accepted = scanned = 0
+    with os.scandir(jobs) as scan:
+        for entry in scan:
+            if check_cancel is not None:
+                check_cancel()
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError('Job enumeration deadline exceeded')
+            scanned += 1
+            if scanned > max_scanned:
+                raise ValueError(max_message)
+            if _LEGACY_RESUME_LOCK.fullmatch(entry.name):
+                continue
+            accepted += 1
+            if accepted > max_entries:
+                raise ValueError(max_message)
+            yield entry
+
+
 def _candidates(root, keep, exclude):
     """Only IDs older than the protected newest N runs; do not authorize deletion."""
     root = Path(root).absolute()
@@ -887,10 +926,10 @@ def _candidates(root, keep, exclude):
     if not jobs.is_dir():
         return []
     _checked_ancestors(jobs)
-    with os.scandir(jobs) as scan:
-        entries = list(scan)
-    if len(entries) > 4096 or any(e.name.startswith('.spt-publish-') for e in entries):
-        raise ValueError('Pending recovery or overlarge job inventory blocks pruning')
+    message = 'Pending recovery or overlarge job inventory blocks pruning'
+    entries = list(_iter_job_entries(jobs, max_message=message))
+    if any(e.name.startswith('.spt-publish-') for e in entries):
+        raise ValueError(message)
     known = []
     for entry in entries:
         if not _JOB.fullmatch(entry.name):

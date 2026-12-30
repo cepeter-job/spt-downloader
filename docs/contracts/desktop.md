@@ -92,10 +92,15 @@ NPWP, tax year, detail source and selected count. Every export path —
 including a fresh export before its job folder exists — acquires an exclusive
 filesystem-backed source fence keyed by the resolved workspace and validated
 job identifier, held through capture, publication and terminal emission.
-The fence is a dot-prefixed lock file in `jobs/` (ignored by job inventory):
-native Windows holds it with a deny-all-sharing handle valid across processes
-and logon sessions on that filesystem, portable platforms hold a non-blocking
-`flock`, and access refusal fails closed. Resume admission also checks
+The fence hashes the validated job identifier into one of a fixed number of
+stable slot files under `.spt-source-locks/` outside the enumerated `jobs/`
+tree, so lifetime tombstones cannot accumulate there; slot collisions refuse
+safely as busy. Native Windows holds a slot with a deny-all-sharing handle
+valid across processes and logon sessions on that filesystem, portable
+platforms hold a non-blocking `flock`, and access refusal fails closed.
+Legacy `.spt-resume-*.lock` entries inside `jobs/` are ignored without
+consuming the accepted-job bound while raw enumeration remains separately
+bounded. Resume admission also checks
 completion/seal/recovery under the fence, holds the source directory and the
 inventory/selection file handles through capture and publication (native
 Windows sharing denial blocks concurrent manifest swaps), rechecks held
