@@ -50,6 +50,7 @@ class QtWorkspaceApp(WorkspaceWindow):
         self._evidence = None
         self._tool_dialog = None
         self._resume_scan = None
+        self._resume_origin = None
         self._close_prompt = None
         self._closing = False
         self._poll_failed = False
@@ -66,7 +67,9 @@ class QtWorkspaceApp(WorkspaceWindow):
         if self.state.percent is not None:
             self.progress.setValue(self.state.percent)
 
-    def _begin_job(self, job_id, message_key, npwp='', year=''):
+    def _begin_job(self, job_id, message_key, npwp='', year='', *, resume_origin=None):
+        self._cancel_resume_scan()
+        self._resume_origin = resume_origin
         self._poll_failed = False
         self._seen_requests.clear()
         self.state = begin_export(job_id, npwp, year)
@@ -118,6 +121,7 @@ class QtWorkspaceApp(WorkspaceWindow):
     def _show_settings(self):
         if self.controller.active or self._tool_dialog is not None or self._closing:
             return
+        self._cancel_resume_scan()
         dialog = SettingsDialog(self, self.workspace, self.preferences, self._apply_preferences,
                                 self._clear_scope, self._open_logs)
         self._tool_dialog = dialog
@@ -271,27 +275,43 @@ class QtWorkspaceApp(WorkspaceWindow):
             self, title='tools.resume.title', headings=tuple(
                 f'tools.resume.column_{field}' for field in ('npwp', 'year', 'source', 'count')),
             rows=[], help_key='tools.resume.loading', confirm='tools.resume.start', decline='tools.resume.close')
+        self._scan_resume(lambda jobs: self._populate_resume(dialog, jobs))
+        self._tool_dialog = dialog
+        dialog.finished.connect(lambda result: self._finish_resume(dialog, result))
+        dialog.open()
+
+    def _scan_resume(self, deliver):
+        self._cancel_resume_scan()
         cancelled = threading.Event()
 
         def check_cancel():
             if cancelled.is_set():
                 raise InterruptedError
 
-        token = (dialog, cancelled, self._executor.submit(resumable_jobs, self.workspace, check_cancel=check_cancel))
-        self._resume_scan = token
-        self._tool_dialog = dialog
-        dialog.finished.connect(lambda result: self._finish_resume(dialog, result))
-        dialog.open()
+        future = self._executor.submit(resumable_jobs, self.workspace, check_cancel=check_cancel)
+        self._resume_scan = deliver, cancelled, future
+
+    def _cancel_resume_scan(self):
+        scan, self._resume_scan = self._resume_scan, None
+        if scan is not None:
+            _, cancelled, future = scan
+            cancelled.set()
+            future.cancel()
 
     def _poll_resume(self):
         if self._resume_scan is None or not self._resume_scan[2].done():
             return
-        dialog, _, future = self._resume_scan
+        deliver, _, future = self._resume_scan
         self._resume_scan = None
         try:
             jobs = future.result()
         except (OSError, RuntimeError, ValueError) as error:
             diagnostics.record('gui.poll_failed', error=error, level='WARNING')
+            jobs = None
+        deliver(jobs)
+
+    def _populate_resume(self, dialog, jobs):
+        if jobs is None:
             dialog.help_label.setText(copy_text('resume.error'))
             return
         dialog.jobs = jobs
@@ -301,25 +321,57 @@ class QtWorkspaceApp(WorkspaceWindow):
         dialog.help_label.setText(copy_text('tools.resume.choose' if jobs else 'tools.resume.empty'))
 
     def _finish_resume(self, dialog, result):
-        if self._resume_scan is not None:
-            _, cancelled, future = self._resume_scan
-            self._resume_scan = None
-            cancelled.set()
-            future.cancel()
+        self._cancel_resume_scan()
         self._tool_dialog = None
         index = dialog.selected_row()
         dialog.deleteLater()
-        if result != QDialog.DialogCode.Accepted or index is None or self.controller.active or self._closing:
+        if result != QDialog.DialogCode.Accepted or index is None:
             return
-        job = dialog.jobs[index]
+        self._start_resume(dialog.jobs[index])
+
+    def _start_resume(self, job):
+        if self.controller.active or self._closing:
+            return
+        source_job, identity = job['job_id'], job['source_identity']
         try:
             job_id = self.controller.start_resume(
-                job['job_id'], self.preferences['browser'], self.preferences['headless'],
-                account=self.preferences['identifier'], source_identity=job['source_identity'])
+                source_job, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], source_identity=identity)
         except (OSError, RuntimeError, ValueError):
             self.status.setText(copy_text('resume.error'))
             return
-        self._begin_job(job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt', job['npwp'], job['year'])
+        self._begin_job(job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt',
+                        job['npwp'], job['year'], resume_origin=(source_job, identity))
+
+    def _offer_resume(self, terminal_job, origin, jobs):
+        if (self._closing or self._poll_failed or self._close_prompt is not None
+                or self._tool_dialog is not None or self.controller.active
+                or self.controller.job_id != terminal_job):
+            return
+        source_job, identity = origin
+        entry = next((job for job in jobs or () if job['job_id'] == source_job
+                      and job['source_identity'] == identity), None)
+        if entry is None:
+            return
+        body = format_text('resume.prompt_body', job=source_job, npwp=str(identity['npwp']),
+                           year=str(identity['year']), count=str(entry['selected_count']))
+        prompt = QMessageBox(QMessageBox.Icon.Question, copy_text('resume.prompt_title'), body,
+                             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        prompt.setTextFormat(Qt.TextFormat.PlainText)
+        prompt.setDefaultButton(QMessageBox.StandardButton.No)
+        prompt.setEscapeButton(QMessageBox.StandardButton.No)
+        self._tool_dialog = prompt
+
+        def finish(result):
+            self._tool_dialog = None
+            prompt.deleteLater()
+            if result == QMessageBox.StandardButton.Yes and self.controller.job_id == terminal_job:
+                self._start_resume(entry)
+
+        prompt.finished.connect(finish)
+        if self.isMinimized():
+            self.showNormal()
+        prompt.open()
 
     def stop(self):
         if not self.controller.active or not self.stop_button.isEnabled():
@@ -342,12 +394,19 @@ class QtWorkspaceApp(WorkspaceWindow):
                 self._finish_cases(self.controller.take_my_cases_result(),
                                    'cancelled' if event['status'] == 'CANCELLED' else 'error')
             return
+        if kind == 'resume_attest':
+            identity = event.get('resume_identity')
+            if (operation == 'export' and self.controller.active and self.state.job_id == event['job_id']
+                    and self._resume_origin is None and isinstance(identity, dict)):
+                self._resume_origin = event['job_id'], identity
+            return
         request = (kind.removesuffix('_required'), event.get('request_id'))
         if request in self._seen_requests:
             return
         state = reduce_export(self.state, event, controller_active=self.controller.active, operation=operation)
         if state is self.state:
             return
+        was_stopping = self.state.view_state in ('stopping', 'cancellation_pending')
         self.state = state
         message = event_display_message(event, operation)[:450]
         if kind == 'terminal':
@@ -356,6 +415,10 @@ class QtWorkspaceApp(WorkspaceWindow):
             message = format_text('main.status.value1.value2', value1=state.terminal_status, value2=message)
             if operation == 'kkp_ews' and state.terminal_status == 'COMPLETE':
                 message += '\n' + copy_text('tools.kkp_ews.folder_structure_note')
+            if (operation == 'export' and state.terminal_status == 'PARTIAL' and self._resume_origin
+                    and not (was_stopping or self._closing or self._poll_failed)):
+                terminal_job, origin = event['job_id'], self._resume_origin
+                self._scan_resume(lambda jobs: self._offer_resume(terminal_job, origin, jobs))
         self._render_job(message)
         if state.consent:
             self._show_interaction(event, *state.consent)
@@ -528,6 +591,7 @@ class QtWorkspaceApp(WorkspaceWindow):
             if self._tool_dialog is not None:
                 self._tool_dialog.reject()
             self._timer.stop()
+            self._cancel_resume_scan()
             self._invalidate_evidence()
             self._executor.shutdown(wait=False, cancel_futures=True)
             self.controller.close()

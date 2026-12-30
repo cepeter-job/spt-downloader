@@ -235,7 +235,9 @@ nonblocking `open()` so polling can continue
 while consent is pending. KKP EWS retains the separate My Task case picker,
 default-off macro option, and explicit upload confirmation. Resume displays
 only verified checkpoint candidates and passes their source identity to the
-existing launch guard. Qt rechecks the result folder evidence before opening
+existing launch guard. After a `PARTIAL` export, Qt offers one continuation
+prompt if the background scan reproduces the original certified identity.
+The prompt defaults to No. Qt rechecks the result folder evidence before opening
 the folder or copying its path. The packaged launcher still uses Tk.
 
 New SPT, MPN and Faktur jobs receive the selected NPWP and year through the private
