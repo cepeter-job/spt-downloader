@@ -278,14 +278,20 @@ exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**
 
 The worker opens `/case-management/id-ID/my-cases`, applies exact filters
 to each observed list POST, and uses the same document's authenticated
-transport for `/casemanagement/api/caselist/mycases`. Each natural request
-must belong to the pinned document. The worker forwards only its uniquely
-marked read. It removes the local prefix from the body and forwards the exact
-JSON bytes used to compute the request checksum. The browser sends its own
-headers; the worker never reads Authorization or Cookie headers. The worker
-rechecks document ownership before supplying the response to the grid.
-Navigation, including a reload at the same URL, and competing list requests
-invalidate the refresh.
+transport for `/casemanagement/api/caselist/mycases`. The grid may wait for
+its own Refresh control before it posts its first page; when no natural
+request arrives shortly after load, the worker polls for the unique visible
+actionable Refresh control inside the grid, rechecks cancellation and the
+held request, and clicks with a short bounded normal click only while no
+natural request has arrived; an uncertain click fails the refresh. Each
+natural request must belong to the pinned document. The worker forwards only
+its uniquely marked read. It removes the local prefix from the body and
+forwards the exact JSON bytes used to compute the request checksum. The
+browser sends its own headers; the worker never reads Authorization or Cookie
+headers. The worker rechecks document ownership before supplying the response
+to the grid. A same-URL history state update keeps the refresh; a new document
+navigation, including a reload at the same URL, and competing list requests
+invalidate it.
 
 Only after a list page passes cardinality, total, exact-filter, required-field,
 case-number, and canonical unique `AggregateIdentifier` admission may the same
@@ -298,6 +304,9 @@ processing response row must bind `CaseAggregateIdentifier` to the requested
 case identifier; a missing or mismatched identity refuses the refresh. The
 worker reads the embedded processing-request form's `TaxPeriodCode`, validates
 the observed 8-digit DDMMYYYY period shape, and keeps its final four-digit year.
+Audit processing requests may carry their `Data` as a JSON array whose items
+hold `StartTaxablePeriod` and `EndTaxablePeriod` instead of a form; each of
+those period codes is validated the same way.
 It follows stable processing totals and offsets and unique
 `ProcessingRequestIdentifier` values; short, inconsistent, duplicate, or
 over-bound inventories mark the result PARTIAL instead of COMPLETE. Detail
@@ -316,7 +325,7 @@ page is not enriched. Only the five displayed values cross the job-bound
 private channel, in panel order: `MainTaxpayerTIN`, `MainTaxpayerName`,
 derived tax year, `CaseNumber`, and `WorkflowStep`. Preserve the four list
 values literally and their portal order; the year is derived only from a
-validated `TaxPeriodCode` suffix or is blank. Require a 16-digit NPWP,
+validated `TaxPeriodCode`, `StartTaxablePeriod`, or `EndTaxablePeriod` suffix or is blank. Require a 16-digit NPWP,
 distinct case numbers and canonical case identifiers, bounded captions,
 and nonblank values except the optional year, without control characters.
 A nonblank year must be `YYYY` or comma-separated unique `YYYY` values.
