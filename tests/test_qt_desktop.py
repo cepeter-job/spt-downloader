@@ -246,6 +246,9 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         qt.processEvents()
         cards = window.columns.itemAt(0).widget()
         assert window.folder_panel.x() > cards.x()
+        assert window.badges['spt'].property('resultStatus') == 'receipt'
+        assert window.badges['mpn'].property('resultStatus') == 'partial'
+        assert window.tool_buttons['spt'].property('role') == 'download'
         assert not window.stop_button.isVisible()
         artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
         if artifact:
@@ -260,6 +263,31 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         assert window.stop_button.isVisible()
         assert window.stop_button.isEnabled()
         assert not window.copy_path.isEnabled()
+    finally:
+        window.close()
+
+
+def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_settings
+    from spt_desktop.desktop_preferences import load_preferences
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    vault = []
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'save_login', lambda *entry: vault.append(entry))
+    window = QtWorkspaceApp(tmp_path)
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        dialog.identifier.setText('synthetic-user')
+        dialog.password.setText('synthetic-password')
+        dialog.browser.setCurrentIndex(dialog.browser.findData('chrome'))
+        dialog.save_button.click()
+        assert load_preferences(tmp_path)['browser'] == 'chrome'
+        assert window.preferences['identifier'] == 'synthetic-user'
+        assert vault == [(qt_settings.LOGIN_ORIGIN, 'synthetic-user', 'synthetic-password')]
+        assert 'synthetic-password' not in (tmp_path / 'preferences.json').read_text(encoding='utf-8')
+        assert dialog.password.text() == ''
     finally:
         window.close()
 
