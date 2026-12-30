@@ -15,6 +15,16 @@ def test_xml_catalog_matches_active_source_view():
     assert not any(key.startswith('stage.') for key in COPY)
 
 
+def test_catalog_capacity_covers_reviewed_entries():
+    # PR #661 regression: 780 reviewed IDs exceeded _MAX_ENTRIES=768 and
+    # every Windows shard failed at import before running a test.
+    from spt_desktop import ui_text_xml
+
+    assert len(load_strings()) > 768
+    assert len(load_strings()) <= ui_text_xml._MAX_ENTRIES
+    assert CATALOG_FILE.stat().st_size <= ui_text_xml._MAX_BYTES
+
+
 def test_compiler_generates_identical_python_constants(tmp_path):
     target = tmp_path / 'ui_generated.py'
     assert generate(target=target) == target

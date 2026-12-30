@@ -4,8 +4,10 @@ The local draft never replaces the whole ``Data`` object. The caller first
 loads the current record through the reviewed ``generichandler/view`` route;
 this module preserves every loaded field and overlays only the reviewed draft
 fields: header, periods, working-paper selection, the Normal plan/uraian rows,
-and the borrow-document rows. Revision collections, identity, attachments and
-other loaded rows stay as returned by Coretax.
+the borrow-document rows, and the Detail Tujuan rows. Revision collections,
+identity, other attached rows and the remaining loaded Lampirans stay as
+returned by Coretax; only Lampirans rows staged for deletion by exact live
+identity are removed.
 """
 import copy
 import json
@@ -14,12 +16,12 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 
 from .audit_program import (
-    AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
-    resolve_borrow_document, validate_case_url, validate_draft,
-    validate_position_code, validate_return_type,
+    AuditDetail, AuditDocument, AuditDraft, AuditDraftError, AuditPosition,
+    resolve_borrow_document, valid_lampiran_deletions, validate_case_url,
+    validate_draft, validate_position_code, validate_return_type,
 )
 from .audit_program_api import (
-    _BORROW_ROW_KEYS, _REVISION_COLLECTIONS, _record_data_drift,
+    _BORROW_ROW_KEYS, _DETAIL_ROW_KEYS, _REVISION_COLLECTIONS, _record_data_drift,
     AuditProgramRefused, DATA_KEYS, FORM_ID, VIEW_PAYLOAD_KEYS, WORKING_PAPER_SPECS,
     validate_loaded_profile, validate_save_payload,
 )
@@ -49,9 +51,11 @@ _OVERLAY_KEYS = frozenset({
     'StartTaxablePeriod', 'EndTaxablePeriod',
     'WorkingPaperTypeSelectionNormals', 'WorkingPaperTypeSelection001s',
     'NamaBukuCatatanDanDokumenYangDipinjams',
+    'DetailTujuanTeknikDanProsedurPemeriksaans',
     *_PLAN_COLLECTIONS.values(), *_URAIAN_COLLECTIONS.values(),
 })
 _BORROW_COLLECTION = 'NamaBukuCatatanDanDokumenYangDipinjams'
+_DETAIL_COLLECTION = 'DetailTujuanTeknikDanProsedurPemeriksaans'
 _OVERLAY_SCALARS = frozenset({'StartTaxablePeriod', 'EndTaxablePeriod'})
 # The stale-write digest covers every Data field the Simpan payload
 # overwrites: the period scalars, the working-paper selection collections,
@@ -204,6 +208,8 @@ def _row_identity(collection, row):
         return _canonical_json(row)
     if collection == _BORROW_COLLECTION:
         fields = ('DocumentRequiredBasedOnAuditProgram',)
+    elif collection == _DETAIL_COLLECTION:
+        fields = ('ActivityPurpose',)
     else:
         fields = tuple(sorted(
             name for name in row
@@ -253,6 +259,15 @@ def overlay_diff(baseline, fresh):
         added += key_added
         removed += key_removed
         changed += key_changed
+    return {'added': added, 'removed': removed, 'changed': changed}
+
+
+def detail_row_diff(base_rows, details, catalog=None):
+    """Compare loaded Detail Tujuan records with draft rows; counts only."""
+    if type(base_rows) is not list:
+        raise AuditProgramRefused('row')
+    added, removed, changed = _collection_diff(
+        _DETAIL_COLLECTION, base_rows, _detail_records(details, catalog))
     return {'added': added, 'removed': removed, 'changed': changed}
 
 
@@ -323,7 +338,85 @@ def _document_records(documents, catalog=None):
     return records
 
 
-def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None):
+def _detail_records(details, catalog=None):
+    records = []
+    for item in details:
+        if (not isinstance(item, AuditDetail) or not _text(item.purpose)
+                or not item.purpose.strip() or not _text(item.technique)
+                or not _text(item.procedure)):
+            raise AuditProgramRefused('row')
+        records.append({
+            'ActivityPurpose': item.purpose,
+            'AuditTechniques1s': _technique_codes(item.technique, catalog),
+            'AuditProcedures1': _optional_text(item.procedure),
+        })
+    return records
+
+
+def lampiran_row_fingerprint(row):
+    """Return the canonical sha256 fingerprint of one complete Lampirans row."""
+    if type(row) is not dict:
+        raise AuditProgramRefused('lampiran')
+    try:
+        encoded = _canonical_json(row).encode('ascii')
+    except (TypeError, ValueError) as error:
+        raise AuditProgramRefused('lampiran') from error
+    return sha256(encoded).hexdigest()
+
+
+def _lampiran_drop_indexes(rows, removals):
+    """Return indexes of rows matching every identity field and row fingerprint."""
+    if not isinstance(removals, (list, tuple)):
+        raise AuditProgramRefused('lampiran')
+    if not removals:
+        return set()
+    items = list(removals)
+    if not valid_lampiran_deletions(items):
+        raise AuditProgramRefused('lampiran')
+    if type(rows) is not list:
+        raise AuditProgramRefused('collection')
+    aggregates = Counter(
+        row['SupportingDocumentAggregateIdentifier'].lower()
+        for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str))
+    drop = set()
+    for item in items:
+        aggregate = item['aggregate_id'].lower()
+        if aggregates[aggregate] != 1:
+            raise AuditProgramRefused('lampiran')
+        matches = [
+            index for index, row in enumerate(rows)
+            if isinstance(row, dict)
+            and row.get('DocumentNumber') == item['document_number']
+            and row.get('SupportingDocumentName') == item['filename']
+            and isinstance(row.get('SupportingDocumentAggregateIdentifier'), str)
+            and row['SupportingDocumentAggregateIdentifier'].lower() == aggregate
+            and lampiran_row_fingerprint(row) == item['fingerprint']]
+        if len(matches) != 1:
+            raise AuditProgramRefused('lampiran')
+        drop.add(matches[0])
+    return drop
+
+
+def validate_lampiran_deletion_targets(view_payload, removals):
+    """Verify staged deletions against one complete loaded form view."""
+    _validate_view_payload(view_payload)
+    _lampiran_drop_indexes(view_payload['Data'].get('Lampirans'), removals)
+
+
+def _remove_lampiran_rows(data, removals):
+    """Drop exactly the fingerprinted Lampirans rows staged for deletion."""
+    if removals is None:
+        return
+    drop = _lampiran_drop_indexes(data.get('Lampirans'), removals)
+    if drop:
+        data['Lampirans'] = [
+            row for index, row in enumerate(data['Lampirans']) if index not in drop]
+
+
+def build_save_payload(view_payload, workflow_step_id, component_id, draft, catalog=None,
+                       remove_attachments=()):
     """Overlay only reviewed draft fields onto one complete loaded record."""
     _validate_view_payload(view_payload)
     # The loaded record was already accepted on the inbound side, so a blank
@@ -352,8 +445,10 @@ def build_save_payload(view_payload, workflow_step_id, component_id, draft, cata
         data[key] = []
     data['NamaBukuCatatanDanDokumenYangDipinjams'] = _document_records(
         draft.documents_to_borrow, catalog)
+    data[_DETAIL_COLLECTION] = _detail_records(draft.detail_rows, catalog)
     for position in draft.positions:
         _apply_position(data, position, papers, catalog)
+    _remove_lampiran_rows(data, remove_attachments)
     envelope = {
         'CaseAggregateIdentifier': view_payload['CaseAggregateIdentifier'],
         'CaseSubProcessIdentifier': view_payload['CaseSubProcessIdentifier'],
@@ -552,6 +647,24 @@ def _decode_documents(value):
     return tuple(documents)
 
 
+def _decode_details(value, catalog=None):
+    if type(value) is not list:
+        raise AuditProgramRefused('row')
+    details = []
+    for row in value:
+        row = _require_row(row, _DETAIL_ROW_KEYS)
+        purpose = _loaded_optional_text(row['ActivityPurpose'])
+        procedure = _loaded_optional_text(row['AuditProcedures1'])
+        if not purpose.strip():
+            raise AuditProgramRefused('row')
+        details.append(AuditDetail(
+            purpose=purpose,
+            technique=_decode_techniques(row['AuditTechniques1s'], catalog),
+            procedure=procedure,
+        ))
+    return tuple(details)
+
+
 def draft_from_view_payload(view_payload, case_url, catalog=None):
     """Map one loaded Normal/COMPLIANCE form record back to an editable draft."""
     _validate_view_payload(view_payload)
@@ -593,7 +706,7 @@ def draft_from_view_payload(view_payload, case_url, catalog=None):
         positions=tuple(positions),
         documents_to_borrow=_decode_documents(
             data['NamaBukuCatatanDanDokumenYangDipinjams']),
-        detail_rows=(),
+        detail_rows=_decode_details(data[_DETAIL_COLLECTION], catalog),
     )
     # Tolerant read-side mapping: a live form that already contains duplicate
     # rows must load into the editor for repair, so the strict duplicate

@@ -1,4 +1,5 @@
 """GUI tests never start a live scraper or read saved credentials."""
+import errno
 import importlib
 import importlib.util
 import json
@@ -79,8 +80,56 @@ def test_settings_preferences_never_accept_password_fields(tmp_path):
     assert app.load_preferences(tmp_path)['browser']=='msedge'
 
 
+def test_storage_folder_persists_and_can_reset_to_downloads(tmp_path):
+    app = module('app')
+    paths = module('paths')
+    private = tmp_path / 'workspace'
+    destination = tmp_path / 'Output folder'
+    destination.mkdir()
+
+    assert app.load_preferences(private)['storage_folder'] == ''
+    assert paths.configured_storage_folder(private) is None
+    app.save_preferences(private, {'storage_folder': str(destination)})
+    assert app.load_preferences(private)['storage_folder'] == str(destination)
+    assert paths.configured_storage_folder(private) == destination
+    with pytest.raises(paths.StorageFolderError):
+        paths.validate_storage_folder(str(private), private)
+    with pytest.raises(paths.StorageFolderError):
+        paths.validate_storage_folder(str(private.parent), private)
+
+    destination.rmdir()
+    with pytest.raises(ValueError, match='Folder penyimpanan'):
+        paths.configured_storage_folder(private)
+    app.save_preferences(private, {'storage_folder': ''})
+    assert paths.configured_storage_folder(private) is None
+
+
+def test_storage_folder_failure_logs_only_sanitized_diagnostics(tmp_path):
+    diagnostics = module('diagnostics')
+    paths = module('paths')
+    destination = tmp_path / 'SYNTHETIC_PRIVATE_STORAGE'
+
+    def denied_downloads():
+        raise PermissionError(errno.EACCES, 'SYNTHETIC_PRIVATE_ERROR', str(destination))
+
+    with diagnostics.session(tmp_path, 'gui', level='WARNING') as log:
+        with pytest.raises(paths.StorageFolderError, match='Folder penyimpanan') as failure:
+            paths.snapshot_storage_folder(tmp_path / 'workspace', denied_downloads)
+        assert log is not None and log.flush()
+
+    assert 'SYNTHETIC_PRIVATE' not in str(failure.value)
+    text = '\n'.join(path.read_text(encoding='utf-8')
+                     for path in (tmp_path / 'logs').glob('diag-gui-*.jsonl'))
+    assert 'SYNTHETIC_PRIVATE' not in text
+    rows = [json.loads(line) for line in text.splitlines()]
+    refusal, = (row for row in rows if row.get('reason') == 'storage_folder_unavailable')
+    assert refusal['event'] == 'operation.failed'
+    assert refusal['error']['type'] == 'PermissionError'
+    assert refusal['error']['errno'] == errno.EACCES
+
+
 @pytest.fixture
-def controlled_worker(tmp_path,monkeypatch):
+def controlled_worker(tmp_path,monkeypatch,request):
     import io,time,sys
     controller=module('controller')
     state={}
@@ -98,7 +147,12 @@ def controlled_worker(tmp_path,monkeypatch):
     monkeypatch.setenv('HTTPS_PROXY', 'http://proxy.invalid:8080')
     monkeypatch.setenv('SSL_CERT_FILE', str(tmp_path / 'synthetic-corporate-ca.pem'))
     downloads=tmp_path/'Downloads'
-    final=downloads/'SYNTHETIC_RESULT';final.mkdir(parents=True)
+    workspace = tmp_path / 'workspace'
+    custom = getattr(request, 'param', False)
+    destination = tmp_path / 'Custom storage' if custom else downloads
+    final=destination/'SYNTHETIC_RESULT';final.mkdir(parents=True)
+    if custom:
+        module('app').save_preferences(workspace, {'storage_folder': str(destination)})
     (final/'resume.xlsx').write_bytes(b'SYNTHETIC TRANSPORT FIXTURE ONLY, NOT AN EXCEL EXPORT')
     monkeypatch.setattr(controller,'downloads_folder',lambda:downloads)
     monkeypatch.setattr(controller,'ensure_runtime',lambda *a:Path(sys.executable))
@@ -130,7 +184,7 @@ def controlled_worker(tmp_path,monkeypatch):
         assert threading.get_ident()==main_thread
         if event['type']=='terminal':assert state['closed']
         events.append(event)
-    ctl=controller.JobController(tmp_path/'workspace',on_event)
+    ctl=controller.JobController(workspace,on_event)
     ctl.start('0000000000000001','2025')
     deadline=time.monotonic()+2
     while ctl.process is None and time.monotonic()<deadline:
@@ -169,6 +223,62 @@ def test_complete_is_held_until_exit_and_owned_cleanup(controlled_worker):
     assert '--npwp' in state['argv'] and 'password' not in str(state['argv'])
 
 
+@pytest.mark.parametrize('controlled_worker', [True], indirect=True)
+def test_custom_storage_root_stays_with_the_authorized_job(controlled_worker):
+    ctl, child, state, events = controlled_worker
+    ctl._prepare_thread.join(2)
+    packet = json.loads(child.stdin.getvalue().splitlines()[0])
+    destination = ctl.root.parent / 'Custom storage'
+    assert packet['storage_folder']['path'] == str(destination)
+    assert packet['storage_folder']['identities']
+    assert str(destination) not in state['argv']
+    module('app').save_preferences(ctl.root, {'storage_folder': ''})
+    child.returncode = 0
+    finish_controller(ctl)
+    assert events[-1]['status'] == 'COMPLETE'
+    assert Path(events[-1]['output']).parent == destination
+
+
+@pytest.mark.parametrize('controlled_worker', [True], indirect=True)
+def test_replaced_storage_root_cannot_finish_complete(controlled_worker):
+    ctl, child, _, events = controlled_worker
+    ctl._prepare_thread.join(2)
+    destination = ctl.root.parent / 'Custom storage'
+    destination.rename(destination.with_name('Moved'))
+    result = destination / 'SYNTHETIC_RESULT'
+    result.mkdir(parents=True)
+    (result / 'resume.xlsx').touch()
+    child.returncode = 0
+    finish_controller(ctl)
+    assert events[-1]['status'] == 'ERROR'
+    assert events[-1]['output'] is None
+    assert events[-1]['message_code'] == 'controller.output_invalid'
+
+
+def test_default_job_uses_pinned_downloads_after_known_folder_changes(controlled_worker, monkeypatch):
+    ctl, child, _, events = controlled_worker
+    ctl._prepare_thread.join(2)
+    other = ctl.root.parent / 'New Downloads'
+    other.mkdir()
+    monkeypatch.setattr(module('controller'), 'downloads_folder', lambda: other)
+    child.returncode = 0
+    finish_controller(ctl)
+    assert events[-1]['status'] == 'COMPLETE'
+    assert Path(events[-1]['output']).parent == ctl.root.parent / 'Downloads'
+
+
+def test_start_frame_bounds_utf8_and_keeps_long_upload_path():
+    controller = module('controller')
+    storage = {'path': 'C:\\' + '界' * 1000, 'identities': [[1, 2]]}
+    upload = {'folder': 'C:\\' + '界' * 4093, 'account': 'SYNTHETIC'}
+    frame = controller._encode_start_frame(controller._worker_start_item(
+        'a' * 32, upload, storage, cancelled=False))
+    assert len(frame.encode('utf-8')) > 8192
+    assert json.loads(frame)['payload'] == upload
+    with pytest.raises(controller.StartFrameError, match='terlalu panjang'):
+        controller._encode_start_frame({'payload': '界' * controller.START_FRAME_LIMIT})
+
+
 def test_stop_precedence_and_fifteen_second_forced_owned_cleanup(controlled_worker,monkeypatch):
     ctl,child,state,events=controlled_worker
     controller=module('controller')
@@ -205,6 +315,9 @@ def test_gui_worker_spawn_logs_exact_host_cpu_environment(
     monkeypatch.setattr(controller, 'reap_profiles', lambda root: None)
     monkeypatch.setattr(controller, 'ensure_runtime', lambda *args: tmp_path / 'python.exe')
     monkeypatch.setattr(controller, 'worker_source', lambda root: tmp_path)
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    monkeypatch.setattr(controller, 'downloads_folder', lambda: downloads)
     spawned = threading.Event()
     flags = []
 

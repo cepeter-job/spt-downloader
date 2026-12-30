@@ -135,8 +135,10 @@ def test_worker_emits_one_reviewed_progress_line_for_json_dom_fallback(tmp_path,
     assert (fallbacks[0]['processed'], fallbacks[0]['total'], fallbacks[0]['verified']) == (5, 5, 5)
 
 
-@pytest.mark.parametrize('scoped_only', [False, True])
-def test_mpn_tool_publishes_without_collecting_or_selecting_spt(tmp_path, monkeypatch, scoped_only):
+@pytest.mark.parametrize(('scoped_only', 'replace_root'), [(False, False), (True, False), (True, True)])
+def test_mpn_tool_publishes_without_collecting_or_selecting_spt(tmp_path, monkeypatch, scoped_only, replace_root):
+    from spt_desktop import paths
+
     module = worker()
     state = {}
     synthetic_browser(module, monkeypatch, state)
@@ -145,6 +147,20 @@ def test_mpn_tool_publishes_without_collecting_or_selecting_spt(tmp_path, monkey
     monkeypatch.setattr(module, 'bind_mpn_taxpayer', lambda *args, **kwargs: scope)
     downloads = tmp_path / 'Downloads'
     monkeypatch.setattr(module, 'downloads_folder', lambda: downloads)
+    workspace = tmp_path / 'workspace'
+    options = {}
+    if replace_root:
+        downloads.mkdir()
+        options['storage_folder'] = paths.snapshot_storage_folder(workspace, lambda: downloads)
+        original = paths._storage_identities
+
+        def replace_after_check(path):
+            identities = original(path)
+            downloads.rename(tmp_path / 'Previous Downloads')
+            downloads.mkdir()
+            return identities
+
+        monkeypatch.setattr(paths, '_storage_identities', replace_after_check)
 
     def unexpected(*args, **kwargs):
         pytest.fail('Standalone MPN asked to collect or select SPT')
@@ -152,11 +168,17 @@ def test_mpn_tool_publishes_without_collecting_or_selecting_spt(tmp_path, monkey
     monkeypatch.setattr(module, 'collect_inventory', unexpected)
     monkeypatch.setattr(module, 'collect_details', unexpected)
     messages = []
-    result = module.run_job('0000000000000001', '2025', tmp_path / 'workspace',
+    result = module.run_job('0000000000000001', '2025', workspace,
                             'synthetic-mpn', 'msedge', True, messages.append, lambda: False,
                             requests=SimpleNamespace(request=unexpected), mpn_only=True,
-                            mpn_scoped_only=scoped_only)
+                             mpn_scoped_only=scoped_only, **options)
 
+    if replace_root:
+        assert result == 1 and state['mpn_captured']
+        assert messages[-1]['output'] is None
+        assert not list(downloads.iterdir())
+        assert not list((tmp_path / 'Previous Downloads').iterdir())
+        return
     assert result == 0 and state['mpn_captured']
     assert state['mpn_direct_api'] is True
     assert state['mpn_scoped_only'] is scoped_only
@@ -196,19 +218,23 @@ def test_credential_or_browser_exception_cannot_leak_secret_into_events(tmp_path
 
 
 
-@pytest.mark.parametrize('account', ['', 'SYNTHETIC_ACCOUNT'])
+@pytest.mark.parametrize(('account', 'storage_folder'), [('', None), ('SYNTHETIC_ACCOUNT', 'Synthetic folder')])
 @pytest.mark.parametrize('scoped_only', [False, True])
-def test_worker_main_json_stays_on_original_stdout_when_diagnostics_are_redirected(tmp_path, account, scoped_only):
+def test_worker_main_json_stays_on_original_stdout_when_diagnostics_are_redirected(
+        tmp_path, account, storage_folder, scoped_only):
     import json,subprocess,sys
     source=Path(__file__).resolve().parents[1]
     script="""import io,json,sys
 from spt_desktop import worker
 job_id='synthetic-stream'
-sys.stdin=io.StringIO(json.dumps({'job_id':job_id,'command':'start'})+'\\n')
+start={'job_id':job_id,'command':'start'}
+if EXPECTED_STORAGE is not None:start['storage_folder']=EXPECTED_STORAGE
+sys.stdin=io.StringIO(json.dumps(start)+'\\n')
 def synthetic_run(npwp,year,root,job_id,browser,headless,emit,cancelled,*,requests,account,
-                  mpn_only=False,mpn_scoped_only=False):
+                  mpn_only=False,mpn_scoped_only=False,storage_folder=None):
     assert requests is not None
     assert account == EXPECTED_ACCOUNT
+    assert storage_folder == EXPECTED_STORAGE
     assert mpn_only == mpn_scoped_only == EXPECTED_SCOPED_ONLY
     print('SYNTHETIC_DIAGNOSTIC_ONLY')
     emit({'job_id':job_id,'type':'progress','percent':20,'message':'Synthetic progress'})
@@ -221,6 +247,7 @@ if EXPECTED_SCOPED_ONLY:arguments.extend(['--mpn-only','--mpn-scoped-only'])
 raise SystemExit(worker.main(arguments))
 """
     script=script.replace('EXPECTED_ACCOUNT',repr(account)).replace('EXPECTED_SCOPED_ONLY',repr(scoped_only))
+    script=script.replace('EXPECTED_STORAGE',repr(storage_folder))
     result=subprocess.run([sys.executable,'-c',script],cwd=source,capture_output=True,text=True,timeout=10)
     assert result.returncode==3
     messages=[json.loads(line) for line in result.stdout.splitlines()]

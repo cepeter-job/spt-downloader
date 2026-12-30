@@ -26,8 +26,9 @@ from coretax_exporter import (validate_scope, validate_export_run, export_split_
                              workbook_groups, detail_sheet_title as detail_sheet_title, record_sheet_titles,
                              workbook_proof, read_workbook_proof, workbook_sheet_titles, checked_title_plan,
                              export_workbook)
-from coretax_browser import (SEARCH_URL, CoretaxLanguageMismatch, PortalAccessBlocked, collect_inventory,
-                             bind_mpn_taxpayer, collect_details, require_indonesian_search_route, trusted_origin, _atomic_checkpoint)
+from coretax_browser import (SEARCH_URL, CoretaxLanguageMismatch, PortalAccessBlocked, SessionExpiring,
+                             collect_inventory, bind_mpn_taxpayer, collect_details,
+                             require_indonesian_search_route, trusted_origin, _atomic_checkpoint)
 from coretax_pdf import attachment_declarations, pdf_custody, copy_held_pdfs
 from coretax_json_capture import (JSON_OUTPUT_LAYOUT, json_output_names, json_custody,
                                   copy_held_json, verify_existing_json)
@@ -760,6 +761,8 @@ def parser():
     cli.add_argument('--no-masa-api-first', action='store_true',
                      help='Disable the default Masa/PPh21 direct missing-page grid acquisition for fresh owned CLI --detail-source json-first runs')
     cli.add_argument('--max-pages', type=int, default=1000, help='Safety cap per list/table; reaching it is reported as PARTIAL')
+    cli.add_argument('--max-rps', type=float, default=0.0, metavar='RPS',
+                     help='Optional shared ceiling for portal read requests per second; 0 disables the bucket')
     cli.add_argument('--reset-build-pins', action='store_true',
                      help='Delete the local build-pin overlay and exit; capture falls back to DOM until the next measurement')
     return cli
@@ -829,7 +832,8 @@ def _close_cli_page(page):
         page.close()
 
 
-def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, language_mismatch=False):
+def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, language_mismatch=False,
+                    session_expiring=False):
     """Preserve a validated PARTIAL checkpoint; never retry workbook export."""
     size_refused = False
     if run is not None:
@@ -841,7 +845,8 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
                              'Interrupted. Resume this output folder to retry incomplete returns.')
                             if interrupted else 'Portal access blocked; checkpoints retained.'
                             if portal_blocked else 'Coretax session language unverified; checkpoints retained.'
-                            if language_mismatch else 'Capture/export failed. Inspect diagnostics and original checkpoints.')})
+                            if language_mismatch else 'Session expiring; log in again and resume with --resume.'
+                            if session_expiring else 'Capture/export failed. Inspect diagnostics and original checkpoints.')})
             validate_export_run(run)
             _check_output_scope(run, folder)
             _atomic_checkpoint(folder / 'run.json', run)
@@ -869,6 +874,9 @@ def _failed_cli_run(run, folder, *, interrupted=False, portal_blocked=False, lan
         return 3
     if language_mismatch:
         print(CoretaxLanguageMismatch.public_message, file=sys.stderr)
+        return 3
+    if session_expiring:
+        print(SessionExpiring.public_message, file=sys.stderr)
         return 3
     if size_refused:
         return 1
@@ -1221,6 +1229,9 @@ def _run_cli_capture(args, npwp, year, folder, run, reused_profile):
     except PortalAccessBlocked as error:
         diagnostics.record('operation.failed', error=error, level='WARNING', status='BLOCKED')
         return _failed_cli_run(run, folder, portal_blocked=True), None, None
+    except SessionExpiring as error:
+        diagnostics.record('operation.failed', error=error, level='WARNING', status='BLOCKED')
+        return _failed_cli_run(run, folder, session_expiring=True), None, None
     except KeyboardInterrupt as error:
         diagnostics.record('operation.cancelled', error=error, status='CANCELLED')
         return _failed_cli_run(run, folder, interrupted=True), None, None
@@ -1250,6 +1261,86 @@ def _console_text(value, npwp):
     return str(value).replace(str(npwp), _console_scope(npwp))
 
 
+# Fixed vocabulary for the one-line drift report. Checkpoint reasons outside
+# this set (the long tail of unsupported-metadata codes) are bucketed under
+# the fixed 'unsupported_metadata' label so the console never emits arbitrary
+# checkpoint strings.
+_PATH_SUMMARY_SOURCES = frozenset({'json-direct', 'json', 'dom-fallback'})
+_PATH_SUMMARY_DETAIL = frozenset({'json', 'dom', 'none'})
+_PATH_SUMMARY_REASONS = frozenset({'exact_match', 'direct_api', 'dom_fallback', 'not_needed',
+    'verified_submitted_metadata', 'unsupported_request_filter', 'period_catalog_unavailable',
+    'unsupported_date_rendering', 'order_mismatch', 'identifier_mismatch'})
+
+
+def _portal_path_count_source(used, raw_reason, count, fixed_reason):
+    """Count one used_source, validating malformed checkpoint values."""
+    # Malformed checkpoints can carry unhashable values; require a string
+    # before frozenset membership or fixed_reason would raise TypeError.
+    if type(used) is not str or used not in _PATH_SUMMARY_SOURCES:
+        return
+    reason = fixed_reason(raw_reason) if used == 'dom-fallback' else None
+    count(used, reason)
+
+
+def _portal_path_collect_audit(audit, count, fixed_reason):
+    """Aggregate per-entry and per-page used_source counts from the audit list."""
+    for entry in audit:
+        if not isinstance(entry, dict):
+            continue
+        pages = entry.get('metadata_pages')
+        if isinstance(pages, list):
+            # Per-page evidence is authoritative: one record can mix paths.
+            for page in pages:
+                if not isinstance(page, dict):
+                    continue
+                _portal_path_count_source(
+                    page.get('used_source'), page.get('reason'), count, fixed_reason)
+            continue
+        _portal_path_count_source(
+            entry.get('used_source'), entry.get('fallback_reason'), count, fixed_reason)
+
+
+def _portal_path_collect_records(records, count):
+    """Count detail-source usage from run records."""
+    if not isinstance(records, list):
+        return
+    for record in records:
+        detail = record.get('detail_source') if isinstance(record, dict) else None
+        used = detail.get('used') if isinstance(detail, dict) else None
+        if type(used) is str and used in _PATH_SUMMARY_DETAIL:
+            count('detail:' + used)
+
+
+def _portal_path_summary(run):
+    """One-line drift report (SCR-2): JSON/DOM usage and fallback gates per source."""
+    audit = run.get('audit') if isinstance(run, dict) else None
+    if not isinstance(audit, list):
+        return None
+    counts, reasons = {}, {}
+
+    def count(name, reason=None):
+        counts[name] = counts.get(name, 0) + 1
+        if reason:
+            key = name + ':' + reason
+            reasons[key] = reasons.get(key, 0) + 1
+
+    def fixed_reason(reason):
+        # Malformed checkpoints can carry unhashable values; membership in a
+        # frozenset would raise TypeError, so require a string first.
+        if type(reason) is not str:
+            return 'unsupported_metadata'
+        return reason if reason in _PATH_SUMMARY_REASONS else 'unsupported_metadata'
+
+    _portal_path_collect_audit(audit, count, fixed_reason)
+    records = run.get('records') if isinstance(run, dict) else None
+    _portal_path_collect_records(records, count)
+    if not counts:
+        return None
+    parts = [name + '=' + str(total) for name, total in sorted(counts.items())]
+    parts += [key + '=' + str(total) for key, total in sorted(reasons.items())]
+    return ', '.join(parts)
+
+
 def _print_cli_summary(args, run, output_path, folder):
     npwp = run.get('npwp')
     count = sum(r.get('capture_complete', False) for r in run['records'])
@@ -1258,6 +1349,10 @@ def _print_cli_summary(args, run, output_path, folder):
               f"{len(run['mpn']['rows'])} payment rows verified; SPT not requested")
     else:
         print(f"{'COMPLETE' if run['complete'] else 'PARTIAL'}: {count}/{len(run['records'])} return details verified")
+    summary = _portal_path_summary(run)
+    if summary:
+        # Portal redeploys silently move pages to the DOM path; make that visible.
+        print('Portal path summary: ' + summary)
     print(f'Resume Excel: {_console_text(output_path.resolve(), npwp)}')
     print(('MPN files: ' if args.mpn_only else 'SPT files: ')
           + ', '.join(_console_text(name, npwp) for name in run['output_files'] if name != 'resume.xlsx'))
@@ -1280,6 +1375,13 @@ def _main(argv=None):
         print('Local build-pin overlay removed; capture falls back to DOM until the next measurement.')
         return 0
     diagnostics.record('operation.started', operation='offline' if args.from_json else 'resume' if args.resume else 'export')
+    if getattr(args, 'max_rps', 0.0):
+        from coretax_portal_request import configure_max_rps
+        try:
+            configure_max_rps(args.max_rps)
+        except ValueError as error:
+            cli.error(str(error))
+        print(f'Portal read-rate ceiling: {args.max_rps:g} requests/second.')
     if args.from_json:
         return _run_from_json(cli, args)
     if args.resume:

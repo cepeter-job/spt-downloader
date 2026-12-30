@@ -72,7 +72,10 @@ def test_batch_item_failure_stays_isolated(context):
     page.evaluate(_TOKEN_JS)
     replies = page.evaluate(CORETAX_BROWSER_REQUEST_BATCH, _batch_request(
         [f'{CORETAX_ORIGIN}/api/broken', f'{CORETAX_ORIGIN}/api/fine']))
-    assert replies == [{'status': 500}, {'status': 200, 'raw': '{"n":1}'}]
+    assert replies == [
+        {'status': 500, 'kind': 'retryable', 'retryAfterMs': None},
+        {'status': 200, 'raw': '{"n":1}'},
+    ]
 
 
 def test_batch_keeps_per_item_origin_guard(context):
