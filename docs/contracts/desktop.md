@@ -233,10 +233,11 @@ status. SPT receipts do not prove annual coverage.
 The offline reader rejects ambiguous roots and contradictory tax-period receipts
 before enabling **Buka folder hasil**. Workbook inspection stays in the owned
 worker. Scope or storage changes clear the visible evidence and discard older
-reader responses. Open Folder rechecks the chosen storage, exact taxpayer/year
-directory identities, and the names, identities, and bytes of the receipts used
-for the current result. On Windows it holds those directories and files until
-the shell dispatch returns.
+reader responses. Reader exceptions leave results unverified and record a
+sanitized warning in local diagnostics. Open Folder rechecks the chosen
+storage, exact taxpayer/year directory identities, and the names, identities,
+and bytes of the receipts used for the current result. On Windows it holds
+those directories and files until the shell dispatch returns.
 
 The panel scope is the signed-in operator's assigned **Kasus Saya** list, with
 exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**.

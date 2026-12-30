@@ -8,6 +8,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from . import diagnostics
 from .controller import read_workspace_results
 from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .ui_copy import copy_text
@@ -136,7 +137,8 @@ class WorkspaceMainView(WorkspaceView):
             return
         try:
             result = future.result()
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError) as error:
+            diagnostics.record('gui.poll_failed', operation='offline', level='WARNING', error=error)
             return
         if result is None:
             return

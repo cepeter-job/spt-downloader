@@ -144,6 +144,38 @@ def test_design_b_terminal_status_does_not_override_fresh_badges(shell, tmp_path
         app.view.destroy()
 
 
+def test_design_b_reader_failure_logs_without_exposing_result_details(shell, tmp_path):
+    from concurrent.futures import Future
+    import json
+
+    from spt_desktop import diagnostics
+    from spt_desktop.app import App
+    from spt_gui import _SelfTestController
+    from test_diagnostics import records
+
+    root, legacy, _ = shell
+    legacy.pack_forget()
+    app = App(root, tmp_path / 'private', controller=_SelfTestController(), design_b=True)
+    try:
+        view = app.view
+        failed = Future()
+        failed.set_exception(ValueError('SYNTHETIC PRIVATE READER OUTPUT'))
+        view._future = (view.results_generation, failed)
+        logs = tmp_path / 'logs'
+        with diagnostics.session(logs, 'gui', level='INFO') as log:
+            view.poll_results()
+            assert log.flush()
+        assert view.open_button.instate(['disabled'])
+        rows = records(logs)
+        failure, = [row for row in rows if row['event'] == 'gui.poll_failed']
+        assert failure['operation'] == 'offline'
+        assert failure['error']['type'] == 'ValueError'
+        assert 'SYNTHETIC PRIVATE READER OUTPUT' not in json.dumps(rows)
+    finally:
+        app._dispose()
+        app.view.destroy()
+
+
 def settle(root):
     import tkinter as tk
     finished = tk.BooleanVar(root)
