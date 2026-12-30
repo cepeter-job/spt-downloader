@@ -309,7 +309,6 @@ def test_detail_new_next_after_initial_probe_keeps_route_guard(page):
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     page.evaluate("""() => {
         const next = document.querySelector('.p-paginator-next');
-        next.disabled = true;
         const base = window.draw;
         window.draw = () => {
             base();
