@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import date
 import os
 from pathlib import Path
 import threading
@@ -13,7 +14,9 @@ from . import diagnostics
 from .controller import JobController, read_workspace_results
 from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
 from .job_maintenance import resumable_jobs
+from .kkp_catalog import load_catalog as load_kkp_catalog
 from .qt_interactions import OverwriteDialog, RowPickerDialog, SelectionDialog, UploadDialog
+from .qt_kkp import KkpDialog
 from .qt_merge_sedotan import MergeSedotanDialog
 from .qt_settings import SettingsDialog
 from .qt_workspace import WorkspaceWindow, action_button, plain_label
@@ -32,7 +35,7 @@ class QtWorkspaceApp(WorkspaceWindow):
             'kkp_ews': lambda: self._prepare_ews(upload=False),
             'upload': lambda: self._prepare_ews(upload=True), 'resume': self._show_resume,
             'settings': self._show_settings,
-            'merge_sedotan': self._show_merge_sedotan,
+            'kkp': self._show_kkp, 'merge_sedotan': self._show_merge_sedotan,
             'stop': self.stop, 'open': lambda: self._use_folder(copy=False),
             'copy_path': lambda: self._use_folder(copy=True), 'logs': self._open_logs,
         }, self._change_scope)
@@ -49,6 +52,7 @@ class QtWorkspaceApp(WorkspaceWindow):
         self._cancel_results = threading.Event()
         self._evidence = None
         self._tool_dialog = None
+        self._generator_case = None
         self._resume_scan = None
         self._resume_origin = None
         self._close_prompt = None
@@ -158,6 +162,128 @@ class QtWorkspaceApp(WorkspaceWindow):
 
         dialog.finished.connect(finished)
         dialog.open()
+
+    def _show_kkp(self):
+        if self.controller.active or self._tool_dialog is not None or self._closing:
+            return
+        scope = self.selection.scope
+        year = scope.year if scope is not None else date.today().year
+        dialog = KkpDialog(
+            self, year, load_kkp_catalog(self.workspace), lambda: self._start_generator_case(dialog, 'kkp'),
+            self._start_kkp, self._reply_kkp, self.stop)
+        self._tool_dialog = dialog
+
+        def finished():
+            self._tool_dialog = None
+            dialog.deleteLater()
+            self.editor_buttons['kkp'].setFocus()
+
+        dialog.finished.connect(finished)
+        dialog.open()
+
+    def _start_generator_case(self, owner, selection):
+        if self.controller.active or self.interaction is not None or self._closing:
+            return
+        try:
+            job_id = self.controller.start_my_cases(
+                self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], selection=selection)
+        except (OSError, RuntimeError, ValueError):
+            owner.status.setText(copy_text('wp_picker.error'))
+            return
+        self._generator_case = job_id, owner, selection
+        self._begin_job(job_id, 'wp_picker.loading')
+        owner.set_busy(True, copy_text('wp_picker.loading'))
+
+    def _generator_case_event(self, event):
+        job_id, owner, selection = self._generator_case
+        if event['type'] == 'login_required' and self.state.view_state != 'stopping':
+            owner.status.setText(copy_text('wp_picker.login'))
+            return
+        if event['type'] != 'terminal' or self.controller.active:
+            return
+        self._generator_case = None
+        result = self.controller.take_my_cases_result()
+        status = event['status']
+        if self._closing or status == 'CANCELLED' or self.state.view_state == 'stopping':
+            key = 'my_cases.cancelled'
+        elif result is None or status not in ('COMPLETE', 'PARTIAL'):
+            key = 'wp_picker.error'
+        elif status == 'PARTIAL' or result['partial']:
+            key = 'wp_picker.partial'
+        elif not result['rows']:
+            key = 'wp_picker.empty_audit' if selection == 'audit_program' else 'wp_picker.empty'
+        else:
+            key = 'wp_picker.help_audit' if selection == 'audit_program' else 'wp_picker.help_kkp'
+        owner.set_busy(False, copy_text(key))
+        self._render_job(copy_text(key))
+        if key not in ('wp_picker.help_audit', 'wp_picker.help_kkp'):
+            return
+        cases = result['rows']
+        unknown = copy_text('wp_picker.year_unknown')
+        picker = RowPickerDialog(
+            owner, title='wp_picker.title',
+            headings=tuple(f'tools.kkp_ews.column.{field}' for field in ('taxpayer', 'tax_year', 'case_number')),
+            rows=[(case['taxpayer_name'], case['tax_year'] or unknown, case['case_number']) for case in cases],
+            help_key=key, confirm='tools.kkp_ews.select_case.confirm', decline='tools.kkp_ews.select_case.cancel')
+        self.interaction = picker
+
+        def finished(code):
+            if self.interaction is not picker:
+                return
+            selected = picker.selected_row()
+            self._dismiss_interaction()
+            if (code == QDialog.DialogCode.Accepted and selected is not None and not self._closing
+                    and not self.controller.active and self.controller.job_id == job_id and self._tool_dialog is owner):
+                owner.apply_case_selection(cases[selected])
+            owner.case_picker_button.setFocus()
+
+        picker.finished.connect(finished)
+        picker.open()
+
+    def _start_kkp(self, config):
+        if self.controller.active or self._closing:
+            return False
+        try:
+            job_id = self.controller.start_kkp(
+                config, self.preferences['browser'], self.preferences['headless'], account=self.preferences['identifier'])
+        except (OSError, RuntimeError, ValueError):
+            return False
+        self._begin_job(job_id, 'kkp.loading')
+        return True
+
+    def _reply_kkp(self, request_id, reply):
+        if self._closing or self._poll_failed or self.state.view_state == 'stopping':
+            return False
+        try:
+            return self.controller.respond('kkp', request_id, reply)
+        except (OSError, RuntimeError, ValueError):
+            self.stop()
+            return False
+
+    def _kkp_event(self, event):
+        dialog = self._tool_dialog
+        if not isinstance(dialog, KkpDialog):
+            if self.controller.active:
+                self.stop()
+            return
+        if event['type'] == 'kkp_required':
+            if self._closing or self._poll_failed or self.state.view_state == 'stopping':
+                return
+            try:
+                dialog.present(event['request_id'], self.controller.read_request(event))
+            except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+                self.stop()
+            return
+        if event['type'] == 'terminal' and self.controller.active:
+            return
+        if event['type'] != 'terminal' and self.state.view_state == 'stopping':
+            return
+        message = event_display_message(event, 'kkp')[:450]
+        dialog.update_job(event, message)
+        if event['type'] == 'terminal' and event['status'] == 'COMPLETE':
+            dialog.set_catalog(load_kkp_catalog(self.workspace))
+        self._render_job(message)
 
     def _apply_preferences(self, preferences):
         previous, self.preferences = self.preferences, preferences
@@ -379,15 +505,26 @@ class QtWorkspaceApp(WorkspaceWindow):
         self._dismiss_interaction()
         self.controller.stop()
         self.state = mark_stopping(self.state)
-        key = ('my_cases.stopping' if self.controller.operation == 'my_cases'
-               else 'main.status.menghentikan.unduhan.data.sementara.tetap')
-        self._render_job(copy_text(key))
+        key = {
+            'my_cases': 'wp_picker.stopping' if self._generator_case else 'my_cases.stopping',
+            'kkp': 'kkp.stopping',
+        }.get(self.controller.operation, 'main.status.menghentikan.unduhan.data.sementara.tetap')
+        message = copy_text(key)
+        if self._generator_case is not None or isinstance(self._tool_dialog, KkpDialog):
+            self._tool_dialog.stopping(message)
+        self._render_job(message)
 
     def on_event(self, event):
         if event.get('job_id') != self.controller.job_id or not self.controller.job_id:
             return
         kind, operation = event['type'], self.controller.operation
+        if operation == 'kkp':
+            self._kkp_event(event)
+            return
         if operation == 'my_cases':
+            if self._generator_case is not None:
+                self._generator_case_event(event)
+                return
             if kind == 'login_required' and self.state.view_state != 'stopping':
                 self._render_job(copy_text('my_cases.login'))
             elif kind == 'terminal' and not self.controller.active:
@@ -570,6 +707,8 @@ class QtWorkspaceApp(WorkspaceWindow):
                 self._poll_failed = True
                 self._dismiss_interaction()
                 self.state = mark_stopping(self.state)
+                if isinstance(self._tool_dialog, KkpDialog):
+                    self._tool_dialog.stopping(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
                 self.controller.close()
             self._render_job(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
         if self._closing and not self.controller.active:
@@ -603,7 +742,7 @@ class QtWorkspaceApp(WorkspaceWindow):
         prompt = QMessageBox(QMessageBox.Icon.Question, copy_text('main.dialog.title.hentikan.pekerjaan'),
                              copy_text('main.dialog.body.hentikan.worker.milik.aplikasi.dan'),
                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                             self.interaction or self)
+                             self.interaction or self._tool_dialog or self)
         prompt.setDefaultButton(QMessageBox.StandardButton.No)
         prompt.setEscapeButton(QMessageBox.StandardButton.No)
         prompt.setTextFormat(Qt.TextFormat.PlainText)

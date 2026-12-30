@@ -414,8 +414,6 @@ def test_partial_resume_requires_matching_origin_and_explicit_confirmation(qt, t
 
 @pytest.mark.parametrize('mode', ['create', 'delete', 'inventory'])
 def test_kkp_qt_uses_verified_case_and_private_consent(qt, tmp_path, monkeypatch, mode):
-    from PySide6.QtWidgets import QMessageBox
-
     from spt_desktop import qt_app
     from spt_desktop.kkp_plan import preview_digest
 
@@ -426,7 +424,7 @@ def test_kkp_qt_uses_verified_case_and_private_consent(qt, tmp_path, monkeypatch
     packets = {
         'create': {'step': 'confirm', 'rows': [dict(row, exists=False)],
                    'tin_suffix': '0001', 'process': 'Pemeriksaan', 'plan_digest': 'a' * 64},
-        'delete': {'step': 'delete', 'rows': [dict(row, owner_suffix='0002')],
+        'delete': {'step': 'delete', 'rows': [dict(row, owner_suffix='00000002')],
                    'tin_suffix': '0001'},
         'inventory': {'step': 'inventory', 'rows': [row]},
     }
@@ -501,10 +499,10 @@ def test_kkp_qt_uses_verified_case_and_private_consent(qt, tmp_path, monkeypatch
             dialog.preview.selectRow(0)
             dialog.advance.click()
             assert not controller.replies
-            confirm = dialog.findChild(QMessageBox)
-            assert 'Synthetic worksheet' in confirm.text()
-            assert confirm.defaultButton() == confirm.button(QMessageBox.StandardButton.No)
-            confirm.button(QMessageBox.StandardButton.No).click()
+            confirm = dialog.delete_prompt
+            assert 'Synthetic worksheet' in confirm.details.toPlainText()
+            assert confirm.no.isDefault()
+            confirm.no.click()
             assert controller.replies == [('kkp', 'a' * 32, {
                 'delete_indices': [0], 'digest': digest, 'confirm': False})]
         else:

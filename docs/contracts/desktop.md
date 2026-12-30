@@ -226,8 +226,11 @@ verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. Folder hasil lists only relative
 receipt filenames validated by the offline reader for the selected scope.
 It lists no unverified output files. The opt-in `spt_qt.py` source launcher
-connects Kasus Saya, SPT, MPN, Faktur, Resume, Merge Sedotan and KKP EWS to the existing
-controller. Qt Settings uses the shared preferences and Windows Credential
+connects Kasus Saya, SPT, MPN, Faktur, Resume, Merge Sedotan, KKP Generator,
+and KKP EWS to the existing controller. The Qt KKP Generator uses its own
+verified case picker. It previews the exact worker batch before creation and
+lists every selected draft in a default-No deletion confirmation. Catalog
+refresh and inventory use their existing read-only modes. Qt Settings uses the shared preferences and Windows Credential
 Manager. Changing or deleting the account clears the case selection; changing
 the storage folder refreshes the evidence for the selected scope. Private job
 maintenance still uses the Tk Settings dialog. Qt consent dialogs use
