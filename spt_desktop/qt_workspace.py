@@ -4,7 +4,7 @@ from datetime import date
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -22,6 +22,54 @@ EDITORS = (
     ('merge_sedotan', 'tools.merge_sedotan'), ('resume', 'tools.resume'),
 )
 _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
+_LAYOUT_STYLE = """
+QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
+    background: #f4f6f9;
+}
+QWidget#workspaceShell QLabel { color: #132238; }
+QWidget#workspaceShell QLabel[role="caption"] { color: #48627e; }
+QWidget#workspaceShell QLabel[role="heading"] { font-weight: bold; }
+QFrame[panel="scope"], QFrame[panel="download"], QFrame[panel="output"],
+QFrame[panel="dock"] {
+    background: #ffffff; border: 1px solid #d1dae7; border-radius: 8px;
+}
+QFrame[panel="upload"] {
+    background: #fff7e5; border: 1px solid #d4a34a; border-radius: 8px;
+}
+QFrame[panel="upload"] QLabel { color: #693e00; }
+QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox {
+    background: #ffffff; color: #132238; border: 1px solid #8699af;
+    border-radius: 4px; padding: 5px 9px;
+}
+QWidget#workspaceShell QPushButton:hover { background: #e9f1fa; }
+QWidget#workspaceShell QPushButton:pressed { background: #d6e5f6; }
+QWidget#workspaceShell QPushButton[role="download"] {
+    background: #0b66b4; color: #ffffff; border-color: #0b66b4; font-weight: bold;
+}
+QWidget#workspaceShell QPushButton[role="download"]:hover { background: #085391; }
+QWidget#workspaceShell QPushButton[role="download"]:pressed { background: #063e6e; }
+QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus {
+    border: 2px solid #043f78; padding: 4px 8px;
+}
+QWidget#workspaceShell QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {
+    background: #edf0f4; color: #536173; border-color: #c5ced9;
+}
+QWidget#workspaceShell QLabel[resultStatus] {
+    background: #eef2f7; color: #273b53; border: 1px solid #d1dae7;
+    border-radius: 9px; font-weight: bold; padding: 3px 7px;
+}
+QWidget#workspaceShell QLabel[resultStatus="receipt"],
+QWidget#workspaceShell QLabel[resultStatus="complete"] {
+    background: #e7faf0; color: #14563a; border-color: #83cbae;
+}
+QWidget#workspaceShell QLabel[resultStatus="partial"] {
+    background: #fff2d8; color: #693e00; border-color: #d4a34a;
+}
+QWidget#workspaceShell QLineEdit {
+    background: #ffffff; color: #132238; border: 1px solid #8699af;
+    border-radius: 4px; padding: 4px;
+}
+"""
 
 
 def plain_label(text='', *, wrap=True):
@@ -39,6 +87,18 @@ def action_button(text_key, action):
     return button
 
 
+def _layout_label(key, role):
+    label = plain_label(copy_text(key))
+    label.setProperty('role', role)
+    return label
+
+
+def _panel(kind):
+    frame = QFrame()
+    frame.setProperty('panel', kind)
+    return frame
+
+
 def _tax_years(hints):
     year = min(2100, max(1900, date.today().year))
     years = (str(value) for value in (*range(year, 1899, -1), *range(year + 1, 2101)))
@@ -48,16 +108,20 @@ def _tax_years(hints):
 class _WorkspaceLayout:
     def _build_layout(self):
         shell = QWidget()
+        shell.setObjectName('workspaceShell')
+        shell.setStyleSheet(_LAYOUT_STYLE)
         outer = QVBoxLayout(shell)
         outer.setContentsMargins(16, 12, 16, 12)
         outer.setSpacing(12)
         self._build_scope(outer)
 
         self.scroll = QScrollArea()
+        self.scroll.setObjectName('workspaceScroll')
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
+        body.setObjectName('workspaceBody')
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(0, 0, 0, 0)
         body_layout.setSpacing(12)
@@ -72,8 +136,9 @@ class _WorkspaceLayout:
         self.setCentralWidget(shell)
 
     def _build_scope(self, body):
-        panel = QGroupBox(copy_text('workspace.scope'))
+        panel = _panel('scope')
         scope_layout = QVBoxLayout(panel)
+        scope_layout.addWidget(_layout_label('workspace.scope', 'caption'))
         heading = QHBoxLayout()
         self.scope_summary = plain_label(copy_text('workspace.scope_unselected'))
         font = self.scope_summary.font()
@@ -84,6 +149,7 @@ class _WorkspaceLayout:
         identity.setSpacing(2)
         identity.addWidget(self.scope_summary)
         self.scope_identity = plain_label()
+        self.scope_identity.setProperty('role', 'caption')
         self.scope_identity.hide()
         identity.addWidget(self.scope_identity)
         heading.addLayout(identity, 1)
@@ -127,26 +193,31 @@ class _WorkspaceLayout:
         tools = QWidget()
         layout = QVBoxLayout(tools)
         layout.setContentsMargins(0, 0, 0, 0)
-        section = QGroupBox(copy_text('workspace.downloads'))
-        cards = QGridLayout(section)
+        layout.addWidget(_layout_label('workspace.downloads', 'heading'))
+        cards = QGridLayout()
+        cards.setSpacing(10)
         self.tool_buttons, self.badges = {}, {}
         for index, (key, caption, label) in enumerate(row for row in DOWNLOADS if row[0] in self.actions):
-            card = QGroupBox(copy_text(caption))
+            card = _panel('download')
             content = QVBoxLayout(card)
-            content.addWidget(plain_label(copy_text(f'workspace.tool.{key}.description')))
+            content.setContentsMargins(12, 10, 12, 10)
+            title = _layout_label(caption, 'heading')
+            font = title.font()
+            font.setPointSizeF(font.pointSizeF() + 2)
+            title.setFont(font)
+            content.addWidget(title)
+            content.addWidget(_layout_label(f'workspace.tool.{key}.description', 'caption'))
             badge = plain_label()
-            font = badge.font()
-            font.setBold(True)
-            badge.setFont(font)
-            content.addWidget(badge, 1)
+            content.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
             button = action_button(label, self.actions[key])
-            content.addWidget(button)
+            button.setProperty('role', 'download')
+            content.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
             self.badges[key] = badge
             self.tool_buttons[key] = button
             row, column = divmod(index, 2)
             cards.addWidget(card, row, column)
         if self.tool_buttons:
-            layout.addWidget(section)
+            layout.addLayout(cards)
         self.editor_buttons = {}
         editors = QGridLayout()
         for index, (key, caption) in enumerate(row for row in EDITORS if row[0] in self.actions):
@@ -156,9 +227,12 @@ class _WorkspaceLayout:
         if self.editor_buttons:
             layout.addLayout(editors)
         if 'upload' in self.actions:
-            upload = QGroupBox(copy_text('tools.kkp_ews_upload'))
+            upload = _panel('upload')
             upload_layout = QHBoxLayout(upload)
-            upload_layout.addWidget(plain_label(copy_text('workspace.upload_notice')), 1)
+            notice = QVBoxLayout()
+            notice.addWidget(_layout_label('tools.kkp_ews_upload', 'heading'))
+            notice.addWidget(plain_label(copy_text('workspace.upload_notice')))
+            upload_layout.addLayout(notice, 1)
             button = action_button('workspace.upload_prepare', self.actions['upload'])
             self.editor_buttons['upload'] = button
             upload_layout.addWidget(button)
@@ -167,8 +241,10 @@ class _WorkspaceLayout:
         self.columns.addWidget(tools, 2)
 
     def _build_outputs(self):
-        self.folder_panel = QGroupBox(copy_text('workspace.outputs'))
+        self.folder_panel = _panel('output')
         layout = QVBoxLayout(self.folder_panel)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.addWidget(_layout_label('workspace.outputs', 'heading'))
         self.output_path = QLineEdit(readOnly=True)
         self.output_path.setAccessibleName(copy_text('workspace.outputs'))
         layout.addWidget(self.output_path)
@@ -184,8 +260,14 @@ class _WorkspaceLayout:
 
     def _build_dock(self, outer):
         self.status = plain_label(copy_text('my_cases.idle'))
-        dock = QVBoxLayout()
-        dock.addWidget(self.status)
+        self.status.setProperty('role', 'caption')
+        panel = _panel('dock')
+        dock = QVBoxLayout(panel)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status, 1)
+        if 'logs' in self.actions:
+            status_row.addWidget(action_button('workspace.open_logs', self.actions['logs']))
+        dock.addLayout(status_row)
         self.job_controls = QWidget()
         controls = QHBoxLayout(self.job_controls)
         controls.setContentsMargins(0, 0, 0, 0)
@@ -197,10 +279,7 @@ class _WorkspaceLayout:
         if 'stop' in self.actions:
             controls.addWidget(self.stop_button)
         dock.addWidget(self.job_controls)
-        if 'logs' in self.actions:
-            dock.addWidget(action_button('workspace.open_logs', self.actions['logs']),
-                           alignment=Qt.AlignmentFlag.AlignRight)
-        outer.addLayout(dock)
+        outer.addWidget(panel)
         contact = plain_label(copy_text('app.bugreport'))
         font = contact.font()
         font.setPointSize(12)
@@ -291,7 +370,11 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
         self.output_path.setText(str(folder) if folder is not None else copy_text('workspace.outputs_unverified'))
         for key, label in self.badges.items():
             status = statuses.get(key, 'unverified')
-            label.setText(copy_text(f'workspace.result.{status if status in _STATUSES else "unverified"}'))
+            status = status if status in _STATUSES else 'unverified'
+            label.setText(copy_text(f'workspace.result.{status}'))
+            label.setProperty('resultStatus', status)
+            label.style().unpolish(label)
+            label.style().polish(label)
         self._enable_open()
 
     def _enable_open(self):

@@ -14,6 +14,7 @@ from .controller import JobController, read_workspace_results
 from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
 from .job_maintenance import resumable_jobs
 from .qt_interactions import OverwriteDialog, RowPickerDialog, SelectionDialog, UploadDialog
+from .qt_settings import SettingsDialog
 from .qt_workspace import WorkspaceWindow, action_button, plain_label
 from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .ui_copy import copy_text, event_display_message, format_text
@@ -29,6 +30,7 @@ class QtWorkspaceApp(WorkspaceWindow):
             'mpn': lambda: self._start_download('mpn'), 'faktur': lambda: self._start_download('faktur'),
             'kkp_ews': lambda: self._prepare_ews(upload=False),
             'upload': lambda: self._prepare_ews(upload=True), 'resume': self._show_resume,
+            'settings': self._show_settings,
             'stop': self.stop, 'open': lambda: self._use_folder(copy=False),
             'copy_path': lambda: self._use_folder(copy=True), 'logs': self._open_logs,
         }, self._change_scope)
@@ -110,6 +112,35 @@ class QtWorkspaceApp(WorkspaceWindow):
                           else replace(self.selection, scope=None))
         self._refresh_results()
         self._render_job(self.status.text())
+
+    def _show_settings(self):
+        if self.controller.active or self._tool_dialog is not None or self._closing:
+            return
+        dialog = SettingsDialog(self, self.workspace, self.preferences, self._apply_preferences,
+                                self._clear_scope, self._open_logs)
+        self._tool_dialog = dialog
+
+        def finished():
+            self._tool_dialog = None
+            if dialog.close_workspace:
+                QTimer.singleShot(0, self.close)
+            else:
+                self.settings_button.setFocus()
+            dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        dialog.open()
+
+    def _clear_scope(self):
+        self._finish_cases(None, 'idle')
+
+    def _apply_preferences(self, preferences):
+        previous, self.preferences = self.preferences, preferences
+        self.controller.keep_jobs = preferences['keep_jobs']
+        if previous['identifier'] != preferences['identifier']:
+            self._clear_scope()
+        elif previous['storage_folder'] != preferences['storage_folder']:
+            self._refresh_results()
 
     def _start_download(self, tool):
         scope = self.selection.scope
@@ -462,6 +493,10 @@ class QtWorkspaceApp(WorkspaceWindow):
 
     def closeEvent(self, event):
         if not self.controller.active:
+            if isinstance(self._tool_dialog, SettingsDialog):
+                event.ignore()
+                self._tool_dialog.request_workspace_close()
+                return
             self._closing = True
             self._dismiss_interaction()
             if self._tool_dialog is not None:

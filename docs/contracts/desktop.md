@@ -225,7 +225,11 @@ active job and cleared when scope or storage changes. The status cards use
 verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. The opt-in `spt_qt.py` source launcher
 connects Kasus Saya, SPT, MPN, Faktur, Resume, and KKP EWS to the existing
-controller. Its consent dialogs use nonblocking `open()` so polling can continue
+controller. Qt Settings uses the shared preferences and Windows Credential
+Manager. Changing or deleting the account clears the case selection; changing
+the storage folder refreshes the evidence for the selected scope. Private job
+maintenance still uses the Tk Settings dialog. Qt consent dialogs use
+nonblocking `open()` so polling can continue
 while consent is pending. KKP EWS retains the separate My Task case picker,
 default-off macro option, and explicit upload confirmation. Resume displays
 only verified checkpoint candidates and passes their source identity to the
