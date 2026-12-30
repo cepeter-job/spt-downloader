@@ -752,7 +752,8 @@ def _check_kkp_preview(dialog, controller, mode, digest):
         assert controller.replies == [('kkp', 'a' * 32, {'confirm': True, 'digest': digest})]
 
 
-def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, tmp_path, monkeypatch):
+@pytest.mark.parametrize('stop_accepted', [None, False, True])
+def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, tmp_path, monkeypatch, stop_accepted):
     from PySide6.QtWidgets import QMessageBox
 
     from spt_desktop import qt_app
@@ -798,6 +799,9 @@ def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, t
             self.replies.append((kind, request_id, payload))
             return True
 
+        def stop(self):
+            return stop_accepted
+
         def close(self):
             self.active = False
 
@@ -816,8 +820,15 @@ def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, t
             'received': True, 'digest': preview_digest(load_packet),
         })]
         assert not dialog.buttons['post'].isEnabled()
+        if stop_accepted is not None:
+            dialog.buttons['stop'].click()
         controller.active = False
-        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'COMPLETE', 'percent': 100})
+        status = 'CANCELLED' if stop_accepted else 'COMPLETE'
+        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': status, 'percent': 100})
+        if stop_accepted:
+            assert not dialog.buttons['post'].isEnabled()
+            assert dialog.prompt is None
+            return
         assert dialog.buttons['post'].isEnabled()
         dialog.prompt.accept()
         dialog.sections.setCurrentRow(6)
