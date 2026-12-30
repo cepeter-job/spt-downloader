@@ -295,6 +295,45 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
         window.close()
 
 
+def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path):
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import MergeSedotanStatus
+    from spt_desktop.qt_merge_sedotan import MergeSedotanDialog
+
+    calls = []
+    worker = SimpleNamespace(
+        merge_sedotan=lambda scope, template, output, **options: (
+            calls.append((scope, template, output, options)) or MergeSedotanStatus.WITHOUT_MPN))
+    destination = tmp_path / 'synthetic.xlsx'
+    destination.write_bytes(b'synthetic destination')
+    dialog = MergeSedotanDialog(None, tmp_path, worker)
+    try:
+        dialog.source.setText(str(tmp_path))
+        dialog.destination.setText(str(destination))
+        dialog.start_button.click()
+        assert not calls
+        dialog.prompt.button(QMessageBox.StandardButton.No).click()
+        assert not calls
+        dialog.start_button.click()
+        dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+        dialog.future.result(timeout=5)
+        assert len(calls) == 1
+        scope, _, output, options = calls[0]
+        assert scope == tmp_path
+        assert output == destination
+        assert options['overwrite'] is True
+        digest = sha256(b'synthetic destination').hexdigest()
+        assert options['expected_output_digest'] == options['expected_output_state'][-1] == digest
+        dialog._poll()
+        dialog.prompt.button(QMessageBox.StandardButton.No).click()
+    finally:
+        dialog.close()
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':
