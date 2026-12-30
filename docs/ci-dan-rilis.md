@@ -250,6 +250,9 @@ per-module line/branch floors and 80% changed executable production lines.
 Combined reports and gate results are in artifact `coverage-windows-python...`;
 no package is built if the gate fails. `.coveragerc` remains the sole owner of
 source, branch and omit; the portable report stays separate and informational.
+Coverage excludes Shiboken's embedded `pyscript`, `shibokensupport/` and
+`signature_bootstrap.py` sources, which have no on-disk files in the repository.
+The Windows coverage floors still apply to application code.
 Isolated worker/bootstrap and browser JavaScript are not yet measured by this
 Python report, and their independent testing remains mandatory. Baselines,
 metric limits and the security behavior matrix are in the

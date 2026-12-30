@@ -571,23 +571,38 @@ def test_qt_sealed_prune_uses_only_previewed_candidates(qt, tmp_path, monkeypatc
         window.close()
 
 
-def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path):
+def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path, monkeypatch):
     from hashlib import sha256
-    from types import SimpleNamespace
 
     from PySide6.QtWidgets import QMessageBox
 
-    from spt_desktop import MergeSedotanStatus
+    from spt_desktop import MergeSedotanStatus, qt_app
     from spt_desktop.qt_merge_sedotan import MergeSedotanDialog
 
     calls = []
-    worker = SimpleNamespace(
-        merge_sedotan=lambda scope, template, output, **options: (
-            calls.append((scope, template, output, options)) or MergeSedotanStatus.WITHOUT_MPN))
+
+    class Controller:
+        active = False
+
+        def __init__(self, _workspace, _callback):
+            pass
+
+        def merge_sedotan(self, scope, template, output, **options):
+            calls.append((scope, template, output, options))
+            return MergeSedotanStatus.WITHOUT_MPN
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(qt_app, 'configured_storage_folder', lambda _workspace: tmp_path)
     destination = tmp_path / 'synthetic.xlsx'
     destination.write_bytes(b'synthetic destination')
-    dialog = MergeSedotanDialog(None, tmp_path, worker)
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
     try:
+        window.editor_buttons['merge_sedotan'].click()
+        dialog = window._tool_dialog
+        assert isinstance(dialog, MergeSedotanDialog)
+        assert dialog.initial_folder == tmp_path
         dialog.source.setText(str(tmp_path))
         dialog.destination.setText(str(destination))
         dialog.start_button.click()
@@ -606,8 +621,151 @@ def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path):
         assert options['expected_output_digest'] == options['expected_output_state'][-1] == digest
         dialog._poll()
         dialog.prompt.button(QMessageBox.StandardButton.No).click()
+        dialog.close_button.click()
+        assert window._tool_dialog is None
     finally:
-        dialog.close()
+        window.close()
+
+
+@pytest.mark.parametrize('outcome', ['download', 'upload', 'changed_scope', 'refused'])
+def test_qt_ews_preparation_preserves_selected_scope(qt, tmp_path, outcome):
+    from PySide6.QtWidgets import QCheckBox, QFileDialog, QLabel, QLineEdit, QPushButton
+
+    from spt_desktop.qt_app import QtWorkspaceApp
+    from spt_desktop.ui_copy import copy_text
+    from spt_desktop.workspace_scope import WorkspaceCase, WorkspaceSelection
+
+    class Controller:
+        active = False
+
+        def __init__(self, _workspace, _callback):
+            self.calls = []
+
+        def start_kkp_ews(self, browser, headless, **options):
+            self.calls.append(('download', (browser, headless), options))
+            self.active, self.job_id = True, 'synthetic-ews-download'
+            return self.job_id
+
+        def start_kkp_ews_upload(self, folder, browser, headless, **options):
+            self.calls.append(('upload', (folder, browser, headless), options))
+            if outcome == 'refused':
+                raise RuntimeError('Synthetic start refusal')
+            self.active, self.job_id = True, 'synthetic-ews-upload'
+            return self.job_id
+
+        def close(self):
+            self.active = False
+
+    window = QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    case = WorkspaceCase('0000000000000001', 'Synthetic WP', 'SYN-A', 'Synthetic step')
+    selection = WorkspaceSelection(cases=(case,))
+    window.selection = selection.select(case.case_number, '2025')
+    window.set_job_state(active=False, scoped=True, stopping=False)
+    upload = outcome != 'download'
+    prefix, launcher = {
+        True: ('tools.kkp_ews_upload', window.editor_buttons['upload']),
+        False: ('tools.kkp_ews', window.tool_buttons['kkp_ews']),
+    }[upload]
+    folder = tmp_path / 'synthetic-ews'
+    folder.mkdir()
+    controller = window.controller
+    options = {'account': window.preferences['identifier'], 'workspace_scope': (case.npwp, '2025')}
+    browser_args = (window.preferences['browser'], window.preferences['headless'])
+    try:
+        launcher.click()
+        dialog = window._tool_dialog
+        confirm = next(button for button in dialog.findChildren(QPushButton) if button.text() == copy_text(prefix))
+        if upload:
+            field = dialog.findChild(QLineEdit)
+            field.setText('relative')
+            confirm.click()
+            assert window._tool_dialog is dialog
+            invalid = next(label for label in dialog.findChildren(QLabel)
+                           if label.text() == copy_text('tools.kkp_ews_upload.invalid_folder'))
+            assert not invalid.isHidden()
+            browse = next(button for button in dialog.findChildren(QPushButton)
+                          if button.text() == copy_text('tools.kkp_ews_upload.browse'))
+            browse.click()
+            chooser = dialog.findChild(QFileDialog)
+            assert chooser.fileMode() == QFileDialog.FileMode.Directory
+            chooser.fileSelected.emit(str(folder))
+            chooser.reject()
+            assert field.text() == str(folder)
+        else:
+            dialog.findChild(QCheckBox).setChecked(True)
+        assert not controller.calls
+        if outcome == 'changed_scope':
+            window.selection = selection.select(case.case_number, '2026')
+        confirm.click()
+        assert window._tool_dialog is None
+        upload_call = ('upload', (str(folder), *browser_args), options)
+        assert controller.calls == {
+            'changed_scope': [],
+            'upload': [upload_call],
+            'refused': [upload_call],
+            'download': [('download', browser_args, dict(options, unblock=True))],
+        }[outcome]
+        if outcome == 'refused':
+            assert not controller.active
+            assert window.status.text() == copy_text('tools.kkp_ews_upload.start_failed')
+    finally:
+        controller.active = False
+        window.close()
+
+
+@pytest.mark.parametrize('accept', [False, True])
+def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch, accept):
+    from spt_desktop import qt_app
+    from spt_desktop.ui_copy import copy_text
+
+    class Controller:
+        active = False
+
+        def __init__(self, _workspace, _callback):
+            self.starts = []
+
+        def start_resume(self, source_job, _browser, _headless, *, account, source_identity):
+            self.starts.append((source_job, account, source_identity))
+            self.active = True
+            return 'synthetic-resumed'
+
+        def close(self):
+            self.active = False
+
+    npwp = '0000000000000001'
+    first = {'job_id': 'synthetic-first', 'npwp': npwp, 'year': '2024', 'detail_source': 'dom',
+             'selected_count': 1, 'source_identity': {'selection_sha256': 'a' * 64}}
+    second = {'job_id': 'synthetic-second', 'npwp': npwp, 'year': '2025', 'detail_source': 'json-first',
+              'selected_count': 2, 'source_identity': {'selection_sha256': 'b' * 64}}
+    monkeypatch.setattr(qt_app, 'resumable_jobs', lambda _workspace, *, check_cancel: [first, second])
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    try:
+        window.editor_buttons['resume'].click()
+        dialog = window._tool_dialog
+        assert not dialog.confirm.isEnabled()
+        window._resume_scan[2].result(timeout=5)
+        window._poll_resume()
+        assert dialog.help_label.text() == copy_text('tools.resume.choose')
+        assert dialog.model.rowCount() == 2
+        assert not dialog.confirm.isEnabled()
+        dialog.table.selectRow(1)
+        assert dialog.confirm.isEnabled()
+        assert not window.controller.starts
+        if accept:
+            dialog.confirm.click()
+            assert window.controller.starts == [
+                ('synthetic-second', window.preferences['identifier'], second['source_identity']),
+            ]
+            assert window.stop_button.isEnabled()
+        else:
+            dialog.reject()
+            assert not window.controller.starts
+        assert window._tool_dialog is None
+    finally:
+        window.controller.active = False
+        window.close()
 
 
 @pytest.mark.parametrize('outcome', ['accept', 'decline', 'drift', 'unattested', 'cancelled'])
@@ -1185,6 +1343,133 @@ def test_qt_audit_lampiran_does_not_reuse_declined_label_in_another_case(qt_audi
     assert dialog.form_dialog is form
     assert form.error.text() == copy_text('audit_program.error.upload_label')
     form.reject()
+
+
+@pytest.fixture
+def loaded_qt_audit(qt_audit):
+    dialog, controller = qt_audit
+    dialog.apply_case_selection({'url': controller.packets['audit_program_save']['case_url']})
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    return dialog, controller
+
+
+def test_qt_audit_position_picker_rejects_duplicate_and_uraian_stays_linked(loaded_qt_audit):
+    from PySide6.QtWidgets import QPushButton
+
+    from spt_desktop.qt_interactions import RowPickerDialog
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    original, = dialog._snapshot().positions
+    dialog.sections.setCurrentRow(2)
+    positions = dialog._tables['position']
+    positions.selectRow(0)
+    dialog.buttons['duplicate_position'].click()
+    dialog.form_dialog.apply.click()
+    first, second = dialog._snapshot().positions
+    assert first == original
+    assert second.position != first.position
+    assert second.working_paper == first.working_paper
+    assert second.return_type == 'ICT_RCITR'
+
+    positions.selectRow(1)
+    dialog.buttons['edit_position'].click()
+    form = dialog.form_dialog
+    pick = copy_text('audit_program.pick_position')
+    next(button for button in form.findChildren(QPushButton) if button.text() == pick).click()
+    picker = form.findChild(RowPickerDialog)
+    second_caption = form.fields['position'].currentText()
+    first_caption = positions.model().rows[0][2]
+    picker.table.selectRow(picker.model.rows.index((first_caption,)))
+    picker.confirm.click()
+    assert form.fields['position'].currentText() == first_caption
+    form.apply.click()
+    assert form.error.text() == copy_text('audit_program.error.duplicate')
+    assert dialog._snapshot().positions == (first, second)
+    form.fields['position'].setEditText(second_caption)
+    form.apply.click()
+    assert dialog.form_dialog is None
+
+    dialog.sections.setCurrentRow(4)
+    dialog._tables['uraian'].selectRow(1)
+    dialog.buttons['edit_uraian'].click()
+    form = dialog.form_dialog
+    form.fields['objective'].setText('Synthetic objective')
+    form.fields['procedure'].setPlainText('Synthetic procedure')
+    form.apply.click()
+    first, revised = dialog._snapshot().positions
+    assert first == original
+    assert revised.position == second.position
+    assert revised.objective == 'Synthetic objective'
+    assert revised.procedure == 'Synthetic procedure'
+    assert len(controller.starts) == 1
+
+
+def test_qt_audit_detail_and_borrow_rows_round_trip_in_local_files(loaded_qt_audit, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+
+    from spt_desktop.audit_program import AuditDetail, AuditDocument, load_draft, load_template
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    dialog.sections.setCurrentRow(1)
+    dialog.buttons['add_detail'].click()
+    form = dialog.form_dialog
+    form.apply.click()
+    assert form.error.text() == copy_text('audit_program.error.detail')
+    form.fields['purpose'].setText('Discard this purpose')
+    reset = copy_text('audit_program.detail.reset')
+    next(button for button in form.findChildren(QPushButton) if button.text() == reset).click()
+    assert form.fields['purpose'].text() == ''
+    assert form.error.text() == ''
+    form.fields['purpose'].setText('Synthetic purpose')
+    form.fields['procedure'].setText('Original procedure')
+    form.apply.click()
+    dialog._tables['detail'].selectRow(0)
+    dialog.buttons['edit_detail'].click()
+    form = dialog.form_dialog
+    form.fields['procedure'].setText('Revised procedure')
+    form.apply.click()
+    detail = AuditDetail('Synthetic purpose', '', 'Revised procedure')
+    assert dialog._snapshot().detail_rows == (detail,)
+
+    dialog.sections.setCurrentRow(5)
+    dialog.buttons['add_document'].click()
+    form = dialog.form_dialog
+    form.apply.click()
+    assert form.error.text() == copy_text('audit_program.error.document')
+    form.fields['document'].setEditText('Synthetic document')
+    form.fields['remark'].setText('Synthetic note')
+    form.apply.click()
+    document = AuditDocument('Synthetic document', 'Synthetic note')
+    draft = dialog._snapshot()
+    assert draft.documents_to_borrow == (document,)
+
+    draft_path, template_path = tmp_path / 'draft.json', tmp_path / 'template.json'
+    choices = iter((draft_path.with_suffix(''), template_path))
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(next(choices)), ''))
+    dialog.buttons['save'].click()
+    saved = load_draft(draft_path, catalog=controller.catalog)
+    assert saved.case_url == draft.case_url
+    assert saved.detail_rows == (detail,)
+    assert saved.documents_to_borrow == (document,)
+    dialog.buttons['template'].click()
+    assert load_template(template_path, catalog=controller.catalog) == saved
+
+    dialog._tables['document'].selectRow(0)
+    dialog.buttons['remove_document'].click()
+    assert not dialog._snapshot().documents_to_borrow
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(template_path), ''))
+    dialog.buttons['load_template'].click()
+    assert dialog.prompt.defaultButton() is dialog.prompt.button(QMessageBox.StandardButton.No)
+    dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+    assert dialog._snapshot().detail_rows == (detail,)
+    assert dialog._snapshot().documents_to_borrow == (document,)
+    assert not dialog.buttons['post'].isEnabled()
+    assert not dialog.buttons['upload_attachment'].isEnabled()
+    assert len(controller.starts) == 1
 
 
 @pytest.fixture
