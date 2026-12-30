@@ -2,7 +2,7 @@
 
 Inventory for issue [#662](https://github.com/cepeter-job/spt-downloader/issues/662). Scanned on 30 December 2026 against main `14fb9266565faf916657187864d11b47668beea7`.
 
-This list records what still has no reviewed direct API acquisition or native projection. It grants no new route, projection, default change or live acceptance. Capture contracts remain in [native-masa.md](contracts/native-masa.md) and [native-corporate.md](contracts/native-corporate.md).
+This list records what still has no reviewed direct API acquisition or native projection, what is implemented but awaits live proof, and what is intentionally not displayed. It grants no new route, projection, default change or live acceptance. Capture contracts remain in [native-masa.md](contracts/native-masa.md) and [native-corporate.md](contracts/native-corporate.md).
 
 ## Masa and PPh 21/26
 
@@ -52,14 +52,14 @@ Passing this test shows the passive primary is sufficient for a complete Induk. 
 | Gap | Form | Current state | Source |
 | --- | --- | --- | --- |
 | Corporate L1-B | `rshshr-citr-l1b-form` | DOM fallback only, no native capability | `coretax_corporate.py:32` |
-| Corporate L9 full details | `l9-table-*` | `corporate-l9-details-v1` exists; recap-only stays incomplete | `docs/contracts/native-corporate.md` |
-| Corporate L10-B | `L10bFormData` | Original-data custody only, no display projection | `coretax_corporate_projection_l10b.py` |
-| Corporate L10-D | `L10dFormData` | Custody only, no checkbox or calendar presentation | `coretax_corporate_l10d.py` |
+| Corporate L9 full details | `l9-table-*` | `corporate-l9-details-v1` is implemented and reviewed, awaiting multi-page live acceptance. Recap-only stays incomplete | `docs/contracts/native-corporate.md:11` |
+| Corporate L10-B | `L10bFormData` | Intentionally non-display. `corporate-l10b-nondisplay-v1` validates original-data custody, not rendering, and L10-B stays absent from new workbooks | `docs/contracts/native-corporate.md:45` |
+| Corporate L10-D | `L10dFormData` | `corporate-l10d-originals-v1` holds original custody only. Native admission stays blocked by `unverified_corporate_l10d_final_selection_custody`, and there is no checkbox or calendar presentation | `coretax_corporate_l10d.py:20` |
 | Corporate Induk captions | Frontend-derived captions | Unprojected, `derived_complete=False` | `docs/contracts/native-corporate.md` |
 
 ## Test outcome
 
-Each gap is closed only by a recorded authorized read-only run: exact head, workflow run, artifact, scope (redacted), mode and outcome. Missing or ambiguous evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal, not fallback.
+Each gap is closed only by a recorded authorized read-only run: exact head, workflow run, artifact, scope (redacted), mode and outcome. Missing or ambiguous evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal, not fallback. An outcome is one of: supported, needs projection, intentionally DOM-only, intentionally non-display, admission blocked, or needs live acceptance.
 
 | Gap | Outcome |
 | --- | --- |
