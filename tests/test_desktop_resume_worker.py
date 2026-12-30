@@ -9,7 +9,7 @@ import threading
 import pytest
 
 from coretax_resume import persist_selection
-from spt_desktop.job_maintenance import _resume_digest, resumable_jobs
+from spt_desktop.job_maintenance import _resume_digest
 from spt_desktop.interaction import select_records
 from support_runs import fixture_run
 
