@@ -152,6 +152,7 @@ def _self_test_tools(app, root):
         copy_text('tools.kkp'): app.view.kkp_button,
         copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
         copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
+        copy_text('tools.resume'): app.view.resume_button,
         copy_text('tools.audit_program'): app.view.audit_program_button,
         copy_text('tools.merge_sedotan'): app.view.merge_sedotan_button,
     }
@@ -189,6 +190,13 @@ def _self_test_tools(app, root):
     require(audit_program.state() == 'zoomed', "Audit Program editor can maximize")
     audit_program.state('normal')
     app._close_audit_program()
+    tool_buttons[copy_text('tools.resume')].invoke()
+    root.update_idletasks()
+    resume = app._resume_dialog
+    require(resume is not None and resume.winfo_ismapped()
+            and resume.title() == copy_text('tools.resume.title')
+            and not app.controller.active, "Resume picker opens offline")
+    app._close_resume()
 
 
 def _self_test_settings(app, root, folder):

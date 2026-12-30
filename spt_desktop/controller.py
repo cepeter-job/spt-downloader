@@ -328,6 +328,36 @@ def _preserved_upload_terminal(controller, event, exit_mismatch=False):
     return event, False, False
 
 
+def _valid_resume_attest(event, operation, kind):
+    """Worker-certified fresh-export origin: exact bounded identity shape."""
+    if 'resume_identity' not in event:
+        return True
+    return (operation == 'export' and kind == 'resume_attest'
+            and event.get('stage') == 'selection'
+            and _valid_source_identity(event.get('resume_identity')))
+
+
+def _valid_terminal_event(event, operation, percent, kind):
+    """Validate terminal/attest tails shared by every export-family event."""
+    if 'message_code' in event and not valid_message_code(event, operation):
+        return False
+    if not _valid_resume_attest(event, operation, kind):
+        return False
+    if kind != 'terminal':
+        return percent != 100
+    status = event.get('status')
+    if status not in ('COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR'):
+        return False
+    if (status == 'COMPLETE') != (percent == 100):
+        return False
+    output = event.get('output')
+    if output is not None and (not isinstance(output, str) or len(output) > 4096):
+        return False
+    if operation in ('kkp', 'audit_program', 'my_cases'):
+        return output is None
+    return not (status == 'COMPLETE' and not output)
+
+
 def parse_event(line,job_id,operation='export'):
     # Stdout worker adalah kanal protokol; hanya event terbatas milik job
     # dan operasi aktif yang boleh diteruskan ke state GUI.
@@ -337,7 +367,7 @@ def parse_event(line,job_id,operation='export'):
     if not isinstance(event,dict) or event.get('job_id')!=job_id:return None
     allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id',
              'message_code','kkp_create_row','kkp_create_rejected','attachment','attachment_done','attachment_total',
-             'attachment_verified','attachment_mode'}
+             'attachment_verified','attachment_mode','resume_identity'}
     if set(event)-allowed:return None
     percent=event.get('percent')
     if type(percent) is not int or not 0<=percent<=100:return None
@@ -345,7 +375,7 @@ def parse_event(line,job_id,operation='export'):
     if not isinstance(kind, str):return None
     interaction_kind = kind.removesuffix('_required')
     interaction = kind.endswith('_required') and interaction_kind in REQUEST_OPERATIONS
-    if not interaction and kind not in ('progress','login_required','terminal'):return None
+    if not interaction and kind not in ('progress','login_required','terminal','resume_attest'):return None
     if interaction:
         if operation not in REQUEST_OPERATIONS[interaction_kind] or not isinstance(event.get('request_id'),str) or not re.fullmatch(r'[0-9a-f]{32}',event['request_id']):return None
     elif 'request_id' in event:return None
@@ -360,18 +390,8 @@ def parse_event(line,job_id,operation='export'):
     if 'kkp_create_rejected' in event:
         if (event['kkp_create_rejected'] is not True or kind!='terminal' or event.get('status')!='PARTIAL'
                 or 'kkp_create_row' not in event or event['kkp_create_row']!=event['processed']+1):return None
-    if 'message_code' in event and not valid_message_code(event, operation):
+    if not _valid_terminal_event(event, operation, percent, kind):
         return None
-    if kind=='terminal':
-        status=event.get('status')
-        if status not in ('COMPLETE','PARTIAL','CANCELLED','BLOCKED','ERROR'):return None
-        if (status=='COMPLETE')!=(percent==100):return None
-        output=event.get('output')
-        if output is not None and (not isinstance(output,str) or len(output)>4096):return None
-        if operation in ('kkp', 'audit_program', 'my_cases'):
-            if output is not None:return None
-        elif status=='COMPLETE' and not output:return None
-    elif percent==100:return None
     return event
 
 
@@ -429,6 +449,63 @@ def _reset_operation_state(controller, operation, start_payload):
     controller._kkp_write_consent = False
     controller._kkp_processed = None
     controller._kkp_total = None
+
+
+_RESUME_IDENTITY_KEYS = frozenset({
+    'folder', 'inventory_sha256', 'selection_sha256', 'npwp', 'year',
+    'year_basis', 'detail_source', 'selected_ids_sha256'})
+_RESUME_HEX = re.compile(r'[0-9a-f]{64}')
+
+
+def _valid_source_identity(identity):
+    """Shape-check the picker-bound resume identity before it leaves the GUI."""
+    if not isinstance(identity, dict) or set(identity) != _RESUME_IDENTITY_KEYS:
+        return False
+    folder = identity.get('folder')
+    if (not isinstance(folder, (list, tuple)) or len(folder) != 2
+            or any(type(value) is not int or value < 0 for value in folder)
+            or not any(folder)):
+        return False
+    if any(not isinstance(identity[key], str)
+           or _RESUME_HEX.fullmatch(identity[key]) is None
+           for key in ('inventory_sha256', 'selection_sha256',
+                       'selected_ids_sha256')):
+        return False
+    return (isinstance(identity.get('npwp'), str)
+            and type(identity.get('year')) in (str, int)
+            and identity.get('year_basis') in ('period', 'submission')
+            and isinstance(identity.get('detail_source'), str))
+
+
+def _resume_identity_payload(source, identity):
+    """Encode a validated source identity for the worker's bounded argv."""
+    if not _valid_source_identity(identity):
+        raise ValueError('Pekerjaan lanjutan belum dapat dimulai.')
+    return json.dumps({'job_id': source, 'identity': identity},
+                      separators=(',', ':'), ensure_ascii=True)
+
+
+class _ResumeLaunchMixin:
+    def start_resume(self, source_job_id, browser='msedge', headless=True, *,
+                     account='', source_identity=None):
+        if self.active:
+            raise RuntimeError('Pekerjaan masih berjalan.')
+        if browser not in ('msedge', 'chrome'):
+            raise ValueError('Browser tidak valid.')
+        if not isinstance(account, str) or (account and (not account.strip() or len(account) > 256 or '\0' in account)):
+            raise ValueError('Akun login tidak valid; simpan ulang Pengaturan.')
+        if not isinstance(source_job_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', source_job_id):
+            raise ValueError('ID pekerjaan tidak valid.')
+        payload = _resume_identity_payload(source_job_id, source_identity)
+        source = self.root / 'jobs' / source_job_id
+        if not source.is_dir():
+            raise ValueError('Folder pekerjaan tidak ditemukan.')
+        if not (source / 'inventory.json').is_file() or not (source / 'selection.json').is_file():
+            raise ValueError('Berkas pekerjaan tidak lengkap.')
+        arguments = ['--resume-job', payload]
+        if account:
+            arguments.extend(['--account', account])
+        return self._start_worker(arguments, browser, headless, 'export')
 
 
 class _JobLaunchMixin:
@@ -1242,7 +1319,7 @@ class _JobLifecycleMixin:
             self._job=None
 
 
-class JobController(_JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
+class JobController(_ResumeLaunchMixin, _JobLaunchMixin, _JobConsentMixin, _JobLifecycleMixin):
     def __init__(self,root,on_event):
         self.root=Path(root)
         self.on_event=on_event

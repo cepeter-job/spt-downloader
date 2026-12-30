@@ -591,7 +591,8 @@ ENUMS = {
         'run_not_object', 'run_mismatch', 'recovery_present',
         'downloads_mismatch', 'no_published_files', 'target_escape',
         'missing_resume', 'run_metadata_too_large', 'run_metadata_malformed',
-        'run_metadata_budget', 'run_json_too_large'}),
+        'run_metadata_budget', 'run_json_too_large',
+        'active_resume', 'resume_custody_release', 'resume_scan_refused'}),
 }
 COUNTERS = frozenset({
     'mpn_catalog_type_count', 'mpn_catalog_known_count', 'mpn_catalog_unknown_count',

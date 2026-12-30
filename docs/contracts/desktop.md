@@ -74,6 +74,57 @@ selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
+**Lanjutkan unduhan** resumes an interrupted desktop export from its private job
+folder. The picker scan runs off the Tk thread with candidate, byte and time
+budgets and generation-checked delivery; each listed row carries a private
+source identity (folder object and inventory/selection digests, scope, detail
+source and selected IDs) that the worker revalidates under custody before any
+browser launch, refusing drift with zero browser or publication. The worker
+`--resume-job` path independently admits only an incomplete, unsealed,
+desktop-scope source with no publication recovery, holds source custody
+through capture and publication, reuses the saved hash-bound selection and
+its saved `detail_source` without a new selection dialog, skips inventory
+collection and the completion seal, and keeps the existing publication and
+overwrite-consent gates unchanged. Only desktop job folders with
+`inventory.json`, `selection.json` and a readable `run.json` whose
+`complete` is not `True` qualify; the picker lists them newest-first with
+NPWP, tax year, detail source and selected count. Every export path —
+including a fresh export before its job folder exists — acquires an exclusive
+filesystem-backed source fence keyed by the resolved workspace and validated
+job identifier, held through capture, publication and terminal emission.
+The fence canonicalizes the validated job identifier (ASCII casefold on the
+case-insensitive Windows filesystem) and hashes it into one of a fixed number
+of stable slot files under `.spt-source-locks/` outside the enumerated `jobs/`
+tree, so alternate-case aliases share one fence and lifetime tombstones cannot
+accumulate there; slot collisions refuse safely as busy. Native Windows holds a slot with a deny-all-sharing handle
+valid across processes and logon sessions on that filesystem, portable
+platforms hold a non-blocking `flock`, and access refusal fails closed.
+Legacy `.spt-resume-*.lock` entries inside `jobs/` are ignored without
+consuming the accepted-job bound while raw enumeration remains separately
+bounded. Resume admission also checks
+completion/seal/recovery under the fence, holds the source directory and the
+inventory/selection file handles through capture and publication (native
+Windows sharing denial blocks concurrent manifest swaps), rechecks held
+manifest state and bytes as a refusal before publication, and releases
+best-effort with diagnostics after the terminal outcome. Manual
+incomplete-job deletion acquires the same per-job fence and rejects a busy
+source as `active_resume`; separate-process tests cover fresh-export,
+resume and deletion contention. Fresh-export selection attestation is
+certified from the persisted inventory and selection under one custody
+boundary against the approved run (selected IDs, source mode, scope,
+inventory digest and record identities); a post-persistence swap is refused
+and never certified. The scanner reads inventory/selection in bounded chunks
+and polls cancellation/deadline within reads, decoding and run streaming;
+replacement scans cancel the prior token before launch. A fresh export
+certifies its persisted selection identity to the GUI; after an export job
+ends `PARTIAL` with a resumable checkpoint, the GUI may offer one
+operator-confirmed resume prompt only when the rescan reproduces that exact
+certified identity (same job, scope, source mode and selected IDs) or the
+picker identity for a resumed job. It is never automatic, never repeats
+for the same job id, and never appears for `CANCELLED`, `BLOCKED` or `ERROR`
+terminals. Drifted identity suppresses the prompt; explicit picker selection
+remains available. Stop remains honored and no silent auto-retry exists.
+
 Audit Program Generator opens a nontransient Tk window for local drafts. The
 editor validates the Case Flow link and saves/opens version-1 JSON files. The
 start/end periods and working-paper selection are prefilled and cannot be

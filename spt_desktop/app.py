@@ -25,7 +25,7 @@ from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .app_sedotan_kkp import _SedotanMergeMixin
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
-from .job_maintenance import inspect_job_storage, delete_incomplete_jobs
+from .job_maintenance import inspect_job_storage, delete_incomplete_jobs, resumable_jobs
 from .paths import downloads_folder
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog as load_kkp_catalog
@@ -1209,6 +1209,275 @@ class _KkpWindowsMixin:
                 self._kkp_dialog.set_catalog(load_kkp_catalog(self.workspace))
 
 
+class _ResumeScanCancelled(Exception):
+    """Background resume scan was cancelled or its owner disposed."""
+
+
+class _ResumeScanMixin:
+    """Bounded, cancellable background resume scan with generation-checked delivery."""
+
+    def _begin_resume_scan(self, purpose, payload):
+        """Start one bounded scan off Tk; return its generation token."""
+        if self._resume_scan_cancel is not None:
+            self._resume_scan_cancel.set()
+        if self._resume_scan_after is not None:
+            try:
+                self.root.after_cancel(self._resume_scan_after)
+            except tk.TclError:
+                # Root teardown may already have retired the pending poll.
+                pass
+            self._resume_scan_after = None
+        self._resume_scan_generation += 1
+        generation = self._resume_scan_generation
+        cancel = threading.Event()
+        self._resume_scan_cancel = cancel
+        self._resume_scan_after = self.root.after(
+            50, lambda: self._poll_resume_scan(generation, purpose, payload))
+        workspace = self.workspace
+
+        def cancelled():
+            if cancel.is_set() or self._disposed:
+                raise _ResumeScanCancelled
+
+        def work():
+            try:
+                jobs = resumable_jobs(workspace, check_cancel=cancelled)
+            except _ResumeScanCancelled:
+                self._resume_scan_results.put((generation, purpose, None, payload))
+                return
+            except (OSError, ValueError, TypeError, RuntimeError):
+                jobs = []
+            self._resume_scan_results.put((generation, purpose, jobs, payload))
+
+        threading.Thread(target=work, name='spt-resume-scan', daemon=True).start()
+        return generation, cancel
+
+    def _start_resume_scan(self, purpose, payload):
+        """Run one bounded resume scan off Tk; delivery is after-polled."""
+        return self._begin_resume_scan(purpose, payload)
+
+    def _poll_resume_scan(self, generation, purpose, payload):
+        self._resume_scan_after = None
+        if self._disposed or generation != self._resume_scan_generation:
+            return
+        # Drain stale generations without stopping: a cancelled old scan
+        # may enqueue after _cancel_resume_scan drained the queue, and
+        # dequeuing it must not strand the current picker in "checking".
+        while True:
+            try:
+                _gen, _purpose, jobs, _payload = self._resume_scan_results.get_nowait()
+            except queue.Empty:
+                self._resume_scan_after = self.root.after(
+                    50, lambda: self._poll_resume_scan(generation, purpose, payload))
+                return
+            if _gen != generation:
+                continue
+            break
+        if purpose == 'picker':
+            if payload is None:
+                return
+            placeholder, dialog = payload
+            self._deliver_picker_jobs(placeholder, dialog, jobs)
+        elif purpose == 'terminal':
+            self._deliver_terminal_scan(payload, jobs)
+
+    def _cancel_resume_scan(self):
+        """Invalidate any in-flight scan; stale results are dropped on poll."""
+        self._resume_scan_generation += 1
+        if self._resume_scan_cancel is not None:
+            self._resume_scan_cancel.set()
+            self._resume_scan_cancel = None
+        if self._resume_scan_after is not None:
+            try:
+                self.root.after_cancel(self._resume_scan_after)
+            except tk.TclError:
+                # Root teardown may already have retired the pending poll.
+                pass
+            self._resume_scan_after = None
+        while True:
+            try:
+                self._resume_scan_results.get_nowait()
+            except queue.Empty:
+                break
+
+
+class _ResumePickerMixin:
+    def show_resume(self):
+        if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
+                or self._tool_scope_dialog is not None):
+            return
+        if self._resume_dialog is not None:
+            self._resume_dialog.lift()
+            return
+        if self.root.grab_current() is not None:
+            return
+        if self.root.state() in ('iconic', 'withdrawn'):
+            self.root.deiconify()
+        dialog = tk.Toplevel(self.root)
+        self._resume_dialog = dialog
+        dialog.title(copy_text('tools.resume.title'))
+        dialog.transient(self.root)
+        configure_dialog(dialog, self.root, size_dip=(720, 420))
+        px = self.view.px
+        body = ttk.Frame(dialog, padding=px(16), style='SPT.Card.TFrame')
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        # The scan runs off the Tk thread (PR #661 P2). Until it lands the
+        # dialog shows the checking caption with Start disabled; closing the
+        # dialog cancels the scan through its generation token.
+        placeholder = ttk.Frame(body, style='SPT.Card.TFrame')
+        placeholder.grid(row=0, column=0, sticky='nsew')
+        ttk.Label(placeholder, text=copy_text('settings.storage.checking'),
+                  style='SPT.Caption.TLabel', wraplength=px(640)).grid(
+                      row=0, column=0, sticky='w')
+        buttons = ttk.Frame(body, style='SPT.Card.TFrame')
+        buttons.grid(row=1, column=0, sticky='e', pady=(px(12), 0))
+        close_button = ttk.Button(buttons, name='resume_close',
+                                  text=copy_text('tools.resume.close'),
+                                  style='SPT.Tools.TButton', command=self._close_resume)
+        close_button.pack(side='left', padx=(0, px(8)))
+        start_button = ttk.Button(
+            buttons, name='resume_start', text=copy_text('tools.resume.start'),
+            style='SPT.Tools.Primary.TButton', state='disabled')
+        start_button.pack(side='left')
+        self._resume_start_button = start_button
+        self._resume_close_button = close_button
+        dialog.protocol('WM_DELETE_WINDOW', self._close_resume)
+        dialog.bind('<Escape>', lambda _event: (self._close_resume(), 'break')[1])
+        dialog.grab_set()
+        dialog.lift()
+        close_button.focus_set()
+        self._begin_resume_scan('picker', (placeholder, dialog))
+
+    def _deliver_picker_jobs(self, placeholder, dialog, jobs):
+        if self._disposed or self._resume_dialog is not dialog:
+            return
+        try:
+            if not placeholder.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        px = self.view.px
+        body = placeholder.master
+        placeholder.destroy()
+        tree, job_entries = self._resume_tree(body, jobs or [], px)
+        if tree is None:
+            ttk.Label(body, text=copy_text('tools.resume.empty'),
+                      style='SPT.Caption.TLabel', wraplength=px(640)).grid(
+                          row=0, column=0, sticky='w')
+            self._resume_close_button.focus_set()
+            return
+        start_button = self._resume_start_button
+        start_button.configure(
+            command=lambda: self._start_selected_resume(
+                dialog, tree, job_entries))
+        tree.bind('<<TreeviewSelect>>',
+                  lambda _event: start_button.state(
+                      ['!disabled' if tree.selection() else 'disabled']))
+        tree.bind('<Double-Button-1>',
+                  lambda _event: self._start_selected_resume(
+                      dialog, tree, job_entries))
+        dialog.bind('<Return>', lambda _event: (
+            self._start_selected_resume(dialog, tree, job_entries),
+            'break')[1])
+        tree.focus_set()
+
+    def _resume_tree(self, body, jobs, px):
+        if not jobs:
+            return None, {}
+        table = ttk.Frame(body, style='SPT.Card.TFrame')
+        table.grid(row=0, column=0, sticky='nsew')
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
+        tree = ttk.Treeview(table, name='resume_jobs',
+                            columns=('npwp', 'year', 'source', 'count'),
+                            show='headings', selectmode='browse', height=10,
+                            style='SPT.Dialog.Treeview')
+        for column, heading, width in (
+                ('npwp', copy_text('tools.resume.column_npwp'), 200),
+                ('year', copy_text('tools.resume.column_year'), 100),
+                ('source', copy_text('tools.resume.column_source'), 140),
+                ('count', copy_text('tools.resume.column_count'), 100)):
+            tree.heading(column, text=heading, anchor='w')
+            tree.column(column, width=px(width), minwidth=px(80),
+                        stretch=(column == 'npwp'),
+                        anchor='e' if column == 'count' else 'w')
+        tree.grid(row=0, column=0, sticky='nsew')
+        vertical = ttk.Scrollbar(table, orient='vertical', command=tree.yview,
+                                 takefocus=False)
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal = ttk.Scrollbar(table, orient='horizontal', command=tree.xview,
+                                   takefocus=False)
+        horizontal.grid(row=1, column=0, sticky='ew')
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        job_entries = {}
+        for index, job in enumerate(jobs):
+            iid = f'resume-{index}'
+            job_entries[iid] = (job['job_id'], job.get('source_identity'))
+            source = DETAIL_SOURCE_LABELS.get(job['detail_source'], job['detail_source'])
+            tree.insert('', 'end', iid=iid, values=(
+                job['npwp'], job['year'], source, job['selected_count']))
+        return tree, job_entries
+
+    def _start_selected_resume(self, dialog, tree, job_entries):
+        if tree is None or self._resume_dialog is not dialog:
+            return
+        selected = tree.selection()
+        if not selected:
+            return
+        bound = job_entries.get(selected[0])
+        if bound is None:
+            return
+        job_id, identity = bound
+        self._close_resume()
+        self._start_resume(job_id, identity)
+
+    def _close_resume(self):
+        self._cancel_resume_scan()
+        dialog, self._resume_dialog = self._resume_dialog, None
+        self._resume_start_button = None
+        self._resume_close_button = None
+        if dialog is None:
+            return
+        try:
+            if dialog.grab_current() is dialog:
+                dialog.grab_release()
+            if dialog.winfo_exists():
+                dialog.destroy()
+            if not self._disposed:
+                self.view.resume_button.focus_set()
+        except tk.TclError:
+            # Closing is best effort: the dialog or its trigger can already be gone.
+            pass
+
+    def _start_resume(self, source_job_id, source_identity=None):
+        if self._closing or self._disposed or self._manual_prune_busy:
+            return False
+        try:
+            job_id = self.controller.start_resume(
+                source_job_id, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'],
+                source_identity=source_identity)
+        except (RuntimeError, ValueError, OSError):
+            messagebox.showerror(copy_text('tools.resume.title'),
+                                 copy_text('resume.error'), parent=self.root)
+            return False
+        self._resume_source_job = source_job_id
+        self._resume_source_identity = source_identity
+        self._fresh_origin_job = None
+        self._fresh_origin_identity = None
+        self._interaction_seen.clear()
+        self._interaction_stopped_job = None
+        self._poll_failed = False
+        self._result = None
+        self._ui_state = begin_export(job_id, '', '')
+        self.status.set(copy_text('main.status.menyiapkan.aplikasi.untuk.mengunduh.spt'))
+        self.view.render(self._ui_state, active=True)
+        self.stop_button.focus_set()
+        return True
+
+
 class _KkpEwsUploadMixin:
     def upload_kkp_ews(self):
         if (self.controller.active or self._closing or self._disposed or self._manual_prune_busy
@@ -1599,6 +1868,10 @@ class _JobControlMixin:
             return
         self._interaction_seen.clear()
         self._interaction_stopped_job = None
+        self._resume_source_job = None
+        self._resume_source_identity = None
+        self._fresh_origin_job = None
+        self._fresh_origin_identity = None
         self._poll_failed = False
         self._result = None
         status_key = 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt'
@@ -1657,6 +1930,17 @@ class _JobControlMixin:
         if handler is not None:
             handler(event)
             return
+        if kind == 'resume_attest':
+            # Worker-certified fresh-export origin (this job's persisted
+            # selection). Retain it so a later PARTIAL prompt binds to the
+            # operator's original subset, never a rescanned identity.
+            identity = event.get('resume_identity')
+            folder = identity.get('folder') if isinstance(identity, dict) else None
+            if (isinstance(identity, dict) and isinstance(folder, (list, tuple))
+                    and len(folder) == 2):
+                self._fresh_origin_job = job_id
+                self._fresh_origin_identity = identity
+            return
         if kind in ('selection_required', 'overwrite_required', 'upload_required', 'case_required'):
             if (not self._consent_job_active(job_id, kind.removesuffix('_required'))
                     or (job_id, event.get('request_id')) in self._interaction_seen):
@@ -1698,6 +1982,85 @@ class _JobControlMixin:
                 messagebox.showinfo(copy_text('tools.kkp_ews'),
                                     copy_text('tools.kkp_ews.folder_structure_note'),
                                     parent=self.root)
+            self._prompt_resume_partial()
+
+
+class _ResumePromptMixin:
+    """PARTIAL terminal continuation prompt bound to the certified origin identity."""
+
+    def _prompt_resume_partial(self):
+        if (self._closing or self._disposed or self._manual_prune_busy
+                or self.controller.active
+                or getattr(self.controller, 'operation', None) != 'export'
+                or self._ui_state.terminal_status != 'PARTIAL'):
+            return
+        job_id = getattr(self.controller, 'job_id', None)
+        if not isinstance(job_id, str) or not job_id or job_id == self._resume_prompted_job:
+            return
+        # Bind continuation to the originating selection identity. A resumed
+        # export carries the picker identity saved at _start_resume; a fresh
+        # export carries the worker-certified identity from resume_attest.
+        # The background scan must reproduce that exact identity before any
+        # prompt -- a different scope/subset/source refuses silently.
+        expected_job = self._resume_source_job
+        expected_identity = self._resume_source_identity
+        if expected_identity is None and self._fresh_origin_job == job_id:
+            expected_job = job_id
+            expected_identity = self._fresh_origin_identity
+        if expected_identity is None:
+            # No certified origin (pre-attest builds / empty selection):
+            # suppress automatic continuation; the picker remains available.
+            return
+        if expected_job is None:
+            expected_job = job_id
+        # The scan runs off Tk with a generation token; a stale result
+        # (dialog closed, app disposed, or a newer scan started) is dropped.
+        self._start_resume_scan(
+            'terminal', (expected_job, expected_identity, job_id))
+
+    def _approved_terminal_entry(self, expected_job, expected_identity,
+                                 terminal_job, jobs):
+        """Return the scanned entry only when it matches the approved origin."""
+        entry = next(
+            (job for job in (jobs or [])
+             if isinstance(job, dict) and job.get('job_id') == expected_job),
+            None)
+        if entry is None:
+            return None
+        # Successive-resume and fresh-export cases both require the exact
+        # originating identity; any drift refuses silently and the operator
+        # can still pick the folder explicitly in the picker.
+        return entry if entry.get('source_identity') == expected_identity else None
+
+    def _deliver_terminal_scan(self, candidates, jobs):
+        if self._disposed or self.controller.active:
+            return
+        # candidates is (expected_job, expected_identity, terminal_job).
+        try:
+            expected_job, expected_identity, terminal_job = candidates
+        except (TypeError, ValueError):
+            return
+        if not isinstance(terminal_job, str) or not terminal_job:
+            return
+        if getattr(self.controller, 'job_id', None) != terminal_job:
+            return
+        if terminal_job == self._resume_prompted_job:
+            return
+        entry = self._approved_terminal_entry(
+            expected_job, expected_identity, terminal_job, jobs)
+        if entry is None:
+            return
+        resumable_id = entry['job_id']
+        self._resume_prompted_job = terminal_job
+        identity = entry.get('source_identity') or {}
+        if messagebox.askyesno(copy_text('resume.prompt_title'),
+                               format_text('resume.prompt_body',
+                                           job=resumable_id,
+                                           npwp=str(identity.get('npwp', '')),
+                                           year=str(identity.get('year', '')),
+                                           count=str(entry.get('selected_count', ''))),
+                               parent=self.root, default='no'):
+            self._start_resume(resumable_id, entry.get('source_identity'))
 
 
 class _LifecycleMixin:
@@ -1747,6 +2110,7 @@ class _LifecycleMixin:
         self._disposed = True
         self._cancel_merge_sedotan()
         self._close_tool_scope_dialog()
+        self._close_resume()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
         self._close_audit_program()
@@ -2799,6 +3163,9 @@ class App(
         _IncompleteCleanupMixin,
         _ToolWindowsMixin,
         _KkpWindowsMixin,
+        _ResumeScanMixin,
+        _ResumePickerMixin,
+        _ResumePromptMixin,
         _SedotanMergeMixin,
         _KkpEwsMixin,
         _KkpEwsCaseMixin,
@@ -2830,6 +3197,18 @@ class App(
         self._tools_dialog = None
         self._tool_scope_dialog = None
         self._tool_scope_trigger = None
+        self._resume_dialog = None
+        self._resume_prompted_job = None
+        self._resume_source_job = None
+        self._resume_source_identity = None
+        self._fresh_origin_job = None
+        self._fresh_origin_identity = None
+        self._resume_start_button = None
+        self._resume_close_button = None
+        self._resume_scan_generation = 0
+        self._resume_scan_cancel = None
+        self._resume_scan_results = queue.Queue()
+        self._resume_scan_after = None
         self._kkp_dialog = None
         self._kkp_catalog_dialog = None
         self._audit_program_window = None
@@ -2869,6 +3248,7 @@ class App(
                             on_faktur=self.download_faktur, on_mpn=self.start_mpn,
                             on_kkp=self.show_kkp, on_kkp_ews=self.download_kkp_ews,
                             on_kkp_ews_upload=self.upload_kkp_ews,
+                            on_resume=self.show_resume,
                             on_audit_program=self.show_audit_program, on_my_cases=self.refresh_my_cases,
                             on_merge_sedotan=self.show_merge_sedotan)
         self.view.pack(fill='both', expand=True)
