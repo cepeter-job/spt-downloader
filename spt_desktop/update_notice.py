@@ -31,8 +31,6 @@ UPDATE_FOLDER_URL = ('https://kemenkeu-my.sharepoint.com/my?'
     'id=%2Fpersonal%2Fpuntoami%5Fpriyono%5Fkemenkeu%5Fgo%5Fid%2FDocuments%2FSPT%20Downloader'
     '&ga=1')
 
-#punto ami priyono
-
 
 def record_check(outcome, duration_ms=None):
     """Record only fixed update outcomes and duration, never response metadata."""

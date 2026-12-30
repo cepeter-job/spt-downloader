@@ -14,6 +14,7 @@ from . import diagnostics
 from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .controller import JobController, read_workspace_results
 from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
+from .event_display import event_display_message
 from .job_maintenance import resumable_jobs
 from .kkp_catalog import load_catalog as load_kkp_catalog
 from .qt_audit_program import AuditProgramDialog
@@ -24,7 +25,7 @@ from .qt_settings import SettingsDialog
 from .qt_update_notice import QtUpdateNotice
 from .qt_workspace import WorkspaceWindow, action_button, plain_label
 from .paths import configured_storage_folder, downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
-from .ui_copy import copy_text, event_display_message, format_text
+from .ui_copy import copy_text, format_text
 from .ui_state import ExportState, begin_export, mark_stopping, record_reply, reduce_export
 from .workspace_evidence import hold_workspace_evidence
 from .workspace_scope import WorkspaceSelection

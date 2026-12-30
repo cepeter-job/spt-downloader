@@ -4,7 +4,6 @@ import sys
 from types import MappingProxyType
 from typing import Mapping
 
-from .event_messages import message_presentation
 from .ui_text_schema import COUNT_PARAMETERS, DISPLAY_PARAMETERS
 
 if getattr(sys, 'frozen', False):
@@ -42,13 +41,3 @@ def format_text(key: str, **values: str | int) -> str:
     if any(type(value) not in (int, str) for value in values.values()):
         raise TypeError('Display values must be strings or integers')
     return template.format(**values)
-
-
-def event_display_message(event, operation):
-    """Resolve a reviewed event code as presentation only, never as status."""
-    if 'message_code' not in event:
-        return event.get('message', '')  # legacy event compatibility
-    key, values = message_presentation(event, operation)
-    if key in DISPLAY_PARAMETERS:
-        return format_text(key, **values)
-    return copy_text(key, **values)

@@ -16,7 +16,8 @@ from .controller import JobController, validate_detail_source as validate_detail
 from . import diagnostics
 from .credentials import (LOGIN_ORIGIN, delete_appportal_username, delete_login,
                           read_appportal_username, save_appportal_username, save_login)
-from .ui_copy import copy_text, event_display_message as _event_display_message, format_text
+from .event_display import event_display_message as _event_display_message
+from .ui_copy import copy_text, format_text
 from .ui_state import ExportState, begin_export, scope_errors, reduce_export, mark_stopping, record_reply
 from .ui_views import MainView
 from .desktop_preferences import (
@@ -42,6 +43,9 @@ from .update_notice import (
     UPDATE_FOLDER_URL as UPDATE_FOLDER_URL, fetch_with_logging as _fetch_update_with_logging,
     record_check as _record_update_check,
 )
+
+#punto ami priyono
+
 
 def _selected_row_ids(tree, rows):
     chosen = set(tree.selection()) & set(tree.get_children())

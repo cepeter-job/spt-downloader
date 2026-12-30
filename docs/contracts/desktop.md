@@ -243,6 +243,9 @@ prompt if the background scan reproduces the original certified identity.
 The prompt defaults to No. Qt rechecks the result folder evidence before opening
 the folder or copying its path. The packaged launcher still uses Tk.
 
+Both desktop launchers render checked event codes through `event_display.py`.
+The copy catalog loader has no dependency on the worker event protocol.
+
 The Windows Qt workflow captures wide and compact synthetic Layout B previews,
 checks keyboard activation and Escape, and records opening samples for a
 1,000-row selection dialog. It repeats those checks at `QT_SCALE_FACTOR=2`.
