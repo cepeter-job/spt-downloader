@@ -334,6 +334,84 @@ def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path):
         dialog.close()
 
 
+@pytest.mark.parametrize('outcome', ['accept', 'decline', 'drift', 'unattested', 'cancelled'])
+def test_partial_resume_requires_matching_origin_and_explicit_confirmation(qt, tmp_path, monkeypatch, outcome):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_app
+
+    class Controller:
+        operation = 'export'
+        active = True
+        job_id = 'synthetic-export'
+
+        def __init__(self, root, callback):
+            self.callback = callback
+            self.starts = []
+
+        def start_resume(self, source_job_id, browser, headless, *, account, source_identity):
+            self.starts.append((source_job_id, source_identity))
+            self.active, self.job_id = True, 'synthetic-resume'
+            return self.job_id
+
+        def close(self):
+            self.active = False
+
+    identity = {'folder': [1, 2], 'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+                'inventory_sha256': 'a' * 64, 'selection_sha256': 'b' * 64,
+                'selected_ids_sha256': 'c' * 64, 'detail_source': 'json-first'}
+    scanned_identity = dict(identity, selection_sha256='d' * 64) if outcome == 'drift' else dict(identity)
+    candidate = {'job_id': 'synthetic-export', 'npwp': identity['npwp'], 'year': '2025',
+                 'selected_count': 2, 'source_identity': scanned_identity}
+    monkeypatch.setattr(qt_app, 'resumable_jobs', lambda *_args, **_kwargs: [candidate])
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
+    window._timer.stop()
+    controller = window.controller
+
+    def deliver_terminal(status):
+        terminal = {'type': 'terminal', 'job_id': controller.job_id, 'status': status, 'percent': 90}
+        controller.active = False
+        controller.callback(terminal)
+        if window._resume_scan is not None:
+            window._resume_scan[2].result(timeout=5)
+            window._poll_resume()
+        return terminal
+
+    try:
+        window._begin_job(controller.job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt',
+                          identity['npwp'], '2025')
+        if outcome != 'unattested':
+            controller.callback({'type': 'resume_attest', 'job_id': controller.job_id, 'stage': 'selection',
+                                 'percent': 30, 'resume_identity': identity})
+        terminal = deliver_terminal('CANCELLED' if outcome == 'cancelled' else 'PARTIAL')
+        assert not controller.starts
+        if outcome not in ('accept', 'decline'):
+            assert window._tool_dialog is None
+            return
+        prompt = window._tool_dialog
+        assert isinstance(prompt, QMessageBox)
+        assert prompt.defaultButton() == prompt.button(QMessageBox.StandardButton.No)
+        if outcome == 'decline':
+            QTest.keyClick(prompt, Qt.Key.Key_Escape)
+            assert window._tool_dialog is None
+            controller.callback(terminal)
+            assert window._tool_dialog is None
+            assert not controller.starts
+            return
+        prompt.button(QMessageBox.StandardButton.Yes).click()
+        assert controller.starts == [('synthetic-export', identity)]
+        deliver_terminal('PARTIAL')
+        assert isinstance(window._tool_dialog, QMessageBox)
+        assert 'synthetic-export' in window._tool_dialog.text()
+        window._tool_dialog.button(QMessageBox.StandardButton.No).click()
+        assert len(controller.starts) == 1
+    finally:
+        controller.active = False
+        window.close()
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':
