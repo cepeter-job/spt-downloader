@@ -29,10 +29,14 @@ QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
 QWidget#workspaceShell QLabel { color: #132238; }
 QWidget#workspaceShell QLabel[role="caption"] { color: #48627e; }
 QWidget#workspaceShell QLabel[role="heading"] { font-weight: bold; }
+QWidget#workspaceShell QLabel[role="sectionHeading"] { font-size: 14px; font-weight: bold; }
 QFrame[panel="scope"], QFrame[panel="download"], QFrame[panel="output"],
 QFrame[panel="dock"] {
     background: #ffffff; border: 1px solid #d1dae7; border-radius: 8px;
 }
+QFrame[panel="download"][resultStatus="receipt"],
+QFrame[panel="download"][resultStatus="complete"] { border-color: #83cbae; }
+QFrame[panel="download"][resultStatus="partial"] { border-color: #d4a34a; }
 QFrame[panel="upload"] {
     background: #fff7e5; border: 1px solid #d4a34a; border-radius: 8px;
 }
@@ -48,13 +52,18 @@ QWidget#workspaceShell QPushButton[role="download"] {
 }
 QWidget#workspaceShell QPushButton[role="download"]:hover { background: #085391; }
 QWidget#workspaceShell QPushButton[role="download"]:pressed { background: #063e6e; }
+QWidget#workspaceShell QPushButton[role="generator"] {
+    text-align: left; font-weight: bold; border-radius: 8px;
+    min-height: 22px; padding: 10px 12px;
+}
 QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus {
     border: 2px solid #043f78; padding: 4px 8px;
 }
+QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 9px 11px; }
 QWidget#workspaceShell QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {
     background: #edf0f4; color: #536173; border-color: #c5ced9;
 }
-QWidget#workspaceShell QLabel[resultStatus] {
+QWidget#workspaceShell QLabel[role="resultStatus"] {
     background: #eef2f7; color: #273b53; border: 1px solid #d1dae7;
     border-radius: 9px; font-weight: bold; padding: 3px 7px;
 }
@@ -195,30 +204,39 @@ class _WorkspaceLayout:
         scope_layout.addWidget(self.case_warning)
         body.addWidget(panel)
 
+
+class _WorkspaceTools:
     def _build_tools(self):
         tools = QWidget()
         layout = QVBoxLayout(tools)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(_layout_label('workspace.downloads', 'heading'))
+        layout.addWidget(_layout_label('workspace.downloads', 'sectionHeading'))
         cards = QGridLayout()
         cards.setSpacing(10)
-        self.tool_buttons, self.badges = {}, {}
+        self.tool_buttons, self.badges, self.download_cards = {}, {}, {}
         for index, (key, caption, label) in enumerate(row for row in DOWNLOADS if row[0] in self.actions):
             card = _panel('download')
             content = QVBoxLayout(card)
-            content.setContentsMargins(12, 10, 12, 10)
+            content.setContentsMargins(14, 12, 14, 12)
+            header = QGridLayout()
             title = _layout_label(caption, 'heading')
             font = title.font()
             font.setPointSizeF(font.pointSizeF() + 2)
             title.setFont(font)
-            content.addWidget(title)
-            content.addWidget(_layout_label(f'workspace.tool.{key}.description', 'caption'))
+            header.addWidget(title, 0, 0)
             badge = plain_label()
-            content.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
+            badge.setProperty('role', 'resultStatus')
+            badge.setMaximumWidth(152)
+            header.addWidget(badge, 0, 1, Qt.AlignmentFlag.AlignRight)
+            header.setColumnStretch(0, 1)
+            content.addLayout(header)
+            content.addWidget(_layout_label(f'workspace.tool.{key}.description', 'caption'))
+            content.addSpacing(8)
             button = action_button(label, self.actions[key])
             button.setProperty('role', 'download')
             content.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
             self.badges[key] = badge
+            self.download_cards[key] = card
             self.tool_buttons[key] = button
             row, column = divmod(index, 2)
             cards.addWidget(card, row, column)
@@ -228,8 +246,13 @@ class _WorkspaceLayout:
         editors = QGridLayout()
         for index, (key, caption) in enumerate(row for row in EDITORS if row[0] in self.actions):
             button = action_button(caption, self.actions[key])
+            if key in ('kkp', 'audit_program'):
+                button.setProperty('role', 'generator')
+                button.setAccessibleDescription(copy_text(f'{caption}.help'))
             self.editor_buttons[key] = button
-            editors.addWidget(button, *divmod(index, 2))
+            row, column = divmod(index, 2)
+            editors.addWidget(button, row, column)
+            editors.setColumnStretch(column, 1)
         if self.editor_buttons:
             layout.addLayout(editors)
         if 'upload' in self.actions:
@@ -250,7 +273,7 @@ class _WorkspaceLayout:
         self.folder_panel = _panel('output')
         layout = QVBoxLayout(self.folder_panel)
         layout.setContentsMargins(12, 10, 12, 10)
-        layout.addWidget(_layout_label('workspace.outputs', 'heading'))
+        layout.addWidget(_layout_label('workspace.outputs', 'sectionHeading'))
         self.output_path = QLineEdit(readOnly=True)
         self.output_path.setAccessibleName(copy_text('workspace.outputs'))
         layout.addWidget(self.output_path)
@@ -298,7 +321,7 @@ class _WorkspaceLayout:
         outer.addWidget(contact)
 
 
-class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
+class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
     def __init__(self, actions, on_scope):
         super().__init__()
         self.actions = actions
@@ -386,9 +409,12 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
             status = statuses.get(key, 'unverified')
             status = status if status in _STATUSES else 'unverified'
             label.setText(copy_text(f'workspace.result.{status}'))
-            label.setProperty('resultStatus', status)
-            label.style().unpolish(label)
-            label.style().polish(label)
+            for widget in (label, self.download_cards[key]):
+                if widget.property('resultStatus') != status:
+                    widget.setProperty('resultStatus', status)
+                    widget.style().unpolish(widget)
+                    widget.style().polish(widget)
+                    widget.updateGeometry()
         self._enable_open()
 
     def _enable_open(self):

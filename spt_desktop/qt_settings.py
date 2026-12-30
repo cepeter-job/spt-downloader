@@ -40,7 +40,7 @@ def _changed(item):
         return copy_text('settings.message.tidak.tersedia')
 
 
-class SettingsDialog(QDialog):
+class _SettingsLayout:
     def __init__(self, parent, workspace, preferences, apply_preferences, clear_scope, open_logs, *,
                  controller, executor):
         super().__init__(parent)
@@ -160,6 +160,8 @@ class SettingsDialog(QDialog):
             button.setAutoDefault(False)
             layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
 
+
+class _StorageMaintenance:
     def _refresh_storage(self):
         if self.maintenance_busy:
             return
@@ -358,6 +360,8 @@ class SettingsDialog(QDialog):
         self._set_maintenance_busy(False, message)
         self._refresh_storage()
 
+
+class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
     def _finish_settings(self):
         self.password.clear()
         self._maintenance_timer.stop()

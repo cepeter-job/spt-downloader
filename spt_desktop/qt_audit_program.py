@@ -40,7 +40,7 @@ _ERRORS = frozenset({
 })
 
 
-class AuditProgramDialog(QDialog):
+class _AuditLayout:
     def __init__(self, parent, year, catalog_loader, select_case, start, stop):
         super().__init__(parent)
         self.setWindowTitle(copy_text('tools.audit_program'))
@@ -191,6 +191,8 @@ class AuditProgramDialog(QDialog):
         buttons.addStretch()
         layout.addLayout(buttons)
 
+
+class _AuditRows:
     def _selected(self, table):
         rows = self._tables[table].selectionModel().selectedRows()
         return rows[0].row() if rows else None
@@ -284,6 +286,8 @@ class AuditProgramDialog(QDialog):
         if index is not None and self._state.action_allowed(f'remove_{table}'):
             self._update_row(attribute, table, index, None)
 
+
+class _AuditRowEditors:
     def _edit_position(self, index, *, duplicate=None):
         action = 'add_position' if index is None else 'edit_position'
         if not self._state.action_allowed(action):
@@ -454,6 +458,8 @@ class AuditProgramDialog(QDialog):
         dialog.collect = collect
         self._open_form(dialog, lambda item: self._update_row('detail_rows', 'detail', index, item))
 
+
+class _AuditLocalDraft:
     def _set_error(self, error, fallback):
         code = str(error)
         self.status.setText(copy_text(f'audit_program.error.{code}' if code in _ERRORS else fallback))
@@ -543,6 +549,8 @@ class AuditProgramDialog(QDialog):
             return
         self._question('tools.audit_program', copy_text(key), lambda yes: action() if yes else None)
 
+
+class _AuditLiveLoad:
     def set_busy(self, busy, message):
         self._selecting_case = busy
         self._stopping = False
@@ -639,6 +647,8 @@ class AuditProgramDialog(QDialog):
         self._deletions.clear()
         self._show_rows()
 
+
+class _AuditLiveWrite:
     def _post_live(self):
         if not self._state.action_allowed('post') or self._provenance is None:
             return
@@ -746,6 +756,9 @@ class AuditProgramDialog(QDialog):
 
         self._question(title, body, respond)
 
+
+class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocalDraft,
+                         _AuditLiveLoad, _AuditLiveWrite, QDialog):
     def update_job(self, event, message, *, closing=False):
         if event['type'] != 'terminal':
             if not self._stopping:

@@ -227,7 +227,12 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
 
 
 def test_layout_b_reflows_and_keeps_stop_visible(qt):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
     from spt_desktop.qt_workspace import WorkspaceWindow
+
+    stopped = []
 
     def noop():
         pass
@@ -235,6 +240,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
     actions = dict.fromkeys(
         ('cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp', 'audit_program',
          'upload', 'resume', 'merge_sedotan', 'stop', 'open', 'logs'), noop)
+    actions['stop'] = lambda: stopped.append(True)
     window = WorkspaceWindow(actions, noop)
     try:
         window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))], partial=False,
@@ -253,6 +259,12 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         assert window.badges['mpn'].property('resultStatus') == 'partial'
         assert window.tool_buttons['spt'].property('role') == 'download'
         assert not window.stop_button.isVisible()
+        badge = window.badges['spt']
+        assert badge.mapTo(window.download_cards['spt'], badge.rect().topLeft()).x() > 14
+        QTest.keyClick(window.change_scope, Qt.Key.Key_Space)
+        assert window.case_picker.isVisible()
+        QTest.keyClick(window.change_scope, Qt.Key.Key_Space)
+        assert not window.case_picker.isVisible()
         artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
         if artifact:
             path = Path(artifact)
@@ -263,11 +275,62 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         window.set_job_state(active=True, scoped=True, stopping=False)
         qt.processEvents()
         assert window.folder_panel.y() > cards.y()
+        assert cards.geometry().right() < window.scroll.widget().width()
+        assert window.folder_panel.geometry().right() < window.scroll.widget().width()
         assert window.stop_button.isVisible()
         assert window.stop_button.isEnabled()
         assert not window.copy_path.isEnabled()
+        QTest.keyClick(window.stop_button, Qt.Key.Key_Space)
+        assert stopped == [True]
+        if artifact:
+            compact = path.with_stem(path.stem + '-compact')
+            assert window.grab().save(str(compact), 'PNG')
     finally:
         window.close()
+
+
+def test_selection_dialog_keyboard_and_opening_sample(qt):
+    import json
+    from statistics import median
+    from time import perf_counter_ns
+
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt, qVersion
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+
+    from spt_desktop.qt_interactions import SelectionDialog
+
+    records = [
+        {'record_id': f'synthetic-{index}', 'meta': {'Jenis Pajak': 'PPN',
+                                                    'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'}}
+        for index in range(1000)
+    ]
+    artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
+    samples = []
+    for _ in range(10 if artifact else 1):
+        start = perf_counter_ns()
+        dialog = SelectionDialog(None, records, '0000000000000000', '2025')
+        try:
+            dialog.open()
+            qt.processEvents()
+            samples.append(round((perf_counter_ns() - start) / 1_000_000, 2))
+            scale = dialog.devicePixelRatioF()
+            if os.environ.get('QT_SCALE_FACTOR') == '2':
+                assert scale >= 2
+            assert dialog.table.model().rowCount() == len(records)
+            assert not dialog.confirm.isEnabled()
+            QTest.keyClick(dialog.search, Qt.Key.Key_Escape)
+            assert dialog.result() == QDialog.DialogCode.Rejected
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    if artifact:
+        path = Path(artifact)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        report = {'qt': qVersion(), 'device_pixel_ratio': scale, 'rows': len(records),
+                  'samples_ms': samples, 'median_ms': median(samples), 'max_ms': max(samples)}
+        path.with_suffix('.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
 
 
 def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, monkeypatch):
@@ -586,31 +649,35 @@ def test_kkp_qt_uses_verified_case_and_private_consent(qt, tmp_path, monkeypatch
         packet = packets[mode]
         controller.callback({'type': 'kkp_required', 'job_id': 'synthetic-kkp', 'request_id': 'a' * 32})
         digest = preview_digest(packet)
-        if mode == 'inventory':
-            assert controller.replies == [('kkp', 'a' * 32, {'received': True, 'digest': digest})]
-            controller.active = False
-            controller.callback({'type': 'terminal', 'job_id': 'synthetic-kkp', 'status': 'COMPLETE',
-                                 'percent': 100, 'total': 1, 'processed': 1})
-            assert dialog.preview.model().rowCount() == 1
-            return
-        assert not controller.replies
-        if mode == 'delete':
-            assert not dialog.advance.isEnabled()
-            dialog.preview.selectRow(0)
-            dialog.advance.click()
-            assert not controller.replies
-            confirm = dialog.delete_prompt
-            assert 'Synthetic worksheet' in confirm.details.toPlainText()
-            assert confirm.no.isDefault()
-            confirm.no.click()
-            assert controller.replies == [('kkp', 'a' * 32, {
-                'delete_indices': [0], 'digest': digest, 'confirm': False})]
-        else:
-            dialog.advance.click()
-            assert controller.replies == [('kkp', 'a' * 32, {'confirm': True, 'digest': digest})]
+        _check_kkp_preview(dialog, controller, mode, digest)
     finally:
         controller.active = False
         window.close()
+
+
+def _check_kkp_preview(dialog, controller, mode, digest):
+    if mode == 'inventory':
+        assert controller.replies == [('kkp', 'a' * 32, {'received': True, 'digest': digest})]
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-kkp', 'status': 'COMPLETE',
+                             'percent': 100, 'total': 1, 'processed': 1})
+        assert dialog.preview.model().rowCount() == 1
+        return
+    assert not controller.replies
+    if mode == 'delete':
+        assert not dialog.advance.isEnabled()
+        dialog.preview.selectRow(0)
+        dialog.advance.click()
+        assert not controller.replies
+        confirm = dialog.delete_prompt
+        assert 'Synthetic worksheet' in confirm.details.toPlainText()
+        assert confirm.no.isDefault()
+        confirm.no.click()
+        assert controller.replies == [('kkp', 'a' * 32, {
+            'delete_indices': [0], 'digest': digest, 'confirm': False})]
+    else:
+        dialog.advance.click()
+        assert controller.replies == [('kkp', 'a' * 32, {'confirm': True, 'digest': digest})]
 
 
 def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, tmp_path, monkeypatch):

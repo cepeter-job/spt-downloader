@@ -227,13 +227,13 @@ illustrations, not proof of coverage. Folder hasil lists only relative
 receipt filenames validated by the offline reader for the selected scope.
 It lists no unverified output files. The opt-in `spt_qt.py` source launcher
 connects Kasus Saya, SPT, MPN, Faktur, Resume, Merge Sedotan, KKP Generator,
-and KKP EWS to the existing controller. The Qt KKP Generator uses its own
+Audit Program and KKP EWS to the existing controller. The Qt KKP Generator uses its own
 verified case picker. It previews the exact worker batch before creation and
 lists every selected draft in a default-No deletion confirmation. Catalog
 refresh and inventory use their existing read-only modes. Qt Settings uses the shared preferences and Windows Credential
 Manager. Changing or deleting the account clears the case selection; changing
-the storage folder refreshes the evidence for the selected scope. Private job
-maintenance still uses the Tk Settings dialog. Qt consent dialogs use
+the storage folder refreshes the evidence for the selected scope. Qt Settings
+also supports [private job maintenance](maintenance.md). Qt consent dialogs use
 nonblocking `open()` so polling can continue
 while consent is pending. KKP EWS retains the separate My Task case picker,
 default-off macro option, and explicit upload confirmation. Resume displays
@@ -242,6 +242,12 @@ existing launch guard. After a `PARTIAL` export, Qt offers one continuation
 prompt if the background scan reproduces the original certified identity.
 The prompt defaults to No. Qt rechecks the result folder evidence before opening
 the folder or copying its path. The packaged launcher still uses Tk.
+
+The Windows Qt workflow captures wide and compact synthetic Layout B previews,
+checks keyboard activation and Escape, and records opening samples for a
+1,000-row selection dialog. It repeats those checks at `QT_SCALE_FACTOR=2`.
+Forced Qt scale is separate from native Windows per-monitor DPI and screen-reader
+acceptance. Opening timings are reported without a flaky pass threshold.
 
 New SPT, MPN and Faktur jobs receive the selected NPWP and year through the private
 worker start packet. KKP EWS keeps the separate **My Task** selection filtered

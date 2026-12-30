@@ -29,7 +29,7 @@ from .workspace_evidence import hold_workspace_evidence
 from .workspace_scope import WorkspaceSelection
 
 
-class QtWorkspaceApp(WorkspaceWindow):
+class _WorkspaceScope:
     def __init__(self, workspace, *, controller_factory=JobController):
         super().__init__({
             'cases': self.refresh_cases, 'spt': lambda: self._start_download('spt'),
@@ -167,6 +167,8 @@ class QtWorkspaceApp(WorkspaceWindow):
         dialog.finished.connect(finished)
         dialog.open()
 
+
+class _GeneratorDialogs:
     def _show_kkp(self):
         if self.controller.active or self._tool_dialog is not None or self._closing:
             return
@@ -234,31 +236,8 @@ class QtWorkspaceApp(WorkspaceWindow):
         kind = event['type']
         stopping = self._closing or self._poll_failed or self.state.view_state == 'stopping'
         if kind.endswith('_required') and kind != 'login_required':
-            if stopping or not self.controller.active:
-                return
-            request = kind.removesuffix('_required'), event.get('request_id')
-            if request in self._seen_requests:
-                return
-            self._seen_requests.add(request)
-            job_id = event['job_id']
-
-            def send(reply):
-                if (self._tool_dialog is not dialog or self.controller.job_id != job_id
-                        or self.state.view_state == 'stopping' or self._closing or self._poll_failed
-                        or not self.controller.active):
-                    return False
-                try:
-                    if self.controller.respond(*request, reply):
-                        return True
-                except (OSError, RuntimeError, ValueError):
-                    pass
-                self.stop()
-                return False
-
-            try:
-                dialog.present(request[0], self.controller.read_request(event), send)
-            except (KeyError, OSError, RuntimeError, TypeError, ValueError):
-                self.stop()
+            if not stopping and self.controller.active:
+                self._present_audit_request(dialog, event)
             return
         if kind == 'terminal':
             if self.controller.active or self.state.terminal_status:
@@ -273,6 +252,33 @@ class QtWorkspaceApp(WorkspaceWindow):
         dialog.update_job(event, message, closing=self._closing)
         self._render_job(dialog.status.text())
 
+    def _present_audit_request(self, dialog, event):
+        job_id = event['job_id']
+        request = event['type'].removesuffix('_required'), event.get('request_id')
+        if request in self._seen_requests:
+            return
+        self._seen_requests.add(request)
+
+        def send(reply):
+            if (self._tool_dialog is not dialog or self.controller.job_id != job_id
+                    or self.state.view_state == 'stopping' or self._closing or self._poll_failed
+                    or not self.controller.active):
+                return False
+            try:
+                if self.controller.respond(*request, reply):
+                    return True
+            except (OSError, RuntimeError, ValueError):
+                pass
+            self.stop()
+            return False
+
+        try:
+            dialog.present(request[0], self.controller.read_request(event), send)
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+            self.stop()
+
+
+class _GeneratorJobs:
     def _start_generator_case(self, owner, selection):
         if self.controller.active or self.interaction is not None or self._closing:
             return
@@ -296,22 +302,24 @@ class QtWorkspaceApp(WorkspaceWindow):
             return
         self._generator_case = None
         result = self.controller.take_my_cases_result()
-        status = event['status']
-        if self._closing or status == 'CANCELLED' or self.state.view_state == 'stopping':
-            key = 'my_cases.cancelled'
-        elif result is None or status not in ('COMPLETE', 'PARTIAL'):
-            key = 'wp_picker.error'
-        elif status == 'PARTIAL' or result['partial']:
-            key = 'wp_picker.partial'
-        elif not result['rows']:
-            key = 'wp_picker.empty_audit' if selection == 'audit_program' else 'wp_picker.empty'
-        else:
-            key = 'wp_picker.help_audit' if selection == 'audit_program' else 'wp_picker.help_kkp'
+        key = self._generator_case_status(event['status'], result, selection)
         owner.set_busy(False, copy_text(key))
         self._render_job(copy_text(key))
-        if key not in ('wp_picker.help_audit', 'wp_picker.help_kkp'):
-            return
-        cases = result['rows']
+        if key in ('wp_picker.help_audit', 'wp_picker.help_kkp'):
+            self._show_generator_case_picker(owner, job_id, result['rows'], key)
+
+    def _generator_case_status(self, status, result, selection):
+        if self._closing or status == 'CANCELLED' or self.state.view_state == 'stopping':
+            return 'my_cases.cancelled'
+        if result is None or status not in ('COMPLETE', 'PARTIAL'):
+            return 'wp_picker.error'
+        if status == 'PARTIAL' or result['partial']:
+            return 'wp_picker.partial'
+        if not result['rows']:
+            return 'wp_picker.empty_audit' if selection == 'audit_program' else 'wp_picker.empty'
+        return 'wp_picker.help_audit' if selection == 'audit_program' else 'wp_picker.help_kkp'
+
+    def _show_generator_case_picker(self, owner, job_id, cases, key):
         unknown = copy_text('wp_picker.year_unknown')
         picker = RowPickerDialog(
             owner, title='wp_picker.title',
@@ -377,6 +385,8 @@ class QtWorkspaceApp(WorkspaceWindow):
             dialog.set_catalog(load_kkp_catalog(self.workspace))
         self._render_job(message)
 
+
+class _WorkspaceDownloads:
     def _apply_preferences(self, preferences):
         previous, self.preferences = self.preferences, preferences
         self.controller.keep_jobs = preferences['keep_jobs']
@@ -486,6 +496,8 @@ class QtWorkspaceApp(WorkspaceWindow):
             return
         self._begin_job(job_id, f'{prefix}.preparing', scope.npwp, scope.year)
 
+
+class _WorkspaceResume:
     def _show_resume(self):
         if self.controller.active or self._tool_dialog is not None or self._closing:
             return
@@ -591,6 +603,8 @@ class QtWorkspaceApp(WorkspaceWindow):
             self.showNormal()
         prompt.open()
 
+
+class _WorkspaceJobs:
     def stop(self):
         if not self.controller.active or not self.stop_button.isEnabled():
             return
@@ -622,14 +636,7 @@ class QtWorkspaceApp(WorkspaceWindow):
             self._audit_program_event(event)
             return
         if operation == 'my_cases':
-            if self._generator_case is not None:
-                self._generator_case_event(event)
-                return
-            if kind == 'login_required' and self.state.view_state != 'stopping':
-                self._render_job(copy_text('my_cases.login'))
-            elif kind == 'terminal' and not self.controller.active:
-                self._finish_cases(self.controller.take_my_cases_result(),
-                                   'cancelled' if event['status'] == 'CANCELLED' else 'error')
+            self._on_case_event(event)
             return
         if kind == 'resume_attest':
             identity = event.get('resume_identity')
@@ -637,6 +644,20 @@ class QtWorkspaceApp(WorkspaceWindow):
                     and self._resume_origin is None and isinstance(identity, dict)):
                 self._resume_origin = event['job_id'], identity
             return
+        self._on_export_event(event, operation)
+
+    def _on_case_event(self, event):
+        kind = event['type']
+        if self._generator_case is not None:
+            self._generator_case_event(event)
+        elif kind == 'login_required' and self.state.view_state != 'stopping':
+            self._render_job(copy_text('my_cases.login'))
+        elif kind == 'terminal' and not self.controller.active:
+            self._finish_cases(self.controller.take_my_cases_result(),
+                               'cancelled' if event['status'] == 'CANCELLED' else 'error')
+
+    def _on_export_event(self, event, operation):
+        kind = event['type']
         request = (kind.removesuffix('_required'), event.get('request_id'))
         if request in self._seen_requests:
             return
@@ -733,6 +754,9 @@ class QtWorkspaceApp(WorkspaceWindow):
             dialog.hide()
             dialog.deleteLater()
 
+
+class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _WorkspaceDownloads,
+                     _WorkspaceResume, _WorkspaceJobs, WorkspaceWindow):
     def _invalidate_evidence(self):
         self._cancel_results.set()
         if self._results_future is not None:

@@ -107,7 +107,7 @@ class _DeleteConfirmation(QDialog):
         layout.addWidget(buttons)
 
 
-class KkpDialog(QDialog):
+class _KkpLayout:
     def __init__(self, parent, year, catalog, select_case, start, respond, stop):
         super().__init__(parent)
         self.setWindowTitle(copy_text('tools.kkp'))
@@ -268,6 +268,8 @@ class KkpDialog(QDialog):
             config['choices'] = choices
         return config
 
+
+class _KkpRequests:
     def _start(self, mode):
         if self._busy:
             return
@@ -326,12 +328,6 @@ class KkpDialog(QDialog):
         self._clear_request()
         self.status.setText(message)
         self.close_button.setEnabled(False)
-
-    def reject(self):
-        if self._busy:
-            self._stop()
-        else:
-            super().reject()
 
     def _clear_request(self):
         self._pending = None
@@ -445,6 +441,14 @@ class KkpDialog(QDialog):
         self.advance.setText(copy_text('kkp.choose'))
         self.advance.setEnabled(False)
 
+
+class KkpDialog(_KkpLayout, _KkpRequests, QDialog):
+    def reject(self):
+        if self._busy:
+            self._stop()
+        else:
+            super().reject()
+
     def _advance(self):
         if self._pending is None or self.delete_prompt is not None:
             return
@@ -523,22 +527,12 @@ class KkpDialog(QDialog):
         complete = status == 'COMPLETE' and type(count) is int and type(total) is int and count == total
         reminder = None
         if self._mode == 'inventory':
-            if complete and self._inventory_received and count == len(self.model.rows):
-                message += f" {copy_text('kkp.inventory.count')} {count}"
-            else:
-                self.model.replace([])
-                if status == 'COMPLETE':
-                    message = copy_text('worker.kkp.list_blocked')
+            message = self._inventory_terminal_message(status, count, complete, message)
         elif self._mode == 'delete' and self._deleted:
             if complete and count == self._verified == len(self._deleted):
                 reminder = 'kkp.delete.complete.reminder'
             elif self._verified < len(self._deleted):
-                index = self._deleted[self._verified]
-                if event.get('message_code') == 'kkp.delete_unacknowledged':
-                    self._status_rows((index,), 'kkp.delete.absent')
-                elif status in ('PARTIAL', 'CANCELLED', 'ERROR'):
-                    self._status_rows((index,), 'kkp.row.uncertain')
-                message += ' ' + copy_text('kkp.delete.incomplete_hint')
+                message = self._incomplete_deletion_message(event, message)
         elif self._mode == 'create' and self._confirmed:
             if complete and count == self._verified == len(self._plan) and any(not row['exists'] for row in self._plan):
                 reminder = 'kkp.complete.reminder'
@@ -553,6 +547,20 @@ class KkpDialog(QDialog):
                                QMessageBox.StandardButton.Ok, self)
             info.finished.connect(info.deleteLater)
             info.open()
+
+    def _inventory_terminal_message(self, status, count, complete, message):
+        if complete and self._inventory_received and count == len(self.model.rows):
+            return f"{message} {copy_text('kkp.inventory.count')} {count}"
+        self.model.replace([])
+        return copy_text('worker.kkp.list_blocked') if status == 'COMPLETE' else message
+
+    def _incomplete_deletion_message(self, event, message):
+        index = self._deleted[self._verified]
+        if event.get('message_code') == 'kkp.delete_unacknowledged':
+            self._status_rows((index,), 'kkp.delete.absent')
+        elif event['status'] in ('PARTIAL', 'CANCELLED', 'ERROR'):
+            self._status_rows((index,), 'kkp.row.uncertain')
+        return message + ' ' + copy_text('kkp.delete.incomplete_hint')
 
     def _prepare_retry(self, event):
         row = event.get('kkp_create_row')
