@@ -9,7 +9,7 @@ def test_inventory_filter_clears_consent_and_keeps_source_order(qt):
     from spt_desktop.qt_interactions import SelectionDialog
 
     records = [
-        {'record_id': '2', 'meta': {'Jenis Pajak': 'PPN', 'Masa Pajak': '02'}},
+        {'record_id': '2', 'meta': {'Jenis Pajak': 'PPN', 'Masa Pajak': '02022025'}},
         {'record_id': '1', 'meta': {'Jenis Pajak': 'PPh Badan', 'Masa Pajak': '2025'}},
     ]
     dialog = SelectionDialog(None, records, '0000000000000000', '2025')
@@ -20,7 +20,7 @@ def test_inventory_filter_clears_consent_and_keeps_source_order(qt):
         selection.select(dialog.table.model().index(1, 0), flags)
         assert dialog.selected_ids() == ['2', '1']
         assert dialog.confirm.isEnabled()
-        dialog.search.setText('02')
+        dialog.search.setText('02022025')
         assert dialog.table.model().rowCount() == 1
         assert dialog.selected_ids() == []
         assert not dialog.confirm.isEnabled()
@@ -122,6 +122,81 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
         assert window.output_path.text() == 'Folder hasil belum terverifikasi'
     finally:
         qt.clipboard().clear()
+        window.close()
+
+
+def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_app
+
+    class Controller:
+        active = False
+        job_id = None
+
+        def __init__(self, root, callback):
+            self.callback = callback
+            self.replies = []
+
+        def start_my_cases(self, browser, headless, *, account):
+            self.job_id, self.operation, self.active = 'synthetic-cases', 'my_cases', True
+            return self.job_id
+
+        def take_my_cases_result(self):
+            return {'rows': [['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-A', 'Audit']],
+                    'partial': False}
+
+        def start(self, npwp, year, browser, headless, **options):
+            self.start_scope = npwp, year, options
+            self.job_id, self.operation, self.active = 'synthetic-spt', 'export', True
+            return self.job_id
+
+        def read_request(self, event):
+            return {'records': [{'record_id': 'synthetic-id', 'meta': {'Jenis Pajak': 'PPN'}}]}
+
+        def respond(self, kind, request_id, payload):
+            self.replies.append((kind, request_id, payload))
+            return True
+
+        def stop(self):
+            self.stopped = True
+            return True
+
+        def poll(self):
+            return self.active
+
+        def close(self):
+            self.active = False
+
+    monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
+    controller = window.controller
+    try:
+        window.refresh_button.click()
+        assert controller.active
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'COMPLETE'})
+        window.case_picker.setCurrentIndex(0)
+        assert not window.tool_buttons['spt'].isEnabled()
+        window.year_picker.setCurrentText('2025')
+        window.tool_buttons['spt'].click()
+        assert controller.start_scope == (
+            '0000000000000000', '2025', {'detail_source': 'json-first', 'account': '', 'case_bound': True})
+
+        event = {'type': 'selection_required', 'job_id': 'synthetic-spt', 'request_id': 'a' * 32, 'percent': 20}
+        controller.callback(event)
+        dialog = window.interaction
+        assert dialog.isVisible()
+        dialog.table.selectRow(0)
+        dialog.confirm.click()
+        assert controller.replies == [('selection', 'a' * 32, {'selected_ids': ['synthetic-id']})]
+        assert window.interaction is None
+        controller.callback(event)
+        assert window.interaction is None
+        window.stop_button.click()
+        assert controller.stopped
+        assert not window.stop_button.isEnabled()
+        assert not window.tool_buttons['spt'].isEnabled()
+    finally:
+        controller.active = False
         window.close()
 
 
