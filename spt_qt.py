@@ -1,4 +1,4 @@
-"""Opt-in Windows launcher for the Qt desktop migration."""
+"""Windows launcher for the Qt Layout B desktop."""
 
 import argparse
 import sys
@@ -33,7 +33,7 @@ def _run_gui(application, workspace):
             return _startup_error('bootstrap.dialog.body.runtime.ownership.sharing')
         return _startup_error('bootstrap.dialog.body.runtime.ownership')
     diagnostics.record('runtime.cache_ownership', ownership_repaired_count=repaired)
-    # The published update channel still serves the Tk executable.
+    # The shared upstream update channel is not a Qt distribution channel.
     window = QtWorkspaceApp(workspace, automatic_updates=not getattr(sys, 'frozen', False))
     window.show()
     try:

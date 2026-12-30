@@ -12,7 +12,7 @@ Start with [AGENTS.md](../../AGENTS.md) and [code map](../peta-kode.md). Open on
 | Accounting/MPN scope, UI binding, catalogs, pagination or physical proof | [MPN](mpn.md) and [MPN diagnostics](diagnostics.md#issue-143-diagnostics-boundary) |
 | Excel form slots, footers, compact layouts or unresolved mapping | [Mapping](mapping.md) and [workbook grouping and verification](output.md) |
 | Financial PDFs, CLI/desktop publication, rollback or held checkpoint migration | [Output, PDFs and recovery](output.md), [publication recovery](../pemulihan-publikasi.md) |
-| Tk copy, selection, subprocess/worker isolation, consent or update notice | [Desktop runtime and UI](desktop.md), [change and merge discipline](verification.md#change-and-merge-discipline) |
+| Desktop copy, selection, subprocess/worker isolation, consent or update notice | [Desktop runtime and UI](desktop.md), [change and merge discipline](verification.md#change-and-merge-discipline) |
 | Attachment progress and Corporate direct-grid pilot | [Attachment progress](attachment-progress.md) |
 | KKP catalog, inventory, creation or selected-draft deletion | [KKP](kkp.md); for telemetry only, [runtime diagnostics](diagnostics.md#kkp-runtime-pressure) |
 | Audit Program draft, captured Simpan envelope, Lampiran upload or Coretax posting workflow | [Audit Program](audit-program.md) |

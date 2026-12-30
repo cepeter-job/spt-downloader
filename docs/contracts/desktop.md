@@ -20,7 +20,8 @@ requires a separately reviewed migration. The GUI says only `update tersedia`,
 provides **Update** (opens the fixed organization-permissioned SharePoint
 folder in the user's browser) and **Close** (dismisses). No auto-download,
 installer, GitHub/Graph client call or Coretax/worker network mutation is
-permitted. The Tk and Qt launchers check automatically at startup and daily,
+permitted. Source launchers check automatically at startup and daily. Frozen Qt
+builds leave the upstream Tk announcement channel disabled. Enabled checks run
 off the UI thread, with a bounded no-redirect HTTPS JSON GET, strict source-build identity
 validation, no source tax data, and idle-only notifications. Settings has no
 manual update-check button or manual update-check action. Failed checks never
@@ -43,7 +44,7 @@ its editor.
 [MPN contract](mpn.md) for that year.
 **Merge Sedotan SPT** takes a local download folder and a new workbook destination.
 The owned worker uses the bundled WP/Pemeriksa template and reads and writes workbooks
-off the Tk thread without opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-spt).
+off the GUI thread without opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-spt).
 An existing destination requires explicit default-no overwrite confirmation showing its
 file and folder. The worker verifies the consented file digest and identity, refuses a missing
 or changed consented destination, refuses resume, MPN, and `SPT_*.xlsx` source workbooks even
@@ -71,7 +72,7 @@ indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
 **Lanjutkan unduhan** resumes an interrupted desktop export from its private job
-folder. The picker scan runs off the Tk thread with candidate, byte and time
+folder. The picker scan runs off the GUI thread with candidate, byte and time
 budgets and generation-checked delivery; each listed row carries a private
 source identity (folder object and inventory/selection digests, scope, detail
 source and selected IDs) that the worker revalidates under custody before any
@@ -225,7 +226,7 @@ active job and cleared when scope or storage changes. The status cards use
 verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. Folder hasil lists only relative
 receipt filenames validated by the offline reader for the selected scope.
-It lists no unverified output files. The opt-in `spt_qt.py` source launcher
+It lists no unverified output files. The default `spt_qt.py` launcher
 connects Kasus Saya, SPT, MPN, Faktur, Resume, Merge Sedotan, KKP Generator,
 Audit Program and KKP EWS to the existing controller. The Qt KKP Generator uses its own
 verified case picker. It previews the exact worker batch before creation and
@@ -241,9 +242,9 @@ only verified checkpoint candidates and passes their source identity to the
 existing launch guard. After a `PARTIAL` export, Qt offers one continuation
 prompt if the background scan reproduces the original certified identity.
 The prompt defaults to No. Qt rechecks the result folder evidence before opening
-the folder or copying its path. The production package uses Tk. An opt-in Qt
-Windows candidate is built and checked by the [Windows Qt workflow](../ci-dan-rilis.md#qt-windows-candidate).
-The frozen candidate does not check the Tk update channel.
+the folder or copying its path. The fork's [Windows package](../ci-dan-rilis.md#qt-windows-package)
+freezes Qt as `SPTDownloader.exe` without Tcl/Tk. The old Tk source remains
+temporarily for regression tests while their behavioral coverage moves to Qt.
 
 Both desktop launchers render checked event codes through `event_display.py`.
 The copy catalog loader has no dependency on the worker event protocol.

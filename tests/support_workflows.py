@@ -403,8 +403,8 @@ def validate_production(document):
     inventory_i, inventory = _one(steps, lambda s: s.get('id') == 'inventory')
     _inventory_command(inventory)
     identity_i, _ = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_artifact', 'build-info'))
-    source_i, _ = _one(steps, lambda s: _runs(s, 'spt_gui.py', '--self-test'))
-    build_i, _ = _one(steps, lambda s: _runs(s, 'build_desktop.py'))
+    source_i, _ = _one(steps, lambda s: _runs(s, 'spt_qt.py', '--self-test'))
+    build_i, _ = _one(steps, lambda s: _runs(s, 'build_desktop.py') and not _runs(s, '--replay-report'))
     sbom_i, _ = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_sbom', 'create'))
     update_i, update_step = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_artifact', 'update-json'))
     assert _expression(update_step['if']) == "github.event_name=='push'&&github.ref=='refs/heads/main'"
@@ -422,6 +422,11 @@ def validate_production(document):
     assert _expression(readback['with']['artifact-ids']) == 'steps.upload.outputs.artifact-id'
     assert 'name' not in readback['with']
     verify_i, _ = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_artifact', 'verify'))
+    replay_i, replay = _one(steps, lambda s: _runs(s, 'build_desktop.py', '--replay-report'))
+    assert _single_command(replay) == [
+        'build_desktop.py', '--python-profile', '$env:PYTHON_PROFILE',
+        '--output', '$env:RUNNER_TEMP/artifact-readback', '--replay-report',
+        '$env:RUNNER_TEMP/qt-selftest-readback.json']
     smoke_i, smoke = _one(steps, lambda s: _runs(s, '-m', 'scripts.ci_runtime'))
     assert _expression(smoke['env']['ARTIFACT_ID']) == 'steps.upload.outputs.artifact-id'
     assert _single_command(smoke) == [
@@ -429,15 +434,20 @@ def validate_production(document):
         '--executable', '$env:RUNNER_TEMP/artifact-readback/SPTDownloader.exe',
         '--artifact-id', '$env:ARTIFACT_ID', '--report', '$env:RUNNER_TEMP/packaged-bootstrap.json']
     smoke_upload_i, smoke_upload = _one(steps, lambda s: _action(s, 'actions/upload-artifact')
-                                       and s.get('id') not in {'upload', 'coverage-proof'})
+                                        and s.get('with', {}).get('path') == '${{ runner.temp }}/packaged-bootstrap.json')
     assert smoke_upload['with']['path'] == '${{ runner.temp }}/packaged-bootstrap.json'
     assert smoke_upload['with']['name'] == 'packaged-bootstrap-python${{ matrix.python }}-${{ github.sha }}-attempt${{ github.run_attempt }}'
     assert smoke_upload['with']['if-no-files-found'] == 'error'
+    qt_evidence_i, qt_evidence = _one(steps, lambda s: _action(s, 'actions/upload-artifact')
+                                      and s['with']['name'].startswith('qt-workspace-'))
+    assert qt_evidence['with']['if-no-files-found'] == 'error'
+    assert set(qt_evidence['with']['path'].splitlines()) == {
+        '${{ runner.temp }}/source-selftest.json', '${{ runner.temp }}/qt-selftest-readback.json'}
     for index in (identity_i, source_i, build_i, sbom_i, update_i, checksum_i, verify_i):
         _single_command(steps[index])
     assert (max(i for i, _ in downloads) < inventory_i < identity_i < source_i
             < build_i < sbom_i < update_i < checksum_i < upload_i < readback_i
-            < verify_i < smoke_i < smoke_upload_i)
+            < verify_i < replay_i < smoke_i < smoke_upload_i < qt_evidence_i)
     _, attest_download = _one(jobs['attest']['steps'], lambda s: _action(s, 'actions/download-artifact'))
     assert attest_download['with'] == {
         'artifact-ids': '${{ needs.package.outputs.artifact_id }}',

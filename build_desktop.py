@@ -13,31 +13,30 @@ import sysconfig
 from spt_desktop.runtime import WORKER_FILES, UV_VERSION, PYTHON_PROFILES, python_version
 from spt_desktop.windows import ProcessJob
 from spt_desktop.ui_copy import copy_text
-from spt_desktop.build_info import read_build_info
+from spt_desktop.build_info import is_valid_build_info, read_build_info
 
 ROOT=Path(__file__).resolve().parent
 BUILD_DATA = WORKER_FILES + ('LICENSE', 'build-info.json')
 
 
-def build_command(root,output,uv_binary, *, qt=False):
+def build_command(root,output,uv_binary):
     root,output=Path(root),Path(output)
-    command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir' if qt else '--onefile',
-             '--windowed','--noupx','--name','SPTDownloaderQt' if qt else 'SPTDownloader',
+    command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onefile',
+             '--windowed','--noupx','--name','SPTDownloader',
              '--distpath',str(output),'--workpath',str(output/'_build'),
              '--specpath',str(output/'_spec')]
     for name in BUILD_DATA:
         parent=str(Path(name).parent)
         command.extend(['--add-data',str(root/name)+';'+parent])
     command.extend(['--add-binary',str(uv_binary)+';tools'])
-    for name in ('playwright','openpyxl','pytest','uv'):
+    for name in ('playwright','openpyxl','pytest','uv','tkinter'):
         command.extend(['--exclude-module',name])
-    if qt:
-        command.extend(['--exclude-module', 'tkinter'])
-    command.append(str(root/('spt_qt.py' if qt else 'spt_gui.py')))
+    command.append(str(root/'spt_qt.py'))
     return command
 
 
 def validate_report(data, python_profile='production'):
+    """Validate a historical Tk report without loading Tk."""
     expected = python_version(python_profile)
     diagnostic = data.get('diagnostics')
     if not (type(diagnostic) is dict and type(diagnostic.get('schema')) is int
@@ -84,6 +83,30 @@ def validate_report(data, python_profile='production'):
         raise RuntimeError('Packaged application sorting self-test failed')
 
 
+def validate_qt_report(data, python_profile='production'):
+    expected = {
+        'ok': True, 'frozen': True, 'uv_bundled': True, 'bits': 64,
+        'python': python_version(python_profile), 'python_implementation': 'CPython',
+        'free_threaded': False, 'credentials_accessed': False, 'live_scrape': False,
+        'frontend': 'qt-widgets', 'platform': 'windows', 'selection_sorting': True,
+        'worker_python': python_version(), 'worker_resources': list(WORKER_FILES),
+    }
+    checks = data.get('checks')
+    diagnostic = data.get('diagnostics')
+    qt = data.get('qt')
+    if (any(type(data.get(key)) is not type(value) or data[key] != value
+            for key, value in expected.items())
+            or not is_valid_build_info(data.get('build_info'))
+            or not isinstance(qt, str) or not re.fullmatch(r'6\.\d+\.\d+', qt)
+            or any(data.get(binding) != qt for binding in ('pyside6', 'shiboken6'))
+            or not isinstance(checks, dict)
+            or set(checks) != {'layout_b_wide', 'layout_b_compact', 'stop_visible'}
+            or any(value is not True for value in checks.values())
+            or not isinstance(diagnostic, dict) or type(diagnostic.get('schema')) is not int
+            or diagnostic['schema'] != 1 or diagnostic.get('safe_logging') is not True):
+        raise RuntimeError('Packaged Qt self-test failed')
+
+
 def prepare_build(python_profile):
     expected = python_version(python_profile)
     if (sys.platform != 'win32' or struct.calcsize('P') != 8
@@ -120,6 +143,14 @@ def exercise_executable(executable, report):
     return json.loads(report.read_text(encoding='utf-8'))
 
 
+def replay_executable(folder, report, python_profile):
+    expected = json.loads((folder / 'build-selftest.json').read_text(encoding='utf-8'))
+    observed = exercise_executable(folder / 'SPTDownloader.exe', report)
+    validate_qt_report(observed, python_profile)
+    if {**observed, 'build_profile': python_profile} != expected:
+        raise RuntimeError('Downloaded executable did not reproduce its frozen Qt report.')
+
+
 def build(output, python_profile='production'):
     uv_binary = prepare_build(python_profile)
     expected = python_version(python_profile)
@@ -129,15 +160,24 @@ def build(output, python_profile='production'):
     if not executable.is_file():raise FileNotFoundError('PyInstaller did not create the executable')
     report=output/'build-selftest.json'
     data=exercise_executable(executable, report)
-    validate_report(data, python_profile)
+    validate_qt_report(data, python_profile)
+    if data['build_info'] != read_build_info(ROOT):
+        raise RuntimeError('Frozen Qt self-test belongs to another build.')
     data['build_profile'] = python_profile
     report.write_text(json.dumps(data, indent=2), encoding='utf-8')
     shutil.copy2(ROOT/'LICENSE',output/'LICENSE.txt')
     shutil.copy2(ROOT/'build-info.json',output/'build-info.json')
     (output/'README.txt').write_text(
         'SPT Downloader — Windows 10/11 x64\n'
-        'Sumber/lisensi: https://github.com/cepeter-job/spt-downloader (GPL-3.0)\n\n'
-        'Jalankan SPTDownloader.exe tanpa hak administrator. Python/Tcl dan uv untuk GUI sudah disertakan.\n'
+        'Jalankan SPTDownloader.exe tanpa hak administrator. Python, Qt dan uv sudah disertakan.\n'
+        f"Application source: https://github.com/cepeter/spt-downloader-pyside6/tree/{data['build_info']['commit']}\n"
+        f"Qt, PySide6 Essentials and Shiboken {data['qt']}: GPL-3.0 distribution, see LICENSE.txt.\n"
+        'Corresponding source code and third-party notices:\n'
+        f"https://download.qt.io/official_releases/qt/{data['qt'].rsplit('.', 1)[0]}/{data['qt']}/single/"
+        f"qt-everywhere-src-{data['qt']}.tar.xz\n"
+        f"https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-{data['qt']}-src/"
+        f"pyside-setup-everywhere-src-{data['qt']}.tar.xz\n"
+        'https://doc.qt.io/qt-6/licenses-used-in-qt.html\n\n'
         f'Runtime GUI: CPython {expected} x64; profil build: {python_profile}.\n'
         f'Persiapan worker memasang CPython managed {python_version()} x64 di LocalAppData\\SPTDownloader.\n'
         'Dependency worker memakai lock SHA-256 yang disertakan; Python sistem dan registry tidak diubah.\n'
@@ -168,8 +208,12 @@ def main(argv=None):
     parser.add_argument('--output',type=Path,default=ROOT/'dist')
     parser.add_argument('--python-profile', choices=tuple(PYTHON_PROFILES), default='production',
                         help='Profil build terverifikasi; kandidat belum mengubah default worker.')
+    parser.add_argument('--replay-report', type=Path)
     args=parser.parse_args(argv)
-    build(args.output, args.python_profile)
+    if args.replay_report is None:
+        build(args.output, args.python_profile)
+    else:
+        replay_executable(args.output, args.replay_report, args.python_profile)
 
 
 if __name__=='__main__':main()

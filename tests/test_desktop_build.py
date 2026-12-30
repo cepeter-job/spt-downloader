@@ -1,8 +1,11 @@
 """The frozen GUI payload is explicit; no outputs or browser profiles are globbed."""
 import importlib
 import importlib.util
+import json
+
 import pytest
 from spt_desktop.runtime import WORKER_FILES
+from support_build_reports import qt_report, report
 
 
 def builder():
@@ -23,20 +26,36 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
     assert command[command.index('--name') + 1] == 'SPTDownloader'
     assert command[-1] == str(tmp_path/'source'/'spt_qt.py')
 
+def test_frozen_layout_b_report_requires_native_qt_evidence():
+    data = qt_report()
+    builder().validate_qt_report(data)
+    for field, wrong in (
+        ('frontend', 'tk'), ('platform', 'offscreen'), ('selection_sorting', 1),
+        ('checks', {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': False}),
+        ('free_threaded', True), ('build_info', None), ('shiboken6', '6.12.0'),
+        ('diagnostics', {'schema': 1, 'safe_logging': False}),
+    ):
+        with pytest.raises(RuntimeError, match='Qt self-test'):
+            builder().validate_qt_report({**data, field: wrong})
 
-def test_qt_candidate_freezes_the_layout_b_launcher_without_tk(tmp_path):
-    root = tmp_path / 'source'
-    command = builder().build_command(root, tmp_path / 'output', tmp_path / 'uv.exe', qt=True)
-    assert command[-1] == str(root / 'spt_qt.py')
-    assert command[command.index('--name') + 1] == 'SPTDownloaderQt'
-    assert '--onedir' in command and '--onefile' not in command
-    exclusions = [command[i + 1] for i, arg in enumerate(command) if arg == '--exclude-module']
-    assert {'tkinter', 'playwright', 'openpyxl'}.issubset(exclusions)
 
+def test_readback_reopens_the_downloaded_exe_and_rejects_different_build(tmp_path, monkeypatch):
+    build = builder()
+    packaged = qt_report()
+    (tmp_path / 'build-selftest.json').write_text(
+        json.dumps({**packaged, 'build_profile': 'production'}), encoding='utf-8')
+    report_path = tmp_path / 'replayed.json'
 
+    def exercise(executable, destination):
+        assert executable == tmp_path / 'SPTDownloader.exe' and destination == report_path
+        return packaged
 
+    monkeypatch.setattr(build, 'exercise_executable', exercise)
+    build.replay_executable(tmp_path, report_path, 'production')
+    packaged['build_info']['run_attempt'] += 1
+    with pytest.raises(RuntimeError, match='reproduce'):
+        build.replay_executable(tmp_path, report_path, 'production')
 
-from support_build_reports import report
 
 def test_frozen_gate_accepts_complete_observed_chronological_sorting():
     builder().validate_report(report())

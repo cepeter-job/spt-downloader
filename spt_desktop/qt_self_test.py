@@ -4,6 +4,7 @@ import json
 import platform
 import struct
 import sys
+import sysconfig
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -12,9 +13,16 @@ import shiboken6
 from PySide6.QtCore import qVersion
 from PySide6.QtWidgets import QApplication
 
+from . import diagnostics
 from .build_info import read_build_info
 from .qt_app import QtWorkspaceApp
-from .runtime import WORKER_FILES, resource_root
+from .qt_interactions import SelectionDialog
+from .runtime import WORKER_FILES, python_version, resource_root
+
+
+def require(condition, description):
+    if not condition:
+        raise RuntimeError(description)
 
 
 def _check_layout(application, window):
@@ -37,25 +45,61 @@ def _check_layout(application, window):
     }
 
 
+def _check_selection(window):
+    records = [
+        {'record_id': identifier, 'meta': {'Jenis Pajak': tax, 'Masa Pajak': period, 'Model SPT': 'Normal'}}
+        for identifier, tax, period in (
+            ('badan', 'PPh Badan', 'Januari - Desember 2025'),
+            ('ppn-feb', 'PPN', 'Februari 2025'),
+            ('ppn-jan', 'PPN', 'Januari 2025'),
+        )
+    ]
+    dialog = SelectionDialog(window, records, '0000000000000001', '2025')
+    try:
+        def ids():
+            return [row[3] for row in dialog.model.rows]
+
+        ascending = ['badan', 'ppn-jan', 'ppn-feb']
+        require(ids() == ascending and not dialog.confirm.isEnabled(), 'Initial selection order')
+        dialog.table.selectRow(2)
+        header = dialog.table.horizontalHeader()
+        header.sectionClicked.emit(0)
+        require(ids() == ascending, 'Ascending selection order')
+        header.sectionClicked.emit(0)
+        require(ids() == ['ppn-jan', 'ppn-feb', 'badan'], 'Descending selection order')
+        dialog.confirm.click()
+        require(dialog.result() == dialog.DialogCode.Accepted
+                and dialog.selected_ids() == ['ppn-feb'], 'Selection preserved and confirmed')
+    finally:
+        dialog.close()
+
+
 def self_test(report):
     application = QApplication.instance() or QApplication([])
     with TemporaryDirectory(prefix='spt-qt-selftest-') as workspace:
         window = QtWorkspaceApp(Path(workspace), automatic_updates=False)
         try:
             checks = _check_layout(application, window)
+            for name, passed in checks.items():
+                require(passed, name)
+            _check_selection(window)
         finally:
             window.close()
+        diagnostic_report = diagnostics.self_test(Path(workspace) / 'diagnostic-test')
     frozen = bool(getattr(sys, 'frozen', False))
     root = resource_root()
     identity = read_build_info(root)
     uv_bundled = (root / 'tools' / 'uv.exe').is_file()
     resources = [name for name in WORKER_FILES if (root / name).is_file()]
+    require(resources == list(WORKER_FILES), 'Worker resources')
+    require(not frozen or (uv_bundled and identity is not None), 'Frozen uv and build identity')
     data = {
-        'ok': all(checks.values()) and resources == list(WORKER_FILES)
-        and (not frozen or (uv_bundled and identity is not None)),
+        'ok': True,
         'frontend': 'qt-widgets',
         'frozen': frozen,
         'python': platform.python_version(),
+        'python_implementation': platform.python_implementation(),
+        'free_threaded': bool(sysconfig.get_config_var('Py_GIL_DISABLED')),
         'bits': struct.calcsize('P') * 8,
         'qt': qVersion(),
         'pyside6': PySide6.__version__,
@@ -64,9 +108,12 @@ def self_test(report):
         'build_info': identity,
         'uv_bundled': uv_bundled,
         'worker_resources': resources,
+        'worker_python': python_version(),
+        'diagnostics': diagnostic_report,
+        'selection_sorting': True,
         'credentials_accessed': False,
         'live_scrape': False,
         'checks': checks,
     }
     report.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
-    return 0 if data['ok'] else 1
+    return 0
