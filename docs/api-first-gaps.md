@@ -64,7 +64,7 @@ Each gap is closed only by a recorded authorized read-only run: exact head, work
 | Gap | Outcome |
 | --- | --- |
 | PPN Induk primary | Supported, no code change, for this sample only. Authorized local read-only run at `7c10d8e6` (merged as `61227b35`), no GitHub workflow run; scope redacted (one taxpayer, PPN 2025), `--spt-only ppn --detail-source json-first`. Observed models: 12 Normal, 3 Amendment 001 (Jan to Dec 2025, amendment on April, July, December). Result 15/15 COMPLETE; all 15 used JSON via `verified_native_ppn_source`; direct grids 6/6 per return; `C` grid `lc` complete with 0 rows on all 15. Induk comparison against the portal form for Desember 2025 Amendment 001 matched on all five compared fields (III.A, III.B, III.E, III.F, III.G). Remaining acceptance stays pending: workflow run/artifact identifier (local run only); the `C`-footer row comparison is unreachable with authorized samples. |
-| PPN `C` footer | Dropped from test scope: no authorized taxpayer has non-empty `C` rows. `C` is Lampiran C, PPN and/or PPnBM collected by another PKP under Pasal 32A UU KUP, PER-11/PJ/2025, replacing Formulir 1111 AB. Passive footer binding retained; no acquisition decision. |
+| PPN `C` footer | Deferred: no authorized taxpayer has non-empty `C` rows. `C` is Lampiran C, PPN and/or PPnBM collected by Pihak Lain under Pasal 32A UU KUP, described in PER-11/PJ/2025 Article 72. Passive footer binding retained; no acquisition decision. |
 | Unifikasi Induk `income-taxes` tree | Pending |
 | PPh 21/26 Induk prefill | Pending |
 | `Branch ID Summary` | Pending |
