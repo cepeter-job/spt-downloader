@@ -226,7 +226,7 @@ verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. Folder hasil lists only relative
 receipt filenames validated by the offline reader for the selected scope.
 It lists no unverified output files. The opt-in `spt_qt.py` source launcher
-connects Kasus Saya, SPT, MPN, Faktur, Resume, and KKP EWS to the existing
+connects Kasus Saya, SPT, MPN, Faktur, Resume, Merge Sedotan and KKP EWS to the existing
 controller. Qt Settings uses the shared preferences and Windows Credential
 Manager. Changing or deleting the account clears the case selection; changing
 the storage folder refreshes the evidence for the selected scope. Private job

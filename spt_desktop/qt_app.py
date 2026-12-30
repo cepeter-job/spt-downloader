@@ -14,9 +14,10 @@ from .controller import JobController, read_workspace_results
 from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
 from .job_maintenance import resumable_jobs
 from .qt_interactions import OverwriteDialog, RowPickerDialog, SelectionDialog, UploadDialog
+from .qt_merge_sedotan import MergeSedotanDialog
 from .qt_settings import SettingsDialog
 from .qt_workspace import WorkspaceWindow, action_button, plain_label
-from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
+from .paths import configured_storage_folder, downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .ui_copy import copy_text, event_display_message, format_text
 from .ui_state import ExportState, begin_export, mark_stopping, record_reply, reduce_export
 from .workspace_evidence import hold_workspace_evidence
@@ -31,6 +32,7 @@ class QtWorkspaceApp(WorkspaceWindow):
             'kkp_ews': lambda: self._prepare_ews(upload=False),
             'upload': lambda: self._prepare_ews(upload=True), 'resume': self._show_resume,
             'settings': self._show_settings,
+            'merge_sedotan': self._show_merge_sedotan,
             'stop': self.stop, 'open': lambda: self._use_folder(copy=False),
             'copy_path': lambda: self._use_folder(copy=True), 'logs': self._open_logs,
         }, self._change_scope)
@@ -133,6 +135,25 @@ class QtWorkspaceApp(WorkspaceWindow):
 
     def _clear_scope(self):
         self._finish_cases(None, 'idle')
+
+    def _show_merge_sedotan(self):
+        if self.controller.active or self._tool_dialog is not None or self._closing:
+            return
+        try:
+            folder = configured_storage_folder(self.workspace) or downloads_folder()
+        except (OSError, ValueError):
+            self.status.setText(copy_text('settings.storage_folder.invalid'))
+            return
+        dialog = MergeSedotanDialog(self, folder, self.controller)
+        self._tool_dialog = dialog
+
+        def finished():
+            self._tool_dialog = None
+            self.editor_buttons['merge_sedotan'].setFocus()
+            dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        dialog.open()
 
     def _apply_preferences(self, preferences):
         previous, self.preferences = self.preferences, preferences
@@ -496,6 +517,11 @@ class QtWorkspaceApp(WorkspaceWindow):
             if isinstance(self._tool_dialog, SettingsDialog):
                 event.ignore()
                 self._tool_dialog.request_workspace_close()
+                return
+            if isinstance(self._tool_dialog, MergeSedotanDialog) and (
+                    self._tool_dialog.future is not None or self._tool_dialog.prompt is not None):
+                event.ignore()
+                self._tool_dialog.reject()
                 return
             self._closing = True
             self._dismiss_interaction()
