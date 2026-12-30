@@ -36,6 +36,55 @@ def write_resume(path, *, basis='Masa/Tahun Pajak', year=YEAR):
     book.close()
 
 
+@pytest.mark.parametrize('replace_storage', [False, True], ids=['pinned-root', 'replaced-root'])
+def test_owned_reader_accepts_results_only_from_its_pinned_storage(tmp_path, monkeypatch, replace_storage):
+    from contextlib import nullcontext, redirect_stdout
+    from io import StringIO
+    import sys
+    from types import SimpleNamespace
+
+    from spt_desktop import controller, worker
+
+    workspace = tmp_path / 'private'
+    downloads = tmp_path / 'Downloads'
+    folder = downloads / f'{NPWP} - Synthetic WP' / str(YEAR)
+    folder.mkdir(parents=True)
+    write_resume(folder / 'resume.xlsx')
+    monkeypatch.setattr(controller, 'downloads_folder', lambda: downloads)
+    monkeypatch.setattr(controller, 'ensure_runtime', lambda *_: tmp_path / 'python.exe')
+    monkeypatch.setattr(controller, 'worker_source', lambda _: tmp_path)
+
+    def spawn(argv, **_options):
+        assert NPWP not in argv and str(YEAR) not in argv
+        assert argv[4] == '--workspace-reader'
+        child = SimpleNamespace()
+
+        def communicate(packet, *, timeout):
+            if replace_storage:
+                previous = downloads.rename(tmp_path / 'Previous Downloads')
+                folder.mkdir(parents=True)
+                (previous / folder.relative_to(downloads) / 'resume.xlsx').replace(folder / 'resume.xlsx')
+            with monkeypatch.context() as process, redirect_stdout(StringIO()) as stdout:
+                process.setattr(sys, 'stdin', StringIO(packet))
+                child.returncode = worker.main(argv[4:])
+                return stdout.getvalue(), ''
+
+        child.communicate = communicate
+        return child
+
+    monkeypatch.setattr(controller, 'ProcessJob', lambda: nullcontext(SimpleNamespace(spawn=spawn)))
+    result = controller.read_workspace_results(workspace, NPWP, str(YEAR), lambda: False)
+    if replace_storage:
+        assert result is None
+    else:
+        evidence, storage = result
+        assert storage['path'] == str(downloads)
+        proof = evidence.pop('proof')
+        assert evidence == {'folder': str(folder), 'spt': 'receipt',
+                            'mpn': 'missing', 'faktur': 'missing', 'kkp_ews': 'missing'}
+        assert len(proof) == 64
+
+
 def test_empty_folders_do_not_verify_outputs(scope):
     (scope / 'Detail Faktur').mkdir()
     (scope / 'KKP EWS').mkdir()
