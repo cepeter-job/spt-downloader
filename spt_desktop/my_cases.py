@@ -12,7 +12,10 @@ from coretax_portal_request import (CORETAX_BROWSER_REQUEST_ABORTABLE, CORETAX_S
                                     dispose_owned_document)
 from coretax_transport import system_ca_manager
 from .auth import AuthBlocked, CORETAX_ORIGIN, authenticate_owned
-from .interaction import MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, validate_my_case_row, write_my_cases_result
+from .interaction import (
+    MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, MY_CASE_PICKER_ROUTES,
+    validate_my_case_row, write_my_cases_result,
+)
 from .json_policy import strict_object_pairs
 from .profile_lifecycle import temporary_profile
 
@@ -22,6 +25,7 @@ _LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caselist/mycases'
 _PROCESSING_LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caseprocessingrequest/getcaseprocessingrequests'
 _CASE_TYPE = 'Pemeriksaan Lengkap di KPP'
 _CASE_STATUS = 'In Progress'
+_AUDIT_PROGRAM_STEP = 'Create Audit Program'
 _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
 _NEXT = 'csm-my-cases-list-grid p-paginator button.p-paginator-next'
 _TIMEOUT_MS = 12_000
@@ -299,21 +303,28 @@ def _admit_case_page(data, seen_numbers, seen_ids):
             return admitted, page_numbers, page_ids, True
         page_numbers.add(number)
         page_ids.add(case_id)
-        admitted.append((raw, case_id, projected))
+        admitted.append(raw)
     return admitted, page_numbers, page_ids, False
 
 
-def _project_admitted_page(admitted):
+def _eligible_cases(admitted, selection):
+    if selection == 'audit_program':
+        return [row for row in admitted if row['WorkflowStep'] == _AUDIT_PROGRAM_STEP]
+    return admitted
+
+
+def _project_admitted_page(admitted, selection):
     page_rows = []
-    for raw, _case_id, _base in admitted:
-        year = raw.get('_case_tax_year', '')
-        if not isinstance(year, str):
-            raise MyCasesError('Case tax year is invalid')
-        page_rows.append(_project(raw, year))
+    for raw in admitted:
+        row = _project(raw)
+        if selection is not None:
+            row = {'url': MY_CASE_PICKER_ROUTES[selection] + raw['AggregateIdentifier'],
+                   'taxpayer_name': row[1], 'tax_year': row[2], 'case_number': row[3]}
+        page_rows.append(row)
     return page_rows
 
 
-def collect_my_cases(read_page, check_cancel, enrich_page=None):
+def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=None):
     rows = []
     seen_numbers = set()
     seen_ids = set()
@@ -332,17 +343,17 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None):
             data, seen_numbers, seen_ids)
         if duplicate:
             break
-        if enrich_page is not None and admitted:
-            page_complete = enrich_page(
-                [raw for raw, _case_id, _projected in admitted], check_cancel)
+        eligible = _eligible_cases(admitted, selection)
+        if enrich_page is not None and eligible:
+            page_complete = enrich_page(eligible, check_cancel)
             if page_complete is False:
                 years_complete = False
-        rows.extend(_project_admitted_page(admitted))
+        rows.extend(_project_admitted_page(eligible, selection))
         seen_numbers.update(page_numbers)
         seen_ids.update(page_ids)
-        if len(rows) == total or len(data) < MY_CASE_PAGE_SIZE:
+        if len(seen_ids) == total or len(data) < MY_CASE_PAGE_SIZE:
             break
-    return {'partial': len(rows) != total or not years_complete, 'rows': rows}
+    return {'partial': len(seen_ids) != total or not years_complete, 'rows': rows}
 
 
 def _reject_json_constant(_):
@@ -529,7 +540,7 @@ class _CaseGrid:
                 self.held = None
 
 
-def _read_live(page, check_cancel):
+def _read_live(page, check_cancel, *, selection=None):
     grid = _CaseGrid(page, check_cancel)
     config = json.dumps({'pageUrl': _PAGE_URL, 'listUrl': _LIST_URL, 'key': grid.key, 'tag': _REQUEST_TAG})
     page.add_init_script(f'({_MARK_DOCUMENT})({config})')
@@ -540,7 +551,8 @@ def _read_live(page, check_cancel):
         result = collect_my_cases(
             grid.read, check_cancel,
             lambda admitted_rows, _cancel: _enrich_case_years(
-                grid.document, admitted_rows, grid.check_document))
+                grid.document, admitted_rows, grid.check_document),
+            selection=selection)
         grid.check_document()
         return result
     finally:
@@ -552,6 +564,14 @@ def _read_live(page, check_cancel):
         finally:
             dispose_owned_document(grid.document)
             grid.document = None
+
+
+def _picker_selection(payload):
+    selection = payload.get('selection')
+    if selection is not None and (
+            not isinstance(selection, str) or selection not in MY_CASE_PICKER_ROUTES):
+        raise MyCasesError('Invalid case picker selection')
+    return selection
 
 
 def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, playwright_factory):
@@ -570,16 +590,17 @@ def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, p
         if (not isinstance(account, str) or len(account) > 256 or '\0' in account
                 or (account and not account.strip())):
             return finish('BLOCKED', 3)
+        selection = _picker_selection(payload)
         with (temporary_profile(root, 'login-run') as profile,
               system_ca_manager(playwright_factory()) as playwright):
             context, page = authenticate_owned(playwright, profile, browser, headless,
                                                login_required, check_cancel, account=account)
             try:
-                result = _read_live(page, check_cancel)
+                result = _read_live(page, check_cancel, selection=selection)
             finally:
                 context.close()
         check_cancel()
-        write_my_cases_result(root / 'jobs' / job_id, job_id, result)
+        write_my_cases_result(root / 'jobs' / job_id, job_id, result, selection=selection)
         check_cancel()
         return finish('PARTIAL', 2) if result['partial'] else finish('COMPLETE', 0)
     except CaptureCancelled:

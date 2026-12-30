@@ -10,9 +10,9 @@ import time
 
 from . import diagnostics
 from .audit_program_api import AuditProgramRefused, AuditProgramWriteNotSent
+from .interaction import AUDIT_PROGRAM_CASE_PATH as CASE_PATH
 from .kkp_plan import GUID, ORIGIN
 
-CASE_PATH = '/case-management/id-ID/case-routing/'
 FORM_RENDER_PATH = '/case-components/id-ID/form-render/'
 _CASE_ROUTE = re.compile(re.escape(ORIGIN + CASE_PATH) + '(' + GUID + ')')
 _FRAME_ROUTE = re.compile(re.escape(ORIGIN + FORM_RENDER_PATH) + '(' + GUID + ')'

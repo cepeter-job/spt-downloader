@@ -5,6 +5,7 @@ import tkinter as tk
 import tkinter.messagebox as messagebox
 import tkinter.ttk as ttk
 
+from . import diagnostics
 from .kkp_plan import (
     MULTI_OBJECT_TAXES, TAXES, KkpRefused, inventory_display_rows, parse_input, preview_digest,
     select_tax_objects, valid_tax_objects,
@@ -132,14 +133,30 @@ class _KkpBuildMixin:
         horizontal = ttk.Scrollbar(table, orient='horizontal', command=self.preview.xview)
         horizontal.grid(row=1, column=0, sticky='ew')
         self.preview.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
-        self.row_detail = tk.StringVar(self)
+        self.row_detail = None
         if not catalog_refresh:
-            detail = ttk.Label(results, textvariable=self.row_detail, style='SPT.Caption.TLabel')
+            detail = ttk.Frame(results, style='SPT.Card.TFrame')
             detail.grid(row=1, sticky='ew', pady=(px(4), 0))
-            detail.bind('<Configure>', lambda event: detail.configure(wraplength=event.width))
+            detail.columnconfigure(0, weight=1)
+            self.row_detail = tk.Text(detail, width=1, height=2, wrap='word', font='SPTCaption',
+                                      background='SystemWindow', foreground='SystemWindowText',
+                                      borderwidth=0, state='disabled')
+            self.row_detail.grid(row=0, column=0, sticky='ew')
+            scroll = ttk.Scrollbar(detail, orient='vertical', command=self.row_detail.yview)
+            scroll.grid(row=0, column=1, sticky='ns')
+            self.row_detail.configure(yscrollcommand=scroll.set)
         self.preview.bind('<<TreeviewSelect>>', self._show_row)
         self.preview.bind('<Button-1>', self._toggle_delete_row)
         self.preview.bind('<Double-Button-1>', self._toggle_delete_row)
+
+    def _set_row_detail(self, text):
+        if self.row_detail is None:
+            return
+        self.row_detail.configure(state='normal')
+        self.row_detail.delete('1.0', 'end')
+        self.row_detail.insert('1.0', text)
+        self.row_detail.yview_moveto(0)
+        self.row_detail.configure(state='disabled')
 
     def _build_actions(self, footer, *, close, px, catalog_refresh):
         actions = ttk.Frame(footer, style='SPT.Card.TFrame')
@@ -231,22 +248,8 @@ class _KkpFormMixin:
                 return
         self._selected_tax.grid_remove()
 
-    def _focus_url_placeholder(self, _event):
-        self.settings[0].focus_set()
-        self.settings[0].icursor(0)
-        self._url_focus_in()
-        return 'break'
-
-    def _url_focus_in(self, *_args):
-        self._url_focused = True
-        self._update_placeholder()
-
-    def _url_focus_out(self, *_args):
-        self._url_focused = False
-        self._update_placeholder()
-
     def _update_placeholder(self, *_args):
-        if self.url.get() or self._active or self._url_focused:
+        if self.url.get() or self._active:
             self._url_placeholder.place_forget()
         else:
             self._url_placeholder.place(relx=0, x=self._placeholder_gap, rely=.5, anchor='w',
@@ -262,7 +265,7 @@ class _KkpFormMixin:
         if (not self._active and self._batch_config and self._batch_config.get('list_existing')
                 and self.url.get() != self._batch_config['url']):
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
             self._inventory_received = False
             self.status.set('')
         if self.url.get().strip():
@@ -274,67 +277,89 @@ class _KkpFormMixin:
             self.status.set('')
             self.url_error.grid()
             self.settings[0].state(['invalid'])
-            self.settings[0].focus_set()
+            self.case_picker_button.focus_set()
             return False
         self._clear_url_error()
         return True
+
+    def apply_case_selection(self, option):
+        url = option['url']
+        if self.url.get() == url:
+            return
+        self._batch_config = self._retry_config = None
+        self._plan_digest = None
+        self._delete_selected = ()
+        self._inventory_received = False
+        self.retry.pack_forget()
+        self.preview.delete(*self.preview.get_children())
+        self._set_row_detail('')
+        self.status.set('')
+        self.url.set(url)
 
 
 class _KkpActionsMixin:
     def _start(self):
         if self._active or (not self.catalog_refresh and not self._require_url()):
             return
-        if self.catalog_refresh:
-            year = date.today().year
-            start, end = f'{year}-01', f'{year}-12'
-            taxes = list(TAXES)
-        else:
-            taxes = [kind for kind, variable in self.taxes.items() if variable.get()]
-            if not taxes:
-                message = copy_text('kkp.error.taxes')
-                self.status.set(message)
-                messagebox.showwarning(copy_text('tools.kkp'), message, parent=self)
-                return
-            start, end = (f'{year.get()}-{month.get()}' for month, year in self.dates)
-        config = {'url': self.url.get(), 'start': start, 'end': end, 'taxes': taxes}
         try:
-            if self.catalog_refresh:
-                config['catalog_refresh'] = True
-            else:
-                parse_input(config)
-                choices = {}
-                for kind in taxes:
-                    fields = self.choice_fields[kind]
-                    try:
-                        selected = fields.selection()
-                    except KkpRefused as error:
-                        self._choice_tabs.select(fields)
-                        widget = fields.worksheet if error.reason == 'worksheet' else fields.objects
-                        widget.focus_set()
-                        if error.reason == 'worksheet':
-                            message = format_text('kkp.catalog.choose_worksheet', tax=self._tax_labels[kind])
-                        elif error.reason == 'objects':
-                            message = format_text('kkp.catalog.choose_objects', tax=self._tax_labels[kind])
-                        elif error.reason == 'object_combination':
-                            message = copy_text('kkp.catalog.multi.invalid')
-                        else:
-                            message = format_text('kkp.catalog.choices', tax=self._tax_labels[kind])
-                        self.status.set(message)
-                        return
-                    if selected is not None:
-                        choices[kind] = selected
-                if choices:
-                    config['choices'] = choices
+            config = self._catalog_config() if self.catalog_refresh else self._generator_config()
+            if config is None:
+                return
             parse_input(config)
             self._begin(config)
         except KkpRefused as error:
             messages = {'route': copy_text('kkp.error.route'), 'period': copy_text('kkp.error.period'),
                         'taxes': copy_text('kkp.error.taxes')}
             self.status.set(messages.get(error.reason, copy_text('kkp.error.start')))
-            return
-        except (ValueError, RuntimeError):
+        except (ValueError, RuntimeError) as error:
+            diagnostics.record('gui.callback_failed', error=error, level='ERROR')
             self.status.set(copy_text('kkp.catalog.start_error' if self.catalog_refresh else 'kkp.error.start'))
-            return
+
+    def _catalog_config(self):
+        year = date.today().year
+        return {'url': self.url.get(), 'start': f'{year}-01', 'end': f'{year}-12',
+                'taxes': list(TAXES), 'catalog_refresh': True}
+
+    def _generator_config(self):
+        taxes = [kind for kind, variable in self.taxes.items() if variable.get()]
+        if not taxes:
+            message = copy_text('kkp.error.taxes')
+            self.status.set(message)
+            messagebox.showwarning(copy_text('tools.kkp'), message, parent=self)
+            return None
+        start, end = (f'{year.get()}-{month.get()}' for month, year in self.dates)
+        config = {'url': self.url.get(), 'start': start, 'end': end, 'taxes': taxes}
+        parse_input(config)
+        choices = self._resolve_tax_choices(taxes)
+        if choices is None:
+            return None
+        if choices:
+            config['choices'] = choices
+        return config
+
+    def _resolve_tax_choices(self, taxes):
+        choices = {}
+        for kind in taxes:
+            fields = self.choice_fields[kind]
+            try:
+                selected = fields.selection()
+            except KkpRefused as error:
+                self._choice_tabs.select(fields)
+                widget = fields.worksheet if error.reason == 'worksheet' else fields.objects
+                widget.focus_set()
+                if error.reason == 'worksheet':
+                    message = format_text('kkp.catalog.choose_worksheet', tax=self._tax_labels[kind])
+                elif error.reason == 'objects':
+                    message = format_text('kkp.catalog.choose_objects', tax=self._tax_labels[kind])
+                elif error.reason == 'object_combination':
+                    message = copy_text('kkp.catalog.multi.invalid')
+                else:
+                    message = format_text('kkp.catalog.choices', tax=self._tax_labels[kind])
+                self.status.set(message)
+                return None
+            if selected is not None:
+                choices[kind] = selected
+        return choices
 
     def _begin(self, config):
         self.start_batch(config)
@@ -345,7 +370,7 @@ class _KkpActionsMixin:
         if 'retry' not in config:
             self._retry_config = None
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
         self.retry.pack_forget()
         self.verified = 0
         self.confirmed = False
@@ -357,10 +382,7 @@ class _KkpActionsMixin:
     def _start_catalog(self):
         if self._active or self.catalog_refresh or not self._require_url():
             return
-        year = date.today().year
-        config = {'url': self.url.get(), 'start': f'{year}-01', 'end': f'{year}-12',
-                  'taxes': list(TAXES), 'catalog_refresh': True}
-        self._start_read(config)
+        self._start_read(self._catalog_config())
 
     def _start_inventory(self):
         if self._active or self.catalog_refresh or not self._require_url():
@@ -460,7 +482,7 @@ class _KkpRequestMixin:
 
     def _show_row(self, _event):
         selected = self.preview.selection()
-        self.row_detail.set('\n'.join(self.preview.item(selected[0], 'values')) if selected else '')
+        self._set_row_detail('\n'.join(self.preview.item(selected[0], 'values')) if selected else '')
         if self.pending is not None and self.pending[1] == 'delete':
             rows = self.preview.get_children()
             self.all_kkp_selected.set(bool(rows) and set(selected) == set(rows))
@@ -532,7 +554,7 @@ class _KkpPresentMixin:
             self._hide_request()
             self.preview.configure(selectmode='browse')
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
             for index, row in enumerate(rows, 1):
                 self.preview.insert('', 'end', iid=str(index), values=(
                     row['tax'], row['period'], row['worksheet'], row['tax_object'], copy_text('kkp.row.existing')))
@@ -547,7 +569,7 @@ class _KkpPresentMixin:
         self.preview.configure(selectmode='extended' if step == 'delete' else 'browse')
         if step == 'delete':
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
             self.all_kkp_selected.set(False)
             self.digest = preview_digest(payload)
             for index, row in enumerate(payload['rows'], 1):
@@ -568,7 +590,7 @@ class _KkpPresentMixin:
             self._plan_digest = payload.get('plan_digest')
             self.existing.clear()
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
             self.digest = preview_digest(payload)
             for index, row in enumerate(payload['rows'], 1):
                 exists = row['exists']
@@ -642,7 +664,7 @@ class _KkpJobUpdateMixin:
                         or type(count) is not int or type(total) is not int
                         or count != total or count != len(self.preview.get_children())):
                     self.preview.delete(*self.preview.get_children())
-                    self.row_detail.set('')
+                    self._set_row_detail('')
                     self._inventory_received = False
                     if event.get('status') == 'COMPLETE':
                         self.status.set(copy_text('worker.kkp.list_blocked'))
@@ -708,7 +730,8 @@ class _KkpJobUpdateMixin:
 
 
 class KkpWindow(_KkpBuildMixin, _KkpFormMixin, _KkpActionsMixin, _KkpRequestMixin, _KkpPresentMixin, _KkpJobUpdateMixin, tk.Toplevel):
-    def __init__(self, root, year, start, respond, close, *, catalog=None, catalog_refresh=False, parent=None):
+    def __init__(self, root, year, start, respond, close, *, catalog=None, catalog_refresh=False,
+                 parent=None, select_case=None):
         super().__init__(parent or root)
         self.start_batch, self.respond = start, respond
         self.catalog_refresh = catalog_refresh
@@ -731,20 +754,24 @@ class KkpWindow(_KkpBuildMixin, _KkpFormMixin, _KkpActionsMixin, _KkpRequestMixi
         body = ttk.Frame(shell, style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
+        case_field = ttk.Frame(body, style='SPT.Card.TFrame')
+        case_field.grid(row=0, column=0, sticky='ew')
+        case_field.columnconfigure(0, weight=1)
         self.url = tk.StringVar(self)
-        ttk.Label(body, text=copy_text('kkp.url'), style='SPT.TLabel').grid(row=0, sticky='w', pady=(0, px(4)))
-        url_entry = ttk.Entry(body, textvariable=self.url, style='SPT.TEntry')
+        ttk.Label(case_field, text=copy_text('kkp.url'), style='SPT.TLabel').grid(
+            row=0, column=0, sticky='w', pady=(0, px(4)))
+        url_entry = ttk.Entry(case_field, textvariable=self.url, style='SPT.TEntry', state='readonly')
         url_entry.grid(row=1, column=0, sticky='ew')
+        self.case_picker_button = ttk.Button(
+            case_field, text=copy_text('wp_picker.title'), style='SPT.TButton', command=select_case)
+        if select_case is not None:
+            self.case_picker_button.grid(row=1, column=1, sticky='e', padx=(px(8), 0))
 
         self._url_placeholder = tk.Label(url_entry, text=copy_text('kkp.url.placeholder'),
                                          background='SystemWindow', foreground='#64748b',
-                                         font='SPTToolsBody', anchor='w', padx=0, pady=0, cursor='xterm')
-        self._url_focused = False
-        url_entry.bind('<FocusIn>', self._url_focus_in, add='+')
-        url_entry.bind('<FocusOut>', self._url_focus_out, add='+')
-        self._url_placeholder.bind('<Button-1>', self._focus_url_placeholder)
+                                         font='SPTToolsBody', anchor='w', padx=0, pady=0)
         self._placeholder_gap = px(8)
-        self.settings = [url_entry]
+        self.settings = [url_entry, self.case_picker_button]
         self.dates = []
         self.taxes = {}
         self.choice_fields = {}
@@ -795,7 +822,7 @@ class KkpWindow(_KkpBuildMixin, _KkpFormMixin, _KkpActionsMixin, _KkpRequestMixi
         self.verified = 0
         self.confirmed = False
         self.existing = set()
-        # Show the example until the user enters the URL field.
+        # Keep initial focus off the read-only link.
         self.focus_set()
 
     def _build_selection(self, body, panes, results, *, px, scale, year, catalog):

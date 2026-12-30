@@ -11,6 +11,7 @@ from unicodedata import category
 import uuid
 
 from . import diagnostics
+from .kkp_plan import CASE_PATH as KKP_CASE_PATH, GUID, ORIGIN as CORETAX_ORIGIN
 
 
 class ConsentTimeout(TimeoutError):
@@ -25,6 +26,11 @@ MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 START_FRAME_LIMIT = 32768
 MY_CASE_PAGE_LIMIT = 50
 MY_CASE_PAGE_SIZE = 10
+AUDIT_PROGRAM_CASE_PATH = '/case-management/id-ID/case-routing/'
+MY_CASE_PICKER_ROUTES = {
+    'audit_program': CORETAX_ORIGIN + AUDIT_PROGRAM_CASE_PATH,
+    'kkp': CORETAX_ORIGIN + KKP_CASE_PATH,
+}
 REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
                       'upload': ('kkp_ews_upload',), 'case': ('kkp_ews', 'kkp_ews_upload'),
                       'kkp': ('kkp',),
@@ -153,39 +159,65 @@ def _valid_my_case_years(value):
             and all(re.fullmatch(r'(?:19|20)\d{2}', year) for year in years))
 
 
+def _valid_my_case_text(value):
+    return (isinstance(value, str) and len(value) <= 512
+            and not any(category(char) in ('Cc', 'Cf', 'Cs') for char in value))
+
+
+def _valid_my_case_display(name, year, number):
+    return (all(map(_valid_my_case_text, (name, year, number)))
+            and bool(name.strip() and number.strip()) and _valid_my_case_years(year))
+
+
 def validate_my_case_row(row):
     if (not isinstance(row, list) or len(row) != 5
-            or any(not isinstance(value, str) or len(value) > 512
-                   or any(category(char) in ('Cc', 'Cf', 'Cs') for char in value) for value in row)
+            or not isinstance(row[0], str)
             or not re.fullmatch(r'[0-9]{16}', row[0])
-            or any(not row[index].strip() for index in (0, 1, 3, 4))
-            or not _valid_my_case_years(row[2])):
+            or not _valid_my_case_display(*row[1:4])
+            or not _valid_my_case_text(row[4]) or not row[4].strip()):
         raise ValueError('Invalid case list row')
 
 
-def validate_my_cases_result(result):
+def _validate_case_picker_rows(rows, selection):
+    route = re.compile(re.escape(MY_CASE_PICKER_ROUTES[selection]) + GUID)
+    for item in rows:
+        if (not isinstance(item, dict)
+                or set(item) != {'url', 'taxpayer_name', 'tax_year', 'case_number'}
+                or not isinstance(item['url'], str)
+                or not route.fullmatch(item['url'])
+                or not _valid_my_case_display(item['taxpayer_name'], item['tax_year'], item['case_number'])):
+            raise ValueError('Invalid case picker row')
+    if (len({item['url'] for item in rows}) != len(rows)
+            or len({item['case_number'] for item in rows}) != len(rows)):
+        raise ValueError('Duplicate case picker identity')
+
+
+def validate_my_cases_result(result, *, selection=None):
     if (not isinstance(result, dict) or set(result) != {'partial', 'rows'}
             or type(result['partial']) is not bool
             or not isinstance(result['rows'], list)
             or len(result['rows']) > MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE):
         raise ValueError('Invalid case list result')
+    if selection is not None:
+        _validate_case_picker_rows(result['rows'], selection)
+        return
     for row in result['rows']:
         validate_my_case_row(row)
     if len({row[3] for row in result['rows']}) != len(result['rows']):
         raise ValueError('Duplicate case list identity')
 
 
-def write_my_cases_result(folder, job_id, result):
-    validate_my_cases_result(result)
+def write_my_cases_result(folder, job_id, result, *, selection=None):
+    validate_my_cases_result(result, selection=selection)
     _write_message(folder, job_id, job_id, result)
 
 
-def consume_my_cases_result(folder, job_id, status):
+def consume_my_cases_result(folder, job_id, status, *, selection=None):
     path = _message_path(folder, job_id, job_id, False)
     try:
         if status in ('COMPLETE', 'PARTIAL'):
             result = read_message(folder, job_id, job_id)
-            validate_my_cases_result(result)
+            validate_my_cases_result(result, selection=selection)
             if result['partial'] != (status == 'PARTIAL'):
                 raise ValueError('Case list result does not match worker exit status')
             return result
