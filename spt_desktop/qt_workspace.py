@@ -4,7 +4,7 @@ from datetime import date
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -69,6 +69,12 @@ QWidget#workspaceShell QLineEdit {
     background: #ffffff; color: #132238; border: 1px solid #8699af;
     border-radius: 4px; padding: 4px;
 }
+QWidget#workspaceShell QListWidget {
+    background: #ffffff; color: #132238; border: 0;
+    selection-background-color: #d6e5f6; selection-color: #132238;
+}
+QWidget#workspaceShell QListWidget:focus { border: 2px solid #043f78; }
+QWidget#workspaceShell QListWidget::item { padding: 4px 0; }
 """
 
 
@@ -248,6 +254,10 @@ class _WorkspaceLayout:
         self.output_path = QLineEdit(readOnly=True)
         self.output_path.setAccessibleName(copy_text('workspace.outputs'))
         layout.addWidget(self.output_path)
+        self.result_receipts = QListWidget()
+        self.result_receipts.setAccessibleName(copy_text('workspace.receipts'))
+        self.result_receipts.setMaximumHeight(156)
+        layout.addWidget(self.result_receipts)
         actions = QHBoxLayout()
         self.open_button = action_button('workspace.open', self.actions.get('open'))
         if 'open' in self.actions:
@@ -368,6 +378,10 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
     def _render_results(self, folder, statuses):
         self._folder = folder
         self.output_path.setText(str(folder) if folder is not None else copy_text('workspace.outputs_unverified'))
+        self.result_receipts.clear()
+        if folder is not None:
+            self.result_receipts.addItems(statuses.get('receipts', ()))
+        self.result_receipts.setVisible(bool(self.result_receipts.count()))
         for key, label in self.badges.items():
             status = statuses.get(key, 'unverified')
             status = status if status in _STATUSES else 'unverified'

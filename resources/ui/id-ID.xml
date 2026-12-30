@@ -856,6 +856,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.tool.faktur.description">Faktur penjual dan pembeli</string>
   <string id="workspace.tool.kkp_ews.description">Berkas dari My Task EWS</string>
   <string id="workspace.outputs">Folder hasil</string>
+  <string id="workspace.receipts">Berkas bukti hasil terverifikasi</string>
   <string id="workspace.outputs_unverified">Folder hasil belum terverifikasi</string>
   <string id="workspace.upload_notice">Mengirim berkas ke Coretax. Periksa folder dan konfirmasi sebelum mengirim.</string>
   <string id="workspace.upload_prepare">Siapkan…</string>

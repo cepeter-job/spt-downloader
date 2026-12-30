@@ -36,6 +36,7 @@ from .audit_program_catalog import (
 from .profile_lifecycle import reap_profiles
 from .job_pruning import DEFAULT_KEEP_JOBS, prune_published_jobs
 from .job_maintenance import record_terminal_status
+from .workspace_evidence import YEAR_ENTRY_LIMIT
 from coretax_detail_source import validate_detail_source
 
 
@@ -98,7 +99,7 @@ def read_workspace_results(root, npwp, year, cancelled):
         output = _collect_workspace_results(child, packet, expired)
         if output is None:
             return None
-    if expired() or child.returncode != 0 or len(output) > 8192:
+    if expired() or child.returncode != 0 or len(output) > 16384:
         return None
     publication_folder(root, storage, downloads_folder)
     result = json.loads(output)
@@ -109,18 +110,37 @@ def read_workspace_results(root, npwp, year, cancelled):
 def _validate_workspace_results(result):
     unknown = ('missing', 'unverified')
     if (not isinstance(result, dict)
-            or set(result) != {'folder', 'proof', 'spt', 'mpn', 'faktur', 'kkp_ews'}
+            or set(result) != {'folder', 'proof', 'spt', 'mpn', 'faktur', 'kkp_ews', 'receipts'}
             or result['spt'] not in (*unknown, 'receipt')
             or result['mpn'] not in (*unknown, 'partial', 'complete')
             or any(result[key] not in unknown for key in ('faktur', 'kkp_ews'))):
         raise ValueError('Invalid workspace inventory response')
-    if result['folder'] is None and result['proof'] is None:
+    receipts = result['receipts']
+    if (not isinstance(receipts, list) or len(receipts) > YEAR_ENTRY_LIMIT + 2
+            or any(not isinstance(path, str) for path in receipts) or len(set(receipts)) != len(receipts)):
+        raise ValueError('Invalid workspace receipt list')
+    if result['folder'] is None and result['proof'] is None and not receipts:
         return
     if (not isinstance(result['folder'], str) or not isinstance(result['proof'], str)
             or not re.fullmatch(r'[0-9a-f]{64}', result['proof'])
             or 'unverified' in (result['spt'], result['mpn'])
-            or (result['spt'], result['mpn']) == ('missing', 'missing')):
+             or (result['spt'], result['mpn']) == ('missing', 'missing')):
         raise ValueError('Invalid workspace inventory response')
+    year = Path(result['folder']).name
+    mpn = f'MPN_{year}.xlsx'
+    spt_paths = [path for path in receipts if path != mpn]
+    if (re.fullmatch(r'[0-9]{4}', year) is None
+            or bool(spt_paths) != (result['spt'] == 'receipt')
+            or (mpn in receipts) != (result['mpn'] in ('partial', 'complete'))
+            or any(not _is_spt_receipt_path(path) for path in spt_paths)):
+        raise ValueError('Invalid workspace receipt list')
+
+
+def _is_spt_receipt_path(path):
+    folder, separator, name = path.partition('/')
+    if not separator:
+        return folder == 'resume.xlsx'
+    return name == 'resume.xlsx' and SPT_EXPORT_FOLDER.fullmatch(folder) is not None
 
 
 def _collect_workspace_results(child, packet, expired):
