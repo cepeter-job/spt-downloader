@@ -230,7 +230,6 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
 def test_automatic_update_waits_for_settings_to_close(qt, tmp_path, monkeypatch, open_update):
     import json
     import threading
-    from time import monotonic
     import webbrowser
 
     from PySide6.QtCore import Qt
@@ -257,12 +256,6 @@ def test_automatic_update_waits_for_settings_to_close(qt, tmp_path, monkeypatch,
         opened.append((url, new))
         return True
 
-    def wait_for(condition):
-        deadline = monotonic() + 5
-        while not condition() and monotonic() < deadline:
-            QTest.qWait(20)
-        return condition()
-
     monkeypatch.setattr(update_notice, 'fetch_notice', fetch)
     monkeypatch.setattr(diagnostics, 'record', record)
     monkeypatch.setattr(webbrowser, 'open', open_folder)
@@ -272,14 +265,14 @@ def test_automatic_update_waits_for_settings_to_close(qt, tmp_path, monkeypatch,
         window.settings_button.click()
         settings = qt.activeModalWidget()
         assert settings is not None
-        assert wait_for(lambda: 'notice_deferred' in outcomes)
+        assert _wait_for_qt(lambda: 'notice_deferred' in outcomes)
         assert qt.activeModalWidget() is settings
         assert requests == [(update_notice.MANIFEST_URL, installed, False)]
         assert opened == []
 
         QTest.keyClick(settings, Qt.Key.Key_Escape)
-        assert wait_for(lambda: qt.activeModalWidget() is not None
-                        and qt.activeModalWidget().windowTitle() == 'Pembaruan')
+        assert _wait_for_qt(lambda: qt.activeModalWidget() is not None
+                            and qt.activeModalWidget().windowTitle() == 'Pembaruan')
         notice = qt.activeModalWidget()
         assert [label.text() for label in notice.findChildren(QLabel)] == ['update tersedia']
         assert opened == []
@@ -290,6 +283,54 @@ def test_automatic_update_waits_for_settings_to_close(qt, tmp_path, monkeypatch,
             QTest.keyClick(notice, Qt.Key.Key_Escape)
             assert opened == []
         assert not notice.isVisible()
+    finally:
+        window.close()
+
+
+def _wait_for_qt(condition):
+    from time import monotonic
+
+    from PySide6.QtTest import QTest
+
+    deadline = monotonic() + 5
+    while not condition() and monotonic() < deadline:
+        QTest.qWait(20)
+    return condition()
+
+
+def test_qt_update_lookup_failure_is_silent_and_retries_the_next_day(qt, tmp_path, monkeypatch):
+    import threading
+    import webbrowser
+
+    from spt_desktop import qt_update_notice, update_notice
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    installed = {'schema': 1, 'commit': 'a' * 40, 'run_id': '419', 'run_attempt': 1}
+    monkeypatch.setattr(qt_update_notice, 'read_build_info', lambda: installed)
+    requests = []
+    opened = []
+
+    def fetch(url, build):
+        requests.append((url, build, threading.current_thread() is threading.main_thread()))
+        raise update_notice.UpdateLookupError('synthetic lookup failure')
+
+    monkeypatch.setattr(update_notice, 'fetch_notice', fetch)
+    monkeypatch.setattr(webbrowser, 'open', lambda *args, **kwargs: opened.append(args))
+    window = QtWorkspaceApp(tmp_path)
+    try:
+        window.show()
+        timer = window._updates._schedule
+        day_ms = 86_400_000
+        assert _wait_for_qt(lambda: timer.isActive() and timer.interval() == day_ms)
+        assert requests == [(update_notice.MANIFEST_URL, installed, False)]
+        assert qt.activeModalWidget() is None
+        assert opened == []
+
+        timer.start(0)
+        assert _wait_for_qt(lambda: timer.isActive() and timer.interval() == day_ms)
+        assert requests == [(update_notice.MANIFEST_URL, installed, False)] * 2
+        assert qt.activeModalWidget() is None
+        assert opened == []
     finally:
         window.close()
 
@@ -894,7 +935,7 @@ def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
     dialog, controller = qt_audit
     url = controller.packets['audit_program_save']['case_url']
     dialog.apply_case_selection({'url': url})
-    controller.finish('BLOCKED', message_code='audit_program.mapping_blocked')
+    controller.finish('BLOCKED', stage='audit_program', message_code='audit_program.mapping_blocked')
     assert dialog.buttons['sync'].isEnabled()
     for key in ('save', 'post', 'upload_attachment'):
         assert not dialog.buttons[key].isEnabled()
@@ -969,7 +1010,7 @@ def test_qt_audit_lampiran_requires_private_consent(qt_audit, tmp_path, monkeypa
     reply = {'confirm': True, 'upload_fields': fields} if approve else {'confirm': False}
     assert controller.replies[-1] == ('audit_program_upload', 'c' * 32, reply)
     if approve:
-        controller.finish('PARTIAL', message_code='audit_program.upload_partial')
+        controller.finish('PARTIAL', stage='audit_program', message_code='audit_program.upload_partial')
         assert dialog.status.text() == copy_text('worker.audit_program.upload_partial')
     else:
         controller.finish('CANCELLED')

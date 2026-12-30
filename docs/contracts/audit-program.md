@@ -811,7 +811,9 @@ opens editing only after the controller reports `COMPLETE`. Simpan and
 Lampiran previews require a separate, default-No decision; an attachment
 deletion changes only the local list until the operator confirms a Simpan
 preview that includes it. The two desktop editors share preview text and
-upload field validation.
+upload field validation. The Qt tests cover accepted and refused Stop after a
+staged load, read-only catalog recovery, private Lampiran consent, and the
+do-not-reupload message after an uncertain upload.
 
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. Synthetic tests cover form-load and
