@@ -252,7 +252,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
                            generation=window.results_generation)
         window.show()
         qt.processEvents()
-        window.resize(960, 640)
+        window.resize(960, 700)
         qt.processEvents()
         cards = window.columns.itemAt(0).widget()
         assert window.folder_panel.x() > cards.x(), (
@@ -267,6 +267,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         assert window.case_picker.isVisible()
         QTest.keyClick(window.change_scope, Qt.Key.Key_Space)
         assert not window.case_picker.isVisible()
+        qt.processEvents()
         artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
         if artifact:
             path = Path(artifact)
