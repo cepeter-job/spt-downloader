@@ -3,6 +3,7 @@
 Automatic pruning stays in job_pruning: it may remove only sealed COMPLETE jobs.
 The manual path never interprets a terminal event as verified publication.
 """
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -13,10 +14,22 @@ import uuid
 
 from . import job_pruning as pruning
 from .output_windows import DirectoryGuard, locked_file
-from .profile_lifecycle import _remove_tree
+from .profile_lifecycle import _identity, _remove_tree
 
 TERMINAL = '.spt-terminal-v1.json'
 _FAILURES = frozenset({'ERROR', 'BLOCKED', 'CANCELLED'})
+# Bounded background resume scan (PR #661 P2): the display limit alone must
+# not authorize unbounded I/O. One scan inspects at most this many candidate
+# folders, reads at most this many checkpoint bytes, and runs this long;
+# cancellation is checked before every candidate.
+RESUME_SCAN_MAX_CANDIDATES = 256
+RESUME_SCAN_MAX_BYTES = 96 * 1024 * 1024
+RESUME_SCAN_SECONDS = 20.0
+_RESUME_SCAN_CHUNK = 1024 * 1024
+
+
+class _ActiveResume(RuntimeError):
+    """Another worker or maintenance operation owns this resume source."""
 
 
 def record_terminal_status(root, job_id, status):
@@ -52,18 +65,25 @@ def record_terminal_status(root, job_id, status):
                 pass
 
 
-def _job_directories(root):
+def _job_directories(root, *, check_cancel=None, deadline=None, max_entries=4096):
+    """List job folders newest-first with bounded enumeration.
+
+    ``os.scandir`` is consumed incrementally: enumeration stops (and
+    raises) as soon as more than ``max_entries`` names are seen, and the
+    caller-supplied cancellation/deadline polls run during listing so a
+    huge history cannot materialize unboundedly before checks start.
+    """
     jobs = Path(root).absolute() / 'jobs'
     if not jobs.is_dir():
         return [], False
     pruning._checked_ancestors(jobs)
-    with os.scandir(jobs) as scan:
-        entries = list(scan)
-    if len(entries) > 4096:
-        raise ValueError('Job inventory exceeds the safety bound')
-    recovery = any(entry.name.startswith('.spt-publish-') for entry in entries)
     found = []
-    for entry in entries:
+    recovery = False
+    for entry in pruning._iter_job_entries(
+            jobs, max_entries=max_entries, check_cancel=check_cancel,
+            deadline=deadline):
+        if entry.name.startswith('.spt-publish-'):
+            recovery = True
         if pruning._JOB.fullmatch(entry.name):
             path = jobs / entry.name
             info = pruning._plain(path, directory=True)
@@ -185,6 +205,239 @@ def recent_catalog_facts(root, current_job, year, check_cancel=lambda: None):
             continue
         return facts
     return None
+
+
+def _resume_digest(*parts):
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(json.dumps(part, separators=(',', ':'), ensure_ascii=True).encode('utf-8'))
+        digest.update(b'\0')
+    return digest.hexdigest()
+
+
+def _resume_preflight_sizes(folder, byte_budget, check_cancel):
+    """Charge checkpoint sizes before reading any of them.
+
+    Returns ``(inventory, selection, run)`` sizes, or ``None`` when the
+    candidate cannot fit the remaining byte budget. Sizes come from
+    checked ``lstat`` before any content read, so a tiny budget refuses
+    without decoding whole checkpoints; the caller charges attempted
+    reads (including refusals) against the scan budget.
+    """
+    check_cancel()
+    sizes = {}
+    for name in ('inventory.json', 'selection.json', 'run.json'):
+        sizes[name] = pruning._plain(folder / name).st_size
+    total = sum(sizes.values())
+    if total > byte_budget:
+        return None
+    return sizes
+
+
+def _resume_scan_poll(deadline, check_cancel):
+    check_cancel()
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Resume scan deadline exceeded')
+
+
+def _read_resume_checkpoint(handle, reserved, *, deadline, check_cancel):
+    """Read one reserved checkpoint in bounded chunks with cancel polls.
+
+    Reads never exceed the preflight reservation, poll cancellation and the
+    deadline before and after every chunk, and poll again after decoding so
+    a large manifest cannot outlive a stop request or scan deadline.
+    """
+    raw = bytearray()
+    received = 0
+    while True:
+        _resume_scan_poll(deadline, check_cancel)
+        piece = handle.read(min(_RESUME_SCAN_CHUNK, reserved + 1 - received))
+        _resume_scan_poll(deadline, check_cancel)
+        if not piece:
+            break
+        received += len(piece)
+        if received > reserved:
+            raise ValueError('Resume checkpoint exceeds the scan byte budget')
+        raw.extend(piece)
+    if received != reserved:
+        raise ValueError('Resume checkpoint changed size after preflight')
+    _resume_scan_poll(deadline, check_cancel)
+    value = json.loads(bytes(raw))
+    _resume_scan_poll(deadline, check_cancel)
+    return value, bytes(raw)
+
+
+def _resume_checkpoint_values(folder, *, deadline, byte_budget, check_cancel,
+                              charge):
+    """Read inventory/selection bytes and the run projection under custody.
+
+    ``byte_budget`` is the remaining scan budget; preflight sizes are
+    stored in ``charge[0]`` before any content is read so the caller can
+    charge attempted reads even when a later check refuses the candidate.
+    The deadline/cancel callback is polled within each chunked read and
+    after decoding.
+    """
+    sizes = _resume_preflight_sizes(folder, byte_budget, check_cancel)
+    if sizes is None:
+        raise ValueError('Resume checkpoint exceeds the scan byte budget')
+    charge[0] = sum(sizes.values())
+    with DirectoryGuard() as guard:
+        guard.include(pruning._checked_ancestors(folder))
+        info = pruning._plain(folder, directory=True)
+        if (folder / pruning.SEAL).exists():
+            raise ValueError('Sealed job is not resumable')
+        if any(child.name.startswith('publication-recovery-')
+               for child in folder.iterdir()):
+            raise ValueError('Job with publication recovery is not resumable')
+        values, raws = {}, {}
+        for name in ('inventory.json', 'selection.json'):
+            _resume_scan_poll(deadline, check_cancel)
+            reserved = sizes[name]
+            with locked_file(folder / name) as handle:
+                opened_size = os.fstat(handle.fileno()).st_size
+                if opened_size != reserved:
+                    raise ValueError('Resume checkpoint changed size after preflight')
+                # Cap the actual read to the preflight reservation: a file
+                # grown between preflight and open cannot exceed budget.
+                value, raw = _read_resume_checkpoint(
+                    handle, reserved, deadline=deadline,
+                    check_cancel=check_cancel)
+            if not isinstance(value, dict):
+                raise ValueError('Invalid resume checkpoint')
+            values[name], raws[name] = value, raw
+        run_path = folder / 'run.json'
+        return info, values, raws, run_path, sizes
+
+
+def _resume_entry(job_id, folder, *, deadline, byte_budget, check_cancel,
+                  charge):
+    """Build one resumable-job summary; raise when the folder is ineligible.
+
+    The returned ``source_identity`` binds the exact folder object
+    (device/inode), inventory and selection bytes, scope, detail source
+    and selected IDs shown to the operator; the worker revalidates it
+    under custody before launching a browser.
+
+    ``charge[0]`` holds the preflight byte total once sizes are known;
+    the caller charges it even when this candidate is then refused.
+    """
+    info, values, raws, run_path, sizes = _resume_checkpoint_values(
+        folder, deadline=deadline, byte_budget=byte_budget,
+        check_cancel=check_cancel, charge=charge)
+    # The run projection is streamed against the scan deadline and capped
+    # to its preflight reservation, so a grown run.json cannot exceed the
+    # charged budget; cancellation polls within the streaming reader too.
+    check_cancel()
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Resume scan deadline exceeded')
+    run, _fingerprint = pruning._read_run_metadata(
+        run_path, deadline=deadline, context='resume_scan',
+        max_bytes=sizes['run.json'], check=check_cancel)
+    if not isinstance(run, dict) or run.get('complete') is not False:
+        raise ValueError('Completed or unknown job is not resumable')
+    inventory, selection = values['inventory.json'], values['selection.json']
+    inventory_digest = hashlib.sha256(raws['inventory.json']).hexdigest()
+    selection_digest = hashlib.sha256(raws['selection.json']).hexdigest()
+    if selection.get('inventory_sha256') != inventory_digest:
+        raise ValueError('Resume inventory changed')
+    if 'cli_detail_scope' in selection:
+        raise ValueError('CLI-only selection is not a desktop resume source')
+    npwp, year = inventory.get('npwp'), inventory.get('year')
+    basis = inventory.get('year_basis')
+    detail_source = selection.get('detail_source')
+    selected_ids = selection.get('selected_ids')
+    scope = selection.get('scope')
+    if (not isinstance(npwp, str) or type(year) not in (str, int)
+            or basis not in ('period', 'submission')
+            or scope != {'npwp': npwp, 'year': year, 'year_basis': basis}
+            or not isinstance(detail_source, str)
+            or not isinstance(selected_ids, list)
+            or any(not isinstance(item, str) for item in selected_ids)
+            or (run.get('npwp'), run.get('year'), run.get('year_basis'))
+            != (npwp, year, basis)):
+        raise ValueError('Invalid resume checkpoint values')
+    identity = {
+        'folder': list(_identity(info)),
+        'inventory_sha256': inventory_digest,
+        'selection_sha256': selection_digest,
+        'npwp': npwp, 'year': year, 'year_basis': basis,
+        'detail_source': detail_source,
+        'selected_ids_sha256': _resume_digest(selected_ids),
+    }
+    entry = {'job_id': job_id, 'npwp': npwp, 'year': str(year),
+             'detail_source': detail_source,
+             'selected_count': len(selected_ids),
+             'checkpoint_time': os.path.getmtime(folder),
+             'source_identity': identity}
+    return entry, sum(sizes.values())
+
+
+def _validate_resume_scan_budgets(limit, max_candidates, max_bytes, timeout):
+    if type(limit) is not int or limit < 0:
+        raise ValueError('Invalid resume scan limit')
+    if type(max_candidates) is not int or max_candidates < 0:
+        raise ValueError('Invalid resume scan candidate budget')
+    if type(max_bytes) is not int or max_bytes < 0:
+        raise ValueError('Invalid resume scan byte budget')
+    if not isinstance(timeout, (int, float)) or timeout < 0:
+        raise ValueError('Invalid resume scan timeout')
+
+
+def resumable_jobs(root, *, limit=20, check_cancel=lambda: None,
+                   max_candidates=RESUME_SCAN_MAX_CANDIDATES,
+                   max_bytes=RESUME_SCAN_MAX_BYTES,
+                   timeout=RESUME_SCAN_SECONDS):
+    """List private job folders whose saved checkpoints can continue detail capture.
+
+    Newest first. A candidate qualifies only with inventory.json and
+    selection.json, a readable incomplete run.json, no publication seal or
+    recovery, a desktop-scope selection manifest whose inventory hash
+    matches, and a run projection agreeing on scope. Missing or malformed
+    evidence skips the candidate; this scan never raises for one job.
+    Aggregate work is bounded by candidate, byte and time budgets, and
+    ``check_cancel`` is polled between candidates so a background scan can
+    be abandoned promptly.
+    """
+    _validate_resume_scan_budgets(limit, max_candidates, max_bytes, timeout)
+    if limit == 0 or max_candidates == 0 or max_bytes == 0:
+        return []
+    # Deadline starts before enumeration so listing time counts too.
+    deadline = time.monotonic() + float(timeout)
+    try:
+        recent, _ = _job_directories(root, check_cancel=check_cancel,
+                                     deadline=deadline)
+    except (OSError, ValueError, TimeoutError):
+        return []
+    check_cancel()
+    spent = 0
+    found = []
+    inspected = 0
+    for _, job_id, folder in recent:
+        if len(found) >= limit or inspected >= max_candidates:
+            break
+        if time.monotonic() >= deadline:
+            break
+        check_cancel()
+        inspected += 1
+        charge = [0]
+        try:
+            entry, size = _resume_entry(
+                job_id, folder, deadline=deadline,
+                byte_budget=max_bytes - spent, check_cancel=check_cancel,
+                charge=charge)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+            # Deeply nested JSON manifests can raise RecursionError from
+            # json.loads; refuse that candidate instead of aborting the scan.
+            # Refused candidates still charge every byte actually read.
+            pruning.diagnostics.record('operation.failed', level='DEBUG',
+                                       error=error, reason='resume_scan_refused')
+            spent += charge[0]
+            continue
+        spent += charge[0] if charge[0] else size
+        if spent > max_bytes:
+            break
+        found.append(entry)
+    return found
 
 
 def _terminal_status(job, deadline, *, evidence=None):
@@ -324,6 +577,45 @@ def inspect_job_storage(root, keep=pruning.DEFAULT_KEEP_JOBS, *, active_id=None)
         return result
 
 
+def _valid_delete_approvals(approvals):
+    return (
+        isinstance(approvals, tuple) and len(approvals) <= 4096
+        and all(
+            isinstance(pair, tuple) and len(pair) == 2
+            and type(pair[0]) is str and pruning._JOB.fullmatch(pair[0])
+            and type(pair[1]) is str
+            and re.fullmatch('[0-9a-f]{64}', pair[1])
+            for pair in approvals)
+        and len(set(approvals)) == len(approvals)
+        and len({item[0] for item in approvals}) == len(approvals))
+
+
+def _delete_result(removed, incomplete, reasons, report_reasons):
+    result = {'removed': removed, 'incomplete': incomplete}
+    if report_reasons:
+        result['rejected'] = tuple(reasons)
+    return result
+
+
+@contextmanager
+def _source_resume_fence(root, job_id):
+    """Hold the cross-process resume source fence for one deletion target."""
+    fence = pruning.SourceResumeFence(root, job_id)
+    try:
+        fence.acquire()
+    except (RuntimeError, OSError, ValueError):
+        raise _ActiveResume(job_id) from None
+    try:
+        yield fence
+    finally:
+        try:
+            fence.release()
+        except (OSError, ValueError, RuntimeError) as error:
+            pruning.diagnostics.record(
+                'operation.failed', job_id=job_id, level='WARNING',
+                error=error, reason='resume_custody_release')
+
+
 def delete_incomplete_jobs(root, approvals, *, active_id=None,
                            report_reasons=False):
     """Delete only inspected, explicitly selected incomplete job snapshots.
@@ -340,31 +632,18 @@ def delete_incomplete_jobs(root, approvals, *, active_id=None,
     def reject(reason):
         if report_reasons:
             reasons.append(reason)
-    if (not isinstance(approvals, tuple) or len(approvals) > 4096
-            or any(not isinstance(pair, tuple) or len(pair) != 2
-                   or type(pair[0]) is not str or not pruning._JOB.fullmatch(pair[0])
-                   or type(pair[1]) is not str
-                   or not re.fullmatch('[0-9a-f]{64}', pair[1])
-                   for pair in approvals)
-            or len(set(approvals)) != len(approvals)
-            or len({item[0] for item in approvals}) != len(approvals)):
+    if not _valid_delete_approvals(approvals):
         raise ValueError('Invalid manually approved job snapshots')
     if not pruning._windows() or not approvals:
         reject('disabled')
-        result = {'removed': 0, 'incomplete': bool(approvals)}
-        if report_reasons:
-            result['rejected'] = tuple(reasons)
-        return result
+        return _delete_result(0, bool(approvals), reasons, report_reasons)
     removed, incomplete = 0, False
     with pruning._PRUNE_LOCK:
         try:
             entries, global_recovery = _job_directories(root)
             if global_recovery:
                 reject('global_recovery')
-                result = {'removed': 0, 'incomplete': True}
-                if report_reasons:
-                    result['rejected'] = tuple(reasons)
-                return result
+                return _delete_result(0, True, reasons, report_reasons)
             known = {job_id: job for _, job_id, job in entries}
             deadline_global = time.monotonic() + 120
             for job_id, approved_digest in approvals:
@@ -379,7 +658,7 @@ def delete_incomplete_jobs(root, approvals, *, active_id=None,
                 job = known[job_id]
                 try:
                     deadline = min(time.monotonic() + 60, deadline_global)
-                    with DirectoryGuard() as guard:
+                    with _source_resume_fence(root, job_id), DirectoryGuard() as guard:
                         expected = pruning._checked_ancestors(job)
                         guard.include(expected)
                         if (job / pruning.SEAL).exists() or _has_recovery(job):
@@ -418,6 +697,9 @@ def delete_incomplete_jobs(root, approvals, *, active_id=None,
                         _remove_tree(job, expected[job], guard, expected, deadline,
                                      verified_inventory=inventory)
                         removed += 1
+                except _ActiveResume:
+                    incomplete = True
+                    reject('active_resume')
                 except (OSError, ValueError, TypeError, KeyError, RecursionError,
                         TimeoutError, UnicodeError):
                     incomplete = True
@@ -426,7 +708,5 @@ def delete_incomplete_jobs(root, approvals, *, active_id=None,
             incomplete = True
             reject('error')
     failed = removed != len(approvals)
-    result = {'removed': removed, 'incomplete': bool(incomplete or failed)}
-    if report_reasons:
-        result['rejected'] = tuple(reasons)
-    return result
+    return _delete_result(removed, bool(incomplete or failed), reasons,
+                          report_reasons)

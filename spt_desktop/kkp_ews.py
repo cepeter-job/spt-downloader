@@ -31,7 +31,7 @@ from .kkp_monitor import _MAX_CASE_ROWS, read_monitor, write_monitor as _write_m
 from .kkp_plan import TAXES, format_period_label
 from .paths import (EWS_ORIGIN, KKP_EWS_MONITOR, KKP_EWS_OUTPUT_FOLDER, kkp_ews_case_parts,
                     downloads_folder, kkp_ews_output, kkp_ews_scope, safe_taxpayer_name,
-                    reject_windows_device_component)
+                     held_storage_folder, reject_windows_device_component)
 
 
 _MAX_MYTASK_PAGES = 20
@@ -2026,7 +2026,7 @@ def _download_refused_message(code):
 
 
 def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory,
-                requests=None):
+                requests=None, storage_folder=None):
     progress = Progress(job_id, emit)
     guard = _EwsRunGuard(operation='kkp_ews', event='kkp_ews.boundary',
                          job_id=job_id, emit=emit)
@@ -2062,7 +2062,8 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
             inventory = reader.inventory()
             guard.boundary_event('verified')
             guard.boundary = 'metadata'
-            scope = reader.case_scope(downloads_folder(), inventory=inventory)
+            downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
+            scope = reader.case_scope(downloads, inventory=inventory)
             _verify_selected_scope(scope, option)
             guard.boundary_event('verified')
             guard.boundary = 'publication'
@@ -2073,7 +2074,7 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
                 unblock_failed += 1
 
             output, saved, total = collect_ews(
-                case, inventory, reader.save, downloads_folder(), job_id,
+                case, inventory, reader.save, downloads, job_id,
                 check_cancel, progress.kkp_ews, scope=scope, before_publish=browser_scope.close,
                 catalog=load_catalog(root), unblock=unblock, on_unblock_failed=note_unblock_failed,
                 confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
@@ -2101,12 +2102,12 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         guard, progress, job_id, steps,
         cancelled_message='Unduhan KKP EWS dihentikan.',
         blocked_message='Login atau akses kasus EWS belum terverifikasi.',
-        error_message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.',
+        error_message='Unduhan KKP EWS gagal. Periksa akses EWS dan folder penyimpanan.',
         refused_message=_download_refused_message)
 
 
 def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, headless,
-                       playwright_factory, requests=None):
+                       playwright_factory, requests=None, storage_folder=None):
     progress = Progress(job_id, emit)
     guard = _EwsRunGuard(operation='kkp_ews_upload', event='kkp_ews_upload.boundary',
                          job_id=job_id, emit=emit)
@@ -2142,7 +2143,7 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
             inventory = reader.inventory()
             guard.boundary_event('verified')
             guard.boundary = 'metadata'
-            downloads = downloads_folder()
+            downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
             scope = reader.case_scope(downloads, inventory=inventory)
             _verify_selected_scope(scope, option)
             guard.boundary_event('verified')

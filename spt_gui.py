@@ -152,6 +152,7 @@ def _self_test_tools(app, root):
         copy_text('tools.kkp'): app.view.kkp_button,
         copy_text('tools.kkp_ews'): app.view.kkp_ews_button,
         copy_text('tools.kkp_ews_upload'): app.view.kkp_ews_upload_button,
+        copy_text('tools.resume'): app.view.resume_button,
         copy_text('tools.audit_program'): app.view.audit_program_button,
         copy_text('tools.merge_sedotan'): app.view.merge_sedotan_button,
     }
@@ -189,6 +190,13 @@ def _self_test_tools(app, root):
     require(audit_program.state() == 'zoomed', "Audit Program editor can maximize")
     audit_program.state('normal')
     app._close_audit_program()
+    tool_buttons[copy_text('tools.resume')].invoke()
+    root.update_idletasks()
+    resume = app._resume_dialog
+    require(resume is not None and resume.winfo_ismapped()
+            and resume.title() == copy_text('tools.resume.title')
+            and not app.controller.active, "Resume picker opens offline")
+    app._close_resume()
 
 
 def _self_test_settings(app, root, folder):
@@ -202,6 +210,12 @@ def _self_test_settings(app, root, folder):
     require(not any('read-only' in text or 'data perpajakan rahasia' in text
                     for text in main_labels), "private/readonly labels absent")
     widgets = list(_descendants(dialog))
+    require(any(w.winfo_class() == 'TLabelframe'
+                and w.cget('text') == copy_text('settings.storage_folder.label') for w in widgets),
+            "storage folder setting label")
+    require(any(w.winfo_name() == 'storage_folder_path' and w.instate(['readonly'])
+                and w.get() == copy_text('settings.storage_folder.default') for w in widgets),
+            "default Windows Downloads storage folder")
     from spt_desktop.credentials import LOGIN_ORIGIN, ALLOWED_ORIGINS
     origin_selector = any(
         w.winfo_class() == 'TCombobox'

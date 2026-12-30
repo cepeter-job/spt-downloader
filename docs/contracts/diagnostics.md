@@ -47,6 +47,16 @@ These fields are diagnostic evidence, not capture proof: preserve every original
 
 Use only fixed `capture_timeout`, `capture_safety_refusal` or `capture_failed` messages for capture table/panel/view failures and inventory catch. Keep existing PARTIAL/Stop/filter/PDF behavior and later-panel recovery. Diagnostic `error=exception` uses closed type/frame sanitizer; never replace with arbitrary exception class names or serialize exception text. Optional diagnostic root lookup, including RuntimeError and logging OFF, cannot prevent CLI execution. Keep old private checkpoints readable.
 
+The `l3b_native_gate` enum admits the fixed `eta_exceeded` value for the
+measured-throughput early abort and the fixed probe gates `page_budget`,
+`page_size_probe`, `probe_packet` and `probe_projection` for the larger-page
+probe path; every other gate keeps its reviewed name.
+The direct inventory tail records the same fixed failure reasons as before
+(`request_failed`, `request_timeout`, `byte_budget`, `token_expired`,
+`authorization_rejected`, `dgt_code_mismatch`, ...); a checksum
+self-calibration against the portal's own first POST can now refuse direct
+mode with `dgt_code_mismatch` before any direct read is issued.
+
 ## Detail failure reporting
 
 Record only existing fixed capture error categories in run/checkpoint/console messages for detail collection, never external exception text or string conversion. Retain original safe error type/frame diagnostics, cancellation and fatal JSON safety semantics. Keep owned list restoration in same browser module helper, preserving module hooks, request/page identity, operation order and all checks before View. Source-only quality inventories use explicit AST definitions in `scripts/quality_inventory.py`; their counts are not runtime proof.

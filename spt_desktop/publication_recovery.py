@@ -304,12 +304,15 @@ def recover_publication(source, downloads):
 
 def main(argv=None):
     import argparse
-    from .paths import downloads_folder
+    from .paths import downloads_folder, validate_storage_folder
     cli = argparse.ArgumentParser(description='Recover one interrupted desktop publication without browser access.')
     cli.add_argument('--job', required=True, type=Path, help='Original private job folder; do not move or edit its journal')
+    cli.add_argument('--storage-folder', help='Original custom storage root; defaults to Windows Downloads')
     args = cli.parse_args(argv)
     try:
-        target = recover_publication(args.job, downloads_folder())
+        storage = (downloads_folder() if args.storage_folder is None
+                   else validate_storage_folder(args.storage_folder))
+        target = recover_publication(args.job, storage)
     except (OSError, ValueError, RuntimeError) as error:
         cli.exit(1, f'Publication recovery refused: {error}\nKeep the original job, journal and recovery files.\n')
     print(f'Publication recovery verified: {target}')

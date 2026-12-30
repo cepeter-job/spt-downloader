@@ -1,14 +1,16 @@
 """Tk entry point for the offline KKP merge."""
 
+from hashlib import file_digest
 import os
 from pathlib import Path
 import queue
+import stat
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import MergeSedotanStatus
-from .paths import downloads_folder
+from .paths import configured_storage_folder, downloads_folder
 from .runtime import resource_root
 from .ui_copy import copy_text
 from .ui_theme import configure_dialog
@@ -35,6 +37,19 @@ def _confirm_open(root, title, result):
     return messagebox.askyesno(title, copy_text('merge_sedotan.success'), parent=root, default='no')
 
 
+def _existing_output_state(output):
+    try:
+        info = output.lstat()
+        if (not stat.S_ISREG(info.st_mode) or output.is_symlink()
+                or getattr(info, 'st_file_attributes', 0) & 0x400):
+            return None
+        with output.open('rb') as stream:
+            digest = file_digest(stream, 'sha256').hexdigest()
+        return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, digest]
+    except (OSError, ValueError):
+        return None
+
+
 class _SedotanMergeMixin:
     def _cancel_merge_sedotan(self):
         if self._merge_cancel is not None:
@@ -43,8 +58,14 @@ class _SedotanMergeMixin:
     def show_merge_sedotan(self):
         if not self._prepare_tool_scope():
             return
+        try:
+            directory = configured_storage_folder(self.workspace) or downloads_folder()
+        except (OSError, ValueError):
+            messagebox.showerror(copy_text('tools.merge_sedotan'), copy_text('settings.storage_folder.invalid'),
+                                 parent=self.root)
+            return
         scope = filedialog.askdirectory(parent=self.root, title=copy_text('merge_sedotan.scope'),
-                                        initialdir=downloads_folder(), mustexist=True)
+                                        initialdir=directory, mustexist=True)
         if not scope:
             return
         excel = ((copy_text('merge_sedotan.workbook'), '*.xlsx'),)
@@ -54,9 +75,33 @@ class _SedotanMergeMixin:
             filetypes=excel, defaultextension='.xlsx', confirmoverwrite=False)
         if output and self._prepare_tool_scope():
             template = resource_root() / 'resources/sedotan_spt.xlsx'
-            self._start_merge_sedotan(Path(scope), template, Path(output))
+            destination = Path(output)
+            overwrite = False
+            expected_digest = None
+            expected_state = None
+            if destination.exists():
+                # Pin identity, metadata and bytes before the modal confirmation.
+                expected_state = _existing_output_state(destination)
+                if expected_state is None:
+                    messagebox.showerror(copy_text('tools.merge_sedotan'),
+                                         copy_text('merge_sedotan.failed'), parent=self.root)
+                    return
+                expected_digest = expected_state[-1]
+                message = '\n\n'.join((
+                    copy_text('overwrite.help'),
+                    f"{copy_text('overwrite.folder.label')}\n{destination.parent}\n{destination.name}",
+                    copy_text('overwrite.keep_hint'),
+                ))
+                if not messagebox.askyesno(copy_text('overwrite.title'), message,
+                                          parent=self.root, default='no'):
+                    return
+                overwrite = True
+            self._start_merge_sedotan(Path(scope), template, destination,
+                                      overwrite=overwrite, expected_output_digest=expected_digest,
+                                      expected_output_state=expected_state)
 
-    def _start_merge_sedotan(self, scope, template, output):
+    def _start_merge_sedotan(self, scope, template, output, *, overwrite=False,
+                             expected_output_digest=None, expected_output_state=None):
         dialog = tk.Toplevel(self.root)
         dialog.title(copy_text('tools.merge_sedotan'))
         dialog.transient(self.root)
@@ -78,7 +123,10 @@ class _SedotanMergeMixin:
         def run():
             result = MergeSedotanStatus.FAILED
             try:
-                result = self.controller.merge_sedotan(scope, template, output, cancelled=cancelled.is_set)
+                result = self.controller.merge_sedotan(
+                    scope, template, output, cancelled=cancelled.is_set,
+                    overwrite=overwrite, expected_output_digest=expected_output_digest,
+                    expected_output_state=expected_output_state)
             except (OSError, ValueError, RuntimeError):
                 result = MergeSedotanStatus.FAILED
             finally:

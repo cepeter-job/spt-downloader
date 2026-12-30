@@ -21,6 +21,8 @@ COUNT_PARAMETERS = {
     'audit_program.post_confirm_drift': frozenset({'added', 'removed', 'changed'}),
     'audit_program.post_confirm_checklist': frozenset(
         {'incomplete_positions', 'empty_papers', 'empty_borrow'}),
+    'audit_program.post_confirm_detail': frozenset(
+        {'count', 'added', 'removed', 'changed'}),
     'audit_program.post_confirm_lampiran': frozenset({'count'}),
     'audit_program.delete_staged': frozenset({'count'}),
     'worker.kkp_ews.progress': frozenset({'verified', 'total'}),
@@ -28,6 +30,7 @@ COUNT_PARAMETERS = {
     'worker.kkp_ews_upload.partial': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.partial_cancelled': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.partial_uncertain': frozenset({'verified', 'total'}),
+    'worker.kkp_ews_upload.partial_path_unavailable': frozenset({'verified', 'total'}),
     'worker.kkp_ews_upload.controller_uncertain': frozenset({'verified', 'total'}),
 }
 
@@ -65,4 +68,5 @@ DISPLAY_PARAMETERS = {
         'positions'}),
     'audit_program.upload_confirm_body': frozenset({
         'case_url', 'tin', 'taxpayer', 'document_number', 'filename', 'size', 'sha256'}),
+    'resume.prompt_body': frozenset({'job', 'npwp', 'year', 'count'}),
 }

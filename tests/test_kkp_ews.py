@@ -3568,6 +3568,40 @@ def _controller_upload_harness(tmp_path, folder, returncode=None):
     return jobs, controller, process, job, events
 
 
+@pytest.mark.parametrize('status, percent, verified, exit_code', [
+    ('COMPLETE', 100, 2, 0), ('PARTIAL', 75, 1, 2),
+])
+def test_upload_terminal_keeps_remote_outcome_after_storage_replacement(
+        tmp_path, status, percent, verified, exit_code):
+    from spt_desktop.paths import snapshot_storage_folder
+    from spt_desktop.ui_state import begin_export, reduce_export
+
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    folder, _ = _upload_folder(downloads)
+    _, controller, _, _, events = _controller_upload_harness(tmp_path, folder, exit_code)
+    controller._storage_folder = snapshot_storage_folder(controller.root, lambda: downloads)
+    downloads.rename(tmp_path / 'Previous Downloads')
+    downloads.mkdir()
+    controller._enqueue({
+        'job_id': controller.job_id, 'type': 'terminal', 'stage': 'finished', 'status': status,
+        'percent': percent, 'output': str(folder), 'verified': verified, 'total': 2,
+        'message': ('Unggahan KKP EWS selesai.' if status == 'COMPLETE' else
+                    'Status unggahan KKP EWS tidak dapat dipastikan (1/2 terkonfirmasi). '
+                    'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.'),
+    })
+    assert controller.poll() is False
+    final = events[-1]
+    assert final['status'] == status and final['output'] is None
+    assert (final['verified'], final['total']) == (verified, 2)
+    if status == 'PARTIAL':
+        assert 'Jangan unggah ulang' in final['message']
+    state = reduce_export(begin_export(final['job_id'], '0000000000000001', '2025'),
+                          final, controller_active=False,
+                          operation='kkp_ews_upload')
+    assert state.terminal_status == status and state.output is None
+
+
 @pytest.mark.parametrize('verified, percent', [(0, 5), (1, 50)])
 def test_controller_force_stop_without_terminal_preserves_upload_caution(
         tmp_path, monkeypatch, verified, percent):
