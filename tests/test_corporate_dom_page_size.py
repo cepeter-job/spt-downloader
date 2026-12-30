@@ -222,6 +222,15 @@ def test_guarded_500_cap_refuses_unbounded_current_ui_option(page):
         'sizeChanges': [], 'moves': 0, 'size': 1000}
 
 
+def test_detail_cap_50_refuses_unbounded_current_ui_option(page):
+    table = fixture(page, total=601, sizes=(100, 250), selected=100)
+    with pytest.raises(RuntimeError, match='page size'):
+        driver.capture_table(page, table, 1, max_pages=1000, max_page_size=50)
+    assert page.evaluate('({sizeChanges,moves,size})') == {
+        'sizeChanges': [], 'moves': 0, 'size': 100}
+    assert page.locator('.p-dropdown-items').is_hidden()
+
+
 @pytest.mark.parametrize('override', [
     {'component': 'unknown-grid'},
     {'caption': 'OTHER GROUP'},

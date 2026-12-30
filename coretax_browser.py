@@ -777,13 +777,15 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS, *, settle=True):
 
 
 def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
-                       check_cancel=None):
+                       check_cancel=None, enforce_cap=False):
     """Choose the largest inspected option within the caller's bounded limit.
 
     ``deadline`` bounds the several browser RPCs and the click this helper
     issues. ``check_cancel`` gives Stop the same authority here as everywhere
     else: it is checked before every step and before the option click.
-    Callers that pass neither keep the previous unbounded behaviour.
+    Callers that pass neither keep the previous unbounded behaviour. With
+    ``enforce_cap``, detail capture fails closed when no bounded option exists
+    and the current selection remains above the caller's cap.
     """
     def check():
         _check_cancel(check_cancel)
@@ -830,6 +832,15 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
         return True
     else:
         page.keyboard.press('Escape')
+        if enforce_cap:
+            current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
+            check()
+            if not current:
+                raise RuntimeError('Paginator page size label is missing')
+            selected = current.inner_text().strip()
+            check()
+            if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
+                raise RuntimeError('Paginator page size exceeds caller cap')
     return False
 
 
@@ -1415,7 +1426,8 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
     size_started = _diagnostic_clock()
     try:
         maximize_page_size(page, container_handle, max_page_size=max_page_size,
-                           deadline=pre_read_deadline, check_cancel=check_cancel)
+                           deadline=pre_read_deadline, check_cancel=check_cancel,
+                           enforce_cap=True)
     except PlaywrightTimeoutError as exc:
         if observer is not None:
             observer.emit('size_idle_timeout', error=exc)

@@ -23,6 +23,7 @@
 
 - A detail grid with only 10/25 options must use the largest offered size at or below 50.
 - A detail grid currently showing 100 or 500 must be downsized through the inspected dropdown, not by a synthesized request.
+- A detail grid with no option at or below 50 while currently above 50 must fail closed rather than retain the larger page.
 - L3-B JSON probe 100 failure must retain the existing 100 -> 50 -> 10 fallback and rejected-probe evidence.
 - Explicit low-level `capture_table(..., max_page_size=250/500)` tests must keep testing helper behavior.
 - Old inventory checkpoints with saved page sizes must restore their own size; this policy applies to new detail table capture, not list restoration.

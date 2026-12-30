@@ -56,7 +56,7 @@ DETAIL_TABLE_PAGE_SIZE = 50
 
 `_capture_dom_detail()` passes this value as `max_page_size` for every visible detail table. Remove the special L3-B assignment of 500. The L3-B structure check and progress callback remain unchanged.
 
-`maximize_page_size()` retains its existing semantics: choose the largest visible numeric option whose value is at most the caller's cap. If the portal offers only 10 or 25, the collector uses that supported option. It never synthesizes a dropdown choice.
+`maximize_page_size()` retains its existing semantics: choose the largest visible numeric option whose value is at most the caller's cap. If the portal offers only 10 or 25, the collector uses that supported option. It never synthesizes a dropdown choice. If no option at or below the cap exists and the current selection remains above it, detail capture fails closed rather than retaining an unproved larger page.
 
 The low-level `capture_table(max_page_size=...)` helper keeps its existing default of 100 and accepts explicit caps. Production detail capture passes `DETAIL_TABLE_PAGE_SIZE` explicitly. Existing tests for 100/250/500 remain valid because they test helper behavior, not the production detail policy.
 
