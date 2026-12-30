@@ -393,6 +393,55 @@ def test_detail_reset_size_on_retained_size_is_refused_before_snapshot(page):
         'sizeChanges': [], 'moves': 1, 'size': 500, 'at': 0}
 
 
+def test_detail_reset_size_change_without_precheck_is_refused(page, monkeypatch):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        at = 1; draw();
+        const first = document.querySelector('.p-paginator-first');
+        const original = first.onclick;
+        first.onclick = () => { original(); size = 500; at = 0; draw(); };
+    }""")
+    original_guard = driver._table_pilot_guard
+
+    def guard_that_misses_change(container, ordinal, max_page_size, pre_read_deadline,
+                                 check_cancel, passive_rpc_slots, host_cpu_slots, *,
+                                 enforce_selected=False):
+        expired, absence, selected, present = original_guard(
+            container, ordinal, max_page_size, pre_read_deadline, check_cancel,
+            passive_rpc_slots, host_cpu_slots, enforce_selected=enforce_selected)
+        return expired, absence, selected, False
+
+    monkeypatch.setattr(driver, '_table_pilot_guard', guard_that_misses_change)
+    result = capture(page)
+    assert result['sections'][0]['tables'] == []
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 1, 'size': 500, 'at': 0}
+
+
+def test_detail_observed_picker_disappearing_before_initial_read_fails_closed(page, monkeypatch):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    original_guard = driver._table_pilot_guard
+
+    def guard_that_misses_change(container, ordinal, max_page_size, pre_read_deadline,
+                                 check_cancel, passive_rpc_slots, host_cpu_slots, *,
+                                 enforce_selected=False):
+        expired, absence, selected, present = original_guard(
+            container, ordinal, max_page_size, pre_read_deadline, check_cancel,
+            passive_rpc_slots, host_cpu_slots, enforce_selected=enforce_selected)
+        return expired, absence, selected, False
+
+    monkeypatch.setattr(driver, '_table_pilot_guard', guard_that_misses_change)
+    page.evaluate("""() => {
+        document.querySelector('.p-paginator-rpp-options .p-dropdown-label').remove();
+    }""")
+    with pytest.raises(Exception, match='Pinned page size picker disappeared'):
+        driver.capture_table(page, page.locator('table'), 1, 1000,
+                             max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                             pin_ownership=True)
+
+
 def test_detail_static_table_without_paginator_still_captures_rows(page):
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     page.evaluate("""() => {
@@ -410,6 +459,33 @@ def test_detail_static_table_without_paginator_still_captures_rows(page):
     assert table['body_row_count'] == 101
     assert table['source_total'] == 101
     assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(101)] + [['TOTAL', '0']]
+
+
+def test_detail_static_table_without_picker_supplied_callback(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        document.querySelector('.p-paginator').remove();
+        window.draw = () => {
+            document.querySelector('tbody').innerHTML = Array.from(
+              {length: total}, (_, i) => '<tr><td>' + String(Math.floor(i / 2) + 1) +
+              '</td><td>0</td></tr>').join('');
+        };
+        window.draw();
+    }""")
+    table = driver.capture_table(page, page.locator('table'), 1, 1000,
+                                 max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                                 check_cancel=lambda: None, pin_ownership=True)
+    assert table['complete']
+    assert table['body_row_count'] == 101
+
+
+def test_detail_picker_table_omitted_callback_keeps_rows(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    table = driver.capture_table(page, page.locator('table'), 1, 1000,
+                                 max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                                 pin_ownership=True)
+    assert table['complete']
+    assert table['body_row_count'] == 101
 
 
 @pytest.mark.parametrize('override', [
