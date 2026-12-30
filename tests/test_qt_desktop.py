@@ -78,6 +78,53 @@ def test_case_and_year_gate_downloads(qt):
         window.close()
 
 
+def test_workspace_scope_summary_and_change_controls(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    window = WorkspaceWindow({'cases': lambda: None, 'spt': lambda: None}, lambda *_: None)
+    try:
+        window.show()
+        qt.processEvents()
+        assert window.case_picker.isVisible()
+        window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025',))],
+                         partial=False, selected_case='SYN-A', year='2025')
+        qt.processEvents()
+        assert window.scope_summary.text() == 'PT Contoh Fiktif · 2025'
+        assert not window.case_picker.isVisible()
+        window.change_scope.click()
+        assert window.case_picker.isVisible()
+        assert window.year_picker.isVisible()
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        assert not window.change_scope.isEnabled()
+        assert not window.case_picker.isEnabled()
+    finally:
+        window.close()
+
+
+def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    window = WorkspaceWindow({'open': lambda: None, 'spt': lambda: None}, lambda *_: None)
+    try:
+        window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025', '2024'))],
+                         partial=False, selected_case='SYN-A', year='2025')
+        generation = window.results_generation
+        window.set_results(tmp_path, {'spt': 'complete'}, generation=generation)
+        assert window.open_button.isEnabled()
+        assert window.copy_path.isEnabled()
+        window.copy_path.click()
+        assert qt.clipboard().text() == str(tmp_path)
+        window.change_scope.click()
+        window.year_picker.setCurrentText('2024')
+        window.set_results(tmp_path, {'spt': 'complete'}, generation=generation)
+        assert not window.open_button.isEnabled()
+        assert not window.copy_path.isEnabled()
+        assert window.output_path.text() == 'Folder hasil belum terverifikasi'
+    finally:
+        qt.clipboard().clear()
+        window.close()
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':
