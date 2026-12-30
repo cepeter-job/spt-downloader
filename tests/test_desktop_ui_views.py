@@ -11,6 +11,70 @@ def widgets(root):
         yield from widgets(child)
 
 
+def test_design_b_view_requires_selected_scope_and_keeps_stop_available(shell):
+    from spt_desktop.workspace_view import WorkspaceView
+
+    root, legacy, calls = shell
+    actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+               'audit_program', 'merge_sedotan', 'upload', 'open', 'stop')
+    handlers = {action: lambda key=action: calls.append(key) for action in actions}
+    view = WorkspaceView(root, handlers, lambda case, year: calls.append((case, year)))
+    legacy.pack_forget()
+    view.pack(fill='both', expand=True)
+    root.update()
+    view.set_cases([('CASE-1', 'Synthetic WP | CASE-1', ('2025',))], partial=True)
+    assert view.year.get() == ''
+    assert view.download_buttons['spt'].instate(['disabled'])
+    view.case_picker.current(0)
+    view.case_picker.event_generate('<<ComboboxSelected>>')
+    assert view.year.get() == ''
+    assert calls[-1] == ('CASE-1', '')
+    view.year.set('2025')
+    view.year_picker.event_generate('<<ComboboxSelected>>')
+    assert calls[-1] == ('CASE-1', '2025')
+    view.set_job_state(active=True, scoped=True, stopping=False)
+    assert view.download_buttons['spt'].instate(['disabled'])
+    view.stop_button.invoke()
+    assert calls[-1] == 'stop'
+
+
+def test_design_b_scope_change_refuses_delayed_result(shell):
+    from spt_desktop.workspace_view import WorkspaceView
+
+    root, legacy, _ = shell
+    actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+               'audit_program', 'merge_sedotan', 'upload', 'open', 'stop')
+    view = WorkspaceView(root, dict.fromkeys(actions, lambda: None), lambda case, year: None)
+    legacy.pack_forget()
+    view.pack()
+    root.update()
+    cases = [('A', 'Synthetic A', ()), ('B', 'Synthetic B', ())]
+    view.set_cases(cases, partial=False, selected_case='A', year='2025')
+    view.set_job_state(active=False, scoped=True, stopping=False)
+    generation = view.results_generation
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'}, generation=generation)
+    assert view.open_button.instate(['!disabled'])
+
+    view.case_picker.current(1)
+    view.case_picker.event_generate('<<ComboboxSelected>>')
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'})
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'}, generation=generation)
+    view.set_results('Synthetic A/2025', {'spt': 'receipt'}, generation=view.results_generation)
+    assert view.year.get() == ''
+    assert view.download_buttons['spt'].instate(['disabled'])
+    assert view.open_button.instate(['disabled'])
+    assert view.badges['spt'].cget('text') == copy_text('workspace.result.unverified')
+
+    view.set_cases(cases, partial=False, selected_case='B', year='2025')
+    view.set_job_state(active=False, scoped=True, stopping=False)
+    view.set_results('Synthetic B/2025', {'spt': 'receipt'}, generation=view.results_generation)
+    assert view.open_button.instate(['!disabled'])
+    view.set_cases(cases[:1], partial=False)
+    view.set_results('Synthetic B/2025', {'spt': 'receipt'})
+    assert view.open_button.instate(['disabled'])
+    assert view.download_buttons['spt'].instate(['disabled'])
+
+
 def settle(root):
     import tkinter as tk
     finished = tk.BooleanVar(root)

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - Parses only the checked-in developer catalog.
 
 import pytest
 
@@ -17,20 +17,19 @@ def test_xml_catalog_matches_active_source_view():
 
 
 def test_catalog_capacity_covers_reviewed_entries():
-    source_entries = ET.parse(CATALOG_FILE).getroot().findall('string')  # nosec B314 - reviewed fixture
-    strings = load_strings()
-
-    assert list(strings) == [entry.attrib['id'] for entry in source_entries]
+    entries = ET.parse(CATALOG_FILE).getroot().findall('string')  # nosec B314 - Reviewed fixture.
+    assert list(load_strings()) == [entry.attrib['id'] for entry in entries]
 
 
-def test_source_loader_and_compiler_reject_a_catalog_over_capacity(tmp_path):
-    from spt_desktop.ui_text_xml import _MAX_ENTRIES
+def test_loader_and_compiler_reject_catalog_over_capacity(tmp_path):
+    from spt_desktop.ui_text_xml import _MAX_BYTES, _MAX_ENTRIES
 
     source = CATALOG_FILE.read_text(encoding='utf-8')
-    count = _MAX_ENTRIES - len(load_strings()) + 1
-    extra = ''.join(f'<string id="synthetic.extra.{index}">Test</string>' for index in range(count))
+    excess = _MAX_ENTRIES - len(load_strings()) + 1
+    extra = ''.join(f'<string id="synthetic.extra.{index}">Test</string>' for index in range(excess))
     oversized = tmp_path / 'oversized.xml'
     oversized.write_text(source.replace('</resources>', extra + '</resources>'), encoding='utf-8')
+    assert oversized.stat().st_size <= _MAX_BYTES
     target = tmp_path / 'generated.py'
 
     with pytest.raises(ValueError, match='Invalid UI XML element'):
