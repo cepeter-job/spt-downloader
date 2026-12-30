@@ -83,7 +83,7 @@ MESSAGES = {
         'Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.', (), False),
     "kkp_ews.error": MessageSpec(
         "worker.kkp_ews.error", 'terminal', 'finished', 'ERROR', "kkp_ews", 'none',
-        'Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.', (), False),
+        'Unduhan KKP EWS gagal. Periksa akses EWS dan folder penyimpanan.', (), False),
     "kkp_ews.controller_error": MessageSpec(
         "worker.kkp_ews.controller_error", 'terminal', '*', 'ERROR', "kkp_ews", 'none',
         'Worker berakhir tanpa hasil KKP EWS terverifikasi.', (), True),
@@ -111,6 +111,18 @@ MESSAGES = {
     "kkp_ews_upload.complete": MessageSpec(
         "worker.kkp_ews_upload.complete", 'terminal', 'finished', 'COMPLETE', "kkp_ews_upload", 'present',
         'Unggahan KKP EWS selesai.', (), False),
+    "kkp_ews_upload.complete_path_unavailable": MessageSpec(
+        "worker.kkp_ews_upload.complete_path_unavailable", 'terminal', 'finished', 'COMPLETE', "kkp_ews_upload", 'none',
+        'Unggahan KKP EWS selesai. Folder lokal tidak dapat diverifikasi.', (), True),
+    "kkp_ews_upload.partial_path_unavailable": MessageSpec(
+        "worker.kkp_ews_upload.partial_path_unavailable", 'terminal', '*', 'PARTIAL', "kkp_ews_upload", 'none',
+        'Status unggahan KKP EWS belum tuntas ({verified}/{total} terkonfirmasi). '
+        'Folder lokal tidak dapat diverifikasi. '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.', ('verified', 'total'), True),
+    "kkp_ews_upload.unconfirmed_path_unavailable": MessageSpec(
+        "worker.kkp_ews_upload.unconfirmed_path_unavailable", 'terminal', '*', 'PARTIAL', "kkp_ews_upload", 'none',
+        'Folder lokal tidak dapat diverifikasi. '
+        'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.', (), True),
     "kkp_ews_upload.partial": MessageSpec(
         "worker.kkp_ews_upload.partial", 'terminal', 'finished', 'PARTIAL', "kkp_ews_upload", 'present',
         'Sebagian KKP EWS sudah terunggah ({verified}/{total}), tetapi sebagian gagal. Periksa status EWS.',
@@ -333,7 +345,7 @@ MESSAGES = {
         "Checkpoint faktur tidak dapat diperbarui.", (), False),
     "terminal.faktur_error": MessageSpec(
         "worker.terminal.faktur_error", "terminal", "finished", "ERROR", "faktur", "none",
-        "Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.", (), False),
+        "Unduhan detail faktur gagal. Periksa akses Appportal dan folder penyimpanan.", (), False),
     "terminal.start_permission": MessageSpec(
         "worker.terminal.start_permission", "terminal", "finished", "BLOCKED", "*", "none",
         "Worker tidak menerima izin mulai dari GUI.", (), False),
@@ -463,6 +475,12 @@ MESSAGES = {
     "controller.setup_failed": MessageSpec(
         "worker.controller.setup_failed", "terminal", "*", "ERROR", "*", "none",
         "Persiapan gagal. Periksa koneksi/proxy, izin workspace, dan kelengkapan resource aplikasi; coba lagi.", (), True),
+    "controller.storage_folder_unavailable": MessageSpec(
+        "settings.storage_folder.unavailable", "terminal", "*", "ERROR", "*", "none",
+        "Folder penyimpanan tidak tersedia. Periksa Pengaturan.", (), True),
+    "controller.start_frame_too_long": MessageSpec(
+        "settings.storage_folder.start_frame_too_long", "terminal", "*", "ERROR", "*", "none",
+        "Data untuk memulai pekerjaan terlalu panjang.", (), True),
     "controller.cancelled": MessageSpec(
         "worker.controller.cancelled", "terminal", "*", "CANCELLED", "*", "none",
         "Dihentikan. Checkpoint lokal dipertahankan.", (), True),

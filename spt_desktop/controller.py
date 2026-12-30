@@ -13,9 +13,11 @@ from . import MergeSedotanStatus, diagnostics
 from .event_messages import annotate_message, valid_message_code
 from .windows import ProcessJob
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDER,
-                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, downloads_folder,
-                    kkp_ews_case_parts, valid_kkp_ews_output)
-from .interaction import REQUEST_OPERATIONS, consume_my_cases_result, read_message, select_records, write_reply
+                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, StorageFolderError,
+                    downloads_folder, held_storage_folder, kkp_ews_case_parts, publication_folder,
+                    snapshot_storage_folder, valid_kkp_ews_output)
+from .interaction import (REQUEST_OPERATIONS, START_FRAME_LIMIT, consume_my_cases_result,
+                          read_message, select_records, write_reply)
 from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
@@ -451,6 +453,44 @@ def _reset_operation_state(controller, operation, start_payload):
     controller._kkp_total = None
 
 
+def _worker_start_item(job_id, start_payload, storage_folder, *, cancelled):
+    command = 'stop' if cancelled else 'start'
+    item = {'command': command, 'job_id': job_id}
+    if command == 'start':
+        if start_payload is not None:
+            item['payload'] = start_payload
+        if storage_folder is not None:
+            item['storage_folder'] = storage_folder
+    return item
+
+
+class StartFrameError(ValueError):
+    """The private worker start packet exceeds the supported size."""
+
+
+def _encode_start_frame(item):
+    frame = json.dumps(item, ensure_ascii=False, separators=(',', ':')) + '\n'
+    if len(frame.encode('utf-8')) > START_FRAME_LIMIT:
+        raise StartFrameError('Data untuk memulai pekerjaan terlalu panjang.')
+    return frame
+
+
+def _prepare_error(job_id, operation, error, *, cancelled):
+    if cancelled:
+        message = 'Persiapan dibatalkan.'
+    elif isinstance(error, StorageFolderError):
+        message = 'Folder penyimpanan tidak tersedia. Periksa Pengaturan.'
+    elif isinstance(error, StartFrameError):
+        message = 'Data untuk memulai pekerjaan terlalu panjang.'
+    else:
+        message = ('Persiapan gagal. Periksa koneksi/proxy, izin workspace, '
+                   'dan kelengkapan resource aplikasi; coba lagi.')
+    return annotate_message({
+        'job_id': job_id, 'type': 'terminal', 'status': 'CANCELLED' if cancelled else 'ERROR',
+        'percent': 0, 'output': None, 'message': message,
+    }, operation, local=True)
+
+
 _RESUME_IDENTITY_KEYS = frozenset({
     'folder', 'inventory_sha256', 'selection_sha256', 'npwp', 'year',
     'year_basis', 'detail_source', 'selected_ids_sha256'})
@@ -543,7 +583,6 @@ class _JobLaunchMixin:
         if not isinstance(account, str) or len(account) > 256 or '\0' in account or (account and not account.strip()):
             raise ValueError('Akun login tidak valid.')
         payload = {'input': config, 'account': account}
-        # Leave room for the command and job ID within the worker's 8192-byte frame.
         if len(json.dumps(payload)) > 8000:
             raise ValueError('Batch Kertas Kerja belum dapat dimulai.')
         return self._start_worker(['--kkp'], browser, headless, 'kkp', start_payload=payload)
@@ -606,6 +645,7 @@ class _JobLaunchMixin:
     def _start_worker(self,arguments,browser,headless,operation,*,start_payload=None):
         if browser not in ('msedge','chrome'):raise ValueError('Browser tidak valid.')
         self._prepare_operation_state(operation, start_payload)
+        self._storage_folder = None
         self.job_id=uuid.uuid4().hex
         self.active=True
         self._preparing=True
@@ -626,10 +666,13 @@ class _JobLaunchMixin:
                                            operation, local=True))
         def prepare():
             try:
+                if operation in ('export', 'faktur', 'kkp_ews', 'kkp_ews_upload'):
+                    self._storage_folder = snapshot_storage_folder(self.root, downloads_folder)
+                start_frame = _encode_start_frame(
+                    _worker_start_item(job_id, start_payload, self._storage_folder, cancelled=False))
                 with diagnostics.job_context(job_id):
                     reap_profiles(self.root)
-                    # Shared runtime preparation is serialized against the
-                    # resume reader; the wait honors Stop.
+                    # The shared runtime lock serializes preparation and honors Stop.
                     if not _acquire_runtime_prepare(self._cancel.is_set):
                         raise SetupCancelled('Persiapan dibatalkan.')
                     try:
@@ -681,19 +724,14 @@ class _JobLaunchMixin:
                     reader.start()
                 # Stop dapat tiba selama persiapan runtime; izin mulai yang
                 # terlambat tidak boleh menghidupkan kembali pekerjaan itu.
-                command='stop' if self._cancel.is_set() else 'start'
-                start_item = {'command': command, 'job_id': job_id}
-                if command == 'start' and start_payload is not None:
-                    start_item['payload'] = start_payload
-                process.stdin.write(json.dumps(start_item)+'\n')
+                command = 'stop' if self._cancel.is_set() else 'start'
+                process.stdin.write(start_frame if command == 'start' else _encode_start_frame(
+                    _worker_start_item(job_id, None, None, cancelled=True)))
                 process.stdin.flush()
                 diagnostics.record('worker.authorized', job_id=job_id, kind=command)
             except Exception as error:
                 diagnostics.record('operation.failed', job_id=job_id, phase='runtime', level='ERROR', error=error)
-                cancelled=self._cancel.is_set()
-                self._enqueue(annotate_message({'job_id':job_id,'type':'terminal','status':'CANCELLED' if cancelled else 'ERROR',
-                    'percent':0,'output':None,'message':'Persiapan dibatalkan.' if cancelled else 'Persiapan gagal. Periksa koneksi/proxy, izin workspace, dan kelengkapan resource aplikasi; coba lagi.'},
-                    operation, local=True))
+                self._enqueue(_prepare_error(job_id, operation, error, cancelled=self._cancel.is_set()))
             finally:self._preparing=False
         self._prepare_thread=threading.Thread(target=prepare,daemon=True)
         self._prepare_thread.start()
@@ -995,7 +1033,7 @@ class _JobConsentMixin:
         elif set(payload)!={'overwrite'} or type(payload['overwrite']) is not bool:
             raise ValueError('Invalid overwrite response')
         if not self._request_active(job_id,kind,request_id):return False
-        write_reply(self.root/'jobs'/job_id,job_id,request_id,payload)
+        _write_consent_reply(self, kind, job_id, request_id, payload)
         if not self._request_active(job_id,kind,request_id):return False
         # Consume before signalling: repeated callbacks cannot authorize a second answer.
         self._pending_request=None
@@ -1024,27 +1062,51 @@ class _JobConsentMixin:
         return True
 
 
+def _write_consent_reply(controller, kind, job_id, request_id, payload):
+    storage = getattr(controller, '_storage_folder', None)
+    if storage is not None and kind in ('overwrite', 'upload'):
+        publication_folder(controller.root, storage, downloads_folder)
+    write_reply(controller.root / 'jobs' / job_id, job_id, request_id, payload)
+
+
+def _upload_without_local_folder(event):
+    if event['status'] == 'COMPLETE':
+        message = 'Unggahan KKP EWS selesai. Folder lokal tidak dapat diverifikasi.'
+    else:
+        message = ('Folder lokal tidak dapat diverifikasi. '
+                   'Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.')
+        if counts := _upload_counts(event):
+            verified, total = counts
+            message = f'Status unggahan KKP EWS belum tuntas ({verified}/{total} terkonfirmasi). {message}'
+    return annotate_message({**event, 'output': None, 'message': message, 'message_code': None},
+                            'kkp_ews_upload', local=True)
+
+
 def _validated_terminal_output(controller, event):
     if not event.get('output'):
         return event
     try:
-        path = Path(event['output'])
-        output = path if controller.operation == 'kkp_ews' else path.resolve()
-        downloads = downloads_folder().resolve()
-        if controller.operation == 'faktur':
-            valid = (_valid_faktur_output(output, downloads, controller.job_id, controller._faktur_scope)
-                     and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
-        elif controller.operation == 'kkp_ews':
-            valid = valid_kkp_ews_output(output, downloads, controller.job_id)
-        elif controller.operation == 'kkp_ews_upload':
-            valid = (getattr(controller, '_kkp_ews_folder', None) is not None
-                     and output.is_dir() and output.resolve() == controller._kkp_ews_folder)
-        else:
-            valid = (output.is_dir() and output.is_relative_to(downloads)
-                     and (output/'resume.xlsx').is_file())
+        storage = getattr(controller, '_storage_folder', None)
+        with held_storage_folder(controller.root, storage, downloads_folder) as folder:
+            downloads = folder.resolve()
+            path = Path(event['output'])
+            output = path if controller.operation == 'kkp_ews' else path.resolve()
+            if controller.operation == 'faktur':
+                valid = (_valid_faktur_output(output, downloads, controller.job_id, controller._faktur_scope)
+                         and (event['status'] != 'COMPLETE' or (output / FAKTUR_WORKBOOK_NAME).is_file()))
+            elif controller.operation == 'kkp_ews':
+                valid = valid_kkp_ews_output(output, downloads, controller.job_id)
+            elif controller.operation == 'kkp_ews_upload':
+                valid = (getattr(controller, '_kkp_ews_folder', None) is not None
+                         and output.is_dir() and output == controller._kkp_ews_folder)
+            else:
+                valid = (output.is_dir() and output.is_relative_to(downloads)
+                         and (output/'resume.xlsx').is_file())
     except (OSError, ValueError):
         valid = False
     if not valid:
+        if controller.operation == 'kkp_ews_upload' and event['status'] in ('COMPLETE', 'PARTIAL'):
+            return _upload_without_local_folder(event)
         return annotate_message({**event,'status':'ERROR','percent':min(99,controller._percent),'output':None,
                'message':'Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.'}, controller.operation, local=True)
     return event

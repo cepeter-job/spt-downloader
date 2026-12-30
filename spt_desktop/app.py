@@ -26,7 +26,7 @@ from .app_sedotan_kkp import _SedotanMergeMixin
 from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
                           preview_published_jobs, prune_published_jobs)
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs, resumable_jobs
-from .paths import downloads_folder
+from .paths import StorageFolderError, downloads_folder, validate_storage_folder
 from .build_info import read_build_info
 from .kkp_catalog import load_catalog as load_kkp_catalog
 from .kkp_plan import preview_digest
@@ -49,7 +49,8 @@ UPDATE_FOLDER_URL = ('https://kemenkeu-my.sharepoint.com/my?'
 
 #punto ami priyono
 
-DEFAULTS={'browser':'msedge','headless':True,'login_origin':LOGIN_ORIGIN,'identifier':'','detail_source':'json-first','keep_jobs':DEFAULT_KEEP_JOBS}
+DEFAULTS={'browser':'msedge','headless':True,'login_origin':LOGIN_ORIGIN,'identifier':'','detail_source':'json-first',
+          'keep_jobs':DEFAULT_KEEP_JOBS,'storage_folder':''}
 DETAIL_SOURCE_LABELS={'dom':copy_text('main.source.label.dom'),'json-first':copy_text('main.source.label.json.hybrid.pilot')}
 
 
@@ -191,6 +192,8 @@ def load_preferences(root):
         result['detail_source']=data['detail_source']
     if type(data.get('keep_jobs')) is int and 0 <= data['keep_jobs'] <= 100:
         result['keep_jobs']=data['keep_jobs']
+    if isinstance(data.get('storage_folder'), str):
+        result['storage_folder'] = data['storage_folder']
     return result
 
 
@@ -205,6 +208,8 @@ def save_preferences(root,data):
         raise ValueError('Preferensi browser/origin tidak valid.')
     if type(allowed['headless']) is not bool or not isinstance(allowed['identifier'],str):
         raise ValueError('Preferensi tidak valid.')
+    if not isinstance(allowed['storage_folder'], str):
+        raise ValueError('Preferensi tidak valid.')
     root=Path(root)
     root.mkdir(parents=True,exist_ok=True)
     temporary=root/'preferences.tmp'
@@ -212,20 +217,28 @@ def save_preferences(root,data):
     temporary.replace(root/'preferences.json')
 
 
-def _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier):
+def _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier, storage_folder):
     mode = next(key for key, label in DETAIL_SOURCE_LABELS.items() if label == detail_source.get())
     count = keep_jobs.get()
     parsed = int(count) if re.fullmatch(r'[0-9]{1,3}', count) else count
     return {'browser': browser.get(), 'headless': hidden.get(), 'login_origin': LOGIN_ORIGIN,
-            'identifier': identifier.get(), 'detail_source': mode, 'keep_jobs': parsed}
+            'identifier': identifier.get(), 'detail_source': mode, 'keep_jobs': parsed,
+            'storage_folder': storage_folder.get()}
 
 
 def _settings_validation_message(error):
     """Keep CLI-only mode errors distinct from unrelated settings errors."""
+    if isinstance(error, StorageFolderError):
+        return copy_text('settings.storage_folder.invalid')
     key = ('settings.dialog.body.sumber.detail.hanya.cli'
            if isinstance(error, UnsupportedDesktopDetailSourceError)
            else 'settings.dialog.body.periksa.akun.password.dan.jumlah')
     return copy_text(key)
+
+
+def _validate_changed_storage_folder(value, app):
+    if value and value != app.preferences['storage_folder']:
+        validate_storage_folder(value, app.workspace)
 
 
 def _event_display_message(event, operation):
@@ -2860,13 +2873,44 @@ class _OverwriteDialogMixin:
 
 
 class _SettingsWidgetsMixin:
+    def _storage_folder_widgets(self, frame, dialog):
+        setting = tk.StringVar(dialog, value=self.preferences['storage_folder'])
+        display = tk.StringVar(dialog)
+
+        def reflect(*_):
+            display.set(setting.get() or copy_text('settings.storage_folder.default'))
+
+        def choose():
+            try:
+                initial = setting.get() or str(downloads_folder())
+            except OSError:
+                initial = ''
+            selected = filedialog.askdirectory(parent=dialog, initialdir=initial, mustexist=True,
+                                               title=copy_text('settings.storage_folder.label'))
+            if selected:
+                setting.set(selected)
+
+        group = ttk.LabelFrame(frame, text=copy_text('settings.storage_folder.label'), padding=10)
+        group.grid(row=12, column=0, columnspan=2, sticky='ew', pady=(8, 4))
+        group.columnconfigure(0, weight=1)
+        path = ttk.Entry(group, name='storage_folder_path', textvariable=display, state='readonly')
+        path.grid(row=0, column=0, sticky='ew', padx=(0, 8))
+        pick = ttk.Button(group, text=copy_text('settings.storage_folder.choose'), command=choose)
+        pick.grid(row=0, column=1, padx=(0, 8))
+        reset = ttk.Button(group, text=copy_text('settings.storage_folder.reset'), command=lambda: setting.set(''))
+        reset.grid(row=0, column=2)
+        ttk.Label(group, text=copy_text('settings.storage_folder.help'), wraplength=520).grid(
+            row=1, column=0, columnspan=3, sticky='w', pady=(5, 0))
+        reflect()
+        return setting, setting.trace_add('write', reflect), (pick, reset)
+
     def _settings_dialog_widgets(self):
         dialog=tk.Toplevel(self.root)
         dialog.title(copy_text('settings.window.title.pengaturan.spt.downloader'))
         self._settings_dialog=dialog
         dialog.transient(self.root)
         dialog.grab_set()
-        frame=ttk.Frame(dialog,padding=20)
+        frame=ttk.Frame(dialog,padding=(20, 12))
         frame.pack(fill='both',expand=True)
         frame.columnconfigure(1,weight=1)
         identifier=tk.StringVar(dialog,value=self.preferences['identifier'])
@@ -2891,19 +2935,20 @@ class _SettingsWidgetsMixin:
                   (copy_text('settings.field.label.jumlah.cache.job.0.nonaktif'),ttk.Spinbox(frame,from_=0,to=100,
                     textvariable=keep_jobs,width=8))]
         for row,(label,widget) in enumerate(controls):
-            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=5)
-            widget.grid(row=row,column=1,sticky='ew',pady=5)
+            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=2)
+            widget.grid(row=row,column=1,sticky='ew',pady=2)
         ttk.Label(frame,text=copy_text('settings.appportal.shared_password'),wraplength=520).grid(
             row=6,column=0,columnspan=2,sticky='w',pady=5)
         hidden_button=ttk.Checkbutton(frame,text=copy_text('settings.background.label'),variable=hidden)
-        hidden_button.grid(row=7,column=0,sticky='w',pady=8)
-        ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=8)
+        hidden_button.grid(row=7,column=0,sticky='w',pady=4)
+        ttk.Label(frame,text=copy_text('settings.widget.login.otomatis.melalui.satu.kemenkeu'),wraplength=520).grid(row=8,column=0,columnspan=2,sticky='w',pady=4)
         buttons=ttk.Frame(frame)
-        buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=8)
-        ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=8)
+        buttons.grid(row=9,column=0,columnspan=2,sticky='w',pady=4)
+        ttk.Label(frame,textvariable=self._credential_status,wraplength=520).grid(row=10,column=0,columnspan=2,sticky='w',pady=4)
         ttk.Button(frame, text=copy_text('settings.widget.buka.folder.log'), command=self.open_logs).grid(row=11,column=0,columnspan=2,sticky='w',pady=(4,0))
+        folder, folder_trace, folder_buttons = self._storage_folder_widgets(frame, dialog)
         storage_frame=ttk.LabelFrame(frame, text=copy_text('settings.widget.dashboard.penyimpanan.job'), padding=10)
-        storage_frame.grid(row=12,column=0,columnspan=2,sticky='ew',pady=(12,4))
+        storage_frame.grid(row=13,column=0,columnspan=2,sticky='ew',pady=(8,4))
         self._storage_vars={
             name:tk.StringVar(dialog, value=copy_text('settings.storage.unavailable'))
             for name in ('total','complete','partial','failed','protected','retained','oversized','size')}
@@ -2912,7 +2957,7 @@ class _SettingsWidgetsMixin:
                 ('partial',copy_text('settings.storage.label.partial')),('failed',copy_text('settings.storage.label.gagal.dibatalkan')),
                 ('protected',copy_text('settings.storage.label.protected.auto.clean')),('size',copy_text('settings.storage.label.ruang.data.privat')),
                 ('retained',copy_text('settings.storage.label.retained')),('oversized',copy_text('settings.storage.label.oversized')))):
-            cell=ttk.Frame(storage_frame, padding=(8,4))
+            cell=ttk.Frame(storage_frame, padding=(8,2))
             cell.grid(row=index // 3,column=index % 3,sticky='w',padx=(0,12))
             ttk.Label(cell,text=caption).pack(anchor='w')
             ttk.Label(cell,textvariable=self._storage_vars[key]).pack(anchor='w')
@@ -2926,7 +2971,7 @@ class _SettingsWidgetsMixin:
         self._paint_storage()
         return (dialog, identifier, password, appportal_account, appportal_user, browser, hidden,
                 detail_source, keep_jobs, controls, hidden_button, buttons, storage_actions,
-                storage_refresh_button)
+                storage_refresh_button, folder, folder_trace, folder_buttons)
 
 
 def _settings_finish_close(app, traces, password, dialog, shutdown_request):
@@ -2965,8 +3010,8 @@ class _SettingsDialogMixin:
             return None
         (dialog, identifier, password, appportal_account, appportal_user, browser, hidden,
          detail_source, keep_jobs, controls, hidden_button, buttons, storage_actions,
-         storage_refresh_button) = self._settings_dialog_widgets()
-        traces=[]
+         storage_refresh_button, folder, folder_trace, folder_buttons) = self._settings_dialog_widgets()
+        traces=[(folder, folder_trace)]
         decision_dialog = None
         pending_preferences = False
         credential_account = self.preferences['identifier']
@@ -2974,14 +3019,14 @@ class _SettingsDialogMixin:
         credential_action = None
         shutdown_request = None
         def selected():
-            return _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier)
+            return _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier, folder)
         def dirty():
             return (pending_preferences or bool(password.get())
                     or appportal_user.get() != appportal_account or selected()!=self.preferences)
         def refresh(*args,preserve_status=False):
             active=self.controller.active
             for widget in [w for _,w in controls]+[hidden_button,save_button,remove_button,
-                    prune_button,incomplete_button,storage_refresh_button]:
+                    prune_button,incomplete_button,storage_refresh_button,*folder_buttons]:
                 widget.state(['disabled' if active or self._manual_prune_busy else '!disabled'])
             if not active and not preserve_status:
                 self._credential_status.set((copy_text('settings.status.perubahan.belum.disimpan.pilih.simpan') if dirty() else copy_text('settings.status.akun.tersimpan.dipakai.saat.mulai')))
@@ -3049,6 +3094,8 @@ class _SettingsDialogMixin:
             nonlocal pending_preferences, credential_account, credential_changed, credential_action, appportal_account
             if self.controller.active or self._manual_prune_busy:return False
             try:
+                preferences = selected()
+                _validate_changed_storage_folder(preferences['storage_folder'], self)
                 appportal_username = appportal_user.get()
                 appportal_changed = appportal_username != appportal_account
                 if appportal_changed and (not appportal_username.strip() or '\0' in appportal_username):
@@ -3069,7 +3116,6 @@ class _SettingsDialogMixin:
                     appportal_account = appportal_username
                     credential_changed = pending_preferences = True
                     credential_action = 'appportal_saved'
-                preferences=selected()
                 save_preferences(self.workspace,preferences)
                 _apply_saved_preferences(self, preferences)
                 if self._owns_controller:
@@ -3145,7 +3191,7 @@ class _SettingsDialogMixin:
         ttk.Button(buttons,text=copy_text('settings.widget.tutup'),command=close).pack(side='left')
         self._settings_close=close
         self._settings_refresh=refresh
-        for variable in (identifier,password,appportal_user,browser,hidden,detail_source,keep_jobs):
+        for variable in (identifier,password,appportal_user,browser,hidden,detail_source,keep_jobs,folder):
             traces.append((variable,variable.trace_add('write',refresh)))
         dialog.protocol('WM_DELETE_WINDOW',close)
         dialog.bind('<Escape>',lambda e:close())

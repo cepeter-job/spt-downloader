@@ -153,12 +153,24 @@ def test_resume_refuses_folder_without_selection_manifest(tmp_path, monkeypatch,
     assert not (root / 'jobs' / 'resumed-job').exists()
 
 
-def test_resume_uses_saved_detail_source_and_skips_selection_request(tmp_path, monkeypatch):
+@pytest.mark.parametrize('custom_storage', [False, True])
+def test_resume_uses_saved_detail_source_and_skips_selection_request(tmp_path, monkeypatch, custom_storage):
     from spt_desktop import worker
+    from spt_desktop.app import save_preferences
+    from spt_desktop.paths import snapshot_storage_folder
 
     root = tmp_path / 'workspace'
     folder, _, _ = resumable_folder(
         root, 'source-job', ('21-january', 'unifikasi'), detail_source='json-first')
+    downloads = tmp_path / 'Downloads'
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: downloads)
+    destination = downloads
+    storage = None
+    if custom_storage:
+        destination = tmp_path / 'Custom'
+        destination.mkdir()
+        save_preferences(root, {'storage_folder': str(destination)})
+        storage = snapshot_storage_folder(root, worker.downloads_folder)
     monkeypatch.delenv('SPT_L3B_ATTACHMENT_PILOT', raising=False)
     emitted, captured = [], {}
     monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
@@ -183,10 +195,9 @@ def test_resume_uses_saved_detail_source_and_skips_selection_request(tmp_path, m
     monkeypatch.setattr(worker, 'collect_details', details)
     saved = []
     monkeypatch.setattr(worker.coretax, 'save_output', lambda data, target: saved.append(target))
-    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
     monkeypatch.setattr(worker, 'existing_outputs', lambda *args: None)
     monkeypatch.setattr(worker, 'publish_workbooks',
-                        lambda *args, **kwargs: tmp_path / 'hasil-sintetis')
+                        lambda data, source, output, *args, **kwargs: output / 'hasil-sintetis')
     monkeypatch.setattr(worker, 'seal_completed_job',
                         lambda *args, **kwargs: pytest.fail('Resume must not seal a fresh job folder'))
     requested = []
@@ -198,9 +209,11 @@ def test_resume_uses_saved_detail_source_and_skips_selection_request(tmp_path, m
     result = worker.run_job('ignored-npwp', 'ignored-year', root, 'resumed-job', 'msedge', True,
                             emitted.append, lambda: False,
                             requests=SimpleNamespace(request=request),
-                            detail_source='dom', resume_job=_payload('source-job', folder))
+                            detail_source='dom', resume_job=_payload('source-job', folder),
+                            storage_folder=storage)
     assert result == 0
     assert emitted[-1]['status'] == 'COMPLETE' and emitted[-1]['percent'] == 100
+    assert Path(emitted[-1]['output']) == destination / 'hasil-sintetis'
     assert requested == []
     assert captured['folder'] == folder
     assert captured['ids'] == ['21-january', 'unifikasi']

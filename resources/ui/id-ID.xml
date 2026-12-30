@@ -2,7 +2,15 @@
 <resources language="id-ID">
   <string id="app.title">Coretax SPT downloader : kalau bisa ribet, kenapa dibikin gampang</string>
   <string id="settings.background.label">jalankan proses sedot di background</string>
-  <string id="results.location_hint">Hasil Sedot berada di folder Downloads Windows</string>
+  <string id="settings.storage_folder.label">Folder Penyimpanan</string>
+  <string id="settings.storage_folder.default">Downloads (bawaan Windows)</string>
+  <string id="settings.storage_folder.choose">Pilih folder…</string>
+  <string id="settings.storage_folder.reset">Gunakan Downloads</string>
+  <string id="settings.storage_folder.help">Berlaku untuk hasil berikutnya. Berkas lama tetap di folder asal. Pembersihan otomatis hanya berlaku di Downloads.</string>
+  <string id="settings.storage_folder.invalid">Pilih folder penyimpanan yang tersedia di luar folder data privat, atau gunakan Downloads.</string>
+  <string id="settings.storage_folder.unavailable">Folder penyimpanan tidak tersedia. Periksa Pengaturan.</string>
+  <string id="settings.storage_folder.start_frame_too_long">Data untuk memulai pekerjaan terlalu panjang.</string>
+  <string id="results.location_hint">Hasil sedot disimpan di folder penyimpanan yang dipilih di Pengaturan.</string>
   <string id="app.subtitle">for personal use only</string>
   <string id="app.bugreport">bugreport : sharmila@kemenkeu.go.id</string>
   <string id="selection.confirm">Sedot SPT terpilih</string>
@@ -72,7 +80,7 @@
   <string id="worker.kkp_ews.taxpayer">NPWP 16 digit atau nama WP pada kasus EWS belum dapat diverifikasi. Folder hasil tidak dibuat.</string>
   <string id="worker.kkp_ews.period">Periode KKP EWS tidak tersedia, tidak valid, atau ambigu. Tahun pajak tidak dapat ditentukan.</string>
   <string id="worker.kkp_ews.collision">Dua KKP EWS memiliki nama file yang sama. Unduhan dibatalkan.</string>
-  <string id="worker.kkp_ews.error">Unduhan KKP EWS gagal. Periksa akses EWS dan folder Downloads.</string>
+  <string id="worker.kkp_ews.error">Unduhan KKP EWS gagal. Periksa akses EWS dan folder penyimpanan.</string>
   <string id="worker.kkp_ews.controller_error">Worker berakhir tanpa hasil KKP EWS terverifikasi.</string>
   <string id="worker.kkp_ews.my_task">Daftar kasus My Task EWS belum dapat diverifikasi.</string>
   <string id="worker.kkp_ews.my_task_empty">Tidak ada kasus aktif di My Task EWS.</string>
@@ -659,7 +667,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.terminal.faktur_partial">PARTIAL: periksa Audit_Faktur.csv untuk masa atau peran yang belum lengkap.</string>
   <string id="worker.terminal.faktur_cancelled">Unduhan detail faktur dihentikan.</string>
   <string id="worker.terminal.faktur_refused">Hasil pencarian atau unduhan Appportal tidak dapat diverifikasi. Proses dihentikan.</string>
-  <string id="worker.terminal.faktur_error">Unduhan detail faktur gagal. Periksa akses Appportal dan folder Downloads.</string>
+  <string id="worker.terminal.faktur_error">Unduhan detail faktur gagal. Periksa akses Appportal dan folder penyimpanan.</string>
   <string id="worker.terminal.start_permission">Worker tidak menerima izin mulai dari GUI.</string>
   <string id="worker.terminal.auth.browser_choice">Pilih Microsoft Edge atau Chrome.</string>
   <string id="worker.terminal.auth.browser_open">Browser tidak dapat dibuka. Pastikan Edge/Chrome terpasang dan profil tidak dipakai.</string>
@@ -786,6 +794,9 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp_ews_upload.auth">Selesaikan login Satu Kemenkeu untuk membuka kasus EWS.</string>
   <string id="worker.kkp_ews_upload.progress">KKP EWS terunggah {verified}/{total}.</string>
   <string id="worker.kkp_ews_upload.complete">Unggahan KKP EWS selesai.</string>
+  <string id="worker.kkp_ews_upload.complete_path_unavailable">Unggahan KKP EWS selesai. Folder lokal tidak dapat diverifikasi.</string>
+  <string id="worker.kkp_ews_upload.partial_path_unavailable">Status unggahan KKP EWS belum tuntas ({verified}/{total} terkonfirmasi). Folder lokal tidak dapat diverifikasi. Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>
+  <string id="worker.kkp_ews_upload.unconfirmed_path_unavailable">Folder lokal tidak dapat diverifikasi. Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>
   <string id="worker.kkp_ews_upload.partial">Sebagian KKP EWS sudah terunggah ({verified}/{total}), tetapi sebagian gagal. Periksa status EWS.</string>
   <string id="worker.kkp_ews_upload.partial_cancelled">Unggahan KKP EWS dihentikan setelah {verified}/{total} file terunggah. Periksa status EWS sebelum mengunggah ulang.</string>
   <string id="worker.kkp_ews_upload.partial_uncertain">Status unggahan KKP EWS tidak dapat dipastikan ({verified}/{total} terkonfirmasi). Jangan unggah ulang sebelum memeriksa status EWS secara baca-saja.</string>
