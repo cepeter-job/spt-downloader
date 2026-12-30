@@ -6,7 +6,6 @@ import os
 import queue
 import re
 import threading
-import time
 import webbrowser
 from pathlib import Path
 import tkinter as tk
@@ -39,21 +38,10 @@ from .kkp_plan import preview_digest
 from .kkp_window import KkpWindow
 from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .audit_program_window import AuditProgramWindow
-from . import update_notice
-
-# Maintainer-approved personal OneDrive within the organizational Microsoft 365
-# tenant, intentionally shared with colleagues in the organization. '/personal/'
-# identifies its storage location; it does not imply public access or a team site.
-# The maintainer confirmed this exact destination. Because the repository
-# and binary are public, the path exposes the owner's account identifier;
-# this disclosure and its lifecycle implications require explicit review.
-# Personnel changes, link revocation, or folder moves require a reviewed URL
-# migration; no permissions, credentials, or download links come from Worker JSON.
-UPDATE_FOLDER_URL = ('https://kemenkeu-my.sharepoint.com/my?'
-    'id=%2Fpersonal%2Fpuntoami%5Fpriyono%5Fkemenkeu%5Fgo%5Fid%2FDocuments%2FSPT%20Downloader'
-    '&ga=1')
-
-#punto ami priyono
+from .update_notice import (
+    UPDATE_FOLDER_URL as UPDATE_FOLDER_URL, fetch_with_logging as _fetch_update_with_logging,
+    record_check as _record_update_check,
+)
 
 def _selected_row_ids(tree, rows):
     chosen = set(tree.selection()) & set(tree.get_children())
@@ -82,32 +70,6 @@ def _settings_validation_message(error):
 def _validate_changed_storage_folder(value, app):
     if value and value != app.preferences['storage_folder']:
         validate_storage_folder(value, app.workspace)
-
-
-def _record_update_check(outcome, duration_ms=None):
-    """Record only fixed update outcomes and duration, never response metadata."""
-    fields = {'update_check_result': outcome, 'update_check_trigger': 'automatic'}
-    if duration_ms is not None:
-        fields['duration_ms'] = max(0.0, duration_ms)
-    diagnostics.record('update.check', **fields)
-
-
-def _fetch_update_with_logging(installed):
-    """Isolate network work from Tk; never log the URL, manifest or exception."""
-    began = time.monotonic()
-    try:
-        notice = update_notice.fetch_notice(update_notice.MANIFEST_URL, installed)
-    except Exception:
-        # Preserve the original fail-silent contract for network/format failures.
-        result = ('unavailable', None)
-        outcome = 'unavailable'
-    else:
-        result = ('ok', notice)
-        outcome = 'update_available' if notice is not None else 'up_to_date'
-    _record_update_check(outcome, (time.monotonic() - began) * 1000)
-    return result
-
-
 
 
 class _UpdateMixin:

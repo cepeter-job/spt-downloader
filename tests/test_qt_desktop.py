@@ -235,7 +235,7 @@ def test_automatic_update_waits_for_settings_to_close(qt, tmp_path, monkeypatch,
 
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QLabel, QPushButton
 
     from spt_desktop import build_info, diagnostics, update_notice
     from spt_desktop.qt_app import QtWorkspaceApp
@@ -278,12 +278,13 @@ def test_automatic_update_waits_for_settings_to_close(qt, tmp_path, monkeypatch,
         assert opened == []
 
         QTest.keyClick(settings, Qt.Key.Key_Escape)
-        assert wait_for(lambda: isinstance(qt.activeModalWidget(), QMessageBox))
+        assert wait_for(lambda: qt.activeModalWidget() is not None
+                        and qt.activeModalWidget().windowTitle() == 'Pembaruan')
         notice = qt.activeModalWidget()
-        assert notice.text() == 'update tersedia'
+        assert [label.text() for label in notice.findChildren(QLabel)] == ['update tersedia']
         assert opened == []
         if open_update:
-            next(button for button in notice.buttons() if button.text() == 'Update').click()
+            next(button for button in notice.findChildren(QPushButton) if button.text() == 'Update').click()
             assert opened == [(update_notice.UPDATE_FOLDER_URL, 2)]
         else:
             QTest.keyClick(notice, Qt.Key.Key_Escape)

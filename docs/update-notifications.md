@@ -90,8 +90,8 @@ comparison, not a signed update proof or Git ancestry verification.
 ## Checks and behavior
 
 The app schedules its first automatic check immediately after the window is
-constructed, on the first Tk event-loop turn (no four-second startup delay),
-and checks again daily while open. Network work runs off the Tk UI thread.
+constructed, on the first UI event-loop turn (no four-second startup delay),
+and checks again daily while open. Network work runs off the Tk or Qt UI thread.
 There is no manual update-check button in Settings; checks remain automatic.
 The notice opens centered over the main window without a transient flash at
 the screen origin. Notices are deferred while the main window is minimized, an

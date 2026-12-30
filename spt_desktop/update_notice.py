@@ -6,8 +6,10 @@ URL after accepting the exact released source-main Windows build.
 from dataclasses import dataclass
 import json
 import re
+import time
 from urllib import error, request
 
+from . import diagnostics
 from .json_policy import strict_object_pairs
 from .build_info import is_valid_build_info
 
@@ -16,6 +18,44 @@ from .build_info import is_valid_build_info
 MANIFEST_URL = 'https://divine-hill-13fc.punzer4.workers.dev/'
 MAX_BYTES = 4096
 HTTP_TIMEOUT_SECONDS = 5
+
+# Maintainer-approved personal OneDrive within the organizational Microsoft 365
+# tenant, intentionally shared with colleagues in the organization. '/personal/'
+# identifies its storage location; it does not imply public access or a team site.
+# The maintainer confirmed this exact destination. Because the repository
+# and binary are public, the path exposes the owner's account identifier;
+# this disclosure and its lifecycle implications require explicit review.
+# Personnel changes, link revocation, or folder moves require a reviewed URL
+# migration; no permissions, credentials, or download links come from Worker JSON.
+UPDATE_FOLDER_URL = ('https://kemenkeu-my.sharepoint.com/my?'
+    'id=%2Fpersonal%2Fpuntoami%5Fpriyono%5Fkemenkeu%5Fgo%5Fid%2FDocuments%2FSPT%20Downloader'
+    '&ga=1')
+
+#punto ami priyono
+
+
+def record_check(outcome, duration_ms=None):
+    """Record only fixed update outcomes and duration, never response metadata."""
+    fields = {'update_check_result': outcome, 'update_check_trigger': 'automatic'}
+    if duration_ms is not None:
+        fields['duration_ms'] = max(0.0, duration_ms)
+    diagnostics.record('update.check', **fields)
+
+
+def fetch_with_logging(installed):
+    """Run off the UI thread; never log the URL, manifest or exception."""
+    began = time.monotonic()
+    try:
+        notice = fetch_notice(MANIFEST_URL, installed)
+    except Exception:
+        # Preserve the original fail-silent contract for network/format failures.
+        result = ('unavailable', None)
+        outcome = 'unavailable'
+    else:
+        result = ('ok', notice)
+        outcome = 'update_available' if notice is not None else 'up_to_date'
+    record_check(outcome, (time.monotonic() - began) * 1000)
+    return result
 
 
 class UpdateLookupError(ValueError):

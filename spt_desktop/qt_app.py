@@ -21,6 +21,7 @@ from .qt_interactions import OverwriteDialog, RowPickerDialog, SelectionDialog, 
 from .qt_kkp import KkpDialog
 from .qt_merge_sedotan import MergeSedotanDialog
 from .qt_settings import SettingsDialog
+from .qt_update_notice import QtUpdateNotice
 from .qt_workspace import WorkspaceWindow, action_button, plain_label
 from .paths import configured_storage_folder, downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .ui_copy import copy_text, event_display_message, format_text
@@ -30,7 +31,7 @@ from .workspace_scope import WorkspaceSelection
 
 
 class _WorkspaceScope:
-    def __init__(self, workspace, *, controller_factory=JobController):
+    def __init__(self, workspace, *, controller_factory=JobController, automatic_updates=True):
         super().__init__({
             'cases': self.refresh_cases, 'spt': lambda: self._start_download('spt'),
             'mpn': lambda: self._start_download('mpn'), 'faktur': lambda: self._start_download('faktur'),
@@ -64,6 +65,7 @@ class _WorkspaceScope:
         self._timer = QTimer(self, interval=100)
         self._timer.timeout.connect(self._poll)
         self._timer.start()
+        self._updates = QtUpdateNotice(self, enabled=automatic_updates)
 
     def _render_job(self, message):
         self.status.setText(message)
@@ -854,6 +856,7 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
                 self._tool_dialog.reject()
                 return
             self._closing = True
+            self._updates.stop()
             self._dismiss_interaction()
             if self._tool_dialog is not None:
                 self._tool_dialog.reject()
