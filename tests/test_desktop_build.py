@@ -19,8 +19,9 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
     assert set(data)==expected
     assert not any('*' in arg for arg in command)
     exclusions=[command[i+1] for i,v in enumerate(command) if v=='--exclude-module']
-    assert {'playwright','openpyxl','pytest'}.issubset(exclusions)
-    assert command[-1] == str(tmp_path/'source'/'spt_gui.py')
+    assert {'playwright','openpyxl','pytest','tkinter'}.issubset(exclusions)
+    assert command[command.index('--name') + 1] == 'SPTDownloader'
+    assert command[-1] == str(tmp_path/'source'/'spt_qt.py')
 
 
 def test_qt_candidate_freezes_the_layout_b_launcher_without_tk(tmp_path):
