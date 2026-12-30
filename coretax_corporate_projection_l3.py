@@ -1,4 +1,5 @@
 """Form-oriented slice of coretax_corporate_projection (verbatim move)."""
+import json
 import re
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -99,7 +100,8 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
     proof = binding['projection']
     keys = {'kind', 'builds', 'route', 'locale', 'timezone', 'tables', 'references'}
     if (not isinstance(proof, dict)
-            or set(proof) - {'standalone_layout', 'visibility_binding', 'pagination_initialization'} != keys
+            or set(proof) - {'standalone_layout', 'visibility_binding',
+                             'pagination_initialization', 'rejected_probes'} != keys
             or 'standalone_layout' in proof and proof['standalone_layout'] != 'overseas-controls-v1'
             or 'visibility_binding' in proof and proof['visibility_binding'] != 'current-induk-enabled-v1'
             or proof['kind'] != 'corporate-l3-v1'
@@ -158,7 +160,7 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
                 or request['LanguageId'] != 'id-ID'
                 or not isinstance(period, str) or request['PeriodYear'] != period[-4:]
                 or type(request['First']) is not int or request['First'] < 0
-                or type(request['Rows']) is not int or request['Rows'] != 10
+                or type(request['Rows']) is not int or request['Rows'] not in (10, 100, 50)
                 or request['SortField'] != 'WithholdingSlipsDate'
                 or type(request['SortOrder']) is not int or request['SortOrder'] != 1
                 or request['Filters'] != []):
@@ -182,6 +184,14 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
     expected.add(footer_key)
     expected.update((CORPORATE_L3_GRID_URL, _corporate_request_key(query))
                     for query in initialization)
+    # Rejected probes are declared negative evidence: their unconsumed replies
+    # may be drain-captured with original custody and must be accounted for,
+    # never treated as unbound extra packets.
+    rejected_probes = proof.get('rejected_probes', [])
+    expected.update((CORPORATE_L3_GRID_URL, _corporate_request_key(query))
+                    for query in rejected_probes)
+    _l3_rejected_probe_receipts(rejected_probes, requests, initialization,
+                                pages, auxiliary_packets)
     if expected != {key for key in auxiliary_packets
                     if key[0] in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL)}:
         raise _UnsupportedMetadata('incomplete_corporate_l3_auxiliary_packets')
@@ -268,18 +278,126 @@ def _l3_date(value, *, offline=False, domestic_jakarta_midnight=False):
         raise _UnsupportedMetadata('unsupported_corporate_l3_date') from None
 
 
+def _l3_check_probe_query_shape(query, canonical):
+    if (not isinstance(query, dict) or set(query) != set(canonical)
+            or query.get('First') != 0
+            or type(query.get('Rows')) is not int or query['Rows'] not in (50, 100)
+            or any(query[k] != canonical[k]
+                   for k in canonical if k not in ('Rows', 'First'))):
+        raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
+
+
+def _l3_probe_reply_contradicts(source, seed_rows, total, query):
+    return (_active_grid_payload(source) and seed_rows is not None
+            and _corporate_integer(source.get('TotalRecords')) == total
+            and isinstance(source.get('Data'), list)
+            and len(source['Data']) == min(query['Rows'], total)
+            and source['Data'][:len(seed_rows)] == seed_rows)
+
+
+def _l3_seed_packet_rows(initialization, requests, auxiliary_packets):
+    """Resolve the verified seed packet, its sequence and seed rows for probe ordering."""
+    seed_query = initialization[0] if initialization else requests[0]
+    seed_packet = auxiliary_packets.get(
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed_query)))
+    if seed_packet is None:
+        raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+    seed_sequence = seed_packet['event']['sequence']
+    seed_rows = None
+    seed_source = seed_packet.get('payload')
+    if _active_grid_payload(seed_source) and isinstance(seed_source.get('Data'), list):
+        seed_rows = seed_source['Data']
+    return seed_sequence, seed_rows
+
+
+def _l3_tail_page_sequences(requests, auxiliary_packets):
+    """Sequences of captured later-page (First>0) packets, used to bound probe placement."""
+    tail_sequences = []
+    for query in requests:
+        if query.get('First', 0) > 0:
+            packet = auxiliary_packets.get(
+                (CORPORATE_L3_GRID_URL, _corporate_request_key(query)))
+            if packet is not None:
+                tail_sequences.append(packet['event']['sequence'])
+    return tail_sequences
+
+
+def _l3_rejected_probe_receipts(rejected, requests, initialization, pages, auxiliary_packets):
+    """Validate rejected probes as exact negative evidence.
+
+    A rejected probe is not a free pass to drop an arbitrary request from
+    canonical validation. Every receipt must: be a First=0 Rows=50/100 query
+    identical to the canonical page request except Rows/First; belong to at
+    most two distinct probe sizes; be disjoint from published pages and
+    initialization; have its own captured packet; sit in sequence between the
+    seed and the first later page; and its captured reply must not be a fully
+    valid adoptable page (that would contradict the recorded rejection).
+    """
+    if not rejected:
+        return
+    if not requests or not pages:
+        raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+    canonical = requests[0]
+    total = pages[0]['total']
+    # Observer gate: probes start only at total >= _NATIVE_PROBE_MIN_TOTAL (100).
+    if type(total) is not int or total < 100:
+        raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+    seed_sequence, seed_rows = _l3_seed_packet_rows(
+        initialization, requests, auxiliary_packets)
+    page_keys = {_corporate_request_key(q) for q in requests}
+    init_keys = {_corporate_request_key(q) for q in initialization}
+    tail_sequences = _l3_tail_page_sequences(requests, auxiliary_packets)
+    seen_sizes, seen_keys = set(), set()
+    for query in rejected:
+        _l3_check_probe_query_shape(query, canonical)
+        key = _corporate_request_key(query)
+        if key in seen_keys or key in page_keys or key in init_keys:
+            raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
+        seen_keys.add(key)
+        seen_sizes.add(query['Rows'])
+        if len(seen_sizes) > 2:
+            raise _UnsupportedMetadata('unsupported_corporate_l3_probe_query')
+        packet = auxiliary_packets.get((CORPORATE_L3_GRID_URL, key))
+        if packet is None:
+            raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+        sequence = packet['event']['sequence']
+        if sequence <= seed_sequence or (tail_sequences and sequence >= min(tail_sequences)):
+            raise _UnsupportedMetadata('unverified_corporate_l3_probe_receipt')
+        # A captured reply that is a complete adoptable page contradicts the
+        # recorded failed attempt: the observer would have adopted it.
+        source = packet.get('payload')
+        if _l3_probe_reply_contradicts(source, seed_rows, total, query):
+            raise _UnsupportedMetadata('contradictory_corporate_l3_probe_packet')
+
+
 def _l3_initialization_partition(requests, proof):
-    """Old-size packets are explicit dependencies, never published pages."""
+    """Old-size packets are explicit dependencies; rejected probes are neither."""
     initialization = proof.get('pagination_initialization', [])
+    rejected = proof.get('rejected_probes', [])
     if (not isinstance(initialization, list) or len(initialization) > 1
-            or 'pagination_initialization' in proof and not initialization
+            or 'pagination_initialization' in proof and not initialization and not rejected
             or any(not isinstance(q, dict) for q in initialization)
+            or not isinstance(rejected, list) or any(not isinstance(q, dict) for q in rejected)
             or any(not isinstance(q, dict) for q in requests)):
         raise _UnsupportedMetadata('invalid_corporate_l3_pagination_initialization')
-    extra = [q for q in requests if q.get('Rows') != 10]
-    if extra != initialization:
-        raise _UnsupportedMetadata('unbound_corporate_l3_pagination_initialization')
-    return [q for q in requests if q.get('Rows') == 10], extra
+    rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
+    extra = [q for q in requests if q.get('Rows') != 10
+             and json.dumps(q, sort_keys=True) not in rejected_keys]
+    if extra == initialization:
+        # Legacy: old-size packets are explicit dependencies, never pages.
+        return [q for q in requests if q.get('Rows') == 10
+                and json.dumps(q, sort_keys=True) not in rejected_keys], extra
+    # Adopted probe plan: the observer proved one uniform 100/50 page sequence
+    # read strictly after the single verified 10-row seed; the seed stays an
+    # explicit dependency and the probe pages publish. Rejected probes stay
+    # negative evidence in the projection, never pages or dependencies.
+    if (len(initialization) == 1 and initialization[0].get('Rows') == 10
+            and initialization[0].get('First') == 0
+            and len({q.get('Rows') for q in extra}) == 1
+            and all(q.get('Rows') in (100, 50) and type(q.get('First')) is int
+                    and q['First'] >= 0 and q['First'] % q['Rows'] == 0 for q in extra)):
+        return sorted(extra, key=lambda q: q['First']), initialization
+    raise _UnsupportedMetadata('unbound_corporate_l3_pagination_initialization')
 
 
 def _l3_initialization_receipts(initialization, requests, pages, page_sources, auxiliary_packets):
@@ -289,11 +407,12 @@ def _l3_initialization_receipts(initialization, requests, pages, page_sources, a
         raise _UnsupportedMetadata('missing_corporate_l3_initialization_seed')
     total = pages[0]['total']
     seed = requests[0]
+    canonical_size = pages[0]['rows']
     receipts = []
     for query in initialization:
         size, offset = query.get('Rows'), query.get('First')
         if (set(query) != set(seed) or type(size) is not int or not 1 <= size <= 500
-                or size == 10 or type(offset) is not int or offset < 0 or offset % size
+                or type(offset) is not int or offset < 0 or offset % size
                 or offset >= max(total, 1)
                 or any(query[k] != seed[k] for k in seed if k not in ('Rows', 'First'))):
             raise _UnsupportedMetadata('unsupported_corporate_l3_initialization_query')
@@ -308,8 +427,9 @@ def _l3_initialization_receipts(initialization, requests, pages, page_sources, a
         if not isinstance(rows, list) or len(rows) != min(size, total - offset):
             raise _UnsupportedMetadata('incomplete_corporate_l3_initialization_packet')
         for position, row in enumerate(rows, offset):
-            canonical_page = pages[position // 10]
-            canonical = canonical_page['data'][position % 10]
+            page_index, local = divmod(position, canonical_size)
+            canonical_page = pages[page_index]
+            canonical = canonical_page['data'][local]
             if (not isinstance(row, dict) or not isinstance(canonical, dict)
                     or set(row) != set(canonical)
                     or any(type(value) is not type(canonical[k]) or value != canonical[k]
@@ -415,6 +535,8 @@ def _l3_source_contract(form, pages, page_sources, footer, event, catalogs, sour
                         source='grid', sequence=sequence, page_index=page_index,
                         rule='non-displayed-domestic-row-metadata')
         page_contracts.append({'sequence': sequence, 'offset': offset, 'rows': len(page['data']),
+            **({} if source_event['request_json']['Rows'] == 10
+               else {'page_size': source_event['request_json']['Rows']}),
             'total': page['total'], 'has_index': page['has_index'],
             'query_digest': _corporate_contract_digest(source_event['request_json']),
             'body_digest': body.hexdigest()})
@@ -486,6 +608,18 @@ def _l3_usd_exact(value, *, nullish=False):
     return _CODES.decimal(value, places=None, nullish=nullish, nullish_value=Decimal(0))
 
 
+def _l3_event_map(events, primary_sequence):
+    """Validate and index events by sequence; None on malformed, duplicate or missing primary."""
+    event_map = {}
+    for item in events:
+        if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
+            return None
+        event_map[item['sequence']] = item
+    if primary_sequence not in event_map:
+        return None
+    return event_map
+
+
 def l3_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
     """Final L3 DTO check; independent source admission remains in the adapter."""
     if (not isinstance(section, dict) or section.get('name') != 'L3'
@@ -544,12 +678,8 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
         if len(requests) != len(pages):
             return False
         requests = sorted(requests, key=lambda request: request['First'])
-        event_map = {}
-        for item in events:
-            if not isinstance(item, dict) or type(item.get('sequence')) is not int or item['sequence'] in event_map:
-                return False
-            event_map[item['sequence']] = item
-        if primary_sequence not in event_map:
+        event_map = _l3_event_map(events, primary_sequence)
+        if event_map is None:
             return False
         seen = {primary_sequence}
 
@@ -575,6 +705,9 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
                     or not bound(receipt['sequence'], CORPORATE_L3_GRID_URL, receipt['query_digest'])):
                 return False
         cursor = 0
+        page_size = requests[0].get('Rows')
+        if type(page_size) is not int or page_size not in (10, 100, 50):
+            return False
         for page, request in zip(pages, requests, strict=True):
             if not isinstance(page, dict) or not isinstance(request, dict):
                 return False
@@ -583,8 +716,9 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
                     or type(total) is not int or total != totals[1]
                     or type(page.get('has_index')) is not bool
                     or type(request.get('First')) is not int or request['First'] != cursor
-                    or type(request.get('Rows')) is not int or request['Rows'] != 10
-                    or not 0 <= count == min(10, total - cursor)
+                    or type(request.get('Rows')) is not int or request['Rows'] != page_size
+                    or request['Rows'] != 10 and page.get('page_size') != page_size
+                    or not 0 <= count == min(page_size, total - cursor)
                     or count == 0 and (total != 0 or len(pages) != 1)
                     or _corporate_contract_digest(request) != page.get('query_digest')
                     or not bound(page.get('sequence'), CORPORATE_L3_GRID_URL, page.get('query_digest'))

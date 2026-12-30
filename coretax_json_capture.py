@@ -14,9 +14,12 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import random
 import re
 import stat
+import sys
 import time
+from time import sleep as _sleep
 from urllib.parse import parse_qsl, unquote, urlparse
 from uuid import uuid4
 
@@ -2671,10 +2674,20 @@ class _ReviewedGridMixin:
                 status='COMPLETE' if complete else 'PARTIAL', pages=pages, total=total,
                 duration_ms=(time.monotonic()-started)*1000)
 
+def _l3b_history_has_success(observations, url, method, query, seq, history_after):
+    """A finished 200 for the same query between history_after and seq contradicts custody."""
+    earlier = [item for item in observations
+               if item['url'] == url and item['method'] == method
+               and item['request_json'] == query
+               and history_after < item['sequence'] < seq]
+    return any(item['status'] == 200 for item in earlier)
+
+
 class _L3bPacketMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
-    def _l3b_take_packet(self, url, query, method, deadline, check_cancel, *, after=0, sequence=None):
+    def _l3b_take_packet(self, url, query, method, deadline, check_cancel, *, after=0, sequence=None,
+                         history_after=None):
         # Exactly one finished, nonredirected response from the existing owned
         # observer. Do not infer custody from the in-page fetch return.
         while time.monotonic() < deadline:
@@ -2690,6 +2703,12 @@ class _L3bPacketMixin:
                 return None
             if matches:
                 seq = matches[0]['sequence']
+                if history_after is not None and _l3b_history_has_success(
+                        _scoped_observations(self), url, method, query, seq, history_after):
+                    # A retry must only trail failed attempts: an earlier
+                    # finished 200 for the same query contradicts the reply
+                    # the transport returned and refuses custody.
+                    return None
                 found = [(req, entry) for req, entry in self._requests.items()
                          if entry['sequence'] == seq]
                 if len(found) != 1:
@@ -2699,7 +2718,10 @@ class _L3bPacketMixin:
                         or getattr(req, 'redirected_to', None) is not None
                         or entry['state'] == 'failed'):
                     return None
-                if entry['state'] == 'finished':
+                if entry['state'] == 'finished' and entry.get('response') is not None:
+                    # Response metadata can trail the finished state in the
+                    # driver's dispatch order; wait for it above instead of
+                    # failing the packet on a transient metadata window.
                     if entry.get('status') != 200:
                         return None
                     try:
@@ -3000,6 +3022,170 @@ def _l3b_footer_matches(payload, snapshot):
                 or foot[0][0] not in ('TOTAL', 'JUMLAH') or foot[0][1:3] != totals)
 
 
+def _l3b_probe_and_tail(self, *, js, spec, deadline, check_cancel, check, take,
+                       seed_observation, seed, total, scope, max_pages, labels, seen,
+                       last_date, plan, pages, started, gate, _L3B_PAGE_JITTER_MS, diag):
+    """Owned in-page send, L3-B probe adoption and direct tail dispatch.
+
+    Extracted from acquire_l3b_pages to keep the acquisition unit under the
+    length ratchet. Early stops return ('stop', gate, pages); the caller owns
+    the final snapshot, component lifetime and the PARTIAL/COMPLETE finally.
+    """
+    from urllib.parse import urlparse
+    from coretax_json import CORPORATE_L3_GRID_URL, ORIGIN, _UnsupportedMetadata
+    from coretax_portal_request import CORETAX_SESSION_PREFIX, send_with_retry
+    from coretax_l3b_native import (
+        _NATIVE_REQUEST_MS, _payload, native_l3b_plan, native_l3b_rows,
+        _NATIVE_PROBE_SIZES, _NATIVE_PROBE_MIN_TOTAL,
+        native_l3b_probe_matches, native_l3b_probe_query)
+
+    try:
+        def send(query, remaining):
+            request = {**spec, 'origin': ORIGIN, 'method': 'POST',
+                'path': urlparse(CORPORATE_L3_GRID_URL).path, 'body': query,
+                'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+                'timeoutMs': min(_NATIVE_REQUEST_MS, remaining), 'maxChars': 4 * 1024 * 1024,
+                'retry': True}
+            first_seen = self._seen
+            last_seen = [first_seen]
+
+            def fetch(_request=None):
+                # Recompute the remaining budget immediately before every
+                # dispatch so a retry never runs past the acquisition
+                # deadline with a stale timeout.
+                left = int((deadline - time.monotonic()) * 1000)
+                if left <= 0:
+                    return None
+                request['timeoutMs'] = min(_NATIVE_REQUEST_MS, left)
+                last_seen[0] = self._seen
+                return self._component_document.evaluate(js, request)
+            # The absolute deadline bounds every retry backoff and rate
+            # wait; custody spans the whole attempt history so a repeated
+            # or contradictory packet can never be silently skipped.
+            return (send_with_retry(fetch, request, check_cancel=check_cancel,
+                                    deadline=deadline), first_seen, last_seen[0])
+
+        # One larger-page probe after the verified seed; failure keeps size 10.
+        page_size = seed_observation['request_json']['Rows']
+        if total > page_size and total >= _NATIVE_PROBE_MIN_TOTAL:
+            gate = 'page_size_probe'
+            for size in _NATIVE_PROBE_SIZES:
+                remaining = int((deadline - time.monotonic()) * 1000)
+                probe_query = native_l3b_probe_query(seed_observation['request_json'], self.record_id, scope[1], size)
+                larger = native_l3b_plan(seed_observation['request_json'], total, self.record_id, scope[1], max_pages, size)
+                if (probe_query is None or larger is None or remaining <= 0
+                        or self._seen + len(larger) > self._limits['responses']):
+                    continue
+                reply, probe_first, probe_last_seen = send(probe_query, remaining)
+                self._cancel(check_cancel)
+                if isinstance(reply, dict) and reply.get('status') in (401, 403):
+                    self._reason('authorization-rejected')
+                    return ('stop', gate, pages)
+                if not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
+                    self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
+                    continue
+                if not native_l3b_probe_matches(reply['raw'], seed_observation['request_json'], seed,
+                                                total, self.record_id, scope[1], size):
+                    self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
+                    continue
+                # Bind the successful probe into captured custody and
+                # validate every adopted row before the larger plan wins.
+                gate = 'probe_packet'
+                probe_raw = take(CORPORATE_L3_GRID_URL, probe_query, after=probe_last_seen,
+                                 history_after=probe_first)
+                if probe_raw is None:
+                    self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
+                    continue
+                if probe_raw != reply['raw'].encode('utf-8'):
+                    raise JsonSafetyError('Direct L3-B response contradicts captured original bytes')
+                gate = 'probe_projection'
+                try:
+                    probe_projected, probe_keys, probe_last = native_l3b_rows(
+                        probe_raw, probe_query, total, labels, set(), None)
+                    probe_rows = _payload(probe_raw)['Data'] or []
+                    seed_rows = _payload(seed)['Data'] or []
+                    prefix = len(seed_rows)
+                    # Rows past the seed prefix must be new identities that
+                    # continue the seed's date order; the prefix itself is
+                    # already raw-equal to the seed rows.
+                    if any(row.get('RecordId') in seen for row in probe_rows[prefix:]):
+                        self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
+                        continue
+                    if probe_rows[prefix:] and last_date is not None:
+                        first_extra = probe_projected[prefix][7]
+                        if tuple(reversed(first_extra.split('-'))) < last_date:
+                            self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
+                            continue
+                except _UnsupportedMetadata:
+                    self._l3b_probe_receipts.append({'query': probe_query, 'adopted': False})
+                    continue
+                plan, page_size = larger, size
+                self._l3b_adopted_probe = probe_query
+                self._l3b_probe_receipts.append({'query': probe_query, 'adopted': True})
+                seen.update(probe_keys)
+                last_date = probe_last
+                pages = 1
+                self._report_l3b_progress(pages, len(plan))
+                break
+        if plan is None:
+            # The 10-row plan exceeded the page budget and no larger probe
+            # was adopted; the native path cannot enumerate this return.
+            gate = 'page_budget'
+            return ('stop', gate, pages)
+        for index, query in enumerate(plan[1:]):
+            gate = 'page_guard'
+            if not check():
+                return ('stop', gate, pages)
+            if index and _L3B_PAGE_JITTER_MS[1] > 0:
+                # Pacing between direct reads mirrors the DOM path (API-5).
+                _sleep(random.uniform(*_L3B_PAGE_JITTER_MS) / 1000)  # nosec B311
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                return ('stop', gate, pages)
+            if pages >= 5:
+                # SCR-1: measure throughput early; abandon the native path
+                # when the measured ETA cannot fit the remaining budget.
+                elapsed = time.monotonic() - started
+                if elapsed > 0 and remaining < elapsed / pages * (len(plan) - pages) * 1000:
+                    gate = 'eta_exceeded'
+                    self._reason('eta-exceeded')
+                    return ('stop', gate, pages)
+            gate = 'page_transport'
+            reply, page_first, page_last_seen = send(query, remaining)
+            self._cancel(check_cancel)
+            if isinstance(reply, dict) and reply.get('status') in (401, 403):
+                self._reason('authorization-rejected')
+                return ('stop', gate, pages)
+            if (not check() or not isinstance(reply, dict) or reply.get('status') != 200
+                    or not isinstance(reply.get('raw'), str)):
+                return ('stop', gate, pages)
+            gate = 'page_packet'
+            raw = take(CORPORATE_L3_GRID_URL, query, after=page_last_seen,
+                       history_after=page_first)
+            if raw is None:
+                return ('stop', gate, pages)
+            if raw != reply['raw'].encode('utf-8'):
+                raise JsonSafetyError('Direct L3-B response contradicts captured original bytes')
+            gate = 'page_projection'
+            _, keys, last_date = native_l3b_rows(raw, query, total, labels, seen, last_date)
+            seen.update(keys)
+            pages += 1
+            if pages % 25 == 0 or pages == len(plan):
+                self._report_l3b_progress(pages, len(plan))
+
+        return ('ok', gate, pages)
+    finally:
+        diag['gate'] = gate
+        diag['pages'] = pages
+        # Only an exception propagating through the helper leaves the
+        # caller's own gate/pages stale; then diag carries the active
+        # helper gate. A normal return (including a ('stop', ...) tuple)
+        # leaves the caller tuple assignment and later final-phase gates
+        # authoritative.
+        if sys.exc_info()[0] is not None:
+            diag['crossed_exception'] = True
+
+
 class _L3bPagesMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -3015,8 +3201,10 @@ class _L3bPagesMixin:
             _NATIVE_CAPTURE_SECONDS, _NATIVE_REQUEST_MS, _payload, _reviewed_url,
             native_l3b_plan, native_l3b_rows, native_l3b_first_page_matches,
         )
-        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST
 
+        # Pacing between direct page reads (API-5); mirrors the DOM path's jitter.
+        _L3B_PAGE_JITTER_MS = (50, 250)
         self._cancel(check_cancel)
         self._verify_binding()
         if (not self.l3b_api_first or self._l3b_api_attempted or self._result is not None
@@ -3035,12 +3223,17 @@ class _L3bPagesMixin:
                                l3b_native_gate='scope')
             return False
         self._l3b_api_attempted = True
+        self._l3b_adopted_probe = None
+        # Exact owned probe receipts: every dispatched probe attempt with its
+        # outcome, so rejection is never inferred from request shape alone.
+        self._l3b_probe_receipts = []
         started = time.monotonic()
         deadline = started + _NATIVE_CAPTURE_SECONDS
         pages = 0
         complete = False
         owner = None
         gate = 'table_owner'
+        diag = None
         try:
             owner = table.element_handle(timeout=1000)
             if owner is None:
@@ -3098,16 +3291,25 @@ class _L3bPagesMixin:
             if footers[0]['request_json'] != footer_query:
                 return False
             gate = 'page_plan'
-            plan = native_l3b_plan(seed_observation['request_json'], total, self.record_id, scope[1], max_pages)
-            if plan is None or self._seen + len(plan) - 1 > self._limits['responses']:
+            from coretax_l3b_native import _NATIVE_PROBE_SIZES
+            seed_query = seed_observation['request_json']
+            plan = native_l3b_plan(seed_query, total, self.record_id, scope[1], max_pages)
+            if plan is not None and self._seen + len(plan) - 1 > self._limits['responses']:
+                return False
+            if plan is None and not any(
+                    native_l3b_plan(seed_query, total, self.record_id, scope[1], max_pages, size)
+                    is not None for size in _NATIVE_PROBE_SIZES):
+                # Over the page budget at 10 rows and no larger probe size fits:
+                # the native path cannot enumerate this return.
                 return False
 
-            def take(url, query, method='POST', after=0):
+            def take(url, query, method='POST', after=0, history_after=None):
                 return self._l3b_take_packet(url, query, method,
-                    min(deadline, time.monotonic() + _NATIVE_REQUEST_MS / 1000), check_cancel, after=after)
+                    min(deadline, time.monotonic() + _NATIVE_REQUEST_MS / 1000), check_cancel,
+                    after=after, history_after=history_after)
 
             gate = 'seed_packet'
-            seed = take(CORPORATE_L3_GRID_URL, plan[0], after=seed_observation['sequence'] - 1)
+            seed = take(CORPORATE_L3_GRID_URL, seed_query, after=seed_observation['sequence'] - 1)
             if seed is None:
                 return False
             gate = 'footer_packet'
@@ -3129,7 +3331,7 @@ class _L3bPagesMixin:
             labels = _project_corporate_catalog(_payload(catalog), kind='TAX_TYPE_BY_OTHER_PARTIES',
                                                clock_interval=clock)['lookups']
             gate = 'seed_projection'
-            display, seen, last_date = native_l3b_rows(seed, plan[0], total, labels, set(), None)
+            display, seen, last_date = native_l3b_rows(seed, seed_query, total, labels, set(), None)
             source_rows = _payload(seed)['Data'] or []
             gate = 'seed_mismatch'
             if not native_l3b_first_page_matches(display, source_rows, snapshot['rows'], labels):
@@ -3138,43 +3340,22 @@ class _L3bPagesMixin:
             if not _l3b_footer_matches(footer, snapshot):
                 return False
             pages = 1
-            self._report_l3b_progress(pages, len(plan))
+            if plan is not None:
+                self._report_l3b_progress(pages, len(plan))
             js = ('async (doc, spec) => {const same = ' + guard + ';'
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
                   'return same(doc,spec) ? reply : null;}')
-            for query in plan[1:]:
-                gate = 'page_guard'
-                if not check():
-                    return False
-                before = self._seen
-                remaining = int((deadline - time.monotonic()) * 1000)
-                if remaining <= 0:
-                    return False
-                gate = 'page_transport'
-                reply = self._component_document.evaluate(js, {**spec, 'origin': ORIGIN,
-                    'method': 'POST', 'path': urlparse(CORPORATE_L3_GRID_URL).path,
-                    'body': query, 'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
-                    'timeoutMs': min(_NATIVE_REQUEST_MS, remaining), 'maxChars': 4 * 1024 * 1024})
-                self._cancel(check_cancel)
-                if isinstance(reply, dict) and reply.get('status') in (401, 403):
-                    self._reason('authorization-rejected')
-                    return False
-                if (not check() or not isinstance(reply, dict) or reply.get('status') != 200
-                        or not isinstance(reply.get('raw'), str)):
-                    return False
-                gate = 'page_packet'
-                raw = take(CORPORATE_L3_GRID_URL, query, after=before)
-                if raw is None:
-                    return False
-                if raw != reply['raw'].encode('utf-8'):
-                    raise JsonSafetyError('Direct L3-B response contradicts captured original bytes')
-                gate = 'page_projection'
-                _, keys, last_date = native_l3b_rows(raw, query, total, labels, seen, last_date)
-                seen.update(keys)
-                pages += 1
-                if pages % 25 == 0 or pages == len(plan):
-                    self._report_l3b_progress(pages, len(plan))
+
+            diag = {'gate': gate, 'pages': pages, 'crossed_exception': False}
+            status, gate, pages = _l3b_probe_and_tail(
+                self, js=js, spec=spec, deadline=deadline, check_cancel=check_cancel,
+                check=check, take=take, seed_observation=seed_observation, seed=seed,
+                total=total, scope=scope, max_pages=max_pages, labels=labels, seen=seen,
+                last_date=last_date, plan=plan, pages=pages, started=started, gate=gate,
+                _L3B_PAGE_JITTER_MS=_L3B_PAGE_JITTER_MS, diag=diag)
+            if status != 'ok':
+                return False
             gate = 'final_snapshot'
             if not check() or owner.evaluate(TABLE_JS) != snapshot or not check():
                 return False
@@ -3193,9 +3374,10 @@ class _L3bPagesMixin:
                     # Cleanup cannot replace Stop or the original refusal.
                     # Driver exception text may contain private source values.
                     diagnostics.record('corporate.l3b_native_cleanup_failed', level='WARNING')
-            diagnostics.record('corporate.l3b_native_acquisition', pages=pages,
+            helper_crossed = diag is not None and diag.get('crossed_exception')
+            diagnostics.record('corporate.l3b_native_acquisition', pages=(diag['pages'] if helper_crossed else pages),
                                status='COMPLETE' if complete else 'PARTIAL',
-                               l3b_native_gate='verified' if complete else gate,
+                               l3b_native_gate='verified' if complete else (diag['gate'] if helper_crossed else gate),
                                duration_ms=(time.monotonic() - started) * 1000)
 
 _MASA_GRID_GUARD_JS = """(doc, spec) => {
