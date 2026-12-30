@@ -62,6 +62,44 @@ def _field(layout, key, field):
     layout.addWidget(field)
 
 
+class RowPickerDialog(QDialog):
+    """Pick an existing private row without rendering its transport identity."""
+
+    def __init__(self, parent, *, title, headings, rows, help_key, confirm, decline):
+        super().__init__(parent)
+        self.setWindowTitle(copy_text(title))
+        self.resize(760, 480)
+        layout = QVBoxLayout(self)
+        self.help_label = plain_label(copy_text(help_key))
+        layout.addWidget(self.help_label)
+        self.model = _TableModel(headings, rows, self)
+        self.table = _table(self.model, title)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.table, 1)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        self.decline = action_button(decline, self.reject)
+        self.confirm = action_button(confirm, self.accept)
+        self.confirm.setEnabled(False)
+        actions.addWidget(self.decline)
+        actions.addWidget(self.confirm)
+        layout.addLayout(actions)
+        self.decline.setDefault(True)
+        self.table.selectionModel().selectionChanged.connect(
+            lambda: self.confirm.setEnabled(self.selected_row() is not None))
+        self.table.setFocus()
+
+    def selected_row(self):
+        indexes = self.table.selectionModel().selectedRows()
+        return indexes[0].row() if indexes else None
+
+    def accept(self):
+        if self.selected_row() is not None:
+            super().accept()
+
+
 class SelectionDialog(QDialog):
     def __init__(self, parent, records, npwp, year):
         super().__init__(parent)
@@ -259,6 +297,39 @@ class OverwriteDialog(QDialog):
         actions.addStretch()
         self.decline = action_button('overwrite.decline', self.reject)
         self.confirm = action_button('overwrite.confirm', self.accept)
+        actions.addWidget(self.decline)
+        actions.addWidget(self.confirm)
+        layout.addLayout(actions)
+        self.decline.setDefault(True)
+        self.decline.setFocus()
+
+
+class UploadDialog(QDialog):
+    def __init__(self, parent, payload):
+        super().__init__(parent)
+        folder, scope, files, field = (payload.get(key) for key in ('folder', 'scope', 'files', 'field'))
+        if (not all(isinstance(value, str) and value for value in (folder, scope))
+                or not isinstance(files, list) or not files
+                or any(not isinstance(path, str) or not path for path in files)
+                or field not in ('firstFile', 'finalFile')):
+            raise ValueError('Invalid upload confirmation data')
+        self.setWindowTitle(copy_text('upload.title'))
+        self.resize(720, 560)
+        layout = QVBoxLayout(self)
+        layout.addWidget(plain_label(copy_text('upload.summary')))
+        _field(layout, 'upload.scope_label', QLineEdit(scope, readOnly=True))
+        _field(layout, 'upload.folder_label', QLineEdit(folder, readOnly=True))
+        field_text = copy_text('upload.field.first' if field == 'firstFile' else 'upload.field.final')
+        _field(layout, 'upload.field_label', QLineEdit(field_text, readOnly=True))
+        model = _TableModel(('upload.files_label',), [(path,) for path in files], self)
+        table = _table(model, 'upload.files_label')
+        table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        table.setColumnWidth(0, max(300, max(table.fontMetrics().horizontalAdvance(path) for path in files) + 24))
+        layout.addWidget(table, 1)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        self.decline = action_button('upload.cancel', self.reject)
+        self.confirm = action_button('upload.confirm', self.accept)
         actions.addWidget(self.decline)
         actions.addWidget(self.confirm)
         layout.addLayout(actions)

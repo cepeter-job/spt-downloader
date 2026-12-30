@@ -7,13 +7,14 @@ from pathlib import Path
 import threading
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout
 
 from . import diagnostics
 from .controller import JobController, read_workspace_results
-from .desktop_preferences import load_preferences
-from .qt_interactions import OverwriteDialog, SelectionDialog
-from .qt_workspace import WorkspaceWindow
+from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
+from .job_maintenance import resumable_jobs
+from .qt_interactions import OverwriteDialog, RowPickerDialog, SelectionDialog, UploadDialog
+from .qt_workspace import WorkspaceWindow, action_button, plain_label
 from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .ui_copy import copy_text, event_display_message, format_text
 from .ui_state import ExportState, begin_export, mark_stopping, record_reply, reduce_export
@@ -26,6 +27,8 @@ class QtWorkspaceApp(WorkspaceWindow):
         super().__init__({
             'cases': self.refresh_cases, 'spt': lambda: self._start_download('spt'),
             'mpn': lambda: self._start_download('mpn'), 'faktur': lambda: self._start_download('faktur'),
+            'kkp_ews': lambda: self._prepare_ews(upload=False),
+            'upload': lambda: self._prepare_ews(upload=True), 'resume': self._show_resume,
             'stop': self.stop, 'open': lambda: self._use_folder(copy=False),
             'copy_path': lambda: self._use_folder(copy=True), 'logs': self._open_logs,
         }, self._change_scope)
@@ -41,6 +44,8 @@ class QtWorkspaceApp(WorkspaceWindow):
         self._results_future = None
         self._cancel_results = threading.Event()
         self._evidence = None
+        self._tool_dialog = None
+        self._resume_scan = None
         self._close_prompt = None
         self._closing = False
         self._poll_failed = False
@@ -92,7 +97,9 @@ class QtWorkspaceApp(WorkspaceWindow):
         scope = self.selection.scope
         self.set_cases(((case.case_number, f'{case.name} · {case.npwp} · {case.case_number}', case.suggested_years)
                         for case in self.selection.cases), partial=self.selection.partial,
-                       selected_case=scope.case_number if scope else None, year=scope.year if scope else '')
+                       selected_case=scope.case_number if scope else None, year=scope.year if scope else '',
+                       context={case.case_number: (case.name, f'NPWP {case.npwp} · {case.case_number}')
+                                for case in self.selection.cases})
         self._refresh_results()
         self._render_job(text)
 
@@ -123,6 +130,144 @@ class QtWorkspaceApp(WorkspaceWindow):
             self.status.setText(copy_text('main.dialog.title.tidak.dapat.mulai'))
             return
         self._begin_job(job_id, key, scope.npwp, scope.year)
+
+    def _prepare_ews(self, *, upload):
+        if self.selection.scope is None or self.controller.active or self._tool_dialog is not None or self._closing:
+            return
+        selected_scope = self.selection.scope
+        prefix = 'tools.kkp_ews_upload' if upload else 'tools.kkp_ews'
+        dialog = QDialog(self)
+        dialog.setWindowTitle(copy_text(prefix))
+        dialog.resize(600, 180)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(plain_label(copy_text(f'{prefix}.case')))
+        if upload:
+            label = plain_label(copy_text('tools.kkp_ews_upload.folder'))
+            folder = QLineEdit()
+            folder.setAccessibleName(label.text())
+            label.setBuddy(folder)
+            layout.addWidget(label)
+            folder_row = QHBoxLayout()
+            folder_row.addWidget(folder, 1)
+
+            def browse():
+                chooser = QFileDialog(dialog, copy_text('tools.kkp_ews_upload.folder'))
+                chooser.setOption(QFileDialog.Option.DontUseNativeDialog)
+                chooser.setFileMode(QFileDialog.FileMode.Directory)
+                chooser.setOption(QFileDialog.Option.ShowDirsOnly)
+                chooser.fileSelected.connect(folder.setText)
+                chooser.finished.connect(chooser.deleteLater)
+                chooser.open()
+
+            folder_row.addWidget(action_button('tools.kkp_ews_upload.browse', browse))
+            layout.addLayout(folder_row)
+            invalid = plain_label(copy_text('tools.kkp_ews_upload.invalid_folder'))
+            invalid.hide()
+            layout.addWidget(invalid)
+        else:
+            unblock = QCheckBox(copy_text('tools.kkp_ews.trust_macro'))
+            layout.addWidget(unblock)
+
+        def confirm():
+            if upload and (not os.path.isabs(folder.text()) or not Path(folder.text()).is_dir()):
+                invalid.show()
+                folder.setFocus()
+                return
+            dialog.accept()
+
+        def finish(result):
+            self._tool_dialog = None
+            if result == QDialog.DialogCode.Accepted and self.selection.scope == selected_scope:
+                if upload:
+                    self._start_ews(folder=folder.text())
+                else:
+                    self._start_ews(unblock=unblock.isChecked())
+            dialog.deleteLater()
+
+        actions = QHBoxLayout()
+        actions.addStretch()
+        cancel = action_button('tools.close', dialog.reject)
+        cancel.setDefault(True)
+        actions.addWidget(cancel)
+        actions.addWidget(action_button(prefix, confirm))
+        layout.addLayout(actions)
+        self._tool_dialog = dialog
+        dialog.finished.connect(finish)
+        dialog.open()
+
+    def _start_ews(self, *, folder=None, unblock=False):
+        scope = self.selection.scope
+        if scope is None or self.controller.active or self._closing:
+            return
+        args = self.preferences['browser'], self.preferences['headless']
+        options = {'account': self.preferences['identifier'], 'workspace_scope': (scope.npwp, scope.year)}
+        prefix = 'tools.kkp_ews' if folder is None else 'tools.kkp_ews_upload'
+        try:
+            if folder is None:
+                job_id = self.controller.start_kkp_ews(*args, unblock=unblock, **options)
+            else:
+                job_id = self.controller.start_kkp_ews_upload(folder, *args, **options)
+        except (OSError, RuntimeError, ValueError):
+            self.status.setText(copy_text(f'{prefix}.start_failed'))
+            return
+        self._begin_job(job_id, f'{prefix}.preparing', scope.npwp, scope.year)
+
+    def _show_resume(self):
+        if self.controller.active or self._tool_dialog is not None or self._closing:
+            return
+        dialog = RowPickerDialog(
+            self, title='tools.resume.title', headings=tuple(
+                f'tools.resume.column_{field}' for field in ('npwp', 'year', 'source', 'count')),
+            rows=[], help_key='tools.resume.loading', confirm='tools.resume.start', decline='tools.resume.close')
+        cancelled = threading.Event()
+
+        def check_cancel():
+            if cancelled.is_set():
+                raise InterruptedError
+
+        token = (dialog, cancelled, self._executor.submit(resumable_jobs, self.workspace, check_cancel=check_cancel))
+        self._resume_scan = token
+        self._tool_dialog = dialog
+        dialog.finished.connect(lambda result: self._finish_resume(dialog, result))
+        dialog.open()
+
+    def _poll_resume(self):
+        if self._resume_scan is None or not self._resume_scan[2].done():
+            return
+        dialog, _, future = self._resume_scan
+        self._resume_scan = None
+        try:
+            jobs = future.result()
+        except (OSError, RuntimeError, ValueError) as error:
+            diagnostics.record('gui.poll_failed', error=error, level='WARNING')
+            dialog.help_label.setText(copy_text('resume.error'))
+            return
+        dialog.jobs = jobs
+        dialog.model.replace([(job['npwp'], job['year'],
+                               DETAIL_SOURCE_LABELS.get(job['detail_source'], job['detail_source']),
+                               str(job['selected_count'])) for job in jobs])
+        dialog.help_label.setText(copy_text('tools.resume.choose' if jobs else 'tools.resume.empty'))
+
+    def _finish_resume(self, dialog, result):
+        if self._resume_scan is not None:
+            _, cancelled, future = self._resume_scan
+            self._resume_scan = None
+            cancelled.set()
+            future.cancel()
+        self._tool_dialog = None
+        index = dialog.selected_row()
+        dialog.deleteLater()
+        if result != QDialog.DialogCode.Accepted or index is None or self.controller.active or self._closing:
+            return
+        job = dialog.jobs[index]
+        try:
+            job_id = self.controller.start_resume(
+                job['job_id'], self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], source_identity=job['source_identity'])
+        except (OSError, RuntimeError, ValueError):
+            self.status.setText(copy_text('resume.error'))
+            return
+        self._begin_job(job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt', job['npwp'], job['year'])
 
     def stop(self):
         if not self.controller.active or not self.stop_button.isEnabled():
@@ -157,6 +302,8 @@ class QtWorkspaceApp(WorkspaceWindow):
             self._dismiss_interaction()
             self._refresh_results()
             message = format_text('main.status.value1.value2', value1=state.terminal_status, value2=message)
+            if operation == 'kkp_ews' and state.terminal_status == 'COMPLETE':
+                message += '\n' + copy_text('tools.kkp_ews.folder_structure_note')
         self._render_job(message)
         if state.consent:
             self._show_interaction(event, *state.consent)
@@ -165,12 +312,25 @@ class QtWorkspaceApp(WorkspaceWindow):
         if self._closing or self._poll_failed or self.interaction is not None:
             return
         self._seen_requests.add((kind, request_id))
+        operation = self.controller.operation
+        case_urls = ()
         try:
             payload = self.controller.read_request(event)
-            if kind == 'selection' and self.controller.operation == 'export':
+            if kind == 'selection' and operation == 'export':
                 dialog = SelectionDialog(self, payload['records'], self.state.npwp, self.state.year)
-            elif kind == 'overwrite' and self.controller.operation in ('export', 'faktur'):
+            elif kind == 'overwrite' and operation in ('export', 'faktur', 'kkp_ews', 'kkp_ews_upload'):
                 dialog = OverwriteDialog(self, payload['folder'], payload['files'])
+            elif kind == 'case' and operation in ('kkp_ews', 'kkp_ews_upload'):
+                cases = payload['cases']
+                case_urls = tuple(case['url'] for case in cases)
+                dialog = RowPickerDialog(
+                    self, title='tools.kkp_ews.select_case',
+                    headings=tuple(f'tools.kkp_ews.column.{field}' for field in ('taxpayer', 'tax_year', 'case_number')),
+                    rows=[(case['taxpayer_name'], case['tax_year'], case['case_number']) for case in cases],
+                    help_key='tools.kkp_ews.select_case.help', confirm='tools.kkp_ews.select_case.confirm',
+                    decline='tools.kkp_ews.select_case.cancel')
+            elif kind == 'upload' and operation == 'kkp_ews_upload':
+                dialog = UploadDialog(self, payload)
             else:
                 raise ValueError('Unsupported consent request')
         except (KeyError, OSError, RuntimeError, TypeError, ValueError):
@@ -180,13 +340,14 @@ class QtWorkspaceApp(WorkspaceWindow):
         if self.isMinimized():
             self.showNormal()
         dialog.finished.connect(lambda result: self._finish_interaction(
-            dialog, event['job_id'], kind, request_id, result == QDialog.DialogCode.Accepted))
+            dialog, event['job_id'], kind, request_id, result == QDialog.DialogCode.Accepted, case_urls))
         dialog.open()
 
-    def _finish_interaction(self, dialog, job_id, kind, request_id, accepted):
+    def _finish_interaction(self, dialog, job_id, kind, request_id, accepted, case_urls):
         if dialog is not self.interaction:
             return
         chosen = dialog.selected_ids() if kind == 'selection' and accepted else []
+        index = dialog.selected_row() if kind == 'case' and accepted else None
         self._dismiss_interaction()
         if (not self.controller.active or self.controller.job_id != job_id or self._closing
                 or self.state.consent != (kind, request_id)):
@@ -194,7 +355,12 @@ class QtWorkspaceApp(WorkspaceWindow):
         if kind == 'selection' and not chosen:
             self.stop()
             return
-        payload = {'selected_ids': chosen} if kind == 'selection' else {'overwrite': accepted}
+        if kind == 'selection':
+            payload = {'selected_ids': chosen}
+        elif kind == 'case':
+            payload = {'case': case_urls[index] if index is not None else ''}
+        else:
+            payload = {kind: accepted}
         try:
             if not self.controller.respond(kind, request_id, payload):
                 return
@@ -203,9 +369,10 @@ class QtWorkspaceApp(WorkspaceWindow):
             return
         self.state = record_reply(self.state, job_id=job_id, kind=kind, request_id=request_id,
                                   selected_count=len(chosen) or None, overwrite=payload.get('overwrite'),
+                                  upload=payload.get('upload'), case=payload.get('case'),
                                   operation=self.controller.operation)
         message = (format_text('main.status.spt.diproses.0.total.terverifikasi', total=len(chosen))
-                   if chosen else copy_text('overwrite.confirm' if accepted else 'overwrite.decline'))
+                   if chosen else self.status.text())
         self._render_job(message)
 
     def _dismiss_interaction(self):
@@ -281,6 +448,7 @@ class QtWorkspaceApp(WorkspaceWindow):
         try:
             self.controller.poll()
             self._poll_results()
+            self._poll_resume()
         except Exception as error:
             diagnostics.record('gui.poll_failed', error=error, level='ERROR')
             if not self._poll_failed:
@@ -296,6 +464,8 @@ class QtWorkspaceApp(WorkspaceWindow):
         if not self.controller.active:
             self._closing = True
             self._dismiss_interaction()
+            if self._tool_dialog is not None:
+                self._tool_dialog.reject()
             self._timer.stop()
             self._invalidate_evidence()
             self._executor.shutdown(wait=False, cancel_futures=True)

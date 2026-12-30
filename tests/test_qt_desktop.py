@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 
@@ -48,6 +49,29 @@ def test_overwrite_escape_keeps_files_and_timer_running(qt):
         assert not dialog.isVisible()
     finally:
         dialog.close()
+
+
+def test_upload_consent_requires_affirmative_action(qt):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+
+    from spt_desktop.qt_interactions import UploadDialog
+
+    for decision in (False, True):
+        dialog = UploadDialog(None, {'folder': r'C:\Synthetic\KKP EWS', 'scope': 'Synthetic · 2025',
+                                     'field': 'finalFile', 'files': [r'PPN\synthetic.xlsm']})
+        try:
+            dialog.open()
+            assert dialog.decline.isDefault()
+            if decision:
+                dialog.confirm.click()
+                assert dialog.result() == QDialog.DialogCode.Accepted
+            else:
+                QTest.keyClick(dialog, Qt.Key.Key_Escape)
+                assert dialog.result() == QDialog.DialogCode.Rejected
+        finally:
+            dialog.close()
 
 
 def test_case_and_year_gate_downloads(qt):
@@ -197,6 +221,46 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
         assert not window.tool_buttons['spt'].isEnabled()
     finally:
         controller.active = False
+        window.close()
+
+
+def test_layout_b_reflows_and_keeps_stop_visible(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    def noop():
+        pass
+
+    actions = dict.fromkeys(
+        ('cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp', 'audit_program',
+         'upload', 'resume', 'merge_sedotan', 'stop', 'open', 'logs'), noop)
+    window = WorkspaceWindow(actions, noop)
+    try:
+        window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))], partial=False,
+                         selected_case='SYN-B', year='2025',
+                         context={'SYN-B': ('PT Contoh Fiktif', 'NPWP 0000000000000000 · SYN-B')})
+        window.set_results(r'C:\Synthetic\PT Contoh Fiktif\2025',
+                           {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing', 'kkp_ews': 'missing'},
+                           generation=window.results_generation)
+        window.resize(960, 640)
+        window.show()
+        qt.processEvents()
+        cards = window.columns.itemAt(0).widget()
+        assert window.folder_panel.x() > cards.x()
+        assert not window.stop_button.isVisible()
+        artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
+        if artifact:
+            path = Path(artifact)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            assert window.grab().save(str(path), 'PNG')
+
+        window.resize(690, 580)
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        qt.processEvents()
+        assert window.folder_panel.y() > cards.y()
+        assert window.stop_button.isVisible()
+        assert window.stop_button.isEnabled()
+        assert not window.copy_path.isEnabled()
+    finally:
         window.close()
 
 

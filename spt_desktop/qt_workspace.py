@@ -80,7 +80,13 @@ class _WorkspaceLayout:
         font.setPointSizeF(font.pointSizeF() + 3)
         font.setBold(True)
         self.scope_summary.setFont(font)
-        heading.addWidget(self.scope_summary, 1)
+        identity = QVBoxLayout()
+        identity.setSpacing(2)
+        identity.addWidget(self.scope_summary)
+        self.scope_identity = plain_label()
+        self.scope_identity.hide()
+        identity.addWidget(self.scope_identity)
+        heading.addLayout(identity, 1)
         self.change_scope = action_button('workspace.change_scope', self._toggle_scope_editor)
         heading.addWidget(self.change_scope)
         self.settings_button = action_button('settings.title', self.actions.get('settings'))
@@ -212,6 +218,7 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
         self._stopping = False
         self._scoped = False
         self._folder = None
+        self._case_context = {}
         self.results_generation = 0
         self.setWindowTitle(copy_text('app.title'))
         self._build_layout()
@@ -225,8 +232,9 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
         self.columns.setDirection(direction)
         super().resizeEvent(event)
 
-    def set_cases(self, cases, *, partial, selected_case=None, year=''):
+    def set_cases(self, cases, *, partial, selected_case=None, year='', context=None):
         self.invalidate_results()
+        self._case_context = context or {}
         with QSignalBlocker(self.case_picker):
             self.case_picker.clear()
             selected = -1
@@ -296,9 +304,14 @@ class WorkspaceWindow(_WorkspaceLayout, QMainWindow):
             QApplication.clipboard().setText(str(self._folder))
 
     def _update_scope_summary(self):
-        text = (f'{self.case_picker.currentText()} · {self.year_picker.currentText()}' if self._scoped
-                else copy_text('workspace.scope_unselected'))
+        data = self.case_picker.currentData()
+        text, details = copy_text('workspace.scope_unselected'), ''
+        if self._scoped and data is not None:
+            name, details = self._case_context.get(data[0], (self.case_picker.currentText(), ''))
+            text = f'{name} · {self.year_picker.currentText()}'
         self.scope_summary.setText(text)
+        self.scope_identity.setText(details)
+        self.scope_identity.setVisible(bool(details))
 
     def set_job_state(self, *, active, scoped, stopping):
         self._active = active

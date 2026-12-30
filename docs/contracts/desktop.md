@@ -224,11 +224,13 @@ selectors behind **Ganti lingkup…**. Folder actions are disabled during an
 active job and cleared when scope or storage changes. The status cards use
 verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. The opt-in `spt_qt.py` source launcher
-connects Kasus Saya, SPT, MPN, and Faktur to the existing controller. Its
-selection and overwrite dialogs use nonblocking `open()` so polling can
-continue while consent is pending. Qt rechecks the result folder evidence
-before opening the folder or copying its path. The packaged launcher still
-uses Tk.
+connects Kasus Saya, SPT, MPN, Faktur, Resume, and KKP EWS to the existing
+controller. Its consent dialogs use nonblocking `open()` so polling can continue
+while consent is pending. KKP EWS retains the separate My Task case picker,
+default-off macro option, and explicit upload confirmation. Resume displays
+only verified checkpoint candidates and passes their source identity to the
+existing launch guard. Qt rechecks the result folder evidence before opening
+the folder or copying its path. The packaged launcher still uses Tk.
 
 New SPT, MPN and Faktur jobs receive the selected NPWP and year through the private
 worker start packet. KKP EWS keeps the separate **My Task** selection filtered
