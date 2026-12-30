@@ -1,4 +1,5 @@
 """GUI tests never start a live scraper or read saved credentials."""
+import errno
 import importlib
 import importlib.util
 import json
@@ -101,6 +102,30 @@ def test_storage_folder_persists_and_can_reset_to_downloads(tmp_path):
         paths.configured_storage_folder(private)
     app.save_preferences(private, {'storage_folder': ''})
     assert paths.configured_storage_folder(private) is None
+
+
+def test_storage_folder_failure_logs_only_sanitized_diagnostics(tmp_path):
+    diagnostics = module('diagnostics')
+    paths = module('paths')
+    destination = tmp_path / 'SYNTHETIC_PRIVATE_STORAGE'
+
+    def denied_downloads():
+        raise PermissionError(errno.EACCES, 'SYNTHETIC_PRIVATE_ERROR', str(destination))
+
+    with diagnostics.session(tmp_path, 'gui', level='WARNING') as log:
+        with pytest.raises(paths.StorageFolderError, match='Folder penyimpanan') as failure:
+            paths.snapshot_storage_folder(tmp_path / 'workspace', denied_downloads)
+        assert log is not None and log.flush()
+
+    assert 'SYNTHETIC_PRIVATE' not in str(failure.value)
+    text = '\n'.join(path.read_text(encoding='utf-8')
+                     for path in (tmp_path / 'logs').glob('diag-gui-*.jsonl'))
+    assert 'SYNTHETIC_PRIVATE' not in text
+    rows = [json.loads(line) for line in text.splitlines()]
+    refusal, = (row for row in rows if row.get('reason') == 'storage_folder_unavailable')
+    assert refusal['event'] == 'operation.failed'
+    assert refusal['error']['type'] == 'PermissionError'
+    assert refusal['error']['errno'] == errno.EACCES
 
 
 @pytest.fixture
@@ -227,6 +252,7 @@ def test_replaced_storage_root_cannot_finish_complete(controlled_worker):
     finish_controller(ctl)
     assert events[-1]['status'] == 'ERROR'
     assert events[-1]['output'] is None
+    assert events[-1]['message_code'] == 'controller.output_invalid'
 
 
 def test_default_job_uses_pinned_downloads_after_known_folder_changes(controlled_worker, monkeypatch):

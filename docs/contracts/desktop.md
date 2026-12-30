@@ -200,6 +200,9 @@ to the Downloads Known Folder does not redirect an authorized job. The start
 message is bounded to 32 KiB of UTF-8 before spawning. Settings refuses reparse
 points and folders that overlap the private workspace. Automatic cache pruning
 still uses Windows Downloads only.
+Storage validation and guard failures retain sanitized exception categories and
+numeric OS error codes in local diagnostics. GUI errors omit paths and raw
+exception text.
 
 ### Coretax case panel
 

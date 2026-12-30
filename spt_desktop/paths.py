@@ -9,6 +9,7 @@ import stat
 import sys
 import uuid
 
+from . import diagnostics
 from .output_windows import DirectoryGuard
 
 DOWNLOADS = '374DE290-123F-4565-9164-39C4925E467B'
@@ -216,6 +217,13 @@ class StorageFolderError(ValueError):
     """A saved or selected desktop output folder cannot be used."""
 
 
+def _storage_error(message, error):
+    if not isinstance(error, StorageFolderError):
+        diagnostics.record('operation.failed', level='WARNING', error=error,
+                           reason='storage_folder_unavailable')
+    return StorageFolderError(message)
+
+
 def validate_storage_folder(value: str, workspace: Path | None = None) -> Path:
     """Require an existing directory outside the private workspace."""
     message = 'Folder penyimpanan harus berupa folder yang tersedia dan bukan folder data privat.'
@@ -233,8 +241,8 @@ def validate_storage_folder(value: str, workspace: Path | None = None) -> Path:
             resolved = path.resolve(strict=True)
             if resolved.is_relative_to(private) or private.is_relative_to(resolved):
                 raise StorageFolderError(message)
-    except (OSError, ValueError):
-        raise StorageFolderError(message) from None
+    except (OSError, ValueError) as error:
+        raise _storage_error(message, error) from None
     return path
 
 
@@ -245,8 +253,8 @@ def configured_storage_folder(workspace: Path) -> Path | None:
             preferences = json.load(file)
     except FileNotFoundError:
         return None
-    except (OSError, ValueError):
-        raise StorageFolderError('Pengaturan folder penyimpanan tidak dapat dibaca.') from None
+    except (OSError, ValueError) as error:
+        raise _storage_error('Pengaturan folder penyimpanan tidak dapat dibaca.', error) from None
     if not isinstance(preferences, dict):
         raise StorageFolderError('Pengaturan folder penyimpanan tidak dapat dibaca.')
     value = preferences.get('storage_folder', '')
@@ -270,22 +278,23 @@ def snapshot_storage_folder(workspace, default):
         if path is None:
             path = validate_storage_folder(str(default()), workspace)
         return {'path': str(path), 'identities': _storage_identities(path)}
-    except (OSError, ValueError):
-        raise StorageFolderError('Folder penyimpanan tidak tersedia. Periksa Pengaturan.') from None
+    except (OSError, ValueError) as error:
+        raise _storage_error('Folder penyimpanan tidak tersedia. Periksa Pengaturan.', error) from None
 
 
 def publication_folder(workspace, override, default):
     """Recheck a captured output root at the publication boundary."""
     if isinstance(override, dict):
+        message = 'Folder penyimpanan berubah sejak pekerjaan dimulai.'
         try:
             if set(override) != {'path', 'identities'}:
                 raise ValueError('Invalid storage snapshot')
             path = validate_storage_folder(override['path'], workspace)
             if _storage_identities(path) == override['identities']:
                 return path
-        except (OSError, ValueError):
-            raise StorageFolderError('Folder penyimpanan berubah sejak pekerjaan dimulai.') from None
-        raise StorageFolderError('Folder penyimpanan berubah sejak pekerjaan dimulai.')
+        except (OSError, ValueError) as error:
+            raise _storage_error(message, error) from None
+        raise StorageFolderError(message)
     return default() if override is None else validate_storage_folder(
         str(override) if isinstance(override, Path) else override, workspace)
 
@@ -299,7 +308,10 @@ def held_storage_folder(workspace, snapshot, default):
         return
     identities = dict(zip((path, *path.parents), map(tuple, snapshot['identities']), strict=True))
     with DirectoryGuard() as guard:
-        guard.include(identities)
+        try:
+            guard.include(identities)
+        except (OSError, ValueError) as error:
+            raise _storage_error('Folder penyimpanan berubah sejak pekerjaan dimulai.', error) from None
         yield path
 
 
