@@ -2981,22 +2981,19 @@ def test_kkp_tool_previews_and_confirms_exact_batch_using_current_settings(windo
                        'processed': processed, 'total': 3})
     assert reminders == expected_reminders
     root.update()
-    assert dialog._choice_tabs.winfo_viewable()
-    table = dialog.preview.master
-    results = table.master
-    panes = results.master
-    layout = {
-        name: (widget.winfo_geometry(), widget.winfo_ismapped(),
-               widget.winfo_reqwidth(), widget.winfo_reqheight())
-        for name, widget in (
-            ('window', dialog), ('case field', url_entry.master), ('body', panes.master),
-            ('panes', panes), ('choices', dialog._choice_tabs), ('results', results),
-            ('table', table), ('preview', dialog.preview),
-        )
-    }
-    assert dialog.preview.winfo_viewable(), (layout, panes.sashpos(0))
+    assert dialog._choice_tabs.winfo_viewable() and dialog.preview.winfo_viewable()
     assert dialog.preview.winfo_rootx() >= dialog._choice_tabs.winfo_rootx() + dialog._choice_tabs.winfo_width()
     assert dialog.preview['displaycolumns'][0] == 'status'
+    detail = dialog.row_detail
+    assert detail.winfo_viewable() and detail.cget('state') == 'disabled'
+    assert detail.get('1.0', 'end-1c').splitlines()[:4] == [
+        'SPT Masa PPN', 'Januari 2025', 'Synthetic B', 'Synthetic object',
+    ]
+    assert detail.yview()[0] == 0
+    detail.yview_moveto(1)
+    assert detail.yview()[0] > 0
+    assert detail.yview()[1] == 1
+    assert dialog.preview.winfo_viewable()
     assert bool(dialog.retry.winfo_ismapped()) is retry_visible
     if retry_visible:
         assert dialog.retry.winfo_rootx() > dialog.load.winfo_rootx()

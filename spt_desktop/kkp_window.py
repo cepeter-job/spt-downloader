@@ -133,14 +133,30 @@ class _KkpBuildMixin:
         horizontal = ttk.Scrollbar(table, orient='horizontal', command=self.preview.xview)
         horizontal.grid(row=1, column=0, sticky='ew')
         self.preview.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
-        self.row_detail = tk.StringVar(self)
+        self.row_detail = None
         if not catalog_refresh:
-            detail = ttk.Label(results, textvariable=self.row_detail, style='SPT.Caption.TLabel')
+            detail = ttk.Frame(results, style='SPT.Card.TFrame')
             detail.grid(row=1, sticky='ew', pady=(px(4), 0))
-            detail.bind('<Configure>', lambda event: detail.configure(wraplength=event.width))
+            detail.columnconfigure(0, weight=1)
+            self.row_detail = tk.Text(detail, width=1, height=2, wrap='word', font='SPTCaption',
+                                      background='SystemWindow', foreground='SystemWindowText',
+                                      borderwidth=0, state='disabled')
+            self.row_detail.grid(row=0, column=0, sticky='ew')
+            scroll = ttk.Scrollbar(detail, orient='vertical', command=self.row_detail.yview)
+            scroll.grid(row=0, column=1, sticky='ns')
+            self.row_detail.configure(yscrollcommand=scroll.set)
         self.preview.bind('<<TreeviewSelect>>', self._show_row)
         self.preview.bind('<Button-1>', self._toggle_delete_row)
         self.preview.bind('<Double-Button-1>', self._toggle_delete_row)
+
+    def _set_row_detail(self, text):
+        if self.row_detail is None:
+            return
+        self.row_detail.configure(state='normal')
+        self.row_detail.delete('1.0', 'end')
+        self.row_detail.insert('1.0', text)
+        self.row_detail.yview_moveto(0)
+        self.row_detail.configure(state='disabled')
 
     def _build_actions(self, footer, *, close, px, catalog_refresh):
         actions = ttk.Frame(footer, style='SPT.Card.TFrame')
@@ -249,7 +265,7 @@ class _KkpFormMixin:
         if (not self._active and self._batch_config and self._batch_config.get('list_existing')
                 and self.url.get() != self._batch_config['url']):
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
             self._inventory_received = False
             self.status.set('')
         if self.url.get().strip():
@@ -276,7 +292,7 @@ class _KkpFormMixin:
         self._inventory_received = False
         self.retry.pack_forget()
         self.preview.delete(*self.preview.get_children())
-        self.row_detail.set('')
+        self._set_row_detail('')
         self.status.set('')
         self.url.set(url)
 
@@ -354,7 +370,7 @@ class _KkpActionsMixin:
         if 'retry' not in config:
             self._retry_config = None
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
         self.retry.pack_forget()
         self.verified = 0
         self.confirmed = False
@@ -466,7 +482,7 @@ class _KkpRequestMixin:
 
     def _show_row(self, _event):
         selected = self.preview.selection()
-        self.row_detail.set('\n'.join(self.preview.item(selected[0], 'values')) if selected else '')
+        self._set_row_detail('\n'.join(self.preview.item(selected[0], 'values')) if selected else '')
         if self.pending is not None and self.pending[1] == 'delete':
             rows = self.preview.get_children()
             self.all_kkp_selected.set(bool(rows) and set(selected) == set(rows))
@@ -538,7 +554,7 @@ class _KkpPresentMixin:
             self._hide_request()
             self.preview.configure(selectmode='browse')
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
             for index, row in enumerate(rows, 1):
                 self.preview.insert('', 'end', iid=str(index), values=(
                     row['tax'], row['period'], row['worksheet'], row['tax_object'], copy_text('kkp.row.existing')))
@@ -553,7 +569,7 @@ class _KkpPresentMixin:
         self.preview.configure(selectmode='extended' if step == 'delete' else 'browse')
         if step == 'delete':
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
             self.all_kkp_selected.set(False)
             self.digest = preview_digest(payload)
             for index, row in enumerate(payload['rows'], 1):
@@ -574,7 +590,7 @@ class _KkpPresentMixin:
             self._plan_digest = payload.get('plan_digest')
             self.existing.clear()
             self.preview.delete(*self.preview.get_children())
-            self.row_detail.set('')
+            self._set_row_detail('')
             self.digest = preview_digest(payload)
             for index, row in enumerate(payload['rows'], 1):
                 exists = row['exists']
@@ -648,7 +664,7 @@ class _KkpJobUpdateMixin:
                         or type(count) is not int or type(total) is not int
                         or count != total or count != len(self.preview.get_children())):
                     self.preview.delete(*self.preview.get_children())
-                    self.row_detail.set('')
+                    self._set_row_detail('')
                     self._inventory_received = False
                     if event.get('status') == 'COMPLETE':
                         self.status.set(copy_text('worker.kkp.list_blocked'))
