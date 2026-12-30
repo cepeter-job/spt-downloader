@@ -173,6 +173,17 @@ def test_processing_period_code_projects_year_and_skips_absent_forms():
 
     assert cases._extract_case_years(detail_rows) == ["2024", "2025"]
 
+    audit_rows = [
+        {"Data": json.dumps([
+            {"Value": json.dumps({"StartTaxablePeriod": "01012025",
+                                  "EndTaxablePeriod": "12122025"})},
+            {"Value": json.dumps({"StartTaxablePeriod": "01012024",
+                                  "EndTaxablePeriod": "31122024"})},
+            {"Value": json.dumps({"StartTaxablePeriod": "2025"})},
+        ])},
+    ]
+    assert cases._extract_case_years(audit_rows) == ["2024", "2025"]
+
 
 def test_case_row_validation_allows_blank_year_but_rejects_bad_year():
     from spt_desktop.interaction import validate_my_case_row
@@ -428,6 +439,270 @@ def test_refresh_binds_filtered_responses_to_owned_browser_pagination(browser, m
         ["0000000000001234", "Synthetic Taxpayer", "2025", f"TEST-{i:03d}", "Synthetic step"]
         for i in range(11)
     ]
+
+
+@pytest.mark.parametrize("transport", ["fetch", "xhr"])
+def test_refresh_clicks_grid_refresh_and_keeps_same_url_navigation(browser, transport):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    seen = []
+    with isolated_context(browser) as context:
+        context.add_cookies([{"url": cases.CORETAX_ORIGIN, "name": "synthetic_session",
+                              "value": "owned", "httpOnly": True, "secure": True}])
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button"><span class="pi pi-refresh"></span></button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    history.replaceState(null, '', location.href);
+                    document.querySelector('button').onclick = () => {
+                        const headers = {'Content-Type': 'application/json',
+                                         'X-Correlation-Id': '59954048.wnma+0b/0=',
+                                         'Authorization': 'Bearer synthetic'};
+                        const body = JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                                     Filters: [], LanguageId: 'id-ID'});
+                        if (TRANSPORT === 'fetch') {
+                            fetch('/casemanagement/api/caselist/mycases',
+                                  {method: 'POST', headers, body}).catch(() => {});
+                            return;
+                        }
+                        const xhr = new XMLHttpRequest();
+                        xhr.open('POST', '/casemanagement/api/caselist/mycases');
+                        for (const [name, value] of Object.entries(headers))
+                            xhr.setRequestHeader(name, value);
+                        xhr.send(body);
+                    };
+                    </script>
+                """.replace("TRANSPORT", json.dumps(transport)))
+            elif request.url == cases._PROCESSING_LIST_URL:
+                body = request.post_data_json
+                form_data = json.dumps({"TaxType": "ICT_RCIT", "TaxPeriodCode": "01122025"})
+                value = json.dumps({"FormData": form_data})
+                data = json.dumps({"Items": [{"Key": "synthetic", "Value": value}]})
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "TotalRecords": 1,
+                    "Data": [{"ProcessingRequestIdentifier": "synthetic-pr",
+                              "CaseAggregateIdentifier": body["CaseIdentifier"], "Data": data}],
+                }})
+            elif request.url == cases._LIST_URL:
+                seen.append((request.post_data_json, request.all_headers().get("x-correlation-id")))
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        result = cases._read_live(page, lambda: None)
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "2025", "TEST-001", "Synthetic step"]]}
+    assert seen == [(cases._filtered_body(0), "59954048.wnma+0b/0=")]
+
+
+def test_refresh_refuses_same_url_reload_before_document_pin(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    posts = []
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            if route.request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    if (!sessionStorage.reloaded) {
+                        sessionStorage.reloaded = '1';
+                        location.reload();
+                    } else {
+                        window.natural = fetch('/casemanagement/api/caselist/mycases', {
+                            method: 'POST', headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                                  Filters: [], LanguageId: 'id-ID'}),
+                        }).catch(() => {});
+                    }
+                    </script>
+                """)
+            elif route.request.url == cases._LIST_URL:
+                posts.append(route.request.post_data_json)
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        with pytest.raises(cases.MyCasesError):
+            cases._read_live(page, lambda: None)
+        page.evaluate("async () => { await Promise.race([window.natural, "
+                      "new Promise(resolve => setTimeout(resolve, 1000))]); }")
+    assert posts == []
+
+
+def test_refresh_waits_for_delayed_natural_request_without_clicking(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button" disabled onclick="window.clicked = true">
+                        <span class="pi pi-refresh"></span>
+                      </button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    window.clicked = false;
+                    setTimeout(() => fetch('/casemanagement/api/caselist/mycases', {
+                        method: 'POST', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                              Filters: [], LanguageId: 'id-ID'}),
+                    }).catch(() => {}), 2000);
+                    setTimeout(() => { document.querySelector('button').disabled = false; }, 2500);
+                    </script>
+                """)
+            elif request.url == cases._LIST_URL:
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            elif request.url == cases._PROCESSING_LIST_URL:
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [], "TotalRecords": 0}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        result = cases._read_live(page, lambda: None)
+        clicked = page.evaluate("window.clicked")
+    assert clicked is False
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step"]]}
+
+
+def test_refresh_polls_until_disabled_control_becomes_actionable(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button" disabled>
+                        <span class="pi pi-refresh"></span>
+                      </button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    window.clicked = false;
+                    const button = document.querySelector('button');
+                    button.onclick = () => {
+                        window.clicked = true;
+                        fetch('/casemanagement/api/caselist/mycases', {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json',
+                                      'X-Correlation-Id': 'synthetic'},
+                            body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                                  Filters: [], LanguageId: 'id-ID'}),
+                        }).catch(() => {});
+                    };
+                    setTimeout(() => { button.disabled = false; }, 1800);
+                    </script>
+                """)
+            elif request.url == cases._LIST_URL:
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            elif request.url == cases._PROCESSING_LIST_URL:
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [], "TotalRecords": 0}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        result = cases._read_live(page, lambda: None)
+        clicked = page.evaluate("window.clicked")
+    assert clicked is True
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step"]]}
+
+
+def test_refresh_refuses_covered_control_without_clicking(browser, monkeypatch):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    monkeypatch.setattr(cases, "_CLICK_TIMEOUT_MS", 300)
+    posts = []
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button" onclick="window.clicked = true">
+                        <span class="pi pi-refresh"></span>
+                      </button>
+                    </csm-my-cases-list-grid>
+                    <div style="position: fixed; inset: 0; z-index: 10"></div>
+                    <script>window.clicked = false;</script>
+                """)
+            elif request.url == cases._LIST_URL:
+                posts.append(request.post_data_json)
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        with pytest.raises(cases.MyCasesError):
+            cases._read_live(page, lambda: None)
+        assert page.evaluate("window.clicked") is False
+    assert posts == []
+
+
+def test_refresh_poll_honors_stop_before_clicking(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button" disabled>
+                        <span class="pi pi-refresh"></span>
+                      </button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    window.clicked = false;
+                    setTimeout(() => { window.stopReady = true; }, 100);
+                    </script>
+                """)
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+
+        def check_cancel():
+            try:
+                ready = page.evaluate("window.stopReady === true")
+            except Exception:
+                ready = False
+            if ready:
+                raise cases.CaptureCancelled()
+
+        with pytest.raises(cases.CaptureCancelled):
+            cases._read_live(page, check_cancel)
+        assert page.evaluate("window.clicked") is False
 
 
 def test_refresh_refuses_processing_response_for_another_case(browser):
