@@ -1,5 +1,9 @@
-from datetime import datetime
+import hashlib
 import json
+import os
+import sys
+from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -52,8 +56,8 @@ def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
         def _prepare_tool_scope(self):
             return True
 
-        def _start_merge_sedotan(self, scope, template, output):
-            self.selection = scope, template, output
+        def _start_merge_sedotan(self, scope, template, output, **kwargs):
+            self.selection = scope, template, output, kwargs
 
     output = tmp_path / 'result.xlsx'
     monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', lambda **_: str(tmp_path))
@@ -64,10 +68,99 @@ def test_merge_button_uses_bundled_template(tmp_path, monkeypatch):
 
     app.show_merge_sedotan()
 
-    scope, template, destination = app.selection
+    scope, template, destination, options = app.selection
     assert (scope, destination) == (tmp_path, output)
+    assert options == {
+        'overwrite': False,
+        'expected_output_digest': None,
+        'expected_output_state': None,
+    }
     assert template == Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
     assert template.is_file()
+
+
+def test_existing_output_requires_confirmation_and_passes_digest(tmp_path, monkeypatch):
+    from spt_desktop import app_sedotan_kkp
+
+    output = tmp_path / 'Sedotan SPT Gabungan.xlsx'
+    output.write_bytes(b'old workbook')
+
+    class App(app_sedotan_kkp._SedotanMergeMixin):
+        root = object()
+
+        def _prepare_tool_scope(self):
+            return True
+
+        def _start_merge_sedotan(self, scope, template, output, **kwargs):
+            self.selection = scope, template, output, kwargs
+
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', lambda **_: str(tmp_path))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'asksaveasfilename', lambda **_: str(output))
+    captured = {}
+
+    def askyesno(title, message, **kwargs):
+        captured.update(title=title, message=message, kwargs=kwargs)
+        return True
+
+    monkeypatch.setattr(app_sedotan_kkp.messagebox, 'askyesno', askyesno)
+    app = App()
+
+    app.show_merge_sedotan()
+
+    _, _, destination, options = app.selection
+    assert destination == output
+    digest = hashlib.sha256(b'old workbook').hexdigest()
+    info = output.stat()
+    assert options == {
+        'overwrite': True,
+        'expected_output_digest': digest,
+        'expected_output_state': [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, digest],
+    }
+    assert captured['title'] == 'Ganti hasil sebelumnya?'
+    assert output.name in captured['message']
+    assert captured['kwargs']['default'] == 'no'
+
+
+def test_dialog_time_same_bytes_swap_keeps_pinned_gui_fingerprint(tmp_path, monkeypatch):
+    from spt_desktop import app_sedotan_kkp
+    from spt_desktop.output import _fingerprint
+
+    output = tmp_path / 'Sedotan SPT Gabungan.xlsx'
+    output.write_bytes(b'old workbook')
+    digest = hashlib.sha256(b'old workbook').hexdigest()
+
+    class App(app_sedotan_kkp._SedotanMergeMixin):
+        root = object()
+
+        def _prepare_tool_scope(self):
+            return True
+
+        def _start_merge_sedotan(self, scope, template, output, **kwargs):
+            self.selection = scope, template, output, kwargs
+
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askdirectory', lambda **_: str(tmp_path))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'asksaveasfilename', lambda **_: str(output))
+    monkeypatch.setattr(app_sedotan_kkp.filedialog, 'askopenfilename',
+                        lambda **_: pytest.fail('The bundled template should not need a file picker'))
+
+    def askyesno(title, message, **kwargs):
+        replacement = tmp_path / 'dialog-same-bytes-swap.xlsx'
+        replacement.write_bytes(b'old workbook')
+        os.replace(replacement, output)
+        return True
+
+    monkeypatch.setattr(app_sedotan_kkp.messagebox, 'askyesno', askyesno)
+    app = App()
+
+    app.show_merge_sedotan()
+
+    _, _, destination, options = app.selection
+    assert destination == output
+    pinned = options['expected_output_state']
+    current = list(_fingerprint(output))
+    assert pinned[-1] == digest == current[-1]
+    assert pinned[:2] != current[:2]
+    assert options['expected_output_digest'] == digest
 
 
 def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_path):
@@ -103,6 +196,539 @@ def test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations(tmp_p
         assert 'MPN' not in with_output.sheetnames
     finally:
         with_output.close()
+
+
+def _merge_scope(tmp_path):
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    return scope
+
+
+def _sedotan_template():
+    return Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+
+
+def _consent_state(output, digest):
+    info = output.stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, digest]
+
+
+def test_existing_output_is_refused_without_overwrite_consent(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+
+    with pytest.raises(ValueError, match='new destination'):
+        merge_sedotan(scope, _sedotan_template(), output)
+
+    assert output.read_bytes() == b'old'
+
+
+def test_overwrite_requires_consent_digest(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+
+    with pytest.raises(ValueError, match='consent digest'):
+        merge_sedotan(scope, _sedotan_template(), output, overwrite=True)
+
+    assert output.read_bytes() == b'old'
+
+
+@pytest.mark.parametrize('name', [
+    'resume.xlsx', 'MPN_2025.xlsx', 'MPN_2024.xlsx',
+    'SPT_21_Januari_2025_Normal.xlsx', 'sedotan_spt_mpn.xlsx',
+])
+def test_protected_source_names_cannot_be_replaced_even_with_consent(tmp_path, name):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = scope / name
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+
+    with pytest.raises(ValueError, match='Protected source'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest)
+
+    assert output.read_bytes() == b'old'
+
+
+def test_overwrite_digest_mismatch_refuses_before_publication(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+
+    with pytest.raises(ValueError, match='changed after overwrite consent'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest='0' * 64,
+                      expected_output_state=[1, 2, 3, 4, '0' * 64])
+
+    assert output.read_bytes() == b'old'
+
+
+def test_overwrite_consent_target_disappeared_refuses_new_publication(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    output = tmp_path / 'result.xlsx'
+
+    with pytest.raises(ValueError, match='changed after overwrite consent'):
+        merge_sedotan(scope, _sedotan_template(), output, overwrite=True,
+                      expected_output_digest='0' * 64)
+
+    assert not output.exists()
+
+
+def test_consented_output_swap_after_admission_refuses_before_publication(tmp_path, monkeypatch):
+    from spt_desktop.sedotan_kkp import merge_sedotan, read_sources
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+    real_read_sources = read_sources
+
+    def swap_after_admission(*args, **kwargs):
+        sources = real_read_sources(*args, **kwargs)
+        replacement = tmp_path / 'same-bytes-swap.xlsx'
+        replacement.write_bytes(b'old')
+        os.replace(replacement, output)
+        return sources
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.read_sources', swap_after_admission)
+
+    with pytest.raises(ValueError, match='changed after overwrite consent'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
+
+    assert output.read_bytes() == b'old'
+    assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+
+
+def test_consented_output_disappears_after_admission_refuses_publication(tmp_path, monkeypatch):
+    from spt_desktop.sedotan_kkp import merge_sedotan, read_sources
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+    real_read_sources = read_sources
+
+    def remove_after_admission(*args, **kwargs):
+        sources = real_read_sources(*args, **kwargs)
+        output.unlink()
+        return sources
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.read_sources', remove_after_admission)
+
+    with pytest.raises(ValueError, match='changed after overwrite consent'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
+
+    assert not output.exists()
+    assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+
+
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Sedotan verified replacement deletion requires native Windows custody')
+def test_authorized_overwrite_replaces_output_and_removes_rollback_backup(tmp_path):
+    from spt_desktop import MergeSedotanStatus
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+
+    status = merge_sedotan(scope, _sedotan_template(), output,
+                           overwrite=True, expected_output_digest=digest,
+                           expected_output_state=consent_state)
+
+    assert status == MergeSedotanStatus.WITHOUT_MPN
+    workbook = load_workbook(output, read_only=True)
+    try:
+        assert workbook['Sumber']['B4'].value == 'PPh 21/26'
+    finally:
+        workbook.close()
+    assert output.read_bytes() != b'old'
+    assert not list(tmp_path.glob('.spt-merge-*'))
+
+
+def test_failed_second_move_retains_unknown_output_and_backup(tmp_path, monkeypatch):
+    from spt_desktop.sedotan_kkp import merge_sedotan, move_no_replace
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+    real_move = move_no_replace
+    calls = []
+    published = []
+
+    def move(src, dst):
+        calls.append((Path(src), Path(dst)))
+        if len(calls) == 1:
+            return real_move(src, dst)
+        published.append(Path(src).read_bytes())
+        output.write_bytes(published[0])
+        return real_move(src, dst)
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.move_no_replace', move)
+
+    with pytest.raises(OSError):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
+
+    assert published and output.read_bytes() == published[0]
+    backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+    assert len(backups) == 1 and backups[0].read_bytes() == b'old'
+    assert list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
+
+
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Native committed deletion and post-close custody boundary')
+def test_post_commit_lock_failure_keeps_installed_output(tmp_path, monkeypatch):
+    from spt_desktop.output_windows import locked_file as real_locked_file
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+
+    @contextmanager
+    def failing_committed_locked_file(path):
+        if Path(path) != output:
+            with real_locked_file(path) as stream:
+                yield stream
+            return
+        with real_locked_file(path) as stream:
+            yield stream
+            raise OSError('Synthetic post-commit lock close failure')
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.locked_file', failing_committed_locked_file)
+
+    with pytest.raises(OSError, match='post-commit lock close'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
+
+    assert output.exists()
+    assert output.read_bytes() != b'old'
+    assert not list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+    assert not list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
+
+
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Native rollback deletion and TOCTOU custody boundary')
+@pytest.mark.parametrize('mutation', ['remove', 'change'])
+def test_rollback_backup_custody_race_retains_installed_replacement(
+        tmp_path, monkeypatch, mutation):
+    from spt_desktop import sedotan_kkp
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+
+    real_verify = sedotan_kkp._verify_staged
+    verify_calls = []
+    installed_bytes = []
+
+    def fail_after_installed_verify(stream, workbook):
+        real_verify(stream, workbook)
+        verify_calls.append(True)
+        if len(verify_calls) == 2:
+            installed_bytes.append(output.read_bytes())
+            raise ValueError('Synthetic installed verification failure')
+
+    monkeypatch.setattr(sedotan_kkp, '_verify_staged', fail_after_installed_verify)
+
+    real_assert = sedotan_kkp._assert_backup_custody
+
+    def mutate_backup_after_precheck(backup, old_state):
+        real_assert(backup, old_state)
+        backup_path = Path(backup)
+        if mutation == 'remove':
+            backup_path.unlink()
+        else:
+            backup_path.write_bytes(b'changed backup')
+
+    monkeypatch.setattr(sedotan_kkp, '_assert_backup_custody', mutate_backup_after_precheck)
+
+    with pytest.raises(ValueError, match='Verified Sedotan backup is unavailable'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
+
+    assert installed_bytes and installed_bytes[0] != b'old'
+    replacement = installed_bytes[0]
+    recoverable = []
+    if output.exists() and output.read_bytes() == replacement:
+        recoverable.append(output)
+    for slot in tmp_path.glob('.spt-merge-*/result.xlsx'):
+        if slot.read_bytes() == replacement:
+            recoverable.append(slot)
+    assert recoverable, 'installed replacement was deleted after backup custody race'
+    assert list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Requires native Windows file sharing')
+@pytest.mark.parametrize('phase', ['rollback', 'displaced', 'restored', 'prepared'])
+@pytest.mark.parametrize('mutation', ['remove', 'change'])
+def test_restored_output_is_held_through_replacement_cleanup(tmp_path, monkeypatch, phase, mutation):
+    from spt_desktop import sedotan_kkp
+    from spt_desktop.output import _directories, _fingerprint
+
+    output = tmp_path / 'result.xlsx'
+    staging = tmp_path / '.spt-merge-recovery'
+    staging.mkdir()
+    backup, staged = staging / 'previous.xlsx', staging / 'result.xlsx'
+    journal = staging / 'replace-journal.json'
+    old_file = backup if phase in ('rollback', 'displaced') else output
+    new_file = output if phase == 'rollback' else staged
+    old_file.write_bytes(b'old')
+    new_file.write_bytes(b'new')
+    old_state, new_state = _fingerprint(old_file), _fingerprint(new_file)
+    sedotan_kkp._write_replace_journal(journal, {
+        'schema': 1, 'npwp': '0000000000000001', 'year': 2025, 'output': str(output),
+        'backup': str(backup), 'staged': str(staged),
+        'old_digest': old_state[-1], 'new_digest': new_state[-1],
+        'old_state': old_state, 'new_state': new_state,
+        'state': 'installed' if phase in ('rollback', 'restored') else phase,
+    })
+
+    delete_owned = sedotan_kkp._delete_owned
+    cleaned = []
+
+    def delete_with_concurrent_writer(path, expected):
+        # Cleanup starts after the old workbook passes identity verification.
+        with pytest.raises(PermissionError):
+            if mutation == 'remove':
+                output.unlink()
+            else:
+                output.write_bytes(b'changed')
+        delete_owned(path, expected)
+        cleaned.append(path)
+
+    monkeypatch.setattr(sedotan_kkp, '_delete_owned', delete_with_concurrent_writer)
+    with sedotan_kkp._transaction_fence(tmp_path) as (held, directories):
+        if phase == 'rollback':
+            held.include(_directories(staging))
+            sedotan_kkp._rollback_failed_install(output, backup, staged, journal, old_state, new_state)
+        elif phase == 'prepared':
+            sedotan_kkp._recover_replacements(tmp_path, output, '0000000000000001', 2025, held, directories)
+        else:
+            with pytest.raises(InterruptedError, match='rolled back'):
+                sedotan_kkp._recover_replacements(tmp_path, output, '0000000000000001', 2025, held, directories)
+
+    assert cleaned == [staged, journal]
+    assert _fingerprint(output) == old_state
+    assert not staged.exists() and not journal.exists()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Requires native Windows file sharing')
+def test_rollback_retains_replacement_if_restored_output_changes_before_lock(tmp_path, monkeypatch):
+    from spt_desktop import sedotan_kkp
+    from spt_desktop.output import _directories, _fingerprint
+
+    output = tmp_path / 'result.xlsx'
+    staging = tmp_path / '.spt-merge-recovery'
+    staging.mkdir()
+    backup, staged = staging / 'previous.xlsx', staging / 'result.xlsx'
+    journal = staging / 'replace-journal.json'
+    backup.write_bytes(b'old')
+    output.write_bytes(b'new')
+    journal.write_bytes(b'journal')
+    old_state, new_state = _fingerprint(backup), _fingerprint(output)
+    move_no_replace = sedotan_kkp.move_no_replace
+
+    def replace_after_restore(source, destination):
+        move_no_replace(source, destination)
+        if source == backup:
+            output.write_bytes(b'other writer')
+
+    monkeypatch.setattr(sedotan_kkp, 'move_no_replace', replace_after_restore)
+    with sedotan_kkp._transaction_fence(tmp_path) as (held, _):
+        held.include(_directories(staging))
+        with pytest.raises(ValueError, match='differs from its backup'):
+            sedotan_kkp._rollback_failed_install(output, backup, staged, journal, old_state, new_state)
+
+    assert output.read_bytes() == b'other writer'
+    assert _fingerprint(staged) == new_state
+    assert journal.read_bytes() == b'journal'
+
+
+def test_partial_first_move_retains_duplicate_and_journal(tmp_path, monkeypatch):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = _merge_scope(tmp_path)
+    _write_masa21(scope, 'Normal', 300, details=1)
+    _write_badan(scope, account_rows=[('4021', 'Synthetic', 250)])
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'old')
+    digest = hashlib.sha256(b'old').hexdigest()
+    consent_state = _consent_state(output, digest)
+
+    def partial_portable_move(src, dst):
+        os.link(src, dst)
+        raise OSError('Synthetic source unlink failure after backup link')
+
+    monkeypatch.setattr('spt_desktop.sedotan_kkp.move_no_replace', partial_portable_move)
+
+    with pytest.raises(OSError, match='source unlink failure'):
+        merge_sedotan(scope, _sedotan_template(), output,
+                      overwrite=True, expected_output_digest=digest,
+                      expected_output_state=consent_state)
+
+    assert output.read_bytes() == b'old'
+    backups = list(tmp_path.glob('.spt-merge-*/previous.xlsx'))
+    journals = list(tmp_path.glob('.spt-merge-*/replace-journal.json'))
+    assert len(backups) == 1 and backups[0].read_bytes() == b'old'
+    assert len(journals) == 1
+
+    from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
+
+    with _transaction_fence(tmp_path) as (held, directories):
+        with pytest.raises(ValueError, match='conflict|retained'):
+            _recover_replacements(tmp_path, output, '0000000000000001', 2025,
+                                  held, directories)
+
+    assert output.read_bytes() == b'old'
+    assert backups[0].read_bytes() == b'old'
+    assert journals[0].exists()
+
+
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Sedotan verified journal deletion requires native Windows custody')
+def test_journal_recovery_restores_displaced_backup(tmp_path):
+    from spt_desktop.output import _fingerprint
+    from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
+
+    output = tmp_path / 'result.xlsx'
+    staging = tmp_path / '.spt-merge-recovery'
+    staging.mkdir()
+    backup = staging / 'previous.xlsx'
+    backup.write_bytes(b'old')
+    old_state = list(_fingerprint(backup))
+    journal = staging / 'replace-journal.json'
+    journal.write_text(json.dumps({
+        'schema': 1,
+        'npwp': '0000000000000001',
+        'year': 2025,
+        'output': str(output),
+        'backup': str(backup),
+        'staged': str(staging / 'result.xlsx'),
+        'old_digest': hashlib.sha256(b'old').hexdigest(),
+        'new_digest': '1' * 64,
+        'old_state': old_state,
+        'new_state': [1, 2, 3, 4, '1' * 64],
+        'state': 'displaced',
+    }), encoding='utf-8')
+
+    with _transaction_fence(tmp_path) as (held, directories):
+        with pytest.raises(InterruptedError):
+            _recover_replacements(tmp_path, output, '0000000000000001', 2025,
+                                  held, directories)
+
+    assert output.read_bytes() == b'old'
+    assert not staging.exists()
+
+
+@pytest.mark.skipif(sys.platform != 'win32',
+                    reason='Sedotan verified journal deletion requires native Windows custody')
+def test_journal_recovery_committed_without_backup_cleans_journal(tmp_path):
+    from spt_desktop.output import _fingerprint
+    from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
+
+    output = tmp_path / 'result.xlsx'
+    output.write_bytes(b'new')
+    new_state = list(_fingerprint(output))
+    staging = tmp_path / '.spt-merge-committed'
+    staging.mkdir()
+    journal = staging / 'replace-journal.json'
+    journal.write_text(json.dumps({
+        'schema': 1,
+        'npwp': '0000000000000001',
+        'year': 2025,
+        'output': str(output),
+        'backup': str(staging / 'previous.xlsx'),
+        'staged': str(staging / 'result.xlsx'),
+        'old_digest': '0' * 64,
+        'new_digest': hashlib.sha256(b'new').hexdigest(),
+        'old_state': [1, 2, 3, 4, '0' * 64],
+        'new_state': new_state,
+        'state': 'committed',
+    }), encoding='utf-8')
+
+    with _transaction_fence(tmp_path) as (held, directories):
+        _recover_replacements(tmp_path, output, '0000000000000001', 2025,
+                              held, directories)
+
+    assert output.read_bytes() == b'new'
+    assert not staging.exists()
+
+
+def test_recovery_rejects_journal_backup_outside_private_staging(tmp_path):
+    from spt_desktop.sedotan_kkp import _recover_replacements, _transaction_fence
+
+    output = tmp_path / 'result.xlsx'
+    outside = tmp_path / 'outside.xlsx'
+    outside.write_bytes(b'outside')
+    digest = hashlib.sha256(b'outside').hexdigest()
+    staging = tmp_path / '.spt-merge-crafted'
+    staging.mkdir()
+    journal = staging / 'replace-journal.json'
+    journal.write_text(json.dumps({
+        'schema': 1,
+        'npwp': '0000000000000001',
+        'year': 2025,
+        'output': str(output),
+        'backup': str(outside),
+        'staged': str(staging / 'result.xlsx'),
+        'old_digest': digest,
+        'new_digest': '1' * 64,
+        'old_state': [1, 2, 3, 4, digest],
+        'new_state': [1, 2, 3, 4, '1' * 64],
+        'state': 'displaced',
+    }), encoding='utf-8')
+
+    with _transaction_fence(tmp_path) as (held, directories):
+        with pytest.raises(ValueError, match='private staging'):
+            _recover_replacements(tmp_path, output, '0000000000000001', 2025,
+                                  held, directories)
+
+    assert outside.read_bytes() == b'outside'
+    assert journal.exists() and staging.exists()
 
 
 @pytest.mark.parametrize(('december_present', 'december_balance'), [

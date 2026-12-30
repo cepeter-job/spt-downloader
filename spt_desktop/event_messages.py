@@ -650,6 +650,15 @@ MESSAGES = {
         "worker.audit_program.post_blocked", "terminal", "audit_program", "BLOCKED",
         "audit_program", "none",
         "Posting Program Pemeriksaan belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.", (), False),
+    "audit_program.post_stale": MessageSpec(
+        "worker.audit_program.post_stale", "terminal", "audit_program", "BLOCKED",
+        "audit_program", "none",
+        "Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum posting.", (), False),
+    "audit_program.post_duplicate": MessageSpec(
+        "worker.audit_program.post_duplicate", "terminal", "audit_program", "BLOCKED",
+        "audit_program", "none",
+        "Posting berisi pos yang sama untuk kertas kerja, Jenis SPT, dan Pos SPT yang sama. "
+        "Hapus atau perbaiki pos ganda di editor sebelum posting.", (), False),
     "audit_program.post_cancelled": MessageSpec(
         "worker.audit_program.post_cancelled", "terminal", "audit_program", "CANCELLED",
         "audit_program", "none",
@@ -692,6 +701,10 @@ MESSAGES = {
         "worker.audit_program.upload_blocked", "terminal", "audit_program", "BLOCKED",
         "audit_program", "none",
         "Unggah Lampiran belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.", (), False),
+    "audit_program.upload_stale": MessageSpec(
+        "worker.audit_program.upload_stale", "terminal", "audit_program", "BLOCKED",
+        "audit_program", "none",
+        "Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.", (), False),
     "audit_program.upload_cancelled": MessageSpec(
         "worker.audit_program.upload_cancelled", "terminal", "audit_program", "CANCELLED",
         "audit_program", "none",

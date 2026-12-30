@@ -26,13 +26,13 @@ from coretax_browser import CaptureCancelled
 from coretax_transport import system_ca_manager
 from . import diagnostics
 from .audit_program import (
-    AuditDraftError, draft_from_record, draft_to_record, resolve_borrow_document,
-    valid_lampiran_deletions, validate_case_url,
+    AuditDraftError, catalog_digest, draft_from_record, draft_to_record,
+    resolve_borrow_document, valid_lampiran_deletions, validate_case_url,
 )
 from .audit_program_api import (
     AuditProgramApi, AuditProgramRefused, DATA_KEYS, UPLOAD_EMPTY_GUID, UPLOAD_MAX_BYTES,
     UPLOAD_SUFFIXES, _ATTACHMENT_ROW_ALLOWED_KEYS, attachment_row,
-    upload_row_name_matches,
+    upload_row_name_matches, valid_upload_fields,
 )
 from .audit_program_browser import AuditProgramPage
 from .audit_program_catalog import (
@@ -40,7 +40,7 @@ from .audit_program_catalog import (
     stage_catalog,
 )
 from .audit_program_payload import (
-    _OVERLAY_KEYS, build_attachment_save_payload, build_save_payload,
+    _OVERLAY_KEYS, _detail_records, build_attachment_save_payload, build_save_payload,
     draft_from_view_payload, lampiran_row_fingerprint, overlay_digest, overlay_diff,
     overlay_snapshot, preserved_data_fields, validate_lampiran_deletion_targets,
 )
@@ -89,6 +89,13 @@ def _valid_payload(payload):
                 and _valid_guard(payload['digest'], payload['overlay'])
                 and _valid_upload_path(payload['file'])
                 and _valid_upload_text(payload['document_number']))
+    if keys == {'url', 'account', 'mode', 'digest', 'overlay', 'file', 'document_number',
+                'upload_fields'}:
+        return (payload['mode'] == 'upload'
+                and _valid_guard(payload['digest'], payload['overlay'])
+                and _valid_upload_path(payload['file'])
+                and _valid_upload_text(payload['document_number'])
+                and valid_upload_fields(payload['upload_fields']))
     return (keys == {'url', 'account', 'mode', 'digest', 'overlay'}
             and payload['mode'] == 'save'
             and _valid_guard(payload['digest'], payload['overlay']))
@@ -236,7 +243,7 @@ def _live_lampiran_rows(view_payload):
 
 
 def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
-                     requests, playwright_factory, send):
+                     requests, playwright_factory, send, messages):
     try:
         url = validate_case_url(payload['url'])
     except AuditDraftError as error:
@@ -247,7 +254,7 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
         context, page = authenticate_owned(playwright, profile, browser, headless,
                                            auth_event, check_cancel, account=account)
         try:
-            send('progress', 'Memuat data Program Pemeriksaan dari Coretax.')
+            send('progress', messages['loading'])
             portal = AuditProgramPage(page, url, check_cancel)
             api = AuditProgramApi(portal, check_cancel, portal.case_id)
             sub_process_id, _ = portal.frame_ids()
@@ -263,7 +270,8 @@ def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                                                allow_duplicates=True),
                       'digest': overlay_digest(view_payload),
                       'overlay': overlay_snapshot(view_payload),
-                      'lampirans': _live_lampiran_rows(view_payload)}
+                      'lampirans': _live_lampiran_rows(view_payload),
+                      'catalog_digest': catalog_digest(catalog)}
             reply = requests.request('audit_program', packet, 5)
             if reply == {'received': False}:
                 return None
@@ -344,6 +352,7 @@ def _messages(sync, save=False, upload=False):
             'partial': ('Hasil unggah Lampiran belum dapat dipastikan. Periksa formulir '
                         'di Coretax; jangan unggah ulang berkas sebelum statusnya dipastikan.'),
             'blocked': 'Unggah Lampiran belum berhasil. Tidak ada perubahan terkonfirmasi di Coretax.',
+            'stale': 'Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum mengunggah Lampiran.',
             'cancelled': 'Unggah Lampiran dihentikan.',
             'error': 'Unggah Lampiran gagal.',
         }
@@ -360,6 +369,7 @@ def _messages(sync, save=False, upload=False):
             'error': 'Posting Program Pemeriksaan gagal.',
         }
     return {
+        'loading': 'Memuat data Program Pemeriksaan dari Coretax…',
         'complete': 'Data Program Pemeriksaan berhasil dimuat dari Coretax.',
         'blocked': 'Data Program Pemeriksaan belum dapat dimuat dari Coretax.',
         'mapping_blocked': 'Jenis SPT atau pilihan referensi tidak dikenal. Jalankan Sync Data Coretax untuk memperbarui daftar referensi.',
@@ -379,6 +389,12 @@ def _document_key(document, catalog=None):
 
 
 def _reviewed_fields_match(actual, expected, catalog):
+    try:
+        details_match = (
+            _detail_records(actual.detail_rows, catalog)
+            == _detail_records(expected.detail_rows, catalog))
+    except AuditProgramRefused:
+        details_match = False
     return (actual.case_url == expected.case_url
             and actual.document_version == expected.document_version
             and actual.purpose == expected.purpose
@@ -388,7 +404,8 @@ def _reviewed_fields_match(actual, expected, catalog):
             and sorted(_position_key(item) for item in actual.positions)
             == sorted(_position_key(item) for item in expected.positions)
             and sorted(_document_key(item, catalog) for item in actual.documents_to_borrow)
-            == sorted(_document_key(item, catalog) for item in expected.documents_to_borrow))
+            == sorted(_document_key(item, catalog) for item in expected.documents_to_borrow)
+            and details_match)
 
 
 def _request_save_confirmation(requests, url, view_payload, diff):
@@ -400,14 +417,17 @@ def _request_save_confirmation(requests, url, view_payload, diff):
     if reply == {'confirm': False}:
         return None
     if (not isinstance(reply, dict)
-            or set(reply) not in ({'confirm', 'draft'},
-                                  {'confirm', 'draft', 'lampiran_deletions'})
-            or reply.get('confirm') is not True):
+            or set(reply) not in ({'confirm', 'draft', 'catalog_digest'},
+                                  {'confirm', 'draft', 'catalog_digest',
+                                   'lampiran_deletions'})
+            or reply.get('confirm') is not True
+            or not isinstance(reply.get('catalog_digest'), str)
+            or _DIGEST.fullmatch(reply['catalog_digest']) is None):
         raise AuditProgramRefused('consent')
     deletions = reply.get('lampiran_deletions', [])
     if not valid_lampiran_deletions(deletions):
         raise AuditProgramRefused('consent')
-    return reply['draft'], deletions
+    return reply['draft'], deletions, reply['catalog_digest']
 
 
 def _save_outcome(api, envelope):
@@ -479,7 +499,7 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             confirmed = _request_save_confirmation(requests, url, view_payload, diff)
             if confirmed is None:
                 return 'CANCELLED'
-            record, removals = confirmed
+            record, removals, expected_catalog_digest = confirmed
             # Bind staged deletions to the pre-consent read and the complete
             # row fingerprint carried from initial live load before re-reading.
             validate_lampiran_deletion_targets(view_payload, removals)
@@ -487,6 +507,8 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                 catalog = load_catalog(root)
             except AuditCatalogError as error:
                 raise AuditProgramRefused('catalog') from error
+            if catalog_digest(catalog) != expected_catalog_digest:
+                raise AuditProgramRefused('catalog_drift')
             try:
                 draft = draft_from_record(record, catalog=catalog)
             except AuditDraftError as error:
@@ -517,7 +539,8 @@ def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
             context.close()
 
 
-def _request_upload_confirmation(requests, url, view_payload, pin, document_number):
+def _request_upload_confirmation(requests, url, view_payload, pin, document_number,
+                                 upload_fields=None):
     data = view_payload['Data']
     packet = {
         'step': 'confirm_upload', 'case_url': url,
@@ -525,10 +548,15 @@ def _request_upload_confirmation(requests, url, view_payload, pin, document_numb
         'filename': pin.filename, 'size': pin.size, 'sha256': pin.sha256,
         'document_number': document_number,
     }
+    if upload_fields is not None:
+        packet['upload_fields'] = dict(upload_fields)
     reply = requests.request('audit_program_upload', packet, 40, timeout=60)
     if reply == {'confirm': False}:
         return False
-    if reply != {'confirm': True}:
+    expected = {'confirm': True}
+    if upload_fields is not None:
+        expected['upload_fields'] = dict(upload_fields)
+    if reply != expected:
         raise AuditProgramRefused('consent')
     return True
 
@@ -677,10 +705,13 @@ def _preflight_upload(view_payload, workflow_step_id, component_id, label, filen
         attachment_row(label, filename, UPLOAD_EMPTY_GUID))
 
 
-def _dispatch_upload(api, file_bytes, pin, label):
+def _dispatch_upload(api, file_bytes, pin, label, upload_fields=None):
     try:
-        outcome, record = api.upload(
-            file_bytes=file_bytes, filename=pin.filename, document_number=label)
+        kwargs = {'file_bytes': file_bytes, 'filename': pin.filename,
+                  'document_number': label}
+        if upload_fields is not None:
+            kwargs['upload_fields'] = upload_fields
+        outcome, record = api.upload(**kwargs)
     except AuditProgramRefused:
         raise
     except (Exception, CaptureCancelled):
@@ -734,6 +765,7 @@ def _upload_live_file(payload, root, browser, headless, auth_event, check_cancel
         raise AuditProgramRefused('case') from error
     account = payload['account']
     label = payload['document_number']
+    upload_fields = payload.get('upload_fields')
     with (temporary_profile(root, 'login-run') as profile,
           system_ca_manager(playwright_factory()) as playwright):
         context, page = authenticate_owned(playwright, profile, browser, headless,
@@ -752,7 +784,7 @@ def _upload_live_file(payload, root, browser, headless, auth_event, check_cancel
                               label, pin.filename)
             check_cancel()
             if not _request_upload_confirmation(
-                    requests, url, view_payload, pin, label):
+                    requests, url, view_payload, pin, label, upload_fields):
                 return 'CANCELLED'
             check_cancel()
             file_bytes = _read_pinned_upload(pin)
@@ -764,7 +796,7 @@ def _upload_live_file(payload, root, browser, headless, auth_event, check_cancel
             _preflight_upload(fresh_view, workflow_step_id, component_id,
                               label, pin.filename)
             check_cancel()
-            state, record = _dispatch_upload(api, file_bytes, pin, label)
+            state, record = _dispatch_upload(api, file_bytes, pin, label, upload_fields)
             if state != 'ack':
                 return state
             return _save_uploaded_row(
@@ -803,11 +835,13 @@ def _refused_message(save, error, messages):
     # An unmapped reference code means the local catalog is behind the
     # live one; point the operator at Sync Data Coretax instead of the
     # generic blocked copy.
-    if save and error.reason in ('stale', 'lampiran'):
+    if error.reason == 'stale' and 'stale' in messages:
+        return messages['stale']
+    if save and error.reason == 'lampiran':
         return messages['stale']
     if save and error.reason == 'duplicate':
         return messages['duplicate_blocked']
-    if error.reason == 'mapping':
+    if error.reason in ('mapping', 'catalog_drift'):
         return messages.get('mapping_blocked', messages['blocked'])
     return messages['blocked']
 
@@ -867,7 +901,7 @@ def run_audit_program_load(payload, root, job_id, browser, headless, emit, check
             completed = status == 'COMPLETE'
             return finish(status, message, code)
         draft = _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
-                                 requests, playwright_factory, send)
+                                 requests, playwright_factory, send, messages)
         if draft is None:
             return finish('CANCELLED', messages['cancelled'], 4)
         percent = 100

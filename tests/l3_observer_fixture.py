@@ -100,6 +100,13 @@ class Fixture(BaseFixture):
             return route.fulfill(content_type='application/json', body=raw)
         if req.url == GRID:
             self.requests.append((req.url, req.method))
+            if req.header_value('authorization') is not None and req.post_data_json.get('Rows', 10) > 10:
+                # A verified probe or larger-page direct read keeps the first rows.
+                query = req.post_data_json
+                offset, size = query['First'], query['Rows']
+                payload = json.loads(self.grid_raw[0])
+                payload['Payload']['Data'] = payload['Payload']['Data'][offset:offset + size]
+                return route.fulfill(content_type='application/json', body=json.dumps(payload).encode())
             assert req.method == 'POST' and req.post_data_json in (request(0), request(10))
             return route.fulfill(content_type='application/json', body=self.grid_raw[req.post_data_json['First']])
         if req.url in self.reference_raw:

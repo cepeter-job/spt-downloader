@@ -22,8 +22,8 @@ When the window opens, the editor fills these defaults:
   only: it permits loading and editing a Coretax form that has no rows, never
   relaxing the outbound validation of a draft save, template save, payload
   build, or post.
-- **Positions**, **description rows**, local notes, and the borrow-document
-  table: empty.
+- **Positions**, **description rows**, and the borrow-document table: empty.
+  Legacy hidden local note fields stay blank.
 
 This matches the Coretax KKP Generator default (`01`-`12` for the same
 app-provided scope year, or the current year). The Audit Program tool is
@@ -82,10 +82,26 @@ The first tab holds the case link and case metadata.
 
 ### Pemahaman Proses Bisnis Wajib Pajak tab
 
-- The **Taxpayer Business Process Understanding** text area is a local draft
-  note and is labelled **Catatan lokal – tidak dikirim ke Coretax**. The
-  payload builder does not send it; original Coretax rows are preserved when
-  the payload is built. Live load does not fill this text area.
+- The business-process local note text area and its **Catatan lokal** banner
+  are not displayed, and the **Catatan Lampiran** text input is also removed.
+  The payload builder never sends the legacy local `business_process` or
+  `attachments` values; original Coretax rows are preserved when the payload is
+  built.
+- The tab contains the **Detail Tujuan Teknik dan Prosedur Pemeriksaan**
+  row editor, matching the Coretax form section and its live popup. The table
+  shows **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and **Prosedur
+  Pemeriksaan** columns for each row and maps to the
+  `DetailTujuanTeknikDanProsedurPemeriksaans` collection (`ActivityPurpose`,
+  `AuditTechniques1s`, `AuditProcedures1`).
+- **Tambah Data / Ubah Data / Hapus Data** manage the rows. The row dialog
+  uses the live field labels **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
+  **Prosedur Audit**, with **Simpan** and **Atur Ulang** buttons; the activity
+  purpose is required free text, Audit Technique is the same multi-select
+  catalog list as the uraian dialog (stored as semicolon-separated draft text
+  and mapped back to stable codes in the payload), and the procedure is
+  optional free text. Loaded live rows decode into the same editor rows and
+  rebuild identically on Simpan. A live load packet carries the active catalog
+  digest and is refused when it does not match the editor's active catalog.
 
 ### Pos-pos SPT yang Akan Diperiksa tab
 
@@ -188,17 +204,33 @@ The first tab holds the case link and case metadata.
 
 - The tab is the entry point for operator-confirmed Lampiran upload allowed by
   the [Audit Program contract](contracts/audit-program.md#lampiran-upload-boundary).
-  After a verified live load, enter the operator `Nomor Dokumen` label, pick a
-  local `.pdf`, `.doc` or `.docx` file (max 512 MB), review the private
-  confirmation (case, taxpayer, filename, size, SHA-256, label) and confirm.
+  After a verified live load, **Unggah Lampiran** opens one dialog with
+  `Nomor/Nama Dokumen` on top and the captured live fields from `Tindakan *`
+  through `Bulan Pajak` below, plus `Mengarsipkan *` to pick a local `.pdf`,
+  `.doc` or `.docx` file (max 512 MB). `Tindakan *` is `Add New Document`,
+  `Nama Jenis Dokumen *` is `[AUD20053] Lampiran Pemberitahuan Pemeriksaan`,
+  `Klasifikasi *` is `Biasa`, `Dokumen Wajib Pajak`/`Dokumen Fisik` stay false,
+  dates use `dd-mm-yyyy` display and ISO wire format, `Bulan Pajak` maps the
+  captured month codes (`Juni` = `TD.00706`), and `Tahun Pajak` accepts a
+  4-digit year. Defaults mirror the captured live values; the dialog pins the
+  loaded case, digest and scope and refuses submit if provenance changes or a
+  job becomes busy, while open it blocks other editor actions. The operator
+  reviews the private confirmation (case, taxpayer, filename, size, SHA-256,
+  label and every metadata field snapshot) and confirms with the same bound
+  snapshot. If Coretax changed since the live load, the worker refuses before
+  confirmation with `worker.audit_program.upload_stale`; the terminal
+  invalidates loaded authority and keeps the draft, so run **Muat Data Live
+  Coretax** again before retrying. The same stale invalidation applies to
+  `audit_program.post_stale`; duplicate and declined outcomes keep provenance.
   The upload button is disabled while the editor is not live-loaded or a job is
-  active. Live Coretax attachment identities from the load packet appear in the
-  table above the label field; malformed, legacy and duplicate-aggregate rows
-  are preserved untouched and not listed. Select one listed row and click
-  **Hapus Lampiran** to stage its deletion locally (enabled only after a
-  successful live load and a row selection). The row disappears from the table
-  and the status reports the staged count; no request is sent and existing
-  Coretax attachment rows are preserved when posting unless staged for deletion.
+  active. Live Coretax attachment
+  identities from the load packet appear in the table; malformed, legacy and
+  duplicate-aggregate rows are preserved untouched and not listed. Select one
+  listed row and click **Hapus Lampiran** to stage its deletion locally
+  (enabled only after a successful live load and a row selection). The row
+  disappears from the table and the status reports the staged count; no request
+  is sent and existing Coretax attachment rows are preserved when posting unless
+  staged for deletion.
 - The worker pins and re-reads the selected file by handle, refuses a
   pre-existing `Lampirans` row for the selected file (same basename or the
   server-renamed `<stem>_DN<digits>.<suffix>` name) or an unverifiable existing
@@ -236,10 +268,10 @@ The first tab holds the case link and case metadata.
   a fresh live load, template load, changed case link or provenance
   invalidation also clears them, while declining the confirmation keeps them
   staged.
-- **Attachment Notes** is still a local draft note, introduced by the tab's
-  **Catatan lokal** banner copy. The payload builder does not
-  send it; non-deleted Coretax rows are preserved when the payload is built.
-  Live load does not fill this text area.
+- The former **Catatan Lampiran** text input is no longer displayed. Its legacy
+  `attachments` draft field stays only for local draft/template compatibility;
+  the payload builder never overlays it and non-deleted Coretax rows are
+  preserved when the payload is built.
 
 ### Bottom buttons
 
@@ -354,28 +386,38 @@ The first tab holds the case link and case metadata.
   an owned worker, re-reads the case form and asks for explicit confirmation
   showing the verified NPWP/WP name and draft scope. The live load records a
   canonical digest of every record field the posting overwrites: the period
-  range, the working-paper selections, the plan, description, and
-  borrow-document rows, the revision collections, and the taxpayer identity.
+  range, the working-paper selections, the plan, description, borrow-document,
+  and Detail Tujuan rows, the revision collections, and the taxpayer identity.
   Before asking for confirmation the worker recomputes that digest from the
   fresh form record and refuses with
   **Formulir berubah di Coretax setelah data dimuat. Muat ulang data sebelum
   posting.** when Coretax changed any of those fields after the load, so newer
-  rows from a colleague can never be silently deleted. The confirmation dialog
+  rows from a colleague can never be silently deleted. The live load packet and
+  the affirmative save reply also bind the active catalog digest: the editor
+  refuses a mismatched staged load, the controller compares the reply digest
+  with the active catalog, and the worker refuses a catalog drift with the
+  fixed `catalog_drift` reason before any dispatch, mapped to the existing
+  mapping-blocked Sync Data Coretax message. The confirmation dialog
   also shows how many rows Coretax added, removed, or changed since the load
-  (counts only, never row contents), summarizes the proposed write scope
+  (counts only, never row contents), shows the Detail Tujuan row count to be
+  sent with added/removed/changed counts against the loaded baseline and an
+  explicit all-rows-deleted warning when every loaded Detail Tujuan row is
+  removed, summarizes the proposed write scope
   including the working papers and position count, a non-blocking checklist of counts —
   positions without method/procedure/PIC, selected working papers without
-  positions, and an empty borrow list — and a line noting that the
-  business-process and attachment notes are local-only and are not posted.
+  positions, and an empty borrow list — and a line clarifying that the
+  Lampiran note is local-only while the Detail Tujuan table is sent to
+  Coretax. The affirmative reply carries the editor's catalog digest.
   Because the dialog can stay open for up to a minute, the worker re-reads the
   form and re-verifies the digest immediately after affirmative confirmation
   and refuses with the same message before any write when Coretax changed
   during the dialog; it never retries. On confirmation the worker
   sends one reviewed Coretax Simpan call for the draft, then reads the form back
-  to verify the reviewed period, working-paper, position, and borrow-document
-  fields (borrow captions and codes normalize to the canonical code), the
-  confirmed taxpayer/TIN identity, and every preserved non-overlay field
-  (including the loaded Detail Tujuan rows, which stay unchanged). Only a matching
+  to verify the reviewed period, working-paper, position, borrow-document, and
+  Detail Tujuan fields (borrow captions and codes normalize to the canonical
+  code; Detail Tujuan technique captions map back to stable codes), the
+  confirmed taxpayer/TIN identity, and every preserved non-overlay field.
+  Only a matching
   read-back is COMPLETE; an uncertain or mismatched result is PARTIAL and
   requires a fresh live load before retrying. Declining confirmation cancels
   without a write. After affirmative confirmation, including when signalling
@@ -388,30 +430,37 @@ The first tab holds the case link and case metadata.
 ## Live data limits
 
 Live load maps the `Normal` version, `COMPLIANCE` purpose, `YYYY-MM` periods,
-working-paper selection, Normal plan and description rows, and borrow-document
+working-paper selection, Normal plan and description rows, borrow-document
 rows (`DocumentRequiredBasedOnAuditProgram` and `Remark`; catalog captions and
-codes display readably while the canonical code is stored) to the editor draft.
-The live `DetailTujuanTeknikDanProsedurPemeriksaans` rows are not displayed or
-edited and stay preserved unchanged when posting. Post read-back additionally
-requires the confirmed `Taxpayer`/`Tin` identity and all non-overlay `Data`
-fields, including those Detail Tujuan rows, to match the original verified
-view; a contradiction is PARTIAL.
+codes display readably while the canonical code is stored), and
+`DetailTujuanTeknikDanProsedurPemeriksaans` rows (`ActivityPurpose`,
+`AuditTechniques1s`, and `AuditProcedures1`) to the editor draft. A detail row
+requires a non-empty activity purpose; technique codes decode to their catalog
+captions, and malformed rows, unknown codes, or repeated codes are refused.
+Post read-back additionally requires the confirmed `Taxpayer`/`Tin` identity and
+all non-overlay `Data` fields to match the original verified view; a
+contradiction is PARTIAL.
 Both working-paper selection lists must match; known codes are mapped back to
 display labels, and unknown codes are refused. A non-empty Normal plan or
 description collection for an unselected working paper, or a malformed
-borrow-document collection, is also refused so mapping does not silently lose
-rows. General position rows, change rows, taxpayer identity, non-deleted
-attachments, and the business-process/attachment local notes are not changed by
-this mapping. The Coretax **Simpan** payload is built only from the loaded record
-and overlays the reviewed draft fields, including borrow-document rows, while
-removing only Lampirans rows staged for deletion by exact live identity. Before
+borrow-document or Detail Tujuan collection, is also refused so mapping does not
+silently lose rows. General position rows, change rows, taxpayer identity,
+non-deleted attachments, and the hidden legacy local note fields are not
+changed by this mapping. The Coretax **Simpan** payload is built only from the
+loaded record and overlays the reviewed draft fields, including the
+borrow-document and Detail Tujuan rows (technique captions map back to stable
+codes and an empty procedure maps to `None`), while removing only Lampirans rows
+staged for deletion by exact live identity. Before
 dispatch, the worker compares a canonical digest of every loaded field the
 posting overwrites (period range, working-paper selections, plan, description,
-borrow-document, revision, and taxpayer-identity fields) against the fresh form
-record, both before the confirmation dialog and again immediately after it, and
-refuses a changed record as BLOCKED; the confirmation dialog reports
-added/removed/changed row counts for the overlay fields and the staged Lampiran
-deletion count. The
+borrow-document, Detail Tujuan, revision, and taxpayer-identity fields) against
+the fresh form record, both before the confirmation dialog and again immediately
+after it, and refuses a changed record as BLOCKED; a catalog digest mismatch
+between live load, save reply and active catalog refuses as `catalog_drift`
+with zero dispatch. The confirmation dialog reports added/removed/changed row
+counts for the overlay fields, the Detail Tujuan count and added/removed/changed
+counts with an all-rows-deleted warning, and the staged Lampiran deletion
+count. The
 [Audit Program](contracts/audit-program.md) contract permits one narrow Coretax
 **Simpan** call, exposed through **Posting KKP ke Coretax** with explicit
 confirmation, one dispatch, and read-back verification.
