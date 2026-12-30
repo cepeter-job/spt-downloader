@@ -240,8 +240,8 @@ It follows stable processing totals and offsets and unique
 over-bound inventories mark the result PARTIAL instead of COMPLETE. Detail
 queries run sequentially and honor Stop and document ownership. Year stays
 blank when no processing request or valid period is available. Processing
-identifiers, full period codes, AggregateIdentifier values, and detail response
-values never cross the private result channel.
+identifiers, full period codes, case identifiers, and detail response values
+never cross the panel's private result channel.
 
 The worker streams up to 1 MiB
 per page with a read deadline and honors Stop during the read. It rejects
@@ -266,6 +266,22 @@ of 10 rows and mark limited results incomplete. Keep case values out of command
 arguments, process events, diagnostics, exports, and saved preferences.
 Use only normal Coretax sign-in inside the owned browser, including manual
 challenges when required.
+
+### Generator case selection
+
+**Pilih Wajib Pajak** runs a fresh owned **Kasus Saya** scan with the same
+list scope and admission rules. Audit Program accepts only rows whose
+`WorkflowStep` is exactly `Create Audit Program`. KKP uses the full admitted
+scope. The worker counts all admitted rows against the source total before
+reporting COMPLETE and enriches only eligible rows with tax years.
+
+Picker results use the same job-bound private result channel. They carry the
+three displayed fields (WP name, tax year, case number) and the exact generator
+route built from the admitted row's `AggregateIdentifier`. The controller checks
+the route for the requesting generator and consumes the private result once
+after worker cleanup. Stop, incomplete scans and failed scans offer no choices.
+A verified zero-match scan shows a separate empty state. EWS upload and
+download share the picker controls and retain their own EWS **My Task** source.
 
 ## Overwrite consent timeouts
 

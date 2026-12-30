@@ -522,6 +522,8 @@ def test_audit_program_saves_template_and_enables_draft_save_after_live_load(
     assert buttons[copy_text('audit_program.save')].instate(['!disabled'])
     assert editor.post_button.instate(['!disabled'])
 
+    written['case_url'] = url[:-1] + '2'
+    template.write_text(json.dumps(written), encoding='utf-8')
     replacement = AuditDraft(case_url=url, document_version='Normal',
                              purpose='Menguji Kepatuhan',
                              period_start='2025-01', period_end='2025-12')
@@ -3554,6 +3556,64 @@ def test_case_selection_dialog_replies_selected_url(window, monkeypatch):
     assert app._interaction is None
 
 
+@pytest.mark.parametrize(('tool', 'route'), [
+    ('audit_program', 'case-routing'), ('kkp', 'case-pinned-components'),
+])
+@pytest.mark.parametrize('decision', ['confirm', 'cancel', 'partial', 'stop'])
+def test_generator_picker_uses_coretax_case_selection(window, monkeypatch, tool, route, decision):
+    root, app, controller, _messages = window
+    calls = []
+    url = (f'https://coretax.intranet.pajak.go.id/case-management/id-ID/{route}/'
+           '11111111-2222-4333-8444-000000000001')
+
+    def start_my_cases(*_args, selection, **_kwargs):
+        calls.append(selection)
+        controller.job_id = 'c' * 32
+        controller.active = True
+        controller.operation = 'my_cases'
+        return controller.job_id
+
+    monkeypatch.setattr(controller, 'start_my_cases', start_my_cases, raising=False)
+    is_partial = decision == 'partial'
+    monkeypatch.setattr(controller, 'take_my_cases_result', lambda: {'partial': is_partial, 'rows': [
+        {'url': url, 'taxpayer_name': 'Synthetic Taxpayer', 'tax_year': '2025', 'case_number': 'C001'},
+    ]}, raising=False)
+
+    if tool == 'audit_program':
+        app.show_audit_program()
+        editor = app._audit_program_window
+        link = editor.fields['case_url']
+    else:
+        app.show_kkp()
+        editor = app._kkp_dialog
+        link = editor.url
+    editor.case_picker_button.invoke()
+    assert calls == [tool]
+    if decision == 'stop':
+        monkeypatch.setattr(controller, 'stop', lambda: False)
+        app.stop()
+    controller.active = False
+    app.on_event({'job_id': controller.job_id, 'type': 'terminal',
+                  'status': 'PARTIAL' if is_partial else 'COMPLETE'})
+    root.update()
+    dialog = app._tool_scope_dialog
+    if decision == 'partial':
+        buttons = tool_buttons(dialog)
+        assert copy_text('tools.kkp_ews.select_case.confirm') not in buttons
+        buttons[copy_text('tools.close')].invoke()
+    elif decision != 'stop':
+        tree = dialog.nametowidget('picker.table.cases')
+        assert tree.item('case-0', 'values') == ('Synthetic Taxpayer', '2025', 'C001')
+        tree.selection_set('case-0')
+        root.update()
+        tool_buttons(dialog)[copy_text(f'tools.kkp_ews.select_case.{decision}')].invoke()
+
+    assert app._tool_scope_dialog is None
+    assert link.get() == (url if decision == 'confirm' else '')
+    expected_loads = [url] if tool == 'audit_program' and decision == 'confirm' else []
+    assert [start[0] for start in controller.audit_starts] == expected_loads
+
+
 @pytest.mark.parametrize('rows', [[], [
     {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic worksheet', 'tax_object': 'Synthetic object'},
     {'tax': 'SPT Masa PPh Unifikasi', 'period': 'Februari 2025', 'worksheet': 'Synthetic worksheet',
@@ -3581,7 +3641,7 @@ def test_kkp_inventory_lists_read_only_without_write_confirmation(window, monkey
     dialog = app._kkp_dialog
     root.update()
     assert not dialog.url.get() and dialog._url_placeholder.winfo_ismapped()
-    assert dialog._url_placeholder.cget('text').endswith('/xxxxxxxxxxxxxxx')
+    assert dialog._url_placeholder.cget('text') == copy_text('kkp.url.placeholder')
     dialog.url.set(case)
     root.update()
     assert not dialog._url_placeholder.winfo_ismapped()
@@ -3674,7 +3734,7 @@ def test_kkp_action_buttons_wrap_at_minimum_width(window):
         assert button.winfo_rootx() + button.winfo_width() <= dialog.winfo_rootx() + dialog.winfo_width()
 
 
-def test_kkp_url_placeholder_reveals_caret_on_mouse_and_keyboard_focus(window):
+def test_kkp_case_link_is_read_only_and_switching_case_clears_old_results(window):
     root, app, _controller, _messages = window
     app.show_kkp()
     dialog = app._kkp_dialog
@@ -3682,29 +3742,22 @@ def test_kkp_url_placeholder_reveals_caret_on_mouse_and_keyboard_focus(window):
     dialog.focus_force()
     root.update()
     assert dialog._url_placeholder.winfo_ismapped()
-    assert str(dialog._url_placeholder.cget('cursor')) == 'xterm'
+    assert entry.instate(['readonly'])
+    entry.insert(0, 'synthetic')
     assert dialog.url.get() == ''
-    dialog._url_placeholder.event_generate('<Button-1>', x=4, y=4)
-    root.update()
-    assert root.focus_get() is entry
-    assert not dialog._url_placeholder.winfo_ismapped()
-    assert entry.index('insert') == 0
-    entry.insert(0, 'synthetic')
-    assert dialog.url.get() == 'synthetic'
-    entry.delete(0, 'end')
-    root.update()
-    assert not dialog._url_placeholder.winfo_ismapped()
-    dialog.close_button.focus_set()
-    root.update()
-    assert dialog._url_placeholder.winfo_ismapped()
-    entry.focus_set()
+
+    base = 'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-pinned-components/'
+    first = base + '00000000-0000-4000-8000-000000000001'
+    second = base + '00000000-0000-4000-8000-000000000002'
+    dialog.apply_case_selection({'url': first})
+    dialog.preview.insert('', 'end', iid='old')
+    dialog._retry_config = {'url': first}
+    dialog.apply_case_selection({'url': second})
     root.update()
     assert not dialog._url_placeholder.winfo_ismapped()
-    entry.insert(0, 'synthetic')
-    dialog.close_button.focus_set()
-    root.update()
-    assert not dialog._url_placeholder.winfo_ismapped()
-    assert dialog.url.get() == 'synthetic'
+    assert dialog.url.get() == second
+    assert not dialog.preview.get_children()
+    assert dialog._retry_config is None
 
 
 def test_upload_kkp_ews_dialog_collects_folder(window, monkeypatch, tmp_path):

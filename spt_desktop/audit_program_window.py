@@ -321,7 +321,7 @@ class _AuditProgramLayout:
             row=0, column=0, sticky='w', pady=(self._px(6), 0))
         holder = ttk.Frame(parent, style='SPT.Card.TFrame')
         holder.columnconfigure(0, weight=1)
-        entry = ttk.Entry(holder, textvariable=value, width=16, style='SPT.TEntry')
+        entry = ttk.Entry(holder, textvariable=value, width=16, style='SPT.TEntry', state='readonly')
         entry.grid(row=0, column=0, sticky='ew',
                    padx=(0, self._px(3)), pady=(0, self._px(3)))
         shadow = tk.Frame(holder, background='#94a3b8', borderwidth=0,
@@ -338,6 +338,9 @@ class _AuditProgramLayout:
         panel.columnconfigure(1, minsize=self._px(12))
         url = self._shadowed_entry(panel, 'case_url', self.fields['case_url'],
                                    columnspan=3)
+        self.case_picker_button = self._button(panel, 'wp_picker.title', self._select_case)
+        if self._select_case is not None:
+            self.case_picker_button.grid(row=0, column=2, sticky='e')
         self.version_entry = self._entry(panel, 'document_version', self.fields['document_version'], 2, 0,
                                          choices=self._supported_versions(), readonly=True)
         self.purpose_entry = self._entry(panel, 'purpose', self.fields['purpose'], 2, 2,
@@ -346,7 +349,7 @@ class _AuditProgramLayout:
                                               readonly=True)
         self.period_end_entry = self._entry(panel, 'period_end', self.fields['period_end'], 4, 2,
                                             readonly=True)
-        self._case_inputs = (url, self.version_entry, self.purpose_entry,
+        self._case_inputs = (url, self.case_picker_button, self.version_entry, self.purpose_entry,
                              self.period_start_entry, self.period_end_entry)
 
     def _text_area(self, parent, name, row, *, colspan=1):
@@ -1422,7 +1425,7 @@ class _AuditProgramTemplates:
         if not self.allow_discard():
             return
         self._invalidate_loaded()
-        self._populate(draft)
+        self._populate(replace(draft, case_url=self.fields['case_url'].get()))
         self.discard_staged()
         self.status.set(copy_text('audit_program.template_loaded'))
 
@@ -1490,11 +1493,21 @@ class _AuditProgramLoad:
         self._baseline = draft
         self.status.set(copy_text('audit_program.saved'))
 
-    def _load_live(self):
+    def apply_case_selection(self, option):
+        self._load_live(case_url=option['url'])
+
+    def _load_live(self, *, case_url=None):
         if not self._allowed('load_live'):
             return
+        link = self.fields['case_url'].get() if case_url is None else case_url
+        if not link and self._select_case is not None:
+            self._select_case()
+            return
+        self._load_case(link)
+
+    def _load_case(self, link):
         try:
-            url = validate_case_url(self.fields['case_url'].get())
+            url = validate_case_url(link)
         except AuditDraftError as error:
             self._set_error(str(error))
             return
@@ -1514,6 +1527,8 @@ class _AuditProgramLoad:
         if not started:
             self.status.set(copy_text('audit_program.error.start'))
             return
+        if url != self.fields['case_url'].get():
+            self.fields['case_url'].set(url)
         self.discard_staged()
         self._load_start_snapshot = self._snapshot()
         self._set_loading(True)
@@ -2117,7 +2132,8 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
                          _AuditProgramUploads, _AuditProgramTemplates,
                          _AuditProgramLoad, tk.Toplevel):
     def __init__(self, root, close, *, start_load=None, stop_load=None, start_sync=None,
-                 start_save=None, start_upload=None, catalog=None, catalog_loader=None, year=None):
+                 start_save=None, start_upload=None, catalog=None, catalog_loader=None, year=None,
+                 select_case=None):
         super().__init__(root)
         self.title(copy_text('tools.audit_program'))
         self.scale = configure_dialog(self, root, size_dip=(990, 650))
@@ -2127,6 +2143,7 @@ class AuditProgramWindow(_AuditProgramCatalog, _AuditProgramLayout, _AuditProgra
         self._start_sync = start_sync
         self._start_save = start_save
         self._start_upload = start_upload
+        self._select_case = select_case
         self._catalog = catalog or load_bundled_catalog()
         self._draft_catalog = self._catalog
         self._catalog_loader = catalog_loader

@@ -16,8 +16,10 @@ from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_EXPORT_FOLDER, FAKTUR_OUTPUT_FOLDE
                     FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER, StorageFolderError,
                     downloads_folder, held_storage_folder, kkp_ews_case_parts, publication_folder,
                     snapshot_storage_folder, valid_kkp_ews_output)
-from .interaction import (REQUEST_OPERATIONS, START_FRAME_LIMIT, consume_my_cases_result,
-                          read_message, select_records, write_reply)
+from .interaction import (
+    MY_CASE_PICKER_ROUTES, REQUEST_OPERATIONS, START_FRAME_LIMIT, consume_my_cases_result, read_message,
+    select_records, write_reply,
+)
 from .ui_state import ATTACHMENT_KEYS, ATTACHMENT_LABELS, ATTACHMENT_MODES
 from .kkp_plan import (
     MAX_GRID_ROWS, inventory_display_rows, parse_input, preview_digest, select_kkp_deletion, select_tax_objects,
@@ -628,12 +630,19 @@ class _JobLaunchMixin:
         return self._start_worker(['--audit-program'], browser, headless, 'audit_program',
                                   start_payload=payload)
 
-    def start_my_cases(self, browser='msedge', headless=True, *, account=''):
+    def start_my_cases(self, browser='msedge', headless=True, *, account='', selection=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
+        if selection is not None and (
+                not isinstance(selection, str) or selection not in MY_CASE_PICKER_ROUTES):
+            raise ValueError('Invalid case picker selection')
         self._my_cases_result = None
+        self._my_cases_selection = selection
+        payload = {'account': account}
+        if selection is not None:
+            payload['selection'] = selection
         return self._start_worker(['--my-cases'], browser, headless, 'my_cases',
-                                  start_payload={'account': account})
+                                  start_payload=payload)
 
     def take_my_cases_result(self):
         result, self._my_cases_result = self._my_cases_result, None
@@ -1136,7 +1145,8 @@ def _consume_my_cases_terminal(controller, event):
     status = event['status']
     try:
         controller._my_cases_result = consume_my_cases_result(
-            controller.root / 'jobs' / controller.job_id, controller.job_id, status)
+            controller.root / 'jobs' / controller.job_id, controller.job_id, status,
+            selection=controller._my_cases_selection)
     except (OSError, ValueError):
         controller._my_cases_result = None
         if status in ('COMPLETE', 'PARTIAL'):
@@ -1391,6 +1401,7 @@ class JobController(_ResumeLaunchMixin, _JobLaunchMixin, _JobConsentMixin, _JobL
         self._kkp_ews_folder=None
         self._kkp_ews_upload_counts=None
         self._my_cases_result=None
+        self._my_cases_selection=None
         self.job_id=None
         self.process=None
         self._job=None

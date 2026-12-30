@@ -231,22 +231,8 @@ class _KkpFormMixin:
                 return
         self._selected_tax.grid_remove()
 
-    def _focus_url_placeholder(self, _event):
-        self.settings[0].focus_set()
-        self.settings[0].icursor(0)
-        self._url_focus_in()
-        return 'break'
-
-    def _url_focus_in(self, *_args):
-        self._url_focused = True
-        self._update_placeholder()
-
-    def _url_focus_out(self, *_args):
-        self._url_focused = False
-        self._update_placeholder()
-
     def _update_placeholder(self, *_args):
-        if self.url.get() or self._active or self._url_focused:
+        if self.url.get() or self._active:
             self._url_placeholder.place_forget()
         else:
             self._url_placeholder.place(relx=0, x=self._placeholder_gap, rely=.5, anchor='w',
@@ -274,10 +260,24 @@ class _KkpFormMixin:
             self.status.set('')
             self.url_error.grid()
             self.settings[0].state(['invalid'])
-            self.settings[0].focus_set()
+            self.case_picker_button.focus_set()
             return False
         self._clear_url_error()
         return True
+
+    def apply_case_selection(self, option):
+        url = option['url']
+        if self.url.get() == url:
+            return
+        self._batch_config = self._retry_config = None
+        self._plan_digest = None
+        self._delete_selected = ()
+        self._inventory_received = False
+        self.retry.pack_forget()
+        self.preview.delete(*self.preview.get_children())
+        self.row_detail.set('')
+        self.status.set('')
+        self.url.set(url)
 
 
 class _KkpActionsMixin:
@@ -708,7 +708,8 @@ class _KkpJobUpdateMixin:
 
 
 class KkpWindow(_KkpBuildMixin, _KkpFormMixin, _KkpActionsMixin, _KkpRequestMixin, _KkpPresentMixin, _KkpJobUpdateMixin, tk.Toplevel):
-    def __init__(self, root, year, start, respond, close, *, catalog=None, catalog_refresh=False, parent=None):
+    def __init__(self, root, year, start, respond, close, *, catalog=None, catalog_refresh=False,
+                 parent=None, select_case=None):
         super().__init__(parent or root)
         self.start_batch, self.respond = start, respond
         self.catalog_refresh = catalog_refresh
@@ -731,20 +732,24 @@ class KkpWindow(_KkpBuildMixin, _KkpFormMixin, _KkpActionsMixin, _KkpRequestMixi
         body = ttk.Frame(shell, style='SPT.Card.TFrame')
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
+        case_field = ttk.Frame(body, style='SPT.Card.TFrame')
+        case_field.grid(row=0, column=0, sticky='ew')
+        case_field.columnconfigure(0, weight=1)
         self.url = tk.StringVar(self)
-        ttk.Label(body, text=copy_text('kkp.url'), style='SPT.TLabel').grid(row=0, sticky='w', pady=(0, px(4)))
-        url_entry = ttk.Entry(body, textvariable=self.url, style='SPT.TEntry')
+        ttk.Label(case_field, text=copy_text('kkp.url'), style='SPT.TLabel').grid(
+            row=0, column=0, sticky='w', pady=(0, px(4)))
+        url_entry = ttk.Entry(case_field, textvariable=self.url, style='SPT.TEntry', state='readonly')
         url_entry.grid(row=1, column=0, sticky='ew')
+        self.case_picker_button = ttk.Button(
+            case_field, text=copy_text('wp_picker.title'), style='SPT.TButton', command=select_case)
+        if select_case is not None:
+            self.case_picker_button.grid(row=1, column=1, sticky='e', padx=(px(8), 0))
 
         self._url_placeholder = tk.Label(url_entry, text=copy_text('kkp.url.placeholder'),
                                          background='SystemWindow', foreground='#64748b',
-                                         font='SPTToolsBody', anchor='w', padx=0, pady=0, cursor='xterm')
-        self._url_focused = False
-        url_entry.bind('<FocusIn>', self._url_focus_in, add='+')
-        url_entry.bind('<FocusOut>', self._url_focus_out, add='+')
-        self._url_placeholder.bind('<Button-1>', self._focus_url_placeholder)
+                                         font='SPTToolsBody', anchor='w', padx=0, pady=0)
         self._placeholder_gap = px(8)
-        self.settings = [url_entry]
+        self.settings = [url_entry, self.case_picker_button]
         self.dates = []
         self.taxes = {}
         self.choice_fields = {}
@@ -795,7 +800,7 @@ class KkpWindow(_KkpBuildMixin, _KkpFormMixin, _KkpActionsMixin, _KkpRequestMixi
         self.verified = 0
         self.confirmed = False
         self.existing = set()
-        # Show the example until the user enters the URL field.
+        # Keep initial focus off the read-only link.
         self.focus_set()
 
     def _build_selection(self, body, panes, results, *, px, scale, year, catalog):
