@@ -250,11 +250,13 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
                            {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing', 'kkp_ews': 'missing',
                             'receipts': ['resume.xlsx', 'MPN_2025.xlsx']},
                            generation=window.results_generation)
-        window.resize(960, 640)
         window.show()
         qt.processEvents()
+        window.resize(960, 640)
+        qt.processEvents()
         cards = window.columns.itemAt(0).widget()
-        assert window.folder_panel.x() > cards.x()
+        assert window.folder_panel.x() > cards.x(), (
+            window.size(), window.screen().availableGeometry(), window.devicePixelRatioF())
         assert window.badges['spt'].property('resultStatus') == 'receipt'
         assert window.badges['mpn'].property('resultStatus') == 'partial'
         assert window.tool_buttons['spt'].property('role') == 'download'
@@ -275,10 +277,11 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         window.set_job_state(active=True, scoped=True, stopping=False)
         qt.processEvents()
         assert window.folder_panel.y() > cards.y()
-        assert cards.geometry().right() < window.scroll.widget().width()
-        assert window.folder_panel.geometry().right() < window.scroll.widget().width()
+        assert window.scroll.widget().width() <= window.scroll.viewport().width()
         assert window.stop_button.isVisible()
         assert window.stop_button.isEnabled()
+        stop_position = window.stop_button.mapTo(window, window.stop_button.rect().topLeft())
+        assert window.rect().contains(window.stop_button.rect().translated(stop_position))
         assert not window.copy_path.isEnabled()
         QTest.keyClick(window.stop_button, Qt.Key.Key_Space)
         assert stopped == [True]
