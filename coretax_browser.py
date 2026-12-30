@@ -424,8 +424,7 @@ NATIVE_PAGINATOR_CLICK_JS = r'''(owner, {selector, marker}) => {
 # Private remote object only: no page globals, persistent state or hashed rows.
 TABLE_CURSOR_INIT_JS = r'''(owner, table) => ({
  owner,
- pinned:Boolean(table && table.isConnected &&
-   (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner),
+ pinned:Boolean(table && table.isConnected),
  table:table || null,
  document:owner.ownerDocument, href:owner.ownerDocument.location.href,
  created:performance.now(), deadline:null, seen:new Set(), pending:null
@@ -439,8 +438,7 @@ TABLE_CURSOR_OWNER_JS = r'''cursor => {
  if(cursor.pinned){
    if(!cursor.table || !cursor.table.isConnected)
      return 'table_missing';
-   const actual=cursor.table.closest('p-table')||cursor.table.closest('.p-datatable')||cursor.table.parentElement;
-   return actual===owner ? '' : 'owner_changed';
+   return owner.contains(cursor.table) ? '' : 'owner_changed';
  }
  const owned=[...owner.querySelectorAll('table')].filter(table =>
    table.isConnected &&
@@ -558,8 +556,7 @@ TABLE_VERIFIED_JS = r'''async (owner, cursor) => {
  if(cursor && cursor.pinned){
    captureTable=cursor.table;
    if(!captureTable || !captureTable.isConnected) return {refusal:'table_missing'};
-   if((captureTable.closest('p-table')||captureTable.closest('.p-datatable')||captureTable.parentElement)!==owner)
-     return {refusal:'owner_changed'};
+   if(!owner.contains(captureTable)) return {refusal:'owner_changed'};
  } else {
    const owned=[...owner.querySelectorAll('table')].filter(table =>
       table.isConnected &&
@@ -2010,7 +2007,8 @@ def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_si
         with _timed_existing_rpc('cursor_init', ordinal, max_page_size,
                                  passive_rpc_slots):
             cursor = container_handle.evaluate_handle(
-                TABLE_CURSOR_INIT_JS, table.element_handle() if table is not None else None)
+                TABLE_CURSOR_INIT_JS,
+                table.element_handle() if pin_ownership and table is not None else None)
         resources.callback(_dispose_table_handle, cursor)
         # Creation is itself a synchronous RPC that can overrun. The renderer
         # deadline is mapped from the instant the cursor actually exists, not
