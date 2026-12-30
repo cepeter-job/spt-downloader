@@ -71,6 +71,13 @@ class _CatalogChoice(QWidget):
         self.objects.setEnabled(bool(worksheets))
         self.hint.setVisible(not worksheets)
 
+    def restore_selection(self, choice):
+        worksheet = choice['worksheet']
+        if worksheet in self.worksheets:
+            with QSignalBlocker(self.worksheet):
+                self.worksheet.setCurrentText(worksheet)
+            self._load_objects(worksheet, choice['tax_objects'])
+
     def selection(self, kind):
         if not self.worksheets:
             return None
@@ -268,6 +275,17 @@ class _KkpLayout:
             config['choices'] = choices
         return config
 
+    def _restore_retry_form(self, config):
+        self.url.setText(config['url'])
+        for key, (month, year) in self.dates.items():
+            selected_year, selected_month = config[key].split('-')
+            year.setText(selected_year)
+            month.setCurrentText(selected_month)
+        for kind, check in self.taxes.items():
+            check.setChecked(kind in config['taxes'])
+        for kind, choice in config['choices'].items():
+            self.choices[kind].restore_selection(choice)
+
 
 class _KkpRequests:
     def _start(self, mode):
@@ -300,6 +318,8 @@ class _KkpRequests:
         if not self._start_job(config):
             self.status.setText(copy_text('kkp.error.start'))
             return
+        if 'retry' in config:
+            self._restore_retry_form(config)
         self._mode, self._config = mode, config
         self._inventory_received = self._confirmed = False
         self._verified = 0
@@ -308,6 +328,7 @@ class _KkpRequests:
         self._retry = None
         self.retry.hide()
         self.model.replace([])
+        self.preview.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.detail.clear()
         key = {'catalog': 'kkp.catalog.loading', 'inventory': 'kkp.inventory.loading'}.get(mode, 'kkp.loading')
         self.set_busy(True, copy_text(key))
@@ -395,11 +416,10 @@ class _KkpRequests:
             raise ValueError('Invalid KKP review')
         shown = [tuple(row[field] for field in _CAPTIONS) for row in rows]
         self.advance.setEnabled(not deleting)
-        mode = QAbstractItemView.SelectionMode
-        self.preview.setSelectionMode(mode.ExtendedSelection if deleting else mode.SingleSelection)
         self.select_all.setVisible(deleting)
         identity = f"{copy_text('kkp.identity')} {packet['tin_suffix']}"
         if deleting:
+            self.preview.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
             self.model.replace([fields + (f"{copy_text('kkp.delete.owner_suffix')} {row['owner_suffix']}",)
                                 for fields, row in zip(shown, rows, strict=True)])
             self.instruction.setText(f"{copy_text('kkp.delete.review')} · {identity}")
