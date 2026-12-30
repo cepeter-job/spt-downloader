@@ -506,6 +506,7 @@ def test_refresh_clicks_grid_refresh_and_keeps_same_url_navigation(browser, tran
 
 def test_refresh_refuses_same_url_reload_before_document_pin(browser):
     cases = importlib.import_module("spt_desktop.my_cases")
+    posts = []
     with isolated_context(browser) as context:
         page = context.new_page()
 
@@ -518,15 +519,28 @@ def test_refresh_refuses_same_url_reload_before_document_pin(browser):
                     if (!sessionStorage.reloaded) {
                         sessionStorage.reloaded = '1';
                         location.reload();
+                    } else {
+                        window.natural = fetch('/casemanagement/api/caselist/mycases', {
+                            method: 'POST', headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                                  Filters: [], LanguageId: 'id-ID'}),
+                        }).catch(() => {});
                     }
                     </script>
                 """)
+            elif route.request.url == cases._LIST_URL:
+                posts.append(route.request.post_data_json)
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
             else:
                 route.abort()
 
         context.route("**/*", serve)
         with pytest.raises(cases.MyCasesError):
             cases._read_live(page, lambda: None)
+        page.evaluate("async () => { await Promise.race([window.natural, "
+                      "new Promise(resolve => setTimeout(resolve, 1000))]); }")
+    assert posts == []
 
 
 def test_refresh_waits_for_delayed_natural_request_without_clicking(browser):
@@ -601,7 +615,7 @@ def test_refresh_polls_until_disabled_control_becomes_actionable(browser):
                                                   Filters: [], LanguageId: 'id-ID'}),
                         }).catch(() => {});
                     };
-                    setTimeout(() => { button.disabled = false; }, 300);
+                    setTimeout(() => { button.disabled = false; }, 1800);
                     </script>
                 """)
             elif request.url == cases._LIST_URL:
@@ -619,6 +633,39 @@ def test_refresh_polls_until_disabled_control_becomes_actionable(browser):
     assert clicked is True
     assert result == {"partial": False, "rows": [[
         "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step"]]}
+
+
+def test_refresh_refuses_covered_control_without_clicking(browser, monkeypatch):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    monkeypatch.setattr(cases, "_CLICK_TIMEOUT_MS", 300)
+    posts = []
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button" onclick="window.clicked = true">
+                        <span class="pi pi-refresh"></span>
+                      </button>
+                    </csm-my-cases-list-grid>
+                    <div style="position: fixed; inset: 0; z-index: 10"></div>
+                    <script>window.clicked = false;</script>
+                """)
+            elif request.url == cases._LIST_URL:
+                posts.append(request.post_data_json)
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        with pytest.raises(cases.MyCasesError):
+            cases._read_live(page, lambda: None)
+        assert page.evaluate("window.clicked") is False
+    assert posts == []
 
 
 def test_refresh_poll_honors_stop_before_clicking(browser):

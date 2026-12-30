@@ -248,7 +248,8 @@ transport for `/casemanagement/api/caselist/mycases`. The grid may wait for
 its own Refresh control before it posts its first page; when no natural
 request arrives shortly after load, the worker polls for the unique visible
 actionable Refresh control inside the grid, rechecks cancellation and the
-held request, and clicks only while no natural request has arrived. Each
+held request, and clicks with a short bounded normal click only while no
+natural request has arrived; an uncertain click fails the refresh. Each
 natural request must belong to the pinned document. The worker forwards only
 its uniquely marked read. It removes the local prefix from the body and
 forwards the exact JSON bytes used to compute the request checksum. The

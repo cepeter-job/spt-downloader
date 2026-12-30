@@ -30,6 +30,7 @@ _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
 _NEXT = 'csm-my-cases-list-grid p-paginator button.p-paginator-next'
 _REFRESH = 'csm-my-cases-list-grid button:has(span.pi-refresh)'
 _AUTO_REQUEST_GRACE_MS = 1_500
+_CLICK_TIMEOUT_MS = 2_000
 _TIMEOUT_MS = 12_000
 _MAX_PAGE_BYTES = 1024 * 1024
 _REQUEST_TAG = 'SPT-CASE/1 '
@@ -458,6 +459,8 @@ class _CaseGrid:
 
     def on_request(self, request):
         if request.is_navigation_request() and request.frame == self.page.main_frame:
+            if self.committed:
+                self.invalid = True
             self.navigation_requested = True
 
     def on_navigation(self, frame):
@@ -536,7 +539,7 @@ class _CaseGrid:
             if control.count() == 1 and control.is_visible() and control.is_enabled():
                 self.check()
                 if self.held is None:
-                    control.click(force=True, timeout=_TIMEOUT_MS)
+                    control.click(timeout=_CLICK_TIMEOUT_MS)
                     return
             self.page.wait_for_timeout(25)
 
