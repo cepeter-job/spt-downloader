@@ -9,6 +9,10 @@ source = .
 omit =
     tests/*
     .venv/*
+    # Shiboken loads these embedded sources under virtual filenames.
+    pyscript
+    shibokensupport/*
+    signature_bootstrap.py
 data_file = ${RUNNER_TEMP?}/.coverage-portable
 
 [report]

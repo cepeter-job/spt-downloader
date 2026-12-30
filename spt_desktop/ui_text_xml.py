@@ -12,10 +12,11 @@ CATALOG_FILE = Path(__file__).resolve().parent.parent / 'resources' / 'ui' / 'id
 # Raised from 71680/640 for the APG-12 bulk/CSV/picker, EWS My Task
 # case-selection and Lampiran upload confirmation copy, then from 768 for
 # the desktop resume picker's nine entries (780 reviewed IDs at PR #661),
-# then from 800 for the native workspace (804 reviewed IDs at PR #655);
+# then from 800 for the native workspace (804 reviewed IDs at PR #655)
+# and from 832 for the Qt workspace and dialogs (834 reviewed IDs);
 # the catalog stays a bounded, reviewed developer file.
 _MAX_BYTES = 90112
-_MAX_ENTRIES = 832
+_MAX_ENTRIES = 864
 _KEY_PATTERN = re.compile(r'[a-z][a-z0-9_.]*\Z')
 _FIELD_PATTERN = re.compile(r'[a-z][a-z0-9_]*\Z')
 _REQUIRED_KEYS = frozenset({'app.title', 'action.start'})

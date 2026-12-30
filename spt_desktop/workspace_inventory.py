@@ -34,6 +34,7 @@ class WorkspaceInventory:
     mpn: ResultStatus = 'missing'
     faktur: ResultStatus = 'missing'
     kkp_ews: ResultStatus = 'missing'
+    receipts: tuple[str, ...] = ()
 
 
 @contextmanager
@@ -64,20 +65,20 @@ def _read_period_receipt(path, npwp, year):
     return scope, name
 
 
-def _spt_status(folder, npwp, year) -> ResultStatus:
+def _spt_evidence(folder, npwp, year) -> tuple[ResultStatus, tuple[str, ...]]:
     from .output import _year_receipts
 
     try:
         receipts = _year_receipts(folder, npwp, year, read_receipt=_read_period_receipt,
                                   entry_limit=YEAR_ENTRY_LIMIT)
         if receipts:
-            return 'receipt'
+            return 'receipt', tuple(path.relative_to(folder).as_posix() for path, _, _ in receipts)
         for child in folder.iterdir():
             if SPT_EXPORT_FOLDER.fullmatch(child.name):
-                return 'unverified'
+                return 'unverified', ()
     except _READ_FAILURES:
-        return 'unverified'
-    return 'missing'
+        return 'unverified', ()
+    return 'missing', ()
 
 
 def _mpn_status(path, npwp, year) -> ResultStatus:
@@ -132,15 +133,18 @@ def inspect_workspace(storage_folder, npwp, year) -> WorkspaceInventory:
 
 
 def _inspect_year(folder, npwp, year):
-    spt = _spt_status(folder, npwp, year)
-    mpn = _mpn_status(folder / f'MPN_{year}.xlsx', npwp, year)
+    spt, receipts = _spt_evidence(folder, npwp, year)
+    mpn_file = f'MPN_{year}.xlsx'
+    mpn = _mpn_status(folder / mpn_file, npwp, year)
     results = WorkspaceInventory(
         spt=spt, mpn=mpn, faktur=_result_hint(folder / FAKTUR_OUTPUT_FOLDER),
         kkp_ews=_result_hint(folder / KKP_EWS_OUTPUT_FOLDER))
     if 'unverified' in (spt, mpn):
         return results
-    if spt == 'receipt' or mpn in ('complete', 'partial'):
-        return replace(results, folder=folder)
+    if mpn in ('complete', 'partial'):
+        receipts += (mpn_file,)
+    if receipts:
+        return replace(results, folder=folder, receipts=receipts)
     return results
 
 
@@ -163,5 +167,6 @@ def read_workspace_inventory(root):
         'folder': str(inventory.folder) if inventory.folder is not None else None,
         'proof': inventory.proof,
         'spt': inventory.spt, 'mpn': inventory.mpn, 'faktur': inventory.faktur, 'kkp_ews': inventory.kkp_ews,
+        'receipts': inventory.receipts,
     }, ensure_ascii=False))
     return 0

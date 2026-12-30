@@ -1,0 +1,1481 @@
+import os
+from pathlib import Path
+
+import pytest
+
+
+def test_inventory_filter_clears_consent_and_keeps_source_order(qt):
+    from PySide6.QtCore import QItemSelectionModel
+
+    from spt_desktop.qt_interactions import SelectionDialog
+
+    records = [
+        {'record_id': '2', 'meta': {'Jenis Pajak': 'PPN', 'Masa Pajak': '02022025'}},
+        {'record_id': '1', 'meta': {'Jenis Pajak': 'PPh Badan', 'Masa Pajak': '2025'}},
+    ]
+    dialog = SelectionDialog(None, records, '0000000000000000', '2025')
+    try:
+        selection = dialog.table.selectionModel()
+        flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+        selection.select(dialog.table.model().index(0, 0), flags)
+        selection.select(dialog.table.model().index(1, 0), flags)
+        assert dialog.selected_ids() == ['2', '1']
+        assert dialog.confirm.isEnabled()
+        dialog.search.setText('02022025')
+        assert dialog.table.model().rowCount() == 1
+        assert dialog.selected_ids() == []
+        assert not dialog.confirm.isEnabled()
+    finally:
+        dialog.close()
+
+
+def test_overwrite_escape_keeps_files_and_timer_running(qt):
+    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+
+    from spt_desktop.qt_interactions import OverwriteDialog
+
+    dialog = OverwriteDialog(None, r'C:\Synthetic', [r'C:\Synthetic\SPT_PPN.xlsx'])
+    try:
+        ticks = []
+        dialog.open()
+        QTimer.singleShot(0, lambda: ticks.append(dialog.isVisible()))
+        qt.processEvents()
+        assert ticks == [True]
+        assert dialog.decline.isDefault()
+        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+        assert dialog.result() == QDialog.DialogCode.Rejected
+        assert not dialog.isVisible()
+    finally:
+        dialog.close()
+
+
+def test_upload_consent_requires_affirmative_action(qt):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+
+    from spt_desktop.qt_interactions import UploadDialog
+
+    for decision in (False, True):
+        dialog = UploadDialog(None, {'folder': r'C:\Synthetic\KKP EWS', 'scope': 'Synthetic · 2025',
+                                     'field': 'finalFile', 'files': [r'PPN\synthetic.xlsm']})
+        try:
+            dialog.open()
+            assert dialog.decline.isDefault()
+            if decision:
+                dialog.confirm.click()
+                assert dialog.result() == QDialog.DialogCode.Accepted
+            else:
+                QTest.keyClick(dialog, Qt.Key.Key_Escape)
+                assert dialog.result() == QDialog.DialogCode.Rejected
+        finally:
+            dialog.close()
+
+
+def test_case_and_year_gate_downloads(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    selected = []
+    window = WorkspaceWindow({'cases': lambda: None, 'spt': lambda: None},
+                             lambda *scope: selected.append(scope))
+    try:
+        download = window.tool_buttons['spt']
+        window.set_cases([('SYN-A', 'Synthetic case', ('2025',))], partial=True)
+        assert not download.isEnabled()
+        window.case_picker.setCurrentIndex(0)
+        assert selected == [('SYN-A', '')]
+        assert not download.isEnabled()
+        window.year_picker.setCurrentIndex(0)
+        assert selected[-1] == ('SYN-A', '2025')
+        window.set_job_state(active=False, scoped=True, stopping=False)
+        assert download.isEnabled()
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        assert not download.isEnabled()
+        assert not window.case_picker.isEnabled()
+        assert window.stop_button.isEnabled() is False  # No Stop action supplied.
+        window.set_cases([], partial=False)
+        window.set_job_state(active=False, scoped=False, stopping=False)
+        assert not download.isEnabled()
+    finally:
+        window.close()
+
+
+def test_workspace_scope_summary_and_change_controls(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    window = WorkspaceWindow({'cases': lambda: None, 'spt': lambda: None}, lambda *_: None)
+    try:
+        window.show()
+        qt.processEvents()
+        assert window.case_picker.isVisible()
+        window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025',))],
+                         partial=False, selected_case='SYN-A', year='2025')
+        qt.processEvents()
+        assert window.scope_summary.text() == 'PT Contoh Fiktif · 2025'
+        assert not window.case_picker.isVisible()
+        window.change_scope.click()
+        assert window.case_picker.isVisible()
+        assert window.year_picker.isVisible()
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        assert not window.change_scope.isEnabled()
+        assert not window.case_picker.isEnabled()
+    finally:
+        window.close()
+
+
+def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    window = WorkspaceWindow({'open': lambda: None, 'spt': lambda: None}, lambda *_: None)
+    try:
+        window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025', '2024'))],
+                         partial=False, selected_case='SYN-A', year='2025')
+        generation = window.results_generation
+        window.set_results(tmp_path, {'spt': 'receipt', 'receipts': ['resume.xlsx']}, generation=generation)
+        assert window.open_button.isEnabled()
+        assert window.copy_path.isEnabled()
+        assert window.result_receipts.item(0).text() == 'resume.xlsx'
+        window.copy_path.click()
+        assert qt.clipboard().text() == str(tmp_path)
+        window.change_scope.click()
+        window.year_picker.setCurrentText('2024')
+        window.set_results(tmp_path, {'spt': 'receipt', 'receipts': ['resume.xlsx']}, generation=generation)
+        assert not window.open_button.isEnabled()
+        assert not window.copy_path.isEnabled()
+        assert window.output_path.text() == 'Folder hasil belum terverifikasi'
+        assert window.result_receipts.count() == 0
+    finally:
+        qt.clipboard().clear()
+        window.close()
+
+
+def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_app
+
+    class Controller:
+        active = False
+        job_id = None
+
+        def __init__(self, root, callback):
+            self.callback = callback
+            self.replies = []
+
+        def start_my_cases(self, browser, headless, *, account):
+            self.job_id, self.operation, self.active = 'synthetic-cases', 'my_cases', True
+            return self.job_id
+
+        def take_my_cases_result(self):
+            return {'rows': [['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-A', 'Audit']],
+                    'partial': False}
+
+        def start(self, npwp, year, browser, headless, **options):
+            self.start_scope = npwp, year, options
+            self.job_id, self.operation, self.active = 'synthetic-spt', 'export', True
+            return self.job_id
+
+        def read_request(self, event):
+            return {'records': [{'record_id': 'synthetic-id', 'meta': {'Jenis Pajak': 'PPN'}}]}
+
+        def respond(self, kind, request_id, payload):
+            self.replies.append((kind, request_id, payload))
+            return True
+
+        def stop(self):
+            self.stopped = True
+            return True
+
+        def poll(self):
+            return self.active
+
+        def close(self):
+            self.active = False
+
+    monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
+    controller = window.controller
+    try:
+        window.refresh_button.click()
+        assert controller.active
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'COMPLETE'})
+        window.case_picker.setCurrentIndex(0)
+        assert not window.tool_buttons['spt'].isEnabled()
+        window.year_picker.setCurrentText('2025')
+        window.tool_buttons['spt'].click()
+        assert controller.start_scope == (
+            '0000000000000000', '2025', {'detail_source': 'json-first', 'account': '', 'case_bound': True})
+
+        event = {'type': 'selection_required', 'job_id': 'synthetic-spt', 'request_id': 'a' * 32, 'percent': 20}
+        controller.callback(event)
+        dialog = window.interaction
+        assert dialog.isVisible()
+        dialog.table.selectRow(0)
+        dialog.confirm.click()
+        assert controller.replies == [('selection', 'a' * 32, {'selected_ids': ['synthetic-id']})]
+        assert window.interaction is None
+        controller.callback(event)
+        assert window.interaction is None
+        window.stop_button.click()
+        assert controller.stopped
+        assert not window.stop_button.isEnabled()
+        assert not window.tool_buttons['spt'].isEnabled()
+    finally:
+        controller.active = False
+        window.close()
+
+
+@pytest.mark.parametrize('open_update', [False, True])
+def test_automatic_update_waits_for_settings_to_close(qt, tmp_path, monkeypatch, open_update):
+    import json
+    import threading
+    import webbrowser
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from spt_desktop import build_info, diagnostics, update_notice
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    installed = {'schema': 1, 'commit': 'a' * 40, 'run_id': '419', 'run_attempt': 1}
+    (tmp_path / 'build-info.json').write_text(json.dumps(installed), encoding='utf-8')
+    monkeypatch.setattr(build_info, 'resource_root', lambda: tmp_path)
+    requests, outcomes, opened = [], [], []
+
+    def fetch(url, build):
+        requests.append((url, build, threading.current_thread() is threading.main_thread()))
+        return update_notice.UpdateNotice('b' * 40, '420', 1)
+
+    def record(event, **fields):
+        if event == 'update.check':
+            outcomes.append(fields['update_check_result'])
+
+    def open_folder(url, *, new):
+        opened.append((url, new))
+        return True
+
+    monkeypatch.setattr(update_notice, 'fetch_notice', fetch)
+    monkeypatch.setattr(diagnostics, 'record', record)
+    monkeypatch.setattr(webbrowser, 'open', open_folder)
+    window = QtWorkspaceApp(tmp_path)
+    try:
+        window.show()
+        window.settings_button.click()
+        settings = qt.activeModalWidget()
+        assert settings is not None
+        assert _wait_for_qt(lambda: 'notice_deferred' in outcomes)
+        assert qt.activeModalWidget() is settings
+        assert requests == [(update_notice.MANIFEST_URL, installed, False)]
+        assert opened == []
+
+        QTest.keyClick(settings, Qt.Key.Key_Escape)
+        assert _wait_for_qt(lambda: qt.activeModalWidget() is not None
+                            and qt.activeModalWidget().windowTitle() == 'Pembaruan')
+        notice = qt.activeModalWidget()
+        assert [label.text() for label in notice.findChildren(QLabel)] == ['update tersedia']
+        assert opened == []
+        if open_update:
+            next(button for button in notice.findChildren(QPushButton) if button.text() == 'Update').click()
+            assert opened == [(update_notice.UPDATE_FOLDER_URL, 2)]
+        else:
+            QTest.keyClick(notice, Qt.Key.Key_Escape)
+            assert opened == []
+        assert not notice.isVisible()
+    finally:
+        window.close()
+
+
+def _wait_for_qt(condition):
+    from time import monotonic
+
+    from PySide6.QtTest import QTest
+
+    deadline = monotonic() + 5
+    while not condition() and monotonic() < deadline:
+        QTest.qWait(20)
+    return condition()
+
+
+def test_qt_update_lookup_failure_is_silent_and_retries_the_next_day(qt, tmp_path, monkeypatch):
+    import threading
+    import webbrowser
+
+    from spt_desktop import qt_update_notice, update_notice
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    installed = {'schema': 1, 'commit': 'a' * 40, 'run_id': '419', 'run_attempt': 1}
+    monkeypatch.setattr(qt_update_notice, 'read_build_info', lambda: installed)
+    requests = []
+    opened = []
+
+    def fetch(url, build):
+        requests.append((url, build, threading.current_thread() is threading.main_thread()))
+        raise update_notice.UpdateLookupError('synthetic lookup failure')
+
+    monkeypatch.setattr(update_notice, 'fetch_notice', fetch)
+    monkeypatch.setattr(webbrowser, 'open', lambda *args, **kwargs: opened.append(args))
+    window = QtWorkspaceApp(tmp_path)
+    try:
+        window.show()
+        timer = window._updates._schedule
+        day_ms = 86_400_000
+        assert _wait_for_qt(lambda: timer.isActive() and timer.interval() == day_ms)
+        assert requests == [(update_notice.MANIFEST_URL, installed, False)]
+        assert qt.activeModalWidget() is None
+        assert opened == []
+
+        timer.start(0)
+        assert _wait_for_qt(lambda: timer.isActive() and timer.interval() == day_ms)
+        assert requests == [(update_notice.MANIFEST_URL, installed, False)] * 2
+        assert qt.activeModalWidget() is None
+        assert opened == []
+    finally:
+        window.close()
+
+
+def test_layout_b_reflows_and_keeps_stop_visible(qt):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    stopped = []
+
+    def noop():
+        pass
+
+    actions = dict.fromkeys(
+        ('cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp', 'audit_program',
+         'upload', 'resume', 'merge_sedotan', 'stop', 'open', 'logs'), noop)
+    actions['stop'] = lambda: stopped.append(True)
+    window = WorkspaceWindow(actions, noop)
+    try:
+        window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))], partial=False,
+                         selected_case='SYN-B', year='2025',
+                         context={'SYN-B': ('PT Contoh Fiktif', 'NPWP 0000000000000000 · SYN-B')})
+        window.set_results(r'C:\Synthetic\PT Contoh Fiktif\2025',
+                           {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing', 'kkp_ews': 'missing',
+                            'receipts': ['resume.xlsx', 'MPN_2025.xlsx']},
+                           generation=window.results_generation)
+        window.show()
+        qt.processEvents()
+        window.resize(960, 700)
+        qt.processEvents()
+        cards = window.columns.itemAt(0).widget()
+        assert window.folder_panel.x() > cards.x(), (
+            window.size(), window.screen().availableGeometry(), window.devicePixelRatioF())
+        assert window.badges['spt'].property('resultStatus') == 'receipt'
+        assert window.badges['mpn'].property('resultStatus') == 'partial'
+        assert window.tool_buttons['spt'].property('role') == 'download'
+        assert not window.stop_button.isVisible()
+        badge = window.badges['spt']
+        assert badge.mapTo(window.download_cards['spt'], badge.rect().topLeft()).x() > 14
+        QTest.keyClick(window.change_scope, Qt.Key.Key_Space)
+        assert window.case_picker.isVisible()
+        QTest.keyClick(window.change_scope, Qt.Key.Key_Space)
+        assert not window.case_picker.isVisible()
+        qt.processEvents()
+        artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
+        if artifact:
+            path = Path(artifact)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            assert window.grab().save(str(path), 'PNG')
+
+        window.resize(690, 580)
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        qt.processEvents()
+        assert window.folder_panel.y() > cards.y()
+        assert window.scroll.widget().width() <= window.scroll.viewport().width()
+        assert window.stop_button.isVisible()
+        assert window.stop_button.isEnabled()
+        stop_position = window.stop_button.mapTo(window, window.stop_button.rect().topLeft())
+        assert window.rect().contains(window.stop_button.rect().translated(stop_position))
+        assert not window.copy_path.isEnabled()
+        QTest.keyClick(window.stop_button, Qt.Key.Key_Space)
+        assert stopped == [True]
+        if artifact:
+            compact = path.with_stem(path.stem + '-compact')
+            assert window.grab().save(str(compact), 'PNG')
+    finally:
+        window.close()
+
+
+def test_selection_dialog_keyboard_and_opening_sample(qt):
+    import json
+    from statistics import median
+    from time import perf_counter_ns
+
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt, qVersion
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+
+    from spt_desktop.qt_interactions import SelectionDialog
+
+    records = [
+        {'record_id': f'synthetic-{index}', 'meta': {'Jenis Pajak': 'PPN',
+                                                    'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'}}
+        for index in range(1000)
+    ]
+    artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
+    samples = []
+    for _ in range(10 if artifact else 1):
+        start = perf_counter_ns()
+        dialog = SelectionDialog(None, records, '0000000000000000', '2025')
+        try:
+            dialog.open()
+            qt.processEvents()
+            samples.append(round((perf_counter_ns() - start) / 1_000_000, 2))
+            scale = dialog.devicePixelRatioF()
+            if os.environ.get('QT_SCALE_FACTOR') == '2':
+                assert scale >= 2
+            assert dialog.table.model().rowCount() == len(records)
+            assert not dialog.confirm.isEnabled()
+            QTest.keyClick(dialog.search, Qt.Key.Key_Escape)
+            assert dialog.result() == QDialog.DialogCode.Rejected
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    if artifact:
+        path = Path(artifact)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        report = {'qt': qVersion(), 'device_pixel_ratio': scale, 'rows': len(records),
+                  'samples_ms': samples, 'median_ms': median(samples), 'max_ms': max(samples)}
+        path.with_suffix('.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+
+
+def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_settings
+    from spt_desktop.desktop_preferences import load_preferences
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    vault = []
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'save_login', lambda *entry: vault.append(entry))
+    window = QtWorkspaceApp(tmp_path)
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        dialog.identifier.setText('synthetic-user')
+        dialog.password.setText('synthetic-password')
+        dialog.browser.setCurrentIndex(dialog.browser.findData('chrome'))
+        dialog.save_button.click()
+        assert load_preferences(tmp_path)['browser'] == 'chrome'
+        assert window.preferences['identifier'] == 'synthetic-user'
+        assert vault == [(qt_settings.LOGIN_ORIGIN, 'synthetic-user', 'synthetic-password')]
+        assert 'synthetic-password' not in (tmp_path / 'preferences.json').read_text(encoding='utf-8')
+        assert dialog.password.text() == ''
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('choice', ['incomplete_scan', 'decline', 'approve'])
+def test_qt_incomplete_cleanup_requires_complete_scan_and_exact_consent(qt, tmp_path, monkeypatch, choice):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_settings
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    item = {'id': 'private-synthetic-id', 'digest': 'a' * 64, 'bytes': 0, 'status': 'PARTIAL', 'modified_ns': 0}
+    snapshot = dict.fromkeys(('total', 'complete', 'partial', 'failed', 'protected', 'retained', 'oversized'), 0)
+    snapshot.update(estimated_bytes=0, scan_complete=choice != 'incomplete_scan', removable=[item])
+    deleted = []
+
+    def delete(root, approvals, **kwargs):
+        deleted.append((root, approvals, kwargs))
+        return {'removed': 1, 'incomplete': False}
+
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'inspect_job_storage', lambda *args, **kwargs: snapshot)
+    monkeypatch.setattr(qt_settings, 'delete_incomplete_jobs', delete)
+    window = QtWorkspaceApp(tmp_path)
+    dialog = None
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        dialog.tabs.setCurrentWidget(dialog.maintenance_page)
+        dialog.remove_incomplete.click()
+        dialog._maintenance_task[0].result(timeout=5)
+        dialog._poll_maintenance()
+        if choice == 'incomplete_scan':
+            assert dialog.maintenance_picker is None
+            assert not deleted
+            return
+        picker = dialog.maintenance_picker
+        assert not dialog.save_button.isEnabled()
+        assert 'private-synthetic-id' not in str(picker.model.rows)
+        picker.table.selectRow(0)
+        picker.confirm.click()
+        assert not deleted
+        prompt = dialog.maintenance_prompt
+        assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+        response = QMessageBox.StandardButton.Yes if choice == 'approve' else QMessageBox.StandardButton.No
+        prompt.button(response).click()
+        if choice == 'approve':
+            dialog._maintenance_task[0].result(timeout=5)
+            dialog._poll_maintenance()
+            assert not dialog.maintenance_busy
+            assert deleted == [(tmp_path, ((item['id'], item['digest']),),
+                                {'active_id': None, 'report_reasons': True})]
+        else:
+            assert not deleted
+            picker.reject()
+    finally:
+        if dialog is not None and getattr(dialog, 'maintenance_picker', None) is not None:
+            dialog.maintenance_picker.reject()
+        window.close()
+
+
+def test_qt_sealed_prune_uses_only_previewed_candidates(qt, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_settings
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    downloads = tmp_path / 'synthetic-downloads'
+    candidate = 'private-sealed-id'
+    calls = []
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'downloads_folder', lambda: downloads)
+    monkeypatch.setattr(qt_settings, 'preview_published_jobs', lambda *args, **kwargs: {
+        'eligible_jobs': 1, 'estimated_bytes': 1024, 'candidate_ids': (candidate,), 'scan_complete': True,
+    })
+
+    def prune(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {'removed': 1, 'incomplete': False}
+
+    monkeypatch.setattr(qt_settings, 'prune_published_jobs', prune)
+    window = QtWorkspaceApp(tmp_path)
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        dialog.tabs.setCurrentWidget(dialog.maintenance_page)
+        for response in (QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes):
+            dialog.prune_complete.click()
+            dialog._maintenance_task[0].result(timeout=5)
+            dialog._poll_maintenance()
+            assert not calls
+            prompt = dialog.maintenance_prompt
+            assert candidate not in prompt.text()
+            assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+            prompt.button(response).click()
+        dialog._maintenance_task[0].result(timeout=5)
+        dialog._poll_maintenance()
+        assert calls == [((tmp_path, downloads, window.preferences['keep_jobs']), {
+            'exclude': None, 'allowed_ids': (candidate,), 'report': True,
+        })]
+    finally:
+        window.close()
+
+
+def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import MergeSedotanStatus, qt_app
+    from spt_desktop.qt_merge_sedotan import MergeSedotanDialog
+
+    calls = []
+
+    class Controller:
+        active = False
+
+        def __init__(self, _workspace, _callback):
+            pass
+
+        def merge_sedotan(self, scope, template, output, **options):
+            calls.append((scope, template, output, options))
+            return MergeSedotanStatus.WITHOUT_MPN
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(qt_app, 'configured_storage_folder', lambda _workspace: tmp_path)
+    destination = tmp_path / 'synthetic.xlsx'
+    destination.write_bytes(b'synthetic destination')
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    try:
+        window.editor_buttons['merge_sedotan'].click()
+        dialog = window._tool_dialog
+        assert isinstance(dialog, MergeSedotanDialog)
+        assert dialog.initial_folder == tmp_path
+        dialog.source.setText(str(tmp_path))
+        dialog.destination.setText(str(destination))
+        dialog.start_button.click()
+        assert not calls
+        dialog.prompt.button(QMessageBox.StandardButton.No).click()
+        assert not calls
+        dialog.start_button.click()
+        dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+        dialog.future.result(timeout=5)
+        assert len(calls) == 1
+        scope, _, output, options = calls[0]
+        assert scope == tmp_path
+        assert output == destination
+        assert options['overwrite'] is True
+        digest = sha256(b'synthetic destination').hexdigest()
+        assert options['expected_output_digest'] == options['expected_output_state'][-1] == digest
+        dialog._poll()
+        dialog.prompt.button(QMessageBox.StandardButton.No).click()
+        dialog.close_button.click()
+        assert window._tool_dialog is None
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('outcome', ['download', 'upload', 'changed_scope', 'refused'])
+def test_qt_ews_preparation_preserves_selected_scope(qt, tmp_path, outcome):
+    from PySide6.QtWidgets import QCheckBox, QFileDialog, QLabel, QLineEdit, QPushButton
+
+    from spt_desktop.qt_app import QtWorkspaceApp
+    from spt_desktop.ui_copy import copy_text
+    from spt_desktop.workspace_scope import WorkspaceCase, WorkspaceSelection
+
+    class Controller:
+        active = False
+
+        def __init__(self, _workspace, _callback):
+            self.calls = []
+
+        def start_kkp_ews(self, browser, headless, **options):
+            self.calls.append(('download', (browser, headless), options))
+            self.active, self.job_id = True, 'synthetic-ews-download'
+            return self.job_id
+
+        def start_kkp_ews_upload(self, folder, browser, headless, **options):
+            self.calls.append(('upload', (folder, browser, headless), options))
+            if outcome == 'refused':
+                raise RuntimeError('Synthetic start refusal')
+            self.active, self.job_id = True, 'synthetic-ews-upload'
+            return self.job_id
+
+        def close(self):
+            self.active = False
+
+    window = QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    case = WorkspaceCase('0000000000000001', 'Synthetic WP', 'SYN-A', 'Synthetic step')
+    selection = WorkspaceSelection(cases=(case,))
+    window.selection = selection.select(case.case_number, '2025')
+    window.set_job_state(active=False, scoped=True, stopping=False)
+    upload = outcome != 'download'
+    prefix, launcher = {
+        True: ('tools.kkp_ews_upload', window.editor_buttons['upload']),
+        False: ('tools.kkp_ews', window.tool_buttons['kkp_ews']),
+    }[upload]
+    folder = tmp_path / 'synthetic-ews'
+    folder.mkdir()
+    controller = window.controller
+    options = {'account': window.preferences['identifier'], 'workspace_scope': (case.npwp, '2025')}
+    browser_args = (window.preferences['browser'], window.preferences['headless'])
+    try:
+        launcher.click()
+        dialog = window._tool_dialog
+        confirm = next(button for button in dialog.findChildren(QPushButton) if button.text() == copy_text(prefix))
+        if upload:
+            field = dialog.findChild(QLineEdit)
+            field.setText('relative')
+            confirm.click()
+            assert window._tool_dialog is dialog
+            invalid = next(label for label in dialog.findChildren(QLabel)
+                           if label.text() == copy_text('tools.kkp_ews_upload.invalid_folder'))
+            assert not invalid.isHidden()
+            browse = next(button for button in dialog.findChildren(QPushButton)
+                          if button.text() == copy_text('tools.kkp_ews_upload.browse'))
+            browse.click()
+            chooser = dialog.findChild(QFileDialog)
+            assert chooser.fileMode() == QFileDialog.FileMode.Directory
+            chooser.fileSelected.emit(str(folder))
+            chooser.reject()
+            assert field.text() == str(folder)
+        else:
+            dialog.findChild(QCheckBox).setChecked(True)
+        assert not controller.calls
+        if outcome == 'changed_scope':
+            window.selection = selection.select(case.case_number, '2026')
+        confirm.click()
+        assert window._tool_dialog is None
+        upload_call = ('upload', (str(folder), *browser_args), options)
+        assert controller.calls == {
+            'changed_scope': [],
+            'upload': [upload_call],
+            'refused': [upload_call],
+            'download': [('download', browser_args, dict(options, unblock=True))],
+        }[outcome]
+        if outcome == 'refused':
+            assert not controller.active
+            assert window.status.text() == copy_text('tools.kkp_ews_upload.start_failed')
+    finally:
+        controller.active = False
+        window.close()
+
+
+@pytest.mark.parametrize('accept', [False, True])
+def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch, accept):
+    from spt_desktop import qt_app
+    from spt_desktop.ui_copy import copy_text
+
+    class Controller:
+        active = False
+
+        def __init__(self, _workspace, _callback):
+            self.starts = []
+
+        def start_resume(self, source_job, _browser, _headless, *, account, source_identity):
+            self.starts.append((source_job, account, source_identity))
+            self.active = True
+            return 'synthetic-resumed'
+
+        def close(self):
+            self.active = False
+
+    npwp = '0000000000000001'
+    first = {'job_id': 'synthetic-first', 'npwp': npwp, 'year': '2024', 'detail_source': 'dom',
+             'selected_count': 1, 'source_identity': {'selection_sha256': 'a' * 64}}
+    second = {'job_id': 'synthetic-second', 'npwp': npwp, 'year': '2025', 'detail_source': 'json-first',
+              'selected_count': 2, 'source_identity': {'selection_sha256': 'b' * 64}}
+    monkeypatch.setattr(qt_app, 'resumable_jobs', lambda _workspace, *, check_cancel: [first, second])
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    try:
+        window.editor_buttons['resume'].click()
+        dialog = window._tool_dialog
+        assert not dialog.confirm.isEnabled()
+        window._resume_scan[2].result(timeout=5)
+        window._poll_resume()
+        assert dialog.help_label.text() == copy_text('tools.resume.choose')
+        assert dialog.model.rowCount() == 2
+        assert not dialog.confirm.isEnabled()
+        dialog.table.selectRow(1)
+        assert dialog.confirm.isEnabled()
+        assert not window.controller.starts
+        if accept:
+            dialog.confirm.click()
+            assert window.controller.starts == [
+                ('synthetic-second', window.preferences['identifier'], second['source_identity']),
+            ]
+            assert window.stop_button.isEnabled()
+        else:
+            dialog.reject()
+            assert not window.controller.starts
+        assert window._tool_dialog is None
+    finally:
+        window.controller.active = False
+        window.close()
+
+
+@pytest.mark.parametrize('outcome', ['accept', 'decline', 'drift', 'unattested', 'cancelled'])
+def test_partial_resume_requires_matching_origin_and_explicit_confirmation(qt, tmp_path, monkeypatch, outcome):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_app
+
+    class Controller:
+        operation = 'export'
+        active = True
+        job_id = 'synthetic-export'
+
+        def __init__(self, root, callback):
+            self.callback = callback
+            self.starts = []
+
+        def start_resume(self, source_job_id, browser, headless, *, account, source_identity):
+            self.starts.append((source_job_id, source_identity))
+            self.active, self.job_id = True, 'synthetic-resume'
+            return self.job_id
+
+        def close(self):
+            self.active = False
+
+    identity = {'folder': [1, 2], 'npwp': '0000000000000001', 'year': 2025, 'year_basis': 'period',
+                'inventory_sha256': 'a' * 64, 'selection_sha256': 'b' * 64,
+                'selected_ids_sha256': 'c' * 64, 'detail_source': 'json-first'}
+    scanned_identity = dict(identity, selection_sha256='d' * 64) if outcome == 'drift' else dict(identity)
+    candidate = {'job_id': 'synthetic-export', 'npwp': identity['npwp'], 'year': '2025',
+                 'selected_count': 2, 'source_identity': scanned_identity}
+    monkeypatch.setattr(qt_app, 'resumable_jobs', lambda *_args, **_kwargs: [candidate])
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
+    window._timer.stop()
+    controller = window.controller
+
+    def deliver_terminal(status):
+        terminal = {'type': 'terminal', 'job_id': controller.job_id, 'status': status, 'percent': 90}
+        controller.active = False
+        controller.callback(terminal)
+        if window._resume_scan is not None:
+            window._resume_scan[2].result(timeout=5)
+            window._poll_resume()
+        return terminal
+
+    try:
+        window._begin_job(controller.job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt',
+                          identity['npwp'], '2025')
+        if outcome != 'unattested':
+            controller.callback({'type': 'resume_attest', 'job_id': controller.job_id, 'stage': 'selection',
+                                 'percent': 30, 'resume_identity': identity})
+        terminal = deliver_terminal('CANCELLED' if outcome == 'cancelled' else 'PARTIAL')
+        assert not controller.starts
+        if outcome not in ('accept', 'decline'):
+            assert window._tool_dialog is None
+            return
+        prompt = window._tool_dialog
+        assert isinstance(prompt, QMessageBox)
+        assert prompt.defaultButton() == prompt.button(QMessageBox.StandardButton.No)
+        if outcome == 'decline':
+            QTest.keyClick(prompt, Qt.Key.Key_Escape)
+            assert window._tool_dialog is None
+            controller.callback(terminal)
+            assert window._tool_dialog is None
+            assert not controller.starts
+            return
+        prompt.button(QMessageBox.StandardButton.Yes).click()
+        assert controller.starts == [('synthetic-export', identity)]
+        deliver_terminal('PARTIAL')
+        assert isinstance(window._tool_dialog, QMessageBox)
+        assert 'synthetic-export' in window._tool_dialog.text()
+        window._tool_dialog.button(QMessageBox.StandardButton.No).click()
+        assert len(controller.starts) == 1
+    finally:
+        controller.active = False
+        window.close()
+
+
+@pytest.mark.parametrize('mode', ['create', 'delete', 'inventory'])
+def test_kkp_qt_uses_verified_case_and_private_consent(qt, tmp_path, monkeypatch, mode):
+    from spt_desktop import qt_app
+    from spt_desktop.kkp_plan import preview_digest
+
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-pinned-components/'
+           '00000000-0000-4000-8000-000000000001')
+    row = {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'worksheet': 'Synthetic worksheet',
+           'tax_object': 'Synthetic object'}
+    packets = {
+        'create': {'step': 'confirm', 'rows': [dict(row, exists=False)],
+                   'tin_suffix': '0001', 'process': 'Pemeriksaan', 'plan_digest': 'a' * 64},
+        'delete': {'step': 'delete', 'rows': [dict(row, owner_suffix='00000002')],
+                   'tin_suffix': '0001'},
+        'inventory': {'step': 'inventory', 'rows': [row]},
+    }
+
+    class Controller:
+        active = False
+        job_id = None
+
+        def __init__(self, root, callback):
+            self.callback = callback
+            self.starts = []
+            self.replies = []
+
+        def start_my_cases(self, *args, account, selection):
+            assert selection == 'kkp'
+            self.active, self.job_id, self.operation = True, 'synthetic-picker', 'my_cases'
+            return self.job_id
+
+        def take_my_cases_result(self):
+            return {'rows': [{'url': url, 'taxpayer_name': 'Synthetic WP', 'tax_year': '2025',
+                              'case_number': 'SYN-A'}], 'partial': False}
+
+        def start_kkp(self, config, *args, account):
+            self.starts.append(config)
+            self.active, self.job_id, self.operation = True, 'synthetic-kkp', 'kkp'
+            return self.job_id
+
+        def read_request(self, event):
+            return packets[mode]
+
+        def respond(self, kind, request_id, payload):
+            self.replies.append((kind, request_id, payload))
+            return True
+
+        def close(self):
+            self.active = False
+
+    monkeypatch.setattr(qt_app, 'load_kkp_catalog', lambda _: {})
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
+    window._timer.stop()
+    controller = window.controller
+    try:
+        assert 'kkp' in window.editor_buttons
+        window.editor_buttons['kkp'].click()
+        dialog = window._tool_dialog
+        dialog.case_picker_button.click()
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-picker', 'status': 'COMPLETE', 'percent': 100})
+        picker = window.interaction
+        picker.table.selectRow(0)
+        picker.confirm.click()
+        assert not controller.starts
+        assert dialog.url.text() == url
+        if mode == 'create':
+            dialog.taxes['ppn'].setChecked(True)
+        dialog.actions[mode].click()
+        assert len(controller.starts) == 1
+        assert controller.starts[0]['url'] == url
+        packet = packets[mode]
+        controller.callback({'type': 'kkp_required', 'job_id': 'synthetic-kkp', 'request_id': 'a' * 32})
+        digest = preview_digest(packet)
+        _check_kkp_preview(dialog, controller, mode, digest)
+    finally:
+        controller.active = False
+        window.close()
+
+
+def _check_kkp_preview(dialog, controller, mode, digest):
+    if mode == 'inventory':
+        assert controller.replies == [('kkp', 'a' * 32, {'received': True, 'digest': digest})]
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-kkp', 'status': 'COMPLETE',
+                             'percent': 100, 'total': 1, 'processed': 1})
+        assert dialog.preview.model().rowCount() == 1
+        return
+    assert not controller.replies
+    if mode == 'delete':
+        assert not dialog.advance.isEnabled()
+        dialog.preview.selectRow(0)
+        dialog.advance.click()
+        assert not controller.replies
+        confirm = dialog.delete_prompt
+        assert 'Synthetic worksheet' in confirm.details.toPlainText()
+        assert confirm.no.isDefault()
+        confirm.no.click()
+        assert controller.replies == [('kkp', 'a' * 32, {
+            'delete_indices': [0], 'digest': digest, 'confirm': False})]
+    else:
+        dialog.advance.click()
+        assert controller.replies == [('kkp', 'a' * 32, {'confirm': True, 'digest': digest})]
+
+
+def test_kkp_retry_restores_reviewed_form_and_requires_new_consent(qt):
+    from spt_desktop.kkp_plan import preview_digest
+    from spt_desktop.qt_kkp import KkpDialog
+
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-pinned-components/'
+           '00000000-0000-4000-8000-000000000001')
+    row = {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'worksheet': 'Reviewed worksheet',
+           'tax_object': 'Reviewed object', 'exists': False}
+    packet = {'step': 'confirm', 'rows': [row], 'tin_suffix': '0001', 'process': 'Pemeriksaan',
+              'plan_digest': 'a' * 64}
+    catalog = {'ppn': {'Reviewed worksheet': ['Other object', 'Reviewed object'],
+                       'Other worksheet': ['Other object']}}
+    starts, replies = [], []
+
+    def start(config):
+        starts.append(config)
+        return True
+
+    def respond(request_id, payload):
+        replies.append((request_id, payload))
+        return True
+
+    dialog = KkpDialog(None, 2025, catalog, lambda: None, start, respond, lambda: None)
+    try:
+        dialog.apply_case_selection({'url': url})
+        dialog.dates['end'][0].setCurrentText('01')
+        dialog.taxes['ppn'].setChecked(True)
+        choice = dialog.choices['ppn']
+        choice.worksheet.setCurrentText('Reviewed worksheet')
+        choice.objects.item(1).setSelected(True)
+        dialog.actions['create'].click()
+        dialog.present('original', packet)
+        dialog.advance.click()
+        dialog.update_job({'type': 'terminal', 'status': 'PARTIAL', 'processed': 0, 'total': 1,
+                           'kkp_create_row': 1}, 'Partial')
+        assert not dialog.retry.isHidden()
+
+        dialog.dates['start'][1].setText('2026')
+        dialog.dates['end'][0].setCurrentText('02')
+        dialog.taxes['ppn'].setChecked(False)
+        dialog.taxes['rupiah'].setChecked(True)
+        choice.worksheet.setCurrentText('Other worksheet')
+        dialog.retry.click()
+
+        original = {'url': url, 'start': '2025-01', 'end': '2025-01', 'taxes': ['ppn'],
+                    'choices': {'ppn': {'worksheet': 'Reviewed worksheet', 'tax_objects': ['Reviewed object']}}}
+        assert starts == [original, dict(original, retry={'plan_digest': 'a' * 64, 'required_existing': 1})]
+        assert dialog.dates['start'][1].text() == '2025'
+        assert dialog.dates['end'][0].currentText() == '01'
+        assert dialog.taxes['ppn'].isChecked()
+        assert not dialog.taxes['rupiah'].isChecked()
+        assert choice.worksheet.currentText() == 'Reviewed worksheet'
+        assert [item.text() for item in choice.objects.selectedItems()] == ['Reviewed object']
+
+        refreshed = dict(packet, rows=[dict(row, exists=True)])
+        dialog.present('retry', refreshed)
+        assert replies == [('original', {'confirm': True, 'digest': preview_digest(packet)})]
+        dialog.advance.click()
+        assert replies[-1] == ('retry', {'confirm': True, 'digest': preview_digest(refreshed)})
+    finally:
+        dialog.set_busy(False, '')
+        dialog.close()
+
+
+def test_kkp_delete_toggles_non_adjacent_rows_without_modifiers(qt):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from spt_desktop.kkp_plan import preview_digest
+    from spt_desktop.qt_kkp import KkpDialog
+
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-pinned-components/'
+           '00000000-0000-4000-8000-000000000001')
+    row = {'tax': 'SPT Masa PPN', 'period': 'Januari 2025', 'tax_object': 'Synthetic object'}
+    packet = {'step': 'delete', 'tin_suffix': '0001',
+              'rows': [dict(row, worksheet=f'Synthetic worksheet {index}', owner_suffix=f'{index:08}')
+                       for index in range(3)]}
+    replies = []
+
+    def respond(request_id, payload):
+        replies.append((request_id, payload))
+        return True
+
+    dialog = KkpDialog(None, 2025, {}, lambda: None, lambda _: True, respond, lambda: None)
+    try:
+        dialog.apply_case_selection({'url': url})
+        dialog.actions['delete'].click()
+        dialog.present('delete', packet)
+        dialog.show()
+        qt.processEvents()
+        for row_index, selected in ((0, [0]), (2, [0, 2]), (0, [2]), (0, [0, 2])):
+            index = dialog.model.index(row_index, 0)
+            position = dialog.preview.visualRect(index).center()
+            QTest.mouseClick(dialog.preview.viewport(), Qt.MouseButton.LeftButton, pos=position)
+            assert dialog._row_indices() == selected
+        dialog.advance.click()
+        prompt = dialog.delete_prompt
+        assert prompt.no.isDefault()
+        assert [line.split(' | ')[2] for line in prompt.details.toPlainText().splitlines()] == [
+            'Synthetic worksheet 0', 'Synthetic worksheet 2']
+        assert not replies
+        prompt.yes.click()
+        assert replies == [('delete', {'delete_indices': [0, 2], 'digest': preview_digest(packet), 'confirm': True})]
+    finally:
+        dialog.set_busy(False, '')
+        dialog.close()
+
+
+@pytest.fixture
+def qt_audit(qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_app
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS, catalog_digest, draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    catalog = load_bundled_catalog()
+    paper = WORKING_PAPERS[0]
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    draft = AuditDraft(case_url=url, document_version=catalog['document_versions']['Normal'],
+                       purpose=catalog['audit_purposes']['COMPLIANCE'], period_start='2025-01',
+                       period_end='2025-12', working_papers=(paper,),
+                       positions=(AuditPosition(paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01'),))
+    attachment = {'document_number': 'SYNTHETIC-1', 'filename': 'synthetic.pdf',
+                  'aggregate_id': '00000000-0000-4000-8000-0000000000a1', 'fingerprint': 'd' * 64}
+    load_packet = {'step': 'loaded', 'draft': draft_to_record(draft, catalog=catalog),
+                   'digest': 'b' * 64, 'overlay': {}, 'catalog_digest': catalog_digest(catalog),
+                   'lampirans': [attachment]}
+    post_packet = {'step': 'confirm_save', 'case_url': url, 'tin': '0000000000000000', 'taxpayer': 'Synthetic WP',
+                   'diff': {'added': 0, 'removed': 0, 'changed': 0}}
+
+    class Controller:
+        active = False
+        job_id = None
+        stop_accepted = False
+
+        def __init__(self, workspace, callback):
+            self.callback = callback
+            self.starts = []
+            self.replies = []
+            self.catalog = catalog
+            self.packets = {'audit_program': load_packet, 'audit_program_save': post_packet}
+
+        def start_audit_program(self, case, *args, account, **options):
+            self.starts.append((case, options))
+            self.active, self.operation = True, 'audit_program'
+            self.job_id = f'synthetic-audit-{len(self.starts)}'
+            return self.job_id
+
+        def read_request(self, event):
+            return self.packets[event['type'].removesuffix('_required')]
+
+        def request(self, kind, request_id):
+            self.callback({'type': f'{kind}_required', 'job_id': self.job_id, 'request_id': request_id})
+
+        def finish(self, status, **fields):
+            self.active = False
+            self.callback({'type': 'terminal', 'job_id': self.job_id, 'status': status, 'percent': 100, **fields})
+
+        def respond(self, kind, request_id, payload):
+            self.replies.append((kind, request_id, payload))
+            return True
+
+        def stop(self):
+            return self.stop_accepted
+
+        def close(self):
+            self.active = False
+
+    controller = None
+    monkeypatch.setattr(qt_app, 'load_audit_program_catalog', lambda _: controller.catalog)
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    controller = window.controller
+    try:
+        window.editor_buttons['audit_program'].click()
+        dialog = window._tool_dialog
+        yield dialog, controller
+    finally:
+        controller.active = False
+        if window._tool_dialog is not None:
+            window._tool_dialog.hide()
+            window._tool_dialog.deleteLater()
+            window._tool_dialog = None
+        window.close()
+
+
+@pytest.mark.parametrize('stop_accepted', [None, False, True])
+def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt_audit, stop_accepted):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.kkp_plan import preview_digest
+
+    dialog, controller = qt_audit
+    load_packet = controller.packets['audit_program']
+    url = controller.packets['audit_program_save']['case_url']
+    controller.stop_accepted = stop_accepted
+    assert not dialog.buttons['post'].isEnabled()
+    dialog.apply_case_selection({'url': url})
+    controller.request('audit_program', 'a' * 32)
+    assert controller.replies == [('audit_program', 'a' * 32, {
+        'received': True, 'digest': preview_digest(load_packet),
+    })]
+    assert not dialog.buttons['post'].isEnabled()
+    if stop_accepted is not None:
+        dialog.buttons['stop'].click()
+    controller.finish('CANCELLED' if stop_accepted else 'COMPLETE')
+    if stop_accepted:
+        assert not dialog.buttons['post'].isEnabled()
+        assert dialog.prompt is None
+        return
+    assert dialog.buttons['post'].isEnabled()
+    dialog.prompt.accept()
+    if stop_accepted is False:
+        return
+
+    dialog.sections.setCurrentRow(6)
+    table = dialog._tables['attachment']
+    table.selectRow(0)
+    dialog.buttons['delete_attachment'].click()
+    assert table.model().rowCount() == 0
+    assert len(controller.starts) == 1
+    dialog.buttons['post'].click()
+    assert controller.starts[-1] == (url, {'save': True, 'digest': 'b' * 64, 'overlay': {}})
+    controller.request('audit_program_save', 'c' * 32)
+    assert len(controller.replies) == 1
+    prompt = dialog.prompt
+    assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+    assert 'Synthetic WP' in prompt.text()
+    prompt.button(QMessageBox.StandardButton.No).click()
+    assert controller.replies[-1] == ('audit_program_save', 'c' * 32, {'confirm': False})
+    controller.finish('CANCELLED')
+    dialog.buttons['post'].click()
+    controller.request('audit_program_save', 'e' * 32)
+    dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+    assert controller.replies[-1] == ('audit_program_save', 'e' * 32, {
+        'confirm': True, 'draft': load_packet['draft'], 'catalog_digest': load_packet['catalog_digest'],
+        'lampiran_deletions': load_packet['lampirans'],
+    })
+    controller.finish('PARTIAL')
+    assert not dialog.buttons['post'].isEnabled()
+
+
+def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    url = controller.packets['audit_program_save']['case_url']
+    dialog.apply_case_selection({'url': url})
+    controller.finish('BLOCKED', stage='audit_program', message_code='audit_program.mapping_blocked')
+    assert dialog.buttons['sync'].isEnabled()
+    for key in ('save', 'post', 'upload_attachment'):
+        assert not dialog.buttons[key].isEnabled()
+    dialog.buttons['sync'].click()
+    assert controller.starts[-1] == (url, {'sync_catalog': True})
+    controller.finish('COMPLETE')
+    assert not dialog.buttons['sync'].isEnabled()
+
+    dialog.buttons['load'].click()
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    prior = dialog._snapshot()
+    return_types = dict(controller.catalog['return_sheet_types'])
+    del return_types['ICT_RCITR']
+    dialog.buttons['sync'].click()
+    controller.catalog = {**controller.catalog, 'return_sheet_types': return_types}
+    controller.finish('COMPLETE')
+    assert dialog.status.text() == copy_text('audit_program.catalog_recovery')
+    assert dialog._snapshot() == prior
+    for key in ('sync', 'save', 'post', 'upload_attachment'):
+        assert not dialog.buttons[key].isEnabled()
+    dialog.buttons['load'].click()
+    prompt = dialog.prompt
+    assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+    prompt.button(QMessageBox.StandardButton.No).click()
+    assert len(controller.starts) == 4
+    assert dialog._snapshot() == prior
+
+
+@pytest.mark.parametrize('approve', [False, True])
+def test_qt_audit_lampiran_requires_private_consent(qt_audit, tmp_path, monkeypatch, approve):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    url = controller.packets['audit_program_save']['case_url']
+    dialog.apply_case_selection({'url': url})
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    dialog.sections.setCurrentRow(6)
+    dialog.buttons['upload_attachment'].click()
+    form = dialog.form_dialog
+    path = tmp_path / 'synthetic-upload.pdf'
+    path.write_bytes(b'%PDF-1.7\n%%EOF\n')
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(path), ''))
+    choose = copy_text('audit_program.upload.choose_file')
+    next(button for button in form.findChildren(QPushButton) if button.text() == choose).click()
+    form.fields['label'].setText('SYNTHETIC-2')
+    form.apply.click()
+    case, upload = controller.starts[-1]
+    assert case == url
+    assert upload['upload'] is True
+    assert upload['file'] == str(path)
+    assert upload['document_number'] == 'SYNTHETIC-2'
+    fields = upload['upload_fields']
+    assert fields['document_no'] == 'SYNTHETIC-2'
+    assert fields['tax_year'] == '2025'
+    controller.packets['audit_program_upload'] = {
+        'case_url': url, 'taxpayer': 'Synthetic WP', 'tin': '0000000000000000',
+        'filename': path.name, 'size': path.stat().st_size, 'sha256': 'd' * 64,
+        'document_number': 'SYNTHETIC-2', 'upload_fields': fields,
+    }
+    controller.request('audit_program_upload', 'c' * 32)
+    assert len(controller.replies) == 1
+    buttons = QMessageBox.StandardButton
+    assert dialog.prompt.defaultButton() is dialog.prompt.button(buttons.No)
+    assert path.name in dialog.prompt.text()
+    dialog.prompt.button(buttons.Yes if approve else buttons.No).click()
+    reply = {'confirm': True, 'upload_fields': fields} if approve else {'confirm': False}
+    assert controller.replies[-1] == ('audit_program_upload', 'c' * 32, reply)
+    if approve:
+        controller.finish('PARTIAL', stage='audit_program', message_code='audit_program.upload_partial')
+        assert dialog.status.text() == copy_text('worker.audit_program.upload_partial')
+    else:
+        controller.finish('CANCELLED')
+    assert dialog.buttons['upload_attachment'].isEnabled() is (not approve)
+
+
+def test_qt_audit_lampiran_does_not_reuse_declined_label_in_another_case(qt_audit, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    case_a = controller.packets['audit_program_save']['case_url']
+    case_b = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+              '00000000-0000-4000-8000-000000000002')
+    path_a, path_b = tmp_path / 'synthetic-a.pdf', tmp_path / 'synthetic-b.pdf'
+    for path in (path_a, path_b):
+        path.write_bytes(b'%PDF-1.7\n%%EOF\n')
+    paths = iter((path_a, path_b))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(next(paths)), ''))
+    choose = copy_text('audit_program.upload.choose_file')
+
+    dialog.apply_case_selection({'url': case_a})
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    dialog.sections.setCurrentRow(6)
+    dialog.buttons['upload_attachment'].click()
+    form = dialog.form_dialog
+    form.fields['label'].setText('SYNTHETIC-CASE-A-LABEL')
+    next(button for button in form.findChildren(QPushButton) if button.text() == choose).click()
+    form.apply.click()
+    case, upload = controller.starts[-1]
+    assert case == case_a
+    assert upload['document_number'] == 'SYNTHETIC-CASE-A-LABEL'
+    controller.packets['audit_program_upload'] = {
+        'case_url': case_a, 'taxpayer': 'Synthetic WP A', 'tin': '0000000000000000',
+        'filename': path_a.name, 'size': path_a.stat().st_size, 'sha256': 'd' * 64,
+        'document_number': upload['document_number'], 'upload_fields': upload['upload_fields'],
+    }
+    controller.request('audit_program_upload', 'b' * 32)
+    dialog.prompt.button(QMessageBox.StandardButton.No).click()
+    assert controller.replies[-1] == ('audit_program_upload', 'b' * 32, {'confirm': False})
+    controller.finish('CANCELLED')
+
+    load = controller.packets['audit_program']
+    controller.packets['audit_program'] = dict(load, draft=dict(load['draft'], case_url=case_b), lampirans=[])
+    dialog.apply_case_selection({'url': case_b})
+    assert controller.starts[-1] == (case_b, {})
+    controller.request('audit_program', 'c' * 32)
+    assert controller.replies[-1][2]['received'] is True
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    dialog.sections.setCurrentRow(6)
+    assert dialog.buttons['upload_attachment'].isEnabled()
+    dialog.buttons['upload_attachment'].click()
+    form = dialog.form_dialog
+    for field in ('label', 'document_no', 'sender', 'description', 'notes', 'tag'):
+        assert form.fields[field].text() == '', field
+    next(button for button in form.findChildren(QPushButton) if button.text() == choose).click()
+    assert form.file_name.text() == path_b.name
+    form.apply.click()
+    assert len(controller.starts) == 3
+    assert dialog.form_dialog is form
+    assert form.error.text() == copy_text('audit_program.error.upload_label')
+    form.reject()
+
+
+@pytest.fixture
+def loaded_qt_audit(qt_audit):
+    dialog, controller = qt_audit
+    dialog.apply_case_selection({'url': controller.packets['audit_program_save']['case_url']})
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    return dialog, controller
+
+
+def test_qt_audit_position_picker_rejects_duplicate_and_uraian_stays_linked(loaded_qt_audit):
+    from PySide6.QtWidgets import QPushButton
+
+    from spt_desktop.qt_interactions import RowPickerDialog
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    original, = dialog._snapshot().positions
+    dialog.sections.setCurrentRow(2)
+    positions = dialog._tables['position']
+    positions.selectRow(0)
+    dialog.buttons['duplicate_position'].click()
+    dialog.form_dialog.apply.click()
+    first, second = dialog._snapshot().positions
+    assert first == original
+    assert second.position != first.position
+    assert second.working_paper == first.working_paper
+    assert second.return_type == 'ICT_RCITR'
+
+    positions.selectRow(1)
+    dialog.buttons['edit_position'].click()
+    form = dialog.form_dialog
+    pick = copy_text('audit_program.pick_position')
+    next(button for button in form.findChildren(QPushButton) if button.text() == pick).click()
+    picker = form.findChild(RowPickerDialog)
+    second_caption = form.fields['position'].currentText()
+    first_caption = positions.model().rows[0][2]
+    picker.table.selectRow(picker.model.rows.index((first_caption,)))
+    picker.confirm.click()
+    assert form.fields['position'].currentText() == first_caption
+    form.apply.click()
+    assert form.error.text() == copy_text('audit_program.error.duplicate')
+    assert dialog._snapshot().positions == (first, second)
+    form.fields['position'].setEditText(second_caption)
+    form.apply.click()
+    assert dialog.form_dialog is None
+
+    dialog.sections.setCurrentRow(4)
+    dialog._tables['uraian'].selectRow(1)
+    dialog.buttons['edit_uraian'].click()
+    form = dialog.form_dialog
+    form.fields['objective'].setText('Synthetic objective')
+    form.fields['procedure'].setPlainText('Synthetic procedure')
+    form.apply.click()
+    first, revised = dialog._snapshot().positions
+    assert first == original
+    assert revised.position == second.position
+    assert revised.objective == 'Synthetic objective'
+    assert revised.procedure == 'Synthetic procedure'
+    assert len(controller.starts) == 1
+
+
+def test_qt_audit_detail_and_borrow_rows_round_trip_in_local_files(loaded_qt_audit, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+
+    from spt_desktop.audit_program import AuditDetail, AuditDocument, load_draft, load_template
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    dialog.sections.setCurrentRow(1)
+    dialog.buttons['add_detail'].click()
+    form = dialog.form_dialog
+    form.apply.click()
+    assert form.error.text() == copy_text('audit_program.error.detail')
+    form.fields['purpose'].setText('Discard this purpose')
+    reset = copy_text('audit_program.detail.reset')
+    next(button for button in form.findChildren(QPushButton) if button.text() == reset).click()
+    assert form.fields['purpose'].text() == ''
+    assert form.error.text() == ''
+    form.fields['purpose'].setText('Synthetic purpose')
+    form.fields['procedure'].setText('Original procedure')
+    form.apply.click()
+    dialog._tables['detail'].selectRow(0)
+    dialog.buttons['edit_detail'].click()
+    form = dialog.form_dialog
+    form.fields['procedure'].setText('Revised procedure')
+    form.apply.click()
+    detail = AuditDetail('Synthetic purpose', '', 'Revised procedure')
+    assert dialog._snapshot().detail_rows == (detail,)
+
+    dialog.sections.setCurrentRow(5)
+    dialog.buttons['add_document'].click()
+    form = dialog.form_dialog
+    form.apply.click()
+    assert form.error.text() == copy_text('audit_program.error.document')
+    form.fields['document'].setEditText('Synthetic document')
+    form.fields['remark'].setText('Synthetic note')
+    form.apply.click()
+    document = AuditDocument('Synthetic document', 'Synthetic note')
+    draft = dialog._snapshot()
+    assert draft.documents_to_borrow == (document,)
+
+    draft_path, template_path = tmp_path / 'draft.json', tmp_path / 'template.json'
+    choices = iter((draft_path.with_suffix(''), template_path))
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(next(choices)), ''))
+    dialog.buttons['save'].click()
+    saved = load_draft(draft_path, catalog=controller.catalog)
+    assert saved.case_url == draft.case_url
+    assert saved.detail_rows == (detail,)
+    assert saved.documents_to_borrow == (document,)
+    dialog.buttons['template'].click()
+    assert load_template(template_path, catalog=controller.catalog) == saved
+
+    dialog._tables['document'].selectRow(0)
+    dialog.buttons['remove_document'].click()
+    assert not dialog._snapshot().documents_to_borrow
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(template_path), ''))
+    dialog.buttons['load_template'].click()
+    assert dialog.prompt.defaultButton() is dialog.prompt.button(QMessageBox.StandardButton.No)
+    dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+    assert dialog._snapshot().detail_rows == (detail,)
+    assert dialog._snapshot().documents_to_borrow == (document,)
+    assert not dialog.buttons['post'].isEnabled()
+    assert not dialog.buttons['upload_attachment'].isEnabled()
+    assert len(controller.starts) == 1
+
+
+@pytest.fixture
+def qt():
+    if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':
+        pytest.importorskip('PySide6')
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])

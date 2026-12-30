@@ -20,8 +20,8 @@ requires a separately reviewed migration. The GUI says only `update tersedia`,
 provides **Update** (opens the fixed organization-permissioned SharePoint
 folder in the user's browser) and **Close** (dismisses). No auto-download,
 installer, GitHub/Graph client call or Coretax/worker network mutation is
-permitted. Updates are checked automatically at startup and daily, off Tk's
-thread, with a bounded no-redirect HTTPS JSON GET, strict source-build identity
+permitted. The Tk and Qt launchers check automatically at startup and daily,
+off the UI thread, with a bounded no-redirect HTTPS JSON GET, strict source-build identity
 validation, no source tax data, and idle-only notifications. Settings has no
 manual update-check button or manual update-check action. Failed checks never
 block jobs; keep synthetic offline tests and frozen GUI self-test gates. See
@@ -217,6 +217,40 @@ visible. **Upload KKP EWS** has a separate preparation panel that explains
 the send and confirmation steps.
 Source and frozen GUI self-tests check the wide and narrow placement and the
 visible Stop control during a synthetic job.
+
+The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
+the operator selects a case and tax year, the scope header collapses the
+selectors behind **Ganti lingkup…**. Folder actions are disabled during an
+active job and cleared when scope or storage changes. The status cards use
+verified workspace results; the ZIP's example counts and timestamps are
+illustrations, not proof of coverage. Folder hasil lists only relative
+receipt filenames validated by the offline reader for the selected scope.
+It lists no unverified output files. The opt-in `spt_qt.py` source launcher
+connects Kasus Saya, SPT, MPN, Faktur, Resume, Merge Sedotan, KKP Generator,
+Audit Program and KKP EWS to the existing controller. The Qt KKP Generator uses its own
+verified case picker. It previews the exact worker batch before creation and
+lists every selected draft in a default-No deletion confirmation. Catalog
+refresh and inventory use their existing read-only modes. Qt Settings uses the shared preferences and Windows Credential
+Manager. Changing or deleting the account clears the case selection; changing
+the storage folder refreshes the evidence for the selected scope. Qt Settings
+also supports [private job maintenance](maintenance.md). Qt consent dialogs use
+nonblocking `open()` so polling can continue
+while consent is pending. KKP EWS retains the separate My Task case picker,
+default-off macro option, and explicit upload confirmation. Resume displays
+only verified checkpoint candidates and passes their source identity to the
+existing launch guard. After a `PARTIAL` export, Qt offers one continuation
+prompt if the background scan reproduces the original certified identity.
+The prompt defaults to No. Qt rechecks the result folder evidence before opening
+the folder or copying its path. The packaged launcher still uses Tk.
+
+Both desktop launchers render checked event codes through `event_display.py`.
+The copy catalog loader has no dependency on the worker event protocol.
+
+The Windows Qt workflow captures wide and compact synthetic Layout B previews,
+checks keyboard activation and Escape, and records opening samples for a
+1,000-row selection dialog. It repeats those checks at `QT_SCALE_FACTOR=2`.
+Forced Qt scale is separate from native Windows per-monitor DPI and screen-reader
+acceptance. Opening timings are reported without a flaky pass threshold.
 
 New SPT, MPN and Faktur jobs receive the selected NPWP and year through the private
 worker start packet. KKP EWS keeps the separate **My Task** selection filtered

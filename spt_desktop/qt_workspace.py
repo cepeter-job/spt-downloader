@@ -1,0 +1,464 @@
+"""Qt Widgets view for the case-scoped Design B workspace."""
+
+from datetime import date
+
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import (
+    QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+)
+
+from .ui_copy import copy_text
+
+
+DOWNLOADS = (
+    ('spt', 'workspace.tool.spt', 'action.start'),
+    ('mpn', 'tools.mpn.compact', 'tools.mpn'),
+    ('faktur', 'workspace.tool.faktur', 'tools.faktur'),
+    ('kkp_ews', 'workspace.tool.kkp_ews', 'tools.kkp_ews'),
+)
+EDITORS = (
+    ('kkp', 'tools.kkp'), ('audit_program', 'tools.audit_program'),
+    ('merge_sedotan', 'tools.merge_sedotan'), ('resume', 'tools.resume'),
+)
+_STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
+_LAYOUT_STYLE = """
+QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
+    background: #f4f6f9;
+}
+QWidget#workspaceShell QLabel { color: #132238; }
+QWidget#workspaceShell QLabel[role="caption"] { color: #48627e; }
+QWidget#workspaceShell QLabel[role="heading"] { font-weight: bold; }
+QWidget#workspaceShell QLabel[role="sectionHeading"] { font-size: 14px; font-weight: bold; }
+QFrame[panel="scope"], QFrame[panel="download"], QFrame[panel="output"],
+QFrame[panel="dock"] {
+    background: #ffffff; border: 1px solid #d1dae7; border-radius: 8px;
+}
+QFrame[panel="download"][resultStatus="receipt"],
+QFrame[panel="download"][resultStatus="complete"] { border-color: #83cbae; }
+QFrame[panel="download"][resultStatus="partial"] { border-color: #d4a34a; }
+QFrame[panel="upload"] {
+    background: #fff7e5; border: 1px solid #d4a34a; border-radius: 8px;
+}
+QFrame[panel="upload"] QLabel { color: #693e00; }
+QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox {
+    background: #ffffff; color: #132238; border: 1px solid #8699af;
+    border-radius: 4px; padding: 5px 9px;
+}
+QWidget#workspaceShell QPushButton:hover { background: #e9f1fa; }
+QWidget#workspaceShell QPushButton:pressed { background: #d6e5f6; }
+QWidget#workspaceShell QPushButton[role="download"] {
+    background: #0b66b4; color: #ffffff; border-color: #0b66b4; font-weight: bold;
+}
+QWidget#workspaceShell QPushButton[role="download"]:hover { background: #085391; }
+QWidget#workspaceShell QPushButton[role="download"]:pressed { background: #063e6e; }
+QWidget#workspaceShell QPushButton[role="generator"] {
+    text-align: left; font-weight: bold; border-radius: 8px;
+    min-height: 22px; padding: 10px 12px;
+}
+QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus {
+    border: 2px solid #043f78; padding: 4px 8px;
+}
+QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 9px 11px; }
+QWidget#workspaceShell QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {
+    background: #edf0f4; color: #536173; border-color: #c5ced9;
+}
+QWidget#workspaceShell QLabel[role="resultStatus"] {
+    background: #eef2f7; color: #273b53; border: 1px solid #d1dae7;
+    border-radius: 9px; font-weight: bold; padding: 3px 7px;
+}
+QWidget#workspaceShell QLabel[resultStatus="receipt"],
+QWidget#workspaceShell QLabel[resultStatus="complete"] {
+    background: #e7faf0; color: #14563a; border-color: #83cbae;
+}
+QWidget#workspaceShell QLabel[resultStatus="partial"] {
+    background: #fff2d8; color: #693e00; border-color: #d4a34a;
+}
+QWidget#workspaceShell QLineEdit {
+    background: #ffffff; color: #132238; border: 1px solid #8699af;
+    border-radius: 4px; padding: 4px;
+}
+QWidget#workspaceShell QListWidget {
+    background: #ffffff; color: #132238; border: 0;
+    selection-background-color: #d6e5f6; selection-color: #132238;
+}
+QWidget#workspaceShell QListWidget:focus { border: 2px solid #043f78; }
+QWidget#workspaceShell QListWidget::item { padding: 4px 0; }
+"""
+
+
+def plain_label(text='', *, wrap=True):
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(wrap)
+    return label
+
+
+def action_button(text_key, action):
+    button = QPushButton(copy_text(text_key))
+    if action is not None:
+        button.clicked.connect(action)
+    button.setEnabled(action is not None)
+    return button
+
+
+def _layout_label(key, role):
+    label = plain_label(copy_text(key))
+    label.setProperty('role', role)
+    return label
+
+
+def _panel(kind):
+    frame = QFrame()
+    frame.setProperty('panel', kind)
+    return frame
+
+
+def _tax_years(hints):
+    year = min(2100, max(1900, date.today().year))
+    years = (str(value) for value in (*range(year, 1899, -1), *range(year + 1, 2101)))
+    return tuple(dict.fromkeys((*hints, *years)))
+
+
+class _WorkspaceLayout:
+    def _build_layout(self):
+        shell = QWidget()
+        shell.setObjectName('workspaceShell')
+        shell.setStyleSheet(_LAYOUT_STYLE)
+        outer = QVBoxLayout(shell)
+        outer.setContentsMargins(16, 12, 16, 12)
+        outer.setSpacing(12)
+        self._build_scope(outer)
+
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName('workspaceScroll')
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        body.setObjectName('workspaceBody')
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(12)
+        self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.columns.setSpacing(12)
+        self._build_tools()
+        self._build_outputs()
+        body_layout.addLayout(self.columns, 1)
+        self.scroll.setWidget(body)
+        outer.addWidget(self.scroll, 1)
+        self._build_dock(outer)
+        self.setCentralWidget(shell)
+
+    def _build_scope(self, body):
+        panel = _panel('scope')
+        scope_layout = QVBoxLayout(panel)
+        scope_layout.addWidget(_layout_label('workspace.scope', 'caption'))
+        heading = QHBoxLayout()
+        self.scope_summary = plain_label(copy_text('workspace.scope_unselected'))
+        font = self.scope_summary.font()
+        font.setPointSizeF(font.pointSizeF() + 3)
+        font.setBold(True)
+        self.scope_summary.setFont(font)
+        identity = QVBoxLayout()
+        identity.setSpacing(2)
+        identity.addWidget(self.scope_summary)
+        self.scope_identity = plain_label()
+        self.scope_identity.setProperty('role', 'caption')
+        self.scope_identity.hide()
+        identity.addWidget(self.scope_identity)
+        heading.addLayout(identity, 1)
+        self.change_scope = action_button('workspace.change_scope', self._toggle_scope_editor)
+        heading.addWidget(self.change_scope)
+        self.settings_button = action_button('settings.title', self.actions.get('settings'))
+        if 'settings' in self.actions:
+            heading.addWidget(self.settings_button)
+        scope_layout.addLayout(heading)
+
+        self.scope_editor = QWidget()
+        layout = QGridLayout(self.scope_editor)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.case_picker = QComboBox()
+        self.case_picker.setObjectName('workspace_case')
+        self.case_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.case_picker.setPlaceholderText(copy_text('my_cases.title'))
+        self.case_picker.currentIndexChanged.connect(self._case_changed)
+        self.year_picker = QComboBox()
+        self.year_picker.setObjectName('workspace_year')
+        self.year_picker.currentIndexChanged.connect(self._year_changed)
+        labels = (
+            (plain_label(copy_text('workspace.case')), self.case_picker),
+            (plain_label(copy_text('workspace.year')), self.year_picker),
+        )
+        for column, (label, picker) in enumerate(labels):
+            label.setBuddy(picker)
+            picker.setAccessibleName(label.text())
+            layout.addWidget(label, 0, column)
+            layout.addWidget(picker, 1, column)
+        self.refresh_button = action_button('my_cases.refresh', self.actions.get('cases'))
+        layout.addWidget(self.refresh_button, 1, 2)
+        layout.setColumnStretch(0, 1)
+        self.case_warning = plain_label(copy_text('workspace.partial_cases'))
+        self.case_warning.hide()
+        scope_layout.addWidget(self.scope_editor)
+        scope_layout.addWidget(self.case_warning)
+        body.addWidget(panel)
+
+
+class _WorkspaceTools:
+    def _build_tools(self):
+        tools = QWidget()
+        layout = QVBoxLayout(tools)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(_layout_label('workspace.downloads', 'sectionHeading'))
+        cards = QGridLayout()
+        cards.setSpacing(10)
+        self.tool_buttons, self.badges, self.download_cards = {}, {}, {}
+        for index, (key, caption, label) in enumerate(row for row in DOWNLOADS if row[0] in self.actions):
+            card = _panel('download')
+            content = QVBoxLayout(card)
+            content.setContentsMargins(14, 12, 14, 12)
+            header = QGridLayout()
+            title = _layout_label(caption, 'heading')
+            font = title.font()
+            font.setPointSizeF(font.pointSizeF() + 2)
+            title.setFont(font)
+            header.addWidget(title, 0, 0)
+            badge = plain_label()
+            badge.setProperty('role', 'resultStatus')
+            badge.setMaximumWidth(152)
+            header.addWidget(badge, 0, 1, Qt.AlignmentFlag.AlignRight)
+            header.setColumnStretch(0, 1)
+            content.addLayout(header)
+            content.addWidget(_layout_label(f'workspace.tool.{key}.description', 'caption'))
+            content.addSpacing(8)
+            button = action_button(label, self.actions[key])
+            button.setProperty('role', 'download')
+            content.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
+            self.badges[key] = badge
+            self.download_cards[key] = card
+            self.tool_buttons[key] = button
+            row, column = divmod(index, 2)
+            cards.addWidget(card, row, column)
+        if self.tool_buttons:
+            layout.addLayout(cards)
+        self.editor_buttons = {}
+        editors = QGridLayout()
+        for index, (key, caption) in enumerate(row for row in EDITORS if row[0] in self.actions):
+            button = action_button(caption, self.actions[key])
+            if key in ('kkp', 'audit_program'):
+                button.setProperty('role', 'generator')
+                button.setAccessibleDescription(copy_text(f'{caption}.help'))
+            self.editor_buttons[key] = button
+            row, column = divmod(index, 2)
+            editors.addWidget(button, row, column)
+            editors.setColumnStretch(column, 1)
+        if self.editor_buttons:
+            layout.addLayout(editors)
+        if 'upload' in self.actions:
+            upload = _panel('upload')
+            upload_layout = QHBoxLayout(upload)
+            notice = QVBoxLayout()
+            notice.addWidget(_layout_label('tools.kkp_ews_upload', 'heading'))
+            notice.addWidget(plain_label(copy_text('workspace.upload_notice')))
+            upload_layout.addLayout(notice, 1)
+            button = action_button('workspace.upload_prepare', self.actions['upload'])
+            self.editor_buttons['upload'] = button
+            upload_layout.addWidget(button)
+            layout.addWidget(upload)
+        layout.addStretch()
+        self.columns.addWidget(tools, 2)
+
+    def _build_outputs(self):
+        self.folder_panel = _panel('output')
+        layout = QVBoxLayout(self.folder_panel)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.addWidget(_layout_label('workspace.outputs', 'sectionHeading'))
+        self.output_path = QLineEdit(readOnly=True)
+        self.output_path.setAccessibleName(copy_text('workspace.outputs'))
+        layout.addWidget(self.output_path)
+        self.result_receipts = QListWidget()
+        self.result_receipts.setAccessibleName(copy_text('workspace.receipts'))
+        self.result_receipts.setMaximumHeight(156)
+        layout.addWidget(self.result_receipts)
+        actions = QHBoxLayout()
+        self.open_button = action_button('workspace.open', self.actions.get('open'))
+        if 'open' in self.actions:
+            actions.addWidget(self.open_button)
+        self.copy_path = action_button('workspace.copy_path', self.actions.get('copy_path', self._copy_path))
+        actions.addWidget(self.copy_path)
+        layout.addLayout(actions)
+        layout.addStretch()
+        self.columns.addWidget(self.folder_panel, 1)
+
+    def _build_dock(self, outer):
+        self.status = plain_label(copy_text('my_cases.idle'))
+        self.status.setProperty('role', 'caption')
+        panel = _panel('dock')
+        dock = QVBoxLayout(panel)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status, 1)
+        if 'logs' in self.actions:
+            status_row.addWidget(action_button('workspace.open_logs', self.actions['logs']))
+        dock.addLayout(status_row)
+        self.job_controls = QWidget()
+        controls = QHBoxLayout(self.job_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName(copy_text('workspace.downloads'))
+        self.progress.setValue(0)
+        controls.addWidget(self.progress, 1)
+        self.stop_button = action_button('action.stop', self.actions.get('stop'))
+        if 'stop' in self.actions:
+            controls.addWidget(self.stop_button)
+        dock.addWidget(self.job_controls)
+        outer.addWidget(panel)
+        contact = plain_label(copy_text('app.bugreport'))
+        font = contact.font()
+        font.setPointSize(12)
+        contact.setFont(font)
+        contact.setAlignment(Qt.AlignmentFlag.AlignRight)
+        outer.addWidget(contact)
+
+
+class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
+    def __init__(self, actions, on_scope):
+        super().__init__()
+        self.actions = actions
+        self._on_scope = on_scope
+        self._active = False
+        self._stopping = False
+        self._scoped = False
+        self._folder = None
+        self._case_context = {}
+        self.results_generation = 0
+        self.setWindowTitle(copy_text('app.title'))
+        self._build_layout()
+        self.invalidate_results()
+        self.set_job_state(active=False, scoped=False, stopping=False)
+        self.resize(960, 640)
+
+    def resizeEvent(self, event):
+        direction = (QBoxLayout.Direction.LeftToRight if event.size().width() >= 800
+                     else QBoxLayout.Direction.TopToBottom)
+        self.columns.setDirection(direction)
+        super().resizeEvent(event)
+
+    def set_cases(self, cases, *, partial, selected_case=None, year='', context=None):
+        self.invalidate_results()
+        self._case_context = context or {}
+        with QSignalBlocker(self.case_picker):
+            self.case_picker.clear()
+            selected = -1
+            for index, (number, label, hints) in enumerate(cases):
+                self.case_picker.addItem(label, (number, hints))
+                if number == selected_case:
+                    selected = index
+            self.case_picker.setCurrentIndex(selected)
+        self._fill_years(year)
+        self.case_warning.setVisible(partial)
+        self.set_job_state(active=self._active, scoped=selected >= 0 and self.year_picker.currentIndex() >= 0,
+                           stopping=self._stopping)
+
+    def _toggle_scope_editor(self):
+        editing = self.scope_editor.isHidden()
+        self.scope_editor.setVisible(editing)
+        self.change_scope.setText(copy_text('workspace.close_scope' if editing else 'workspace.change_scope'))
+        if editing:
+            self.case_picker.setFocus()
+
+    def _fill_years(self, year=''):
+        data = self.case_picker.currentData()
+        with QSignalBlocker(self.year_picker):
+            self.year_picker.clear()
+            if data is not None:
+                self.year_picker.addItems(_tax_years(data[1]))
+            self.year_picker.setCurrentIndex(self.year_picker.findText(year))
+
+    def _case_changed(self, index):
+        if self._active or index < 0:
+            return
+        self._fill_years()
+        self.set_job_state(active=False, scoped=False, stopping=False)
+        self._on_scope(self.case_picker.currentData()[0], '')
+
+    def _year_changed(self, index):
+        data = self.case_picker.currentData()
+        if not self._active and data is not None and index >= 0:
+            self.invalidate_results()
+            self._on_scope(data[0], self.year_picker.currentText())
+            if self._scoped:
+                self._update_scope_summary()
+
+    def invalidate_results(self):
+        self.results_generation += 1
+        self._render_results(None, {})
+
+    def set_results(self, folder, statuses, *, generation):
+        if self._scoped and generation == self.results_generation:
+            self._render_results(folder, statuses)
+
+    def _render_results(self, folder, statuses):
+        self._folder = folder
+        self.output_path.setText(str(folder) if folder is not None else copy_text('workspace.outputs_unverified'))
+        self.result_receipts.clear()
+        if folder is not None:
+            self.result_receipts.addItems(statuses.get('receipts', ()))
+        self.result_receipts.setVisible(bool(self.result_receipts.count()))
+        for key, label in self.badges.items():
+            status = statuses.get(key, 'unverified')
+            status = status if status in _STATUSES else 'unverified'
+            label.setText(copy_text(f'workspace.result.{status}'))
+            for widget in (label, self.download_cards[key]):
+                if widget.property('resultStatus') != status:
+                    widget.setProperty('resultStatus', status)
+                    widget.style().unpolish(widget)
+                    widget.style().polish(widget)
+                    widget.updateGeometry()
+        self._enable_open()
+
+    def _enable_open(self):
+        enabled = self._folder is not None and self._scoped and not self._active
+        self.open_button.setEnabled('open' in self.actions and enabled)
+        self.copy_path.setEnabled(enabled)
+
+    def _copy_path(self):
+        if self.copy_path.isEnabled():
+            QApplication.clipboard().setText(str(self._folder))
+
+    def _update_scope_summary(self):
+        data = self.case_picker.currentData()
+        text, details = copy_text('workspace.scope_unselected'), ''
+        if self._scoped and data is not None:
+            name, details = self._case_context.get(data[0], (self.case_picker.currentText(), ''))
+            text = f'{name} · {self.year_picker.currentText()}'
+        self.scope_summary.setText(text)
+        self.scope_identity.setText(details)
+        self.scope_identity.setVisible(bool(details))
+
+    def set_job_state(self, *, active, scoped, stopping):
+        self._active = active
+        self._stopping = stopping
+        was_scoped = self._scoped
+        if self._scoped and not scoped:
+            self.invalidate_results()
+        self._scoped = scoped
+        self._update_scope_summary()
+        if scoped and not was_scoped:
+            self.scope_editor.hide()
+            self.change_scope.setText(copy_text('workspace.change_scope'))
+        elif not scoped:
+            self.scope_editor.show()
+        self.change_scope.setVisible(scoped)
+        self.change_scope.setEnabled(scoped and not active)
+        self.case_picker.setEnabled(bool(self.case_picker.count()) and not active)
+        self.year_picker.setEnabled(self.case_picker.currentIndex() >= 0 and not active)
+        self.settings_button.setEnabled('settings' in self.actions and not active)
+        self.refresh_button.setEnabled('cases' in self.actions and not active)
+        for key, button in self.editor_buttons.items():
+            button.setEnabled(not active and (key != 'upload' or scoped))
+        for button in self.tool_buttons.values():
+            button.setEnabled(scoped and not active)
+        self.stop_button.setEnabled('stop' in self.actions and active and not stopping)
+        self.job_controls.setVisible(active)
+        self._enable_open()

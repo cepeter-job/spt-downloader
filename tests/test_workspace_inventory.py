@@ -81,7 +81,8 @@ def test_owned_reader_accepts_results_only_from_its_pinned_storage(tmp_path, mon
         assert storage['path'] == str(downloads)
         proof = evidence.pop('proof')
         assert evidence == {'folder': str(folder), 'spt': 'receipt',
-                            'mpn': 'missing', 'faktur': 'missing', 'kkp_ews': 'missing'}
+                            'mpn': 'missing', 'faktur': 'missing', 'kkp_ews': 'missing',
+                            'receipts': ['resume.xlsx']}
         assert len(proof) == 64
 
 
@@ -96,6 +97,9 @@ def test_empty_folders_do_not_verify_outputs(scope):
 
 def test_receipt_proves_only_selected_spt_and_mpn_proof_is_scope_bound(scope, monkeypatch):
     write_resume(scope / 'resume.xlsx')
+    historical = scope / '20250101-120000-000000-synthetic'
+    historical.mkdir()
+    write_resume(historical / 'resume.xlsx')
     (scope / 'MPN_2025.xlsx').touch()
     monkeypatch.setattr(inventory, '_mpn_proof',
                         lambda _path: {'scope': [NPWP, YEAR, 'period'], 'status': 'COMPLETE'})
@@ -104,6 +108,7 @@ def test_receipt_proves_only_selected_spt_and_mpn_proof_is_scope_bound(scope, mo
     assert result.folder == scope
     assert result.spt == 'receipt'
     assert result.mpn == 'complete'
+    assert result.receipts == ('resume.xlsx', f'{historical.name}/resume.xlsx', 'MPN_2025.xlsx')
 
     monkeypatch.setattr(inventory, '_mpn_proof',
                         lambda _path: {'scope': [NPWP, YEAR - 1, 'period'], 'status': 'COMPLETE'})
@@ -115,6 +120,7 @@ def test_submission_year_receipt_cannot_open_tax_period_folder(scope):
     result = inventory.inspect_workspace(scope.parent.parent, NPWP, YEAR)
     assert result.folder is None
     assert result.spt == 'unverified'
+    assert not result.receipts
 
 
 @pytest.mark.parametrize('canonical', [True, False])

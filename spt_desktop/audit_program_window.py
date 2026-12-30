@@ -26,11 +26,9 @@ from .audit_program_api import (
     UPLOAD_ORIGINALITY_OPTIONS, UPLOAD_TYPE_TITLE, upload_date, valid_upload_fields,
 )
 from .audit_program_catalog import AuditCatalogError, load_bundled_catalog
-from .audit_program_payload import (
-    _DETAIL_COLLECTION, _detail_records, detail_row_diff,
-)
+from .audit_program_review import post_confirmation_text, upload_confirmation_text, upload_fields_from_text
 from .audit_program_state import AuditProgramEditorState, Phase
-from .ui_copy import copy_text, format_text
+from .ui_copy import copy_text
 from .ui_theme import configure_dialog, dip_to_px
 
 
@@ -1664,46 +1662,11 @@ class _AuditProgramPosting:
             return {'confirm': False}
         draft = self._post_draft
         try:
-            detail_diff = self._detail_plan_diff(draft)
+            body = post_confirmation_text(packet, draft, self._loaded_overlay, self._baseline,
+                                          self._catalog, len(self._pending_lampiran_deletions))
         except AuditProgramRefused:
             self.status.set(copy_text('audit_program.error.mapping'))
             return {'confirm': False}
-        diff = packet['diff']
-        body = format_text('audit_program.post_confirm_body',
-                           case_url=draft.case_url, tin=packet['tin'],
-                           taxpayer=packet['taxpayer'],
-                           period_start=draft.period_start,
-                           period_end=draft.period_end,
-                           papers='; '.join(draft.working_papers),
-                           positions=len(draft.positions))
-        body += '\n\n' + copy_text('audit_program.post_confirm_drift',
-                                   added=diff['added'], removed=diff['removed'],
-                                   changed=diff['changed'])
-        # Non-blocking pre-post checklist: counts only, never raw values, and
-        # the confirm/cancel contract stays unchanged.
-        body += '\n\n' + copy_text(
-            'audit_program.post_confirm_checklist',
-            incomplete_positions=sum(
-                1 for position in draft.positions
-                if not (position.method.strip() and position.procedure.strip()
-                        and position.assignee.strip())),
-            empty_papers=sum(
-                1 for paper in draft.working_papers
-                if not any(position.working_paper == paper
-                           for position in draft.positions)),
-            empty_borrow=0 if draft.documents_to_borrow else 1)
-        body += '\n\n' + copy_text(
-            'audit_program.post_confirm_detail',
-            count=len(draft.detail_rows),
-            added=detail_diff['added'], removed=detail_diff['removed'],
-            changed=detail_diff['changed'])
-        if not draft.detail_rows and detail_diff['removed']:
-            body += '\n\n' + copy_text('audit_program.post_confirm_detail_clear')
-        if self._pending_lampiran_deletions:
-            body += '\n\n' + copy_text(
-                'audit_program.post_confirm_lampiran',
-                count=len(self._pending_lampiran_deletions))
-        body += '\n\n' + copy_text('audit_program.post_confirm_local')
         if not messagebox.askyesno(copy_text('audit_program.post_coretax'), body,
                                    parent=self, default='no'):
             return {'confirm': False}
@@ -1724,63 +1687,8 @@ class _AuditProgramPosting:
                 dict(row) for row in self._pending_lampiran_deletions]
         return reply
 
-    def _detail_plan_diff(self, draft):
-        overlay = self._loaded_overlay
-        if isinstance(overlay, dict) and isinstance(
-                overlay.get(_DETAIL_COLLECTION), list):
-            baseline_rows = overlay[_DETAIL_COLLECTION]
-        else:
-            baseline_rows = _detail_records(
-                self._baseline.detail_rows, self._catalog)
-        return detail_row_diff(baseline_rows, draft.detail_rows, self._catalog)
-
-
-def _upload_wire_date(text):
-    match = re.fullmatch(r'([0-9]{2})-([0-9]{2})-([0-9]{4})', text)
-    if match is None:
-        raise ValueError('invalid upload date')
-    day, month, year = (int(part) for part in match.groups())
-    return date(year, month, day).isoformat()
-
-
 def _upload_fields_from_variables(variables, path):
-    label = variables['label'].get().strip()
-    if not label:
-        return None, 'audit_program.error.upload_label'
-    if not path:
-        return None, 'audit_program.error.upload_file'
-    try:
-        document_date = _upload_wire_date(variables['document_date'].get().strip())
-        receipt_date = _upload_wire_date(variables['receipt_date'].get().strip())
-    except ValueError:
-        return None, 'audit_program.error.upload_date'
-    subject = variables['subject'].get().strip()
-    sender = variables['sender'].get().strip()
-    if not subject or not sender:
-        return None, 'audit_program.error.upload_required'
-    tax_year = variables['tax_year'].get().strip()
-    if tax_year and (re.fullmatch(r'[0-9]{4}', tax_year) is None
-                     or not 1980 <= int(tax_year) <= date.today().year):
-        return None, 'audit_program.error.upload_tax_year'
-    month = variables['tax_month'].get().strip()
-    fields = {
-        'document_no': variables['document_no'].get().strip() or label,
-        'document_date': document_date,
-        'receipt_date': receipt_date,
-        'subject': subject,
-        'sender': sender,
-        'originality': variables['originality'].get().strip(),
-        'description': variables['description'].get().strip(),
-        'notes': variables['notes'].get().strip(),
-        'tag': variables['tag'].get().strip(),
-        'language': dict(UPLOAD_LANGUAGE_OPTIONS).get(
-            variables['language'].get().strip(), ''),
-        'tax_year': tax_year,
-        'tax_month': dict(UPLOAD_MONTH_OPTIONS).get(month, ''),
-    }
-    if not valid_upload_fields(fields):
-        return None, 'audit_program.error.upload_required'
-    return fields, None
+    return upload_fields_from_text({key: value.get() for key, value in variables.items()}, path)
 
 
 def _upload_field(parent, editor, row, col, key, variable, *, choices=None,
@@ -1970,28 +1878,6 @@ def _build_upload_footer(editor, dialog, body, variables):
     editor._upload_dialog_save_button = save_button
 
 
-def _upload_confirmation_text(fields):
-    months = {code: name for name, code in UPLOAD_MONTH_OPTIONS}
-    languages = {code: name for name, code in UPLOAD_LANGUAGE_OPTIONS}
-    def shown_date(value):
-        return f'{value[8:10]}-{value[5:7]}-{value[:4]}'
-    lines = (
-        ('audit_program.upload.document_no', fields['document_no']),
-        ('audit_program.upload.document_date', shown_date(fields['document_date'])),
-        ('audit_program.upload.receipt_date', shown_date(fields['receipt_date'])),
-        ('audit_program.upload.subject', fields['subject']),
-        ('audit_program.upload.sender', fields['sender']),
-        ('audit_program.upload.originality', fields['originality']),
-        ('audit_program.upload.description', fields['description']),
-        ('audit_program.upload.notes', fields['notes']),
-        ('audit_program.upload.tag', fields['tag']),
-        ('audit_program.upload.language', languages.get(fields['language'], '')),
-        ('audit_program.upload.tax_year', fields['tax_year']),
-        ('audit_program.upload.tax_month', months.get(fields['tax_month'], '')),
-    )
-    return '\n'.join(f'{copy_text(key)}: {value}' for key, value in lines)
-
-
 def _open_upload_dialog(editor):
     dialog = tk.Toplevel(editor)
     editor._upload_dialog = dialog
@@ -2111,12 +1997,7 @@ class _AuditProgramUploads:
         if (not valid_upload_fields(fields)
                 or fields != getattr(self, '_active_upload_fields', None)):
             return {'confirm': False}
-        body = format_text(
-            'audit_program.upload_confirm_body',
-            case_url=packet['case_url'], taxpayer=packet['taxpayer'], tin=packet['tin'],
-            filename=packet['filename'], size=packet['size'], sha256=packet['sha256'],
-            document_number=packet['document_number'])
-        body += '\n\n' + _upload_confirmation_text(fields)
+        body = upload_confirmation_text(packet)
         if not messagebox.askyesno(
                 copy_text('audit_program.upload_attachment'), body,
                 parent=self, default='no'):

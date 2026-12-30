@@ -78,7 +78,9 @@ remains a separate local-file action.
   month). The controller verifies the confirmation packet against the job-start
   `upload_fields`; the affirmative reply echoes that same snapshot, and any
   mismatch refuses agreement before dispatch. Templates, drafts and folder scans
-  never trigger automatic upload.
+  never trigger automatic upload. In Qt, switching to another case clears the
+  cached label and all upload defaults derived from it, even after a declined
+  upload. Selecting a file in the new case does not supply a label.
 - Before confirmation and before dispatch, verify the selected absolute file and
   every ancestor path are regular non-reparse paths with pinned filesystem
   identities, within live-verified type and size limits. After confirmation and
@@ -804,6 +806,16 @@ A reported success is not proof of persistence until the same record is read
 back through the reviewed form-load path.
 
 ## UI and tests
+
+The opt-in Qt workspace opens the same seven-section editor using the verified
+case picker and the existing controller. It stages a private load receipt and
+opens editing only after the controller reports `COMPLETE`. Simpan and
+Lampiran previews require a separate, default-No decision; an attachment
+deletion changes only the local list until the operator confirms a Simpan
+preview that includes it. The two desktop editors share preview text and
+upload field validation. The Qt tests cover accepted and refused Stop after a
+staged load, read-only catalog recovery, private Lampiran consent, and the
+do-not-reupload message after an uncertain upload.
 
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. Synthetic tests cover form-load and

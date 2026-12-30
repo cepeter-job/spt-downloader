@@ -2,32 +2,35 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
-import json
 import os
 import queue
 import re
 import threading
-import time
 import webbrowser
 from pathlib import Path
 import tkinter as tk
 import tkinter.ttk as ttk
 import tkinter.messagebox as messagebox
 import tkinter.filedialog as filedialog
-from .controller import JobController,validate_job_scope,validate_detail_source
+from .controller import JobController, validate_detail_source as validate_detail_source, validate_job_scope
 from . import diagnostics
-from .credentials import (ALLOWED_ORIGINS, LOGIN_ORIGIN, delete_appportal_username, delete_login,
+from .credentials import (LOGIN_ORIGIN, delete_appportal_username, delete_login,
                           read_appportal_username, save_appportal_username, save_login)
+from .event_display import event_display_message as _event_display_message
 from .ui_copy import copy_text, format_text
-from .event_messages import message_presentation
-from .ui_text_schema import DISPLAY_PARAMETERS
 from .ui_state import ExportState, begin_export, scope_errors, reduce_export, mark_stopping, record_reply
 from .ui_views import MainView
+from .desktop_preferences import (
+    DEFAULTS as DEFAULTS, DETAIL_SOURCE_LABELS, UnsupportedDesktopDetailSourceError,
+    load_preferences as load_preferences, save_preferences as save_preferences,
+)
+from .selection_rows import (
+    _SELECTION_MONTHS as _SELECTION_MONTHS, _selection_latest_iids, _selection_rows,
+)
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .app_sedotan_kkp import _SedotanMergeMixin
 from .app_workspace import WorkspaceMainView
-from .job_pruning import (DEFAULT_KEEP_JOBS, validate_keep_jobs,
-                          preview_published_jobs, prune_published_jobs)
+from .job_pruning import preview_published_jobs, prune_published_jobs
 from .job_maintenance import inspect_job_storage, delete_incomplete_jobs, resumable_jobs
 from .paths import StorageFolderError, downloads_folder, validate_storage_folder
 from .build_info import read_build_info
@@ -36,188 +39,17 @@ from .kkp_plan import preview_digest
 from .kkp_window import KkpWindow
 from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .audit_program_window import AuditProgramWindow
-from . import update_notice
-
-# Maintainer-approved personal OneDrive within the organizational Microsoft 365
-# tenant, intentionally shared with colleagues in the organization. '/personal/'
-# identifies its storage location; it does not imply public access or a team site.
-# The maintainer confirmed this exact destination. Because the repository
-# and binary are public, the path exposes the owner's account identifier;
-# this disclosure and its lifecycle implications require explicit review.
-# Personnel changes, link revocation, or folder moves require a reviewed URL
-# migration; no permissions, credentials, or download links come from Worker JSON.
-UPDATE_FOLDER_URL = ('https://kemenkeu-my.sharepoint.com/my?'
-    'id=%2Fpersonal%2Fpuntoami%5Fpriyono%5Fkemenkeu%5Fgo%5Fid%2FDocuments%2FSPT%20Downloader'
-    '&ga=1')
+from .update_notice import (
+    UPDATE_FOLDER_URL as UPDATE_FOLDER_URL, fetch_with_logging as _fetch_update_with_logging,
+    record_check as _record_update_check,
+)
 
 #punto ami priyono
-
-DEFAULTS={'browser':'msedge','headless':True,'login_origin':LOGIN_ORIGIN,'identifier':'','detail_source':'json-first',
-          'keep_jobs':DEFAULT_KEEP_JOBS,'storage_folder':''}
-DETAIL_SOURCE_LABELS={'dom':copy_text('main.source.label.dom'),'json-first':copy_text('main.source.label.json.hybrid.pilot')}
-
-
-class UnsupportedDesktopDetailSourceError(ValueError):
-    """A CLI-only detail source cannot be saved as a desktop preference."""
-
-
-_SELECTION_MONTHS = ('Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-                     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember')
-
-
-def _selection_period_label(tax, period):
-    """Display captions only; source periods still own search, sorting and capture."""
-    if tax.casefold() == 'pph badan':
-        return copy_text('selection.period.label.tahunan')
-    number = re.fullmatch(r'0?[1-9]|1[0-2]', period)
-    code = re.fullmatch(r'(0[1-9]|1[0-2])\1(?:19|20|21)[0-9]{2}', period)
-    if number or code:
-        return _SELECTION_MONTHS[int(period if number else code[1]) - 1]
-    caption = re.fullmatch(r'([a-z]+) [0-9]{4}', period.casefold())
-    if caption:
-        for month in _SELECTION_MONTHS:
-            if caption[1] == month.casefold():
-                return month
-    return period
-
-
-def _selection_detail_key(period, model):
-    months = tuple(month.casefold() for month in _SELECTION_MONTHS)
-    monthly = re.fullmatch(r'([a-z]+) ([0-9]{4})', period.casefold())
-    annual = re.fullmatch(r'(?:januari - desember )?([0-9]{4})', period.casefold())
-    if monthly and monthly[1] in months:
-        year, month = int(monthly[2]), months.index(monthly[1]) + 1
-    elif annual:
-        year, month = int(annual[1]), 13
-    else:
-        # Unknown periods are incomparable: even their models keep source order.
-        return (1,)
-    return (0, year, month, _selection_model_key(model))
-
-
-def _selection_model_key(model):
-    if model.casefold() == 'normal':
-        return (0,)
-    amendment = re.fullmatch(r'(?:pembetulan (?:ke-)?|amendment )([0-9]+)', model.casefold())
-    if amendment:
-        # Decimal length/text avoids integer limits without altering source values.
-        number = amendment[1].lstrip('0') or '0'
-        return (1, len(number), number)
-    return (2,)
-
-
-def _selection_latest_period(tax, period, fallback_year):
-    """Recognize source syntax only; never group by its shortened display label."""
-    key = _selection_detail_key(period, 'Normal')
-    annual = tax.casefold() == 'pph badan'
-    if key[0] == 0 and key[1] and (key[2] == 13) == annual:
-        return (key[1], 1, 12) if annual else (key[1], key[2], key[2])
-    code = re.fullmatch(r'(0[1-9]|1[0-2])(0[1-9]|1[0-2])([0-9]{4})', period)
-    if code and int(code[3]) and (
-            (annual and (code[1], code[2]) == ('01', '12')) or (not annual and code[1] == code[2])):
-        return (int(code[3]), int(code[1]), int(code[2]))
-    if (not annual and re.fullmatch(r'0?[1-9]|1[0-2]', period)
-            and re.fullmatch(r'[0-9]{4}', fallback_year) and int(fallback_year)):
-        return (int(fallback_year), int(period), int(period))
-    return None
-
-
-def _selection_latest_iids(records, scope_year=''):
-    """Rank recognized source periods, retaining every original value and ID."""
-    groups, unresolved = {}, set()
-    for ordinal, record in enumerate(records):
-        iid, meta = f'record-{ordinal}', record['meta'] if 'meta' in record else {}
-        tax, period, model = (meta.get(field, '') for field in ('Jenis Pajak', 'Masa Pajak', 'Model SPT'))
-        year = meta.get('Tahun Pajak', '')
-        if not all(isinstance(value, str) and value for value in (tax, period)):
-            unresolved.add(iid)
-            continue
-        valid_year = ('Tahun Pajak' not in meta or (
-            isinstance(year, str) and re.fullmatch(r'[0-9]{4}', year) and int(year)))
-        period_key = _selection_latest_period(tax, period, year if valid_year and year else scope_year)
-        if period_key is None:
-            unresolved.add(iid)
-            continue
-        group = (tax.casefold(), *period_key)
-        rank = _selection_model_key(model) if isinstance(model, str) else (2,)
-        if not valid_year or (year and int(year) != period_key[0]):
-            rank = (2,)
-            if valid_year and year:
-                # Either conflicting year must remain manual, including its aliases.
-                groups.setdefault((tax.casefold(), int(year), *period_key[1:]), []).append((iid, rank))
-        groups.setdefault(group, []).append((iid, rank))
-    latest = set()
-    for members in groups.values():
-        if any(rank[0] == 2 for _, rank in members):
-            unresolved.update(iid for iid, _ in members)
-            continue
-        highest = max(rank for _, rank in members)
-        latest.update(iid for iid, rank in members if rank == highest)
-    return latest, unresolved
-
-
-def _selection_rows(records):
-    if not isinstance(records, list):
-        raise ValueError('Invalid inventory')
-    rows, identifiers = {}, set()
-    for ordinal, record in enumerate(records):
-        if not isinstance(record, dict):
-            raise ValueError('Invalid inventory record')
-        identifier, meta = record.get('record_id'), record.get('meta', {})
-        if (not isinstance(identifier, str) or not identifier or len(identifier) > 512
-                or identifier in identifiers or not isinstance(meta, dict)):
-            raise ValueError('Invalid inventory identifier or metadata')
-        identifiers.add(identifier)
-        tax, period, model = (str(meta.get(field, '')) for field in ('Jenis Pajak', 'Masa Pajak', 'Model SPT'))
-        values = (tax, _selection_period_label(tax, period), model, identifier)
-        # Source identifiers remain data, never Tcl widget paths or item names.
-        rows[f'record-{ordinal}'] = (identifier, values, ' '.join((tax, period, model, identifier, values[1])).casefold(),
-                                   _selection_detail_key(period, model))
-    return rows
 
 
 def _selected_row_ids(tree, rows):
     chosen = set(tree.selection()) & set(tree.get_children())
     return [row[0] for iid, row in rows.items() if iid in chosen]
-
-
-def load_preferences(root):
-    try:data=json.loads((Path(root)/'preferences.json').read_text(encoding='utf-8'))
-    except (OSError,ValueError):return dict(DEFAULTS)
-    if not isinstance(data,dict):return dict(DEFAULTS)
-    result=dict(DEFAULTS)
-    if data.get('browser') in ('msedge','chrome'):result['browser']=data['browser']
-    if type(data.get('headless')) is bool:result['headless']=data['headless']
-    # Legacy origin preferences never migrate or read credentials; Satu owns login.
-    result['login_origin']=LOGIN_ORIGIN
-    if isinstance(data.get('identifier'),str) and len(data['identifier'])<=256:result['identifier']=data['identifier']
-    if type(data.get('detail_source')) is str and data['detail_source'] in DETAIL_SOURCE_LABELS:
-        result['detail_source']=data['detail_source']
-    if type(data.get('keep_jobs')) is int and 0 <= data['keep_jobs'] <= 100:
-        result['keep_jobs']=data['keep_jobs']
-    if isinstance(data.get('storage_folder'), str):
-        result['storage_folder'] = data['storage_folder']
-    return result
-
-
-def save_preferences(root,data):
-    allowed={key:data.get(key,default) for key,default in DEFAULTS.items()}
-    allowed['login_origin']=LOGIN_ORIGIN
-    validate_detail_source(allowed['detail_source'])
-    if allowed['detail_source'] not in DETAIL_SOURCE_LABELS:
-        raise UnsupportedDesktopDetailSourceError('Mode sumber detail hanya didukung melalui CLI SPT Badan.')
-    validate_keep_jobs(allowed['keep_jobs'])
-    if allowed['browser'] not in ('msedge','chrome') or allowed['login_origin'] not in ALLOWED_ORIGINS:
-        raise ValueError('Preferensi browser/origin tidak valid.')
-    if type(allowed['headless']) is not bool or not isinstance(allowed['identifier'],str):
-        raise ValueError('Preferensi tidak valid.')
-    if not isinstance(allowed['storage_folder'], str):
-        raise ValueError('Preferensi tidak valid.')
-    root=Path(root)
-    root.mkdir(parents=True,exist_ok=True)
-    temporary=root/'preferences.tmp'
-    temporary.write_text(json.dumps(allowed,ensure_ascii=False,indent=2),encoding='utf-8')
-    temporary.replace(root/'preferences.json')
 
 
 def _selected_preferences(detail_source, keep_jobs, browser, hidden, identifier, storage_folder):
@@ -242,42 +74,6 @@ def _settings_validation_message(error):
 def _validate_changed_storage_folder(value, app):
     if value and value != app.preferences['storage_folder']:
         validate_storage_folder(value, app.workspace)
-
-
-def _event_display_message(event, operation):
-    """Resolve a reviewed event code as presentation only, never as status."""
-    if 'message_code' not in event:
-        return event.get('message', '')  # legacy event compatibility
-    key, values = message_presentation(event, operation)
-    if key in DISPLAY_PARAMETERS:
-        return format_text(key, **values)
-    return copy_text(key, **values)
-
-
-def _record_update_check(outcome, duration_ms=None):
-    """Record only fixed update outcomes and duration, never response metadata."""
-    fields = {'update_check_result': outcome, 'update_check_trigger': 'automatic'}
-    if duration_ms is not None:
-        fields['duration_ms'] = max(0.0, duration_ms)
-    diagnostics.record('update.check', **fields)
-
-
-def _fetch_update_with_logging(installed):
-    """Isolate network work from Tk; never log the URL, manifest or exception."""
-    began = time.monotonic()
-    try:
-        notice = update_notice.fetch_notice(update_notice.MANIFEST_URL, installed)
-    except Exception:
-        # Preserve the original fail-silent contract for network/format failures.
-        result = ('unavailable', None)
-        outcome = 'unavailable'
-    else:
-        result = ('ok', notice)
-        outcome = 'update_available' if notice is not None else 'up_to_date'
-    _record_update_check(outcome, (time.monotonic() - began) * 1000)
-    return result
-
-
 
 
 class _UpdateMixin:
