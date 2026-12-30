@@ -2,12 +2,14 @@
 import argparse
 import contextlib
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import threading
+import time
 import coretax
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
@@ -40,7 +42,9 @@ from .output import DESKTOP_OUTPUT_POLICY, existing_outputs, publish_faktur, pub
 from .paths import FAKTUR_WORKBOOK_NAME, downloads_folder
 from .profile_lifecycle import temporary_profile
 from .job_maintenance import recent_catalog_facts, recent_direct_inventory
-from .job_pruning import seal_completed_job
+from .job_pruning import SEAL as _JOB_SEAL, _PRUNE_LOCK, seal_completed_job
+from .output_windows import DirectoryGuard
+from .profile_lifecycle import _identity as _folder_identity
 
 
 def playwright_factory():
@@ -104,40 +108,180 @@ def _inventory_options(root, folder, npwp, year, detail_source, check_cancel):
 
 
 _LEGACY_SELECTION_REFUSAL = 'Legacy desktop selection has no manifest; rebuild offline or start a new job'
+_RESUME_JOB_RE = re.compile(r'[A-Za-z0-9_-]{1,64}')
+_RESUME_IDENTITY_KEYS = frozenset({
+    'folder', 'inventory_sha256', 'selection_sha256', 'npwp', 'year',
+    'year_basis', 'detail_source', 'selected_ids_sha256'})
+_RESUME_HEX_RE = re.compile(r'[0-9a-f]{64}')
+_RESUME_PAYLOAD_MAX = 4096
+_RESUME_REFUSAL = 'Resume source changed; refused'
 
 
-def _resume_checkpoint(root, resume_job):
-    """Resolve the saved desktop job folder, run and validated scope."""
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', resume_job):
+def _resume_digest(*parts):
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(json.dumps(
+            part, separators=(',', ':'), ensure_ascii=True).encode('utf-8'))
+        digest.update(b'\0')
+    return digest.hexdigest()
+
+
+def _valid_resume_identity(identity):
+    if not isinstance(identity, dict) or set(identity) != _RESUME_IDENTITY_KEYS:
+        return False
+    folder = identity.get('folder')
+    if (not isinstance(folder, (list, tuple)) or len(folder) != 2
+            or any(type(value) is not int or value < 0 for value in folder)
+            or not any(folder)):
+        return False
+    if any(not isinstance(identity[key], str)
+           or _RESUME_HEX_RE.fullmatch(identity[key]) is None
+           for key in ('inventory_sha256', 'selection_sha256',
+                       'selected_ids_sha256')):
+        return False
+    return (isinstance(identity.get('npwp'), str)
+            and type(identity.get('year')) in (str, int)
+            and identity.get('year_basis') in ('period', 'submission')
+            and isinstance(identity.get('detail_source'), str))
+
+
+def _parse_resume_job(value):
+    """Decode the controller's bound resume payload; return (job_id, identity)."""
+    if not isinstance(value, str) or len(value) > _RESUME_PAYLOAD_MAX:
         raise ValueError('Invalid resume job identifier')
+    try:
+        payload = json.loads(value)
+    except (ValueError, TypeError):
+        raise ValueError('Invalid resume job identifier') from None
+    if (not isinstance(payload, dict) or set(payload) != {'job_id', 'identity'}
+            or not isinstance(payload.get('job_id'), str)
+            or _RESUME_JOB_RE.fullmatch(payload['job_id']) is None
+            or not _valid_resume_identity(payload.get('identity'))):
+        raise ValueError('Invalid resume job identifier')
+    return payload['job_id'], payload['identity']
+
+
+def _resume_bound_identity(source, expected):
+    """Recompute the picker identity under custody and compare exactly."""
+    from coretax_pdf import _directories
+    from coretax_resume import _read as _read_checkpoint
+    from spt_desktop.profile_lifecycle import _ordinary
+
+    from .job_pruning import _read_run_metadata
+
+    with DirectoryGuard() as guard:
+        guard.include(_directories(source))
+        info = source.lstat()
+        if not _ordinary(info, directory=True):
+            raise ValueError(_RESUME_REFUSAL)
+        inventory, inventory_digest = _read_checkpoint(source / 'inventory.json')
+        saved, selection_digest = _read_checkpoint(source / 'selection.json')
+        run_projection, _fp = _read_run_metadata(
+            source / 'run.json', deadline=time.monotonic() + 120,
+            context='resume_admission')
+        if not isinstance(run_projection, dict) or run_projection.get('complete') is not False:
+            raise ValueError(_RESUME_REFUSAL)
+        if ((run_projection.get('npwp'), run_projection.get('year'),
+             run_projection.get('year_basis'))
+                != (inventory.get('npwp'), inventory.get('year'),
+                    inventory.get('year_basis'))):
+            raise ValueError(_RESUME_REFUSAL)
+        if 'cli_detail_scope' in saved:
+            raise ValueError(_RESUME_REFUSAL)
+        scope = saved.get('scope')
+        actual = {
+            'folder': list(_folder_identity(info)),
+            'inventory_sha256': inventory_digest,
+            'selection_sha256': selection_digest,
+            'npwp': inventory.get('npwp'), 'year': inventory.get('year'),
+            'year_basis': inventory.get('year_basis'),
+            'detail_source': saved.get('detail_source'),
+            'selected_ids_sha256': _resume_digest(saved.get('selected_ids')),
+        }
+        if actual != expected:
+            raise ValueError(_RESUME_REFUSAL)
+        if scope != {'npwp': inventory.get('npwp'), 'year': inventory.get('year'),
+                     'year_basis': inventory.get('year_basis')}:
+            raise ValueError(_RESUME_REFUSAL)
+        return actual
+
+
+def _admit_resume_run(source, identity):
+    """Load the admitted run and enforce desktop/incomplete admission rules."""
+    if (source / _JOB_SEAL).exists() or (source / _JOB_SEAL).is_symlink():
+        raise ValueError(_RESUME_REFUSAL)
+    if any(child.name.startswith('publication-recovery-')
+           for child in source.iterdir()):
+        raise ValueError(_RESUME_REFUSAL)
+    run, detail_source = load_resume_inventory(source)
+    if detail_source == 'json-only':
+        raise ValueError('json-only is a Corporate CLI-only mode')
+    if run.get('cli_detail_scope') is not None:
+        raise ValueError(_RESUME_REFUSAL)
+    if run.get('complete') is True:
+        raise ValueError(_RESUME_REFUSAL)
+    # Desktop policy is stamped by run_job on fresh jobs; a resumed folder
+    # must already carry it (or no policy field while still pre-publication).
+    policy = run.get('desktop_output_policy')
+    if policy is not None and policy != DESKTOP_OUTPUT_POLICY:
+        raise ValueError(_RESUME_REFUSAL)
+    npwp, year = validate_scope(run['npwp'], run['year'])
+    if (identity.get('npwp'), identity.get('year'),
+            identity.get('year_basis'), identity.get('detail_source')) != (
+            npwp, year, run.get('year_basis'), detail_source):
+        raise ValueError(_RESUME_REFUSAL)
+    return run, detail_source, npwp, year
+
+
+def _resume_checkpoint(root, resume_job, identity):
+    """Resolve, admit and pin the saved desktop job folder for its lifetime.
+
+    Admission requires the exact picker-bound identity, an incomplete
+    unsealed desktop selection, no publication recovery, and a run.json
+    projection whose scope matches. The caller keeps the returned guard
+    and prune lock through capture and publication; returning them avoids
+    re-entering ``load_resume_inventory`` under a second, divergent guard.
+    """
     source = root / 'jobs' / resume_job
     if not source.is_dir():
         raise ValueError('Resume source job folder is missing')
     if not (source / 'selection.json').is_file():
         raise ValueError(_LEGACY_SELECTION_REFUSAL)
-    run, detail_source = load_resume_inventory(source)
-    if detail_source == 'json-only':
-        raise ValueError('json-only is a Corporate CLI-only mode')
-    npwp, year = validate_scope(run['npwp'], run['year'])
-    return source, run, npwp, year, detail_source
+    _PRUNE_LOCK.acquire()
+    guard = DirectoryGuard()
+    try:
+        _resume_bound_identity(source, identity)
+        run, detail_source, npwp, year = _admit_resume_run(source, identity)
+        return source, run, npwp, year, detail_source, guard
+    except BaseException:
+        guard.close()
+        _PRUNE_LOCK.release()
+        raise
 
 
 def _prepare_export(root, job_id, npwp, year, detail_source, account, resume_job):
-    """Validate export inputs and create the fresh folder or load a resume checkpoint."""
+    """Validate export inputs and create the fresh folder or load a resume checkpoint.
+
+    Returns ``(folder, run, npwp, year, detail_source, custody)`` where
+    ``custody`` is ``None`` for a fresh job and, for a resume, a
+    ``(guard, lock_held)`` pair the caller must release after publication.
+    """
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', job_id):
+        raise ValueError('Invalid job identifier')
+    if account is not None and (not isinstance(account,str) or (account and (not account.strip() or len(account)>256 or '\0' in account))):
+        raise ValueError('Invalid login account')
     if resume_job is None:
         validate_detail_source(detail_source)
         if detail_source == 'json-only':
             raise ValueError('json-only is a Corporate CLI-only mode')
-    if account is not None and (not isinstance(account,str) or (account and (not account.strip() or len(account)>256 or '\0' in account))):
-        raise ValueError('Invalid login account')
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', job_id):
-        raise ValueError('Invalid job identifier')
-    if resume_job is None:
         npwp, year = validate_scope(npwp, year)
         folder = root / 'jobs' / job_id
         folder.mkdir(parents=True, exist_ok=False)
-        return folder, None, npwp, year, detail_source
-    return _resume_checkpoint(root, resume_job)
+        return folder, None, npwp, year, detail_source, None
+    source_job, identity = _parse_resume_job(resume_job)
+    source, run, npwp, year, detail_source, guard = _resume_checkpoint(
+        root, source_job, identity)
+    return source, run, npwp, year, detail_source, (guard, True)
 
 
 def _collect_selected_inventory(page, requests, root, folder, npwp, year, detail_source, progress, check_cancel):
@@ -175,6 +319,7 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
     progress=Progress(job_id,emit)
     run=None
     folder=None
+    resume_custody=None
     stop_observed = False
     def check_cancel():
         nonlocal stop_observed
@@ -186,10 +331,26 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
     def auth_event(kind,message):
         emit({'job_id':job_id,'type':kind,'stage':'authentication',
               'percent':progress.percent,'message':message})
+    def release_resume_custody():
+        # Release order: folder guard closes before the prune lock, matching
+        # acquisition in _resume_checkpoint. Best effort only; custody
+        # release must never replace the verified terminal outcome above.
+        nonlocal resume_custody
+        if resume_custody is None:
+            return
+        guard, _held = resume_custody
+        resume_custody = None
+        try:
+            guard.close()
+        except Exception as error:  # nosec B110 - Release diagnostics only; terminal already emitted.
+            diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                               error=error, reason='resume_custody_release')
+        finally:
+            _PRUNE_LOCK.release()
     try:
         check_cancel()
         root=Path(root)
-        folder,run,npwp,year,detail_source=_prepare_export(
+        folder,run,npwp,year,detail_source,resume_custody=_prepare_export(
             root,job_id,npwp,year,detail_source,account,resume_job)
         with contextlib.ExitStack() as profiles,system_ca_manager(playwright_factory()) as playwright:
             profile=root/'profile'
@@ -274,11 +435,14 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
             try:
                 # A private, optional seal authorizes later bounded pruning.
                 # Failure leaves the capture intact; it cannot invalidate an
-                # already verified and published output.
+                # already verified and published output. Record it so a
+                # systemic seal failure stays visible without masking status.
                 seal_completed_job(root, job_id, run, final, downloads)
-            except Exception:  # nosec B110 - Optional, private retention seal may not replace verified export status.
-                pass
+            except Exception as error:  # nosec B110 - Optional retention seal; diagnosed, never masks verified export.
+                diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                                   error=error, reason='seal_failed')
         progress.finished(bool(run['complete']),final)
+        release_resume_custody()
         return 0 if run['complete'] else 2
     except CaptureCancelled as error:
         blocked = isinstance(error, PortalAccessBlocked)
@@ -338,6 +502,8 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         # Jangan kirim trace browser/kredensial atau data pajak ke log GUI.
         progress.finished(False,None,status='ERROR',message='Ekspor terhenti. Periksa koneksi, izin Downloads, dan checkpoint lokal; tidak ada hasil COMPLETE.')
         return 1
+    finally:
+        release_resume_custody()
 
 
 @contextlib.contextmanager
@@ -655,10 +821,12 @@ def run_kkp(payload, root, job_id, browser, headless, emit, check_cancel, reques
 
 
 def _validate_resume_job(parser, args):
-    """Resume is an export variant: bounded identifier, no MPN tool flags."""
+    """Resume is an export variant: bound payload, no MPN tool flags."""
     if args.resume_job is None:
         return True
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.resume_job):
+    try:
+        _parse_resume_job(args.resume_job)
+    except ValueError:
         return False
     if args.mpn_only or args.mpn_scoped_only:
         parser.error('--resume-job cannot be combined with --mpn-only or --mpn-scoped-only')

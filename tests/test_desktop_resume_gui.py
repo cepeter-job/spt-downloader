@@ -32,12 +32,18 @@ class ResumeController:
         self.operation = 'export'
         return self.job_id
 
-    def start_resume(self, source_job_id, browser='msedge', headless=True, *, account=''):
+    def start_resume(self, source_job_id, browser='msedge', headless=True, *,
+                     account='', source_identity=None):
+        # The real controller refuses to launch without the picker-bound
+        # identity; keep the same gate so GUI tests prove it is threaded.
+        if source_identity is None:
+            raise ValueError('Resume identity required')
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         if self.resume_error is not None:
             raise self.resume_error
-        self.resume_starts.append((source_job_id, browser, headless, account))
+        self.resume_starts.append((source_job_id, browser, headless, account,
+                                   source_identity))
         self.job_id = f'synthetic-resume-{len(self.resume_starts)}'
         self.active = True
         self.operation = 'export'
@@ -75,6 +81,7 @@ def window(tmp_path):
                     root.after_cancel(token)
                 root.destroy()
         except tk.TclError:
+            # Root may already be gone during teardown; nothing to clean up.
             pass
         del app
         gc.collect()
@@ -87,11 +94,32 @@ def begin(app):
     app.start()
 
 
+def pump(root, condition, *, timeout=5.0):
+    """Run the Tk loop until a background resume scan is delivered."""
+    import time as _time
+
+    deadline = _time.monotonic() + timeout
+    while _time.monotonic() < deadline:
+        root.update()
+        if condition():
+            return
+        _time.sleep(0.01)
+    raise AssertionError('resume scan did not deliver in time')
+
+
 def resume_row(job_id, *, npwp=NPWP, year='2025', detail_source='json-first',
-               selected_count=2, checkpoint_time=1_700_000_000.0):
+               selected_count=2, checkpoint_time=1_700_000_000.0,
+               source_identity=None):
+    if source_identity is None:
+        source_identity = {
+            'folder': [1, 2], 'inventory_sha256': '0' * 64,
+            'selection_sha256': '1' * 64, 'npwp': npwp, 'year': year,
+            'year_basis': 'period', 'detail_source': detail_source,
+            'selected_ids_sha256': '2' * 64}
     return {'job_id': job_id, 'npwp': npwp, 'year': year,
             'detail_source': detail_source, 'selected_count': selected_count,
-            'checkpoint_time': checkpoint_time}
+            'checkpoint_time': checkpoint_time,
+            'source_identity': source_identity}
 
 
 def terminal(controller, status, *, percent=90, output=None):
@@ -151,16 +179,16 @@ def test_show_resume_lists_scanner_results_and_starts_selected_job(window, monke
     ]
     scanned = []
 
-    def scan(workspace):
+    def scan(workspace, *, check_cancel=None):
         scanned.append(workspace)
         return rows
 
     monkeypatch.setattr(gui, 'resumable_jobs', scan)
     app.show_resume()
-    root.update()
     dialog = app._resume_dialog
     assert dialog is not None and dialog.title() == copy_text('tools.resume.title')
     assert dialog.grab_current() is dialog
+    pump(root, lambda: named_widget(dialog, 'resume_jobs') is not None)
     assert scanned == [app.workspace]
     tree = named_widget(dialog, 'resume_jobs')
     assert tree.heading('npwp', 'text') == copy_text('tools.resume.column_npwp')
@@ -183,7 +211,8 @@ def test_show_resume_lists_scanner_results_and_starts_selected_job(window, monke
     root.update()
     assert app._resume_dialog is None
     assert controller.resume_starts == [
-        ('a' * 32, 'chrome', False, 'SYNTHETIC_ACCOUNT')]
+        ('a' * 32, 'chrome', False, 'SYNTHETIC_ACCOUNT',
+         rows[0]['source_identity'])]
     assert controller.active and app._ui_state.job_id == controller.job_id
     assert app.status.get() == copy_text('main.status.menyiapkan.aplikasi.untuk.mengunduh.spt')
     assert app.stop_button.instate(['!disabled'])
@@ -194,11 +223,15 @@ def test_show_resume_empty_list_shows_empty_copy_only(window, monkeypatch):
     from spt_desktop import app as gui
 
     root, app, controller = window
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [])
+    monkeypatch.setattr(gui, 'resumable_jobs',
+                        lambda workspace, *, check_cancel=None: [])
     app.show_resume()
-    root.update()
     dialog = app._resume_dialog
     assert dialog is not None and dialog.title() == copy_text('tools.resume.title')
+    pump(root, lambda: any(
+        widget.winfo_class() == 'TLabel'
+        and str(widget.cget('text')) == copy_text('tools.resume.empty')
+        for widget in widgets(dialog)))
     labels = [str(widget.cget('text')) for widget in widgets(dialog)
               if widget.winfo_class() == 'TLabel']
     assert labels == [copy_text('tools.resume.empty')]
@@ -217,7 +250,7 @@ def test_partial_terminal_prompts_and_resume_starts_same_job(window, monkeypatch
     root, app, controller = window
     begin(app)
     job_id = controller.job_id
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     prompts = []
 
     def confirm(title, body, **kwargs):
@@ -227,11 +260,13 @@ def test_partial_terminal_prompts_and_resume_starts_same_job(window, monkeypatch
     monkeypatch.setattr(gui.messagebox, 'askyesno', confirm)
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
+    pump(root, lambda: bool(prompts))
     assert prompts == [(copy_text('resume.prompt_title'),
                         format_text('resume.prompt_body', job=job_id), app.root)]
     assert controller.resume_starts == [
         (job_id, app.preferences['browser'], app.preferences['headless'],
-         app.preferences['identifier'])]
+         app.preferences['identifier'],
+         resume_row(job_id)['source_identity'])]
     assert controller.active and controller.job_id != job_id
     assert app._ui_state.job_id == controller.job_id
     assert app.stop_button.instate(['!disabled'])
@@ -242,7 +277,7 @@ def test_resumed_partial_terminal_prompts_again_with_source_job(window, monkeypa
 
     root, app, controller = window
     source_job = 'a' * 32
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(source_job)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(source_job)])
     prompts = []
 
     def confirm(title, body, **kwargs):
@@ -250,25 +285,28 @@ def test_resumed_partial_terminal_prompts_again_with_source_job(window, monkeypa
         return len(prompts) == 1
 
     monkeypatch.setattr(gui.messagebox, 'askyesno', confirm)
-    assert app._start_resume(source_job)
+    identity = resume_row(source_job)['source_identity']
+    assert app._start_resume(source_job, identity)
     first_job = controller.job_id
     assert first_job != source_job
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
+    pump(root, lambda: len(prompts) == 1)
     assert prompts == [(copy_text('resume.prompt_title'),
                         format_text('resume.prompt_body', job=source_job), app.root)]
     assert len(controller.resume_starts) == 2
     assert controller.resume_starts[-1] == (
         source_job, app.preferences['browser'], app.preferences['headless'],
-        app.preferences['identifier'])
+        app.preferences['identifier'], identity)
     second_job = controller.job_id
     assert second_job != first_job
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
-    assert len(prompts) == 2
+    pump(root, lambda: len(prompts) == 2)
     assert prompts[-1][1] == format_text('resume.prompt_body', job=source_job)
     assert len(controller.resume_starts) == 2
     app._prompt_resume_partial()
+    root.update()
     assert len(prompts) == 2
 
 
@@ -277,17 +315,18 @@ def test_fresh_export_after_resume_never_prompts_with_stale_source(window, monke
 
     root, app, controller = window
     source_job = 'a' * 32
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(source_job)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(source_job)])
     prompts = []
     monkeypatch.setattr(gui.messagebox, 'askyesno',
                         lambda *args, **kwargs: prompts.append(args) or True)
-    assert app._start_resume(source_job)
+    assert app._start_resume(source_job, resume_row(source_job)['source_identity'])
     controller.active = False
     app.on_event(terminal(controller, 'CANCELLED'))
     begin(app)
     assert controller.job_id != source_job
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
+    root.update()
     assert prompts == [] and len(controller.resume_starts) == 1
 
 
@@ -297,7 +336,7 @@ def test_cancelled_terminal_never_prompts(window, monkeypatch):
     root, app, controller = window
     begin(app)
     job_id = controller.job_id
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     prompts = []
     monkeypatch.setattr(gui.messagebox, 'askyesno',
                         lambda *args, **kwargs: prompts.append(args) or True)
@@ -313,7 +352,7 @@ def test_blocked_terminal_never_prompts(window, monkeypatch):
     root, app, controller = window
     begin(app)
     job_id = controller.job_id
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     prompts = []
     monkeypatch.setattr(gui.messagebox, 'askyesno',
                         lambda *args, **kwargs: prompts.append(args) or True)
@@ -329,7 +368,7 @@ def test_error_terminal_never_prompts(window, monkeypatch):
     root, app, controller = window
     begin(app)
     job_id = controller.job_id
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     prompts = []
     monkeypatch.setattr(gui.messagebox, 'askyesno',
                         lambda *args, **kwargs: prompts.append(args) or True)
@@ -345,7 +384,7 @@ def test_prompt_declined_starts_nothing(window, monkeypatch):
     root, app, controller = window
     begin(app)
     job_id = controller.job_id
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     prompts = []
 
     def decline(title, body, **kwargs):
@@ -356,11 +395,12 @@ def test_prompt_declined_starts_nothing(window, monkeypatch):
     controller.active = False
     event = terminal(controller, 'PARTIAL')
     app.on_event(event)
-    assert len(prompts) == 1
+    pump(root, lambda: len(prompts) == 1)
     assert controller.resume_starts == [] and not controller.active
     assert app._ui_state.terminal_status == 'PARTIAL'
     app.on_event(event)
     app._prompt_resume_partial()
+    root.update()
     assert len(prompts) == 1
 
 
@@ -369,7 +409,7 @@ def test_partial_terminal_without_checkpoint_never_prompts(window, monkeypatch):
 
     root, app, controller = window
     begin(app)
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [])
     prompts = []
     monkeypatch.setattr(gui.messagebox, 'askyesno',
                         lambda *args, **kwargs: prompts.append(args) or True)
@@ -385,7 +425,7 @@ def test_non_export_partial_terminal_never_prompts(window, monkeypatch):
     begin(app)
     job_id = controller.job_id
     controller.operation = 'faktur'
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     prompts = []
     monkeypatch.setattr(gui.messagebox, 'askyesno',
                         lambda *args, **kwargs: prompts.append(args) or True)
@@ -400,7 +440,7 @@ def test_partial_terminal_while_controller_active_never_prompts(window, monkeypa
     root, app, controller = window
     begin(app)
     job_id = controller.job_id
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     prompts = []
     monkeypatch.setattr(gui.messagebox, 'askyesno',
                         lambda *args, **kwargs: prompts.append(args) or True)
@@ -414,15 +454,15 @@ def test_start_failure_after_pick_shows_error_copy(window, monkeypatch):
 
     root, app, controller = window
     job_id = 'c' * 32
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     controller.resume_error = ValueError('Folder pekerjaan tidak ditemukan.')
     errors = []
     monkeypatch.setattr(gui.messagebox, 'showerror',
                         lambda title, message, **kwargs: errors.append(
                             (title, message, kwargs.get('parent'))))
     app.show_resume()
-    root.update()
     dialog = app._resume_dialog
+    pump(root, lambda: named_widget(dialog, 'resume_jobs') is not None)
     tree = named_widget(dialog, 'resume_jobs')
     tree.selection_set('resume-0')
     tree.event_generate('<<TreeviewSelect>>')
@@ -440,7 +480,7 @@ def test_prompt_resume_failure_shows_error_copy(window, monkeypatch):
     root, app, controller = window
     begin(app)
     job_id = controller.job_id
-    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace: [resume_row(job_id)])
+    monkeypatch.setattr(gui, 'resumable_jobs', lambda workspace, *, check_cancel=None: [resume_row(job_id)])
     monkeypatch.setattr(gui.messagebox, 'askyesno', lambda *args, **kwargs: True)
     controller.resume_error = ValueError('Folder pekerjaan tidak ditemukan.')
     errors = []
@@ -449,5 +489,53 @@ def test_prompt_resume_failure_shows_error_copy(window, monkeypatch):
                             (title, message, kwargs.get('parent'))))
     controller.active = False
     app.on_event(terminal(controller, 'PARTIAL'))
+    pump(root, lambda: bool(errors))
     assert errors == [(copy_text('tools.resume.title'), copy_text('resume.error'), app.root)]
     assert not controller.active and controller.resume_starts == []
+
+
+def test_close_before_scan_delivery_drops_stale_result(window, monkeypatch):
+    from spt_desktop import app as gui
+    import threading as _threading
+
+    root, app, controller = window
+    gate = _threading.Event()
+
+    def slow_scan(workspace, *, check_cancel=None):
+        gate.wait(5)
+        return [resume_row('a' * 32)]
+
+    monkeypatch.setattr(gui, 'resumable_jobs', slow_scan)
+    app.show_resume()
+    dialog = app._resume_dialog
+    assert dialog is not None
+    assert named_widget(dialog, 'resume_jobs') is None
+    app._close_resume()
+    assert app._resume_dialog is None
+    gate.set()
+    root.update()
+    app._poll_resume_scan(0, 'picker', None, dialog)
+    root.update()
+    assert app._resume_dialog is None
+    assert controller.resume_starts == [] and not controller.active
+
+
+def test_terminal_scan_stale_generation_never_prompts(window, monkeypatch):
+    from spt_desktop import app as gui
+
+    root, app, controller = window
+    begin(app)
+    job_id = controller.job_id
+    monkeypatch.setattr(
+        gui, 'resumable_jobs',
+        lambda workspace, *, check_cancel=None: [resume_row(job_id)])
+    prompts = []
+    monkeypatch.setattr(
+        gui.messagebox, 'askyesno',
+        lambda *args, **kwargs: prompts.append(args) or True)
+    controller.active = False
+    app.on_event(terminal(controller, 'PARTIAL'))
+    # A newer scan generation invalidates the in-flight terminal prompt.
+    app._cancel_resume_scan()
+    root.update()
+    assert prompts == [] and controller.resume_starts == []

@@ -9,11 +9,36 @@ import threading
 import pytest
 
 from coretax_resume import persist_selection
+from spt_desktop.job_maintenance import _resume_digest, resumable_jobs
 from spt_desktop.interaction import select_records
 from support_runs import fixture_run
 
 
-def resumable_folder(root, job_id, selected_ids=('21-january',), detail_source='json-first'):
+def _identity(folder):
+    selection = json.loads((folder / 'selection.json').read_text(encoding='utf-8'))
+    inventory_raw = (folder / 'inventory.json').read_bytes()
+    selection_raw = (folder / 'selection.json').read_bytes()
+    return {'folder': list((folder.stat().st_dev, folder.stat().st_ino)),
+            'inventory_sha256': hashlib.sha256(inventory_raw).hexdigest(),
+            'selection_sha256': hashlib.sha256(selection_raw).hexdigest(),
+            'npwp': '0000000000000001', 'year': 2025,
+            'year_basis': 'period',
+            'detail_source': selection['detail_source'],
+            'selected_ids_sha256': _resume_digest(selection['selected_ids'])}
+
+
+def _payload(job_id, folder):
+    return json.dumps({'job_id': job_id, 'identity': _identity(folder)},
+                      separators=(',', ':'), ensure_ascii=True)
+
+
+def _snapshot(folder):
+    return {path.name: path.read_bytes()
+            for path in sorted(folder.iterdir()) if path.is_file()}
+
+
+def resumable_folder(root, job_id, selected_ids=('21-january',), detail_source='json-first',
+                     *, complete=False, sealed=False, cli_detail_scope=None):
     folder = root / 'jobs' / job_id
     folder.mkdir(parents=True)
     inventory = fixture_run()
@@ -21,7 +46,12 @@ def resumable_folder(root, job_id, selected_ids=('21-january',), detail_source='
     inventory['complete'] = False
     (folder / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
     selected = select_records(inventory, list(selected_ids))
-    persist_selection(selected, folder, detail_source=detail_source)
+    persist_selection(selected, folder, detail_source=detail_source,
+                      cli_detail_scope=cli_detail_scope)
+    selected['complete'] = complete
+    (folder / 'run.json').write_text(json.dumps(selected), encoding='utf-8')
+    if sealed:
+        (folder / '.spt-published-prune-v1.json').write_text('{}', encoding='utf-8')
     return folder, inventory, selected
 
 
@@ -31,8 +61,14 @@ def test_resume_refuses_missing_source_folder(tmp_path, monkeypatch):
     emitted = []
     monkeypatch.setattr(worker, 'playwright_factory',
                         lambda: pytest.fail('Missing resume source must not start a browser'))
+    identity = {'folder': [1, 2], 'inventory_sha256': '0' * 64,
+                'selection_sha256': '1' * 64, 'npwp': '0000000000000001',
+                'year': 2025, 'year_basis': 'period',
+                'detail_source': 'dom', 'selected_ids_sha256': '2' * 64}
+    payload = json.dumps({'job_id': 'nonexistent', 'identity': identity},
+                         separators=(',', ':'), ensure_ascii=True)
     result = worker.run_job('0000000000000001', 2025, tmp_path, 'resumed-job', 'msedge', True,
-                            emitted.append, lambda: False, resume_job='nonexistent')
+                            emitted.append, lambda: False, resume_job=payload)
     assert result == 1
     assert emitted[-1]['type'] == 'terminal'
     assert emitted[-1]['status'] == 'ERROR'
@@ -64,8 +100,17 @@ def test_resume_refuses_folder_without_selection_manifest(tmp_path, monkeypatch,
     monkeypatch.setattr(worker.diagnostics, 'record', record)
     monkeypatch.setattr(worker, 'playwright_factory',
                         lambda: pytest.fail('Manifest-less resume must not start a browser'))
+    # No bound picker identity exists for a manifest-less folder; even a
+    # well-formed payload must refuse before any browser launch.
+    identity = {'folder': list((folder.stat().st_dev, folder.stat().st_ino)),
+                'inventory_sha256': '0' * 64, 'selection_sha256': '1' * 64,
+                'npwp': inventory['npwp'], 'year': inventory['year'],
+                'year_basis': inventory['year_basis'],
+                'detail_source': 'dom', 'selected_ids_sha256': '2' * 64}
+    payload = json.dumps({'job_id': 'legacy-job', 'identity': identity},
+                         separators=(',', ':'), ensure_ascii=True)
     result = worker.run_job('0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
-                            emitted.append, lambda: False, resume_job='legacy-job')
+                            emitted.append, lambda: False, resume_job=payload)
     assert result == 1
     assert emitted[-1]['type'] == 'terminal' and emitted[-1]['status'] == 'ERROR'
     assert emitted[-1]['message'] == (
@@ -121,7 +166,7 @@ def test_resume_uses_saved_detail_source_and_skips_selection_request(tmp_path, m
     result = worker.run_job('ignored-npwp', 'ignored-year', root, 'resumed-job', 'msedge', True,
                             emitted.append, lambda: False,
                             requests=SimpleNamespace(request=request),
-                            detail_source='dom', resume_job='source-job')
+                            detail_source='dom', resume_job=_payload('source-job', folder))
     assert result == 0
     assert emitted[-1]['status'] == 'COMPLETE' and emitted[-1]['percent'] == 100
     assert requested == []
@@ -157,7 +202,8 @@ def test_resume_validates_checkpoint_scope(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, 'playwright_factory',
                         lambda: pytest.fail('Invalid checkpoint scope must not start a browser'))
     result = worker.run_job('0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
-                            emitted.append, lambda: False, resume_job='bad-scope')
+                            emitted.append, lambda: False,
+                            resume_job=_payload('bad-scope', folder))
     assert result == 1
     assert emitted[-1]['type'] == 'terminal' and emitted[-1]['status'] == 'ERROR'
     assert emitted[-1]['output'] is None
@@ -168,15 +214,66 @@ def test_resume_refuses_invalid_identifier_and_cli_only_source(tmp_path, monkeyp
     from spt_desktop import worker
 
     root = tmp_path / 'workspace'
-    resumable_folder(root, 'cli-only-job', ('21-january',), detail_source='json-only')
+    folder, _, _ = resumable_folder(root, 'cli-only-job', ('21-january',), detail_source='json-only')
     emitted = []
     monkeypatch.setattr(worker, 'playwright_factory',
                         lambda: pytest.fail('Refused resume must not start a browser'))
     assert worker.run_job('0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
                           emitted.append, lambda: False, resume_job='bad id!') == 1
     assert worker.run_job('0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
-                          emitted.append, lambda: False, resume_job='cli-only-job') == 1
+                          emitted.append, lambda: False,
+                          resume_job=_payload('cli-only-job', folder)) == 1
     assert emitted[-1]['status'] == 'ERROR'
+    assert not (root / 'jobs' / 'resumed-job').exists()
+
+
+@pytest.mark.parametrize('case', ['completed', 'sealed', 'cli-scope', 'replaced-selection'])
+def test_resume_admission_refuses_drift_without_browser_or_mutation(
+        tmp_path, monkeypatch, case):
+    from spt_desktop import worker
+
+    root = tmp_path / 'workspace'
+    if case == 'completed':
+        folder, _, _ = resumable_folder(root, 'source-job', ('21-january',),
+                                        complete=True)
+    elif case == 'sealed':
+        folder, _, _ = resumable_folder(root, 'source-job', ('21-january',),
+                                        sealed=True)
+    elif case == 'cli-scope':
+        folder, _, _ = resumable_folder(
+            root, 'source-job', ('21-january',),
+            cli_detail_scope='pph21-only')
+    else:
+        folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
+        payload = _payload('source-job', folder)
+        # Replace the selection with a different internally valid subset
+        # after the picker bound its identity. Digests no longer match.
+        inventory = json.loads((folder / 'inventory.json').read_text(encoding='utf-8'))
+        selected = select_records(inventory, ['unifikasi'])
+        (folder / 'selection.json').unlink()
+        persist_selection(selected, folder, detail_source='json-first')
+        (folder / 'run.json').write_text(json.dumps(selected), encoding='utf-8')
+        before = _snapshot(folder)
+        emitted = []
+        monkeypatch.setattr(
+            worker, 'playwright_factory',
+            lambda: pytest.fail('Drifted resume must not start a browser'))
+        assert worker.run_job('0000000000000001', 2025, root, 'resumed-job',
+                              'msedge', True, emitted.append, lambda: False,
+                              resume_job=payload) == 1
+        assert emitted[-1]['status'] == 'ERROR'
+        assert _snapshot(folder) == before
+        assert not (root / 'jobs' / 'resumed-job').exists()
+        return
+    payload = _payload('source-job', folder)
+    before = _snapshot(folder)
+    emitted = []
+    monkeypatch.setattr(worker, 'playwright_factory',
+                        lambda: pytest.fail('Ineligible resume must not start a browser'))
+    assert worker.run_job('0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
+                          emitted.append, lambda: False, resume_job=payload) == 1
+    assert emitted[-1]['status'] == 'ERROR'
+    assert _snapshot(folder) == before
     assert not (root / 'jobs' / 'resumed-job').exists()
 
 
@@ -197,9 +294,15 @@ def test_main_accepts_resume_job_without_scope_flags(tmp_path, monkeypatch):
 
     seen = []
     monkeypatch.setattr(worker, '_authorized', lambda args: seen.append(args) or 0)
+    identity = {'folder': [1, 2], 'inventory_sha256': '0' * 64,
+                'selection_sha256': '1' * 64, 'npwp': '0000000000000001',
+                'year': 2025, 'year_basis': 'period',
+                'detail_source': 'dom', 'selected_ids_sha256': '2' * 64}
+    payload = json.dumps({'job_id': 'source-job', 'identity': identity},
+                         separators=(',', ':'), ensure_ascii=True)
     assert worker.main(['--root', str(tmp_path), '--job-id', 'resumed-job',
-                        '--resume-job', 'source-job', '--account', '']) == 0
-    assert len(seen) == 1 and seen[0].resume_job == 'source-job'
+                        '--resume-job', payload, '--account', '']) == 0
+    assert len(seen) == 1 and seen[0].resume_job == payload
     assert seen[0].npwp is None and seen[0].year is None
 
 
@@ -208,9 +311,15 @@ def test_main_rejects_resume_job_with_mpn_flags_or_invalid_id(tmp_path, monkeypa
 
     entered = []
     monkeypatch.setattr(worker, '_authorized', lambda args: entered.append(args) or 0)
+    identity = {'folder': [1, 2], 'inventory_sha256': '0' * 64,
+                'selection_sha256': '1' * 64, 'npwp': '0000000000000001',
+                'year': 2025, 'year_basis': 'period',
+                'detail_source': 'dom', 'selected_ids_sha256': '2' * 64}
+    payload = json.dumps({'job_id': 'source-job', 'identity': identity},
+                         separators=(',', ':'), ensure_ascii=True)
     with pytest.raises(SystemExit, match='2'):
         worker.main(['--root', str(tmp_path), '--job-id', 'resumed-job',
-                     '--resume-job', 'source-job', '--mpn-only'])
+                     '--resume-job', payload, '--mpn-only'])
     assert worker.main(['--root', str(tmp_path), '--job-id', 'resumed-job',
                         '--resume-job', 'bad id!']) == 1
     assert entered == []
@@ -226,13 +335,19 @@ def test_run_operation_forwards_resume_job(monkeypatch):
         return 0
 
     monkeypatch.setattr(worker, 'run_job', fake_run)
+    identity = {'folder': [1, 2], 'inventory_sha256': '0' * 64,
+                'selection_sha256': '1' * 64, 'npwp': '0000000000000001',
+                'year': 2025, 'year_basis': 'period',
+                'detail_source': 'dom', 'selected_ids_sha256': '2' * 64}
+    payload = json.dumps({'job_id': 'source-job', 'identity': identity},
+                         separators=(',', ':'), ensure_ascii=True)
     args = SimpleNamespace(resume_reader=False, audit_program=False, kkp_ews_upload=False,
                            kkp_ews=False, kkp=False, faktur=False, detail_source='dom',
                            account='', mpn_only=False, mpn_scoped_only=False,
-                           resume_job='source-job', npwp=None, year=None,
+                           resume_job=payload, npwp=None, year=None,
                            root=Path('fixture-root'), job_id='resumed-job',
                            browser='msedge', visible=True)
     assert worker._run_operation(args, None, lambda event: None, lambda: None,
                                  None, threading.Event()) == 0
-    assert seen['resume_job'] == 'source-job'
+    assert seen['resume_job'] == payload
     assert seen['account'] == ''

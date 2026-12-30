@@ -13,10 +13,17 @@ import uuid
 
 from . import job_pruning as pruning
 from .output_windows import DirectoryGuard, locked_file
-from .profile_lifecycle import _remove_tree
+from .profile_lifecycle import _identity, _remove_tree
 
 TERMINAL = '.spt-terminal-v1.json'
 _FAILURES = frozenset({'ERROR', 'BLOCKED', 'CANCELLED'})
+# Bounded background resume scan (PR #661 P2): the display limit alone must
+# not authorize unbounded I/O. One scan inspects at most this many candidate
+# folders, reads at most this many checkpoint bytes, and runs this long;
+# cancellation is checked before every candidate.
+RESUME_SCAN_MAX_CANDIDATES = 256
+RESUME_SCAN_MAX_BYTES = 96 * 1024 * 1024
+RESUME_SCAN_SECONDS = 20.0
 
 
 def record_terminal_status(root, job_id, status):
@@ -187,62 +194,144 @@ def recent_catalog_facts(root, current_job, year, check_cancel=lambda: None):
     return None
 
 
-def _resume_checkpoints(folder):
-    """Read one candidate's checkpoints under its directory guard."""
-    # Keep worker checkpoint dependencies out of the GUI job-maintenance startup path.
+def _resume_digest(*parts):
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(json.dumps(part, separators=(',', ':'), ensure_ascii=True).encode('utf-8'))
+        digest.update(b'\0')
+    return digest.hexdigest()
+
+
+def _resume_checkpoint_values(folder):
+    """Read inventory/selection bytes and the run projection under custody."""
     from coretax_run_json import RUN_JSON_MAX_BYTES, read_json_checkpoint
 
     with DirectoryGuard() as guard:
         guard.include(pruning._checked_ancestors(folder))
-        values = []
-        for name in ('inventory.json', 'selection.json', 'run.json'):
+        info = pruning._plain(folder, directory=True)
+        if (folder / pruning.SEAL).exists():
+            raise ValueError('Sealed job is not resumable')
+        if any(child.name.startswith('publication-recovery-')
+               for child in folder.iterdir()):
+            raise ValueError('Job with publication recovery is not resumable')
+        values, raws, sizes = {}, {}, {}
+        for name in ('inventory.json', 'selection.json'):
             with locked_file(folder / name) as handle:
-                value, _ = read_json_checkpoint(
+                sizes[name] = os.fstat(handle.fileno()).st_size
+                value, raw = read_json_checkpoint(
                     handle, filename=name, max_bytes=RUN_JSON_MAX_BYTES,
                     other_too_large='Resume checkpoint exceeds the supported size')
             if not isinstance(value, dict):
                 raise ValueError('Invalid resume checkpoint')
-            values.append(value)
-        return (*values, os.path.getmtime(folder))
+            values[name], raws[name] = value, raw
+        run_path = folder / 'run.json'
+        sizes['run.json'] = pruning._plain(run_path).st_size
+        return info, values, raws, run_path, sizes
 
 
-def _resume_entry(job_id, folder):
-    """Build one resumable-job summary; raise when the folder is ineligible."""
-    inventory, selection, run, checkpoint_time = _resume_checkpoints(folder)
-    if run.get('complete') is True:
-        raise ValueError('Completed job is not resumable')
-    npwp, year = inventory['npwp'], inventory['year']
-    detail_source, selected_ids = selection['detail_source'], selection['selected_ids']
+def _resume_entry(job_id, folder, *, deadline, byte_budget):
+    """Build one resumable-job summary; raise when the folder is ineligible.
+
+    The returned ``source_identity`` binds the exact folder object
+    (device/inode), inventory and selection bytes, scope, detail source
+    and selected IDs shown to the operator; the worker revalidates it
+    under custody before launching a browser.
+    """
+    info, values, raws, run_path, sizes = _resume_checkpoint_values(folder)
+    run, _fingerprint = pruning._read_run_metadata(
+        run_path, deadline=deadline, context='resume_scan')
+    if not isinstance(run, dict) or run.get('complete') is not False:
+        raise ValueError('Completed or unknown job is not resumable')
+    inventory, selection = values['inventory.json'], values['selection.json']
+    inventory_digest = hashlib.sha256(raws['inventory.json']).hexdigest()
+    selection_digest = hashlib.sha256(raws['selection.json']).hexdigest()
+    if selection.get('inventory_sha256') != inventory_digest:
+        raise ValueError('Resume inventory changed')
+    if 'cli_detail_scope' in selection:
+        raise ValueError('CLI-only selection is not a desktop resume source')
+    npwp, year = inventory.get('npwp'), inventory.get('year')
+    basis = inventory.get('year_basis')
+    detail_source = selection.get('detail_source')
+    selected_ids = selection.get('selected_ids')
+    scope = selection.get('scope')
     if (not isinstance(npwp, str) or type(year) not in (str, int)
+            or basis not in ('period', 'submission')
+            or scope != {'npwp': npwp, 'year': year, 'year_basis': basis}
             or not isinstance(detail_source, str)
-            or not isinstance(selected_ids, list)):
+            or not isinstance(selected_ids, list)
+            or any(not isinstance(item, str) for item in selected_ids)
+            or (run.get('npwp'), run.get('year'), run.get('year_basis'))
+            != (npwp, year, basis)):
         raise ValueError('Invalid resume checkpoint values')
-    return {'job_id': job_id, 'npwp': npwp, 'year': str(year),
-            'detail_source': detail_source,
-            'selected_count': len(selected_ids),
-            'checkpoint_time': checkpoint_time}
+    identity = {
+        'folder': list(_identity(info)),
+        'inventory_sha256': inventory_digest,
+        'selection_sha256': selection_digest,
+        'npwp': npwp, 'year': year, 'year_basis': basis,
+        'detail_source': detail_source,
+        'selected_ids_sha256': _resume_digest(selected_ids),
+    }
+    entry = {'job_id': job_id, 'npwp': npwp, 'year': str(year),
+             'detail_source': detail_source,
+             'selected_count': len(selected_ids),
+             'checkpoint_time': os.path.getmtime(folder),
+             'source_identity': identity}
+    return entry, sum(sizes.values())
 
 
-def resumable_jobs(root, *, limit=20):
+def _validate_resume_scan_budgets(limit, max_candidates, max_bytes, timeout):
+    if type(limit) is not int or limit < 0:
+        raise ValueError('Invalid resume scan limit')
+    if type(max_candidates) is not int or max_candidates < 0:
+        raise ValueError('Invalid resume scan candidate budget')
+    if type(max_bytes) is not int or max_bytes < 0:
+        raise ValueError('Invalid resume scan byte budget')
+    if not isinstance(timeout, (int, float)) or timeout < 0:
+        raise ValueError('Invalid resume scan timeout')
+
+
+def resumable_jobs(root, *, limit=20, check_cancel=lambda: None,
+                   max_candidates=RESUME_SCAN_MAX_CANDIDATES,
+                   max_bytes=RESUME_SCAN_MAX_BYTES,
+                   timeout=RESUME_SCAN_SECONDS):
     """List private job folders whose saved checkpoints can continue detail capture.
 
-    Newest first per the job inventory order. A candidate qualifies only when
-    inventory.json and selection.json exist and run.json is readable with
-    complete not True. Missing, unreadable or malformed evidence skips the
-    candidate; this scan never raises for one job.
+    Newest first. A candidate qualifies only with inventory.json and
+    selection.json, a readable incomplete run.json, no publication seal or
+    recovery, a desktop-scope selection manifest whose inventory hash
+    matches, and a run projection agreeing on scope. Missing or malformed
+    evidence skips the candidate; this scan never raises for one job.
+    Aggregate work is bounded by candidate, byte and time budgets, and
+    ``check_cancel`` is polled between candidates so a background scan can
+    be abandoned promptly.
     """
+    _validate_resume_scan_budgets(limit, max_candidates, max_bytes, timeout)
+    if limit == 0 or max_candidates == 0 or max_bytes == 0:
+        return []
     try:
         recent, _ = _job_directories(root)
     except (OSError, ValueError):
         return []
+    deadline = time.monotonic() + float(timeout)
+    spent = 0
     found = []
+    inspected = 0
     for _, job_id, folder in recent:
-        if len(found) >= limit:
+        if len(found) >= limit or inspected >= max_candidates:
             break
+        if time.monotonic() >= deadline:
+            break
+        check_cancel()
+        inspected += 1
         try:
-            found.append(_resume_entry(job_id, folder))
+            entry, size = _resume_entry(job_id, folder, deadline=deadline,
+                                        byte_budget=max_bytes - spent)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             continue
+        if spent + size > max_bytes:
+            break
+        spent += size
+        found.append(entry)
     return found
 
 

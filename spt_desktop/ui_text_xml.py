@@ -10,10 +10,11 @@ from .ui_text_schema import COUNT_PARAMETERS, DISPLAY_PARAMETERS
 
 CATALOG_FILE = Path(__file__).resolve().parent.parent / 'resources' / 'ui' / 'id-ID.xml'
 # Raised from 71680/640 for the APG-12 bulk/CSV/picker, EWS My Task
-# case-selection and Lampiran upload confirmation copy; the catalog stays a
-# bounded, reviewed developer file.
+# case-selection and Lampiran upload confirmation copy, then from 768 for
+# the desktop resume picker's nine entries (780 reviewed IDs at PR #661);
+# the catalog stays a bounded, reviewed developer file.
 _MAX_BYTES = 90112
-_MAX_ENTRIES = 768
+_MAX_ENTRIES = 800
 _KEY_PATTERN = re.compile(r'[a-z][a-z0-9_.]*\Z')
 _FIELD_PATTERN = re.compile(r'[a-z][a-z0-9_]*\Z')
 _REQUIRED_KEYS = frozenset({'app.title', 'action.start'})

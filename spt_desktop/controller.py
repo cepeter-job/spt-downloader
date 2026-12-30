@@ -431,6 +431,40 @@ def _reset_operation_state(controller, operation, start_payload):
     controller._kkp_total = None
 
 
+_RESUME_IDENTITY_KEYS = frozenset({
+    'folder', 'inventory_sha256', 'selection_sha256', 'npwp', 'year',
+    'year_basis', 'detail_source', 'selected_ids_sha256'})
+_RESUME_HEX = re.compile(r'[0-9a-f]{64}')
+
+
+def _valid_source_identity(identity):
+    """Shape-check the picker-bound resume identity before it leaves the GUI."""
+    if not isinstance(identity, dict) or set(identity) != _RESUME_IDENTITY_KEYS:
+        return False
+    folder = identity.get('folder')
+    if (not isinstance(folder, (list, tuple)) or len(folder) != 2
+            or any(type(value) is not int or value < 0 for value in folder)
+            or not any(folder)):
+        return False
+    if any(not isinstance(identity[key], str)
+           or _RESUME_HEX.fullmatch(identity[key]) is None
+           for key in ('inventory_sha256', 'selection_sha256',
+                       'selected_ids_sha256')):
+        return False
+    return (isinstance(identity.get('npwp'), str)
+            and type(identity.get('year')) in (str, int)
+            and identity.get('year_basis') in ('period', 'submission')
+            and isinstance(identity.get('detail_source'), str))
+
+
+def _resume_identity_payload(source, identity):
+    """Encode a validated source identity for the worker's bounded argv."""
+    if not _valid_source_identity(identity):
+        raise ValueError('Pekerjaan lanjutan belum dapat dimulai.')
+    return json.dumps({'job_id': source, 'identity': identity},
+                      separators=(',', ':'), ensure_ascii=True)
+
+
 class _JobLaunchMixin:
     def start(self, npwp, year, browser='msedge', headless=True, *, detail_source='dom',
               account='', mpn_only=False, mpn_scoped_only=False):
@@ -450,7 +484,8 @@ class _JobLaunchMixin:
             arguments.append('--mpn-scoped-only')
         return self._start_worker(arguments,browser,headless,'export')
 
-    def start_resume(self, source_job_id, browser='msedge', headless=True, *, account=''):
+    def start_resume(self, source_job_id, browser='msedge', headless=True, *,
+                     account='', source_identity=None):
         if self.active:
             raise RuntimeError('Pekerjaan masih berjalan.')
         if browser not in ('msedge', 'chrome'):
@@ -459,12 +494,13 @@ class _JobLaunchMixin:
             raise ValueError('Akun login tidak valid; simpan ulang Pengaturan.')
         if not isinstance(source_job_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', source_job_id):
             raise ValueError('ID pekerjaan tidak valid.')
+        payload = _resume_identity_payload(source_job_id, source_identity)
         source = self.root / 'jobs' / source_job_id
         if not source.is_dir():
             raise ValueError('Folder pekerjaan tidak ditemukan.')
         if not (source / 'inventory.json').is_file() or not (source / 'selection.json').is_file():
             raise ValueError('Berkas pekerjaan tidak lengkap.')
-        arguments = ['--resume-job', source_job_id]
+        arguments = ['--resume-job', payload]
         if account:
             arguments.extend(['--account', account])
         return self._start_worker(arguments, browser, headless, 'export')
