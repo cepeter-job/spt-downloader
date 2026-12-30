@@ -88,14 +88,25 @@ collection and the completion seal, and keeps the existing publication and
 overwrite-consent gates unchanged. Only desktop job folders with
 `inventory.json`, `selection.json` and a readable `run.json` whose
 `complete` is not `True` qualify; the picker lists them newest-first with
-NPWP, tax year, detail source and selected count. Admission holds the source
-directory and the inventory/selection file handles through capture and
-publication (native Windows sharing denial blocks concurrent manifest swaps).
-A fresh export certifies its persisted selection identity to the GUI; after
-an export job ends `PARTIAL` with a resumable checkpoint, the GUI may offer
-one operator-confirmed resume prompt only when the rescan reproduces that
-exact certified identity (same job, scope, source mode and selected IDs) or
-the picker identity for a resumed job. It is never automatic, never repeats
+NPWP, tax year, detail source and selected count. Admission acquires an exclusive cross-process source-resume fence before any
+browser launch or mutation, holds the source directory and the
+inventory/selection file handles through capture and publication (native
+Windows sharing denial blocks concurrent manifest swaps), rechecks held
+manifest state and bytes as a refusal before publication, and releases
+best-effort with diagnostics after the terminal outcome. Manual
+incomplete-job deletion acquires the same per-job fence and rejects a busy
+resume source as `active_resume`. Fresh-export selection attestation is
+certified from the persisted inventory and selection under one custody
+boundary against the approved run (selected IDs, source mode, scope,
+inventory digest and record identities); a post-persistence swap is refused
+and never certified. The scanner reads inventory/selection in bounded chunks
+and polls cancellation/deadline within reads, decoding and run streaming;
+replacement scans cancel the prior token before launch. A fresh export
+certifies its persisted selection identity to the GUI; after an export job
+ends `PARTIAL` with a resumable checkpoint, the GUI may offer one
+operator-confirmed resume prompt only when the rescan reproduces that exact
+certified identity (same job, scope, source mode and selected IDs) or the
+picker identity for a resumed job. It is never automatic, never repeats
 for the same job id, and never appears for `CANCELLED`, `BLOCKED` or `ERROR`
 terminals. Drifted identity suppresses the prompt; explicit picker selection
 remains available. Stop remains honored and no silent auto-retry exists.

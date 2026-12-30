@@ -1218,6 +1218,15 @@ class _ResumeScanMixin:
 
     def _begin_resume_scan(self, purpose, payload):
         """Start one bounded scan off Tk; return its generation token."""
+        if self._resume_scan_cancel is not None:
+            self._resume_scan_cancel.set()
+        if self._resume_scan_after is not None:
+            try:
+                self.root.after_cancel(self._resume_scan_after)
+            except tk.TclError:
+                # Root teardown may already have retired the pending poll.
+                pass
+            self._resume_scan_after = None
         self._resume_scan_generation += 1
         generation = self._resume_scan_generation
         cancel = threading.Event()

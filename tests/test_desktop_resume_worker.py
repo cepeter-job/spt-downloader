@@ -420,6 +420,223 @@ def test_resume_holds_manifest_handles_and_denies_swap_during_capture(
     (folder / 'selection.json').write_bytes((folder / 'selection.json').read_bytes())
 
 
+def test_concurrent_resume_refuses_second_worker_before_browser_or_mutation(
+        tmp_path, monkeypatch):
+    """A second worker cannot admit a source held by an active resume."""
+    from spt_desktop import worker
+
+    root = tmp_path / 'workspace'
+    folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
+    payload = _payload('source-job', folder)
+    before = _snapshot(folder)
+    entered, release = threading.Event(), threading.Event()
+    browser_calls, failures = [], []
+    real_record = worker.diagnostics.record
+
+    def record(event, **fields):
+        if event == 'operation.failed':
+            failures.append(fields.get('error'))
+        return real_record(event, **fields)
+
+    monkeypatch.setattr(worker.diagnostics, 'record', record)
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: None)
+
+    def authenticate(*args, **kwargs):
+        browser_calls.append(1)
+        if len(browser_calls) == 1:
+            entered.set()
+            assert release.wait(5)
+        return context, object()
+
+    monkeypatch.setattr(worker, 'authenticate_owned', authenticate)
+
+    def details(page, data, target, on_progress, check_cancel, **kwargs):
+        data['complete'] = False
+        return data
+
+    monkeypatch.setattr(worker, 'collect_details', details)
+    monkeypatch.setattr(worker.coretax, 'save_output', lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    monkeypatch.setattr(worker, 'existing_outputs', lambda *args: None)
+    monkeypatch.setattr(worker, 'publish_workbooks',
+                        lambda *args, **kwargs: tmp_path / 'hasil-sintetis')
+    first_events, second_events, first_result = [], [], []
+
+    def run_first():
+        first_result.append(worker.run_job(
+            '0000000000000001', 2025, root, 'resumed-one', 'msedge', True,
+            first_events.append, lambda: False, resume_job=payload))
+
+    thread = threading.Thread(target=run_first)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        assert worker.run_job(
+            '0000000000000001', 2025, root, 'resumed-two', 'msedge', True,
+            second_events.append, lambda: False, resume_job=payload) == 1
+        assert second_events[-1]['type'] == 'terminal'
+        assert second_events[-1]['status'] == 'ERROR'
+        assert failures and str(failures[-1]) == worker._RESUME_REFUSAL
+        assert browser_calls == [1]
+        assert _snapshot(folder) == before
+    finally:
+        release.set()
+        thread.join(10)
+    assert not thread.is_alive()
+    assert first_result == [2]
+
+
+def test_fresh_attestation_refuses_subset_swap_between_persist_and_certify(
+        tmp_path, monkeypatch):
+    """A coherent same-scope manifest swapped after persist is never certified."""
+    from spt_desktop import worker
+
+    root = tmp_path / 'workspace'
+    inventory_run = fixture_run()
+    inventory_run['inventory_complete'] = True
+    inventory_run['complete'] = False
+    swapped = []
+    real_persist = worker.persist_selection
+
+    def inventory(page, npwp, year, basis, folder, **kwargs):
+        (folder / 'inventory.json').write_text(json.dumps(inventory_run), encoding='utf-8')
+        return inventory_run
+
+    def swapping_persist(selected, folder, *, detail_source='dom', cli_detail_scope=None):
+        real_persist(selected, folder, detail_source=detail_source,
+                     cli_detail_scope=cli_detail_scope)
+        if swapped:
+            return
+        swapped.append(True)
+        raw_inventory = (folder / 'inventory.json').read_bytes()
+        other = select_records(json.loads(raw_inventory.decode('utf-8')), ['unifikasi'])
+        scratch = tmp_path / 'scratch'
+        scratch.mkdir()
+        (scratch / 'inventory.json').write_bytes(raw_inventory)
+        real_persist(other, scratch, detail_source=detail_source)
+        (folder / 'selection.json').write_bytes(
+            (scratch / 'selection.json').read_bytes())
+
+    monkeypatch.setattr(worker, 'collect_inventory', inventory)
+    monkeypatch.setattr(worker, 'persist_selection', swapping_persist)
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
+    monkeypatch.setattr(worker, 'collect_details',
+                        lambda *args, **kwargs: pytest.fail('Swapped selection must not capture'))
+    monkeypatch.setattr(worker.coretax, 'save_output',
+                        lambda *args, **kwargs: pytest.fail('Swapped selection must not publish'))
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    emitted, failures = [], []
+    real_record = worker.diagnostics.record
+
+    def record(event, **fields):
+        if event == 'operation.failed':
+            failures.append(fields.get('error'))
+        return real_record(event, **fields)
+
+    monkeypatch.setattr(worker.diagnostics, 'record', record)
+    requests = SimpleNamespace(request=lambda kind, payload, percent: {
+        'selected_ids': ['21-january']})
+    result = worker.run_job('0000000000000001', '2025', root, 'fresh-job',
+                            'msedge', True, emitted.append, lambda: False,
+                            requests=requests)
+    assert result == 1
+    assert emitted[-1]['type'] == 'terminal' and emitted[-1]['status'] == 'ERROR'
+    assert all(event.get('type') != 'resume_attest' for event in emitted)
+    assert failures and str(failures[-1]) == worker._RESUME_REFUSAL
+    assert swapped == [True]
+    assert not (tmp_path / 'Downloads').exists()
+
+
+def test_resume_integrity_failure_before_publish_refuses_without_save(
+        tmp_path, monkeypatch):
+    from spt_desktop import worker
+
+    root = tmp_path / 'workspace'
+    folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
+    payload = _payload('source-job', folder)
+    emitted, failures = [], []
+    real_record = worker.diagnostics.record
+
+    def record(event, **fields):
+        if event == 'operation.failed':
+            failures.append(fields.get('error'))
+        return real_record(event, **fields)
+
+    monkeypatch.setattr(worker.diagnostics, 'record', record)
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
+
+    def details(page, data, target, on_progress, check_cancel, **kwargs):
+        data['complete'] = False
+        return data
+
+    monkeypatch.setattr(worker, 'collect_details', details)
+    monkeypatch.setattr(worker, '_verify_held',
+                        lambda held: (_ for _ in ()).throw(
+                            ValueError(worker._RESUME_REFUSAL)))
+    monkeypatch.setattr(worker.coretax, 'save_output',
+                        lambda *args, **kwargs: pytest.fail('Refused integrity must not save'))
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: tmp_path / 'Downloads')
+    result = worker.run_job('0000000000000001', 2025, root, 'resumed-job',
+                            'msedge', True, emitted.append, lambda: False,
+                            resume_job=payload)
+    assert result == 1
+    assert emitted[-1]['type'] == 'terminal' and emitted[-1]['status'] == 'ERROR'
+    assert failures and str(failures[-1]) == worker._RESUME_REFUSAL
+
+
+def test_verify_held_check_detects_changed_bytes_as_refusal(tmp_path):
+    from spt_desktop import worker
+
+    path = tmp_path / 'selection.json'
+    path.write_bytes(b'{"original":true}')
+    state = worker._file_state(path.lstat())
+    stream = path.open('rb')
+    try:
+        bad = (path, None, stream, state, hashlib.sha256(b'{"swapped":true}').hexdigest())
+        with pytest.raises(ValueError, match=worker._RESUME_REFUSAL):
+            worker._verify_held((bad,))
+        good = (path, None, stream, state, hashlib.sha256(path.read_bytes()).hexdigest())
+        worker._verify_held((good,))
+    finally:
+        stream.close()
+
+
+def test_close_held_releases_all_handles_and_records_errors(monkeypatch):
+    from spt_desktop import worker
+
+    exits, records = [], []
+    real_record = worker.diagnostics.record
+
+    def record(event, **fields):
+        records.append((event, fields))
+        return real_record(event, **fields)
+
+    class Holder:
+        def __init__(self, fail):
+            self.fail = fail
+
+        def __exit__(self, *args):
+            exits.append(self.fail)
+            if self.fail:
+                raise OSError('synthetic release failure')
+
+    monkeypatch.setattr(worker.diagnostics, 'record', record)
+    held = (('first', Holder(True), None, None, None),
+            ('second', Holder(False), None, None, None))
+    errors = worker._close_held(held, job_id='job-1')
+    assert len(errors) == 1 and isinstance(errors[0], OSError)
+    assert exits == [True, False]
+    assert any(event == 'operation.failed'
+               and fields.get('reason') == 'resume_custody_release'
+               and isinstance(fields.get('error'), OSError)
+               for event, fields in records)
+
+
 def test_export_refuses_cli_only_source_before_workspace(tmp_path, monkeypatch):
     from spt_desktop import worker
 

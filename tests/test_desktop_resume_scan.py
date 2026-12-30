@@ -1,4 +1,5 @@
 """Synthetic, offline contracts for the resumable desktop job scanner."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -213,6 +214,101 @@ def test_scan_cancellation_while_reading_is_polled(tmp_path):
     with pytest.raises(RuntimeError, match='cancelled mid-scan'):
         resumable_jobs(tmp_path, check_cancel=cancelled)
     assert len(calls) >= 3
+
+
+@pytest.mark.parametrize('target', ['inventory.json', 'selection.json'])
+def test_scan_cancellation_during_checkpoint_content_is_polled(
+        tmp_path, monkeypatch, target):
+    from spt_desktop import job_maintenance as maintenance
+
+    _job(tmp_path, 'a' * 32, complete=False)
+    cancelled = []
+    real_locked = maintenance.locked_file
+
+    @contextmanager
+    def proxy_locked(path):
+        with real_locked(path) as handle:
+            class Reader:
+                def fileno(self):
+                    return handle.fileno()
+
+                def read(self, size=-1):
+                    data = handle.read(size)
+                    if path.name == target:
+                        cancelled.append(True)
+                    return data
+
+            yield Reader()
+
+    def check_cancel():
+        if cancelled:
+            raise RuntimeError('cancelled during checkpoint content')
+
+    monkeypatch.setattr(maintenance, 'locked_file', proxy_locked)
+    with pytest.raises(RuntimeError, match='cancelled during checkpoint content'):
+        resumable_jobs(tmp_path, check_cancel=check_cancel)
+    assert cancelled
+
+
+def test_scan_cancellation_during_run_stream_is_polled(tmp_path, monkeypatch):
+    from spt_desktop import job_maintenance as maintenance
+
+    folder = _job(tmp_path, 'a' * 32, complete=False)
+    run = json.loads((folder / 'run.json').read_text(encoding='utf-8'))
+    run['padding'] = 'x' * (600 * 1024)
+    (folder / 'run.json').write_text(json.dumps(run, separators=(',', ':')),
+                                     encoding='utf-8')
+    cancelled = []
+    real_locked = maintenance.pruning.locked_file
+
+    @contextmanager
+    def proxy_locked(path):
+        with real_locked(path) as handle:
+            class Reader:
+                def fileno(self):
+                    return handle.fileno()
+
+                def read(self, size=-1):
+                    data = handle.read(size)
+                    if path.name == 'run.json':
+                        cancelled.append(True)
+                    return data
+
+            yield Reader()
+
+    def check_cancel():
+        if cancelled:
+            raise RuntimeError('cancelled during run stream')
+
+    monkeypatch.setattr(maintenance.pruning, 'locked_file', proxy_locked)
+    with pytest.raises(RuntimeError, match='cancelled during run stream'):
+        resumable_jobs(tmp_path, check_cancel=check_cancel)
+    assert cancelled
+
+
+def test_scan_cancellation_after_checkpoint_decode_is_polled(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from spt_desktop import job_maintenance as maintenance
+
+    _job(tmp_path, 'a' * 32, complete=False)
+    cancelled = []
+    real_json = maintenance.json
+    real_loads = real_json.loads
+
+    def loads(raw):
+        value = real_loads(raw)
+        cancelled.append(True)
+        return value
+
+    def check_cancel():
+        if cancelled:
+            raise RuntimeError('cancelled after decode')
+
+    monkeypatch.setattr(maintenance, 'json', SimpleNamespace(
+        loads=loads, dumps=real_json.dumps))
+    with pytest.raises(RuntimeError, match='cancelled after decode'):
+        resumable_jobs(tmp_path, check_cancel=check_cancel)
+    assert cancelled
 
 
 def test_scan_aborts_when_cancelled(tmp_path):

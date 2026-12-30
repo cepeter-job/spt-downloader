@@ -540,6 +540,38 @@ def test_close_before_scan_delivery_drops_stale_result(window, monkeypatch):
     assert controller.resume_starts == [] and not controller.active
 
 
+def test_replacement_resume_scan_cancels_previous_token_before_launch(
+        window, monkeypatch):
+    from spt_desktop import app as gui
+    import threading as _threading
+
+    root, app, controller = window
+    release = _threading.Event()
+    started = []
+
+    def blocking_scan(workspace, *, check_cancel=None):
+        started.append(check_cancel)
+        check_cancel()
+        release.wait(5)
+        check_cancel()
+        return []
+
+    monkeypatch.setattr(gui, 'resumable_jobs', blocking_scan)
+    try:
+        _gen1, cancel1 = app._begin_resume_scan('picker', None)
+        pump(root, lambda: len(started) >= 1)
+        _gen2, cancel2 = app._begin_resume_scan('picker', None)
+        assert cancel1.is_set()
+        assert not cancel2.is_set()
+        app._cancel_resume_scan()
+        assert cancel2.is_set()
+    finally:
+        release.set()
+        app._cancel_resume_scan()
+    root.update()
+    assert controller.resume_starts == [] and not controller.active
+
+
 def test_terminal_scan_stale_generation_never_prompts(window, monkeypatch):
     from spt_desktop import app as gui
 

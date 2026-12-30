@@ -105,6 +105,22 @@ def test_ongoing_job_is_never_inspectable_for_manual_deletion(tmp_path, monkeypa
     assert running.is_dir()
 
 
+def test_manual_deletion_refuses_active_resume_fence(tmp_path, monkeypatch):
+    root, _ = _setup(tmp_path, monkeypatch)
+    job = _job(root, 1, complete=False)
+    preview = maintenance.inspect_job_storage(root)
+    fence = pruning.SourceResumeFence(root, job.name)
+    fence.acquire()
+    try:
+        result = maintenance.delete_incomplete_jobs(
+            root, _approve(preview), report_reasons=True)
+    finally:
+        fence.release()
+    assert result == {'removed': 0, 'incomplete': True,
+                      'rejected': ('active_resume',)}
+    assert job.is_dir() and (job / 'source.json').is_file()
+
+
 def test_global_publication_recovery_blocks_all_incomplete_cleaning(tmp_path, monkeypatch):
     root, _ = _setup(tmp_path, monkeypatch)
     partial = _job(root, 1, complete=False)

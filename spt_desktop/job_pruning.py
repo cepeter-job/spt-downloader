@@ -24,6 +24,7 @@ DEFAULT_KEEP_JOBS = 30
 MAX_KEEP_JOBS = 100
 SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
+_RESUME_SOURCE = re.compile(r'[A-Za-z0-9_-]{1,64}')
 _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
 # Issue #413: bounded streaming supports observed ~79 MiB metadata.
@@ -47,6 +48,85 @@ _PRUNE_LOCK = threading.Lock()
 
 class _MetadataTooLarge(ValueError):
     """Bounded metadata read exceeded its byte budget."""
+
+
+class SourceResumeFence:
+    """Exclusive cross-process fence for one job's desktop resume ownership.
+
+    Windows uses a session-local named mutex object (kernel-released on
+    process death); portable platforms use a non-blocking ``flock`` on a
+    dot-prefixed lock file in ``jobs/`` (ignored by job inventory regex).
+    Both workers and manual incomplete-job deletion acquire this fence, so
+    a resumed source cannot be deleted or resumed twice concurrently.
+    """
+
+    def __init__(self, root, job_id):
+        if (not isinstance(job_id, str)
+                or _RESUME_SOURCE.fullmatch(job_id) is None):
+            raise ValueError('Invalid resume source identifier')
+        self._root = Path(root).resolve()
+        self._job_id = job_id
+        self._kernel = None
+        self._handle = None
+        self._fd = None
+
+    def acquire(self):
+        if self._handle is not None or self._fd is not None:
+            raise RuntimeError('Resume source fence already held')
+        if sys.platform == 'win32':
+            import ctypes
+            self._kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            self._kernel.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                                  ctypes.c_wchar_p]
+            self._kernel.CreateMutexW.restype = ctypes.c_void_p
+            self._kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+            self._kernel.CloseHandle.restype = ctypes.c_int
+            digest = hashlib.sha256(
+                (str(self._root).casefold() + '\0' + self._job_id.casefold()
+                 ).encode('utf-8')
+            ).hexdigest()
+            handle = self._kernel.CreateMutexW(
+                None, False, 'Local\\SPTResume-' + digest)
+            error = ctypes.get_last_error()
+            if not handle:
+                raise ctypes.WinError(error)
+            if error == 183:
+                self._kernel.CloseHandle(handle)
+                raise RuntimeError('Resume source is busy')
+            self._handle = handle
+            return self
+        import fcntl
+        lock_dir = self._root / 'jobs'
+        fd = os.open(lock_dir / ('.spt-resume-' + self._job_id + '.lock'),
+                     os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            raise RuntimeError('Resume source is busy') from None
+        self._fd = fd
+        return self
+
+    def release(self):
+        if self._handle is not None:
+            handle, self._handle = self._handle, None
+            kernel, self._kernel = self._kernel, None
+            if not kernel.CloseHandle(handle):
+                import ctypes
+                raise ctypes.WinError(ctypes.get_last_error())
+        if self._fd is not None:
+            fd, self._fd = self._fd, None
+            import fcntl
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *args):
+        self.release()
 
 
 def validate_keep_jobs(value):
