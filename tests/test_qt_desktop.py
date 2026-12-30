@@ -613,6 +613,86 @@ def test_kkp_qt_uses_verified_case_and_private_consent(qt, tmp_path, monkeypatch
         window.close()
 
 
+def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_app
+    from spt_desktop.audit_program import AuditDraft, AuditPosition, WORKING_PAPERS, catalog_digest, draft_to_record
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+    from spt_desktop.kkp_plan import preview_digest
+
+    catalog = load_bundled_catalog()
+    paper = WORKING_PAPERS[0]
+    url = ('https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
+           '00000000-0000-4000-8000-000000000001')
+    draft = AuditDraft(case_url=url, document_version=catalog['document_versions']['Normal'],
+                       purpose=catalog['audit_purposes']['COMPLIANCE'], period_start='2025-01',
+                       period_end='2025-12', working_papers=(paper,),
+                       positions=(AuditPosition(paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01'),))
+    load_packet = {'step': 'loaded', 'draft': draft_to_record(draft, catalog=catalog),
+                   'digest': 'b' * 64, 'overlay': {}, 'catalog_digest': catalog_digest(catalog)}
+    post_packet = {'tin': '0000000000000000', 'taxpayer': 'Synthetic WP',
+                   'diff': {'added': 0, 'removed': 0, 'changed': 0}}
+
+    class Controller:
+        active = False
+        job_id = None
+
+        def __init__(self, workspace, callback):
+            self.callback = callback
+            self.starts = []
+            self.replies = []
+
+        def start_audit_program(self, case, *args, account, **options):
+            self.starts.append((case, options))
+            self.active, self.operation = True, 'audit_program'
+            self.job_id = f'synthetic-audit-{len(self.starts)}'
+            return self.job_id
+
+        def read_request(self, event):
+            return load_packet if event['type'] == 'audit_program_required' else post_packet
+
+        def respond(self, kind, request_id, payload):
+            self.replies.append((kind, request_id, payload))
+            return True
+
+        def close(self):
+            self.active = False
+
+    monkeypatch.setattr(qt_app, 'load_audit_program_catalog', lambda _: catalog)
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
+    window._timer.stop()
+    controller = window.controller
+    try:
+        assert 'audit_program' in window.editor_buttons
+        window.editor_buttons['audit_program'].click()
+        dialog = window._tool_dialog
+        assert not dialog.buttons['post'].isEnabled()
+        dialog.apply_case_selection({'url': url})
+        controller.callback({'type': 'audit_program_required', 'job_id': controller.job_id, 'request_id': 'a' * 32})
+        assert controller.replies == [('audit_program', 'a' * 32, {
+            'received': True, 'digest': preview_digest(load_packet),
+        })]
+        assert not dialog.buttons['post'].isEnabled()
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'COMPLETE', 'percent': 100})
+        assert dialog.buttons['post'].isEnabled()
+        dialog.prompt.accept()
+        dialog.buttons['post'].click()
+        assert controller.starts[-1] == (url, {'save': True, 'digest': 'b' * 64, 'overlay': {}})
+        controller.callback({'type': 'audit_program_save_required', 'job_id': controller.job_id,
+                             'request_id': 'c' * 32})
+        assert len(controller.replies) == 1
+        prompt = dialog.prompt
+        assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+        assert 'Synthetic WP' in prompt.text()
+        prompt.button(QMessageBox.StandardButton.No).click()
+        assert controller.replies[-1] == ('audit_program_save', 'c' * 32, {'confirm': False})
+    finally:
+        controller.active = False
+        window.close()
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':
