@@ -295,6 +295,61 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
         window.close()
 
 
+@pytest.mark.parametrize('choice', ['incomplete_scan', 'decline', 'approve'])
+def test_qt_incomplete_cleanup_requires_complete_scan_and_exact_consent(qt, tmp_path, monkeypatch, choice):
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_settings
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    item = {'id': 'private-synthetic-id', 'digest': 'a' * 64, 'bytes': 0, 'status': 'PARTIAL', 'modified_ns': 0}
+    snapshot = dict.fromkeys(('total', 'complete', 'partial', 'failed', 'protected', 'retained', 'oversized'), 0)
+    snapshot.update(estimated_bytes=0, scan_complete=choice != 'incomplete_scan', removable=[item])
+    deleted = []
+
+    def delete(root, approvals, **kwargs):
+        deleted.append((root, approvals, kwargs))
+        return {'removed': 1, 'incomplete': False}
+
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'inspect_job_storage', lambda *args, **kwargs: snapshot)
+    monkeypatch.setattr(qt_settings, 'delete_incomplete_jobs', delete)
+    window = QtWorkspaceApp(tmp_path)
+    dialog = None
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        dialog.tabs.setCurrentWidget(dialog.maintenance_page)
+        dialog.remove_incomplete.click()
+        assert QTest.qWaitFor(lambda: dialog.maintenance_picker is not None or not dialog.maintenance_busy, 3000)
+        if choice == 'incomplete_scan':
+            assert dialog.maintenance_picker is None
+            assert not deleted
+            return
+        picker = dialog.maintenance_picker
+        assert not dialog.save_button.isEnabled()
+        assert 'private-synthetic-id' not in str(picker.model.rows)
+        picker.table.selectRow(0)
+        picker.confirm.click()
+        assert not deleted
+        prompt = dialog.maintenance_prompt
+        assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
+        response = QMessageBox.StandardButton.Yes if choice == 'approve' else QMessageBox.StandardButton.No
+        prompt.button(response).click()
+        if choice == 'approve':
+            assert QTest.qWaitFor(lambda: not dialog.maintenance_busy, 3000)
+            assert deleted == [(tmp_path, ((item['id'], item['digest']),),
+                                {'active_id': None, 'report_reasons': True})]
+        else:
+            assert not deleted
+            picker.reject()
+    finally:
+        if dialog is not None and getattr(dialog, 'maintenance_picker', None) is not None:
+            dialog.maintenance_picker.reject()
+        window.close()
+
+
 def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path):
     from hashlib import sha256
     from types import SimpleNamespace
