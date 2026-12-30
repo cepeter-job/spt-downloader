@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 
@@ -31,7 +33,8 @@ def test_case_and_year_gate_downloads(qt):
 
 @pytest.fixture
 def qt():
-    pytest.importorskip('PySide6')
+    if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':
+        pytest.importorskip('PySide6')
     from PySide6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])

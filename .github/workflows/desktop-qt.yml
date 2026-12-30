@@ -28,14 +28,16 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.14.0'
-          checksum: '5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9'
+          checksum: '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
           python-version: '3.14.8'
       - name: Install locked wheels
         run: |
+          uv python install 'cpython-3.14.8-windows-x86_64-none' --no-bin --no-registry
           uv venv --managed-python --python '3.14.8+gil' .qt
           uv pip sync --python .qt/Scripts/python.exe --require-hashes --only-binary :all: locks/test.txt locks/desktop-qt-windows.txt
           uv pip check --python .qt/Scripts/python.exe
       - name: Exercise Qt Widgets with synthetic data
         env:
           PYTHONUTF8: '1'
+          SPT_QT_TEST_REQUIRED: '1'
         run: .qt/Scripts/python.exe -m pytest tests/test_qt_desktop.py -q
