@@ -223,9 +223,12 @@ the operator selects a case and tax year, the scope header collapses the
 selectors behind **Ganti lingkup…**. Folder actions are disabled during an
 active job and cleared when scope or storage changes. The status cards use
 verified workspace results; the ZIP's example counts and timestamps are
-illustrations, not proof of coverage. The Qt selection and overwrite dialogs
-use nonblocking `open()` so the controller poll can continue while consent is
-pending. The Tk launcher still owns production job dispatch and packaging.
+illustrations, not proof of coverage. The opt-in `spt_qt.py` source launcher
+connects Kasus Saya, SPT, MPN, and Faktur to the existing controller. Its
+selection and overwrite dialogs use nonblocking `open()` so polling can
+continue while consent is pending. Qt rechecks the result folder evidence
+before opening the folder or copying its path. The packaged launcher still
+uses Tk.
 
 New SPT, MPN and Faktur jobs receive the selected NPWP and year through the private
 worker start packet. KKP EWS keeps the separate **My Task** selection filtered

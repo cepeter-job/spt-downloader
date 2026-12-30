@@ -17,9 +17,7 @@ from .controller import JobController, validate_detail_source as validate_detail
 from . import diagnostics
 from .credentials import (LOGIN_ORIGIN, delete_appportal_username, delete_login,
                           read_appportal_username, save_appportal_username, save_login)
-from .ui_copy import copy_text, format_text
-from .event_messages import message_presentation
-from .ui_text_schema import DISPLAY_PARAMETERS
+from .ui_copy import copy_text, event_display_message as _event_display_message, format_text
 from .ui_state import ExportState, begin_export, scope_errors, reduce_export, mark_stopping, record_reply
 from .ui_views import MainView
 from .desktop_preferences import (
@@ -84,16 +82,6 @@ def _settings_validation_message(error):
 def _validate_changed_storage_folder(value, app):
     if value and value != app.preferences['storage_folder']:
         validate_storage_folder(value, app.workspace)
-
-
-def _event_display_message(event, operation):
-    """Resolve a reviewed event code as presentation only, never as status."""
-    if 'message_code' not in event:
-        return event.get('message', '')  # legacy event compatibility
-    key, values = message_presentation(event, operation)
-    if key in DISPLAY_PARAMETERS:
-        return format_text(key, **values)
-    return copy_text(key, **values)
 
 
 def _record_update_check(outcome, duration_ms=None):
