@@ -776,6 +776,27 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS, *, settle=True):
         page.wait_for_timeout(180)
 
 
+def _table_reports_no_rows(container, check):
+    total = container.query_selector('.p-paginator-current')
+    check()
+    if not total:
+        return False
+    total_text = total.inner_text()
+    check()
+    return bool(re.search(r'(?:dari|of)\s+0\s', total_text, re.I))
+
+
+def _enforce_page_size_cap(container, max_page_size, check):
+    current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
+    check()
+    if not current:
+        raise RuntimeError('Paginator page size label is missing')
+    selected = current.inner_text().strip()
+    check()
+    if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
+        raise RuntimeError('Paginator page size exceeds caller cap')
+
+
 def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
                        check_cancel=None, enforce_cap=False):
     """Choose the largest inspected option within the caller's bounded limit.
@@ -793,13 +814,8 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
             raise _DeadlineExpired()
 
     check()
-    total = container.query_selector('.p-paginator-current')
-    check()
-    if total:
-        total_text = total.inner_text()
-        check()
-        if re.search(r'(?:dari|of)\s+0\s', total_text, re.I):
-            return False
+    if _table_reports_no_rows(container, check):
+        return False
     trigger = container.query_selector('.p-paginator .p-dropdown-trigger')
     check()
     if not trigger:
@@ -833,14 +849,7 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
     else:
         page.keyboard.press('Escape')
         if enforce_cap:
-            current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
-            check()
-            if not current:
-                raise RuntimeError('Paginator page size label is missing')
-            selected = current.inner_text().strip()
-            check()
-            if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
-                raise RuntimeError('Paginator page size exceeds caller cap')
+            _enforce_page_size_cap(container, max_page_size, check)
     return False
 
 
