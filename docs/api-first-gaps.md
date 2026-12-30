@@ -10,13 +10,13 @@ Direct acquisition covers eighteen paginated grids: six PPN `loadndvat` grids (`
 
 | Gap | Endpoint | Current state | Source |
 | --- | --- | --- | --- |
-| PPN Induk layout tables | `loadndvat` layout tables | Passive JSON only | `docs/contracts/native-masa.md:43` |
+| PPN Induk primary | `/returnsheet/api/prefillreturnsheet/nvat` | Passive only | `coretax_masa_observer.py:493` |
 | PPN `C` footer | `/returnsheet/api/loadndvat/lc-grid/footer` | Passive only | `coretax_json_capture.py:2078` |
 | Unifikasi Induk `income-taxes` tree | `loadwtr` tree | Passive only | `docs/contracts/native-masa.md:43` |
 | PPh 21/26 Induk prefill (`onManualClick=false`) | `/returnsheet/api/prefillreturnsheet/article-2126` | Passive only | `coretax_pph21_observer.py:380` |
 | `Branch ID Summary` | Unpaginated grid | Passive only | `docs/contracts/native-masa.md:43` |
 
-Passive capture still projects these forms when the portal issues the request during the owned traversal. The gap is acquisition, not projection: when the request is not observed, `json-first` falls back to DOM for the whole record.
+Passive capture still projects these forms when the portal issues the request during the owned traversal. The gap is acquisition, not projection: when the request is not observed, an ordinary native refusal falls back to whole-record DOM and may still yield a COMPLETE return. Missing or ambiguous final evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal.
 
 | Endpoint | Passive binding | Fails as |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Passive capture still projects these forms when the portal issues the request du
 
 The `other` failure role for the two PPh 21/26 endpoints is a diagnostics gap, not an acquisition gap. `_failed_endpoint_role` in `coretax_json_capture.py` maps only the PPN and Unifikasi endpoints. Fixing it changes diagnostics labels only.
 
-## Gap 1: PPN Induk
+## Gap 1: PPN Induk primary
 
 The PPN Induk has no source grid. Its values come from the passively observed `prefillreturnsheet/nvat` primary, and the `C` footer supersedes the Induk and `C` totals. The one-row Bootstrap label tables in the panel are layout only: they carry no values and are excluded from the table count in `observe_masa_forms`. The gap is direct acquisition of the primary.
 
@@ -43,7 +43,7 @@ Test steps for an authorized operator:
 2. In `run.json`, confirm the return used JSON, the Induk section is present, and `masa_direct` reports at most six `loadndvat` grid endpoints with no `attempted_endpoints` above six.
 3. Confirm the Induk amounts match the portal form, including the totals that the `C` footer overrides.
 4. Repeat with a Normal and an amendment return, and with a return that has no `C` grid rows.
-5. Record the outcome in the table below. A refusal stays PARTIAL; it is not a failure of the capture.
+5. Record the outcome in the table below. An ordinary native refusal falls back to whole-record DOM and may still yield a COMPLETE return. Missing or ambiguous final evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal.
 
 Passing this test shows the passive primary is sufficient for a complete Induk. Direct acquisition of the primary becomes a separate decision.
 
@@ -63,7 +63,7 @@ Each gap is closed only by a recorded authorized read-only run: exact head, work
 
 | Gap | Outcome |
 | --- | --- |
-| PPN Induk layout tables | Pending |
+| PPN Induk primary | Pending |
 | PPN `C` footer | Pending |
 | Unifikasi Induk `income-taxes` tree | Pending |
 | PPh 21/26 Induk prefill | Pending |
