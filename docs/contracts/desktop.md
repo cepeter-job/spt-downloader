@@ -88,14 +88,22 @@ collection and the completion seal, and keeps the existing publication and
 overwrite-consent gates unchanged. Only desktop job folders with
 `inventory.json`, `selection.json` and a readable `run.json` whose
 `complete` is not `True` qualify; the picker lists them newest-first with
-NPWP, tax year, detail source and selected count. Admission acquires an exclusive cross-process source-resume fence before any
-browser launch or mutation, holds the source directory and the
+NPWP, tax year, detail source and selected count. Every export path —
+including a fresh export before its job folder exists — acquires an exclusive
+filesystem-backed source fence keyed by the resolved workspace and validated
+job identifier, held through capture, publication and terminal emission.
+The fence is a dot-prefixed lock file in `jobs/` (ignored by job inventory):
+native Windows holds it with a deny-all-sharing handle valid across processes
+and logon sessions on that filesystem, portable platforms hold a non-blocking
+`flock`, and access refusal fails closed. Resume admission also checks
+completion/seal/recovery under the fence, holds the source directory and the
 inventory/selection file handles through capture and publication (native
 Windows sharing denial blocks concurrent manifest swaps), rechecks held
 manifest state and bytes as a refusal before publication, and releases
 best-effort with diagnostics after the terminal outcome. Manual
 incomplete-job deletion acquires the same per-job fence and rejects a busy
-resume source as `active_resume`. Fresh-export selection attestation is
+source as `active_resume`; separate-process tests cover fresh-export,
+resume and deletion contention. Fresh-export selection attestation is
 certified from the persisted inventory and selection under one custody
 boundary against the approved run (selected IDs, source mode, scope,
 inventory digest and record identities); a post-persistence swap is refused

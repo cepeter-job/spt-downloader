@@ -489,11 +489,12 @@ def _prepare_export(root, job_id, npwp, year, detail_source, account, resume_job
     """Validate export inputs and create the fresh folder or load a resume checkpoint.
 
     Returns ``(folder, run, npwp, year, detail_source, custody)`` where
-    ``custody`` is ``None`` for a fresh job and, for a resume, a
-    ``(guard, held_checkpoints, source_fence)`` triple the caller must
-    release after publication (held inventory/selection handles and the
-    cross-process source fence deny concurrent manifest replacement or
-    second-worker admission for the whole resume).
+    ``custody`` is a ``(guard, held_checkpoints, source_fence)`` triple the
+    caller must release after publication. Fresh exports acquire the same
+    per-source fence before creating the folder (guard/held are ``None``/``()``)
+    so no resume or deletion can claim the checkpoint while capture is active;
+    resume custody adds the lifetime directory guard and held manifests, which
+    deny concurrent replacement or a second worker for the whole resume.
     """
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', job_id):
         raise ValueError('Invalid job identifier')
@@ -505,8 +506,17 @@ def _prepare_export(root, job_id, npwp, year, detail_source, account, resume_job
             raise ValueError('json-only is a Corporate CLI-only mode')
         npwp, year = validate_scope(npwp, year)
         folder = root / 'jobs' / job_id
-        folder.mkdir(parents=True, exist_ok=False)
-        return folder, None, npwp, year, detail_source, None
+        fence = SourceResumeFence(root, job_id)
+        try:
+            fence.acquire()
+        except (RuntimeError, OSError, ValueError) as error:
+            raise ValueError('Output job folder is already active') from error
+        try:
+            folder.mkdir(parents=True, exist_ok=False)
+        except BaseException:
+            _release_resume_handles(None, (), fence, job_id=job_id)
+            raise
+        return folder, None, npwp, year, detail_source, (None, (), fence)
     source_job, identity = _parse_resume_job(resume_job)
     source, run, npwp, year, detail_source, custody = _resume_checkpoint(
         root, source_job, identity)
@@ -640,7 +650,8 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         try:
             _release_resume_handles(guard, held, fence, job_id=job_id)
         finally:
-            _PRUNE_LOCK.release()
+            if guard is not None:
+                _PRUNE_LOCK.release()
 
     def verify_resume_custody():
         if resume_custody is not None:

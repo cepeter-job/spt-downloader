@@ -1,11 +1,14 @@
 """Synthetic worker resume tests; no live browser or taxpayer data."""
 import hashlib
 import json
+import subprocess
 import sys
+import textwrap
+import threading
+import time
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-import threading
 
 import pytest
 
@@ -13,6 +16,34 @@ from coretax_resume import persist_selection
 from spt_desktop.job_maintenance import _resume_digest
 from spt_desktop.interaction import select_records
 from support_runs import fixture_run
+
+
+def _start_child(script, args):
+    return subprocess.Popen(
+        [sys.executable, '-c', script, *args],
+        cwd=str(Path(__file__).resolve().parents[1]),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _wait_child_file(process, path, *, timeout=30):
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        if process.poll() is not None:
+            out, err = process.communicate(timeout=5)
+            pytest.fail(f'child exited before ready: {out} {err}')
+        if time.monotonic() >= deadline:
+            pytest.fail(f'child did not create {path.name}')
+        time.sleep(0.02)
+
+
+def _stop_child(process, release):
+    release.write_text('release', encoding='utf-8')
+    try:
+        return process.communicate(timeout=20)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
 
 
 def _identity(folder):
@@ -635,6 +666,164 @@ def test_close_held_releases_all_handles_and_records_errors(monkeypatch):
                and fields.get('reason') == 'resume_custody_release'
                and isinstance(fields.get('error'), OSError)
                for event, fields in records)
+
+
+def test_independent_resume_refuses_active_fresh_export_checkpoint(
+        tmp_path, monkeypatch):
+    """A separate process cannot resume a fresh export's live checkpoint."""
+    from spt_desktop import worker
+
+    root = tmp_path / 'workspace'
+    ready, release = tmp_path / 'ready', tmp_path / 'release'
+    script = textwrap.dedent('''
+        import json, sys, time
+        from contextlib import nullcontext
+        from pathlib import Path
+        from types import SimpleNamespace
+        root = Path(sys.argv[1])
+        ready = Path(sys.argv[2])
+        release = Path(sys.argv[3])
+        sys.path.insert(0, sys.argv[4])
+        from support_runs import fixture_run
+        from coretax_browser import CaptureCancelled
+        from spt_desktop import worker
+        run = fixture_run()
+        run['inventory_complete'] = True
+        run['complete'] = False
+
+        def inventory(page, npwp, year, basis, folder, **kwargs):
+            (folder / 'inventory.json').write_text(json.dumps(run), encoding='utf-8')
+            return run
+
+        def request(kind, payload, percent):
+            if kind != 'selection':
+                raise AssertionError(kind)
+            return {'selected_ids': ['21-january']}
+
+        def details(page, data, folder, on_progress, check_cancel, **kwargs):
+            data['complete'] = False
+            (folder / 'run.json').write_text(json.dumps(data), encoding='utf-8')
+            ready.write_text('ready', encoding='utf-8')
+            deadline = time.time() + 30
+            while not release.exists() and time.time() < deadline:
+                time.sleep(0.02)
+            raise CaptureCancelled('synthetic fresh pause complete')
+
+        worker.playwright_factory = lambda: nullcontext(object())
+        worker.authenticate_owned = lambda *args: (
+            SimpleNamespace(close=lambda: None), object())
+        worker.collect_inventory = inventory
+        worker.collect_details = details
+        worker.downloads_folder = lambda: root / 'Downloads'
+        requests = SimpleNamespace(request=request)
+        sys.exit(worker.run_job(
+            '0000000000000001', '2025', root, 'fresh-job', 'msedge', True,
+            lambda event: None, lambda: False, requests=requests))
+    ''')
+    child = _start_child(script, [
+        str(root), str(ready), str(release), str(Path(__file__).resolve().parent)])
+    emitted, failures = [], []
+    real_record = worker.diagnostics.record
+
+    def record(event, **fields):
+        if event == 'operation.failed':
+            failures.append(fields.get('error'))
+        return real_record(event, **fields)
+
+    monkeypatch.setattr(worker.diagnostics, 'record', record)
+    monkeypatch.setattr(
+        worker, 'playwright_factory',
+        lambda: pytest.fail('Concurrent resume must not launch a browser'))
+    try:
+        _wait_child_file(child, ready)
+        folder = root / 'jobs' / 'fresh-job'
+        payload = _payload('fresh-job', folder)
+        before = _snapshot(folder)
+        assert worker.run_job(
+            '0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
+            emitted.append, lambda: False, resume_job=payload) == 1
+        assert emitted[-1]['type'] == 'terminal'
+        assert emitted[-1]['status'] == 'ERROR'
+        assert failures and str(failures[-1]) == worker._RESUME_REFUSAL
+        assert _snapshot(folder) == before
+    finally:
+        _stop_child(child, release)
+    assert child.returncode == 4
+
+
+def test_separate_process_fence_blocks_fresh_resume_and_maintenance(
+        tmp_path, monkeypatch):
+    """A genuine second process excludes fresh, resume and deletion owners."""
+    from spt_desktop import job_pruning as pruning
+    from spt_desktop import worker
+    from spt_desktop.job_maintenance import (
+        delete_incomplete_jobs, inspect_job_storage, record_terminal_status)
+
+    root = tmp_path / 'workspace'
+    source_job = 'a' * 32
+    fresh_job = 'b' * 32
+    folder, _, _ = resumable_folder(root, source_job, ('21-january',))
+    assert record_terminal_status(root, source_job, 'PARTIAL')
+    preview = inspect_job_storage(root)
+    removable = {row['id'] for row in preview['removable']}
+    assert source_job in removable
+    approvals = tuple((row['id'], row['digest']) for row in preview['removable'])
+    ready, release = tmp_path / 'ready', tmp_path / 'release'
+    script = textwrap.dedent('''
+        import sys, time
+        from pathlib import Path
+        from spt_desktop.job_pruning import SourceResumeFence
+        root = Path(sys.argv[1])
+        ready = Path(sys.argv[3])
+        release = Path(sys.argv[4])
+        fences = []
+        for job_id in sys.argv[2].split(','):
+            fence = SourceResumeFence(root, job_id)
+            fence.acquire()
+            fences.append(fence)
+        ready.write_text('ready', encoding='utf-8')
+        deadline = time.time() + 60
+        while not release.exists() and time.time() < deadline:
+            time.sleep(0.02)
+        for fence in fences:
+            fence.release()
+    ''')
+    child = _start_child(script, [
+        str(root), f'{fresh_job},{source_job}', str(ready), str(release)])
+    emitted, failures = [], []
+    real_record = worker.diagnostics.record
+
+    def record(event, **fields):
+        if event == 'operation.failed':
+            failures.append(fields.get('error'))
+        return real_record(event, **fields)
+
+    monkeypatch.setattr(worker.diagnostics, 'record', record)
+    monkeypatch.setattr(
+        worker, 'playwright_factory',
+        lambda: pytest.fail('Busy fence must not launch a browser'))
+    monkeypatch.setattr(pruning, '_windows', lambda: True)
+    try:
+        _wait_child_file(child, ready)
+        assert worker.run_job(
+            '0000000000000001', 2025, root, fresh_job, 'msedge', True,
+            emitted.append, lambda: False, detail_source='dom') == 1
+        assert emitted[-1]['status'] == 'ERROR'
+        assert not (root / 'jobs' / fresh_job).exists()
+        payload = _payload(source_job, folder)
+        before = _snapshot(folder)
+        assert worker.run_job(
+            '0000000000000001', 2025, root, 'resumed-job', 'msedge', True,
+            emitted.append, lambda: False, resume_job=payload) == 1
+        assert emitted[-1]['status'] == 'ERROR'
+        assert failures and str(failures[-1]) == worker._RESUME_REFUSAL
+        assert _snapshot(folder) == before
+        result = delete_incomplete_jobs(root, approvals, report_reasons=True)
+        assert result == {'removed': 0, 'incomplete': True,
+                          'rejected': ('active_resume',)}
+        assert folder.is_dir()
+    finally:
+        _stop_child(child, release)
 
 
 def test_export_refuses_cli_only_source_before_workspace(tmp_path, monkeypatch):

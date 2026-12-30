@@ -4,7 +4,7 @@ A completed export's private capture is not the published output.  Old jobs
 without a new-version seal, incomplete jobs and recovery material are retained.
 Never infer deletion rights from age, folder name, or run['complete'] alone.
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import diagnostics
-from .output_windows import DirectoryGuard, locked_file
+from .output_windows import DirectoryGuard, _native_path, locked_file
 from .profile_lifecycle import _identity, _ordinary
 from .run_metadata import InvalidRunMetadata, RunMetadataBudget, parse_run_metadata
 from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE
@@ -50,14 +50,48 @@ class _MetadataTooLarge(ValueError):
     """Bounded metadata read exceeded its byte budget."""
 
 
-class SourceResumeFence:
-    """Exclusive cross-process fence for one job's desktop resume ownership.
+def _open_source_lock_fd(path):
+    """Open the lock file; Windows uses a deny-all-sharing native handle."""
+    if sys.platform != 'win32':
+        return os.open(path, os.O_CREAT | os.O_RDWR
+                       | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    import ctypes
+    import ctypes.wintypes as wintypes
+    import msvcrt
 
-    Windows uses a session-local named mutex object (kernel-released on
-    process death); portable platforms use a non-blocking ``flock`` on a
-    dot-prefixed lock file in ``jobs/`` (ignored by job inventory regex).
-    Both workers and manual incomplete-job deletion acquire this fence, so
-    a resumed source cannot be deleted or resumed twice concurrently.
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handle = kernel.CreateFileW(
+        _native_path(path), 0xC0000000, 0, None, 4, 0x00200000 | 0x80, None)
+    if handle == ctypes.c_void_p(-1).value:
+        error = ctypes.get_last_error()
+        if error in (5, 32, 33):
+            raise RuntimeError('Resume source is busy')
+        raise ctypes.WinError(error)
+    try:
+        return msvcrt.open_osfhandle(
+            handle, os.O_RDWR | os.O_BINARY | os.O_NOINHERIT)
+    except BaseException:
+        kernel.CloseHandle(handle)
+        raise
+
+
+class SourceResumeFence:
+    """Exclusive filesystem-backed fence for one job's desktop ownership.
+
+    Every platform keys a dot-prefixed lock file in ``jobs/`` by the
+    resolved workspace and validated job identifier. Windows holds it with a
+    deny-all-sharing native handle (across processes and logon sessions on
+    the same filesystem); portable platforms hold a non-blocking ``flock``.
+    Access refusal is fail-closed. The kernel releases the handle on process
+    death, and the lock file is ignored by the job inventory regex. Fresh
+    exports, resumes and manual incomplete-job deletion share this fence.
     """
 
     def __init__(self, root, job_id):
@@ -66,67 +100,77 @@ class SourceResumeFence:
             raise ValueError('Invalid resume source identifier')
         self._root = Path(root).resolve()
         self._job_id = job_id
-        self._kernel = None
-        self._handle = None
         self._fd = None
 
     def acquire(self):
-        if self._handle is not None or self._fd is not None:
+        if self._fd is not None:
             raise RuntimeError('Resume source fence already held')
-        if sys.platform == 'win32':
-            import ctypes
-            self._kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-            self._kernel.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int,
-                                                  ctypes.c_wchar_p]
-            self._kernel.CreateMutexW.restype = ctypes.c_void_p
-            self._kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-            self._kernel.CloseHandle.restype = ctypes.c_int
-            digest = hashlib.sha256(
-                (str(self._root).casefold() + '\0' + self._job_id.casefold()
-                 ).encode('utf-8')
-            ).hexdigest()
-            handle = self._kernel.CreateMutexW(
-                None, False, 'Local\\SPTResume-' + digest)
-            error = ctypes.get_last_error()
-            if not handle:
-                raise ctypes.WinError(error)
-            if error == 183:
-                self._kernel.CloseHandle(handle)
-                raise RuntimeError('Resume source is busy')
-            self._handle = handle
-            return self
-        import fcntl
         lock_dir = self._root / 'jobs'
-        fd = os.open(lock_dir / ('.spt-resume-' + self._job_id + '.lock'),
-                     os.O_CREAT | os.O_RDWR, 0o600)
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        _checked_ancestors(lock_dir)
+        lock_path = lock_dir / ('.spt-resume-' + self._job_id + '.lock')
+        before = None
+        if lock_path.exists() or lock_path.is_symlink():
+            before = lock_path.lstat()
+            if not _ordinary(before):
+                raise RuntimeError('Resume source fence is unavailable')
+        fd = _open_source_lock_fd(lock_path)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+            opened = os.fstat(fd)
+            current = lock_path.lstat()
+            if (not _ordinary(opened) or not _ordinary(current)
+                    or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+                    or (before is not None
+                        and (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino))):
+                raise RuntimeError('Resume source fence is unavailable')
+            if sys.platform != 'win32':
+                import fcntl
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    raise RuntimeError('Resume source is busy') from None
+            self._fd = fd
+            return self
+        except BaseException:
             os.close(fd)
-            raise RuntimeError('Resume source is busy') from None
-        self._fd = fd
-        return self
+            raise
 
     def release(self):
-        if self._handle is not None:
-            handle, self._handle = self._handle, None
-            kernel, self._kernel = self._kernel, None
-            if not kernel.CloseHandle(handle):
-                import ctypes
-                raise ctypes.WinError(ctypes.get_last_error())
-        if self._fd is not None:
-            fd, self._fd = self._fd, None
+        fd, self._fd = self._fd, None
+        if fd is None:
+            return
+        if sys.platform != 'win32':
             import fcntl
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             finally:
                 os.close(fd)
+            return
+        os.close(fd)
 
     def __enter__(self):
         return self.acquire()
 
     def __exit__(self, *args):
         self.release()
+
+
+@contextmanager
+def _fenced_job(root, job_id):
+    """Refuse a deletion/prune target while another owner holds its fence."""
+    fence = SourceResumeFence(root, job_id)
+    try:
+        fence.acquire()
+    except (RuntimeError, OSError, ValueError):
+        raise ValueError('Resume source is active') from None
+    try:
+        yield fence
+    finally:
+        try:
+            fence.release()
+        except (OSError, ValueError, RuntimeError) as error:
+            diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                               error=error, reason='resume_custody_release')
 
 
 def validate_keep_jobs(value):
@@ -959,7 +1003,7 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                     # The source ancestry is pinned *before* reading any seal.
                     # Keep it held through the entire irreversible deletion,
                     # alongside output handles denying write/delete sharing.
-                    with DirectoryGuard() as source_guard:
+                    with _fenced_job(root, job.name), DirectoryGuard() as source_guard:
                         expected = _checked_ancestors(job)
                         source_guard.include(expected)
                         with DirectoryGuard() as output_guard, ExitStack() as outputs:
