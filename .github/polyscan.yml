@@ -1,0 +1,8 @@
+# Report language (default: en)
+language: en
+
+# Audit interval (default: weekly)
+audit_interval: weekly
+
+# PR review (default: false; private repos need Pro)
+pr_review: true

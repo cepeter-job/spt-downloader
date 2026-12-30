@@ -671,7 +671,7 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
     """
     if (not isinstance(packet, dict)
             or not {'step', 'draft'} <= frozenset(packet)
-            <= {'step', 'draft', 'digest', 'overlay', 'lampirans'}
+            <= {'step', 'draft', 'digest', 'overlay', 'lampirans', 'catalog_digest'}
             or packet.get('step') != 'loaded'):
         raise AuditDraftError('file')
     load_packet_lampirans(packet)
@@ -681,9 +681,14 @@ def load_packet_draft(packet, *, catalog=None) -> AuditDraft:
     # without them, so a malformed pair is refused here instead of staged.
     if (digest is None) != (overlay is None):
         raise AuditDraftError('file')
+    catalog_digest_value = packet.get('catalog_digest')
+    if (catalog_digest_value is not None
+            and (not isinstance(catalog_digest_value, str)
+                 or _PACKET_DIGEST.fullmatch(catalog_digest_value) is None)):
+        raise AuditDraftError('file')
     if digest is not None and (
             not isinstance(digest, str) or _PACKET_DIGEST.fullmatch(digest) is None
-            or not isinstance(overlay, dict)):
+            or not isinstance(overlay, dict) or catalog_digest_value is None):
         raise AuditDraftError('file')
     return draft_from_record(packet['draft'], require_positions=False, require_papers=False,
                              catalog=catalog, allow_duplicates=True)
