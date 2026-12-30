@@ -13,7 +13,7 @@ permits only:
 - the captured Audit Program **Simpan** call:
   - `POST https://coretax.intranet.pajak.go.id/casemanagement/api/generichandler/save`
   - from the bound `case-components/id-ID/form-render/{case}` iframe of the exact
-    operator-provided `case-management/id-ID/case-routing/{case}` page
+    operator-selected `case-management/id-ID/case-routing/{case}` page
   - with the reviewed complete envelope and `RequestingAction: "Save"`.
 - operator-confirmed attachment file upload through the reviewed Coretax
   **Lampiran** upload control inside the same bound form iframe:
@@ -614,6 +614,12 @@ is `CANCELLED`.
 
 ## Live form load
 
+**Pilih Wajib Pajak** shows cases from the Coretax **Kasus Saya** picker whose
+workflow step is exactly `Create Audit Program`. Confirming a case uses its
+`AggregateIdentifier` in `/case-management/id-ID/case-routing/{case}` and
+starts the read-only live load. The case link is read-only, and opening a local
+template preserves the editor's selected case.
+
 The editor button **Muat Data Live Coretax** replaces the former **Buka Kasus
 di Coretax** action. It starts the owned `audit_program` worker with the
 operator's saved browser and the **jalankan proses sedot di background**
@@ -623,7 +629,7 @@ maps one loaded `Normal`/`COMPLIANCE` record back to a draft, and delivers it
 through the private interaction channel. No Coretax write is sent. The active
 job retains the authorized case URL and UUID, and the controller refuses any
 packet whose draft case does not match before the editor stages it. The editor
-asks before discarding unsaved draft changes, except that entering or changing
+asks before discarding unsaved draft changes, except that changing
 only the case-link scope input does not by itself trigger the discard prompt
 (the first live load from a fresh editor therefore starts without a warning),
 and disables individual case, plan,
@@ -638,7 +644,7 @@ block. The Simpan payload builder refuses a draft whose working-paper selection
 differs from the loaded record's own non-empty selection, so the posted selection
 is always the verified source selection. Before
 a successful live load commits, every action button and the section navigator
-are disabled; only **Muat Data Live Coretax** is available (and **Hentikan
+are disabled; **Pilih Wajib Pajak** and **Muat Data Live Coretax** remain available (and **Hentikan
 Proses** while a job is active). This includes **Simpan Template**, **Load
 Template**, **Sync Data Coretax**, all position, description
 and borrow-document row buttons, **Unggah Lampiran**, **Hapus Lampiran**,

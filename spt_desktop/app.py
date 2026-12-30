@@ -1,4 +1,6 @@
 """Simple native Windows interface; settings persist no password/token values."""
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime
 import json
 import os
@@ -1053,6 +1055,8 @@ class _KkpWindowsMixin:
         self._audit_program_window = AuditProgramWindow(
             self.root, self._close_audit_program,
             start_load=self._start_audit_program, stop_load=self.stop,
+            select_case=lambda: self._start_wp_selection(
+                self._audit_program_window, 'audit_program'),
             start_sync=self._start_audit_program_sync,
             start_save=self._start_audit_program_save,
             start_upload=self._start_audit_program_upload,
@@ -1120,6 +1124,8 @@ class _KkpWindowsMixin:
 
     def _close_audit_program(self):
         editor = self._audit_program_window
+        if self._raise_owned_wp_picker(editor):
+            return
         if (editor is not None and self.controller.active
                 and getattr(self.controller, 'operation', '') == 'audit_program'
                 and editor._load_active):
@@ -1155,7 +1161,8 @@ class _KkpWindowsMixin:
         dialog = KkpWindow(self.root, year, self._start_kkp, self._reply_kkp,
                            lambda: self._close_kkp(catalog_refresh=catalog_refresh),
                            catalog=None if catalog_refresh else load_kkp_catalog(self.workspace),
-                           catalog_refresh=catalog_refresh, parent=parent)
+                           catalog_refresh=catalog_refresh, parent=parent,
+                           select_case=lambda: self._start_wp_selection(dialog, 'kkp'))
         if catalog_refresh:
             self._kkp_catalog_dialog = dialog
             dialog.grab_set()
@@ -1178,7 +1185,7 @@ class _KkpWindowsMixin:
 
     def _close_kkp(self, *, catalog_refresh=False):
         dialog = self._kkp_catalog_dialog if catalog_refresh else self._kkp_dialog
-        if dialog is None:
+        if dialog is None or self._raise_owned_wp_picker(dialog):
             return
         current = self._kkp_catalog_dialog or self._kkp_dialog
         if dialog is current and self.controller.active and getattr(self.controller, 'operation', '') == 'kkp':
@@ -1588,7 +1595,18 @@ class _KkpEwsUploadMixin:
         self.stop_button.focus_set()
 
 
-class _KkpEwsCaseMixin:
+@dataclass(frozen=True)
+class _WpScan:
+    job_id: str
+    owner: tk.Toplevel
+    selection: str
+    dialog: tk.Toplevel
+    status: tk.StringVar
+    stop: ttk.Button
+    close: Callable[[], None]
+
+
+class _WpCaseMixin:
     def case_dialog(self, event):
         request = self._read_interaction(event, 'case')
         if request is None:
@@ -1608,16 +1626,20 @@ class _KkpEwsCaseMixin:
         if not self._consent_job_active(key[0], 'case'):
             return
         interaction = self._new_interaction(key, copy_text('tools.kkp_ews.select_case'))
-        dialog = interaction['dialog']
-        configure_dialog(dialog, self.root, size_dip=(760, 480))
+        self._populate_wp_picker(
+            interaction['dialog'], cases, copy_text('tools.kkp_ews.select_case.help'),
+            lambda option: self._reply_interaction(interaction, {'case': option['url'] if option else ''}))
+
+    def _populate_wp_picker(self, dialog, cases, help_text, decide):
+        configure_dialog(dialog, dialog.master, size_dip=(760, 480))
         px = self.view.px
-        frame = ttk.Frame(dialog, padding=px(12), style='SPT.Card.TFrame')
+        frame = ttk.Frame(dialog, name='picker', padding=px(12), style='SPT.Card.TFrame')
         frame.pack(fill='both', expand=True)
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(1, weight=1)
-        ttk.Label(frame, text=copy_text('tools.kkp_ews.select_case.help'), style='SPT.Caption.TLabel',
+        ttk.Label(frame, text=help_text, style='SPT.Caption.TLabel',
                   wraplength=px(700)).grid(row=0, column=0, sticky='w', pady=(0, px(8)))
-        table = ttk.Frame(frame, style='SPT.Card.TFrame')
+        table = ttk.Frame(frame, name='table', style='SPT.Card.TFrame')
         table.grid(row=1, column=0, sticky='nsew')
         table.columnconfigure(0, weight=1)
         table.rowconfigure(0, weight=1)
@@ -1636,40 +1658,140 @@ class _KkpEwsCaseMixin:
         horizontal = ttk.Scrollbar(table, orient='horizontal', command=tree.xview, takefocus=False)
         horizontal.grid(row=1, column=0, sticky='ew')
         tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
-        urls = {}
         for index, item in enumerate(cases):
-            iid = f'case-{index}'
-            urls[iid] = item['url']
-            tree.insert('', 'end', iid=iid, values=(
-                item['taxpayer_name'], item['tax_year'], item['case_number']))
+            tree.insert('', 'end', iid=f'case-{index}', values=(
+                item['taxpayer_name'], item['tax_year'] or copy_text('wp_picker.year_unknown'),
+                item['case_number']))
         buttons = ttk.Frame(frame, style='SPT.Card.TFrame')
         buttons.grid(row=2, column=0, sticky='e', pady=(px(12), 0))
-
-        def decide(url):
-            return self._reply_interaction(interaction, {'case': url})
 
         def confirm():
             selected = tree.selection()
             if selected:
-                decide(urls[selected[0]])
+                decide(cases[tree.index(selected[0])])
 
         def selection_changed(_event=None):
             confirm_button.state(['!disabled' if tree.selection() else 'disabled'])
 
+        def confirm_clicked(event):
+            row = tree.identify_row(event.y)
+            if row:
+                decide(cases[tree.index(row)])
+                return 'break'
+            return None
+
         ttk.Button(buttons, name='cancel', text=copy_text('tools.kkp_ews.select_case.cancel'),
-                   style='SPT.TButton', command=lambda: decide('')).pack(side='left', padx=(0, px(8)))
+                   style='SPT.TButton', command=lambda: decide(None)).pack(side='left', padx=(0, px(8)))
         confirm_button = ttk.Button(buttons, name='confirm',
                                     text=copy_text('tools.kkp_ews.select_case.confirm'),
                                     style='SPT.Primary.TButton', command=confirm)
         confirm_button.pack(side='left')
         confirm_button.state(['disabled'])
         tree.bind('<<TreeviewSelect>>', selection_changed)
-        tree.bind('<Double-Button-1>', lambda _event: confirm())
-        dialog.protocol('WM_DELETE_WINDOW', lambda: decide(''))
-        dialog.bind('<Escape>', lambda _event: (decide(''), 'break')[1])
+        tree.bind('<Double-Button-1>', confirm_clicked)
+        dialog.protocol('WM_DELETE_WINDOW', lambda: decide(None))
+        dialog.bind('<Escape>', lambda _event: (decide(None), 'break')[1])
         dialog.bind('<Return>', lambda _event: (confirm(), 'break')[1])
         dialog.lift()
         tree.focus_set()
+
+    def _raise_owned_wp_picker(self, owner):
+        dialog = self._tool_scope_dialog
+        if dialog is None or dialog.master is not owner or self._disposed or self._closing:
+            return False
+        dialog.lift()
+        dialog.focus_lastfor().focus_set()
+        return True
+
+    def _start_wp_selection(self, owner, selection):
+        if (owner is None or self.controller.active or self._closing or self._disposed
+                or self._manual_prune_busy or self._tool_scope_dialog is not None):
+            return
+        previous_grab = self.root.grab_current()
+        if previous_grab not in (None, owner):
+            return
+        try:
+            job_id = self.controller.start_my_cases(
+                self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], selection=selection)
+        except (OSError, RuntimeError, ValueError):
+            owner.status.set(copy_text('wp_picker.error'))
+            return
+        self._poll_failed = False
+        dialog = tk.Toplevel(owner)
+        dialog.title(copy_text('wp_picker.title'))
+        dialog.transient(owner)
+        configure_dialog(dialog, owner, size_dip=(465, 135))
+        self._tool_scope_dialog = dialog
+        self._tool_scope_trigger = owner.case_picker_button
+        frame = ttk.Frame(dialog, padding=self.view.px(12), style='SPT.Card.TFrame')
+        frame.pack(fill='both', expand=True)
+        status = tk.StringVar(dialog, value=copy_text('wp_picker.loading'))
+        ttk.Label(frame, textvariable=status, wraplength=self.view.px(410),
+                  style='SPT.Caption.TLabel').pack(anchor='w')
+        stop = ttk.Button(frame, text=copy_text('action.stop'), command=self.stop)
+        stop.pack(anchor='e', pady=self.view.px(8))
+
+        def close():
+            if self.controller.active and self.controller.job_id == job_id:
+                self.stop()
+                return
+            self._close_tool_scope_dialog()
+            if previous_grab is not None and previous_grab.winfo_exists() and not self._closing:
+                previous_grab.grab_set()
+
+        self._wp_scan = _WpScan(job_id, owner, selection, dialog, status, stop, close)
+        dialog.protocol('WM_DELETE_WINDOW', close)
+        dialog.bind('<Escape>', lambda _event: (close(), 'break')[1])
+        dialog.grab_set()
+        stop.focus_set()
+        self.view.set_busy(True)
+
+    def _on_wp_scan_event(self, event, scan):
+        dialog = scan.dialog
+        if event['type'] != 'terminal':
+            if (event['type'] == 'login_required' and self._tool_scope_dialog is dialog
+                    and not scan.stop.instate(['disabled'])):
+                scan.status.set(copy_text('wp_picker.login'))
+            return
+        self._wp_scan = None
+        result = self.controller.take_my_cases_result()
+        self.view.render(self._ui_state, active=False)
+        if self._tool_scope_dialog is not dialog or self._closing:
+            return
+        if event['status'] == 'CANCELLED' or scan.stop.instate(['disabled']):
+            scan.close()
+            return
+        message = _wp_picker_result_message(event['status'], result, scan.selection)
+        if message is not None:
+            scan.status.set(copy_text(message))
+            scan.stop.configure(text=copy_text('tools.close'), command=scan.close)
+            scan.stop.state(['!disabled'])
+            return
+        for widget in dialog.winfo_children():
+            widget.destroy()
+
+        def decide(option):
+            if (self._tool_scope_dialog is not dialog or self.controller.active
+                    or self.controller.job_id != scan.job_id or self._closing or self._disposed):
+                return
+            scan.close()
+            if option is not None and scan.owner.winfo_exists():
+                scan.owner.apply_case_selection(option)
+
+        help_text = copy_text(
+            'wp_picker.help_audit' if scan.selection == 'audit_program' else 'wp_picker.help_kkp')
+        self._populate_wp_picker(dialog, result['rows'], help_text, decide)
+
+
+def _wp_picker_result_message(status, result, selection):
+    if result is None or status not in ('COMPLETE', 'PARTIAL'):
+        return 'wp_picker.error'
+    if status == 'PARTIAL' or result['partial']:
+        return 'wp_picker.partial'
+    if not result['rows']:
+        return 'wp_picker.empty_audit' if selection == 'audit_program' else 'wp_picker.empty'
+    return None
 
 
 class _KkpEwsUploadConfirmMixin:
@@ -1827,6 +1949,10 @@ class _MyCasesMixin:
         self.view.set_busy(True)
 
     def _on_my_cases_event(self, event):
+        scan = self._wp_scan
+        if scan is not None and event['job_id'] == scan.job_id:
+            self._on_wp_scan_event(event, scan)
+            return
         if event['type'] == 'login_required':
             self.view.show_my_cases('login')
         if event['type'] != 'terminal':
@@ -1841,9 +1967,15 @@ class _MyCasesMixin:
         self.view.render(self._ui_state, active=False)
 
     def _stop_my_cases(self):
-        if self.controller.stop() is False:
+        stopped = self.controller.stop()
+        scan = self._wp_scan
+        if scan is not None:
+            scan.status.set(copy_text('wp_picker.stopping'))
+            scan.stop.state(['disabled'])
+        elif stopped is False:
             return False
-        self.view.show_my_cases('stopping')
+        else:
+            self.view.show_my_cases('stopping')
         self.view.set_busy(True, stopping=True)
         return True
 
@@ -2120,13 +2252,16 @@ class _LifecycleMixin:
                 self._close_interaction()
                 self.controller.close()
                 if getattr(self.controller, 'operation', '') == 'my_cases':
-                    self.view.show_my_cases('stopping')
+                    if self._wp_scan is None:
+                        self.view.show_my_cases('stopping')
                 else:
                     self._ui_state = mark_stopping(self._ui_state)
                 self.view.render(self._ui_state, active=self.controller.active)
             self.status.set(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
-            if not self.controller.active and self._ui_state.job_id == getattr(self.controller, 'job_id', None):
-                self.on_event({'job_id': self._ui_state.job_id, 'type': 'terminal', 'status': 'ERROR',
+            scan = self._wp_scan
+            job_id = scan.job_id if scan is not None else self._ui_state.job_id
+            if not self.controller.active and job_id == getattr(self.controller, 'job_id', None):
+                self.on_event({'job_id': job_id, 'type': 'terminal', 'status': 'ERROR',
                     'percent': min(99, self._ui_state.percent or 0), 'output': None,
                     'message': copy_text('main.poll.error')})
         if self._interaction is not None and not self._interaction_current(self._interaction):
@@ -2148,6 +2283,7 @@ class _LifecycleMixin:
         self._disposed = True
         self._cancel_merge_sedotan()
         self._close_tool_scope_dialog()
+        self._wp_scan = None
         self._close_resume()
         self._close_kkp()
         self._close_kkp(catalog_refresh=True)
@@ -2213,8 +2349,9 @@ class _LifecycleMixin:
             if not messagebox.askyesno(copy_text('main.dialog.title.hentikan.pekerjaan'), copy_text('main.dialog.body.hentikan.worker.milik.aplikasi.dan'),
                                        parent=self._kkp_catalog_dialog or self.root, default='no'):
                 return
-            self._close_audit_program()
             self._closing = True
+            if self._wp_scan is None:
+                self._close_audit_program()
             self.stop()
         else:
             self._close_interaction()
@@ -3244,7 +3381,7 @@ class App(
         _ResumePromptMixin,
         _SedotanMergeMixin,
         _KkpEwsMixin,
-        _KkpEwsCaseMixin,
+        _WpCaseMixin,
         _KkpEwsUploadMixin,
         _KkpEwsUploadConfirmMixin,
         _MyCasesMixin,
@@ -3273,6 +3410,7 @@ class App(
         self._result=None
         self._tools_dialog = None
         self._tool_scope_dialog = None
+        self._wp_scan = None
         self._tool_scope_trigger = None
         self._resume_dialog = None
         self._resume_prompted_job = None

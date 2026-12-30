@@ -6,7 +6,16 @@
 
 **Coretax KKP Generator is the explicit write exception.** Run creation batch from Tools in own worker with configured Satu Kemenkeu login and owned browser. Since owner-approved change of 14 Dec 2026, worker creates and reconciles rows only through Coretax working-paper API (`spt_desktop/kkp_api.py`); former click-based Membuat path, verifier tab, and grid scraping removed. Decision followed live read-only inspection and one owner-authorized live create.
 
-**Binding (`spt_desktop/kkp_browser.py`).** Authenticate before visiting exact operator-provided HTTPS Komponen yang Disematkan case route. Bind reviewed same-origin closing-conference working-paper iframe to same case UUID and component record; refuse other case, second iframe, or changed route. Wait up to 45 seconds for one exact visible and enabled **Buat Kertas Kerja** action in that iframe as ready evidence: accept reviewed ID and accessible name, or exact visible caption on native non-submit button outside form beside visible list grid. Refuse ambiguous candidates; show action-specific blocked message when not verified. Wait for unique visible reviewed overview grid on deletion so closed case can still report read-only refusal. Recheck case route and iframe binding before and after every API call. Log only fixed load-step timings and fixed refusal reasons.
+**Case selection.** **Pilih Wajib Pajak** lists active inspection cases from
+[Coretax Kasus Saya](desktop.md#generator-case-selection). Confirming a case
+sets the read-only `/case-management/id-ID/case-pinned-components/{case}` link
+from its `AggregateIdentifier`. Switching cases clears the prior preview and
+retry state. Selecting a case does not start a batch or authorize a write.
+
+At the minimum window size, the preview table stays visible beside the tax
+choices. The selected row's details are read-only and scroll independently.
+
+**Binding (`spt_desktop/kkp_browser.py`).** Authenticate before visiting the exact selected HTTPS Komponen yang Disematkan case route. Bind reviewed same-origin closing-conference working-paper iframe to same case UUID and component record; refuse other case, second iframe, or changed route. Wait up to 45 seconds for one exact visible and enabled **Buat Kertas Kerja** action in that iframe as ready evidence: accept reviewed ID and accessible name, or exact visible caption on native non-submit button outside form beside visible list grid. Refuse ambiguous candidates; show action-specific blocked message when not verified. Wait for unique visible reviewed overview grid on deletion so closed case can still report read-only refusal. Recheck case route and iframe binding before and after every API call. Log only fixed load-step timings and fixed refusal reasons.
 
 **API calls.** Run every call in bound iframe through one fixed page script limited to reviewed routes: `generalInformation/view`, reference data (`RETURN_SHEET_TYPE`, `WORKING_PAPER_TYPE`, `WORKING_PAPER_TYPE_TAX_OBJECT_TYPE`, and only requested `PERIOD` codes), `workingpaper/getByCase`, `casecontext/update` (only form's default `WORKING_PAPER_CONTEXT` when case lacks it), `workingpaper/create`, and `workingpaper/delete` for selected draft described below. Script reads same-origin session bearer token in page and computes Coretax `X-DGT-CODE` body checksum exactly as interceptor does (verified against live headers). Never let token reach Python, logs, files, or process arguments; missing or expiring session blocks before send. Permit no other Coretax API write.
 

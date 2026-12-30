@@ -80,6 +80,7 @@ _DYNAMIC_UI_KEYS = frozenset({
     'audit_program.error.duplicate',
     'audit_program.error.document', 'audit_program.error.size',
     'audit_program.error.text',
+    'wp_picker.empty', 'wp_picker.empty_audit', 'wp_picker.error', 'wp_picker.partial',
 })
 
 
