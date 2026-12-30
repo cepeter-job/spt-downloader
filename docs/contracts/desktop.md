@@ -215,6 +215,8 @@ hasil** at reference widths. Narrow windows stack the folder panel below the
 actions. The workspace body scrolls while the progress and Stop dock stays
 visible. **Upload KKP EWS** has a separate preparation panel that explains
 the send and confirmation steps.
+Source and frozen GUI self-tests check the wide and narrow placement and the
+visible Stop control during a synthetic job.
 
 New SPT, MPN and Faktur jobs receive the selected NPWP and year through the private
 worker start packet. KKP EWS keeps the separate **My Task** selection filtered

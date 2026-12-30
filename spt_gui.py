@@ -413,6 +413,25 @@ def _self_test_progress(app):
     require(app.percent.get() == '42%', "progress percentage rendered")
 
 
+def _self_test_workspace_layout(root, view):
+    last_download = view.kkp_ews_button
+    folder = view.folder_panel
+    stop = view.stop_button
+    for width in (900, 540):
+        root.geometry(f'{view.px(width)}x{view.px(390)}')
+        root.update()
+        require(folder.winfo_ismapped(), 'workspace results panel mapped')
+        if width == 900:
+            require(folder.winfo_rootx() > last_download.winfo_rootx() + last_download.winfo_width(),
+                    'workspace results beside download cards')
+        else:
+            require(folder.winfo_rooty() > last_download.winfo_rooty(),
+                    'compact workspace results below download cards')
+        require(stop.winfo_ismapped() and stop.instate(['!disabled']) and
+                stop.winfo_rooty() + stop.winfo_height() <= view.winfo_rooty() + view.winfo_height(),
+                'workspace Stop visible while working')
+
+
 def _self_test_workspace(root, folder):
     app = App(root, folder, controller=_SelfTestController(), design_b=True)
     view = app.view
@@ -435,6 +454,7 @@ def _self_test_workspace(root, folder):
                 'workspace scoped launch')
         require(view.case_picker.instate(['disabled']) and view.stop_button.instate(['!disabled']),
                 'workspace scope is locked and Stop is available')
+        _self_test_workspace_layout(root, view)
         app.controller.close()
         view.set_busy(False)
         generation = view.results_generation
@@ -452,6 +472,7 @@ def _self_test_workspace(root, folder):
         app._dispose()
         view.destroy()
         root.withdraw()
+        root.geometry('')
     return True
 
 
