@@ -11,10 +11,12 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout
 
 from . import diagnostics
+from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .controller import JobController, read_workspace_results
 from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
 from .job_maintenance import resumable_jobs
 from .kkp_catalog import load_catalog as load_kkp_catalog
+from .qt_audit_program import AuditProgramDialog
 from .qt_interactions import OverwriteDialog, RowPickerDialog, SelectionDialog, UploadDialog
 from .qt_kkp import KkpDialog
 from .qt_merge_sedotan import MergeSedotanDialog
@@ -35,7 +37,8 @@ class QtWorkspaceApp(WorkspaceWindow):
             'kkp_ews': lambda: self._prepare_ews(upload=False),
             'upload': lambda: self._prepare_ews(upload=True), 'resume': self._show_resume,
             'settings': self._show_settings,
-            'kkp': self._show_kkp, 'merge_sedotan': self._show_merge_sedotan,
+            'kkp': self._show_kkp, 'audit_program': self._show_audit_program,
+            'merge_sedotan': self._show_merge_sedotan,
             'stop': self.stop, 'open': lambda: self._use_folder(copy=False),
             'copy_path': lambda: self._use_folder(copy=True), 'logs': self._open_logs,
         }, self._change_scope)
@@ -181,6 +184,94 @@ class QtWorkspaceApp(WorkspaceWindow):
 
         dialog.finished.connect(finished)
         dialog.open()
+
+    def _show_audit_program(self):
+        if self.controller.active or self._tool_dialog is not None or self._closing:
+            return
+        scope = self.selection.scope
+        try:
+            dialog = AuditProgramDialog(
+                self, scope.year if scope is not None else date.today().year,
+                lambda: load_audit_program_catalog(self.workspace),
+                lambda: self._start_generator_case(dialog, 'audit_program'),
+                self._start_audit_program, self.stop)
+        except (KeyError, OSError, ValueError):
+            self.status.setText(copy_text('audit_program.error.catalog'))
+            return
+        self._cancel_resume_scan()
+        self._tool_dialog = dialog
+
+        def finished():
+            self._tool_dialog = None
+            dialog.deleteLater()
+            if dialog.close_workspace:
+                QTimer.singleShot(0, self.close)
+            else:
+                self.editor_buttons['audit_program'].setFocus()
+
+        dialog.finished.connect(finished)
+        dialog.open()
+
+    def _start_audit_program(self, url, message, **options):
+        if (self.controller.active or self._closing or self.interaction is not None
+                or not isinstance(self._tool_dialog, AuditProgramDialog)):
+            return False
+        try:
+            job_id = self.controller.start_audit_program(
+                url, self.preferences['browser'], self.preferences['headless'],
+                account=self.preferences['identifier'], **options)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return False
+        self._begin_job(job_id, message)
+        return True
+
+    def _audit_program_event(self, event):
+        dialog = self._tool_dialog
+        if not isinstance(dialog, AuditProgramDialog):
+            if self.controller.active:
+                self.stop()
+            return
+        kind = event['type']
+        stopping = self._closing or self._poll_failed or self.state.view_state == 'stopping'
+        if kind.endswith('_required') and kind != 'login_required':
+            if stopping or not self.controller.active:
+                return
+            request = kind.removesuffix('_required'), event.get('request_id')
+            if request in self._seen_requests:
+                return
+            self._seen_requests.add(request)
+            job_id = event['job_id']
+
+            def send(reply):
+                if (self._tool_dialog is not dialog or self.controller.job_id != job_id
+                        or self.state.view_state == 'stopping' or self._closing or self._poll_failed
+                        or not self.controller.active):
+                    return False
+                try:
+                    if self.controller.respond(*request, reply):
+                        return True
+                except (OSError, RuntimeError, ValueError):
+                    pass
+                self.stop()
+                return False
+
+            try:
+                dialog.present(request[0], self.controller.read_request(event), send)
+            except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+                self.stop()
+            return
+        if kind == 'terminal':
+            if self.controller.active or self.state.terminal_status:
+                return
+            self.state = replace(self.state, terminal_status=event['status'], percent=event['percent'])
+        elif stopping:
+            return
+        else:
+            self.state = reduce_export(self.state, event, controller_active=self.controller.active,
+                                       operation='audit_program')
+        message = event_display_message(event, 'audit_program')[:500]
+        dialog.update_job(event, message, closing=self._closing)
+        self._render_job(dialog.status.text())
 
     def _start_generator_case(self, owner, selection):
         if self.controller.active or self.interaction is not None or self._closing:
@@ -511,7 +602,12 @@ class QtWorkspaceApp(WorkspaceWindow):
             'kkp': 'kkp.stopping',
         }.get(self.controller.operation, 'main.status.menghentikan.unduhan.data.sementara.tetap')
         message = copy_text(key)
-        if self._generator_case is not None or isinstance(self._tool_dialog, KkpDialog):
+        if self._generator_case is not None:
+            self._tool_dialog.stopping(message)
+        elif isinstance(self._tool_dialog, AuditProgramDialog):
+            self._tool_dialog.stopping()
+            message = self._tool_dialog.status.text()
+        elif isinstance(self._tool_dialog, KkpDialog):
             self._tool_dialog.stopping(message)
         self._render_job(message)
 
@@ -521,6 +617,9 @@ class QtWorkspaceApp(WorkspaceWindow):
         kind, operation = event['type'], self.controller.operation
         if operation == 'kkp':
             self._kkp_event(event)
+            return
+        if operation == 'audit_program':
+            self._audit_program_event(event)
             return
         if operation == 'my_cases':
             if self._generator_case is not None:
@@ -708,7 +807,7 @@ class QtWorkspaceApp(WorkspaceWindow):
                 self._poll_failed = True
                 self._dismiss_interaction()
                 self.state = mark_stopping(self.state)
-                if isinstance(self._tool_dialog, KkpDialog):
+                if isinstance(self._tool_dialog, (AuditProgramDialog, KkpDialog)):
                     self._tool_dialog.stopping(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
                 self.controller.close()
             self._render_job(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
@@ -717,6 +816,10 @@ class QtWorkspaceApp(WorkspaceWindow):
 
     def closeEvent(self, event):
         if not self.controller.active:
+            if isinstance(self._tool_dialog, AuditProgramDialog) and not self._closing:
+                event.ignore()
+                self._tool_dialog.request_workspace_close()
+                return
             if isinstance(self._tool_dialog, SettingsDialog):
                 event.ignore()
                 self._tool_dialog.request_workspace_close()

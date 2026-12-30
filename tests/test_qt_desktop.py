@@ -629,9 +629,12 @@ def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, t
                        purpose=catalog['audit_purposes']['COMPLIANCE'], period_start='2025-01',
                        period_end='2025-12', working_papers=(paper,),
                        positions=(AuditPosition(paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01'),))
+    attachment = {'document_number': 'SYNTHETIC-1', 'filename': 'synthetic.pdf',
+                  'aggregate_id': '00000000-0000-4000-8000-0000000000a1', 'fingerprint': 'd' * 64}
     load_packet = {'step': 'loaded', 'draft': draft_to_record(draft, catalog=catalog),
-                   'digest': 'b' * 64, 'overlay': {}, 'catalog_digest': catalog_digest(catalog)}
-    post_packet = {'tin': '0000000000000000', 'taxpayer': 'Synthetic WP',
+                   'digest': 'b' * 64, 'overlay': {}, 'catalog_digest': catalog_digest(catalog),
+                   'lampirans': [attachment]}
+    post_packet = {'step': 'confirm_save', 'case_url': url, 'tin': '0000000000000000', 'taxpayer': 'Synthetic WP',
                    'diff': {'added': 0, 'removed': 0, 'changed': 0}}
 
     class Controller:
@@ -678,6 +681,12 @@ def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, t
         controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'COMPLETE', 'percent': 100})
         assert dialog.buttons['post'].isEnabled()
         dialog.prompt.accept()
+        dialog.sections.setCurrentRow(6)
+        table = dialog._tables['attachment']
+        table.selectRow(0)
+        dialog.buttons['delete_attachment'].click()
+        assert table.model().rowCount() == 0
+        assert len(controller.starts) == 1
         dialog.buttons['post'].click()
         assert controller.starts[-1] == (url, {'save': True, 'digest': 'b' * 64, 'overlay': {}})
         controller.callback({'type': 'audit_program_save_required', 'job_id': controller.job_id,
@@ -688,6 +697,19 @@ def test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent(qt, t
         assert 'Synthetic WP' in prompt.text()
         prompt.button(QMessageBox.StandardButton.No).click()
         assert controller.replies[-1] == ('audit_program_save', 'c' * 32, {'confirm': False})
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'CANCELLED', 'percent': 50})
+        dialog.buttons['post'].click()
+        controller.callback({'type': 'audit_program_save_required', 'job_id': controller.job_id,
+                             'request_id': 'e' * 32})
+        dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+        assert controller.replies[-1] == ('audit_program_save', 'e' * 32, {
+            'confirm': True, 'draft': draft_to_record(draft, catalog=catalog),
+            'catalog_digest': catalog_digest(catalog), 'lampiran_deletions': [attachment],
+        })
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'PARTIAL', 'percent': 90})
+        assert not dialog.buttons['post'].isEnabled()
     finally:
         controller.active = False
         window.close()

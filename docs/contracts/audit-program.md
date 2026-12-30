@@ -805,6 +805,14 @@ back through the reviewed form-load path.
 
 ## UI and tests
 
+The opt-in Qt workspace opens the same seven-section editor using the verified
+case picker and the existing controller. It stages a private load receipt and
+opens editing only after the controller reports `COMPLETE`. Simpan and
+Lampiran previews require a separate, default-No decision; an attachment
+deletion changes only the local list until the operator confirms a Simpan
+preview that includes it. The two desktop editors share preview text and
+upload field validation.
+
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
