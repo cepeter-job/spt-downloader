@@ -19,6 +19,7 @@ Integration, acceptance and backlog status as of 25 December 2026: [project snap
 | --- | --- | --- |
 | Setup, tests and build | [Development](pengembangan.md) | PR/runner flow, Windows/Linux command reference, test layers, build and review. |
 | Finding the function to change | [Code map](peta-kode.md) | CLI/desktop flows, data owners, key functions and related tests. |
+| Remaining API-first gaps | [API-first capture gaps](api-first-gaps.md) | Passive-only Masa endpoints, unreviewed Corporate projections and the test outcome table for issue #662. |
 | Versions and dependencies | [Python policy](python-314.md) | Production pins, lock, worker migration and rollback limits; not a setup copy. |
 | Backend contracts | [Architecture](arsitektur.md) | Scope, read access, processes, value sources, Excel/PDF and publication. |
 | Preparing an Audit Program | [Audit Program Generator](audit-program-generator.md) | Workpaper, item and description options, live Coretax load, reference catalog sync, local draft saving, and confirmed posting to Coretax. |
