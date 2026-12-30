@@ -11,7 +11,8 @@ import threading
 import coretax
 from coretax_exporter import validate_scope
 from coretax_json import validate_detail_source
-from coretax_browser import (CaptureCancelled, CoretaxLanguageMismatch, PortalAccessBlocked, TaxpayerSearchTimeout,
+from coretax_browser import (CaptureCancelled, CoretaxLanguageMismatch, PortalAccessBlocked,
+                             SessionExpiring, TaxpayerSearchTimeout,
                              bind_mpn_taxpayer,
                              collect_inventory, collect_details, _atomic_checkpoint)
 from coretax_resume import persist_selection
@@ -240,7 +241,8 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         progress.finished(bool(run['complete']),final)
         return 0 if run['complete'] else 2
     except CaptureCancelled as error:
-        blocked = isinstance(error, PortalAccessBlocked)
+        blocked = isinstance(error, (PortalAccessBlocked, SessionExpiring))
+        expired = isinstance(error, SessionExpiring)
         status = 'BLOCKED' if blocked else 'CANCELLED'
         diagnostics.record('operation.failed' if blocked else 'operation.cancelled',
                            job_id=job_id, error=error, status=status,
@@ -248,9 +250,11 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
         if run is not None and folder is not None:
             run['complete']=False
             run.setdefault('errors',[]).append({
-                'object': 'Portal access' if blocked else 'Cancellation',
-                'message': ('Portal access blocked; capture is PARTIAL' if blocked
-                            else 'User stopped the job; capture is PARTIAL')})
+                'object': ('Session expiry' if expired
+                           else 'Portal access' if blocked else 'Cancellation'),
+                'message': ('Session token expired; capture is PARTIAL' if expired
+                            else 'Portal access blocked; capture is PARTIAL'
+                            if blocked else 'User stopped the job; capture is PARTIAL')})
             try:
                 _atomic_checkpoint(folder/'run.json',run)
             except RunJsonTooLarge as checkpoint_error:
@@ -261,8 +265,10 @@ def run_job(npwp, year, root, job_id, browser, headless, emit, cancelled, *, req
                 diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
                                    error=checkpoint_error, status=status)
         progress.finished(False,None,status=status,
-                          message=(PortalAccessBlocked.public_message if blocked else
-                                   'Dihentikan. Checkpoint lokal tetap tersedia; tidak ada hasil COMPLETE.'))
+                          message=(SessionExpiring.public_message if expired else
+                                   PortalAccessBlocked.public_message if blocked else
+                                   'Dihentikan. Checkpoint lokal tetap tersedia; tidak ada hasil COMPLETE.'),
+                          **({'message_code': 'session_expiring'} if expired else {}))
         return 3 if blocked else 4
     except ConsentTimeout as error:
         # No publication without affirmative consent. A 10-minute prompt

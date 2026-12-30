@@ -15,6 +15,11 @@ _NATIVE_PAGE_SIZE = 10
 _NATIVE_MAX_PAGES = 500
 _NATIVE_CAPTURE_SECONDS = 180
 _NATIVE_REQUEST_MS = 8000
+# Larger rows-per-page values are probed once after the seed verifies and are
+# used only when the reply keeps the seed rows and the paged total. Small
+# grids keep the observed size so a single request is already sufficient.
+_NATIVE_PROBE_SIZES = (100, 50)
+_NATIVE_PROBE_MIN_TOTAL = 100
 
 # ECMAScript WhiteSpace + LineTerminator, exactly the \s set used by
 # coretax_browser.CELL_JS. Python \s also accepts U+0085 and U+001C..001F
@@ -39,17 +44,52 @@ def _payload(raw):
     return envelope['Payload']
 
 
-def native_l3b_plan(query, total, return_id, period_year, max_pages):
+def native_l3b_plan(query, total, return_id, period_year, max_pages,
+                    page_size=_NATIVE_PAGE_SIZE):
     """Derive only First from a uniquely observed native first-page request."""
-    if (not _grid_request(query, return_id, period_year)
+    if (page_size not in (_NATIVE_PAGE_SIZE, *_NATIVE_PROBE_SIZES)
+            or not _grid_request(query, return_id, period_year)
             or query['First'] != 0 or query['Rows'] != _NATIVE_PAGE_SIZE
             or type(total) is not int or not 0 <= total <= 100000
             or type(max_pages) is not int or max_pages <= 0):
         return None
-    offsets = range(0, max(total, 1), _NATIVE_PAGE_SIZE)
+    offsets = range(0, max(total, 1), page_size)
     if len(offsets) > min(max_pages, _NATIVE_MAX_PAGES):
         return None
-    return [{**query, 'First': offset} for offset in offsets]
+    return [{**query, 'First': offset, 'Rows': page_size} for offset in offsets]
+
+
+def native_l3b_probe_query(query, return_id, period_year, page_size):
+    """Return the one larger-page read for a verified seed, or None."""
+    if (page_size not in _NATIVE_PROBE_SIZES
+            or not _grid_request(query, return_id, period_year)
+            or query['First'] != 0 or query['Rows'] != _NATIVE_PAGE_SIZE):
+        return None
+    return {**query, 'First': 0, 'Rows': page_size}
+
+
+def native_l3b_probe_matches(probe, seed_query, seed, total, return_id, period_year, page_size):
+    """True only when a probe reply is a native page whose first rows equal the seed."""
+    query = native_l3b_probe_query(seed_query, return_id, period_year, page_size)
+    if query is None:
+        return False
+    try:
+        payload = _payload(probe)
+    except _UnsupportedMetadata:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    try:
+        if _l3_integer(payload.get('TotalRecords')) != total:
+            return False
+    except _UnsupportedMetadata:
+        return False
+    rows, seed_rows = payload.get('Data'), _payload(seed)['Data']
+    if not isinstance(rows, list) or not isinstance(seed_rows, list):
+        return False
+    if len(rows) != min(page_size, total) or rows[:len(seed_rows)] != seed_rows:
+        return False
+    return True
 
 
 def native_l3b_rows(raw, query, total, labels, seen, last_date):
