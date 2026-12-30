@@ -303,3 +303,27 @@ def test_worker_l3b_attachment_progress_requires_explicit_pilot(monkeypatch, tmp
     # Late producer progress after terminal cannot emit another event.
     captured['on_attachment_progress']('L3-B', 2, 3, None, mode='direct_api')
     assert [e for e in emitted if 'attachment' in e] == [event]
+
+
+def test_session_expiry_blocks_job_with_relogin_message_not_user_stop(monkeypatch, tmp_path):
+    """SessionExpiring is a blocked/relogin outcome (exit 3), never user Stop (exit 4)."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from spt_desktop import worker
+
+    emitted, closed = [], []
+    monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))
+    context = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr(worker, 'authenticate_owned', lambda *args: (context, object()))
+
+    def inventory(*args, **kwargs):
+        raise capture.SessionExpiring()
+
+    monkeypatch.setattr(worker, 'collect_inventory', inventory)
+    assert worker.run_job('0000000000000001', 2025, tmp_path, 'fixture-expiry',
+                          'msedge', True, emitted.append, lambda: False) == 3
+    assert closed == [True]
+    assert emitted[-1]['status'] == 'BLOCKED'
+    assert emitted[-1]['message'] == capture.SessionExpiring.public_message
+    assert emitted[-1]['message_code'] == 'session_expiring'
+    assert not (tmp_path / 'jobs' / 'fixture-expiry' / 'run.json').exists()

@@ -1350,6 +1350,78 @@ def _reacquire_reference_observations(page, capture, urls, check_cancel):
     return capture.request_observations()
 
 
+def _l3b_probe_shaped(q):
+    return (type(q.get('Rows')) is int and q['Rows'] in (100, 50) and q.get('First') == 0)
+
+
+def _l3b_collect_probe_receipts(receipts):
+    """Split exact owned probe receipts into rejected queries and the adopted query.
+
+    Only receipt-backed outcomes count: adopted is True for the adopted probe,
+    False for a recorded failed attempt. Shape alone never establishes rejection.
+    """
+    rejected, adopted_query = [], None
+    if isinstance(receipts, list):
+        for receipt in receipts:
+            if not isinstance(receipt, dict):
+                continue
+            query = receipt.get('query')
+            if not isinstance(query, dict) or not _l3b_probe_shaped(query):
+                continue
+            if receipt.get('adopted') is True:
+                adopted_query = query
+            elif receipt.get('adopted') is False:
+                rejected.append(query)
+    return rejected, adopted_query
+
+
+def _l3b_initialization_proof(requests, sequences, adopted=None, receipts=None):
+    """Separate adopted pages, rejected probes and legacy initialization.
+
+    Rejection is never inferred from request shape: only exact owned probe
+    receipts recorded by the capture (dispatched attempt with a failed
+    outcome) become rejected probes, and adoption comes from the recorded
+    adopted receipt. Without receipts a probe-shaped read stays legacy
+    initialization evidence and the projection fails closed on its invalid
+    packet, so a failed probe can never be misread as a canonical plan, an
+    explicit dependency, or a validation bypass."""
+    seed = next((q for q in requests if q.get('Rows') == 10 and q.get('First') == 0), None)
+    non10 = [q for q in requests if q.get('Rows') != 10]
+    if seed is None:
+        return {'pagination_initialization': non10}
+
+    def seq(q):
+        return sequences[json.dumps(q, sort_keys=True)]
+
+    rejected, adopted_query = _l3b_collect_probe_receipts(receipts)
+    if adopted_query is None and isinstance(adopted, dict):
+        adopted_query = adopted
+    observed_keys = {json.dumps(q, sort_keys=True) for q in requests}
+    seed_sequence = seq(seed)
+    rejected = [q for q in rejected
+                if json.dumps(q, sort_keys=True) in observed_keys
+                and json.dumps(q, sort_keys=True) in sequences
+                and seq(q) > seed_sequence]
+    adopted_key = json.dumps(adopted_query, sort_keys=True) if isinstance(adopted_query, dict) else None
+    if adopted_key is not None and any(json.dumps(q, sort_keys=True) == adopted_key for q in non10):
+        size = adopted_query['Rows']
+        pages = sorted((q for q in non10 if q.get('Rows') == size), key=lambda q: q.get('First'))
+        others = [q for q in non10 if q.get('Rows') != size]
+        if (all(type(q.get('First')) is int and q['First'] == index * size
+                for index, q in enumerate(pages))
+                and all(seq(q) > seed_sequence for q in pages)):
+            rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
+            if not any(json.dumps(q, sort_keys=True) not in rejected_keys for q in others):
+                return {'pagination_initialization': [seed], 'rejected_probes': rejected}
+        # An adopted plan contradicted by the observed inventory stays
+        # fail-closed: the legacy shape below is refused by the partition.
+        return {'pagination_initialization': non10, 'rejected_probes': []}
+    rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
+    return {'pagination_initialization': [q for q in non10
+                                          if json.dumps(q, sort_keys=True) not in rejected_keys],
+            'rejected_probes': rejected}
+
+
 def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *, reason_out=None):
     """Inspect source providers/structure and turn only the owned B paginator."""
     from coretax_browser import _check_cancel, CORPORATE_STRUCTURE_JS
@@ -1449,6 +1521,7 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         elif observed_tables != tables:
             return refuse('stable_table_metadata')
     requests, seen, footer = [], set(), False
+    sequences = {}
     observations = capture.request_observations()
     for item in observations:
         if item['method'] != 'POST' or item['url'] not in (CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL):
@@ -1468,6 +1541,7 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         key = json.dumps(request, sort_keys=True)
         if key not in seen:
             requests.append(request)
+            sequences[key] = item['sequence']
             seen.add(key)
     if not requests or not footer:
         return refuse('grid_or_footer_missing')
@@ -1475,12 +1549,12 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
     observations = _reacquire_reference_observations(
         page, capture, list(CORPORATE_L3_REFERENCE_URLS.values()), check_cancel)
     for url in CORPORATE_L3_REFERENCE_URLS.values():
-        sequences = [item['sequence'] for item in observations
+        reference_sequences = [item['sequence'] for item in observations
             if item['url'] == url and item['method'] == 'GET' and item.get('request_json') is None
             and item.get('status') in (None, 200)]
-        if not sequences:
+        if not reference_sequences:
             return refuse('reference_request')
-        references.append({'endpoint': url, 'method': 'GET', 'sequences': sequences})
+        references.append({'endpoint': url, 'method': 'GET', 'sequences': reference_sequences})
     environment = page.evaluate('() => ({locale:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})')
     _check_cancel(check_cancel)
     if capture.observe_component_lifetime(check_cancel=check_cancel) is None:
@@ -1492,7 +1566,9 @@ def _observe_l3(page, form, capture, digest, record, max_pages, check_cancel, *,
         'projection': {'kind': 'corporate-l3-v1', 'builds': {cit_url: digest,
             main_url: main_digest, vendor_url: vendor_digest}, 'route': page.url,
               **environment, 'tables': tables, 'references': references,
-              **({'pagination_initialization': [q for q in requests if q.get('Rows') != 10]}
+              **(_l3b_initialization_proof(requests, sequences,
+                  getattr(capture, '_l3b_adopted_probe', None),
+                  getattr(capture, '_l3b_probe_receipts', None))
                  if getattr(capture, 'l3b_api_first', False)
                  and any(q.get('Rows') != 10 for q in requests) else {}),
               **({'standalone_layout': 'overseas-controls-v1'} if standalone else {})}}

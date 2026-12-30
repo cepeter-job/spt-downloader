@@ -48,8 +48,17 @@ showing verified taxpayer/year scope and file list before any POST, and
 **Merge Sedotan SPT** takes a local download folder and a new workbook destination.
 The owned worker uses the bundled WP/Pemeriksa template and reads and writes workbooks
 off the Tk thread without opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-spt).
-The worker reports whether it published with or without verified MPN. Both successful
-outcomes can open the workbook on **Yes**. An unusable MPN produces a separate error.
+An existing destination requires explicit default-no overwrite confirmation showing its
+file and folder. The worker verifies the consented file digest and identity, refuses a missing
+or changed consented destination, refuses resume, MPN, and `SPT_*.xlsx` source workbooks even
+with consent, and uses exclusive guarded recovery plus a private journal for an authorized
+replaced file. Failed rollback moves the replacement to a journaled private slot and restores
+the old output. Rollback and restart recovery hold the verified old output through cleanup
+or retain the staged replacement and journal when custody cannot be verified. Lost backup
+custody leaves a recoverable workbook, and conflicts fail closed. The worker reports whether
+it published with or without verified MPN. Both successful outcomes can open the workbook
+on **Yes**. An unusable MPN
+produces a separate error.
 SPT PPh 21 matches exactly PPh Pasal 21/26; SPT Unifikasi matches exactly
 PPh Unifikasi (case-insensitive full captions). Both independently combine
 with PPN and the latest-model modifier. Rank the whole
@@ -64,6 +73,57 @@ unknown models invalidate automatic ranking for their group and require manual
 selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
+
+**Lanjutkan unduhan** resumes an interrupted desktop export from its private job
+folder. The picker scan runs off the Tk thread with candidate, byte and time
+budgets and generation-checked delivery; each listed row carries a private
+source identity (folder object and inventory/selection digests, scope, detail
+source and selected IDs) that the worker revalidates under custody before any
+browser launch, refusing drift with zero browser or publication. The worker
+`--resume-job` path independently admits only an incomplete, unsealed,
+desktop-scope source with no publication recovery, holds source custody
+through capture and publication, reuses the saved hash-bound selection and
+its saved `detail_source` without a new selection dialog, skips inventory
+collection and the completion seal, and keeps the existing publication and
+overwrite-consent gates unchanged. Only desktop job folders with
+`inventory.json`, `selection.json` and a readable `run.json` whose
+`complete` is not `True` qualify; the picker lists them newest-first with
+NPWP, tax year, detail source and selected count. Every export path —
+including a fresh export before its job folder exists — acquires an exclusive
+filesystem-backed source fence keyed by the resolved workspace and validated
+job identifier, held through capture, publication and terminal emission.
+The fence canonicalizes the validated job identifier (ASCII casefold on the
+case-insensitive Windows filesystem) and hashes it into one of a fixed number
+of stable slot files under `.spt-source-locks/` outside the enumerated `jobs/`
+tree, so alternate-case aliases share one fence and lifetime tombstones cannot
+accumulate there; slot collisions refuse safely as busy. Native Windows holds a slot with a deny-all-sharing handle
+valid across processes and logon sessions on that filesystem, portable
+platforms hold a non-blocking `flock`, and access refusal fails closed.
+Legacy `.spt-resume-*.lock` entries inside `jobs/` are ignored without
+consuming the accepted-job bound while raw enumeration remains separately
+bounded. Resume admission also checks
+completion/seal/recovery under the fence, holds the source directory and the
+inventory/selection file handles through capture and publication (native
+Windows sharing denial blocks concurrent manifest swaps), rechecks held
+manifest state and bytes as a refusal before publication, and releases
+best-effort with diagnostics after the terminal outcome. Manual
+incomplete-job deletion acquires the same per-job fence and rejects a busy
+source as `active_resume`; separate-process tests cover fresh-export,
+resume and deletion contention. Fresh-export selection attestation is
+certified from the persisted inventory and selection under one custody
+boundary against the approved run (selected IDs, source mode, scope,
+inventory digest and record identities); a post-persistence swap is refused
+and never certified. The scanner reads inventory/selection in bounded chunks
+and polls cancellation/deadline within reads, decoding and run streaming;
+replacement scans cancel the prior token before launch. A fresh export
+certifies its persisted selection identity to the GUI; after an export job
+ends `PARTIAL` with a resumable checkpoint, the GUI may offer one
+operator-confirmed resume prompt only when the rescan reproduces that exact
+certified identity (same job, scope, source mode and selected IDs) or the
+picker identity for a resumed job. It is never automatic, never repeats
+for the same job id, and never appears for `CANCELLED`, `BLOCKED` or `ERROR`
+terminals. Drifted identity suppresses the prompt; explicit picker selection
+remains available. Stop remains honored and no silent auto-retry exists.
 
 Audit Program Generator opens a nontransient Tk window for local drafts. The
 editor validates the Case Flow link and saves/opens version-1 JSON files. The
@@ -115,6 +175,34 @@ or recovery decoupling; filesystem, source and completion gates are unchanged.
 - Saved credentials belong only to Windows Credential Manager and exact approved origins. Never print fill exceptions, inherit Playwright credential-debug flags, guess login actions or click generic form-submit controls. Require inspected sign-in intent and no unknown challenge/fields; otherwise manual visible login. No MFA/CAPTCHA bypass.
 - Application-owned CLI and desktop download contexts explicitly use browser locale `id-ID` and timezone `Asia/Jakarta`, matching the reviewed Indonesian display/date consumers. Keep service workers blocked and native observer environment checks strict. External reused browsers retain their own environment and unsupported environments use explicit whole-record DOM fallback; never infer the browser locale from the workstation or portal URL.
 - Exercise both source and frozen GUI self-tests without real accounts. The Windows CI artifact must be read back by exact run/commit/artifact ID before reporting build success. Do not include private diagnostic logs or local test tax output in artifacts. Preserve source-level COMPLETE/PARTIAL checks and relative Excel links when staging/publishing to Known Folder Downloads.
+
+### Output folder setting
+
+**Pengaturan → Folder Penyimpanan** chooses an existing desktop results folder.
+New and older settings without an override use Windows Known Folder Downloads.
+**Gunakan Downloads** clears the override when saved. Changing the setting
+does not move results or change private workspace storage. The Settings
+dialog keeps the account fields and action buttons visible alongside the new
+folder controls.
+
+The controller resolves the selected root, including the Downloads default,
+and captures its directory identity and each ancestor's identity. Jobs that
+publish to that root receive the snapshot in the private start message.
+An SPT continuation uses the current authorized results folder and retains
+its original private checkpoint folder.
+The Windows worker holds that authorized directory chain during
+result reads, overwrite and upload consent, and publication. Terminal checking
+reacquires the same identities. A missing or replaced directory blocks access
+to local results. For an EWS upload already dispatched, invalid local storage
+withholds the folder link and preserves the remote outcome and retry caution.
+A later change
+to the Downloads Known Folder does not redirect an authorized job. The start
+message is bounded to 32 KiB of UTF-8 before spawning. Settings refuses reparse
+points and folders that overlap the private workspace. Automatic cache pruning
+still uses Windows Downloads only.
+Storage validation and guard failures retain sanitized exception categories and
+numeric OS error codes in local diagnostics. GUI errors omit paths and raw
+exception text.
 
 ### Coretax case panel
 

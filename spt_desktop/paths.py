@@ -1,11 +1,16 @@
 """Resolve Windows user folders without assuming where Downloads lives."""
+from contextlib import contextmanager
 import ctypes
 import ctypes.wintypes as wintypes
+import json
 from pathlib import Path
 import re
 import stat
 import sys
 import uuid
+
+from . import diagnostics
+from .output_windows import DirectoryGuard
 
 DOWNLOADS = '374DE290-123F-4565-9164-39C4925E467B'
 LOCAL_APP_DATA = 'F1B32785-6FBA-4FCF-9D55-7B8E7F157091'
@@ -61,6 +66,7 @@ def _ews_directory(path):
     if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
             or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError('Invalid EWS output directory')
+    return info
 
 
 def kkp_ews_taxpayer(downloads: Path, selected: str | Path, *, allow_missing=False) -> Path:
@@ -205,6 +211,108 @@ def workspace_root() -> Path:
 
 def downloads_folder() -> Path:
     return _known_folder(DOWNLOADS)
+
+
+class StorageFolderError(ValueError):
+    """A saved or selected desktop output folder cannot be used."""
+
+
+def _storage_error(message, error):
+    if not isinstance(error, StorageFolderError):
+        diagnostics.record('operation.failed', level='WARNING', error=error,
+                           reason='storage_folder_unavailable')
+    return StorageFolderError(message)
+
+
+def validate_storage_folder(value: str, workspace: Path | None = None) -> Path:
+    """Require an existing directory outside the private workspace."""
+    message = 'Folder penyimpanan harus berupa folder yang tersedia dan bukan folder data privat.'
+    if (not isinstance(value, str) or not value or len(value) > 1024
+            or any(ord(char) < 32 for char in value)):
+        raise StorageFolderError(message)
+    path = Path(value)
+    if not path.is_absolute() or '..' in path.parts:
+        raise StorageFolderError(message)
+    try:
+        for component in (path, *path.parents):
+            _ews_directory(component)
+        if workspace is not None:
+            private = Path(workspace).resolve()
+            resolved = path.resolve(strict=True)
+            if resolved.is_relative_to(private) or private.is_relative_to(resolved):
+                raise StorageFolderError(message)
+    except (OSError, ValueError) as error:
+        raise _storage_error(message, error) from None
+    return path
+
+
+def configured_storage_folder(workspace: Path) -> Path | None:
+    """Read the local override. A missing setting uses Windows Downloads."""
+    try:
+        with (Path(workspace) / 'preferences.json').open(encoding='utf-8') as file:
+            preferences = json.load(file)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise _storage_error('Pengaturan folder penyimpanan tidak dapat dibaca.', error) from None
+    if not isinstance(preferences, dict):
+        raise StorageFolderError('Pengaturan folder penyimpanan tidak dapat dibaca.')
+    value = preferences.get('storage_folder', '')
+    return None if value == '' else validate_storage_folder(value, workspace)
+
+
+def _storage_identities(path: Path) -> list[list[int]]:
+    identities = []
+    for component in (path, *path.parents):
+        info = _ews_directory(component)
+        if not info.st_ino:
+            raise StorageFolderError('Folder penyimpanan tidak dapat diverifikasi.')
+        identities.append([info.st_dev, info.st_ino])
+    return identities
+
+
+def snapshot_storage_folder(workspace, default):
+    """Pin the selected root and its ancestors before the worker starts."""
+    try:
+        path = configured_storage_folder(workspace)
+        if path is None:
+            path = validate_storage_folder(str(default()), workspace)
+        return {'path': str(path), 'identities': _storage_identities(path)}
+    except (OSError, ValueError) as error:
+        raise _storage_error('Folder penyimpanan tidak tersedia. Periksa Pengaturan.', error) from None
+
+
+def publication_folder(workspace, override, default):
+    """Recheck a captured output root at the publication boundary."""
+    if isinstance(override, dict):
+        message = 'Folder penyimpanan berubah sejak pekerjaan dimulai.'
+        try:
+            if set(override) != {'path', 'identities'}:
+                raise ValueError('Invalid storage snapshot')
+            path = validate_storage_folder(override['path'], workspace)
+            if _storage_identities(path) == override['identities']:
+                return path
+        except (OSError, ValueError) as error:
+            raise _storage_error(message, error) from None
+        raise StorageFolderError(message)
+    return default() if override is None else validate_storage_folder(
+        str(override) if isinstance(override, Path) else override, workspace)
+
+
+@contextmanager
+def held_storage_folder(workspace, snapshot, default):
+    """Keep the authorized directory chain open across the caller's I/O."""
+    path = publication_folder(workspace, snapshot, default)
+    if not isinstance(snapshot, dict):
+        yield path
+        return
+    identities = dict(zip((path, *path.parents), map(tuple, snapshot['identities']), strict=True))
+    with DirectoryGuard() as guard:
+        try:
+            guard.include(identities)
+        except (OSError, ValueError) as error:
+            raise _storage_error('Folder penyimpanan berubah sejak pekerjaan dimulai.', error) from None
+        yield path
 
 
 def safe_taxpayer_name(name: str, max_length: int = 100) -> str:

@@ -35,7 +35,6 @@ UPLOAD_TYPE_CONFIG_ID = '732d2025-b914-408e-893a-6dcd57225201'
 UPLOAD_BUSINESS_PROCESS = 'AUDIT'
 UPLOAD_CLASSIFICATION = 'STANDARD'
 UPLOAD_LANGUAGE = 'id-ID'
-UPLOAD_SENDER = 'Auditor'
 UPLOAD_ORIGINALITY = 'Original'
 UPLOAD_ACTION = 'AddDocument'
 UPLOAD_EMPTY_GUID = '00000000-0000-0000-0000-000000000000'
@@ -45,6 +44,22 @@ UPLOAD_SUFFIXES = {
     '.doc': 'application/msword',
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 }
+UPLOAD_ACTION_DISPLAY = 'Add New Document'
+UPLOAD_CLASSIFICATION_DISPLAY = 'Biasa'
+UPLOAD_ORIGINALITY_OPTIONS = ('Original', 'Copy')
+UPLOAD_LANGUAGE_OPTIONS = (('Indonesia', 'id-ID'), ('English', 'en-EN'))
+UPLOAD_MONTH_OPTIONS = (
+    ('Januari', 'TD.00701'), ('Februari', 'TD.00702'), ('Maret', 'TD.00703'),
+    ('April', 'TD.00704'), ('Mei', 'TD.00705'), ('Juni', 'TD.00706'),
+    ('Juli', 'TD.00707'), ('Agustus', 'TD.00708'), ('September', 'TD.00709'),
+    ('Oktober', 'TD.00710'), ('November', 'TD.00711'), ('Desember', 'TD.00712'),
+)
+UPLOAD_FIELDS_KEYS = frozenset({
+    'document_no', 'document_date', 'receipt_date', 'subject', 'sender',
+    'originality', 'description', 'notes', 'tag', 'language', 'tax_year',
+    'tax_month',
+})
+_UPLOAD_ISO_DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 _CALL_MS = 30000
 _MAX_RESPONSE_CHARS = 16 * 1024 * 1024
 _GUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
@@ -236,6 +251,7 @@ _ATTACHMENT_ROW_KEYS = frozenset({'DocumentNumber', 'SupportingDocumentName'})
 _ATTACHMENT_ROW_ALLOWED_KEYS = _ATTACHMENT_ROW_KEYS | frozenset({
     'SupportingDocument', 'SupportingDocumentAggregateIdentifier',
 })
+_UPLOAD_RENAME_DOCUMENT_NUMBER = re.compile(r'DN[0-9]+')
 _EXTRA_ROW_KEYS = {
     'DetailTujuanTeknikDanProsedurPemeriksaans': _DETAIL_ROW_KEYS,
     'NamaBukuCatatanDanDokumenYangDipinjams': _BORROW_ROW_KEYS,
@@ -490,8 +506,83 @@ def _routing_binding_from_rows(rows, sub_process_id):
 
 
 def upload_date():
-    """Return the captured default WIB document/receipt date (DD-MM-YYYY)."""
-    return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime('%d-%m-%Y')
+    """Return the captured default WIB document/receipt date (ISO YYYY-MM-DD)."""
+    return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime('%Y-%m-%d')
+
+
+def _valid_upload_value(value, *, required=False):
+    if not isinstance(value, str) or len(value) > 512:
+        return False
+    if required and not value.strip():
+        return False
+    return not any(ord(ch) < 32 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value)
+
+
+def _valid_upload_date(value):
+    if not isinstance(value, str) or _UPLOAD_ISO_DATE.fullmatch(value) is None:
+        return False
+    try:
+        datetime.strptime(value, '%Y-%m-%d')
+    except ValueError:
+        return False
+    return True
+
+
+def _valid_upload_required(fields):
+    return (_valid_upload_value(fields.get('document_no'), required=True)
+            and _valid_upload_date(fields.get('document_date'))
+            and _valid_upload_date(fields.get('receipt_date'))
+            and _valid_upload_value(fields.get('subject'), required=True)
+            and _valid_upload_value(fields.get('sender'), required=True)
+            and all(_valid_upload_value(fields.get(key))
+                    for key in ('description', 'notes', 'tag')))
+
+
+def _valid_upload_tax(fields):
+    tax_year = fields.get('tax_year')
+    if tax_year != '' and (not isinstance(tax_year, str)
+                           or re.fullmatch(r'[0-9]{4}', tax_year) is None
+                           or not 1980 <= int(tax_year) <= datetime.now().year):
+        return False
+    return fields.get('tax_month') in {'', *(code for _, code in UPLOAD_MONTH_OPTIONS)}
+
+
+def valid_upload_fields(fields):
+    """Validate every operator-supplied Lampiran field without guessing keys."""
+    if not isinstance(fields, dict) or frozenset(fields) != UPLOAD_FIELDS_KEYS:
+        return False
+    if not all(isinstance(value, str) for value in fields.values()):
+        return False
+    return (_valid_upload_required(fields)
+            and fields['originality'] in UPLOAD_ORIGINALITY_OPTIONS
+            and fields['language'] in {code for _, code in UPLOAD_LANGUAGE_OPTIONS}
+            and _valid_upload_tax(fields))
+
+
+def _validated_upload_fields(document_number, date_text, upload_fields):
+    if upload_fields is None:
+        return _default_upload_fields(document_number, date_text)
+    if not valid_upload_fields(upload_fields):
+        raise AuditProgramRefused('upload_file')
+    return upload_fields
+
+
+def _default_upload_fields(document_number, date_text=None):
+    date_value = date_text if isinstance(date_text, str) else upload_date()
+    return {
+        'document_no': document_number,
+        'document_date': date_value,
+        'receipt_date': date_value,
+        'subject': UPLOAD_TYPE_TITLE,
+        'sender': document_number,
+        'originality': UPLOAD_ORIGINALITY,
+        'description': document_number,
+        'notes': document_number,
+        'tag': document_number,
+        'language': UPLOAD_LANGUAGE,
+        'tax_year': '',
+        'tax_month': '',
+    }
 
 
 def attachment_row(document_number, filename, aggregate_id):
@@ -504,68 +595,156 @@ def attachment_row(document_number, filename, aggregate_id):
     }
 
 
-def _upload_form_fields(case_id, filename, date_text):
-    # Exact field order of the served upload-document-form processToDMS.
-    # The modal's optional DocumentNo and taxpayer aggregate fields have no
-    # reviewed value in this workflow, so they are present but empty. The
-    # Lampirans row label travels only in the Simpan row.
+def _upload_form_fields(case_id, filename, fields):
+    # Exact field order of the served upload-document-form processToDMS, with
+    # values pinned by the reviewed live capture and operator form dialog.
     return [
         ['DocumentTypeName', UPLOAD_TYPE_CODE],
-        ['DocumentNo', ''],
-        ['DocumentDate', date_text],
-        ['DocumentSubject', UPLOAD_TYPE_TITLE],
-        ['DocumentOriginality', UPLOAD_ORIGINALITY],
-        ['DocumentDescription', ''],
+        ['DocumentNo', fields['document_no']],
+        ['DocumentDate', fields['document_date']],
+        ['DocumentSubject', fields['subject']],
+        ['DocumentOriginality', fields['originality']],
+        ['DocumentDescription', fields['description']],
         ['Recipient', ''],
-        ['DocumentTag', ''],
-        ['NotesAndComments', ''],
-        ['Language', UPLOAD_LANGUAGE],
-        ['DocumentReceiptDate', date_text],
+        ['DocumentTag', fields['tag']],
+        ['NotesAndComments', fields['notes']],
+        ['Language', fields['language']],
+        ['DocumentReceiptDate', fields['receipt_date']],
         ['IsTaxpayerDocument', 'false'],
         ['PicTinNik', ''],
         ['Action', UPLOAD_ACTION],
         ['RelatedDocumentAggregate', UPLOAD_EMPTY_GUID],
-        ['DocumentSender', UPLOAD_SENDER],
+        ['DocumentSender', fields['sender']],
         ['Classification', UPLOAD_CLASSIFICATION],
         ['IsPhysicalDocument', 'false'],
         ['PhysicalDocStatus', ''],
         ['UnitCode', ''],
-        ['File.DocumentNumber', ''],
+        ['File.DocumentNumber', fields['document_no']],
         ['File.FileName', filename],
         ['File.File', {'file': True}],
         ['File.VersionNumber', ''],
         ['CaseAggregateIdentifier', case_id],
         ['CaseNumber', ''],
         ['TaxType', ''],
-        ['TaxYear', ''],
-        ['TaxMonth', ''],
+        ['TaxYear', fields['tax_year']],
+        ['TaxMonth', fields['tax_month']],
         ['DocumentTypeConfigurationAggregateIdentifier', UPLOAD_TYPE_CONFIG_ID],
         ['TaxpayerAggregateIdentifier', ''],
     ]
 
 
-def _upload_payload_valid(payload, case_id, filename):
+def _upload_renamed_name(filename, document_number):
+    """Return the one admitted server-renamed basename, or None."""
+    if (not isinstance(document_number, str)
+            or _UPLOAD_RENAME_DOCUMENT_NUMBER.fullmatch(document_number) is None):
+        return None
+    stem, _, suffix = filename.rpartition('.')
+    return f'{stem}_{document_number}.{suffix}'
+
+
+def upload_row_name_matches(stored_name, filename):
+    """Match an existing Lampirans name against the selected original file.
+
+    The live server stores an upload as ``<stem>_<DocumentNumber>.<suffix>``
+    with a generated ``DN<digits>`` number (captured ``Temp0.pdf`` became
+    ``Temp0_DN20261798526918574448.pdf``). Only the exact original name or that
+    captured rename pattern count as the same file.
+    """
+    if not isinstance(stored_name, str):
+        return False
+    if stored_name == filename:
+        return True
+    stem, _, suffix = filename.rpartition('.')
+    pattern = (re.escape(stem) + '_' + _UPLOAD_RENAME_DOCUMENT_NUMBER.pattern
+               + re.escape('.' + suffix))
+    return re.fullmatch(pattern, stored_name) is not None
+
+
+def _upload_stored_name_valid(filename, document_number, name):
+    if (not isinstance(name, str) or not name.strip() or len(name) > 512
+            or '/' in name or '\\' in name or '\x00' in name
+            or any(ord(ch) < 32 for ch in name)):
+        return False
+    # The live response renames the stored file (captured `Temp0.pdf` became
+    # `Temp0_DN<generated>.pdf`). Admit only the original basename or that
+    # exact rename tied to the response DocumentNumber under the same grammar
+    # used by upload_row_name_matches.
+    return name == filename or name == _upload_renamed_name(filename, document_number)
+
+
+def _upload_payload_rejection(payload, case_id, filename, *,
+                              originality=UPLOAD_ORIGINALITY,
+                              language=UPLOAD_LANGUAGE):
+    """Return a fixed rejection reason for a malformed upload payload."""
     if type(payload) is not dict:
-        return False
-    if (payload.get('DocumentTypeCode') != UPLOAD_TYPE_CODE
-            or not _same_guid(payload.get('DocumentTypeConfigurationAggregateIdentifier'),
-                              UPLOAD_TYPE_CONFIG_ID)
-            or payload.get('BusinessProcess') != UPLOAD_BUSINESS_PROCESS
-            or payload.get('DocumentStatus') != 'APPROVED'
-            or payload.get('DocumentClassification') != UPLOAD_CLASSIFICATION
-            or payload.get('DocumentOriginality') != UPLOAD_ORIGINALITY
-            or payload.get('LanguageId') != UPLOAD_LANGUAGE
-            or payload.get('Version') != 1
-            or not _same_guid(payload.get('CaseAggregateIdentifier'), case_id)
-            or not isinstance(payload.get('AggregateIdentifier'), str)
-            or _GUID.fullmatch(payload['AggregateIdentifier']) is None
-            or payload.get('FileName') != filename):
-        return False
+        return 'payload'
+    scalar_fields = (
+        ('DocumentTypeCode', UPLOAD_TYPE_CODE, 'document_type'),
+        ('BusinessProcess', UPLOAD_BUSINESS_PROCESS, 'business_process'),
+        ('DocumentStatus', 'APPROVED', 'document_status'),
+        ('DocumentClassification', UPLOAD_CLASSIFICATION, 'document_classification'),
+        ('DocumentOriginality', originality, 'document_originality'),
+        ('LanguageId', language, 'language'),
+        ('Version', 1, 'version'),
+    )
+    for field, expected, reason in scalar_fields:
+        if payload.get(field) != expected:
+            return reason
+    if not _same_guid(payload.get('DocumentTypeConfigurationAggregateIdentifier'),
+                      UPLOAD_TYPE_CONFIG_ID):
+        return 'document_type_configuration'
+    if not _same_guid(payload.get('CaseAggregateIdentifier'), case_id):
+        return 'case_binding'
+    aggregate = payload.get('AggregateIdentifier')
+    if not isinstance(aggregate, str) or _GUID.fullmatch(aggregate) is None:
+        return 'aggregate_identifier'
+    # The live response renames the stored file (e.g. `Temp0_DN<generated>.pdf`);
+    # accept the original basename or the exact rename tied to DocumentNumber.
     number = payload.get('DocumentNumber')
-    return isinstance(number, str) and bool(number.strip()) and len(number) <= 512
+    if (not isinstance(number, str) or not number.strip() or len(number) > 512
+            or any(ord(ch) < 32 or ch in '/\\' for ch in number)):
+        return 'document_number'
+    if not _upload_stored_name_valid(filename, number, payload.get('FileName')):
+        return 'file_name'
+    return None
 
 
-def _upload_response_outcome(result, case_id, filename):
+def _upload_payload_valid(payload, case_id, filename, *, originality=UPLOAD_ORIGINALITY,
+                          language=UPLOAD_LANGUAGE):
+    return _upload_payload_rejection(
+        payload, case_id, filename, originality=originality, language=language) is None
+
+
+def _upload_response_rejection(result, case_id, filename, *,
+                               originality=UPLOAD_ORIGINALITY,
+                               language=UPLOAD_LANGUAGE):
+    """Return a fixed structural reason when an upload response is malformed."""
+    if not isinstance(result, dict):
+        return 'result'
+    if 'error' in result:
+        return None
+    status = result.get('status')
+    document = result.get('json')
+    if isinstance(document, dict) and document.get('IsSuccessful') is False:
+        return None
+    if status != 200:
+        return None
+    if not isinstance(document, dict):
+        return 'response'
+    if document.get('IsSuccessful') is not True:
+        return 'is_successful'
+    if document.get('ErrorCode') != 0:
+        return 'error_code'
+    if document.get('ErrorType') != 0:
+        return 'error_type'
+    return _upload_payload_rejection(
+        document.get('Payload'), case_id, filename,
+        originality=originality, language=language)
+
+
+def _upload_response_outcome(result, case_id, filename, *,
+                             originality=UPLOAD_ORIGINALITY,
+                             language=UPLOAD_LANGUAGE):
     if not isinstance(result, dict):
         return 'malformed', None, None
     if 'error' in result:
@@ -580,7 +759,8 @@ def _upload_response_outcome(result, case_id, filename):
             or document.get('ErrorType') != 0):
         return 'malformed', status, None
     payload = document.get('Payload')
-    if not _upload_payload_valid(payload, case_id, filename):
+    if not _upload_payload_valid(
+            payload, case_id, filename, originality=originality, language=language):
         return 'malformed', status, None
     return 'ok', status, {
         'AggregateIdentifier': payload['AggregateIdentifier'],
@@ -759,7 +939,8 @@ class AuditProgramApi(_AuditProgramReads):
         if view['document_version'] != 'Normal' or view['audit_purpose'] != 'COMPLIANCE':
             raise AuditProgramRefused('profile')
 
-    def upload(self, *, file_bytes, filename, document_number, date_text=None):
+    def upload(self, *, file_bytes, filename, document_number, date_text=None,
+               upload_fields=None):
         """Send at most one reviewed Lampiran multipart upload inside the bound iframe."""
         if (type(file_bytes) is not bytes or not file_bytes
                 or len(file_bytes) > UPLOAD_MAX_BYTES
@@ -772,6 +953,8 @@ class AuditProgramApi(_AuditProgramReads):
         if (not isinstance(document_number, str) or not document_number.strip()
                 or len(document_number) > 512 or '\x00' in document_number):
             raise AuditProgramRefused('upload_file')
+        upload_fields = _validated_upload_fields(
+            document_number, date_text, upload_fields)
         if self._routing is None or self._view is None:
             raise AuditProgramRefused('binding')
         if self.upload_attempted:
@@ -779,8 +962,7 @@ class AuditProgramApi(_AuditProgramReads):
         self.check_cancel()
         _guard(self.portal, self.check_cancel)
         self.upload_attempted = True
-        fields = _upload_form_fields(self.case_id, filename,
-                                     date_text if isinstance(date_text, str) else upload_date())
+        fields = _upload_form_fields(self.case_id, filename, upload_fields)
         request = {
             'origin': _ORIGIN, 'tokenPrefix': _SESSION_STORAGE_PREFIX,
             'path': UPLOAD_PATH, 'fileName': filename,
@@ -802,13 +984,22 @@ class AuditProgramApi(_AuditProgramReads):
         if isinstance(result, dict) and result.get('error') in ('file', 'request'):
             self.upload_attempted = False
             raise AuditProgramRefused('upload_request')
-        outcome, status, record = _upload_response_outcome(result, self.case_id, filename)
+        expected = {'originality': upload_fields['originality'],
+                    'language': upload_fields['language']}
+        outcome, status, record = _upload_response_outcome(
+            result, self.case_id, filename, **expected)
         if outcome in ('token', 'token_expired', 'origin'):
             self.upload_attempted = False
+        malformed = {'audit_program_upload_malformed_reason': reason} if (
+            outcome == 'malformed'
+            and (reason := _upload_response_rejection(
+                result, self.case_id, filename, **expected))
+            is not None) else {}
         diagnostics.record('audit_program.api_call', operation='audit_program',
                            audit_program_api_outcome=outcome,
                            audit_program_api_status=status if type(status) is int else None,
-                           duration_ms=(time.perf_counter() - started) * 1000)
+                           duration_ms=(time.perf_counter() - started) * 1000,
+                           **malformed)
         return outcome, record
 
     def save(self, payload):

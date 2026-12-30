@@ -1006,7 +1006,7 @@ def test_upload_uses_bound_write_transport_and_exact_captured_multipart_fields()
     portal = Portal(result=upload_response())
     api = ready_api(portal)
     assert api.upload(file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
-                      document_number='Nomor Uji', date_text='28-12-2026') == (
+                      document_number='Nomor Uji', date_text='2026-12-28') == (
         'ok', {'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
                'FileName': 'Lampiran Uji.pdf', 'DocumentNumber': 'DN-SYNTHETIC-1'})
     assert api.upload_attempted is True and api.dispatch_attempted is False
@@ -1019,17 +1019,18 @@ def test_upload_uses_bound_write_transport_and_exact_captured_multipart_fields()
     assert request['mimeType'] == 'application/pdf'
     assert request['fileBase64'] == base64.b64encode(b'%PDF synthetic').decode('ascii')
     assert request['fields'] == [
-        ['DocumentTypeName', 'AUD20053'], ['DocumentNo', ''],
-        ['DocumentDate', '28-12-2026'],
+        ['DocumentTypeName', 'AUD20053'], ['DocumentNo', 'Nomor Uji'],
+        ['DocumentDate', '2026-12-28'],
         ['DocumentSubject', '[AUD20053] Lampiran Pemberitahuan Pemeriksaan'],
-        ['DocumentOriginality', 'Original'], ['DocumentDescription', ''],
-        ['Recipient', ''], ['DocumentTag', ''], ['NotesAndComments', ''],
-        ['Language', 'id-ID'], ['DocumentReceiptDate', '28-12-2026'],
+        ['DocumentOriginality', 'Original'], ['DocumentDescription', 'Nomor Uji'],
+        ['Recipient', ''], ['DocumentTag', 'Nomor Uji'],
+        ['NotesAndComments', 'Nomor Uji'],
+        ['Language', 'id-ID'], ['DocumentReceiptDate', '2026-12-28'],
         ['IsTaxpayerDocument', 'false'], ['PicTinNik', ''], ['Action', 'AddDocument'],
         ['RelatedDocumentAggregate', '00000000-0000-0000-0000-000000000000'],
-        ['DocumentSender', 'Auditor'], ['Classification', 'STANDARD'],
+        ['DocumentSender', 'Nomor Uji'], ['Classification', 'STANDARD'],
         ['IsPhysicalDocument', 'false'], ['PhysicalDocStatus', ''], ['UnitCode', ''],
-        ['File.DocumentNumber', ''], ['File.FileName', 'Lampiran Uji.pdf'],
+        ['File.DocumentNumber', 'Nomor Uji'], ['File.FileName', 'Lampiran Uji.pdf'],
         ['File.File', {'file': True}], ['File.VersionNumber', ''],
         ['CaseAggregateIdentifier', CASE_ID], ['CaseNumber', ''], ['TaxType', ''],
         ['TaxYear', ''], ['TaxMonth', ''],
@@ -1038,6 +1039,77 @@ def test_upload_uses_bound_write_transport_and_exact_captured_multipart_fields()
         ['TaxpayerAggregateIdentifier', ''],
     ]
     assert api.save(payload()) == 'ok'  # the form save after upload stays available
+
+
+def test_upload_dialog_fields_map_exact_captured_multipart_values():
+    from spt_desktop.audit_program_api import UPLOAD_PATH
+
+    fields = {
+        'document_no': 'Nomor Dokumen Uji',
+        'document_date': '2026-12-29', 'receipt_date': '2026-12-30',
+        'subject': 'Perihal Uji', 'sender': 'Pengirim Uji',
+        'originality': 'Copy', 'description': 'Deskripsi Uji',
+        'notes': 'Catatan Uji', 'tag': 'Tag Uji', 'language': 'en-EN',
+        'tax_year': '2025', 'tax_month': 'TD.00706',
+    }
+    portal = Portal(result=upload_response(
+        DocumentOriginality='Copy', LanguageId='en-EN'))
+    api = ready_api(portal)
+    assert api.upload(
+        file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
+        document_number='Nomor Uji', upload_fields=fields)[0] == 'ok'
+    assert portal.calls[0][1]['path'] == UPLOAD_PATH
+    assert portal.calls[0][1]['fields'] == [
+        ['DocumentTypeName', 'AUD20053'], ['DocumentNo', 'Nomor Dokumen Uji'],
+        ['DocumentDate', '2026-12-29'], ['DocumentSubject', 'Perihal Uji'],
+        ['DocumentOriginality', 'Copy'], ['DocumentDescription', 'Deskripsi Uji'],
+        ['Recipient', ''], ['DocumentTag', 'Tag Uji'],
+        ['NotesAndComments', 'Catatan Uji'], ['Language', 'en-EN'],
+        ['DocumentReceiptDate', '2026-12-30'],
+        ['IsTaxpayerDocument', 'false'], ['PicTinNik', ''], ['Action', 'AddDocument'],
+        ['RelatedDocumentAggregate', '00000000-0000-0000-0000-000000000000'],
+        ['DocumentSender', 'Pengirim Uji'], ['Classification', 'STANDARD'],
+        ['IsPhysicalDocument', 'false'], ['PhysicalDocStatus', ''], ['UnitCode', ''],
+        ['File.DocumentNumber', 'Nomor Dokumen Uji'],
+        ['File.FileName', 'Lampiran Uji.pdf'], ['File.File', {'file': True}],
+        ['File.VersionNumber', ''], ['CaseAggregateIdentifier', CASE_ID],
+        ['CaseNumber', ''], ['TaxType', ''], ['TaxYear', '2025'],
+        ['TaxMonth', 'TD.00706'],
+        ['DocumentTypeConfigurationAggregateIdentifier',
+         '732d2025-b914-408e-893a-6dcd57225201'],
+        ['TaxpayerAggregateIdentifier', ''],
+    ]
+
+
+@pytest.mark.parametrize('change', [
+    {'document_date': '29-12-2026'}, {'receipt_date': '2026-02-30'},
+    {'document_no': ''}, {'subject': ''}, {'sender': ''},
+    {'originality': 'Other'}, {'language': 'fr-FR'},
+    {'tax_year': '1700'}, {'tax_year': '26'}, {'tax_month': 'Juni'},
+    {'originality': ['Original']}, {'language': []}, {'language': {}},
+    {'language': None}, {'tax_month': []}, {'tax_month': {'x': 1}},
+    {'tax_month': 6}, {'document_no': ['Nomor Uji']}, {'tax_year': 2025},
+    {'extra': 'field'},
+])
+def test_upload_refuses_invalid_dialog_fields_before_transport(change):
+    from spt_desktop.audit_program_api import AuditProgramRefused
+
+    fields = {
+        'document_no': 'Nomor Uji', 'document_date': '2026-12-29',
+        'receipt_date': '2026-12-29', 'subject': 'Perihal Uji',
+        'sender': 'Pengirim Uji', 'originality': 'Original',
+        'description': '', 'notes': '', 'tag': '', 'language': 'id-ID',
+        'tax_year': '', 'tax_month': '',
+    }
+    fields.update(change)
+    if 'extra' in change:
+        fields['extra'] = change['extra']
+    portal = Portal(result=upload_response())
+    api = ready_api(portal)
+    with pytest.raises(AuditProgramRefused, match='upload_file'):
+        api.upload(file_bytes=b'%PDF synthetic', filename='Lampiran Uji.pdf',
+                   document_number='Nomor Uji', upload_fields=fields)
+    assert portal.calls == [] and api.upload_attempted is False
 
 
 @pytest.mark.parametrize(('kwargs', 'reason'), [
@@ -1107,7 +1179,7 @@ def test_upload_response_classification_never_retries(result):
     portal = Portal(result=result)
     api = ready_api(portal)
     outcome, record = api.upload(file_bytes=b'x', filename='Lampiran Uji.pdf',
-                                 document_number='x', date_text='28-12-2026')
+                                 document_number='x', date_text='2026-12-28')
     expected = 'rejected' if (isinstance(result.get('json'), dict)
                               and result['json'].get('IsSuccessful') is False) else (
         result.get('error', 'http_error' if result.get('status') != 200 else 'malformed'))
@@ -1129,6 +1201,12 @@ def test_upload_response_classification_never_retries(result):
     {'Version': 2},
     {'AggregateIdentifier': 'not-a-guid'},
     {'FileName': 'Other.pdf'},
+    {'FileName': 'Other.txt'},
+    {'FileName': 'Lampiran Uji_DN-SYNTHETIC-1.pdf'},
+    {'FileName': 'Lampiran Uji_DN-SYNTHETIC-2.pdf'},
+    {'FileName': 'Lampiran Uji_DN-SYNTHETIC-1.txt'},
+    {'FileName': '../Lampiran Uji_DN-SYNTHETIC-1.pdf'},
+    {'FileName': ''},
     {'DocumentNumber': ''},
 ])
 def test_upload_success_requires_exact_captured_payload_evidence(change):
@@ -1138,6 +1216,103 @@ def test_upload_success_requires_exact_captured_payload_evidence(change):
     outcome, _status, record = _upload_response_outcome(
         result, CASE_ID, 'Lampiran Uji.pdf')
     assert outcome == 'malformed' and record is None
+
+
+@pytest.mark.parametrize(('change', 'expected'), [
+    ({'CaseAggregateIdentifier': '00000000-0000-4000-8000-000000000098'}, 'case_binding'),
+    ({'DocumentTypeCode': 'OTHER'}, 'document_type'),
+    ({'DocumentTypeConfigurationAggregateIdentifier':
+        '00000000-0000-4000-8000-000000000098'}, 'document_type_configuration'),
+    ({'BusinessProcess': 'OTHER'}, 'business_process'),
+    ({'DocumentStatus': 'REJECTED'}, 'document_status'),
+    ({'DocumentClassification': 'SECRET'}, 'document_classification'),
+    ({'DocumentOriginality': 'Copy'}, 'document_originality'),
+    ({'LanguageId': 'en-EN'}, 'language'),
+    ({'Version': 2}, 'version'),
+    ({'AggregateIdentifier': 'not-a-guid'}, 'aggregate_identifier'),
+    ({'FileName': 'Other.pdf'}, 'file_name'),
+    ({'DocumentNumber': ''}, 'document_number'),
+])
+def test_upload_malformed_payload_reason_is_fixed_and_reviewed(change, expected):
+    from spt_desktop.audit_program_api import _upload_response_rejection
+    from spt_desktop.diagnostics import ENUMS
+
+    reason = _upload_response_rejection(
+        upload_response(**change), CASE_ID, 'Lampiran Uji.pdf')
+    assert reason == expected
+    assert reason in ENUMS['audit_program_upload_malformed_reason']
+
+
+def test_upload_malformed_envelope_reason_is_fixed_and_reviewed():
+    from spt_desktop.audit_program_api import _upload_response_rejection
+    from spt_desktop.diagnostics import ENUMS
+
+    cases = [
+        ({'status': 200, 'json': None}, 'response'),
+        ({'status': 200, 'json': {'IsSuccessful': 'true', 'ErrorCode': 0,
+                                  'ErrorType': 0, 'Payload': {}}}, 'is_successful'),
+        ({'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 1,
+                                  'ErrorType': 0, 'Payload': {}}}, 'error_code'),
+        ({'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0,
+                                  'ErrorType': 1, 'Payload': {}}}, 'error_type'),
+        ({'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0,
+                                  'ErrorType': 0, 'Payload': None}}, 'payload'),
+    ]
+    for result, expected in cases:
+        reason = _upload_response_rejection(result, CASE_ID, 'Lampiran Uji.pdf')
+        assert reason == expected
+        assert reason in ENUMS['audit_program_upload_malformed_reason']
+    assert _upload_response_rejection(
+        {'status': 200, 'json': {'IsSuccessful': False}}, CASE_ID,
+        'Lampiran Uji.pdf') is None
+
+
+def test_upload_malformed_diagnostic_records_fixed_reason(monkeypatch):
+    from spt_desktop import audit_program_api as api_module
+
+    recorded = []
+    monkeypatch.setattr(api_module.diagnostics, 'record',
+                        lambda event, **fields: recorded.append((event, fields)))
+    api = ready_api(Portal(result={
+        'status': 200, 'json': {'IsSuccessful': True, 'ErrorCode': 0,
+                                'ErrorType': 0, 'Payload': None}}))
+    outcome, record = api.upload(file_bytes=b'x', filename='Lampiran Uji.pdf',
+                                 document_number='x', date_text='2026-12-28')
+    assert outcome == 'malformed' and record is None
+    assert recorded[-1][0] == 'audit_program.api_call'
+    assert recorded[-1][1]['audit_program_upload_malformed_reason'] == 'payload'
+
+
+def test_upload_accepts_verified_rename_tied_to_response_document_number():
+    from spt_desktop.audit_program_api import _upload_response_outcome
+
+    result = upload_response(
+        DocumentNumber='DN20261798526918574448',
+        FileName='Lampiran Uji_DN20261798526918574448.pdf')
+    outcome, _status, record = _upload_response_outcome(
+        result, CASE_ID, 'Lampiran Uji.pdf')
+    assert outcome == 'ok'
+    assert record == {
+        'AggregateIdentifier': '00000000-0000-4000-8000-000000000099',
+        'FileName': 'Lampiran Uji_DN20261798526918574448.pdf',
+        'DocumentNumber': 'DN20261798526918574448',
+    }
+
+
+@pytest.mark.parametrize(('stored', 'expected'), [
+    ('Lampiran Uji.pdf', True),
+    ('Lampiran Uji_DN20261798526918574448.pdf', True),
+    ('Other.pdf', False),
+    ('Lampiran Uji_other.pdf', False),
+    ('Lampiran Uji_DN-SYNTHETIC-1.pdf', False),
+    ('Lampiran Uji_DNabc.pdf', False),
+    ('Lampiran Uji_DN20261798526918574448.txt', False),
+    (None, False),
+])
+def test_upload_row_name_matches_only_original_or_captured_rename(stored, expected):
+    from spt_desktop.audit_program_api import upload_row_name_matches
+
+    assert upload_row_name_matches(stored, 'Lampiran Uji.pdf') is expected
 
 
 def test_upload_script_errors_before_fetch_refuse_without_dispatch_marker():

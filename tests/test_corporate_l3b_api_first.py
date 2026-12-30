@@ -82,6 +82,27 @@ class ApiFixture(Fixture):
         self.initial_raw = wire({'Data': self.source_rows[initial_offset:initial_offset+initial_size],
                                  'TotalRecords': total, 'Index': None})
 
+    def _maybe_fulfill_large_page(self, route, query):
+        """Fulfill a Rows>10 direct/probe page; False lets the size-10 path handle it."""
+        if query['Rows'] <= 10:
+            return False
+        if self.api_mode == 'probe_100_bad' and query['Rows'] == 100 and query['First'] == 0:
+            # A rejected probe: same rows, but a total that cannot
+            # match the verified seed's paged total.
+            route.fulfill(content_type='application/json',
+                body=wire({'Data': self.source_rows[:100], 'TotalRecords': 999}))
+            return True
+        if self.api_mode == 'probe_all_bad':
+            route.fulfill(content_type='application/json',
+                body=wire({'Data': self.source_rows[query['First']:query['First'] + query['Rows']],
+                           'TotalRecords': 999}))
+            return True
+        # A verified probe may ask for a larger page; keep the first rows and total.
+        rows = self.source_rows[query['First']:query['First'] + query['Rows']]
+        route.fulfill(content_type='application/json',
+                      body=wire({'Data': rows, 'TotalRecords': self.total}))
+        return True
+
     def route(self, route):
         req = route.request
         if req.url == GRID and req.header_value('authorization') is not None:
@@ -99,6 +120,11 @@ class ApiFixture(Fixture):
                 rows = [self.source_rows[0], self.source_rows[11]]
                 return route.fulfill(content_type='application/json',
                                      body=wire({'Data': rows, 'TotalRecords': 12}))
+            query = req.post_data_json
+            if self._maybe_fulfill_large_page(route, query):
+                return
+            # The size-10 direct path only reads the page beyond the seed.
+            return route.fulfill(content_type='application/json', body=self.grid_raw[query['First']])
         if req.url == GRID and self.initial_size != 10:
             query = req.post_data_json
             self.requests.append((req.url, req.method))
@@ -195,10 +221,11 @@ def test_owned_api_first_captures_original_packets_without_dom_page_turn(
                 assert forms is None and 'authorization-rejected' in manifest['reasons']
             elif mode == 'ok':
                 assert forms is not None and manifest['complete']
+                # Small grids keep the observed 10-row plan: seed then one tail page.
                 assert fixture.direct == [10]
                 assert forms[1]['projection']['kind'] == 'corporate-l3-v1'
                 packets = list(capture.iter_bodies())
-                assert [p['context']['request_json']['First'] for p in packets if p['context']['url'] == GRID] == [0,10]
+                assert [p['context']['request_json']['First'] for p in packets if p['context']['url'] == GRID] == [0, 10]
                 for packet in packets:
                     if packet['context']['url'] == GRID:
                         assert packet['body'] == fixture.grid_raw[packet['context']['request_json']['First']]
@@ -213,7 +240,9 @@ def test_owned_api_first_captures_original_packets_without_dom_page_turn(
                 assert section['tables'][1]['rows'][0][1] == fixture.source_rows[0]['Name']
             else:
                 assert forms is None
-                assert fixture.direct == ([] if mode in ('seed_mismatch', 'footer_mismatch') else [10])
+                # 503 is retryable: the one tail read is attempted up to three times.
+                expected = {'seed_mismatch': [], 'footer_mismatch': [], 'http': [10, 10, 10]}
+                assert fixture.direct == expected.get(mode, [10])
                 result = adapt_corporate_detail(capture.iter_bodies(), fixture.record, corpus.SCOPE, [])
                 assert not result['eligible']
     finally:
@@ -734,6 +763,56 @@ def test_hybrid_detail_strict_refusal_emits_no_fallback_reset(
         fixture.close()
 
 
+def test_l3b_api_measured_eta_over_budget_abandons_native_path(browser, monkeypatch, tmp_path):
+    """SCR-1: slow pages trigger an early ETA abort instead of burning the budget."""
+    from time import monotonic
+    from types import SimpleNamespace
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    fixture = ApiFixture(browser, monkeypatch, 'ok', total=80)
+    real_send = driver.send_with_retry
+    offset = [0.0]
+    monkeypatch.setattr(
+        'coretax_json_capture.time',
+        SimpleNamespace(monotonic=lambda: monotonic() + offset[0]))
+
+    def slow_send(fetch, request, **kwargs):
+        offset[0] += 4.0  # Each paced read consumes 4 s of the capture budget.
+        return real_send(fetch, request, **kwargs)
+
+    monkeypatch.setattr('coretax_portal_request.send_with_retry', slow_send)
+    monkeypatch.setattr(pilot, '_NATIVE_CAPTURE_SECONDS', 20.0)
+    dom_sections = [{'name': 'DOM fixture', 'tables': []}]
+
+    def dom(page, **kwargs):
+        return {'sections': dom_sections, 'capture_complete': True,
+                'attachments': [], 'errors': []}
+
+    monkeypatch.setattr(driver, 'capture_detail', dom)
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                                   corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+                page = open_selected(fixture, capture)
+                fixture.prepare(page)
+                result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
+                                               tmp_path, capture, 100, None)
+                assert result['sections'] is dom_sections
+                assert result['capture_complete']
+            assert log.flush()
+        # Five measured pages project an ETA past the remaining budget.
+        assert fixture.direct == [10, 20, 30, 40]
+        events = records(tmp_path / 'log')
+        acquisition, = [e for e in events if e['event'] == 'corporate.l3b_native_acquisition']
+        assert acquisition['status'] == 'PARTIAL'
+        assert acquisition['l3b_native_gate'] == 'eta_exceeded'
+        assert acquisition['pages'] == 5
+        assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
 def test_l3b_api_stop_survives_owner_cleanup_failure(browser, monkeypatch, tmp_path):
     from playwright.sync_api import ElementHandle
     from spt_desktop import diagnostics
@@ -872,5 +951,69 @@ def test_l3b_api_auth_rejection_keeps_refusal_when_binding_changes(
             assert post_auth_guards == []
         assert fixture.direct == [10]
         assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('mode,reads,rejected_sizes', [
+    ('ok', [(0, 10), (0, 100), (100, 100)], []),
+    ('probe_100_bad', [(0, 10), (0, 50), (50, 50), (100, 50)], [100]),
+    ('probe_all_bad', [(0, 10)] + [(first, 10) for first in range(10, 120, 10)], [100, 50]),
+])
+def test_native_probe_adoption_fallback_and_replay(browser, monkeypatch, tmp_path,
+                                                   mode, reads, rejected_sizes):
+    """End-to-end probe promotion: an adopted 100/50 plan keeps original
+    custody and replays; a failed probe falls back (100→50, 100→10) and stays
+    rejected negative evidence, never a published page or dependency."""
+    fixture = ApiFixture(browser, monkeypatch, mode, total=120)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                               tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            forms = coretax_corporate.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                approved_digest=fixture.pins[ASSET])
+            manifest = capture.drain()
+            assert forms is not None and manifest['complete'], manifest.get('reasons')
+            assert fixture.unexpected == []
+            # Every direct read in dispatch order: each rejected probe read,
+            # then the adopted plan's tail pages.
+            assert fixture.direct == [0] * len(rejected_sizes) + [
+                first for first, _ in reads[1:]]
+            proof = forms[1]['projection']
+            # An adopted plan keeps the seed as the single explicit
+            # dependency; a whole-return 10-row fallback publishes with no
+            # dependency and the failed probes stay rejected negative
+            # evidence.
+            adopted_plan = any(rows != 10 for _, rows in reads)
+            assert proof['pagination_initialization'] == (
+                [{**request(0), 'Rows': 10}] if adopted_plan else [])
+            assert proof['rejected_probes'] == [
+                {**request(0), 'Rows': size} for size in rejected_sizes]
+            # Original custody: one captured packet per dispatched read, each
+            # byte-equal to the fixture's wire body for its query. A rejected
+            # probe's unconsumed reply is drain-captured after the taken reads.
+            packets = [p for p in capture.iter_bodies() if p['context']['url'] == GRID]
+            assert [(p['context']['request_json']['First'],
+                     p['context']['request_json']['Rows']) for p in packets] == (
+                reads + [(0, size) for size in rejected_sizes])
+            for packet in packets:
+                query = packet['context']['request_json']
+                expected_total = 999 if query['Rows'] != 10 and query['First'] == 0 and (
+                    query['Rows'] in rejected_sizes) else 120
+                assert packet['body'] == wire({'Data': fixture.source_rows[
+                    query['First']:query['First'] + query['Rows']],
+                    'TotalRecords': expected_total})
+            result = adapt_corporate_detail(iter(capture.iter_bodies()), fixture.record,
+                                            corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            section, = [s for s in result['sections'] if s['name'] == 'L3']
+            assert section['tables'][1]['body_row_count'] == 120
+            fixture.record['detail_url'] = DETAIL
+            replay = adapt_corporate_detail(
+                checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE),
+                fixture.record, corpus.SCOPE, forms)
+            assert replay['sections'] == result['sections']
+            assert replay['provenance'] == result['provenance']
     finally:
         fixture.close()

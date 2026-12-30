@@ -22,6 +22,7 @@ class ConsentTimeout(TimeoutError):
 
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+START_FRAME_LIMIT = 32768
 MY_CASE_PAGE_LIMIT = 50
 MY_CASE_PAGE_SIZE = 10
 REQUEST_OPERATIONS = {'selection': ('export',), 'overwrite': ('export', 'faktur', 'kkp_ews'),
