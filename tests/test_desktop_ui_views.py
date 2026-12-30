@@ -16,7 +16,7 @@ def test_design_b_view_requires_selected_scope_and_keeps_stop_available(shell):
 
     root, legacy, calls = shell
     actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
-               'audit_program', 'merge_sedotan', 'upload', 'open', 'stop')
+               'audit_program', 'merge_sedotan', 'resume', 'upload', 'open', 'stop')
     handlers = {action: lambda key=action: calls.append(key) for action in actions}
     view = WorkspaceView(root, handlers, lambda case, year: calls.append((case, year)))
     legacy.pack_forget()
@@ -25,6 +25,8 @@ def test_design_b_view_requires_selected_scope_and_keeps_stop_available(shell):
     view.set_cases([('CASE-1', 'Synthetic WP | CASE-1', ('2025',))], partial=True)
     assert view.year.get() == ''
     assert view.download_buttons['spt'].instate(['disabled'])
+    view.resume_button.invoke()
+    assert calls[-1] == 'resume'
     view.case_picker.current(0)
     view.case_picker.event_generate('<<ComboboxSelected>>')
     assert view.year.get() == ''
@@ -34,6 +36,7 @@ def test_design_b_view_requires_selected_scope_and_keeps_stop_available(shell):
     assert calls[-1] == ('CASE-1', '2025')
     view.set_job_state(active=True, scoped=True, stopping=False)
     assert view.download_buttons['spt'].instate(['disabled'])
+    assert view.resume_button.instate(['disabled'])
     view.stop_button.invoke()
     assert calls[-1] == 'stop'
 
@@ -43,7 +46,7 @@ def test_design_b_keeps_results_beside_cards_at_reference_width(shell):
 
     root, legacy, _ = shell
     actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
-               'audit_program', 'merge_sedotan', 'upload', 'open', 'stop')
+               'audit_program', 'merge_sedotan', 'resume', 'upload', 'open', 'stop')
     view = WorkspaceView(root, dict.fromkeys(actions, lambda: None), lambda case, year: None)
     legacy.pack_forget()
     view.pack(fill='both', expand=True)
@@ -70,7 +73,7 @@ def test_design_b_scope_change_refuses_delayed_result(shell):
 
     root, legacy, _ = shell
     actions = ('settings', 'cases', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
-               'audit_program', 'merge_sedotan', 'upload', 'open', 'stop')
+               'audit_program', 'merge_sedotan', 'resume', 'upload', 'open', 'stop')
     view = WorkspaceView(root, dict.fromkeys(actions, lambda: None), lambda case, year: None)
     legacy.pack_forget()
     view.pack()
@@ -165,6 +168,7 @@ def shell():
             on_faktur=lambda: calls.append('faktur'), on_mpn=lambda: calls.append('mpn'),
             on_kkp=lambda: calls.append('kkp'), on_kkp_ews=lambda: calls.append('kkp_ews'),
             on_kkp_ews_upload=lambda: calls.append('kkp_ews_upload'),
+            on_resume=lambda: calls.append('resume'),
             on_audit_program=lambda: calls.append('audit_program'),
             on_my_cases=lambda: calls.append('my_cases'),
             on_merge_sedotan=lambda: calls.append('merge_sedotan'))
@@ -201,14 +205,17 @@ def test_shell_has_one_real_heading_and_action_buttons(shell):
     assert tuple(button.cget('text') for button in view._tool_buttons) == tuple(
         copy_text(key) for key in (
             'tools.faktur', 'tools.mpn', 'tools.kkp', 'tools.kkp_ews',
-            'tools.kkp_ews_upload', 'tools.audit_program', 'tools.merge_sedotan'))
+            'tools.kkp_ews_upload', 'tools.resume', 'tools.audit_program',
+            'tools.merge_sedotan'))
     assert all(button.winfo_ismapped() for button in view._tool_buttons)
     assert calls == []
     view.kkp_ews_upload_button.invoke()
     assert calls == ['kkp_ews_upload']
+    view.resume_button.invoke()
+    assert calls == ['kkp_ews_upload', 'resume']
     view.merge_sedotan_button.invoke()
     view.start_button.invoke()
-    assert calls == ['kkp_ews_upload', 'merge_sedotan', 'start']
+    assert calls == ['kkp_ews_upload', 'resume', 'merge_sedotan', 'start']
 
 
 def test_my_cases_reflows_with_literal_rows_and_refresh_is_locked_during_jobs(shell):

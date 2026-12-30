@@ -16,7 +16,7 @@ _DOWNLOADS = (
 )
 _EDITORS = (
     ('kkp', 'tools.kkp'), ('audit_program', 'tools.audit_program'),
-    ('merge_sedotan', 'tools.merge_sedotan'),
+    ('merge_sedotan', 'tools.merge_sedotan'), ('resume', 'tools.resume'),
 )
 _CURRENT_YEAR = min(2100, max(1900, date.today().year))
 _YEARS = tuple(str(year) for year in (*range(_CURRENT_YEAR, 1899, -1), *range(_CURRENT_YEAR + 1, 2101)))
@@ -146,6 +146,7 @@ class _WorkspaceBodyMixin:
             button = ttk.Button(group, text=copy_text(title), command=actions[key], style='SPT.Tools.TButton')
             button.grid(row=row, column=column, sticky='ew', padx=self.px(3), pady=self.px(3))
             self.editor_buttons.append(button)
+        self.resume_button = self.editor_buttons[-1]
         upload = ttk.LabelFrame(group, text=copy_text('tools.kkp_ews_upload'), padding=self.px(8))
         upload.grid(row=2, column=0, columnspan=2, sticky='ew', padx=self.px(3), pady=(self.px(6), 0))
         upload.columnconfigure(0, weight=1)

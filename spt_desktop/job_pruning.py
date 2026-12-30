@@ -4,7 +4,7 @@ A completed export's private capture is not the published output.  Old jobs
 without a new-version seal, incomplete jobs and recovery material are retained.
 Never infer deletion rights from age, folder name, or run['complete'] alone.
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import diagnostics
-from .output_windows import DirectoryGuard, locked_file
+from .output_windows import DirectoryGuard, _native_path, locked_file
 from .profile_lifecycle import _identity, _ordinary
 from .run_metadata import InvalidRunMetadata, RunMetadataBudget, parse_run_metadata
 from coretax_run_json import RUN_JSON_MAX_BYTES, RUN_JSON_TOO_LARGE
@@ -24,6 +24,10 @@ DEFAULT_KEEP_JOBS = 30
 MAX_KEEP_JOBS = 100
 SEAL = '.spt-published-prune-v1.json'
 _JOB = re.compile(r'[0-9a-f]{32}')
+_RESUME_SOURCE = re.compile(r'[A-Za-z0-9_-]{1,64}')
+_LEGACY_RESUME_LOCK = re.compile(r'\.spt-resume-[A-Za-z0-9_-]{1,64}\.lock')
+_SOURCE_LOCK_SLOTS = 1024
+_MAX_SCANNED_JOB_ENTRIES = 65536
 _LIMIT = 16384
 _MAX_SEAL_BYTES = 128 * 1024
 # Issue #413: bounded streaming supports observed ~79 MiB metadata.
@@ -47,6 +51,138 @@ _PRUNE_LOCK = threading.Lock()
 
 class _MetadataTooLarge(ValueError):
     """Bounded metadata read exceeded its byte budget."""
+
+
+def _open_source_lock_fd(path):
+    """Open the lock file; Windows uses a deny-all-sharing native handle."""
+    if sys.platform != 'win32':
+        return os.open(path, os.O_CREAT | os.O_RDWR
+                       | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    import ctypes
+    import ctypes.wintypes as wintypes
+    import msvcrt
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handle = kernel.CreateFileW(
+        _native_path(path), 0xC0000000, 0, None, 4, 0x00200000 | 0x80, None)
+    if handle == ctypes.c_void_p(-1).value:
+        error = ctypes.get_last_error()
+        if error in (5, 32, 33):
+            raise RuntimeError('Resume source is busy')
+        raise ctypes.WinError(error)
+    try:
+        return msvcrt.open_osfhandle(
+            handle, os.O_RDWR | os.O_BINARY | os.O_NOINHERIT)
+    except BaseException:
+        kernel.CloseHandle(handle)
+        raise
+
+
+def _source_lock_slot(job_id):
+    key = job_id.casefold() if sys.platform == 'win32' else job_id
+    digest = hashlib.sha256(key.encode('utf-8')).digest()
+    return int.from_bytes(digest[:2], 'big') % _SOURCE_LOCK_SLOTS
+
+
+class SourceResumeFence:
+    """Exclusive filesystem-backed fence for one job's desktop ownership.
+
+    Every platform hashes the validated job identifier into one of a fixed
+    number of stable slot files under ``.spt-source-locks/`` outside the
+    enumerated ``jobs/`` tree. Windows holds a slot with a deny-all-sharing
+    native handle (across processes and logon sessions on the same
+    filesystem); portable platforms hold a non-blocking ``flock``. Slot
+    collisions fail closed as busy rather than sharing ownership. Access
+    refusal is fail-closed, the kernel releases the handle on process death,
+    and the slot pool cannot accumulate per-job tombstones. Fresh exports,
+    resumes, pruning and manual incomplete-job deletion share this fence.
+    """
+
+    def __init__(self, root, job_id):
+        if (not isinstance(job_id, str)
+                or _RESUME_SOURCE.fullmatch(job_id) is None):
+            raise ValueError('Invalid resume source identifier')
+        self._root = Path(root).resolve()
+        self._job_id = job_id
+        self._fd = None
+
+    def acquire(self):
+        if self._fd is not None:
+            raise RuntimeError('Resume source fence already held')
+        lock_dir = self._root / '.spt-source-locks'
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        _checked_ancestors(lock_dir)
+        lock_path = lock_dir / (
+            '.spt-resume-' + f'{_source_lock_slot(self._job_id):04d}' + '.lock')
+        before = None
+        if lock_path.exists() or lock_path.is_symlink():
+            before = lock_path.lstat()
+            if not _ordinary(before):
+                raise RuntimeError('Resume source fence is unavailable')
+        fd = _open_source_lock_fd(lock_path)
+        try:
+            opened = os.fstat(fd)
+            current = lock_path.lstat()
+            if (not _ordinary(opened) or not _ordinary(current)
+                    or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+                    or (before is not None
+                        and (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino))):
+                raise RuntimeError('Resume source fence is unavailable')
+            if sys.platform != 'win32':
+                import fcntl
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    raise RuntimeError('Resume source is busy') from None
+            self._fd = fd
+            return self
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def release(self):
+        fd, self._fd = self._fd, None
+        if fd is None:
+            return
+        if sys.platform != 'win32':
+            import fcntl
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+            return
+        os.close(fd)
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *args):
+        self.release()
+
+
+@contextmanager
+def _fenced_job(root, job_id):
+    """Refuse a deletion/prune target while another owner holds its fence."""
+    fence = SourceResumeFence(root, job_id)
+    try:
+        fence.acquire()
+    except (RuntimeError, OSError, ValueError):
+        raise ValueError('Resume source is active') from None
+    try:
+        yield fence
+    finally:
+        try:
+            fence.release()
+        except (OSError, ValueError, RuntimeError) as error:
+            diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                               error=error, reason='resume_custody_release')
 
 
 def validate_keep_jobs(value):
@@ -158,11 +294,17 @@ def _read_json_fingerprinted(path, *, max_bytes=_MAX_SEAL_BYTES, deadline=None):
     return parsed, fingerprint
 
 
-def _stream_run_metadata(path, *, deadline):
-    """Validate and hash the same original bytes under checked native custody."""
+def _stream_run_metadata(path, *, deadline, max_bytes=None, check=None):
+    """Validate and hash the same original bytes under checked native custody.
+
+    ``max_bytes`` caps the streamed bytes to the caller's reservation (the
+    shared 128 MiB bound still applies); ``check`` is an extra cancellation
+    poll invoked alongside the deadline inside the streaming reader.
+    """
     _check_deadline(deadline)
+    limit = _MAX_RUN_BYTES if max_bytes is None else min(int(max_bytes), _MAX_RUN_BYTES)
     initial = _plain(path)
-    if initial.st_size > _MAX_RUN_BYTES:
+    if initial.st_size > limit:
         raise _MetadataTooLarge(RUN_JSON_TOO_LARGE)
     state = (initial.st_dev, initial.st_ino, initial.st_size, initial.st_mtime_ns)
     digest = hashlib.sha256()
@@ -172,21 +314,23 @@ def _stream_run_metadata(path, *, deadline):
         if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != state:
             raise ValueError('Job metadata changed while opening')
 
-        def check():
+        def poll():
             _check_deadline(deadline)
+            if check is not None:
+                check()
 
         def read(size):
             nonlocal received
-            check()
-            part = stream.read(min(size, _MAX_RUN_BYTES + 1 - received))
-            check()
+            poll()
+            part = stream.read(min(size, limit + 1 - received))
+            poll()
             received += len(part)
-            if received > _MAX_RUN_BYTES:
+            if received > limit:
                 raise _MetadataTooLarge(RUN_JSON_TOO_LARGE)
             digest.update(part)
             return part
 
-        projection = parse_run_metadata(read, check)
+        projection = parse_run_metadata(read, poll)
         after = os.fstat(stream.fileno())
         if (received != initial.st_size or
                 (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != state):
@@ -198,10 +342,11 @@ def _stream_run_metadata(path, *, deadline):
     return projection, ('F', *state, digest.hexdigest())
 
 
-def _read_run_metadata(path, *, deadline, context=None):
+def _read_run_metadata(path, *, deadline, context=None, max_bytes=None, check=None):
     """Shared streaming policy; a refusal is never evidence of absence."""
     try:
-        return _stream_run_metadata(path, deadline=deadline)
+        return _stream_run_metadata(path, deadline=deadline, max_bytes=max_bytes,
+                                    check=check)
     except _MetadataTooLarge:
         diagnostics.record('jobs.run_metadata_refused',
                            reason='run_metadata_too_large', job_metadata_context=context, level='WARNING')
@@ -747,6 +892,34 @@ def _revalidate_missing_output(job, downloads, *, guard, expected_output,
     raise ValueError('Published output reappeared before deletion')
 
 
+def _iter_job_entries(jobs, *, max_entries=4096,
+                      max_scanned=_MAX_SCANNED_JOB_ENTRIES,
+                      check_cancel=None, deadline=None,
+                      max_message='Job inventory exceeds the safety bound'):
+    """Yield accepted job entries with separate accepted/total scan bounds.
+
+    Legacy per-job ``.spt-resume-*.lock`` tombstones are ignored without
+    consuming the accepted job bound; raw entries are still capped separately
+    so a hostile directory cannot make enumeration unbounded.
+    """
+    accepted = scanned = 0
+    with os.scandir(jobs) as scan:
+        for entry in scan:
+            if check_cancel is not None:
+                check_cancel()
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError('Job enumeration deadline exceeded')
+            scanned += 1
+            if scanned > max_scanned:
+                raise ValueError(max_message)
+            if _LEGACY_RESUME_LOCK.fullmatch(entry.name):
+                continue
+            accepted += 1
+            if accepted > max_entries:
+                raise ValueError(max_message)
+            yield entry
+
+
 def _candidates(root, keep, exclude):
     """Only IDs older than the protected newest N runs; do not authorize deletion."""
     root = Path(root).absolute()
@@ -754,10 +927,10 @@ def _candidates(root, keep, exclude):
     if not jobs.is_dir():
         return []
     _checked_ancestors(jobs)
-    with os.scandir(jobs) as scan:
-        entries = list(scan)
-    if len(entries) > 4096 or any(e.name.startswith('.spt-publish-') for e in entries):
-        raise ValueError('Pending recovery or overlarge job inventory blocks pruning')
+    message = 'Pending recovery or overlarge job inventory blocks pruning'
+    entries = list(_iter_job_entries(jobs, max_message=message))
+    if any(e.name.startswith('.spt-publish-') for e in entries):
+        raise ValueError(message)
     known = []
     for entry in entries:
         if not _JOB.fullmatch(entry.name):
@@ -870,7 +1043,7 @@ def prune_published_jobs(root, downloads, keep=DEFAULT_KEEP_JOBS, *,
                     # The source ancestry is pinned *before* reading any seal.
                     # Keep it held through the entire irreversible deletion,
                     # alongside output handles denying write/delete sharing.
-                    with DirectoryGuard() as source_guard:
+                    with _fenced_job(root, job.name), DirectoryGuard() as source_guard:
                         expected = _checked_ancestors(job)
                         source_guard.include(expected)
                         with DirectoryGuard() as output_guard, ExitStack() as outputs:

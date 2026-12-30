@@ -34,6 +34,7 @@ class WorkspaceMainView(WorkspaceView):
             'faktur': app.download_faktur, 'kkp_ews': lambda: self.start('kkp_ews'),
             'kkp': app.show_kkp, 'audit_program': app.show_audit_program,
             'merge_sedotan': app.show_merge_sedotan, 'upload': app.upload_kkp_ews,
+            'resume': app.show_resume,
             'open': self.open_verified_folder, 'stop': app.stop,
         }
         super().__init__(app.root, actions, self._select_scope)
@@ -41,7 +42,8 @@ class WorkspaceMainView(WorkspaceView):
         self.mpn_button = self.download_buttons['mpn']
         self.faktur_button = self.download_buttons['faktur']
         self.kkp_ews_button = self.download_buttons['kkp_ews']
-        self.merge_sedotan_button, self.kkp_ews_upload_button = self.editor_buttons[2:]
+        self.merge_sedotan_button = self.editor_buttons[2]
+        self.kkp_ews_upload_button = self.editor_buttons[-1]
         self.percent = tk.StringVar(self, value='—')
         self.progress_caption.configure(textvariable=self.percent)
         self.results_label = ttk.Label(self, text=copy_text('app.bugreport'), style='SPT.Contact.TLabel')

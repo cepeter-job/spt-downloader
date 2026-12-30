@@ -39,7 +39,9 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import Error as PlaywrightError
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST, CORETAX_BROWSER_REQUEST_BATCH,
                                     CORETAX_ORIGIN as ORIGIN, CORETAX_SESSION_PREFIX,
-                                    dispose_owned_document,
+                                    DEFAULT_TRANSPORT_LIMITS, _dgt_code_matches,
+                                    dispose_owned_document, rate_limit_acquire, rate_limit_enabled,
+                                    send_with_retry,
                                     trusted_origin as _portal_trusted_origin)
 from coretax_corporate import CIT_SOURCE_SHA256
 from coretax_inventory import (DIRECT_BASELINE_MAX_BYTES, InventoryFilterRoute, cached_year_filters,
@@ -592,6 +594,12 @@ TABLE_CURSOR_TURN_JS = r'''async (cursor, options) => {
 
 class CaptureCancelled(KeyboardInterrupt):
     """Lewati penanganan Exception per SPT agar Stop tetap menghasilkan PARTIAL."""
+
+
+class SessionExpiring(CaptureCancelled):
+    """Session token expired mid-capture; stop early with a fixed user-facing reason."""
+    public_message = ('Sesi login berakhir sebelum pengambilan selesai. '
+                      'Silakan login kembali, lalu lanjutkan dengan --resume.')
 
 
 class PortalAccessBlocked(CaptureCancelled):
@@ -3001,6 +3009,9 @@ class _ListObserverNavigationMixin:
         self.request_filter = None
         self.direct_pagination_pilot = False
         self._comparing_direct_pages = False
+        # One-time self-calibration of the X-DGT-CODE checksum against the
+        # portal's own first POST; a mismatch refuses direct mode for the session.
+        self.dgt_code_check = 'unobserved'
         self.navigation_source = None
         self.navigation_committed = False
         self.navigation_failed = False
@@ -3152,6 +3163,24 @@ class _ListObserverResponseMixin:
             # Invalid/unreadable request shapes cannot establish grid custody.
             return
 
+    def _calibrate_dgt_code(self, request):
+        """Compare our checksum with the portal's own first POST; stop at first mismatch.
+
+        Reads only the nonsecret checksum header by name; the credential-bearing
+        header dictionary is never transferred into Python."""
+        if self.dgt_code_check != 'unobserved':
+            return
+        try:
+            sent = request.header_value('x-dgt-code')
+            body = request.post_data
+        except Exception:
+            return
+        # Only the portal's own POSTs carry the checksum; plain page traffic
+        # without the header stays unobserved instead of failing the gate.
+        if not isinstance(sent, str) or not isinstance(body, str) or not sent:
+            return
+        self.dgt_code_check = 'verified' if _dgt_code_matches(sent, body) else 'mismatch'
+
     def on_request(self, request):
         # Evaluate replacement navigation before grid-admission early returns:
         # acquisition can pump a reload and return its newer Document handle.
@@ -3171,6 +3200,9 @@ class _ListObserverResponseMixin:
                 or len(self.pending) >= 128):
             self._fail_navigation()
             return
+        # Calibration only for an admitted same-navigation, same-taxpayer POST;
+        # a foreign or stale request must never set the checksum verdict.
+        self._calibrate_dgt_code(request)
         self.pending[id(request)] = request
 
     def on_request_failed(self, request):
@@ -3303,11 +3335,56 @@ class _ListObserverStateMixin:
             raise RuntimeError('Coretax reported an unsuccessful return-list request')
         return {**result, 'after_sequence': after}
 
+def _fetch_direct_pages_paced(observer, requests, argument, javascript, document):
+    """Dispatch direct-read POSTs one at a time under the read rate limit.
+
+    The in-page batch request normally fans every offset out at once, but the
+    shared read ceiling must bound the actual dispatch times: draining count
+    tokens up front and then fanning out would send the whole batch
+    simultaneously and exceed the configured read rate. This path acquires one
+    token and dispatches one in-page request per read.
+
+    A confirmed 401/403 or token/expiry reply stops further dispatch and is
+    preserved for the verifier. A later PlaywrightError or malformed/
+    ownership-lost result also stops the loop instead of returning None, so an
+    already-received terminal refusal is not discarded to [None] * len. Offsets
+    that never produced a usable reply are padded with None to align with
+    len(requests); the verifier prefers a terminal reason over that padding.
+    Pre-dispatch ownership loss or a failed admission wait still returns None.
+    """
+    replies = []
+    for body in requests:
+        _check_cancel(observer.check_cancel)
+        if not observer._same_document():
+            return None
+        if not rate_limit_acquire(check_cancel=observer.check_cancel):
+            return None
+        argument['requests'] = [{'path': SUBMITTED_ENDPOINT,
+                                 'method': 'POST', 'body': body}]
+        try:
+            batch = document.evaluate(javascript, argument)
+        except PlaywrightError:
+            # Keep the replies already collected; returning None would make the
+            # batch wrapper replace the whole list and lose a terminal 401/403.
+            break
+        _check_cancel(observer.check_cancel)
+        if not observer._same_document() or not isinstance(batch, list) or len(batch) != 1:
+            # Malformed or ownership-lost result: preserve-and-stop, not discard.
+            break
+        reply = batch[0]
+        replies.append(reply)
+        if _direct_failure_reason(reply) in ('authorization_rejected', 'token_expired'):
+            # Confirmed access/expiry refusal: never send another read.
+            break
+    replies.extend([None] * (len(requests) - len(replies)))
+    return replies
+
+
 class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
                     _ListObserverStateMixin):
     """Keep one response buffer, freshness marker and bounded document custody."""
 
-    def _fetch_direct_page(self, request):
+    def _fetch_direct_page(self, request, *, retry=False):
         """Read directly from the original submitted document."""
         source = urlparse(self.navigation_source)
         javascript = (
@@ -3319,23 +3396,34 @@ class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
             ' return current() ? reply : null;'
             '}'
         )
+        payload = {
+            'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
+            'pathname': source.path, 'search': '?' + source.query if source.query else '',
+            'tokenPrefix': CORETAX_SESSION_PREFIX, 'body': request, 'rawResponse': True,
+            'maxBytes': DEFAULT_TRANSPORT_LIMITS['maxBytes'],
+            'headersTimeoutMs': DEFAULT_TRANSPORT_LIMITS['headersTimeoutMs'],
+            'idleBodyTimeoutMs': DEFAULT_TRANSPORT_LIMITS['idleBodyTimeoutMs'],
+            'totalTimeoutMs': DEFAULT_TRANSPORT_LIMITS['totalTimeoutMs'],
+        }
+        if retry:
+            # Read-only list offsets may repeat a transient failure; the retry
+            # budget and backoff live in send_with_retry, never for mutations.
+            payload['retry'] = True
 
-        _check_cancel(self.check_cancel)
-        if not self._same_document():
-            return None
-        document = self._document
-        try:
-            reply = document.evaluate(javascript, {
-                'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
-                'pathname': source.path, 'search': '?' + source.query if source.query else '',
-                'tokenPrefix': CORETAX_SESSION_PREFIX, 'body': request, 'rawResponse': True,
-                'timeoutMs': 8000, 'maxChars': 16 * 1024 * 1024,
-            })
-        except PlaywrightError:
-            # An optional direct request can fail without poisoning the browser path.
-            reply = None
-        _check_cancel(self.check_cancel)
-        return reply if self._same_document() else None
+        def fetch_once(_request=None):
+            _check_cancel(self.check_cancel)
+            if not self._same_document():
+                return None
+            document = self._document
+            try:
+                reply = document.evaluate(javascript, payload)
+            except PlaywrightError:
+                # An optional direct request can fail without poisoning the browser path.
+                reply = None
+            _check_cancel(self.check_cancel)
+            return reply if self._same_document() else None
+
+        return send_with_retry(fetch_once, payload, check_cancel=self.check_cancel)
 
     def _fetch_direct_pages(self, requests):
         """Read several pages concurrently inside the original submitted document."""
@@ -3354,15 +3442,28 @@ class ListObserver(_ListObserverNavigationMixin, _ListObserverResponseMixin,
         if not self._same_document():
             return None
         document = self._document
+        argument = {
+            'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
+            'pathname': source.path, 'search': '?' + source.query if source.query else '',
+            'tokenPrefix': CORETAX_SESSION_PREFIX, 'rawResponse': True,
+            'maxBytes': DEFAULT_TRANSPORT_LIMITS['maxBytes'],
+            'headersTimeoutMs': DEFAULT_TRANSPORT_LIMITS['headersTimeoutMs'],
+            'idleBodyTimeoutMs': DEFAULT_TRANSPORT_LIMITS['idleBodyTimeoutMs'],
+            'totalTimeoutMs': DEFAULT_TRANSPORT_LIMITS['totalTimeoutMs'],
+            'requests': [{'path': SUBMITTED_ENDPOINT, 'method': 'POST', 'body': body}
+                         for body in requests],
+        }
+        if rate_limit_enabled():
+            # Sequential token-paced dispatch; the helper preserves a terminal
+            # 401/403/expiry and pads only undispatched offsets.
+            return _fetch_direct_pages_paced(self, requests, argument, javascript, document)
+        # The shared read ceiling covers the batch dispatch too: one token per
+        # batched read, acquired (in refills, never a deadlock) before the
+        # in-page fan-out so the burst cannot bypass the configured pacing.
+        if not rate_limit_acquire(count=len(requests), check_cancel=self.check_cancel):
+            return None
         try:
-            replies = document.evaluate(javascript, {
-                'origin': ORIGIN, 'path': SUBMITTED_ENDPOINT, 'method': 'POST',
-                'pathname': source.path, 'search': '?' + source.query if source.query else '',
-                'tokenPrefix': CORETAX_SESSION_PREFIX, 'rawResponse': True,
-                'timeoutMs': 8000, 'maxChars': 16 * 1024 * 1024,
-                'requests': [{'path': SUBMITTED_ENDPOINT, 'method': 'POST', 'body': body}
-                             for body in requests],
-            })
+            replies = document.evaluate(javascript, argument)
         except PlaywrightError:
             # An optional direct batch can fail without poisoning the browser path.
             replies = None
@@ -3697,10 +3798,12 @@ def _verified_head_matches(head, records, size):
 
 
 def _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency, check_cancel):
-    """Yield (first, reply) pairs in `firsts` order; bounded in-page fan-out when allowed.
+    """Yield per-batch lists of (first, reply) pairs in `firsts` order.
 
     A malformed batch reply list degrades to per-item failures so the caller's
-    validation reports the same fixed reason the sequential path would."""
+    validation reports the same fixed reason the sequential path would. The
+    batch grouping lets the stager scan every already-dispatched outcome for a
+    terminal auth/expiry failure before degrading on an ordinary defect."""
     if concurrency > 1 and fetch_many is not None:
         for index in range(0, len(firsts), concurrency):
             _check_cancel(check_cancel)
@@ -3708,11 +3811,14 @@ def _direct_tail_replies(firsts, query_of, fetch, fetch_many, concurrency, check
             replies = fetch_many([query_of(first) for first in batch])
             if not isinstance(replies, list) or len(replies) != len(batch):
                 replies = [None] * len(batch)
-            yield from zip(batch, replies)
+            yield list(zip(batch, replies))
     else:
-        for first in firsts:
+        for index, first in enumerate(firsts):
             _check_cancel(check_cancel)
-            yield first, fetch(query_of(first))
+            if index and _DIRECT_PAGE_JITTER_MS[1] > 0:
+                # Pacing between direct reads mirrors the DOM path (API-5).
+                time.sleep(random.uniform(*_DIRECT_PAGE_JITTER_MS) / 1000)  # nosec B311
+            yield [(first, fetch(query_of(first)))]
 
 
 def _stage_verified_direct_page(check_cancel, sequence_base, expected, first, reply, *,
@@ -3723,7 +3829,7 @@ def _stage_verified_direct_page(check_cancel, sequence_base, expected, first, re
     Returns (added_bytes, reason); a None reason means the page is staged."""
     if (not isinstance(reply, dict) or type(reply.get('status')) is not int
             or not 200 <= reply['status'] < 300 or not isinstance(reply.get('raw'), str)):
-        return 0, 'request_failed'
+        return 0, _direct_failure_reason(reply)
     body = reply['raw'].encode('utf-8')
     staged_bytes += len(body)
     if staged_bytes > DIRECT_BASELINE_MAX_BYTES:
@@ -3765,7 +3871,9 @@ class _ObserverReplyTransport:
         self._observer = observer
 
     def fetch_one(self, query):
-        return self._observer._fetch_direct_page(query)
+        # Read-only list offsets may repeat a transient failure; the retry
+        # budget and backoff live in send_with_retry, never for mutations.
+        return self._observer._fetch_direct_page(query, retry=True)
 
     def fetch_many(self, queries):
         return self._observer._fetch_direct_pages(queries)
@@ -3790,6 +3898,11 @@ class DirectTailVerification:
 
     def verify(self, response, adapted, saved, source, max_pages, sequence_base):
         """Return staged pages and a fixed, non-sensitive decision reason."""
+        observer = getattr(self._transport, '_observer', None)
+        if getattr(observer, 'dgt_code_check', None) == 'mismatch':
+            # The portal checksum cannot be reproduced; refuse direct mode
+            # before any direct read is issued (API-4).
+            return None, 'dgt_code_mismatch'
         request = response.get('direct_request')
         if not saved:
             return None, 'baseline_unavailable'
@@ -3827,27 +3940,85 @@ class DirectTailVerification:
 
     def _stage_pages(self, replies, *, records, size, total, taxpayer_id, first_context,
                      timezone, binding, query_of, sequence_base):
-        """Stage verified tail pages; any defect discards the whole tail."""
+        """Stage verified tail pages; any defect discards the whole tail.
+
+        Every reply in an already-dispatched batch is scanned before
+        degrading: a terminal auth/expiry outcome must surface even when an
+        earlier page in the same batch failed for an ordinary reason."""
         staged = []
         staged_bytes = 0
-        for first, reply in replies:
-            try:
-                added, reason = _stage_verified_direct_page(
-                    self._check_cancel, sequence_base, records[first:first + size], first, reply,
-                    size=size, total=total, taxpayer_id=taxpayer_id,
-                    first_context=first_context, timezone=timezone, binding=binding,
-                    query=query_of(first), staged=staged, staged_bytes=staged_bytes)
-            except (JsonSafetyError, UnicodeError):
-                # A malformed reply is a fixed degradation for every adapter.
-                # Cancellation and ownership failures are not malformed replies.
-                return None, 'invalid_response'
-            if reason is not None:
-                return None, reason
-            staged_bytes += added
+        for batch in replies:
+            defect = None
+            for first, reply in batch:
+                try:
+                    added, reason = _stage_verified_direct_page(
+                        self._check_cancel, sequence_base, records[first:first + size], first, reply,
+                        size=size, total=total, taxpayer_id=taxpayer_id,
+                        first_context=first_context, timezone=timezone, binding=binding,
+                        query=query_of(first), staged=staged, staged_bytes=staged_bytes)
+                except (JsonSafetyError, UnicodeError):
+                    # A malformed reply is a fixed degradation for every adapter.
+                    # Cancellation and ownership failures are not malformed replies.
+                    defect = defect or 'invalid_response'
+                    continue
+                if reason is None:
+                    staged_bytes += added
+                else:
+                    defect = defect or reason
+            if defect is None:
+                continue
+            terminal = next((reason for reason in map(_direct_failure_reason,
+                                 (reply for _, reply in batch))
+                             if reason in ('authorization_rejected', 'token_expired')), None)
+            reason = terminal or defect
+            if reason == 'token_expired':
+                # The session ends mid-tail: stop the whole capture, not
+                # just this partition.
+                observer = getattr(self._transport, '_observer', None)
+                if observer is not None:
+                    observer.expiring = True
+            return None, reason
         return staged, 'exact_match'
 
 
+def _direct_failure_reason(reply):
+    """Classify one failed direct reply without exposing raw driver text."""
+    if not isinstance(reply, dict):
+        return 'request_failed'
+    error = reply.get('error')
+    if error in ('token', 'token_expired'):
+        return 'token_expired'
+    if error == 'timeout':
+        return 'request_timeout'
+    if error == 'transport':
+        return 'request_failed'
+    if error == 'too_large':
+        return 'byte_budget'
+    if type(reply.get('status')) is int:
+        status = reply['status']
+        if status in (401, 403):
+            return 'authorization_rejected'
+        if status == 429 or 500 <= status <= 599:
+            return 'request_failed'
+    return 'request_failed'
+
+
+def _verified_direct_tail(observer, response, adapted, scope, source, saved, max_pages, fetch):
+    """Sequential-adapter entry: dgt gate first, then the shared verification seam."""
+    if getattr(observer, 'dgt_code_check', None) == 'mismatch':
+        return None, 'dgt_code_mismatch'
+    verifier = DirectTailVerification(
+        _ObserverReplyTransport(observer), scope=scope,
+        concurrency_bound=getattr(observer, 'direct_concurrency', 1),
+        check_cancel=observer.check_cancel)
+    return verifier.verify(response, adapted, saved, source, max_pages, observer.sequence)
+
+
 SEARCH_RESULT_TIMEOUT_MS = 45000
+
+# Jitter between consecutive direct page reads (API-5); the DOM path paces the
+# same way because the WAF reacted to request bursts.
+_DIRECT_PAGE_JITTER_MS = (50, 250)
 
 
 class TaxpayerSearchTimeout(PlaywrightTimeoutError):
@@ -4349,6 +4520,13 @@ def _stage_inventory_direct_tail(observer, response, adapted, npwp, year, basis,
     finally:
         if filter_route is not None:
             observer.request_filter = source_routes.enter_context(filter_route)
+    if reason == 'token_expired':
+        # The session ends mid-tail: stop at the dispatch outcome, before any
+        # page write, DOM fallback or paginator advance.
+        raise SessionExpiring('session_expiring')
+    if reason == 'authorization_rejected':
+        # A confirmed 401/403 is an access refusal, not a fallback condition.
+        raise PortalAccessBlocked('authorization_rejected')
     observer._check_state()
     entry['direct_pagination']['reason'] = reason
     if staged:
@@ -4482,6 +4660,9 @@ def _capture_inventory_pages(page, table, container, response, source, taxpayer_
     seen_ids = set()
     for page_index in range(max_pages):
         _check_cancel(check_cancel)
+        if getattr(observer, 'expiring', False):
+            # A mid-run token expiry stops the capture early with a fixed reason.
+            raise SessionExpiring('session_expiring')
         if response['total'] != entry['total']:
             raise RuntimeError('Source list changed during capture; rerun with a new output folder')
         response, done = _capture_inventory_page(
