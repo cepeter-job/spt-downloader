@@ -49,6 +49,12 @@ def test_unobserved_or_changed_query_never_plans_dispatch(change):
     assert pilot.native_l3b_plan({**seed, **change}, 12, seed['ReturnSheetRecordId'], '2025', 20) is None
 
 
+def test_native_probe_policy_prefers_100_then_50():
+    assert pilot._NATIVE_PREFERRED_PAGE_SIZE == 100
+    assert pilot._NATIVE_FALLBACK_PROBE_SIZES == (50,)
+    assert pilot._NATIVE_PROBE_SIZES == (100, 50)
+
+
 @pytest.mark.parametrize('defect', ['duplicate', 'missing', 'changed_total', 'order', 'unknown_label'])
 def test_page_admission_refuses_corrupt_or_ambiguous_records(defect):
     raw = fixture_rows(12)
