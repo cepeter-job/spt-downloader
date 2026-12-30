@@ -448,6 +448,7 @@ class _CaseGrid:
         self.document = None
         self.document_id = None
         self.committed = False
+        self.navigation_requested = False
         self.invalid = False
         self.first = None
         self.held = None
@@ -455,14 +456,19 @@ class _CaseGrid:
         self.dispatch_id = None
         self.forwarded = False
 
+    def on_request(self, request):
+        if request.is_navigation_request() and request.frame == self.page.main_frame:
+            self.navigation_requested = True
+
     def on_navigation(self, frame):
         if frame != self.page.main_frame:
             return
-        if self.committed and frame.url == _PAGE_URL:
-            return
-        if self.committed or frame.url != _PAGE_URL:
+        new_document = self.navigation_requested
+        self.navigation_requested = False
+        if frame.url != _PAGE_URL or (self.committed and new_document):
             self.invalid = True
-        self.committed = True
+        if new_document or not self.committed:
+            self.committed = True
 
     def check(self):
         self.check_cancel()
@@ -519,8 +525,20 @@ class _CaseGrid:
         while self.held is None and time.monotonic() < deadline:
             self.check()
             self.page.wait_for_timeout(25)
-        if self.held is None:
-            self.page.locator(_REFRESH).click(timeout=_TIMEOUT_MS)
+        if self.held is not None:
+            return
+        deadline = time.monotonic() + _TIMEOUT_MS / 1000
+        control = self.page.locator(_REFRESH)
+        while self.held is None:
+            self.check()
+            if time.monotonic() >= deadline:
+                raise MyCasesError('Case grid Refresh control was not actionable')
+            if control.count() == 1 and control.is_visible() and control.is_enabled():
+                self.check()
+                if self.held is None:
+                    control.click(force=True, timeout=_TIMEOUT_MS)
+                    return
+            self.page.wait_for_timeout(25)
 
     def _wait_for_request(self):
         deadline = time.monotonic() + _TIMEOUT_MS / 1000
@@ -573,7 +591,9 @@ def _read_live(page, check_cancel, *, selection=None):
     config = json.dumps({'pageUrl': _PAGE_URL, 'listUrl': _LIST_URL, 'key': grid.key, 'tag': _REQUEST_TAG})
     page.add_init_script(f'({_MARK_DOCUMENT})({config})')
     navigation, intercept = grid.on_navigation, grid.intercept
+    request_listener = grid.on_request
     page.on('framenavigated', navigation)
+    page.on('request', request_listener)
     try:
         page.route(_LIST_URL, intercept)
         result = collect_my_cases(
@@ -589,6 +609,7 @@ def _read_live(page, check_cancel, *, selection=None):
         grid.invalid = True
         try:
             page.remove_listener('framenavigated', navigation)
+            page.remove_listener('request', request_listener)
         finally:
             dispose_owned_document(grid.document)
             grid.document = None

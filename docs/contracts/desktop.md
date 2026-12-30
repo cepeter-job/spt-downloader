@@ -246,15 +246,17 @@ The worker opens `/case-management/id-ID/my-cases`, applies exact filters
 to each observed list POST, and uses the same document's authenticated
 transport for `/casemanagement/api/caselist/mycases`. The grid may wait for
 its own Refresh control before it posts its first page; when no natural
-request arrives shortly after load, the worker clicks that control inside the
-grid. Each natural request must belong to the pinned document. The worker
-forwards only its uniquely marked read. It removes the local prefix from the
-body and forwards the exact JSON bytes used to compute the request checksum.
-The browser sends its own headers; the worker never reads Authorization or
-Cookie headers. The worker rechecks document ownership before supplying the
-response to the grid. Same-document navigation that keeps the same URL, such
-as history state updates, keeps the refresh; a reload at the same URL and
-competing list requests invalidate it.
+request arrives shortly after load, the worker polls for the unique visible
+actionable Refresh control inside the grid, rechecks cancellation and the
+held request, and clicks only while no natural request has arrived. Each
+natural request must belong to the pinned document. The worker forwards only
+its uniquely marked read. It removes the local prefix from the body and
+forwards the exact JSON bytes used to compute the request checksum. The
+browser sends its own headers; the worker never reads Authorization or Cookie
+headers. The worker rechecks document ownership before supplying the response
+to the grid. A same-URL history state update keeps the refresh; a new document
+navigation, including a reload at the same URL, and competing list requests
+invalidate it.
 
 Only after a list page passes cardinality, total, exact-filter, required-field,
 case-number, and canonical unique `AggregateIdentifier` admission may the same

@@ -504,6 +504,160 @@ def test_refresh_clicks_grid_refresh_and_keeps_same_url_navigation(browser, tran
     assert seen == [(cases._filtered_body(0), "59954048.wnma+0b/0=")]
 
 
+def test_refresh_refuses_same_url_reload_before_document_pin(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            if route.request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    if (!sessionStorage.reloaded) {
+                        sessionStorage.reloaded = '1';
+                        location.reload();
+                    }
+                    </script>
+                """)
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        with pytest.raises(cases.MyCasesError):
+            cases._read_live(page, lambda: None)
+
+
+def test_refresh_waits_for_delayed_natural_request_without_clicking(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button" disabled onclick="window.clicked = true">
+                        <span class="pi pi-refresh"></span>
+                      </button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    window.clicked = false;
+                    setTimeout(() => fetch('/casemanagement/api/caselist/mycases', {
+                        method: 'POST', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                              Filters: [], LanguageId: 'id-ID'}),
+                    }).catch(() => {}), 2000);
+                    setTimeout(() => { document.querySelector('button').disabled = false; }, 2500);
+                    </script>
+                """)
+            elif request.url == cases._LIST_URL:
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            elif request.url == cases._PROCESSING_LIST_URL:
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [], "TotalRecords": 0}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        result = cases._read_live(page, lambda: None)
+        clicked = page.evaluate("window.clicked")
+    assert clicked is False
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step"]]}
+
+
+def test_refresh_polls_until_disabled_control_becomes_actionable(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button" disabled>
+                        <span class="pi pi-refresh"></span>
+                      </button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    window.clicked = false;
+                    const button = document.querySelector('button');
+                    button.onclick = () => {
+                        window.clicked = true;
+                        fetch('/casemanagement/api/caselist/mycases', {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json',
+                                      'X-Correlation-Id': 'synthetic'},
+                            body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                                  Filters: [], LanguageId: 'id-ID'}),
+                        }).catch(() => {});
+                    };
+                    setTimeout(() => { button.disabled = false; }, 300);
+                    </script>
+                """)
+            elif request.url == cases._LIST_URL:
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+            elif request.url == cases._PROCESSING_LIST_URL:
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "Data": [], "TotalRecords": 0}})
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        result = cases._read_live(page, lambda: None)
+        clicked = page.evaluate("window.clicked")
+    assert clicked is True
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step"]]}
+
+
+def test_refresh_poll_honors_stop_before_clicking(browser):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with isolated_context(browser) as context:
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button" disabled>
+                        <span class="pi pi-refresh"></span>
+                      </button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    window.clicked = false;
+                    setTimeout(() => { window.stopReady = true; }, 100);
+                    </script>
+                """)
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+
+        def check_cancel():
+            try:
+                ready = page.evaluate("window.stopReady === true")
+            except Exception:
+                ready = False
+            if ready:
+                raise cases.CaptureCancelled()
+
+        with pytest.raises(cases.CaptureCancelled):
+            cases._read_live(page, check_cancel)
+        assert page.evaluate("window.clicked") is False
+
+
 def test_refresh_refuses_processing_response_for_another_case(browser):
     cases = importlib.import_module("spt_desktop.my_cases")
     processing = []
