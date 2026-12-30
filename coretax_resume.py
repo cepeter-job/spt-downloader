@@ -119,6 +119,16 @@ def persist_selection(run, folder, *, detail_source='dom', cli_detail_scope=None
 
 def load_resume_inventory(folder, *, detail_source=None):
     """Return the original ordered subset and its checkpoint-compatible mode."""
+    selected, source, _ = _load_resume_inventory(folder, detail_source=detail_source)
+    return selected, source
+
+
+def load_resume_inventory_with_records(folder, *, detail_source=None):
+    """Return selection, mode and the complete held inventory object."""
+    return _load_resume_inventory(folder, detail_source=detail_source)
+
+
+def _load_resume_inventory(folder, *, detail_source=None):
     if detail_source is not None:
         validate_detail_source(detail_source)
     folder = Path(folder).absolute()
@@ -137,9 +147,9 @@ def load_resume_inventory(folder, *, detail_source=None):
                 # Surface the durable CLI scope to the resume guard; legacy and
                 # desktop selections have no key and keep their prior behavior.
                 selected['cli_detail_scope'] = selection_scope
-            return selected, saved['detail_source']
+            return selected, saved['detail_source'], inventory
         aggregate = folder / 'run.json'
         legacy = _read(aggregate)[0] if aggregate.exists() or aggregate.is_symlink() else {}
         if 'selection' in legacy or any(folder.glob('.interaction-*.request.json')):
             raise ValueError('Legacy desktop selection has no manifest; rebuild offline or start a new job')
-        return inventory, detail_source or 'dom'
+        return inventory, detail_source or 'dom', inventory

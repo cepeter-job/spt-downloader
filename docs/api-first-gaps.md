@@ -59,7 +59,7 @@ Passing this test shows the passive primary is sufficient for a complete Induk. 
 
 ## Test outcome
 
-Each gap is closed only by a recorded authorized read-only run: exact head, workflow run, artifact, scope (redacted), mode and outcome. Missing or ambiguous evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal, not fallback. An outcome is one of: supported, needs projection, intentionally DOM-only, intentionally non-display, admission blocked, or needs live acceptance.
+Each gap is closed only by a recorded authorized read-only run: exact head, workflow run, artifact, scope (redacted), mode and outcome. The authenticated capture runs locally and only reviewed content-free receipts are published by the hosted workflow described in [live-capture-runner.md](live-capture-runner.md). Missing or ambiguous evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal, not fallback. An outcome is one of: supported, needs projection, intentionally DOM-only, intentionally non-display, admission blocked, or needs live acceptance.
 
 | Gap | Outcome |
 | --- | --- |
