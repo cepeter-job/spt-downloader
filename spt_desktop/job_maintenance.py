@@ -432,10 +432,12 @@ def resumable_jobs(root, *, limit=20, check_cancel=lambda: None,
                 job_id, folder, deadline=deadline,
                 byte_budget=max_bytes - spent, check_cancel=check_cancel,
                 charge=charge)
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
             # Deeply nested JSON manifests can raise RecursionError from
             # json.loads; refuse that candidate instead of aborting the scan.
             # Refused candidates still charge every byte actually read.
+            pruning.diagnostics.record('operation.failed', level='DEBUG',
+                                       error=error, reason='resume_scan_refused')
             spent += charge[0]
             continue
         spent += charge[0] if charge[0] else size

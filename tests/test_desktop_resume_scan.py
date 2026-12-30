@@ -188,7 +188,7 @@ def test_scan_charges_refused_candidates_against_budget(tmp_path):
 def test_scan_refuses_size_drift_between_preflight_and_open(tmp_path, monkeypatch):
     from spt_desktop import job_maintenance as maintenance
 
-    folder = _job(tmp_path, 'a' * 32, complete=False)
+    _job(tmp_path, 'a' * 32, complete=False)
     real_preflight = maintenance._resume_preflight_sizes
 
     def lying_preflight(folder_arg, byte_budget, check_cancel):

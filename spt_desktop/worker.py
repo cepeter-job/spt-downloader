@@ -594,7 +594,7 @@ def _publish_export(run, folder, progress, requests, root, job_id, resume_job,
             # already verified and published output. Record it so a
             # systemic seal failure stays visible without masking status.
             seal_completed_job(root, job_id, run, final, downloads)
-        except Exception as error:  # nosec B110 - Optional retention seal; diagnosed, never masks verified export.
+        except (OSError, ValueError, RuntimeError) as error:
             diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
                                error=error, reason='seal_failed')
     progress.finished(bool(run['complete']), final)
