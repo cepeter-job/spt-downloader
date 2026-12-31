@@ -262,6 +262,40 @@ the folder or copying its path. The fork's [Windows package](../ci-dan-rilis.md#
 freezes Qt as `SPTDownloader.exe` without Tcl/Tk. The old Tk source remains
 temporarily for regression tests while their behavioral coverage moves to Qt.
 
+Qt restores the last admitted **Kasus Saya** list for the same saved Coretax
+account at startup without launching a browser. The private workspace
+`my-cases.json` preserves row order, workflow steps, available due dates, empty
+results, and the partial flag. Restored partial lists show a saved-result
+status in the job dock.
+**Muat ulang** refreshes the list from Coretax; a failed or stopped refresh
+keeps the current list, including when Coretax reports HTTP 500 during sign-in.
+The worker binds the result to the saved account only after saved sign-in
+succeeds in the fresh, owned headless browser. Visible login and manual
+fallback results are session-only, even if no login prompt appeared. Older
+cache files without this requirement are ignored. Saving or removing login
+credentials clears the snapshot. Cached rows can go stale;
+the operator still selects a case and tax year, and jobs still enforce their
+normal live access and scope checks.
+
+Qt checks the selected storage root in the background as soon as it has a
+case list. A **Folder WP ditemukan** marker identifies cases with exactly one
+ordinary `<NPWP> - <Nama WP>` directory matching their literal NPWP, even if
+the folder uses an older name. The marker appears on each year entry for the case.
+Multiple matches produce no marker. The
+marker does not select a case or year, certify files, or enable folder actions.
+
+Qt download jobs (SPT, MPN, Faktur, KKP EWS, and SPT continuation) write
+`task-progress/<job_id>.json` in the private workspace when accepted. The
+file records the tool, UTC timestamps, progress percentage, and status. It
+starts at `RUNNING` and records `STOPPING` when Stop is accepted. The
+controller's reconciled terminal event supplies `COMPLETE`, `PARTIAL`,
+`ERROR`, `BLOCKED`, or `CANCELLED`. Qt retries a terminal write blocked by a
+file permission or sharing error up to five times on its poll timer. Normal
+close waits for these attempts. A persistent write failure or force-close
+can leave the last nonterminal snapshot. These files contain no taxpayer fields, worker
+messages, or output paths. They are separate from receipts, checkpoints,
+and published outputs.
+
 Both desktop launchers render checked event codes through `event_display.py`.
 The copy catalog loader has no dependency on the worker event protocol.
 

@@ -651,15 +651,18 @@ def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, p
         with (temporary_profile(root, 'login-run') as profile,
               system_ca_manager(playwright_factory()) as playwright):
             context, page = authenticate_owned(playwright, profile, browser, headless,
-                                               login_required, check_cancel, account=account)
+                                                login_required, check_cancel, account=account)
             try:
                 result = _read_live(page, check_cancel, selection=selection)
+                bound = (selection is None and account
+                         and getattr(context, '_spt_saved_login_account', None) == account)
             finally:
                 context.close()
         check_cancel()
         write_my_cases_result(root / 'jobs' / job_id, job_id, result, selection=selection)
         check_cancel()
-        return finish('PARTIAL', 2) if result['partial'] else finish('COMPLETE', 0)
+        fields = {'case_account_bound': True} if bound else {}
+        return finish('PARTIAL', 2, **fields) if result['partial'] else finish('COMPLETE', 0, **fields)
     except CaptureCancelled:
         return finish('CANCELLED', 4)
     except CoretaxAuthorizeUnavailable:

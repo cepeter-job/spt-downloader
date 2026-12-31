@@ -341,6 +341,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._folder = None
         self._case_context = {}
         self._compact_layout = False
+        self._case_rows = []
         self.results_generation = 0
         self.setWindowTitle(copy_text('app.title'))
         self._build_layout()
@@ -420,6 +421,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
     def set_cases(self, cases, *, selected_case=None, year='', context=None):
         self.invalidate_results()
         self._case_context = context or {}
+        self._case_rows.clear()
         with QSignalBlocker(self.case_picker):
             self.case_picker.clear()
             selected = -1
@@ -427,7 +429,9 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
                 for case_year in years or ('',):
                     year_label = case_year or copy_text('workspace.case_year_unavailable')
                     index = self.case_picker.count()
-                    self.case_picker.addItem(f'{year_label} · {label}', (number, case_year))
+                    entry_label = f'{year_label} · {label}'
+                    self._case_rows.append((number, entry_label))
+                    self.case_picker.addItem(entry_label, (number, case_year))
                     if not case_year:
                         self.case_picker.model().item(index).setEnabled(False)
                     elif (number, case_year) == (selected_case, year):
@@ -435,6 +439,12 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
             self.case_picker.setCurrentIndex(selected)
         self.set_job_state(active=self._active, scoped=selected >= 0,
                            stopping=self._stopping)
+
+    def set_case_folders(self, case_numbers):
+        found = copy_text('workspace.case_folder_found')
+        with QSignalBlocker(self.case_picker):
+            for index, (number, label) in enumerate(self._case_rows):
+                self.case_picker.setItemText(index, f'{label} · {found}' if number in case_numbers else label)
 
     def _toggle_scope_editor(self):
         editing = self.scope_editor.isHidden()

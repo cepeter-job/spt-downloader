@@ -1,0 +1,198 @@
+"""Private case cache, folder hints, and download progress for the Qt workspace."""
+
+from contextlib import contextmanager
+from datetime import UTC, datetime
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import uuid
+
+from . import diagnostics
+from .interaction import validate_my_cases_result
+from .json_policy import strict_object_pairs
+from .output_windows import DirectoryGuard, locked_file
+from .paths import held_storage_folder, kkp_ews_taxpayer, snapshot_storage_folder
+
+
+_CASE_CACHE = 'my-cases.json'
+_CASE_CACHE_SCHEMA = 2
+_CASE_CACHE_MAX_BYTES = 4 * 1024 * 1024
+_FOLDER_SCAN_LIMIT = 16_384
+_TERMINAL_WRITE_ATTEMPTS = 6
+
+
+def _directory_chain(path):
+    identities = {}
+    for directory in (path, *path.parents):
+        info = directory.lstat()
+        identities[directory] = info.st_dev, info.st_ino
+    return identities
+
+
+@contextmanager
+def _private_folder(workspace, subfolder=None, *, create=False):
+    workspace = Path(workspace).absolute()
+    folder = workspace if subfolder is None else workspace / subfolder
+    with DirectoryGuard() as guard:
+        if create:
+            guard.include(_directory_chain(workspace.parent))
+            workspace.mkdir(exist_ok=True)
+            if subfolder is not None:
+                guard.include(_directory_chain(workspace))
+                folder.mkdir(exist_ok=True)
+        guard.include(_directory_chain(folder))
+        yield folder
+
+
+def _check_existing_file(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISREG(info.st_mode)
+            or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError('Invalid private workspace file')
+
+
+def _replace_json(path, data):
+    _check_existing_file(path)
+    temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
+    stream = temporary.open('x', encoding='utf-8')
+    try:
+        with stream:
+            json.dump(data, stream, ensure_ascii=False)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _named_account(account):
+    return bool(account.strip()) and '\0' not in account and len(account) <= 256
+
+
+def load_case_cache(workspace, account):
+    if not _named_account(account):
+        return None
+    try:
+        with locked_file(Path(workspace) / _CASE_CACHE) as stream:
+            raw = stream.read(_CASE_CACHE_MAX_BYTES + 1)
+        if len(raw) > _CASE_CACHE_MAX_BYTES:
+            return None
+        packet = json.loads(raw, object_pairs_hook=lambda pairs: strict_object_pairs(
+            pairs, lambda: ValueError('Duplicate case cache key')))
+        if (not isinstance(packet, dict) or set(packet) != {'schema', 'account', 'result'}
+                or type(packet['schema']) is not int or packet['schema'] != _CASE_CACHE_SCHEMA
+                or packet['account'] != account):
+            return None
+        result = packet['result']
+        validate_my_cases_result(result)
+        return result
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def save_case_cache(workspace, account, result):
+    if not _named_account(account):
+        return
+    try:
+        validate_my_cases_result(result)
+        with _private_folder(workspace, create=True) as folder:
+            _replace_json(folder / _CASE_CACHE, {'schema': _CASE_CACHE_SCHEMA, 'account': account, 'result': result})
+    except (OSError, ValueError) as error:
+        diagnostics.record('gui.poll_failed', level='WARNING', error=error)
+
+
+def clear_case_cache(workspace):
+    try:
+        with _private_folder(workspace) as folder:
+            _check_existing_file(folder / _CASE_CACHE)
+            (folder / _CASE_CACHE).unlink(missing_ok=True)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as error:
+        diagnostics.record('gui.poll_failed', level='WARNING', error=error)
+
+
+def scan_case_folders(workspace, npwps, default, cancelled):
+    """Find unique taxpayer roots without reading or certifying their contents."""
+    storage = snapshot_storage_folder(workspace, default)
+    matches = {}
+    with held_storage_folder(workspace, storage, default) as folder, os.scandir(folder) as entries:
+        for index, entry in enumerate(entries):
+            if cancelled() or index == _FOLDER_SCAN_LIMIT:
+                return frozenset()
+            npwp, separator, label = entry.name.partition(' - ')
+            if not separator or npwp not in npwps:
+                continue
+            if npwp in matches or not label.strip():
+                matches[npwp] = False
+                continue
+            try:
+                kkp_ews_taxpayer(folder, entry.path)
+            except (OSError, ValueError):
+                matches[npwp] = False
+            else:
+                matches[npwp] = True
+    return frozenset(npwp for npwp, found in matches.items() if found)
+
+
+class TaskProgress:
+    """One monitor per download; only the GUI's reconciled outcome is terminal."""
+
+    def __init__(self, workspace, job_id, tool):
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', job_id):
+            raise ValueError('Invalid progress job identifier')
+        self.workspace = workspace
+        self.job_id = job_id
+        self.tool = tool
+        self.started_at = datetime.now(UTC).isoformat()
+        self._last = None
+        self._terminal = None
+        self._terminal_attempts = 0
+        self.update('RUNNING', 0)
+
+    def update(self, status, percent):
+        previous = self._last
+        percent = max(previous[1] if previous else 0, percent or 0)
+        if previous == (status, percent):
+            return
+        try:
+            self._write(self._snapshot(status, percent))
+        except (OSError, ValueError) as error:
+            self._warn(error)
+        else:
+            self._last = status, percent
+
+    def finish(self, status, percent):
+        self._terminal = self._snapshot(status, percent)
+        return self.retry_terminal()
+
+    def retry_terminal(self):
+        """Return whether to retry on the next Qt timer tick."""
+        self._terminal_attempts += 1
+        try:
+            self._write(self._terminal)
+        except PermissionError as error:
+            if self._terminal_attempts < _TERMINAL_WRITE_ATTEMPTS:
+                return True
+            self._warn(error)
+        except (OSError, ValueError) as error:
+            self._warn(error)
+        self._terminal = None
+        return False
+
+    def _snapshot(self, status, percent):
+        return {
+            'schema': 1, 'job_id': self.job_id, 'tool': self.tool,
+            'status': status, 'percent': percent, 'started_at': self.started_at,
+            'updated_at': datetime.now(UTC).isoformat(),
+        }
+
+    def _write(self, snapshot):
+        with _private_folder(self.workspace, 'task-progress', create=True) as folder:
+            _replace_json(folder / f'{self.job_id}.json', snapshot)
+
+    def _warn(self, error):
+        diagnostics.record('gui.poll_failed', job_id=self.job_id, level='WARNING', error=error)

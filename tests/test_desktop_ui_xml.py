@@ -24,11 +24,10 @@ def test_catalog_capacity_covers_reviewed_entries():
 def test_loader_and_compiler_reject_catalog_over_capacity(tmp_path):
     from spt_desktop.ui_text_xml import _MAX_BYTES, _MAX_ENTRIES
 
-    source = CATALOG_FILE.read_text(encoding='utf-8')
-    excess = _MAX_ENTRIES - len(load_strings()) + 1
-    extra = ''.join(f'<string id="synthetic.extra.{index}">Test</string>' for index in range(excess))
+    entries = '<string id="app.title">Test</string><string id="action.start">Start</string>'
+    entries += ''.join(f'<string id="synthetic.extra.{index}">Test</string>' for index in range(_MAX_ENTRIES - 1))
     oversized = tmp_path / 'oversized.xml'
-    oversized.write_text(source.replace('</resources>', extra + '</resources>'), encoding='utf-8')
+    oversized.write_text(f'<resources language="id-ID">{entries}</resources>', encoding='utf-8')
     assert oversized.stat().st_size <= _MAX_BYTES
     target = tmp_path / 'generated.py'
 

@@ -253,7 +253,11 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
             raise AuthBlocked('Login beralih ke origin yang tidak disetujui. Hubungi administrator.')
         attempted=try_saved_login(page,check_auth,account=account) if account is not None else try_saved_login(page,check_auth)
         check_auth()
-        if attempted and _wait_ready(page,time.monotonic()+20,check_auth,emit=emit):return context,page
+        if attempted and _wait_ready(page,time.monotonic()+20,check_auth,emit=emit):
+            # A visible browser can accept another operator's sign-in during this wait.
+            if account and headless:
+                context._spt_saved_login_account = account
+            return context,page
         if not attempted:
             # The login readiness probe may have discovered an existing SSO
             # session while waiting for the form. Reuse it only in manual

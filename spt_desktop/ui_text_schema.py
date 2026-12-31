@@ -6,6 +6,7 @@ COUNT_PARAMETERS = {
     'my_cases.complete': frozenset({'count'}),
     'my_cases.partial': frozenset({'count'}),
     'my_cases.qt_partial': frozenset({'count'}),
+    'my_cases.qt_cached_partial': frozenset({'count'}),
     'download.details.body': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.detail_fallback': frozenset({'processed', 'total', 'verified'}),

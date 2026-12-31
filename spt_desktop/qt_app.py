@@ -17,6 +17,7 @@ from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
 from .event_display import event_display_message
 from .job_maintenance import resumable_jobs
 from .kkp_catalog import load_catalog as load_kkp_catalog
+from .paths import configured_storage_folder, downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .qt_audit_program import AuditProgramDialog
 from .qt_interactions import OverwriteDialog, RowPickerDialog, SelectionDialog, UploadDialog
 from .qt_kkp import KkpDialog
@@ -24,7 +25,7 @@ from .qt_merge_sedotan import MergeSedotanDialog
 from .qt_settings import SettingsDialog
 from .qt_update_notice import QtUpdateNotice
 from .qt_workspace import WorkspaceWindow, action_button, plain_label
-from .paths import configured_storage_folder, downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
+from .qt_workspace_storage import TaskProgress, clear_case_cache, load_case_cache, save_case_cache, scan_case_folders
 from .ui_copy import copy_text, format_text
 from .ui_state import ExportState, begin_export, mark_stopping, record_reply, reduce_export
 from .workspace_evidence import hold_workspace_evidence
@@ -55,6 +56,10 @@ class _WorkspaceScope:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='workspace-results')
         self._results_future = None
         self._cancel_results = threading.Event()
+        self._folder_scan = None
+        self._case_refresh_account = ''
+        self._task_progress = None
+        self._pending_task_monitors = set()
         self._evidence = None
         self._tool_dialog = None
         self._generator_case = None
@@ -67,6 +72,9 @@ class _WorkspaceScope:
         self._timer.timeout.connect(self._poll)
         self._timer.start()
         self._updates = QtUpdateNotice(self, enabled=automatic_updates)
+        cached = load_case_cache(self.workspace, self.preferences['identifier'])
+        if cached is not None:
+            self._finish_cases(cached, 'cached')
 
     def _render_job(self, message):
         self.status.setText(message)
@@ -77,30 +85,32 @@ class _WorkspaceScope:
         if self.state.percent is not None:
             self.progress.setValue(self.state.percent)
 
-    def _begin_job(self, job_id, message_key, npwp='', year='', *, resume_origin=None):
+    def _begin_job(self, job_id, message_key, npwp='', year='', *, resume_origin=None, download=None):
         self._cancel_resume_scan()
         self._resume_origin = resume_origin
         self._poll_failed = False
         self._seen_requests.clear()
         self.state = begin_export(job_id, npwp, year)
+        self._task_progress = TaskProgress(self.workspace, job_id, download) if download else None
         self._render_job(copy_text(message_key))
         self.stop_button.setFocus()
 
     def refresh_cases(self):
         if self.controller.active or self._tool_dialog is not None or self._closing:
             return
+        account = self.preferences['identifier']
         try:
             job_id = self.controller.start_my_cases(
-                self.preferences['browser'], self.preferences['headless'], account=self.preferences['identifier'])
+                self.preferences['browser'], self.preferences['headless'], account=account)
         except (OSError, RuntimeError, ValueError):
             self._finish_cases(None, 'error')
             return
+        self._case_refresh_account = account
         self._invalidate_evidence()
         self._begin_job(job_id, 'my_cases.loading')
 
     def _finish_cases(self, result, status, *, message=''):
         if result is None:
-            self.selection = self.selection.account_changed()
             text = message or copy_text(f'my_cases.{status}')
         else:
             try:
@@ -109,15 +119,52 @@ class _WorkspaceScope:
                 self._finish_cases(None, 'error')
                 return
             count = len(self.selection.cases)
-            status = 'qt_partial' if self.selection.partial else 'complete' if count else 'empty'
-            text = copy_text(f'my_cases.{status}', count=count) if status != 'empty' else copy_text('my_cases.empty')
+            if self.selection.partial:
+                key = 'my_cases.qt_cached_partial' if status == 'cached' else 'my_cases.qt_partial'
+                text = copy_text(key, count=count)
+            elif status == 'cached':
+                text = copy_text('my_cases.cached' if self.selection.cases else 'my_cases.cached_empty')
+            elif count:
+                text = copy_text('my_cases.complete', count=count)
+            else:
+                text = copy_text('my_cases.empty')
         scope = self.selection.scope
         self.set_cases(((case.case_number, f'{case.name} · {case.npwp} · {case.case_number}', case.suggested_years)
                          for case in self.selection.cases),
                        selected_case=scope.case_number if scope else None, year=scope.year if scope else '',
                        context={case.case_number: case for case in self.selection.cases})
+        self._refresh_case_folders()
         self._refresh_results()
         self._render_job(text)
+
+    def _refresh_case_folders(self):
+        self._cancel_case_folders()
+        self.set_case_folders(frozenset())
+        if self.selection.cases and not self._closing:
+            cancelled = threading.Event()
+            npwps = frozenset(case.npwp for case in self.selection.cases)
+            future = self._executor.submit(scan_case_folders, self.workspace, npwps,
+                                           downloads_folder, cancelled.is_set)
+            self._folder_scan = cancelled, future
+
+    def _cancel_case_folders(self):
+        scan, self._folder_scan = self._folder_scan, None
+        if scan is not None:
+            cancelled, future = scan
+            cancelled.set()
+            future.cancel()
+
+    def _poll_case_folders(self):
+        scan = self._folder_scan
+        if scan is None or not scan[1].done():
+            return
+        self._folder_scan = None
+        try:
+            npwps = scan[1].result()
+        except (OSError, ValueError) as error:
+            diagnostics.record('gui.poll_failed', operation='offline', level='WARNING', error=error)
+            return
+        self.set_case_folders({case.case_number for case in self.selection.cases if case.npwp in npwps})
 
     def _change_scope(self, case_number, year):
         if self.controller.active or self._closing:
@@ -147,6 +194,8 @@ class _WorkspaceScope:
         dialog.open()
 
     def _clear_scope(self):
+        clear_case_cache(self.workspace)
+        self.selection = self.selection.account_changed()
         self._finish_cases(None, 'idle')
 
     def _show_merge_sedotan(self):
@@ -394,6 +443,7 @@ class _WorkspaceDownloads:
         if previous['identifier'] != preferences['identifier']:
             self._clear_scope()
         elif previous['storage_folder'] != preferences['storage_folder']:
+            self._refresh_case_folders()
             self._refresh_results()
 
     def _start_download(self, tool):
@@ -414,7 +464,7 @@ class _WorkspaceDownloads:
         except (OSError, RuntimeError, ValueError):
             self.status.setText(copy_text('main.dialog.title.tidak.dapat.mulai'))
             return
-        self._begin_job(job_id, key, scope.npwp, scope.year)
+        self._begin_job(job_id, key, scope.npwp, scope.year, download=tool)
 
     def _prepare_ews(self, *, upload):
         if self.selection.scope is None or self.controller.active or self._tool_dialog is not None or self._closing:
@@ -495,7 +545,8 @@ class _WorkspaceDownloads:
         except (OSError, RuntimeError, ValueError):
             self.status.setText(copy_text(f'{prefix}.start_failed'))
             return
-        self._begin_job(job_id, f'{prefix}.preparing', scope.npwp, scope.year)
+        self._begin_job(job_id, f'{prefix}.preparing', scope.npwp, scope.year,
+                        download='kkp_ews' if folder is None else None)
 
 
 class _WorkspaceResume:
@@ -572,7 +623,7 @@ class _WorkspaceResume:
             self.status.setText(copy_text('resume.error'))
             return
         self._begin_job(job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt',
-                        job['npwp'], job['year'], resume_origin=(source_job, identity))
+                        job['npwp'], job['year'], resume_origin=(source_job, identity), download='spt_resume')
 
     def _offer_resume(self, terminal_job, origin, jobs):
         if (self._closing or self._poll_failed or self._close_prompt is not None
@@ -613,6 +664,8 @@ class _WorkspaceJobs:
             return False
         self._dismiss_interaction()
         self.state = mark_stopping(self.state)
+        if self._task_progress is not None:
+            self._task_progress.update('STOPPING', self.state.percent)
         key = {
             'my_cases': 'wp_picker.stopping' if self._generator_case else 'my_cases.stopping',
             'kkp': 'kkp.stopping',
@@ -654,12 +707,21 @@ class _WorkspaceJobs:
         if self._generator_case is not None:
             self._generator_case_event(event)
         elif kind == 'login_required' and self.state.view_state != 'stopping':
+            self._case_refresh_account = ''
             self._render_job(copy_text('my_cases.login'))
         elif kind == 'terminal' and not self.controller.active:
+            result = self.controller.take_my_cases_result()
+            account, self._case_refresh_account = self._case_refresh_account, ''
+            if result is not None:
+                if (event.get('case_account_bound') is True and account
+                        and account == self.preferences['identifier']):
+                    save_case_cache(self.workspace, account, result)
+                else:
+                    clear_case_cache(self.workspace)
             message = ''
             if event.get('message_code') == 'my_cases.auth_http_500':
                 message = event_display_message(event, 'my_cases')
-            self._finish_cases(self.controller.take_my_cases_result(),
+            self._finish_cases(result,
                                'cancelled' if event['status'] == 'CANCELLED' else 'error',
                                message=message)
 
@@ -673,8 +735,16 @@ class _WorkspaceJobs:
             return
         was_stopping = self.state.view_state in ('stopping', 'cancellation_pending')
         self.state = state
+        if self._task_progress is not None:
+            if state.terminal_status is None:
+                self._task_progress.update('RUNNING', state.percent)
+            else:
+                monitor, self._task_progress = self._task_progress, None
+                if monitor.finish(state.terminal_status, state.percent):
+                    self._pending_task_monitors.add(monitor)
         message = event_display_message(event, operation)[:450]
         if kind == 'terminal':
+            self._refresh_case_folders()
             self._dismiss_interaction()
             self._refresh_results()
             message = format_text('main.status.value1.value2', value1=state.terminal_status, value2=message)
@@ -828,8 +898,12 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
             self.status.setText(copy_text('main.dialog.body.folder.log.belum.tersedia.atau'))
 
     def _poll(self):
+        self._pending_task_monitors = {
+            monitor for monitor in self._pending_task_monitors if monitor.retry_terminal()
+        }
         try:
             self.controller.poll()
+            self._poll_case_folders()
             self._poll_results()
             self._poll_resume()
         except Exception as error:
@@ -842,11 +916,16 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
                     self._tool_dialog.stopping(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
                 self.controller.close()
             self._render_job(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
-        if self._closing and not self.controller.active:
+        if self._closing and not self.controller.active and not self._pending_task_monitors:
             self.close()
 
     def closeEvent(self, event):
         if not self.controller.active:
+            if self._pending_task_monitors:
+                self._closing = True
+                self._render_job(self.status.text())
+                event.ignore()
+                return
             if isinstance(self._tool_dialog, AuditProgramDialog) and not self._closing:
                 event.ignore()
                 self._tool_dialog.request_workspace_close()
@@ -866,6 +945,7 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
             if self._tool_dialog is not None:
                 self._tool_dialog.reject()
             self._timer.stop()
+            self._cancel_case_folders()
             self._cancel_resume_scan()
             self._invalidate_evidence()
             self._executor.shutdown(wait=False, cancel_futures=True)

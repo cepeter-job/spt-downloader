@@ -37,9 +37,12 @@
   <string id="my_cases.cancelled">Pemuatan daftar kasus dihentikan.</string>
   <string id="my_cases.error">Daftar kasus belum dapat dimuat. Coba lagi.</string>
   <string id="my_cases.empty">Tidak ada kasus yang cocok.</string>
+  <string id="my_cases.cached">Daftar kasus tersimpan. Pilih Muat ulang untuk memperbarui.</string>
+  <string id="my_cases.cached_empty">Daftar tersimpan tidak memuat kasus. Pilih Muat ulang untuk memperbarui.</string>
   <string id="my_cases.complete">{count} kasus ditampilkan.</string>
   <string id="my_cases.partial">Daftar belum lengkap. {count} kasus ditampilkan.</string>
   <string id="my_cases.qt_partial">Hasil parsial: {count} kasus terverifikasi.</string>
+  <string id="my_cases.qt_cached_partial">Hasil tersimpan (parsial): {count} kasus. Muat ulang untuk memperbarui.</string>
   <string id="action.start">Download SPT</string>
   <string id="action.stop">Hentikan Proses</string>
   <string id="action.open_result">Buka folder hasil</string>
@@ -865,6 +868,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.tool.faktur.description">Faktur penjual dan pembeli</string>
   <string id="workspace.tool.kkp_ews.description">Berkas dari My Task EWS</string>
   <string id="workspace.outputs">Folder hasil</string>
+  <string id="workspace.case_folder_found">Folder WP ditemukan</string>
   <string id="workspace.receipts">Berkas bukti hasil terverifikasi</string>
   <string id="workspace.outputs_unverified">Folder hasil belum terverifikasi</string>
   <string id="workspace.upload_notice">Mengirim berkas ke Coretax. Periksa folder dan konfirmasi sebelum mengirim.</string>

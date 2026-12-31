@@ -881,6 +881,48 @@ def test_case_worker_terminal_rejects_public_result_values():
     assert parse_event(json.dumps(terminal), "case-job", "my_cases") == terminal
     assert parse_event(json.dumps(terminal), "case-job", "export") is None
     assert parse_event(json.dumps({**terminal, "rows": [_source_row()]}), "case-job", "my_cases") is None
+    bound = {**terminal, "case_account_bound": True}
+    assert parse_event(json.dumps(bound), "case-job", "my_cases") == bound
+    assert parse_event(json.dumps({**bound, "case_account_bound": "operator"}), "case-job", "my_cases") is None
+    assert parse_event(json.dumps({**bound, "status": "BLOCKED", "percent": 0}), "case-job", "my_cases") is None
+
+
+@pytest.mark.parametrize("headless", [True, False])
+def test_case_worker_attests_only_headless_saved_sign_in(tmp_path, monkeypatch, headless):
+    from contextlib import nullcontext
+
+    from spt_desktop import auth, my_cases
+    from spt_desktop.controller import parse_event
+
+    job_id = "a" * 32
+    account = "synthetic-operator"
+    events, submissions = [], []
+    context = SimpleNamespace(close=lambda: None)
+    page = SimpleNamespace(url=auth.LOGIN_ORIGIN)
+    engine = object()
+
+    def launch(playwright, profile, browser, check_cancel, hidden):
+        assert hidden is headless
+        return context, page, check_cancel
+
+    def submit(current, check_cancel, *, account):
+        submissions.append(account)
+        return True
+
+    monkeypatch.setattr(auth, "_launch_owned_browser", launch)
+    monkeypatch.setattr(auth, "authenticated", lambda _: False)
+    monkeypatch.setattr(auth, "try_saved_login", submit)
+    monkeypatch.setattr(auth, "_wait_ready", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(my_cases, "system_ca_manager", nullcontext)
+    monkeypatch.setattr(my_cases, "temporary_profile", lambda *_: nullcontext(tmp_path / "profile"))
+    monkeypatch.setattr(my_cases, "_read_live", lambda *_args, **_kwargs: {"partial": False, "rows": []})
+
+    assert my_cases.run_my_cases({"account": account}, tmp_path, job_id, "msedge", headless,
+                                 events.append, lambda: None, lambda: engine) == 0
+    assert submissions == [account]
+    terminal, = events  # Readiness succeeded without a manual login prompt.
+    assert parse_event(json.dumps(terminal), job_id, "my_cases") == terminal
+    assert terminal.get("case_account_bound") is (True if headless else None)
 
 
 def test_private_picker_result_cannot_be_used_by_the_other_generator(tmp_path):

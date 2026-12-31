@@ -452,7 +452,7 @@ def parse_event(line,job_id,operation='export'):
     if not isinstance(event,dict) or event.get('job_id')!=job_id:return None
     allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id',
              'message_code','kkp_create_row','kkp_create_rejected','attachment','attachment_done','attachment_total',
-             'attachment_verified','attachment_mode','resume_identity'}
+             'attachment_verified','attachment_mode','resume_identity','case_account_bound'}
     if set(event)-allowed:return None
     percent=event.get('percent')
     if type(percent) is not int or not 0<=percent<=100:return None
@@ -475,6 +475,10 @@ def parse_event(line,job_id,operation='export'):
     if 'kkp_create_rejected' in event:
         if (event['kkp_create_rejected'] is not True or kind!='terminal' or event.get('status')!='PARTIAL'
                 or 'kkp_create_row' not in event or event['kkp_create_row']!=event['processed']+1):return None
+    if 'case_account_bound' in event and (
+            event['case_account_bound'] is not True or operation != 'my_cases' or kind != 'terminal'
+            or event.get('status') not in ('COMPLETE', 'PARTIAL')):
+        return None
     if not _valid_terminal_event(event, operation, percent, kind):
         return None
     return event
@@ -1249,11 +1253,11 @@ def _consume_my_cases_terminal(controller, event):
     except (OSError, ValueError):
         controller._my_cases_result = None
         if status in ('COMPLETE', 'PARTIAL'):
-            return annotate_message(
-                {**event, 'status': 'ERROR', 'percent': min(99, controller._percent),
-                 'message': 'Daftar kasus belum dapat dimuat. Coba lagi.',
-                 'message_code': 'controller.my_cases_result_invalid'},
-                controller.operation, local=True)
+            event = {**event, 'status': 'ERROR', 'percent': min(99, controller._percent),
+                     'message': 'Daftar kasus belum dapat dimuat. Coba lagi.',
+                     'message_code': 'controller.my_cases_result_invalid'}
+            event.pop('case_account_bound', None)
+            return annotate_message(event, controller.operation, local=True)
     return event
 
 
