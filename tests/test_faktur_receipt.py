@@ -58,6 +58,12 @@ def matching_workbook_rows():
     return rows
 
 
+def with_join_keys(rows):
+    for row in rows:
+        row.extend(('0007', '0007'))
+    return rows
+
+
 def write_workbook(folder, rows=(), *, headers=_SOURCE_COLUMNS, sheets=SHEETS,
                    text_header_columns=()):
     path = folder / FAKTUR_WORKBOOK_NAME
@@ -290,11 +296,24 @@ def test_workbook_rejects_wrong_fixed_header(tmp_path):
         verify_faktur_folder(folder, NPWP, YEAR)
 
 
+def test_joined_matching_workbook_fixture_passes(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    write_audit(folder, complete_audit_rows())
+    rows = with_join_keys(matching_workbook_rows())
+    write_workbook(folder, rows, headers=JOINED_WORKBOOK_HEADERS)
+
+    receipt = verify_faktur_folder(folder, NPWP, YEAR)
+
+    assert receipt.audit_complete is True
+    assert receipt.complete_rows == 24
+
+
 def test_workbook_rejects_row_scope_filename_contradiction(tmp_path):
     folder = tmp_path / 'Detail Faktur'
     write_audit(folder, complete_audit_rows())
     rows = matching_workbook_rows()
     rows[0][4] = '2025-02-Penjual-Faktur.csv'
+    with_join_keys(rows)
     write_workbook(folder, rows, headers=JOINED_WORKBOOK_HEADERS)
     with pytest.raises(ValueError, match='scope|filename|source'):
         verify_faktur_folder(folder, NPWP, YEAR)
@@ -410,6 +429,7 @@ def test_workbook_rejects_csv_kind_in_wrong_column(tmp_path):
     write_audit(folder, complete_audit_rows())
     rows = matching_workbook_rows()
     rows[0][4] = '2025-01-Penjual-Detail.csv'
+    with_join_keys(rows)
     write_workbook(folder, rows, headers=JOINED_WORKBOOK_HEADERS)
 
     with pytest.raises(ValueError, match='column or scope'):
