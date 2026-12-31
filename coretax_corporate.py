@@ -2198,6 +2198,38 @@ def _admit_induk_amendment(form, independent, lifetime, check_cancel, gate):
         gate('amendment_admitted')
 
 
+def _admit_induk_accounting_method(form, independent, lifetime, check_cancel, gate):
+    from coretax_browser import _check_cancel
+    from coretax_corporate_projection import INDUK_CAPTION_KIND
+    owner = form.evaluate('''form => {
+        const nodes = [...form.querySelectorAll('p-dropdown,ui-dropdown')].filter(
+            e=>e.id==='AccountingMethod'||e.getAttribute('name')==='AccountingMethod');
+        if(nodes.length!==1)return 'accounting_method_wrapper_count';
+        const node=nodes[0];
+        if(node.localName!=='p-dropdown'||node.closest('rshshr-citr-main-form')!==form||
+           node.closest('ui-dropdown'))return 'accounting_method_wrapper_owner';
+        if(node.id!=='AccountingMethod'||node.getAttribute('name')!=='AccountingMethod')
+            return 'accounting_method_wrapper_name';
+        if(!node.getClientRects().length)return 'accounting_method_wrapper_visibility';
+        if(node.getAttribute('optionlabel')!=='CodeDescription'||
+           node.getAttribute('optionvalue')!=='Code')return 'accounting_method_option_binding';
+        return 'accounting_method_structure_ok';
+    }''')
+    _check_cancel(check_cancel)
+    if owner != 'accounting_method_structure_ok':
+        gate(owner if owner in (
+            'accounting_method_wrapper_count', 'accounting_method_wrapper_owner',
+            'accounting_method_wrapper_name', 'accounting_method_wrapper_visibility',
+            'accounting_method_option_binding') else 'accounting_method_structure_unknown')
+        return
+    if lifetime(check_cancel=check_cancel) is None:
+        gate('accounting_method_lifetime')
+        return
+    independent['kind'] = INDUK_CAPTION_KIND
+    independent['controls'].append('AccountingMethod')
+    gate('accounting_method_admitted')
+
+
 def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     """Optional amount capability: source/provider/structure only, never values."""
     from coretax_browser import _check_cancel
@@ -2300,6 +2332,7 @@ def _observe_induk_submitted(page, form, capture, digest, check_cancel):
     _admit_induk_rate(form, capture, pins, independent, lifetime, check_cancel, gate)
     _admit_induk_fiscal(form, independent, lifetime, check_cancel, gate)
     _admit_induk_amendment(form, independent, lifetime, check_cancel, gate)
+    _admit_induk_accounting_method(form, independent, lifetime, check_cancel, gate)
 
     # A final lifetime failure must never authorize an enhanced descriptor.
     if lifetime(check_cancel=check_cancel) is None:
@@ -2598,12 +2631,13 @@ def _observe_form_induk(ctx):
         'builds': {ctx.cit_url: ctx.digest}, 'route': ctx.page.url}
     submitted = _observe_induk_submitted(ctx.page, ctx.form, ctx.capture, ctx.digest, ctx.check_cancel)
     if submitted is not None:
+        from coretax_corporate_projection import INDUK_CAPTION_KIND, INDUK_LIVE_KIND
         ctx.binding['projection'] = submitted
         # Only the reviewed v9-owned dropdown can authorize this
         # optional singleton request. Any observed passive request
         # suppresses dispatch, including an unfinished one.
         acquire_rate = getattr(ctx.capture, 'acquire_induk_rate_catalog', None)
-        if (submitted.get('kind') == 'corporate-induk-submitted-controls-v9'
+        if (submitted.get('kind') in (INDUK_LIVE_KIND, INDUK_CAPTION_KIND)
                 and 'TaxRate' in submitted['controls'] and callable(acquire_rate)):
             acquired = acquire_rate(ctx.form, check_cancel=ctx.check_cancel)
             if acquired is None:

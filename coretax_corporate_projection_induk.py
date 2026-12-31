@@ -4,6 +4,10 @@ from copy import deepcopy
 from decimal import DecimalException
 
 from coretax_contract_literals import (
+    INDUK_ACCOUNTING_METHOD_CAPTIONS,
+    INDUK_ACCOUNTING_METHOD_FIELD,
+    INDUK_UNPROJECTED_CAPTIONS,
+    INDUK_V10_FIELD_CAPTIONS,
     PPH_UNDER_OVERPAYMENT_SECTION,
     TAXPAYER_AGGREGATE_FIELD,
     TAX_YEAR_OR_PART_LABEL,
@@ -50,6 +54,7 @@ from coretax_masa_bindings import _decimal, _evidence, _number, _presence_eviden
 INDUK_AMENDMENT_CONTROLS = _core.INDUK_AMENDMENT_CONTROLS
 INDUK_AMENDMENT_FIELDS = _core.INDUK_AMENDMENT_FIELDS
 INDUK_AMENDMENT_KIND = _core.INDUK_AMENDMENT_KIND
+INDUK_CAPTION_KIND = _core.INDUK_CAPTION_KIND
 INDUK_FISCAL_FIELDS = _core.INDUK_FISCAL_FIELDS
 INDUK_INACTIVE_FIELDS = _core.INDUK_INACTIVE_FIELDS
 INDUK_INACTIVE_SELECTORS = _core.INDUK_INACTIVE_SELECTORS
@@ -58,6 +63,7 @@ INDUK_ROOT = _core.INDUK_ROOT
 L7_ROOT = _core.L7_ROOT
 _INDUK_BASE_IDENTITY = _core._INDUK_BASE_IDENTITY
 _INDUK_CONTRACT_KINDS = _core._INDUK_CONTRACT_KINDS
+_INDUK_CURRENT_KINDS = _core._INDUK_CURRENT_KINDS
 _INDUK_DEPENDENT_KINDS = _core._INDUK_DEPENDENT_KINDS
 _INDUK_FISCAL_KINDS = _core._INDUK_FISCAL_KINDS
 _INDUK_INDEPENDENT_KINDS = _core._INDUK_INDEPENDENT_KINDS
@@ -101,6 +107,97 @@ INDUK_SUBMITTED_FIELDS = (
 )
 
 
+def _induk_submitted_fields(kind):
+    if kind != INDUK_CAPTION_KIND:
+        return INDUK_SUBMITTED_FIELDS
+    return tuple((group, name, INDUK_V10_FIELD_CAPTIONS.get(name, caption))
+                 for group, name, caption in INDUK_SUBMITTED_FIELDS)
+
+
+def _induk_inactive_fields(kind):
+    if kind != INDUK_CAPTION_KIND:
+        return INDUK_INACTIVE_FIELDS
+    return tuple((group, name, INDUK_V10_FIELD_CAPTIONS.get(name, caption))
+                 for group, name, caption in INDUK_INACTIVE_FIELDS)
+
+
+def _induk_amendment_fields(kind):
+    if kind != INDUK_CAPTION_KIND:
+        return INDUK_AMENDMENT_FIELDS
+    return tuple((group, name, INDUK_V10_FIELD_CAPTIONS.get(name, caption))
+                 for group, name, caption in INDUK_AMENDMENT_FIELDS)
+
+
+def _induk_accounting_method(main):
+    code = main.get('AccountingMethod') if isinstance(main, dict) else None
+    if type(code) is not str:
+        return None
+    caption = INDUK_ACCOUNTING_METHOD_CAPTIONS.get(code)
+    if caption is None:
+        return None
+    group, name, label = INDUK_ACCOUNTING_METHOD_FIELD
+    entry = _evidence(code, [INDUK_ROOT, 'AccountingMethod'])
+    entry.update(rule='reviewed-accounting-method-code/caption-table',
+                 destination={'form': 'Induk', 'field': 'AccountingMethod'})
+    return {'group': group, 'field': name, 'label': label, 'value': caption}, entry
+
+
+def _induk_insert_accounting_method(fields, provenance, main):
+    method = _induk_accounting_method(main)
+    if method is None:
+        return
+    field, entry = method
+    index = next((i for i, item in enumerate(fields) if item['group'] != 'HEADER'), len(fields))
+    fields.insert(index, field)
+    provenance.insert(index, entry)
+
+
+def _induk_current(kind):
+    return kind in _INDUK_CURRENT_KINDS
+
+
+def _induk_replacement_mode_for_payload(kind, proof, payload):
+    mode = _induk_replacement_mode(kind, proof)
+    if kind in _INDUK_CURRENT_KINDS and mode == 'absent' and payload.get('ReturnSheetModel') != 'NORMAL':
+        return 'unproved'
+    return mode
+
+
+def _induk_include_replacement(kind, payload, replacement_mode):
+    if kind != INDUK_CAPTION_KIND:
+        return True
+    return payload.get('ReturnSheetModel') == 'AMENDMENT' and replacement_mode == 'visible'
+
+
+def _induk_reviewed_caption_labels(model):
+    captions = [caption for _, _, caption in INDUK_IDENTITY_FIELDS]
+    captions.append(INDUK_ACCOUNTING_METHOD_FIELD[2])
+    captions.extend(caption for _, _, caption in _induk_submitted_fields(INDUK_CAPTION_KIND))
+    captions.extend(caption for _, _, caption in _induk_inactive_fields(INDUK_CAPTION_KIND))
+    captions.append(_INDUK_RATE_FIELD[2])
+    captions.extend(caption for _, _, caption in INDUK_FISCAL_FIELDS)
+    for _, name, caption in _induk_amendment_fields(INDUK_CAPTION_KIND):
+        if name == 'ReplacementPrevious' and model != 'AMENDMENT':
+            continue
+        captions.append(caption)
+    return tuple(dict.fromkeys(captions))
+
+
+def _induk_unprojected_captions(model, fields):
+    emitted = {field.get('label') for field in fields if isinstance(field, dict)}
+    residual = list(INDUK_UNPROJECTED_CAPTIONS)
+    for caption in _induk_reviewed_caption_labels(model):
+        if caption not in emitted and caption not in residual:
+            residual.append(caption)
+    return residual
+
+
+def _induk_caption_facts(kind, model, fields):
+    if kind != INDUK_CAPTION_KIND:
+        return {}
+    return {'unprojected_captions': _induk_unprojected_captions(model, fields)}
+
+
 def _apply_induk(binding, section, observed_forms, *, root, payload, record, event,
                  reference_packets=None, auxiliary_packets=None, contracts=None):
     proof = binding['projection']
@@ -140,9 +237,7 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
             if entry.get('source') == 'primary' else ['Payload', 'CurrentFormData']))
     rate, dependent, fiscal, amendment = _induk_capabilities(proof['kind'], proof)
     allow_missing = _induk_missing_solely_allowed(proof['kind'], payload)
-    replacement_mode = _induk_replacement_mode(proof['kind'], proof)
-    if proof['kind'] == INDUK_LIVE_KIND and replacement_mode == 'absent' and payload.get('ReturnSheetModel') != 'NORMAL':
-        replacement_mode = 'unproved'
+    replacement_mode = _induk_replacement_mode_for_payload(proof['kind'], proof, payload)
     rate_facts = {}
     if rate:
         rate_facts = {'rate_source': None}
@@ -177,7 +272,7 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
         if not result.get('inactive_profile', False):
             operands = _induk_dependent_operands(root, event, observed_forms, auxiliary_packets or {},
                                              allow_missing_solely=allow_missing)
-            for group, name, caption in INDUK_INACTIVE_FIELDS[:3]:
+            for group, name, caption in _induk_inactive_fields(proof['kind'])[:3]:
                 if name not in operands:
                     continue
                 _, originals, footers = operands[name]
@@ -206,9 +301,11 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
     if amendment:
         operands = _induk_amendment_operands(root[INDUK_ROOT], payload,
                                              inactive=result.get('inactive_profile', False),
-                                             replacement_mode=replacement_mode)
+                                             replacement_mode=replacement_mode,
+                                             include_replacement=_induk_include_replacement(
+                                                 proof['kind'], payload, replacement_mode))
         rate_facts['amendment_sources'] = []
-        for group, name, caption in INDUK_AMENDMENT_FIELDS:
+        for group, name, caption in _induk_amendment_fields(proof['kind']):
             if name not in operands:
                 continue
             amount, originals = operands[name]
@@ -222,14 +319,18 @@ def _apply_induk(binding, section, observed_forms, *, root, payload, record, eve
                     else 'submitted-amendment-fixed-point',
                     'destination': {'form': 'Induk', 'field': '', 'label': caption}})
             rate_facts['amendment_sources'].append(name)
+    caption_facts = _induk_caption_facts(proof['kind'], payload.get('ReturnSheetModel'),
+                                         section['fields'])
+    section.update(caption_facts)
     return {'form': 'Induk', 'kind': proof['kind'], 'builds': dict(proof['builds']),
             'route': proof['route'], 'inactive_profile': result.get('inactive_profile', False),
-            'values': result['provenance'], **rate_facts,
+            'values': result['provenance'], **rate_facts, **caption_facts,
             **({key: deepcopy(proof[key]) for key in ('locale', 'timezone', 'controls')}
                if proof['kind'] in _INDUK_CONTRACT_KINDS[1:] else {})}
 
 
-def _induk_amendment_operands(main, payload, *, inactive, replacement_mode='absent'):
+def _induk_amendment_operands(main, payload, *, inactive, replacement_mode='absent',
+                              include_replacement=True):
     """Submitted display fixed points; never invent a checkbox or prior return."""
     model = payload.get('ReturnSheetModel')
     if (model not in ('NORMAL', 'AMENDMENT') or main.get('Status') != model
@@ -244,7 +345,7 @@ def _induk_amendment_operands(main, payload, *, inactive, replacement_mode='abse
     # Legacy absent proof retains its historical blank. The v9 observer
     # distinguishes the actual disabled Amendment checkbox from absence.
     # An unproved checkbox never blocks independently owned F18 amounts.
-    if (replacement_mode in ('absent', 'visible')
+    if (include_replacement and replacement_mode in ('absent', 'visible')
             and (replacement_mode != 'visible' or model == 'AMENDMENT')
             and payload.get('IsShowReplacementPrevious') is False
             and main.get('ReplacementPrevious') is False):
@@ -291,7 +392,7 @@ def _induk_capabilities(kind, proof):
     # Inspect only the extension, so that base control cannot imply F18.
     prefix_length = len(INDUK_SUBMITTED_FIELDS) + len(INDUK_INACTIVE_FIELDS)
     controls = controls[prefix_length:] if isinstance(controls, list) else []
-    return (('TaxRate' in controls or kind == INDUK_LIVE_KIND
+    return (('TaxRate' in controls or kind in _INDUK_CURRENT_KINDS
              and 'TaxRate:acquired' in controls), True,
             any(name in controls for _, name, _ in INDUK_FISCAL_FIELDS),
             any(name in controls for name in (*INDUK_AMENDMENT_CONTROLS, 'ReplacementPrevious:visible')))
@@ -404,12 +505,12 @@ def _induk_expected_controls(kind, proof):
     if kind in ('corporate-induk-submitted-v3', *_INDUK_REVIEWED_KINDS):
         controls.extend(name for _, name, _ in INDUK_INACTIVE_FIELDS)
     if rate:
-        controls.append('TaxRate:acquired' if kind == INDUK_LIVE_KIND
+        controls.append('TaxRate:acquired' if kind in _INDUK_CURRENT_KINDS
                         and 'TaxRate:acquired' in proof['controls'] else 'TaxRate')
     if fiscal:
         controls.extend(name for _, name, _ in INDUK_FISCAL_FIELDS)
     if amendment:
-        if kind == INDUK_LIVE_KIND:
+        if kind in _INDUK_CURRENT_KINDS:
             controls.extend(INDUK_AMENDMENT_CONTROLS[:2])
             if 'ReplacementPrevious:visible' in proof['controls']:
                 controls.append('ReplacementPrevious:visible')
@@ -417,6 +518,8 @@ def _induk_expected_controls(kind, proof):
                 controls.append('ReplacementPrevious:absent')
         else:
             controls.extend(INDUK_AMENDMENT_CONTROLS)
+    if kind == INDUK_CAPTION_KIND:
+        controls.append('AccountingMethod')
     return controls
 
 
@@ -518,7 +621,7 @@ def _induk_inactive_profile(main):
 def _induk_missing_solely_allowed(kind, payload):
     # Exact submitted Amendment profile, under numeric zero. The reviewed
     # consumer resets deductions only for solely == 1; undefined is not 1.
-    return kind == INDUK_LIVE_KIND and payload.get('ReturnSheetModel') == 'AMENDMENT'
+    return kind in _INDUK_CURRENT_KINDS and payload.get('ReturnSheetModel') == 'AMENDMENT'
 
 
 def _induk_rate_catalog(main, event, proof, packets):
@@ -533,7 +636,7 @@ def _induk_rate_catalog(main, event, proof, packets):
     acquired = (event.get('corporate_reference_providers') or {}).get('induk_rate_acquisition')
     active = 'TaxRate:acquired' in proof['controls']
     if active:
-        if (proof['kind'] != INDUK_LIVE_KIND or len(sequences) != 1
+        if (proof['kind'] not in _INDUK_CURRENT_KINDS or len(sequences) != 1
                 or acquired != {endpoint: sequences[0]}
                 or not 0 < packets[sequences[0]]['event']['bytes'] <= INDUK_RATE_CATALOG_MAX_BYTES):
             return None
@@ -560,7 +663,7 @@ def _induk_rate_catalog(main, event, proof, packets):
     # whose ValidFrom leaves are all absent. The dropdown sorts/prefixes
     # Code and CodeDescription, never reads validity; no missing date default.
     if not all('ValidFrom' in row and row['ValidFrom'] is None for row in rows):
-        if (proof['kind'] != INDUK_LIVE_KIND or len(rows) != len(_INDUK_RATE_CODES)
+        if (proof['kind'] not in _INDUK_CURRENT_KINDS or len(rows) != len(_INDUK_RATE_CODES)
                 or {row['Code'] for row in rows} != _INDUK_RATE_CODES
                 or any('ValidFrom' in row for row in rows)):
             return None
@@ -587,7 +690,7 @@ def _induk_rate_source_valid(report, events, proof, source, rate_source, expecte
     expected_rate_keys = {'sequence', 'sequences', 'sha256', 'index'}
     missing_rate_start = 'valid_from_presence' in rate_source
     if missing_rate_start:
-        if (report['kind'] != INDUK_LIVE_KIND
+        if (report['kind'] not in _INDUK_CURRENT_KINDS
                 or rate_source['valid_from_presence'] != 'missing'):
             return None
         expected_rate_keys.add('valid_from_presence')
@@ -608,7 +711,7 @@ def _induk_rate_source_valid(report, events, proof, source, rate_source, expecte
         return None
     acquired = (source.get('corporate_reference_providers') or {}).get('induk_rate_acquisition')
     if 'TaxRate:acquired' in proof['controls']:
-        if (report['kind'] != INDUK_LIVE_KIND or len(candidates) != 1
+        if (report['kind'] not in _INDUK_CURRENT_KINDS or len(candidates) != 1
                 or acquired != {CORPORATE_INDUK_REFERENCE_URLS['CIT_TAX_RATE']:
                                 rate_source['sequence']}
                 or type(candidates[0].get('bytes')) is not int
@@ -621,7 +724,7 @@ def _induk_rate_source_valid(report, events, proof, source, rate_source, expecte
 
 
 def _induk_replacement_mode(kind, proof):
-    if kind != INDUK_LIVE_KIND:
+    if kind not in _INDUK_CURRENT_KINDS:
         return 'absent'
     if 'ReplacementPrevious:visible' in proof['controls']:
         return 'visible'
@@ -634,6 +737,34 @@ def _induk_solely_evidence(main, key):
     return _presence_evidence(main.get(key), [INDUK_ROOT, key], missing=key not in main)
 
 
+def _induk_identity_contract(main, kind, seq):
+    fields, values, identity_states = [], [], []
+
+    def add(entry):
+        values.append({**entry, 'response_sequence': seq,
+                       'container': ['Payload', 'CurrentFormData']})
+
+    for group, name, caption in INDUK_IDENTITY_FIELDS:
+        value = main.get(name)
+        state = ('missing' if name not in main else 'null' if value is None else
+                 'blank' if not str(value).strip() else 'present')
+        identity_states.append({'field': name, 'state': state})
+        if state == 'present':
+            entry = _evidence(value, [INDUK_ROOT, name])
+            fields.append({'group': group, 'field': name, 'label': caption, 'value': entry['value']})
+            add({**entry, 'rule': 'literal-identity-control',
+                 'destination': {'form': 'Induk', 'field': name}})
+    if kind == INDUK_CAPTION_KIND:
+        method = _induk_accounting_method(main)
+        if method is not None:
+            field, entry = method
+            index = next((i for i, item in enumerate(fields) if item['group'] != 'HEADER'), len(fields))
+            fields.insert(index, field)
+            values.insert(index, {**entry, 'response_sequence': seq,
+                                  'container': ['Payload', 'CurrentFormData']})
+    return fields, values, identity_states
+
+
 def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_packets=None,
                            observed_forms=(), auxiliary_packets=None):
     """Exact reviewed control requirements plus full original MainFormData custody.
@@ -644,26 +775,16 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
     """
     main = root[INDUK_ROOT]
     seq = event['sequence']
-    fields, values, identity_states = [], [], []
+    fields, values, identity_states = _induk_identity_contract(main, kind, seq)
 
     def add(entry, *, outer=False):
         values.append({**entry, 'response_sequence': seq,
                        'container': ['Payload'] if outer else ['Payload', 'CurrentFormData']})
 
-    for group, name, caption in INDUK_IDENTITY_FIELDS:
-        value = main.get(name)
-        state = ('missing' if name not in main else 'null' if value is None else
-                 'blank' if not str(value).strip() else 'present')
-        identity_states.append({'field': name, 'state': state})
-        if state == 'present':
-            entry = _evidence(value, [INDUK_ROOT, name])
-            fields.append({'group': group, 'field': name, 'label': caption, 'value': entry['value']})
-            add({**entry, 'rule': 'literal-identity-control', 'destination': {'form': 'Induk', 'field': name}})
-
     submitted = kind != 'corporate-induk-v1'
     inactive = kind in ('corporate-induk-submitted-v3', *_INDUK_REVIEWED_KINDS) and _induk_inactive_profile(main)
     if submitted:
-        for group, name, caption in INDUK_SUBMITTED_FIELDS:
+        for group, name, caption in _induk_submitted_fields(kind):
             value = main[name]
             defaulted = value is None and name in (
                 'InstallmentOfIncome', 'NoticeOfCollection', 'TotalApprovalInstallment')
@@ -682,7 +803,7 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
             for key in INDUK_INACTIVE_SELECTORS:
                 add({**_evidence(main[key], [INDUK_ROOT, key]), 'rule': 'submitted-original-inactive-selector',
                      'destination': {'form': 'Induk', 'control': 'inactive-profile'}})
-            for group, name, caption in INDUK_INACTIVE_FIELDS:
+            for group, name, caption in _induk_inactive_fields(kind):
                 last = name == INDUK_INACTIVE_FIELDS[-1][1]
                 fields.append({'group': group, 'field': '', 'label': caption, 'value': '' if last else '0'})
                 add({**_evidence(main[name], [INDUK_ROOT, name]),
@@ -697,9 +818,7 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
              'destination': {'form': 'Induk', 'control': 'submitted-profile'}})
     rate, dependent, fiscal, amendment = _induk_capabilities(kind, proof)
     allow_missing = _induk_missing_solely_allowed(kind, payload)
-    replacement_mode = _induk_replacement_mode(kind, proof)
-    if kind == INDUK_LIVE_KIND and replacement_mode == 'absent' and payload.get('ReturnSheetModel') != 'NORMAL':
-        replacement_mode = 'unproved'
+    replacement_mode = _induk_replacement_mode_for_payload(kind, proof, payload)
     rate_facts = {}
     if rate:
         bound = _induk_rate_catalog(main, event, proof, reference_packets or {})
@@ -738,7 +857,7 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
                                              allow_missing_solely=allow_missing)
         rate_facts['dependent_sources'] = []
         if not inactive:
-            for group, name, caption in INDUK_INACTIVE_FIELDS[:3]:
+            for group, name, caption in _induk_inactive_fields(kind)[:3]:
                 if name not in operands:
                     continue
                 amount, originals, footers = operands[name]
@@ -764,9 +883,11 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
             rate_facts['fiscal_sources'].append(name)
     if amendment:
         operands = _induk_amendment_operands(main, payload, inactive=inactive,
-                                             replacement_mode=replacement_mode)
+                                             replacement_mode=replacement_mode,
+                                             include_replacement=_induk_include_replacement(
+                                                 kind, payload, replacement_mode))
         rate_facts['amendment_sources'] = []
-        for group, name, caption in INDUK_AMENDMENT_FIELDS:
+        for group, name, caption in _induk_amendment_fields(kind):
             if name not in operands:
                 continue
             amount, originals = operands[name]
@@ -782,7 +903,8 @@ def _induk_source_contract(root, payload, event, kind, *, proof=None, reference_
     raw_rows = []
     _corporate_rows(main, (INDUK_ROOT,), raw_rows)
     raw_table = _corporate_table('/' + INDUK_ROOT, raw_rows)
-    return {'version': 1, 'kind': kind, 'primary_sequence': seq, **rate_facts,
+    caption_facts = _induk_caption_facts(kind, payload.get('ReturnSheetModel'), fields)
+    return {'version': 1, 'kind': kind, 'primary_sequence': seq, **rate_facts, **caption_facts,
             'identity_states': identity_states, 'inactive_profile': inactive,
             'field_count': len(fields), 'fields_digest': _corporate_contract_digest(fields),
             'ledger_count': len(values), 'ledger_digest': _l3_stream_digest(values),
@@ -842,8 +964,10 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
            or type(payload[outer]) is not type(main[inner]) or payload[outer] != main[inner]
            for outer, inner in identity):
         raise _UnsupportedMetadata('unsupported_corporate_induk_submitted_identity')
-    result = project_induk(main, tax_type=fields['TaxTypeCode'])
-    for group, name, caption in INDUK_SUBMITTED_FIELDS:
+    result = project_induk(main, tax_type=fields['TaxTypeCode'],
+                           include_accounting_method=proof['kind'] == INDUK_CAPTION_KIND)
+    submitted_fields = _induk_submitted_fields(proof['kind'])
+    for group, name, caption in submitted_fields:
         if name not in main:
             raise _UnsupportedMetadata('unsupported_corporate_induk_submitted_presence')
         value = main[name]
@@ -888,8 +1012,9 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
             entry.update(rule='submitted-original-inactive-selector',
                          destination={'form': 'Induk', 'control': 'inactive-profile'})
             result['provenance'].append(entry)
-        last = INDUK_INACTIVE_FIELDS[-1][1]
-        for group, name, caption in INDUK_INACTIVE_FIELDS:
+        inactive_fields = _induk_inactive_fields(proof['kind'])
+        last = inactive_fields[-1][1]
+        for group, name, caption in inactive_fields:
             value = main[name]
             result['fields'].append({'group': group, 'field': '', 'label': caption,
                                      'value': '' if name == last else '0'})
@@ -913,6 +1038,43 @@ def _induk_submitted(binding, *, main, root, payload, record, event):
     return result
 
 
+def _induk_expected_identity_contract(rows, states, kind):
+    by_path = {row[0]: row for row in rows}
+    expected = []
+    for state, (group, name, caption) in zip(states, INDUK_IDENTITY_FIELDS, strict=True):
+        raw = by_path.get('/' + INDUK_ROOT + '/' + name)
+        status = ('missing' if raw is None else 'null' if raw[1] == 'null' else
+                  'blank' if not str(raw[2]).strip() else 'present')
+        if state != {'field': name, 'state': status}:
+            return None
+        if status == 'present':
+            expected.append((group, name, caption))
+    if kind == INDUK_CAPTION_KIND:
+        raw = by_path.get('/' + INDUK_ROOT + '/AccountingMethod')
+        if raw is not None and raw[1] == 'string' and raw[2] in INDUK_ACCOUNTING_METHOD_CAPTIONS:
+            index = next((i for i, item in enumerate(expected) if item[0] != 'HEADER'), len(expected))
+            expected.insert(index, INDUK_ACCOUNTING_METHOD_FIELD)
+    return expected
+
+
+def _induk_caption_contract_complete(section, report, contract, kind):
+    if kind != INDUK_CAPTION_KIND:
+        return ('unprojected_captions' not in section
+                and 'unprojected_captions' not in report
+                and 'unprojected_captions' not in contract)
+    captions = report.get('unprojected_captions')
+    return (isinstance(captions, list)
+            and captions == contract.get('unprojected_captions')
+            and captions == section.get('unprojected_captions'))
+
+
+def _induk_proof_controls_without_caption(kind, proof):
+    controls = list(proof.get('controls', []))
+    if kind == INDUK_CAPTION_KIND and controls and controls[-1] == 'AccountingMethod':
+        return controls[:-1]
+    return controls
+
+
 def induk_projection_complete(section, report, contract, coverage, events, binding, *, primary_sequence):
     """Require every reviewed Induk control while retaining partial mapping."""
     if (not isinstance(section, dict) or section.get('name') != 'Induk'
@@ -928,7 +1090,8 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
             or report.get('inactive_profile') is not contract['inactive_profile']
             or contract['inactive_profile'] and report['kind'] not in ('corporate-induk-submitted-v3', *_INDUK_REVIEWED_KINDS)
             or not isinstance(coverage, dict) or coverage.get('complete') is not True
-            or not isinstance(events, list) or not isinstance(binding, dict)):
+            or not isinstance(events, list) or not isinstance(binding, dict)
+            or not _induk_caption_contract_complete(section, report, contract, report.get('kind'))):
         return False
     fields, tables, values = section.get('fields'), section.get('tables'), report.get('values')
     states = contract.get('identity_states')
@@ -959,20 +1122,13 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
             return False
         # Cross-check optional identity presence against exact retained original
         # scalar rows, and require the corresponding reviewed slot only when present.
-        by_path = {row[0]: row for row in rows}
-        expected = []
-        for state, (group, name, caption) in zip(states, INDUK_IDENTITY_FIELDS, strict=True):
-            raw = by_path.get('/' + INDUK_ROOT + '/' + name)
-            status = ('missing' if raw is None else 'null' if raw[1] == 'null' else
-                      'blank' if not str(raw[2]).strip() else 'present')
-            if state != {'field': name, 'state': status}:
-                return False
-            if status == 'present':
-                expected.append((group, name, caption))
+        expected = _induk_expected_identity_contract(rows, states, report['kind'])
+        if expected is None:
+            return False
         if submitted:
-            expected.extend((group, '', caption) for group, _, caption in INDUK_SUBMITTED_FIELDS)
+            expected.extend((group, '', caption) for group, _, caption in _induk_submitted_fields(report['kind']))
         if contract['inactive_profile']:
-            expected.extend((group, '', caption) for group, _, caption in INDUK_INACTIVE_FIELDS)
+            expected.extend((group, '', caption) for group, _, caption in _induk_inactive_fields(report['kind']))
         if report['kind'] in _INDUK_INDEPENDENT_KINDS and (
                 not induk_rate_reviewed(proof.get('builds'), kind=proof['kind'])
                 or proof.get('controls') != _induk_expected_controls(report['kind'], proof)):
@@ -998,9 +1154,10 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
             if not isinstance(deps, list) or deps != report.get('dependent_sources') or (contract['inactive_profile'] and deps):
                 return False
             names = [item['field'] for item in deps]
-            if names != [name for _, name, _ in INDUK_INACTIVE_FIELDS[:3] if name in names]:
+            inactive_fields = _induk_inactive_fields(report['kind'])
+            if names != [name for _, name, _ in inactive_fields[:3] if name in names]:
                 return False
-            for group, name, caption in INDUK_INACTIVE_FIELDS[:3]:
+            for group, name, caption in inactive_fields[:3]:
                 if name not in names:
                     continue
                 expected.append((group, '', caption))
@@ -1025,9 +1182,9 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
             return False
         if fiscal:
             fiscal_sources = contract.get('fiscal_sources')
-            fiscal_controls = proof.get('controls', [])
+            fiscal_controls = _induk_proof_controls_without_caption(report['kind'], proof)
             if amendment:
-                amendment_count = (2 if report['kind'] == INDUK_LIVE_KIND
+                amendment_count = (2 if report['kind'] in _INDUK_CURRENT_KINDS
                                    and _induk_replacement_mode(report['kind'], proof) == 'unproved' else 3)
                 fiscal_controls = fiscal_controls[:-amendment_count]
             if (fiscal_sources not in ([], ['FiscalNetIncomeAfterTax'],
@@ -1041,16 +1198,17 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
             return False
         if amendment:
             names = contract.get('amendment_sources')
+            amendment_fields = _induk_amendment_fields(report['kind'])
             if (not isinstance(names, list) or names != report.get('amendment_sources')
-                    or names != [name for _, name, _ in INDUK_AMENDMENT_FIELDS if name in names]
+                    or names != [name for _, name, _ in amendment_fields if name in names]
                     or ('UnderpaymentIncomeDueAmended' in names and (
                         contract['inactive_profile'] or 'UnderpaymentIncomeInAmended' not in names))
-                    or (report['kind'] != INDUK_LIVE_KIND
+                    or (report['kind'] not in _INDUK_CURRENT_KINDS
                         and proof.get('controls', [])[-3:] != list(INDUK_AMENDMENT_CONTROLS))
-                    or (report['kind'] == INDUK_LIVE_KIND and 'ReplacementPrevious' in names
+                    or (report['kind'] in _INDUK_CURRENT_KINDS and 'ReplacementPrevious' in names
                         and _induk_replacement_mode(report['kind'], proof) == 'unproved')):
                 return False
-            expected.extend((group, '', caption) for group, name, caption in INDUK_AMENDMENT_FIELDS
+            expected.extend((group, '', caption) for group, name, caption in amendment_fields
                             if name in names)
         elif 'amendment_sources' in report or 'amendment_sources' in contract:
             return False
@@ -1100,10 +1258,11 @@ def induk_projection_complete(section, report, contract, coverage, events, bindi
 
 def induk_rate_reviewed(builds, *, kind=INDUK_LIVE_KIND):
     return isinstance(builds, dict) and (
-        builds == _core.INDUK_RATE_BUILDS or kind == INDUK_LIVE_KIND and builds == _INDUK_ROTATED_BUILDS)
+        builds == _core.INDUK_RATE_BUILDS or kind in _INDUK_CURRENT_KINDS
+        and builds == _INDUK_ROTATED_BUILDS)
 
 
-def project_induk(main, *, tax_type):
+def project_induk(main, *, tax_type, include_accounting_method=False):
     """Project the reviewed Induk identity slots; caller must prove the binding.
 
     Only slots whose payload control is present and scalar are emitted. A
@@ -1133,4 +1292,6 @@ def project_induk(main, *, tax_type):
         entry.update(rule='literal-identity-control',
                      destination={'form': 'Induk', 'field': name})
         provenance.append(entry)
+    if include_accounting_method:
+        _induk_insert_accounting_method(fields, provenance, main)
     return {'fields': fields, 'provenance': provenance}

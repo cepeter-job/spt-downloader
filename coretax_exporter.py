@@ -871,7 +871,10 @@ def _mapping_derivation_note(report):
         'unprojected_l10c_controls': ' L10-C diproyeksikan sebagian: kontrol header dan pertanyaan belum dipetakan; pilihan radio tidak disimpulkan.',
         NO_SECTIONS_REASON: ' SPT ini tidak memiliki bagian formulir yang tertangkap; lembar kosong diganti keterangan ini dan SPT harus dijalankan ulang.',
     }
-    return reasons.get(report.get('derived_reason'), '')
+    note = reasons.get(report.get('derived_reason'), '')
+    if report.get('unprojected_captions'):
+        note += f" {len(report['unprojected_captions'])} caption belum diproyeksikan."
+    return note
 
 
 def _mapping_review_note(report):
