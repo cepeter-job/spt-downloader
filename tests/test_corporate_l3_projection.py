@@ -627,6 +627,30 @@ def test_l3_initialization_receipts_accept_legacy_packet_with_adopted_plan():
         l3_slice._corporate_contract_digest(legacy)]
 
 
+def test_l3_initialization_receipts_reject_legacy_packet_after_seed():
+    # Replay/adaptation must enforce the same pre-seed boundary as the observer:
+    # a matching legacy packet observed after the verified seed is not
+    # initialization evidence, even when its rows reconcile exactly.
+    total = 120
+    seed = _probe_query(0, 10)
+    legacy = _probe_query(50, 50)
+    pages = [_probe_query(0, 100), _probe_query(100, 100)]
+    rows = [{'RecordId': f'S{i}'} for i in range(total)]
+    packets = {
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(legacy)):
+            _probe_packet(3, total=total, rows=50, seed_rows=rows[50:100]),
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed)):
+            _probe_packet(2, total=total, rows=10, seed_rows=rows[:10]),
+    }
+    page_info = [
+        {'offset': 0, 'rows': 100, 'total': total, 'data': rows[:100]},
+        {'offset': 100, 'rows': 100, 'total': total, 'data': rows[100:]},
+    ]
+    with pytest.raises(_UnsupportedMetadata):
+        l3_slice._l3_initialization_receipts(
+            [seed, legacy], pages, page_info, [{'sequence': 4}, {'sequence': 5}], packets)
+
+
 def _probe_query(first=0, rows=100, **over):
     query = {'ReturnSheetRecordId': 'R', 'PeriodYear': '2025', 'First': first, 'Rows': rows,
              'SortField': 'WithholdingSlipsDate', 'SortOrder': 1, 'Filters': [],

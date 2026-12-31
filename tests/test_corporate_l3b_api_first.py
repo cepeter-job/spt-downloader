@@ -1023,3 +1023,47 @@ def test_native_probe_adoption_fallback_and_replay(browser, monkeypatch, tmp_pat
             assert replay['provenance'] == result['provenance']
     finally:
         fixture.close()
+
+
+def test_post_seed_legacy_packet_fails_adapter_and_checkpoint_validation(
+        browser, monkeypatch, tmp_path):
+    # Live shape: the persistent paginator leaves a 50-row packet at First 50,
+    # then resets to the 10-row seed and adopts the 100-row probe plan. The
+    # adapter and final DTO contract both require that legacy packet to
+    # precede the seed; a saved binding with the reverse order is refused.
+    fixture = ApiFixture(browser, monkeypatch, 'ok', total=120,
+                         initial_size=50, initial_offset=50)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                               corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            forms = coretax_corporate.observe_forms(
+                page, fixture.record, corpus.SCOPE, capture,
+                approved_digest=fixture.pins[ASSET])
+            manifest = capture.drain()
+            assert forms is not None and manifest['complete'], manifest.get('reasons')
+            proof = forms[1]['projection']
+            assert len(proof['pagination_initialization']) == 2
+            assert [query['Rows'] for query in proof['pagination_initialization']] == [10, 50]
+            result = adapt_corporate_detail(iter(capture.iter_bodies()), fixture.record,
+                                            corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            assert driver._reviewed_corporate_field_contracts_complete(
+                forms=forms, decoded=result)
+            contract = result['provenance']['field_contracts']['L3']
+            receipts = contract['pagination_initialization']
+            events = result['provenance']['events']
+            by_sequence = {event['sequence']: event for event in events}
+            seed_receipt, legacy_receipt = receipts
+            assert legacy_receipt['sequence'] < seed_receipt['sequence']
+            seed_event = by_sequence[seed_receipt['sequence']]
+            legacy_event = by_sequence[legacy_receipt['sequence']]
+            seed_event['sequence'], legacy_event['sequence'] = (
+                legacy_receipt['sequence'], seed_receipt['sequence'])
+            seed_receipt['sequence'], legacy_receipt['sequence'] = (
+                seed_event['sequence'], legacy_event['sequence'])
+            assert not driver._reviewed_corporate_field_contracts_complete(
+                forms=forms, decoded=result)
+    finally:
+        fixture.close()

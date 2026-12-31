@@ -404,6 +404,57 @@ def _l3_initialization_partition(requests, proof):
     raise _UnsupportedMetadata('unbound_corporate_l3_pagination_initialization')
 
 
+def _l3_initialization_sequence_order(initialization, sequences, page_sequence):
+    """Pre-seed legacy packets precede the seed, which precedes published pages."""
+    if (not isinstance(sequences, list) or len(sequences) != len(initialization)
+            or type(page_sequence) is not int or page_sequence <= 0):
+        return False
+    if any(type(sequence) is not int or sequence <= 0 or sequence >= page_sequence
+           for sequence in sequences):
+        return False
+    seeds = [index for index, query in enumerate(initialization)
+             if isinstance(query, dict) and query.get('Rows') == 10
+             and query.get('First') == 0]
+    if not seeds:
+        return True
+    if seeds != [0]:
+        return False
+    seed_sequence = sequences[0]
+    return all(sequence < seed_sequence for sequence in sequences[1:])
+
+
+def _l3_initialization_receipts_valid(initialization, receipts, *, contract,
+                                      page_sequence, bound):
+    """Validate saved receipts and their pre-seed/adopted-page boundary."""
+    if (not isinstance(receipts, list) or len(receipts) != len(initialization)
+            or 'pagination_initialization' in contract and not receipts):
+        return False
+    sequences = []
+    for receipt, query in zip(receipts, initialization, strict=True):
+        if (not isinstance(receipt, dict) or set(receipt) != {'sequence', 'query_digest'}
+                or receipt['query_digest'] != _corporate_contract_digest(query)
+                or type(receipt['sequence']) is not int
+                or receipt['sequence'] >= page_sequence
+                or not bound(receipt['sequence'], CORPORATE_L3_GRID_URL,
+                             receipt['query_digest'])):
+            return False
+        sequences.append(receipt['sequence'])
+    return _l3_initialization_sequence_order(initialization, sequences, page_sequence)
+
+
+def _l3_check_initialization_rows(rows, size, offset, total, pages, canonical_size):
+    if not isinstance(rows, list) or len(rows) != min(size, total - offset):
+        raise _UnsupportedMetadata('incomplete_corporate_l3_initialization_packet')
+    for position, row in enumerate(rows, offset):
+        page_index, local = divmod(position, canonical_size)
+        canonical = pages[page_index]['data'][local]
+        if (not isinstance(row, dict) or not isinstance(canonical, dict)
+                or set(row) != set(canonical)
+                or any(type(value) is not type(canonical[k]) or value != canonical[k]
+                       for k, value in row.items())):
+            raise _UnsupportedMetadata('corporate_l3_initialization_row_mismatch')
+
+
 def _l3_initialization_receipts(initialization, requests, pages, page_sources, auxiliary_packets):
     if not initialization:
         return []
@@ -428,19 +479,14 @@ def _l3_initialization_receipts(initialization, requests, pages, page_sources, a
         rows = source['Data']
         if rows is None and total == 0:
             rows = []
-        if not isinstance(rows, list) or len(rows) != min(size, total - offset):
-            raise _UnsupportedMetadata('incomplete_corporate_l3_initialization_packet')
-        for position, row in enumerate(rows, offset):
-            page_index, local = divmod(position, canonical_size)
-            canonical_page = pages[page_index]
-            canonical = canonical_page['data'][local]
-            if (not isinstance(row, dict) or not isinstance(canonical, dict)
-                    or set(row) != set(canonical)
-                    or any(type(value) is not type(canonical[k]) or value != canonical[k]
-                           for k, value in row.items())):
-                raise _UnsupportedMetadata('corporate_l3_initialization_row_mismatch')
+        _l3_check_initialization_rows(
+            rows, size, offset, total, pages, canonical_size)
         receipts.append({'sequence': packet['event']['sequence'],
                          'query_digest': _corporate_contract_digest(query)})
+    if not _l3_initialization_sequence_order(
+            initialization, [receipt['sequence'] for receipt in receipts],
+            page_sources[0]['sequence']):
+        raise _UnsupportedMetadata('unverified_corporate_l3_initialization_packet')
     return receipts
 
 
@@ -699,15 +745,10 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
             return True
 
         receipts = contract.get('pagination_initialization', [])
-        if (not isinstance(receipts, list) or len(receipts) != len(initialization)
-                or 'pagination_initialization' in contract and not receipts):
+        if not _l3_initialization_receipts_valid(
+                initialization, receipts, contract=contract,
+                page_sequence=pages[0]['sequence'], bound=bound):
             return False
-        for receipt, query in zip(receipts, initialization, strict=True):
-            if (not isinstance(receipt, dict) or set(receipt) != {'sequence', 'query_digest'}
-                    or receipt['query_digest'] != _corporate_contract_digest(query)
-                    or type(receipt['sequence']) is not int or receipt['sequence'] >= pages[0]['sequence']
-                    or not bound(receipt['sequence'], CORPORATE_L3_GRID_URL, receipt['query_digest'])):
-                return False
         cursor = 0
         page_size = requests[0].get('Rows')
         if type(page_size) is not int or page_size not in (10, 100, 50):

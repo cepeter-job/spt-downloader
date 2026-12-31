@@ -27,7 +27,8 @@ as extra page. When a larger probe plan is adopted (100 or 50 rows), the
 seed and any pre-seed legacy noncanonical packet stay explicit
 initialization dependencies with own receipts; only the uniform adopted
 plan pages publish. A noncanonical packet observed after the seed without
-a rejected-probe receipt stays fail-closed. Historical bindings without
+a rejected-probe receipt stays fail-closed. Adapter validation and
+saved-contract replay both enforce this pre-seed boundary. Historical bindings without
 initialization remain strictly Rows=10. Emit only fixed gate categories and aggregate page size,
 offset and total.
 Check unique nonempty RecordId, page cardinality, total,
