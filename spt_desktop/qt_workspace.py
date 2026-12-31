@@ -1,6 +1,6 @@
 """Qt Widgets view for the case-scoped Design B workspace."""
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -257,8 +257,10 @@ class _WorkspaceTools:
             editors.setColumnStretch(column, 1)
         if self.editor_buttons:
             layout.addLayout(editors)
+        self.upload_panel = None
         if 'upload' in self.actions:
             upload = _panel('upload')
+            self.upload_panel = upload
             upload_layout = QHBoxLayout(upload)
             notice = QVBoxLayout()
             notice.addWidget(_layout_label('tools.kkp_ews_upload', 'heading'))
@@ -352,14 +354,16 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         shell = self.centralWidget()
         shell.setStyleSheet(_LAYOUT_STYLE + (_COMPACT_STYLE if compact else ''))
         outer = shell.layout()
-        shell_margins = (12, 8, 12, 8) if compact else (16, 12, 16, 12)
+        shell_margins = (12, 6, 12, 6) if compact else (16, 12, 16, 12)
         card_margins = (10, 6, 10, 6) if compact else (14, 12, 14, 12)
         outer.setContentsMargins(*shell_margins)
-        outer.setSpacing(8 if compact else 12)
+        outer.setSpacing(6 if compact else 12)
         self.scope_caption.setVisible(not compact)
-        for panel in (self.scope_panel, self.dock_panel):
+        for panel in (self.scope_panel, self.dock_panel, self.upload_panel):
+            if panel is None:
+                continue
             if compact:
-                panel.layout().setContentsMargins(8, 6, 8, 6)
+                panel.layout().setContentsMargins(8, 4, 8, 4)
             else:
                 panel.layout().unsetContentsMargins()
         for key, (header, title, details) in self._download_content.items():
@@ -387,6 +391,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.resize(width, height_limit)
         self.move(area.x(), area.y())
         self.show()
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
         self._trim_startup_height(height_limit)
         self.move(area.x() + max(0, (area.width() - self.width() - frame_width) // 2),
                   area.y() + max(0, (area.height() - self.height() - frame_height) // 2))
@@ -401,6 +406,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         spare = viewport.height() - needed
         if spare > 0:
             self.resize(self.width(), self.height() - spare)
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
             if scrollbar.maximum():
                 self.resize(self.width(), height_limit)
 

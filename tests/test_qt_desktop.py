@@ -486,7 +486,10 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
                 button.text(), bounds, viewport.size(), window.frameGeometry(),
                 window.scope_panel.size(), window.dock_panel.size(),
             )
-        assert window.scroll.verticalScrollBar().maximum() == 0
+        assert window.scroll.verticalScrollBar().maximum() == 0, (
+            window.frameGeometry(), window.size(), viewport.size(),
+            window.scope_panel.size(), window.dock_panel.size(),
+        )
         assert window.refresh_button.isVisible() and window.settings_button.isVisible()
         artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
         if artifact:
