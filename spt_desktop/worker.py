@@ -568,6 +568,16 @@ def _remember_spt_coverage(root, run, job_id, check_cancel):
                            error=error, reason='consolidation_inventory_failed')
 
 
+def _remember_faktur_coverage_best_effort(root, final, npwp, year, job_id, check_cancel):
+    from .workspace_inventory import remember_faktur_coverage
+
+    try:
+        remember_faktur_coverage(root, final, npwp, year, job_id, check_cancel)
+    except (OSError, ValueError) as error:
+        diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                           error=error, reason='faktur_coverage_failed')
+
+
 def emit_resume_attest(progress, origin):
     """Emit the worker-certified origin identity to the GUI (bounded digits)."""
     progress.emit({'job_id': progress.job_id, 'type': 'resume_attest',
@@ -893,12 +903,8 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
                 source, downloads, job_id, digests, check_cancel, scope=scope, complete=complete,
                 confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
                                      if requests is not None else None))
-        try:
-            from .workspace_inventory import remember_faktur_coverage
-            remember_faktur_coverage(root, final, npwp, year, job_id, check_cancel)
-        except (OSError, ValueError) as error:
-            diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
-                               error=error, reason='faktur_coverage_failed')
+        _remember_faktur_coverage_best_effort(
+            root, final, npwp, year, job_id, check_cancel)
         if audit_only:
             progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
             return 2

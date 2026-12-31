@@ -56,19 +56,24 @@ def _sha256(path):
         return file_digest(stream, 'sha256').hexdigest()
 
 
-def _read_audit(folder, npwp, year):
-    path = Path(folder) / FAKTUR_AUDIT_NAME
+def _read_audit_bytes(path):
     with locked_file(path) as stream:
         raw = stream.read(_AUDIT_MAX_BYTES + 1)
     if len(raw) > _AUDIT_MAX_BYTES:
         raise FakturReceiptError('Faktur audit exceeds its byte budget')
     if b'\x00' in raw:
         raise FakturReceiptError('Faktur audit contains a NUL byte')
+    return raw
+
+
+def _decode_audit(raw):
     try:
-        text = raw.decode('utf-8-sig', errors='strict')
+        return raw.decode('utf-8-sig', errors='strict')
     except UnicodeDecodeError as error:
         raise FakturReceiptError('Faktur audit is not valid UTF-8') from error
-    reader = csv.reader(StringIO(text), strict=True)
+
+
+def _audit_header(reader):
     try:
         header = next(reader)
     except StopIteration as error:
@@ -76,44 +81,58 @@ def _read_audit(folder, npwp, year):
     if tuple(header) != _AUDIT_HEADER:
         raise FakturReceiptError('Faktur audit header is invalid')
 
+
+def _audit_status_category(status, faktur_file, detail_file, year, month, role):
+    if status == 'LENGKAP':
+        expected_faktur = f'{year}-{month}-{role}-Faktur.csv'
+        expected_detail = f'{year}-{month}-{role}-Detail.csv'
+        if faktur_file != expected_faktur or detail_file != expected_detail:
+            raise FakturReceiptError('Faktur audit filename does not match its scope')
+        return 'complete'
+    if status == 'KOSONG':
+        if faktur_file or detail_file:
+            raise FakturReceiptError('Empty Faktur audit row cannot name a CSV')
+        return 'empty'
+    if status in ('PARTIAL', 'BELUM DIPROSES'):
+        for name in (faktur_file, detail_file):
+            if name and not FAKTUR_CSV_FILENAME.fullmatch(name):
+                raise FakturReceiptError('Partial Faktur audit names an invalid CSV')
+        return 'partial'
+    raise FakturReceiptError('Faktur audit status is invalid')
+
+
+def _audit_row(row, line_number, npwp, year, rows):
+    if len(row) != len(_AUDIT_HEADER):
+        raise FakturReceiptError(f'Faktur audit row {line_number} has an invalid width')
+    row_npwp, row_year, month, role, status, faktur_file, detail_file, note = row
+    if row_npwp != npwp or row_year != str(year):
+        raise FakturReceiptError('Faktur audit scope mismatch')
+    if not _MONTH.fullmatch(month) or role not in _ROLES:
+        raise FakturReceiptError('Faktur audit month or role is invalid')
+    key = (int(month), role)
+    if key in rows:
+        raise FakturReceiptError('Faktur audit contains a duplicate month/role row')
+    rows[key] = status
+    if len(note) > 500:
+        raise FakturReceiptError('Faktur audit note exceeds its bound')
+    return _audit_status_category(
+        status, faktur_file, detail_file, year, month, role)
+
+
+def _read_audit(folder, npwp, year):
+    path = Path(folder) / FAKTUR_AUDIT_NAME
+    reader = csv.reader(StringIO(_decode_audit(_read_audit_bytes(path))), strict=True)
+    _audit_header(reader)
+
     rows = {}
-    complete_rows = empty_rows = partial_rows = 0
+    counts = {'complete': 0, 'empty': 0, 'partial': 0}
     for line_number, row in enumerate(reader, start=2):
-        if len(row) != len(_AUDIT_HEADER):
-            raise FakturReceiptError(f'Faktur audit row {line_number} has an invalid width')
-        row_npwp, row_year, month, role, status, faktur_file, detail_file, note = row
-        if row_npwp != npwp or row_year != str(year):
-            raise FakturReceiptError('Faktur audit scope mismatch')
-        if not _MONTH.fullmatch(month) or role not in _ROLES:
-            raise FakturReceiptError('Faktur audit month or role is invalid')
-        key = (int(month), role)
-        if key in rows:
-            raise FakturReceiptError('Faktur audit contains a duplicate month/role row')
-        rows[key] = status
-        if len(note) > 500:
-            raise FakturReceiptError('Faktur audit note exceeds its bound')
-        if status == 'LENGKAP':
-            expected_faktur = f'{year}-{month}-{role}-Faktur.csv'
-            expected_detail = f'{year}-{month}-{role}-Detail.csv'
-            if faktur_file != expected_faktur or detail_file != expected_detail:
-                raise FakturReceiptError('Faktur audit filename does not match its scope')
-            complete_rows += 1
-        elif status == 'KOSONG':
-            if faktur_file or detail_file:
-                raise FakturReceiptError('Empty Faktur audit row cannot name a CSV')
-            empty_rows += 1
-        elif status in ('PARTIAL', 'BELUM DIPROSES'):
-            for name in (faktur_file, detail_file):
-                if name and not FAKTUR_CSV_FILENAME.fullmatch(name):
-                    raise FakturReceiptError('Partial Faktur audit names an invalid CSV')
-            partial_rows += 1
-        else:
-            raise FakturReceiptError('Faktur audit status is invalid')
+        counts[_audit_row(row, line_number, npwp, year, rows)] += 1
 
     expected = {(month, role) for month in range(1, 13) for role in _ROLES}
     if set(rows) != expected or len(rows) != 24:
         raise FakturReceiptError('Faktur audit must contain exactly 24 unique month/role rows')
-    return complete_rows, empty_rows, partial_rows
+    return counts['complete'], counts['empty'], counts['partial']
 
 
 def _validate_data_row(values, sheet_role, year):
@@ -139,6 +158,38 @@ def _validate_data_row(values, sheet_role, year):
             raise FakturReceiptError('Faktur workbook source filename scope contradicts its row')
 
 
+def _validate_workbook_header(header, audit_complete):
+    header_values = tuple('' if value is None else str(value) for value in header)
+    if header_values[:6] != (
+            'Tahun', 'Masa', 'Peran', 'Status pencocokan',
+            'CSV Faktur', 'CSV Detil Faktur'):
+        raise FakturReceiptError('Faktur workbook fixed header is invalid')
+    if len(header_values) != len(set(header_values)):
+        raise FakturReceiptError('Faktur workbook header contains duplicates')
+    if len(header_values) <= 6:
+        return
+    join_keys = {'TAX_INVOICE_NUMBER', 'NO_FAKTUR'}
+    present = join_keys.intersection(header_values)
+    if audit_complete and present != join_keys:
+        raise FakturReceiptError('Complete Faktur workbook is missing a join key')
+    if not audit_complete and not present:
+        raise FakturReceiptError('Faktur workbook join key is missing')
+
+
+def _verify_workbook_sheet(sheet, sheet_name, role, year, audit_complete):
+    rows = sheet.iter_rows(min_row=1, values_only=True)
+    try:
+        title = next(rows)
+        header = next(rows)
+    except StopIteration as error:
+        raise FakturReceiptError('Faktur workbook header is missing') from error
+    if not title or title[0] != sheet_name:
+        raise FakturReceiptError('Faktur workbook title is invalid')
+    _validate_workbook_header(header, audit_complete)
+    for row in rows:
+        _validate_data_row(row, role, year)
+
+
 def _verify_workbook(path, year, audit_complete):
     try:
         with locked_file(path) as stream:
@@ -150,31 +201,8 @@ def _verify_workbook(path, year, audit_complete):
                 if tuple(workbook.sheetnames) != expected_sheets:
                     raise FakturReceiptError('Faktur workbook sheet order is invalid')
                 for sheet_name, role in _SHEET_ROLE:
-                    sheet = workbook[sheet_name]
-                    rows = sheet.iter_rows(min_row=1, values_only=True)
-                    try:
-                        title = next(rows)
-                        header = next(rows)
-                    except StopIteration as error:
-                        raise FakturReceiptError('Faktur workbook header is missing') from error
-                    if not title or title[0] != sheet_name:
-                        raise FakturReceiptError('Faktur workbook title is invalid')
-                    header_values = tuple('' if value is None else str(value) for value in header)
-                    if header_values[:6] != (
-                            'Tahun', 'Masa', 'Peran', 'Status pencocokan',
-                            'CSV Faktur', 'CSV Detil Faktur'):
-                        raise FakturReceiptError('Faktur workbook fixed header is invalid')
-                    if len(header_values) != len(set(header_values)):
-                        raise FakturReceiptError('Faktur workbook header contains duplicates')
-                    if len(header_values) > 6:
-                        join_keys = {'TAX_INVOICE_NUMBER', 'NO_FAKTUR'}
-                        present = join_keys.intersection(header_values)
-                        if audit_complete and present != join_keys:
-                            raise FakturReceiptError('Complete Faktur workbook is missing a join key')
-                        if not audit_complete and not present:
-                            raise FakturReceiptError('Faktur workbook join key is missing')
-                    for row in rows:
-                        _validate_data_row(row, role, year)
+                    _verify_workbook_sheet(
+                        workbook[sheet_name], sheet_name, role, year, audit_complete)
             finally:
                 workbook.close()
     except FakturReceiptError:

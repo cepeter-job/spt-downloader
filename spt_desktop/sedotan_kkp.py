@@ -665,41 +665,84 @@ def _hold_faktur_files(stack, faktur_folder, receipt):
         workbook_stream.seek(0)
 
 
+def _consolidation_monitor_jobs(workspace, npwp, year):
+    from spt_desktop.workspace_evidence import completed_download_monitor
+
+    try:
+        spt_job = completed_download_monitor(workspace, npwp, year, 'spt')
+    except ValueError as error:
+        raise ConsolidationGateError('spt_monitor_incomplete', str(error)) from error
+    try:
+        mpn_job = completed_download_monitor(workspace, npwp, year, 'mpn')
+    except ValueError as error:
+        raise ConsolidationGateError('mpn_monitor_incomplete', str(error)) from error
+    return spt_job, mpn_job
+
+
+def _read_gate_coverage(stack, workspace, npwp, year, inventory_job):
+    from spt_desktop.workspace_inventory import read_consolidation_inventory
+
+    try:
+        records, raw, coverage = read_consolidation_inventory(
+            stack, workspace, npwp, year)
+    except FileNotFoundError as error:
+        raise ConsolidationGateError('spt_coverage_missing', 'SPT coverage is missing') from error
+    except ConsolidationGateError:
+        raise
+    except ValueError as error:
+        raise ConsolidationGateError('spt_coverage_invalid', str(error)) from error
+    section = coverage.get('tools', {}).get('spt')
+    if inventory_job is not None and (
+            not isinstance(section, dict) or inventory_job != section.get('job_id')):
+        raise ConsolidationGateError(
+            'spt_monitor_incomplete',
+            'SPT coverage job does not match the completed monitor')
+    return records, raw, coverage
+
+
+def _hold_mpn_gate(stack, coverage, folder, npwp, year, mpn_job):
+    mpn_path = folder / f'MPN_{year}.xlsx'
+    try:
+        mpn = stack.enter_context(locked_file(mpn_path))
+    except FileNotFoundError as error:
+        raise ConsolidationGateError('mpn_missing', 'MPN workbook is missing') from error
+    mpn_digest = file_digest(mpn, 'sha256').hexdigest()
+    mpn.seek(0)
+    _verify_mpn_gate(coverage, year, mpn_digest, mpn_job)
+    rows = checked_mpn_rows(mpn, npwp, year)
+    mpn.seek(0)
+    return rows, mpn_digest
+
+
+def _hold_faktur_gate(stack, coverage, folder, npwp, year):
+    from spt_desktop.faktur_receipt import verify_faktur_folder
+
+    faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
+    if not faktur_folder.is_dir():
+        raise ConsolidationGateError('faktur_missing', 'Faktur output folder is missing')
+    try:
+        receipt = verify_faktur_folder(faktur_folder, npwp, year)
+    except FileNotFoundError as error:
+        raise ConsolidationGateError(
+            'faktur_workbook_invalid', 'Faktur audit or workbook is missing') from error
+    except ValueError as error:
+        raise ConsolidationGateError('faktur_workbook_invalid', str(error)) from error
+    _verify_faktur_gate(coverage, receipt)
+    _hold_faktur_files(stack, faktur_folder, receipt)
+    return receipt
+
+
 @contextmanager
 def hold_consolidation_sources(workspace, folder, npwp, year, *, expected=None, cancelled=lambda: False):
     """Verify exact inventory selection, resume index, MPN and Faktur under custody."""
-    from spt_desktop.faktur_receipt import verify_faktur_folder
     from spt_desktop.output import _directories
-    from spt_desktop.workspace_inventory import read_consolidation_inventory
-    from spt_desktop.workspace_evidence import completed_download_monitor
 
     with ExitStack() as stack:
         guard = stack.enter_context(DirectoryGuard())
         guard.include(_directories(folder))
-        try:
-            inventory_job = completed_download_monitor(workspace, npwp, year, 'spt')
-        except ValueError as error:
-            raise ConsolidationGateError('spt_monitor_incomplete', str(error)) from error
-        try:
-            mpn_job = completed_download_monitor(workspace, npwp, year, 'mpn')
-        except ValueError as error:
-            raise ConsolidationGateError('mpn_monitor_incomplete', str(error)) from error
-        try:
-            records, raw, coverage = read_consolidation_inventory(
-                stack, workspace, npwp, year)
-        except FileNotFoundError as error:
-            raise ConsolidationGateError('spt_coverage_missing', 'SPT coverage is missing') from error
-        except ConsolidationGateError:
-            raise
-        except ValueError as error:
-            raise ConsolidationGateError('spt_coverage_invalid', str(error)) from error
-        spt_section = coverage.get('tools', {}).get('spt')
-        if inventory_job is not None and (
-                not isinstance(spt_section, dict)
-                or inventory_job != spt_section.get('job_id')):
-            raise ConsolidationGateError(
-                'spt_monitor_incomplete',
-                'SPT coverage job does not match the completed monitor')
+        inventory_job, mpn_job = _consolidation_monitor_jobs(workspace, npwp, year)
+        records, raw, coverage = _read_gate_coverage(
+            stack, workspace, npwp, year, inventory_job)
         resume = stack.enter_context(locked_file(folder / 'resume.xlsx'))
         index = _index_entry_map(_resume_index_rows(resume, npwp, year))
         resume.seek(0)
@@ -716,29 +759,10 @@ def hold_consolidation_sources(workspace, folder, npwp, year, *, expected=None, 
         except ValueError as error:
             raise ConsolidationGateError('spt_required_return_changed', str(error)) from error
         _check_cancel(cancelled)
-        mpn_path = folder / f'MPN_{year}.xlsx'
-        try:
-            mpn = stack.enter_context(locked_file(mpn_path))
-        except FileNotFoundError as error:
-            raise ConsolidationGateError('mpn_missing', 'MPN workbook is missing') from error
-        mpn_digest = file_digest(mpn, 'sha256').hexdigest()
-        mpn.seek(0)
-        _verify_mpn_gate(coverage, year, mpn_digest, mpn_job)
-        rows = checked_mpn_rows(mpn, npwp, year)
-        mpn.seek(0)
+        rows, mpn_digest = _hold_mpn_gate(
+            stack, coverage, folder, npwp, year, mpn_job)
         digest.update(bytes.fromhex(mpn_digest))
-        faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
-        if not faktur_folder.is_dir():
-            raise ConsolidationGateError('faktur_missing', 'Faktur output folder is missing')
-        try:
-            faktur_receipt = verify_faktur_folder(faktur_folder, npwp, year)
-        except FileNotFoundError as error:
-            raise ConsolidationGateError('faktur_workbook_invalid',
-                                         'Faktur audit or workbook is missing') from error
-        except ValueError as error:
-            raise ConsolidationGateError('faktur_workbook_invalid', str(error)) from error
-        _verify_faktur_gate(coverage, faktur_receipt)
-        _hold_faktur_files(stack, faktur_folder, faktur_receipt)
+        faktur_receipt = _hold_faktur_gate(stack, coverage, folder, npwp, year)
         digest.update(bytes.fromhex(faktur_receipt.audit_sha256))
         if faktur_receipt.workbook_sha256 is not None:
             digest.update(bytes.fromhex(faktur_receipt.workbook_sha256))
