@@ -716,7 +716,7 @@ _MASA_ALLOWED_QUERY_KEYS = _MASA_REQUIRED_QUERY_KEYS | frozenset({'SortField', '
 # Live PPN loadndvat grid POSTs also carry the portal's Normal-VAT kind flag.
 # The reviewed PPN flow admits only literal true; Unifikasi/PPh21 never send it.
 _MASA_PPN_LOADNDVAT_EXTRA_KEYS = frozenset({'IsNormalVAT'})
-_MASA_PPN_PROBE_PAGE_SIZE = 100
+_MASA_PROBE_PAGE_SIZE = 100
 
 
 def _masa_api_families(value):
@@ -3684,18 +3684,15 @@ _MASA_MARKER_JS = ('(doc, spec) => {const same = ' + _MASA_GRID_GUARD_JS + ';'
 
 def _masa_grid_page_total(q, raw, expected=None):
     from coretax_corporate_projection import _active_grid_payload
-    from coretax_json import _UnsupportedMetadata, _corporate_integer
+    from coretax_json import (
+        _UnsupportedMetadata, _corporate_integer, _corporate_json, _envelope_declared_total,
+    )
     from coretax_l3b_native import _payload
 
-    payload = _payload(raw)
-    declared = None
-    if isinstance(payload, dict) and 'TotalRecords' in payload:
-        try:
-            declared = _corporate_integer(payload['TotalRecords'])
-        except JsonSafetyError:
-            declared = None  # invalid declared count is handled by the shape gate
+    declared = _envelope_declared_total(_corporate_json(raw))
     if expected is not None and declared is not None and declared != expected:
         raise JsonSafetyError('Direct Masa grid source total changed within one query')
+    payload = _payload(raw)
     if not _active_grid_payload(payload):
         raise _UnsupportedMetadata('unsupported_direct_masa_grid_payload')
     n = _corporate_integer(payload['TotalRecords'])
@@ -3718,12 +3715,20 @@ def _masa_plan(capture, seed, total, page_size, max_pages, *, extra=0):
     return [{**seed, 'First': first, 'Rows': page_size} for first in offsets]
 
 
-def _masa_ppn_probe_query(seed, record_id, total, *, ppn_normal_vat):
-    if (not ppn_normal_vat or seed.get('First') != 0
-            or seed.get('Rows') != 10 or total <= seed.get('Rows', 0)):
+def _masa_probe_query(seed, record_id, total, *, endpoint, ppn_normal_vat=False):
+    prefix = ('/returnsheet/api/loadndvat/' if ppn_normal_vat
+              else '/returnsheet/api/loadwtr/')
+    if (not isinstance(endpoint, str)
+            or not endpoint.startswith(ORIGIN + prefix)
+            or not endpoint.endswith('-grid')
+            or seed.get('First') != 0
+            or seed.get('Rows') != 10
+            or type(total) is not int
+            or total <= seed.get('Rows', 0)):
         return None
     return _masa_reviewed_grid_query(
-        {**seed, 'Rows': _MASA_PPN_PROBE_PAGE_SIZE}, record_id, ppn_normal_vat=True)
+        {**seed, 'Rows': _MASA_PROBE_PAGE_SIZE}, record_id,
+        ppn_normal_vat=ppn_normal_vat)
 
 
 def _masa_probe_sequence(capture, endpoint, query, after):
@@ -3734,7 +3739,7 @@ def _masa_exact_match(left, right):
     return _grid_exact_match(left, right)
 
 
-def _masa_ppn_probe_matches(raw, seed_raw, query, total):
+def _masa_probe_matches(raw, seed_raw, query, total):
     from coretax_json import _UnsupportedMetadata
     from coretax_l3b_native import _payload
 
@@ -3749,8 +3754,8 @@ def _masa_ppn_probe_matches(raw, seed_raw, query, total):
                     for index in range(len(seed_rows))))
 
 
-def _masa_ppn_probe(capture, endpoint, query, seed_raw, total, spec, bound,
-                    guarded_evaluate, deadline, check_cancel, set_gate):
+def _masa_probe(capture, endpoint, query, seed_raw, total, spec, bound,
+                guarded_evaluate, deadline, check_cancel, set_gate):
     from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
     js = ('async (doc, spec) => {const same = ' + _MASA_GRID_GUARD_JS + ';'
@@ -3785,7 +3790,7 @@ def _masa_ppn_probe(capture, endpoint, query, seed_raw, total, spec, bound,
         return 'stop', None
     if packet != reply['raw'].encode('utf-8'):
         raise JsonSafetyError('Direct Masa grid response contradicts original bytes')
-    if _masa_ppn_probe_matches(packet, seed_raw, query, total):
+    if _masa_probe_matches(packet, seed_raw, query, total):
         return 'adopted', None
     sequence = _masa_probe_sequence(capture, endpoint, query, before)
     return ('rejected', sequence) if sequence is not None else ('stop', None)
@@ -3797,16 +3802,16 @@ def _masa_prepare_plan(capture, endpoint, seed, seed_raw, total, max_pages,
     seed_plan = _masa_plan(capture, seed, total, seed['Rows'], max_pages)
     if seed_plan is None:
         return None
-    probe_query = _masa_ppn_probe_query(
-        seed, record_id, total, ppn_normal_vat=ppn_normal_vat)
+    probe_query = _masa_probe_query(
+        seed, record_id, total, endpoint=endpoint, ppn_normal_vat=ppn_normal_vat)
     if (probe_query is None
             or _masa_plan(capture, seed, total, seed['Rows'], max_pages, extra=1) is None):
         return seed, seed_plan, seed_plan
     # A larger-page plan has fewer pages than the verified seed plan, so the
     # seed-plan headroom check above also guarantees this plan fits.
     probe_plan = _masa_plan(
-        capture, probe_query, total, _MASA_PPN_PROBE_PAGE_SIZE, max_pages, extra=1)
-    outcome, sequence = _masa_ppn_probe(
+        capture, probe_query, total, _MASA_PROBE_PAGE_SIZE, max_pages, extra=1)
+    outcome, sequence = _masa_probe(
         capture, endpoint, probe_query, seed_raw, total, spec, bound,
         guarded_evaluate, deadline, check_cancel, set_gate)
     if outcome == 'stop':

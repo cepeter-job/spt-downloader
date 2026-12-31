@@ -14,11 +14,14 @@ from coretax_json import (
     _CorporateNumber,
     _UnsupportedMetadata,
     _corporate_json,
+    _corporate_grid_prefix_match,
+    _corporate_integer,
     _corporate_packet,
     _corporate_request_key,
     _corporate_privacy,
     _corporate_selected,
     _corporate_url,
+    _envelope_declared_total,
 )
 
 _PREFILL_PATHS = frozenset({
@@ -28,6 +31,216 @@ _PREFILL_PATHS = frozenset({
 })
 _GRID_PREFIXES = ('/returnsheet/api/loadndvat/', '/returnsheet/api/loadwtr/',
                   '/returnsheet/api/loadarticle2126/')
+
+
+def _observed_grid_page(page):
+    if not isinstance(page, dict):
+        return None
+    request = page.get('request_json')
+    sequences = page.get('sequences')
+    if (not isinstance(request, dict) or not isinstance(sequences, list)
+            or not sequences
+            or any(type(sequence) is not int or sequence <= 0
+                   for sequence in sequences)):
+        return None
+    return request, set(sequences)
+
+
+def _observed_grid_table(table):
+    if not isinstance(table, dict):
+        return None
+    endpoint = table.get('endpoint')
+    pages = table.get('pages')
+    if not isinstance(endpoint, str) or not isinstance(pages, list) or not pages:
+        return None
+    bound = []
+    for page in pages:
+        parsed = _observed_grid_page(page)
+        if parsed is None:
+            return None
+        bound.append(parsed)
+    return endpoint, {
+        'source_total': table.get('source_total'),
+        'pages': bound,
+        'sequences': {
+            sequence for _, sequences in bound for sequence in sequences
+        },
+    }
+
+
+def _observed_grid_inventory(observed_forms, endpoints):
+    """Map each bound grid endpoint to its canonical pages and source total."""
+    inventory = {}
+    if not isinstance(observed_forms, list):
+        return inventory
+    for form in observed_forms:
+        tables = form.get('tables') if isinstance(form, dict) else None
+        if not isinstance(tables, list):
+            continue
+        for table in tables:
+            parsed = _observed_grid_table(table)
+            if parsed is None:
+                continue
+            endpoint, info = parsed
+            if urlparse(endpoint).path in endpoints and endpoint not in inventory:
+                inventory[endpoint] = info
+    return inventory
+
+
+def _probe_request_base(request):
+    return {key: value for key, value in request.items() if key not in ('First', 'Rows')}
+
+
+def _probe_rejection_candidate(ctx, info):
+    endpoint = ctx.get('url')
+    source_total = info.get('source_total')
+    request = ctx.get('request_json')
+    sequence = ctx.get('sequence')
+    if (not isinstance(endpoint, str)
+            or type(source_total) is not int or source_total <= 10
+            or not isinstance(request, dict)
+            or type(sequence) is not int
+            or sequence in info.get('sequences', set())
+            or type(request.get('First')) is not int or request['First'] != 0
+            or type(request.get('Rows')) is not int or request['Rows'] != 100):
+        return None
+    seed_pages = [
+        (page_request, sequences)
+        for page_request, sequences in info['pages']
+        if (type(page_request.get('First')) is int and page_request['First'] == 0
+            and type(page_request.get('Rows')) is int and page_request['Rows'] == 10)
+    ]
+    if len(seed_pages) != 1:
+        return None
+    seed_request, seed_sequences = seed_pages[0]
+    if len(seed_sequences) != 1:
+        return None
+    tail_sequences = {
+        tail for _, sequences in info['pages']
+        for tail in sequences if tail not in seed_sequences
+    }
+    if not tail_sequences:
+        return None
+    seed_sequence = next(iter(seed_sequences))
+    if not seed_sequence < sequence < min(tail_sequences):
+        return None
+    if (_corporate_request_key(_probe_request_base(request))
+            != _corporate_request_key(_probe_request_base(seed_request))):
+        return None
+    return request
+
+
+def _masa_extra_probe(ctx, observed):
+    endpoint = ctx.get('url')
+    info = observed.get(endpoint) if isinstance(endpoint, str) else None
+    if info is None or _probe_rejection_candidate(ctx, info) is None:
+        return None
+    return endpoint, info
+
+
+def _check_extra_probe_total(envelope, probe):
+    source_total = probe[1]['source_total']
+    declared = _envelope_declared_total(envelope)
+    if declared is not None and declared != source_total:
+        raise JsonSafetyError('Direct Masa grid probe total contradicts bound seed')
+
+
+def _masa_probe_rejection_admitted(ctx, probe, exempted):
+    """Return True only for one proven HTTP 200 rejected grid probe."""
+    if probe is None or ctx.get('status') != 200:
+        return False
+    endpoint = probe[0]
+    if endpoint in exempted:
+        return False
+    exempted.add(endpoint)
+    return True
+
+
+def _check_masa_grid_response(path, tax, ctx, envelope, successful, observed,
+                              exempted, reasons):
+    source_tax = ('PPN' if path.startswith('/returnsheet/api/loadndvat/') else
+                  'PPh Pasal 21/26' if path.startswith('/returnsheet/api/loadarticle2126/')
+                  else 'PPh Unifikasi')
+    if tax in ('PPN', 'PPh Unifikasi', 'PPh Pasal 21/26') and source_tax != tax:
+        raise JsonSafetyError('Masa grid source family contradicts selected tax')
+    extra_probe = _masa_extra_probe(ctx, observed)
+    if extra_probe is not None:
+        _check_extra_probe_total(envelope, extra_probe)
+    if not successful and not _masa_probe_rejection_admitted(
+            ctx, extra_probe, exempted):
+        reasons.append('failed_masa_grid_response')
+
+
+def _adopted_zero_page(info):
+    zeros = [
+        (request, sequences)
+        for request, sequences in info.get('pages', [])
+        if type(request.get('First')) is int and request['First'] == 0
+        and type(request.get('Rows')) is int and request['Rows'] == 100
+    ]
+    if len(zeros) != 1 or not zeros[0][1]:
+        return None
+    return zeros[0]
+
+
+def _matching_unbound_seeds(packets, endpoint, zero_request, zero_sequences, bound):
+    base = _corporate_request_key(_probe_request_base(zero_request))
+    earliest = min(zero_sequences)
+    matches = []
+    for sequence, packet in packets.items():
+        event = packet.get('event') or {}
+        request = event.get('request_json')
+        if (event.get('url') != endpoint or sequence in bound
+                or packet.get('successful') is not True
+                or not isinstance(request, dict)
+                or type(request.get('First')) is not int or request['First'] != 0
+                or type(request.get('Rows')) is not int or request['Rows'] != 10
+                or sequence >= earliest
+                or _corporate_request_key(_probe_request_base(request)) != base):
+            continue
+        matches.append(packet)
+    return matches
+
+
+def _payload_total(payload):
+    if not isinstance(payload, dict) or 'TotalRecords' not in payload:
+        return None
+    try:
+        return _corporate_integer(payload['TotalRecords'])
+    except JsonSafetyError:
+        return None
+
+
+def _verify_adopted_seed(seed_packet, zero_payload, source_total):
+    if type(source_total) is not int:
+        return False
+    seed_total = _payload_total(seed_packet.get('payload'))
+    zero_total = _payload_total(zero_payload)
+    if ((seed_total is not None and seed_total != source_total)
+            or (zero_total is not None and zero_total != source_total)):
+        raise JsonSafetyError('Direct Masa adopted seed total contradicts bound grid')
+    if seed_total != source_total or zero_total != source_total:
+        return False
+    seed_data = seed_packet['payload'].get('Data')
+    zero_data = zero_payload.get('Data') if isinstance(zero_payload, dict) else None
+    return (isinstance(seed_data, list) and len(seed_data) == 10
+            and _corporate_grid_prefix_match(zero_data, seed_data))
+
+
+def _check_adopted_grid_seeds(packets, observed, reasons):
+    for endpoint, info in observed.items():
+        parsed = _adopted_zero_page(info)
+        if parsed is None:
+            continue
+        zero_request, zero_sequences = parsed
+        seeds = _matching_unbound_seeds(
+            packets, endpoint, zero_request, zero_sequences, info['sequences'])
+        if not seeds:
+            continue
+        zero_payload = packets.get(min(zero_sequences), {}).get('payload')
+        if len(seeds) != 1 or not _verify_adopted_seed(
+                seeds[0], zero_payload, info.get('source_total')):
+            reasons.append('unbound_masa_source_response')
 
 
 def check_masa_request_identities(observations, record, scope):
@@ -388,6 +601,13 @@ def adapt_masa_detail(bodies, *, record, scope, observed_forms):
     from coretax_pph21_json_bindings import GRID_COLUMNS, BRANCH_SUMMARY_ENDPOINT
     grid_paths.add(urlparse(BRANCH_SUMMARY_ENDPOINT).path)
     grid_paths.update('/returnsheet/api/loadarticle2126/' + suffix + '-grid' for suffix in GRID_COLUMNS)
+    probe_paths = {
+        '/returnsheet/api/' + ('loadndvat/' if kind == 'PPN' else 'loadwtr/') + suffix + '-grid'
+        for kind, forms in FORMS.items() if kind in ('PPN', 'PPh Unifikasi')
+        for _, roles in forms.values() for _, suffix in roles
+    }
+    observed_grids = _observed_grid_inventory(observed_forms, probe_paths)
+    exempted_probe_endpoints = set()
     attempt, total_bytes = None, 0
     for item in bodies:
         envelope, ctx, attempt, event = _corporate_packet(
@@ -436,16 +656,14 @@ def adapt_masa_detail(bodies, *, record, scope, observed_forms):
                 reasons.append('failed_unifikasi_reference_response' if tax == 'PPh Unifikasi'
                                else 'failed_pph21_reference_response')
         elif path in grid_paths:
-            source_tax = ('PPN' if path.startswith('/returnsheet/api/loadndvat/') else
-                          'PPh Pasal 21/26' if path.startswith('/returnsheet/api/loadarticle2126/') else 'PPh Unifikasi')
-            if tax in ('PPN', 'PPh Unifikasi', 'PPh Pasal 21/26') and source_tax != tax:
-                raise JsonSafetyError('Masa grid source family contradicts selected tax')
-            if not successful:
-                reasons.append('failed_masa_grid_response')
+            _check_masa_grid_response(
+                path, tax, ctx, envelope, successful, observed_grids,
+                exempted_probe_endpoints, reasons)
         else:
             reasons.append('unbound_masa_source_response')
         packets[ctx['sequence']] = {'event': event, 'payload': payload, 'form': form, 'successful': successful}
         del item
+    _check_adopted_grid_seeds(packets, observed_grids, reasons)
     if not primary_seen:
         reasons.append('missing_masa_primary_response')
     try:
