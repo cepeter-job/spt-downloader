@@ -133,6 +133,9 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     def write_index_row(*, status, receipt):
         write_resume(scope / 'resume.xlsx')
         book = load_workbook(scope / 'resume.xlsx')
+        summary = book['Ringkasan']
+        summary.cell(7, 2, 1)
+        summary.cell(8, 2, 1)
         sheet = book['Daftar SPT']
         values = (None, 'PPN', 'SPT Masa PPN', 'Januari 2025', 'Pembetulan Ke-2',
                   'Terlapor', receipt, '01-01-2025', status)

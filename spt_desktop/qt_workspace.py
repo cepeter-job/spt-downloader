@@ -23,7 +23,6 @@ EDITORS = (
 _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
 _WIDE_WIDTH = 800
 _WIDE_HEIGHT = 640
-_FULL_LAYOUT_HEIGHT = 860
 _NORMAL_WIDTH = 960
 _LAYOUT_STYLE = """
 QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
@@ -218,7 +217,7 @@ class _WorkspaceLayout:
     def _reflow(self, width, height):
         self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
                                   else QBoxLayout.Direction.TopToBottom)
-        compact = width < _WIDE_WIDTH or height < _FULL_LAYOUT_HEIGHT
+        compact = width < _WIDE_WIDTH or height < _WIDE_HEIGHT
         if compact == self._compact_layout:
             return
         self._compact_layout = compact
@@ -288,7 +287,7 @@ class _WorkspaceLayout:
         needed = max(content.sizeHint().height(), content.heightForWidth(viewport.width()))
         spare = viewport.height() - needed
         if spare > 0:
-            minimum = 0 if self._compact_layout else _FULL_LAYOUT_HEIGHT
+            minimum = 0 if self._compact_layout else _WIDE_HEIGHT
             target = min(height_limit, max(minimum, self.height() - spare))
             self.resize(self.width(), target)
             QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
@@ -324,7 +323,7 @@ class _WorkspaceTools:
             header.addLayout(heading, 1)
             badge = plain_label()
             badge.setProperty('role', 'resultStatus')
-            badge.setMaximumWidth(152)
+            badge.setMaximumWidth(176)
             header.addWidget(badge, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             content.addLayout(header)
             details = QWidget()
