@@ -8,6 +8,9 @@ import sys
 from typing import Literal, TypeGuard, TypedDict
 
 
+UPSTREAM_UPDATE_MARKER = 'upstream-update-channel'
+
+
 class BuildInfo(TypedDict):
     """Validated public build coordinates; runtime validation remains mandatory."""
     schema: Literal[1]
@@ -61,3 +64,16 @@ def diagnostic_fields() -> dict[str, str | int]:
         return {'build_commit': 'unknown'}
     return {'build_commit': identity['commit'], 'build_run_id': identity['run_id'],
             'build_run_attempt': identity['run_attempt']}
+
+
+def has_upstream_update_channel() -> bool:
+    """Check the PyInstaller resource against the build's embedded commit."""
+    root = resource_root()
+    identity = read_build_info(root)
+    if identity is None:
+        return False
+    try:
+        with (root / UPSTREAM_UPDATE_MARKER).open('rb') as stream:
+            return stream.read(41) == identity['commit'].encode('ascii')
+    except OSError:
+        return False

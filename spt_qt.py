@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from spt_desktop import diagnostics
+from spt_desktop.build_info import has_upstream_update_channel
 from spt_desktop.paths import workspace_root
 from spt_desktop.qt_app import QtWorkspaceApp
 from spt_desktop.runtime import WORKER_FILES
@@ -33,8 +34,8 @@ def _run_gui(application, workspace):
             return _startup_error('bootstrap.dialog.body.runtime.ownership.sharing')
         return _startup_error('bootstrap.dialog.body.runtime.ownership')
     diagnostics.record('runtime.cache_ownership', ownership_repaired_count=repaired)
-    # The shared upstream update channel is not a Qt distribution channel.
-    window = QtWorkspaceApp(workspace, automatic_updates=not getattr(sys, 'frozen', False))
+    automatic_updates = not getattr(sys, 'frozen', False) or has_upstream_update_channel()
+    window = QtWorkspaceApp(workspace, automatic_updates=automatic_updates, startup_pruning=True)
     window.show_fitted()
     try:
         return application.exec()

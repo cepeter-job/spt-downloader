@@ -44,6 +44,10 @@ non-blocking. Show no popup. Never auto-delete PARTIAL/failed jobs.
 ## Automatic completed-job pruning (Settings)
 
 Desktop Settings allows 0–100 retained jobs (default 30, 0 disables).
+The normal Qt launcher schedules one background pass at startup and excludes
+the controller's active job. Injected controllers and self-tests do not
+schedule it. Closing the window does not wait for the pass on the UI thread;
+an in-flight pass finishes under the existing per-job fences.
 Limit background pruning to jobs explicitly sealed after
 verified COMPLETE publication by seal-supporting version.
 Checkpoint or folder age never permits deletion. Protect the configured number

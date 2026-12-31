@@ -73,4 +73,5 @@ DISPLAY_PARAMETERS = {
     'audit_program.upload_confirm_body': frozenset({
         'case_url', 'tin', 'taxpayer', 'document_number', 'filename', 'size', 'sha256'}),
     'resume.prompt_body': frozenset({'job', 'npwp', 'year', 'count'}),
+    'resume.scope': frozenset({'npwp', 'year'}),
 }

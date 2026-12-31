@@ -21,7 +21,9 @@ provides **Update** (opens the fixed organization-permissioned SharePoint
 folder in the user's browser) and **Close** (dismisses). No auto-download,
 installer, GitHub/Graph client call or Coretax/worker network mutation is
 permitted. Source launchers check automatically at startup and daily. Frozen Qt
-builds leave the upstream Tk announcement channel disabled. Enabled checks run
+enables the same channel only for GitHub Actions builds from pushes to upstream
+`main`. The EXE must contain the build-time marker for its embedded commit.
+Fork, PR, dispatch and offline self-test runs make no automatic check. Enabled checks run
 off the UI thread, with a bounded no-redirect HTTPS JSON GET, strict source-build identity
 validation, no source tax data, and idle-only notifications. Settings has no
 manual update-check button or manual update-check action. Failed checks never
@@ -122,6 +124,12 @@ picker identity for a resumed job. It is never automatic, never repeats
 for the same job id, and never appears for `CANCELLED`, `BLOCKED` or `ERROR`
 terminals. Drifted identity suppresses the prompt; explicit picker selection
 remains available. Stop remains honored and no silent auto-retry exists.
+
+Qt identifies the resumed taxpayer and year beside progress and terminal
+status without changing the selected case. Folder actions for a resumed
+result require a matching verified workspace selection and a fresh receipt
+check. Selecting another case explicitly returns the result panel to that
+case's workspace.
 
 Audit Program Generator opens a nontransient Tk window for local drafts. The
 editor validates the Case Flow link and saves/opens version-1 JSON files. The

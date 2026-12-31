@@ -5,9 +5,15 @@ from pathlib import Path
 import pytest
 
 
-def test_launcher_self_test_opens_qt_layout_without_account_or_portal(qt, tmp_path):
+def test_launcher_self_test_opens_qt_layout_without_account_or_portal(qt, tmp_path, monkeypatch):
     import spt_qt
+    from spt_desktop import qt_app, qt_update_notice
 
+    def unexpected(*args, **kwargs):
+        pytest.fail('Self-test must not check for updates or prune jobs')
+
+    monkeypatch.setattr(qt_update_notice.QtUpdateNotice, '_check', unexpected)
+    monkeypatch.setattr(qt_app.QtWorkspaceApp, '_startup_prune', unexpected)
     report = tmp_path / 'selftest.json'
     assert spt_qt.main(['--self-test', '--report', str(report)]) == 0
     evidence = json.loads(report.read_text(encoding='utf-8'))
@@ -18,6 +24,102 @@ def test_launcher_self_test_opens_qt_layout_without_account_or_portal(qt, tmp_pa
     }
     assert evidence['credentials_accessed'] is False
     assert evidence['live_scrape'] is False
+
+
+@pytest.mark.parametrize('channel', ['upstream', 'fork', 'mismatched'])
+def test_frozen_launcher_schedules_updates_only_for_its_upstream_build(
+        qt, tmp_path, monkeypatch, channel):
+    from types import SimpleNamespace
+    import spt_qt
+    from spt_desktop import build_info, update_notice
+    from spt_desktop.desktop_preferences import save_preferences
+
+    identity = {'schema': 1, 'commit': 'a' * 40, 'run_id': '419', 'run_attempt': 1}
+    (tmp_path / 'build-info.json').write_text(json.dumps(identity), encoding='utf-8')
+    if channel != 'fork':
+        (tmp_path / build_info.UPSTREAM_UPDATE_MARKER).write_bytes(
+            (identity['commit'] if channel == 'upstream' else 'b' * 40).encode('ascii'))
+    save_preferences(tmp_path, {'keep_jobs': 0})
+    monkeypatch.setattr(build_info, 'resource_root', lambda: tmp_path)
+    monkeypatch.setattr(spt_qt, 'sys', SimpleNamespace(frozen=True))
+    monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', lambda *_: 0)
+    requests = []
+    monkeypatch.setattr(update_notice, 'fetch_notice', lambda *args: requests.append(args))
+    windows = []
+    factory = spt_qt.QtWorkspaceApp
+
+    def capture(*args, **kwargs):
+        assert kwargs['startup_pruning'] is True
+        window = factory(*args, **kwargs)
+        windows.append(window)
+        return window
+
+    def exec_gui():
+        timer = windows[0]._updates._schedule
+        if channel == 'upstream':
+            assert _wait_for_qt(lambda: timer.isActive() and timer.interval() == 86_400_000)
+            assert requests == [(update_notice.MANIFEST_URL, identity)]
+        else:
+            qt.processEvents()
+            assert not timer.isActive()
+            assert requests == []
+        return 0
+
+    monkeypatch.setattr(spt_qt, 'QtWorkspaceApp', capture)
+    assert spt_qt._run_gui(SimpleNamespace(exec=exec_gui), tmp_path) == 0
+
+
+@pytest.mark.parametrize('outcome', ['eligible', 'active', 'disabled', 'injected', 'closed'])
+def test_qt_startup_prunes_sealed_jobs_once_off_the_ui_thread(qt, tmp_path, monkeypatch, outcome):
+    import threading
+    from spt_desktop import qt_app
+    from spt_desktop.desktop_preferences import save_preferences
+
+    workspace = tmp_path / 'workspace'
+    downloads = tmp_path / 'Downloads'
+    keep = 0 if outcome == 'disabled' else 30
+    save_preferences(workspace, {'keep_jobs': keep})
+    job_id = 'a' * 32 if outcome == 'active' else None
+    release = threading.Event()
+    entered = threading.Event()
+    finished = threading.Event()
+    calls = []
+
+    def prune(root, folder, limit, *, exclude):
+        calls.append((root, folder, limit, exclude, threading.current_thread()))
+        entered.set()
+        release.wait(15)
+        finished.set()
+
+    monkeypatch.setattr(qt_app, 'downloads_folder', lambda: downloads)
+    monkeypatch.setattr(qt_app, 'prune_published_jobs', prune)
+    options = {}
+    if outcome == 'injected':
+        options['controller_factory'] = lambda *args: qt_app.JobController(*args)
+    window = qt_app.QtWorkspaceApp(workspace, automatic_updates=False, startup_pruning=True, **options)
+    window._timer.stop()
+    window.controller.active = job_id is not None
+    window.controller.job_id = job_id
+    try:
+        if outcome == 'closed':
+            window.close()
+        qt.processEvents()
+        window.controller.active = False
+        if outcome in ('eligible', 'active'):
+            assert entered.wait(5)
+            assert len(calls) == 1
+            assert calls[0][:4] == (workspace, downloads, 30, job_id)
+            assert calls[0][4] is not threading.current_thread()
+            assert window.close()
+            assert not finished.is_set()
+        else:
+            assert calls == []
+    finally:
+        release.set()
+        window.controller.active = False
+        window.close()
+        if entered.is_set():
+            assert finished.wait(5)
 
 
 @pytest.mark.parametrize('failure', ['layout', 'report'])
@@ -1247,13 +1349,14 @@ def test_qt_ews_preparation_preserves_selected_scope(qt, tmp_path, outcome):
         window.close()
 
 
-@pytest.mark.parametrize('accept', [False, True])
-def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch, accept):
+@pytest.mark.parametrize('outcome', ['decline', 'different_scope', 'no_scope'])
+def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch, outcome):
     from spt_desktop import qt_app
     from spt_desktop.ui_copy import copy_text
 
     class Controller:
         active = False
+        operation = 'export'
 
         def __init__(self, _workspace, _callback):
             self.starts = []
@@ -1261,7 +1364,8 @@ def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch
         def start_resume(self, source_job, _browser, _headless, *, account, source_identity):
             self.starts.append((source_job, account, source_identity))
             self.active = True
-            return 'synthetic-resumed'
+            self.job_id = 'synthetic-resumed'
+            return self.job_id
 
         def close(self):
             self.active = False
@@ -1269,12 +1373,31 @@ def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch
     npwp = '0000000000000001'
     first = {'job_id': 'synthetic-first', 'npwp': npwp, 'year': '2024', 'detail_source': 'dom',
              'selected_count': 1, 'source_identity': {'selection_sha256': 'a' * 64}}
-    second = {'job_id': 'synthetic-second', 'npwp': npwp, 'year': '2025', 'detail_source': 'json-first',
+    resumed_npwp = '0000000000000002'
+    second = {'job_id': 'synthetic-second', 'npwp': resumed_npwp, 'year': '2025', 'detail_source': 'json-first',
               'selected_count': 2, 'source_identity': {'selection_sha256': 'b' * 64}}
+    scans = []
+
+    def read_results(_workspace, taxpayer, year, _cancelled):
+        scans.append((taxpayer, year))
+        return {'folder': str(tmp_path / taxpayer / year), 'proof': 'synthetic',
+                'spt': 'receipt', 'receipts': ['resume.xlsx']}, 'storage'
+
     monkeypatch.setattr(qt_app, 'resumable_jobs', lambda _workspace, *, check_cancel: [first, second])
+    monkeypatch.setattr(qt_app, 'read_workspace_results', read_results)
     window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
     window._timer.stop()
     try:
+        window._finish_cases({'partial': False, 'rows': [
+            [npwp, 'First case', '2024', 'SYN-A', 'Audit'],
+            [resumed_npwp, 'Second case', '2025', 'SYN-B', 'Audit'],
+        ]}, 'complete')
+        if outcome == 'different_scope':
+            window.case_picker.setCurrentIndex(0)
+            window._results_future[1].result(timeout=5)
+            window._poll_results()
+            assert window.open_button.isEnabled()
+        expected_scope = window.selection.scope
         window.editor_buttons['resume'].click()
         dialog = window._tool_dialog
         assert not dialog.confirm.isEnabled()
@@ -1286,12 +1409,29 @@ def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch
         dialog.table.selectRow(1)
         assert dialog.confirm.isEnabled()
         assert not window.controller.starts
-        if accept:
+        if outcome != 'decline':
             dialog.confirm.click()
             assert window.controller.starts == [
                 ('synthetic-second', window.preferences['identifier'], second['source_identity']),
             ]
             assert window.stop_button.isEnabled()
+            assert resumed_npwp in window.resume_scope.text() and '2025' in window.resume_scope.text()
+            window.controller.active = False
+            window.on_event({'type': 'terminal', 'job_id': window.controller.job_id, 'status': 'COMPLETE',
+                             'percent': 100, 'output': str(tmp_path / resumed_npwp / '2025')})
+            assert 'COMPLETE' in window.status.text()
+            assert resumed_npwp in window.resume_scope.text()
+            assert window.selection.scope == expected_scope
+            assert not window.open_button.isEnabled()
+            assert not window.copy_path.isEnabled()
+            assert window.result_receipts.count() == 0
+            assert window._results_future is None
+            assert scans == ([(npwp, '2024')] if expected_scope else [])
+            window.case_picker.setCurrentIndex(1)
+            window._results_future[1].result(timeout=5)
+            window._poll_results()
+            assert scans[-1] == (resumed_npwp, '2025')
+            assert window.open_button.isEnabled() and window.copy_path.isEnabled()
         else:
             dialog.reject()
             assert not window.controller.starts

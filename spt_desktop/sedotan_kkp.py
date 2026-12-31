@@ -23,6 +23,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from coretax_exporter import read_workbook_proof, workbook_groups
 from coretax_resume_layout import summary_scope
 from spt_desktop import MergeSedotanStatus
+from spt_desktop.inventory_ranking import _selection_latest_period, _selection_model_key
 from spt_desktop.output_windows import (DirectoryGuard, delete_verified, locked_file,
                                         move_no_replace)
 from spt_desktop.paths import FAKTUR_OUTPUT_FOLDER, reject_windows_device_component
@@ -385,13 +386,11 @@ def _month(family, period, year):
 
 
 def _rank(model):
-    if model.casefold() == 'normal':
+    key = _selection_model_key(model) if isinstance(model, str) else (2,)
+    if key[0] == 0:
         return (0, '')
-    match = re.fullmatch(r'(?:amendment |pembetulan (?:ke-)?)([0-9]+)', model, re.IGNORECASE)
-    if match:
-        digits = match[1].lstrip('0')
-        if digits:
-            return len(digits), digits
+    if key[0] == 1 and key[2] != '0':
+        return key[1:]
     return None
 
 
@@ -451,23 +450,38 @@ def _resume_index_rows(stream, npwp, year):
         workbook.close()
 
 
-def _index_entry_map(entries):
+def _consolidation_period(family, period, year):
+    if family not in _FAMILIES or not isinstance(period, str):
+        return None
+    normalized = _selection_latest_period(family, period.strip(), str(year))
+    if normalized is not None:
+        if normalized[0] == year:
+            return family, 0 if family == 'PPh Badan' else normalized[1]
+        return None
+    month = _month(family, period, year)
+    return (family, month) if month is not None else None
+
+
+def _index_entry_map(entries, year):
     index = defaultdict(list)
     for entry in entries:
-        if (entry.family in _FAMILIES and isinstance(entry.period, str)
-                and isinstance(entry.model, str)):
-            index[(entry.family, entry.period, entry.model)].append(entry)
+        period = _consolidation_period(entry.family, entry.period, year)
+        if period is not None:
+            index[period].append((_rank(entry.model), entry))
     return index
 
 
-def _validate_consolidation_index(index, meta):
-    key = (meta.get('Jenis Pajak'), meta.get('Masa Pajak'), meta.get('Model SPT'))
-    entries = index.get(key, ())
-    if entries and (len(entries) != 1 or entries[0].status != 'OK'
-                    or not entries[0].matches(meta)):
-        raise ConsolidationGateError(
-            'resume_index_mismatch',
-            'Resume index contradicts the required latest SPT workbook')
+def _validate_consolidation_index(index, meta, year):
+    period = _consolidation_period(meta.get('Jenis Pajak'), meta.get('Masa Pajak'), year)
+    required_rank = _rank(meta.get('Model SPT'))
+    seen = set()
+    for rank, entry in index.get(period, ()):
+        if (rank is None or required_rank is None or rank in seen or rank > required_rank
+                or (rank == required_rank and not entry.matches(meta))):
+            raise ConsolidationGateError(
+                'resume_index_mismatch',
+                'Resume index contradicts the required latest SPT workbook')
+        seen.add(rank)
 
 
 def _index_rows(sheet):
@@ -592,7 +606,7 @@ def _hold_required_returns(stack, guard, folder, records, scope, digest, cancell
         path = _consolidation_workbook(folder, name, group[0])
         guard.include(_directories(path.parent))
         record, workbook = _read_consolidation_return(stack, path, group[0], scope, budget, digest)
-        _validate_consolidation_index(index, record['meta'])
+        _validate_consolidation_index(index, record['meta'], scope[1])
         verified.append(record)
         meta = record['meta']
         family = meta['Jenis Pajak']
@@ -734,7 +748,7 @@ def hold_consolidation_sources(workspace, folder, npwp, year, *, expected=None, 
         records, raw, coverage = _read_gate_coverage(
             stack, workspace, npwp, year, inventory_job)
         resume = stack.enter_context(locked_file(folder / 'resume.xlsx'))
-        index = _index_entry_map(_resume_index_rows(resume, npwp, year))
+        index = _index_entry_map(_resume_index_rows(resume, npwp, year), year)
         resume.seek(0)
         info = folder.stat()
         digest = sha256(json.dumps((str(folder), info.st_dev, info.st_ino)).encode())

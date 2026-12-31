@@ -26,6 +26,46 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
     assert command[command.index('--name') + 1] == 'SPTDownloader'
     assert command[-1] == str(tmp_path/'source'/'spt_qt.py')
 
+
+@pytest.mark.parametrize('repository,event,ref,enabled', [
+    ('cepeter-job/spt-downloader', 'push', 'refs/heads/main', True),
+    ('cepeter/spt-downloader-pyside6', 'push', 'refs/heads/main', False),
+    ('cepeter-job/spt-downloader', 'pull_request', 'refs/pull/698/merge', False),
+    ('cepeter-job/spt-downloader', 'workflow_dispatch', 'refs/heads/main', False),
+])
+def test_pyinstaller_embeds_update_channel_only_for_upstream_main(
+        tmp_path, monkeypatch, repository, event, ref, enabled):
+    from pathlib import Path
+    from spt_desktop.build_info import UPSTREAM_UPDATE_MARKER
+
+    module = builder()
+    identity = qt_report()['build_info']
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    monkeypatch.setenv('GITHUB_REPOSITORY', repository)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', event)
+    monkeypatch.setenv('GITHUB_REF', ref)
+    monkeypatch.setattr(module, 'prepare_build', lambda _profile: tmp_path / 'uv.exe')
+    monkeypatch.setattr(module, 'read_build_info', lambda _root: identity)
+    invocations = []
+
+    class PackagingStopped(Exception):
+        pass
+
+    def run(command, **_kwargs):
+        invocations.append(command)
+        markers = [Path(command[i + 1].rsplit(';', 1)[0]) for i, arg in enumerate(command)
+                   if arg == '--add-data' and UPSTREAM_UPDATE_MARKER in command[i + 1]]
+        assert len(markers) == int(enabled)
+        if markers:
+            assert markers[0].read_bytes() == identity['commit'].encode('ascii')
+        raise PackagingStopped
+
+    monkeypatch.setattr(module.subprocess, 'run', run)
+    with pytest.raises(PackagingStopped):
+        module.build(tmp_path / 'dist')
+    assert len(invocations) == 1
+
+
 def test_frozen_layout_b_report_requires_native_qt_evidence():
     data = qt_report()
     builder().validate_qt_report(data)
@@ -33,6 +73,7 @@ def test_frozen_layout_b_report_requires_native_qt_evidence():
         ('frontend', 'tk'), ('platform', 'offscreen'), ('selection_sorting', 1),
         ('checks', {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': False}),
         ('free_threaded', True), ('build_info', None), ('shiboken6', '6.12.0'),
+        ('upstream_update_channel', 0),
         ('diagnostics', {'schema': 1, 'safe_logging': False}),
     ):
         with pytest.raises(RuntimeError, match='Qt self-test'):
@@ -73,12 +114,15 @@ def test_readback_reopens_the_downloaded_exe_and_rejects_different_build(tmp_pat
 
 
 def test_source_and_frozen_reports_must_match(tmp_path):
-    frozen = qt_report()
-    source = {**frozen, 'frozen': False, 'uv_bundled': False}
+    frozen = {**qt_report(), 'upstream_update_channel': True}
+    source = {**frozen, 'frozen': False, 'uv_bundled': False, 'upstream_update_channel': False}
     path = tmp_path / 'source.json'
     path.write_text(json.dumps(source), encoding='utf-8')
     build = builder()
     build.compare_source_report(path, frozen)
+    path.write_text(json.dumps(dict(source, upstream_update_channel=True)), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='source and frozen'):
+        build.compare_source_report(path, frozen)
     source['shiboken6'] = '6.12.0'
     path.write_text(json.dumps(source), encoding='utf-8')
     with pytest.raises(RuntimeError, match='source and frozen'):

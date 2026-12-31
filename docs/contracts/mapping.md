@@ -30,12 +30,13 @@ The Qt **Buat KKP Konsolidasi** action applies the stricter
 [workspace readiness gate](desktop.md#coretax-workspace). It requires every
 latest return from the verified submitted inventory and a complete MPN workbook.
 A required workbook missing physical proof or an unambiguous supported layout
-blocks consolidation instead of leaving that period blank. When `resume.xlsx`
-contains a row with the same tax type, period, and model as a required return,
-consolidation also requires that row to be `OK` and match the workbook's form
-type, receipt number, and submission date. This identity check does not depend
-on whether the physical workbook uses the current or legacy filename. An older
-subset index may omit the row. The worker holds and hashes the resume index
+blocks consolidation instead of leaving that period blank. The `resume.xlsx`
+comparison groups recognized year-bound period and amendment aliases without
+changing source labels, filenames, or record IDs. A row at the required
+amendment must be `OK` and match the workbook's form type, receipt number, and
+submission date. Duplicate equivalent rows, an unrankable model in a required
+period, or a higher amendment block consolidation. An older subset index may
+omit the required row. The worker holds and hashes the resume index
 with the source workbooks and MPN. It reads only workbook and MPN cells; PDF
 completion stays outside this mapping gate.
 

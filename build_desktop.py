@@ -11,16 +11,18 @@ import struct
 import subprocess
 import sys
 import sysconfig
+from tempfile import TemporaryDirectory
 from spt_desktop.runtime import WORKER_FILES, UV_VERSION, PYTHON_PROFILES, python_version
 from spt_desktop.windows import ProcessJob
 from spt_desktop.ui_copy import copy_text
-from spt_desktop.build_info import is_valid_build_info, read_build_info
+from spt_desktop.build_info import UPSTREAM_UPDATE_MARKER, is_valid_build_info, read_build_info
 
 ROOT=Path(__file__).resolve().parent
 BUILD_DATA = WORKER_FILES + ('LICENSE', 'build-info.json')
+UPSTREAM_REPOSITORY = 'cepeter-job/spt-downloader'
 
 
-def build_command(root,output,uv_binary):
+def build_command(root,output,uv_binary,*,update_marker=None):
     root,output=Path(root),Path(output)
     command=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onefile',
              '--windowed','--noupx','--name','SPTDownloader',
@@ -29,6 +31,8 @@ def build_command(root,output,uv_binary):
     for name in BUILD_DATA:
         parent=str(Path(name).parent)
         command.extend(['--add-data',str(root/name)+';'+parent])
+    if update_marker is not None:
+        command.extend(['--add-data', str(update_marker) + ';.'])
     command.extend(['--add-binary',str(uv_binary)+';tools'])
     for name in ('playwright','openpyxl','pytest','uv','tkinter'):
         command.extend(['--exclude-module',name])
@@ -98,6 +102,7 @@ def validate_qt_report(data, python_profile='production'):
     if (any(type(data.get(key)) is not type(value) or data[key] != value
             for key, value in expected.items())
             or not is_valid_build_info(data.get('build_info'))
+            or type(data.get('upstream_update_channel', False)) is not bool
             or not isinstance(qt, str) or not re.fullmatch(r'6\.\d+\.\d+', qt)
             or any(data.get(binding) != qt for binding in ('pyside6', 'shiboken6'))
             or not isinstance(checks, dict)
@@ -154,30 +159,50 @@ def replay_executable(folder, report, python_profile):
 
 def compare_source_report(path, frozen):
     source = json.loads(path.read_text(encoding='utf-8'))
-    if (source.get('frozen') is not False or type(source.get('uv_bundled')) is not bool
-            or {**source, 'frozen': True, 'uv_bundled': True} != frozen):
+    expected = {**frozen, 'frozen': False, 'uv_bundled': source.get('uv_bundled')}
+    if 'upstream_update_channel' in expected:
+        expected['upstream_update_channel'] = False
+    if (frozen.get('frozen') is not True or frozen.get('uv_bundled') is not True
+            or source.get('frozen') is not False or type(source.get('uv_bundled')) is not bool
+            or ('upstream_update_channel' in expected and source.get('upstream_update_channel') is not False)
+            or source != expected):
         raise RuntimeError('The source and frozen Qt self-test reports do not match.')
 
 
 def application_source_url(commit):
     repository = os.environ.get('GITHUB_REPOSITORY', '')
     if not re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+', repository) or repository.endswith(('/.', '/..')):
-        repository = 'cepeter-job/spt-downloader'
+        repository = UPSTREAM_REPOSITORY
     return f'https://github.com/{repository}/tree/{commit}'
 
 
 def build(output, python_profile='production', *, source_report=None):
+    from scripts.ci_artifact import trusted_main_push
+
     uv_binary = prepare_build(python_profile)
     expected = python_version(python_profile)
+    identity = read_build_info(ROOT)
+    if identity is None:
+        raise RuntimeError('Build identity changed before packaging.')
+    upstream_channel = (os.environ.get('GITHUB_ACTIONS') == 'true'
+                        and os.environ.get('GITHUB_REPOSITORY') == UPSTREAM_REPOSITORY
+                        and trusted_main_push())
     output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
-    subprocess.run(build_command(ROOT,output,uv_binary),cwd=ROOT,check=True)
+    with TemporaryDirectory(prefix='spt-build-channel-') as resources:
+        marker = None
+        if upstream_channel:
+            marker = Path(resources) / UPSTREAM_UPDATE_MARKER
+            marker.write_bytes(identity['commit'].encode('ascii'))
+        subprocess.run(build_command(ROOT,output,uv_binary,update_marker=marker),cwd=ROOT,check=True)
     executable=output/'SPTDownloader.exe'
     if not executable.is_file():raise FileNotFoundError('PyInstaller did not create the executable')
     report=output/'build-selftest.json'
     data=exercise_executable(executable, report)
     validate_qt_report(data, python_profile)
-    if data['build_info'] != read_build_info(ROOT):
+    if data['build_info'] != identity or read_build_info(ROOT) != identity:
         raise RuntimeError('Frozen Qt self-test belongs to another build.')
+    if data.get('upstream_update_channel') is not upstream_channel:
+        raise RuntimeError('Frozen Qt update channel differs from the build configuration.')
     if source_report is not None:
         compare_source_report(source_report, data)
     data['build_profile'] = python_profile

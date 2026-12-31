@@ -804,6 +804,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="tools.resume.close">Tutup</string>
   <string id="resume.prompt_title">Lanjutkan unduhan?</string>
   <string id="resume.prompt_body">Unduhan SPT sebelumnya berhenti sebagian (NPWP {npwp}, tahun {year}, {count} SPT). Lanjutkan pekerjaan {job} dari checkpoint tersimpan?</string>
+  <string id="resume.scope">Lanjutan unduhan SPT: NPWP {npwp}, tahun pajak {year}</string>
   <string id="resume.error">Pekerjaan lanjutan belum dapat dimulai.</string>
   <string id="upload.title">Konfirmasi unggah KKP EWS</string>
   <string id="upload.summary">Periksa daftar file KKP EWS yang akan diunggah ke kasus ini.</string>

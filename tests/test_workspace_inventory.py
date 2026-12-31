@@ -374,7 +374,9 @@ def test_gate_old_spt_v1_file_does_not_satisfy_v2_section(tmp_path, monkeypatch)
     _assert_gate_code(tmp_path, env['scope'], 'spt_coverage_missing')
 
 
-def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scope, tmp_path, monkeypatch):
+@pytest.mark.parametrize('coded_workbook', [False, True])
+def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(
+        scope, tmp_path, monkeypatch, coded_workbook):
     from coretax_exporter import workbook_groups, workbook_proof, workbook_sheet_titles
     from coretax_mpn_export import export_mpn_workbook
     from spt_desktop import sedotan_kkp
@@ -390,8 +392,11 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
         }}
 
     normal = record('normal', 'Januari 2025', 'Normal', 'normal-receipt', '01-01-2025')
-    amendment = record('latest', 'Januari 2025', 'Pembetulan Ke-2',
-                       'latest-receipt', '01-01-2025')
+    caption = ('Januari 2025', 'Pembetulan Ke-2')
+    coded = ('01012025', 'Amendment 02')
+    workbook_period, workbook_model = coded if coded_workbook else caption
+    index_period, index_model = caption if coded_workbook else coded
+    amendment = record('latest', workbook_period, workbook_model, 'latest-receipt', '01-01-2025')
     february = record('february', 'Februari 2025', 'Normal',
                       'february-receipt', '01-02-2025')
     run = {'npwp': NPWP, 'year': YEAR, 'year_basis': 'period', 'inventory_complete': True,
@@ -465,7 +470,7 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     token = inspect().consolidation
     assert token is not None
     with sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR, expected=token) as (_, sources, mpn):
-        assert sources['PPN', 1].meta['Model SPT'] == 'Pembetulan Ke-2'
+        assert sources['PPN', 1].meta['Model SPT'] == workbook_model
         assert len(sources) == 2
         assert len(mpn) == 1
     spt = TaskProgress(tmp_path, 'synthetic-spt', 'spt', scope=(NPWP, YEAR))
@@ -488,20 +493,27 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     inventory.remember_consolidation_inventory(tmp_path, run, 'synthetic-spt', lambda: None)
     assert inspect().consolidation is not None
     january = jan_row()
-    write_index_rows([january])
+    alias = jan_row(period=index_period, model=index_model)
+    write_index_rows([alias])
     with sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR) as (_, sources, _):
         assert sources['PPN', 1].meta['Nomor Bukti Penerimaan'] == 'latest-receipt'
         assert ('PPN', 2) in sources
+    assert inspect().consolidation is not None
 
-    write_index_rows([jan_row(receipt='different-receipt')])
-    with pytest.raises(ValueError, match='Resume index contradicts'), \
-            sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
-        pytest.fail('A mismatched resume receipt must block consolidation')
-
-    write_index_rows([jan_row(status='ERROR')])
-    with pytest.raises(ValueError, match='Resume index contradicts'), \
-            sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
-        pytest.fail('A non-OK resume row must block consolidation')
+    for contradictory_rows in (
+        [dict(alias, receipt='different-receipt')],
+        [dict(alias, status='ERROR')],
+        [jan_row(period=workbook_period, model=workbook_model), alias],
+        [dict(alias, model='Pembetulan Ke-3')],
+    ):
+        write_index_rows(contradictory_rows)
+        evidence = inspect()
+        assert evidence.consolidation is None
+        assert evidence.blockers == ('resume_index_mismatch',)
+        with pytest.raises(sedotan_kkp.ConsolidationGateError) as refusal, \
+                sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
+            pytest.fail('A contradictory resume row must block consolidation')
+        assert refusal.value.code == 'resume_index_mismatch'
 
     write_index_rows([january, feb_row(status='ERROR')])
     with pytest.raises(ValueError, match='Resume index contradicts'), \

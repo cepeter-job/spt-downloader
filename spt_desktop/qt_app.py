@@ -17,6 +17,7 @@ from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
 from .event_display import event_display_message
 from .interaction import AUDIT_PROGRAM_CASE_STEP
 from .job_maintenance import resumable_jobs
+from .job_pruning import prune_published_jobs
 from .kkp_catalog import load_catalog as load_kkp_catalog
 from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .qt_audit_program import AuditProgramDialog
@@ -34,7 +35,8 @@ from .workspace_scope import WorkspaceSelection
 
 
 class _WorkspaceScope:
-    def __init__(self, workspace, *, controller_factory=JobController, automatic_updates=True):
+    def __init__(self, workspace, *, controller_factory=JobController, automatic_updates=True,
+                 startup_pruning=False):
         super().__init__({
             'cases': self.refresh_cases, 'spt': lambda: self._start_download('spt'),
             'mpn': lambda: self._start_download('mpn'), 'faktur': lambda: self._start_download('faktur'),
@@ -67,6 +69,7 @@ class _WorkspaceScope:
         self._generator_case = None
         self._resume_scan = None
         self._resume_origin = None
+        self._resuming = False
         self._close_prompt = None
         self._closing = False
         self._poll_failed = False
@@ -77,9 +80,29 @@ class _WorkspaceScope:
         cached = load_case_cache(self.workspace, self.preferences['identifier'])
         if cached is not None:
             self._finish_cases(cached, 'cached')
+        if startup_pruning and controller_factory is JobController:
+            QTimer.singleShot(0, self._startup_prune)
+
+    def _startup_prune(self):
+        keep = self.preferences['keep_jobs']
+        if self._closing or not keep:
+            return
+        workspace = self.workspace
+        excluded = self.controller.job_id if self.controller.active else None
+
+        def prune():
+            try:
+                prune_published_jobs(workspace, downloads_folder(), keep, exclude=excluded)
+            except (OSError, ValueError, TypeError, RuntimeError):
+                return
+
+        threading.Thread(target=prune, name='spt-startup-prune', daemon=False).start()
 
     def _render_job(self, message):
         self.status.setText(message)
+        self.resume_scope.setText(format_text('resume.scope', npwp=self.state.npwp, year=self.state.year)
+                                  if self._resuming else '')
+        self.resume_scope.setVisible(self._resuming)
         self.set_job_state(active=self.controller.active, scoped=self.selection.scope is not None,
                            stopping=self._closing or self._poll_failed
                            or self.state.view_state in ('stopping', 'cancellation_pending'))
@@ -93,6 +116,11 @@ class _WorkspaceScope:
         self._poll_failed = False
         self._seen_requests.clear()
         self.state = begin_export(job_id, npwp, year)
+        was_resuming, self._resuming = self._resuming, download == 'spt_resume'
+        if self._resuming:
+            self._invalidate_evidence()
+        elif was_resuming:
+            self._refresh_results()
         inventory_job = resume_origin[0] if resume_origin is not None else job_id
         self._task_progress = (TaskProgress(self.workspace, job_id, download, scope=(npwp, year),
                                             inventory_job=inventory_job)
@@ -175,6 +203,9 @@ class _WorkspaceScope:
         if self.controller.active or self._closing:
             return
         self.selection = self.selection.select(case_number, year)
+        if self._resuming and not self._resume_matches_selection():
+            self._resuming = False
+            self.status.setText(copy_text('my_cases.idle'))
         self._refresh_results()
         self._render_job(self.status.text())
 
@@ -869,7 +900,11 @@ class _WorkspaceJobs:
 
 
 class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _WorkspaceDownloads,
-                     _WorkspaceResume, _WorkspaceJobs, WorkspaceWindow):
+                      _WorkspaceResume, _WorkspaceJobs, WorkspaceWindow):
+    def _resume_matches_selection(self):
+        scope = self.selection.scope
+        return scope is not None and (scope.npwp, scope.year) == (self.state.npwp, self.state.year)
+
     def _invalidate_evidence(self):
         self._cancel_results.set()
         if self._results_future is not None:
@@ -882,7 +917,8 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
     def _refresh_results(self):
         self._invalidate_evidence()
         scope = self.selection.scope
-        if scope is not None and not self._closing:
+        if (scope is not None and not self._closing
+                and (not self._resuming or self._resume_matches_selection())):
             self._cancel_results = threading.Event()
             future = self._executor.submit(
                 read_workspace_results, self.workspace, scope.npwp, scope.year, self._cancel_results.is_set)

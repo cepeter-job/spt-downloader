@@ -14,7 +14,7 @@ from PySide6.QtCore import qVersion
 from PySide6.QtWidgets import QApplication
 
 from . import diagnostics
-from .build_info import read_build_info
+from .build_info import has_upstream_update_channel, read_build_info
 from .qt_app import QtWorkspaceApp
 from .qt_interactions import SelectionDialog
 from .runtime import WORKER_FILES, python_version, resource_root
@@ -121,6 +121,7 @@ def self_test(report):
         'shiboken6': shiboken6.__version__,
         'platform': application.platformName(),
         'build_info': identity,
+        'upstream_update_channel': frozen and has_upstream_update_channel(),
         'uv_bundled': uv_bundled,
         'worker_resources': resources,
         'worker_python': python_version(),

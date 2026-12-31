@@ -416,6 +416,9 @@ class _WorkspaceTools:
         if 'logs' in self.actions:
             status_row.addWidget(action_button('workspace.open_logs', self.actions['logs']))
         dock.addLayout(status_row)
+        self.resume_scope = plain_label('')
+        self.resume_scope.hide()
+        dock.addWidget(self.resume_scope)
         self.job_controls = QWidget()
         controls = QHBoxLayout(self.job_controls)
         controls.setContentsMargins(0, 0, 0, 0)

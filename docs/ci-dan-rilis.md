@@ -420,6 +420,9 @@ refuses bundled Tcl/Tk. File names and main-push provenance stay the same.
 The package `README.txt` links to the exact source commit in the repository
 that ran the build. Builds outside GitHub Actions default to the upstream
 repository URL when `GITHUB_REPOSITORY` is absent.
+For new frozen Qt builds, `build-selftest.json` records whether the EXE has the
+upstream update marker. It must be `true` for an upstream `main` push and
+`false` for PR, dispatch and fork builds. The self-test reads the marker offline.
 
 The package job opens the real Qt workspace at source, frozen build, and
 exact artifact readback. The checks verify wide Layout B, compact reflow,
