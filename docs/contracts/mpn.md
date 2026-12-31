@@ -48,7 +48,7 @@ Require new output directory and owned browser; refuse resume, submission basis,
 Retain original evidence contract for offline workbook rebuilding.
 Use direct API pagination for standalone MPN tool in Windows.
 Allow fresh full or MPN-only CLI runs to opt in with `--mpn-direct-api`.
-Require owned Accounting Search at offset zero for ordinary all-years startup.
+Require owned Accounting Search at offset zero for ordinary all-years startup, except fresh explicit direct API startup may use one reviewed 100-row first-page list POST after verifying current source pair and only when no other list requests exist on retained document.
 Use [scoped-only mode](../mpn-period-probe.md#native-scoped-only) for entered year in Windows **Unduh MPN** dialog.
 Allow CLI users to select this mode with `--mpn-scoped-only` together with `--mpn-direct-api`.
 Apply to standalone `--mpn-only` and fresh combined SPT+MPN CLI runs; keep ordinary all-years default for combined runs unless both flags are explicit.
@@ -68,7 +68,7 @@ Keep credentials in browser using existing in-page transport.
 Use one bounded 15-second transaction with no redirect or retry for each exact same-origin grid POST.
 Bind its single observed browser request and original response to dispatch.
 Keep unavailable evidence PARTIAL and identity contradictions fatal.
-Store private versioned `direct-list-first-v1` transport and `direct-post-v1` evidence origin and re-prove observed bootstrap and every direct query in held replay.
+Store private versioned `direct-list-first-v1` transport, `direct-bootstrap-post-v1` first-page evidence origin for fresh production direct Rows=100 startup, and `direct-post-v1` continuation origin; re-prove the exact reviewed bootstrap query, current source pins, and every direct query in held replay.
 Require completed observed detail before direct continuation for historical `direct-api-v1` checkpoints.
 Keep UI transport for CLI MPN without opt-in.
 Use same three filters for both transports.
@@ -162,15 +162,15 @@ Preserve either reviewed literal `en-US` or `id-ID` LanguageId for Accounting gr
 Bind one language throughout owned attempt and held original query reconciliation; treat change between known languages as fatal and keep unknown codes unsupported.
 Keep reference GET strictly id-ID.
 Retain already verified initial page size for legacy owned pagination.
-Request initial owned list size of 50 for explicit direct API transport (rollback SPT_MPN_DIRECT_PAGE_SIZE=10; refuse other values).
-If original Search uses different size, select exact numeric option from single owned paginator, within shared preparation deadline, and require its original offset-zero unfiltered response, unchanged normalized query except Rows, and matching label.
+Request initial owned list size of 100 for explicit direct API transport (rollback SPT_MPN_DIRECT_PAGE_SIZE=50 or 10; refuse other values). Allow fresh production direct API startup to dispatch one owned reviewed 100-row first-page list POST at offset zero after verifying current source pair, only if no other list requests exist on retained document; retain its original request/response, bind origin `direct-bootstrap-post-v1`, and use the fixed reviewed list-first detail query under its recorded language. Keep native scoped-only bootstrap/inventory proof and experimental period/coverage list queries on their existing 50-row contract. Keep detail grids at their existing reviewed sizes; do not probe or admit Rows=100 on detail.
+For non-bootstrap startup sizes, if original Search uses different size, select exact numeric option from single owned paginator, within shared preparation deadline, and require its original offset-zero unfiltered response, unchanged normalized query except Rows, and matching label.
 Allow label to settle within original shared preparation deadline without repeating selection.
 Keep run PARTIAL for missing/late label; keep changed original query fatal.
 Never force clicks or silently fall back.
-Keep ordinary observed list before direct continuation; keep chosen size fixed in capture and held custody.
+Keep ordinary observed list before direct continuation for non-bootstrap startup; keep chosen size and reviewed bootstrap binding fixed in capture and held custody.
 Do not deliberately change detail grid size.
 The live 50-row API contract matched 903/903 original parent identities and content, with 20 list reads including terminal proof vs 92 for 10.
-Keep initial UI picker as distinct live acceptance requirement.
+Keep initial UI picker as distinct live acceptance requirement for rollback/legacy startup paths; fresh Rows=100 direct startup acceptance requires the original direct bootstrap POST and held replay.
 Allow pinned read-only detail action to use exact source-named `button#ViewButton[type=button]` with `.pi-list` and no HTML title; retain legacy exact Detail Transaksi title branch and reject contradictory action metadata.
 Bind selected row first, and require unique visible Detail Transaksi dialog/title/grid within one five-second readiness deadline.
 
@@ -220,7 +220,7 @@ Grant only already inspected detail action, add no source/request or output meta
 Validate every participating peer's original taxpayer/cancellation ownership before caption or numeric fallback.
 Latch unsupported numeric fields/peers while still checking every independently supported value and visible binding; never let earlier unsupported field/peer hide later known contradiction.
 
-Allow Accounting original null-Index/full-page totals to declare bounded `frontier-v1` continuation contract: require first total to be Rows+1 and every continuation total First+Rows+1.
+Allow Accounting original null-Index/full-page totals to declare bounded `frontier-v1` continuation contract for reviewed list Rows=10/25/50/100: require first total to be Rows+1 and every continuation total First+Rows+1. Keep detail pagination on its existing reviewed page sizes and never reinterpret detail totals with the list extension.
 Bind identical queries, page sizes, and languages, contiguous offsets, and previous frontier=next First+1.
 Fill reviewed filter defaults (`CaseSensitive=true`, `AsString=false`) for query identity comparison only, so Search request omitting those optional keys and paginator request writing them explicitly are same query.
 Canonicalize order after strict per-rule name/operator/value-type/default validation only for exact reviewed three nonzero Debit list predicates; keep other filter sets ordered.
@@ -236,7 +236,7 @@ Retain legacy `fixed-v1` exact-total semantics when mode is missing.
 Require held readers to reconcile independently eligibility, mode consistency, every transition, and terminal counts; treat unknown/mixed descriptors as fatal.
 Admit no extra route or request and do not relax selected taxpayer, source pins, privacy, or publication gates with these rules.
 
-Apply rounded list frontier extension (17 December 2026 observation) only to reviewed debit-nonzero-v1 list with Rows=10/25/50, First aligned, previous literal frontier=First+1 (or First=0 with no previous page), null Index, fewer than Rows rows, and literal TotalRecords=First+Rows; declare rounded-tail-v1 only then.
+Apply rounded list frontier extension (17 December 2026 observation) only to reviewed debit-nonzero-v1 list with Rows=10/25/50/100, First aligned, previous literal frontier=First+1 (or First=0 with no previous page), null Index, fewer than Rows rows, and literal TotalRecords=First+Rows; declare rounded-tail-v1 only then. Keep detail grids at Rows=10/25/50 and do not interpret their totals with this rounded list extension.
 Validate contiguous prior coverage and unique parent identities across entire list, including tail.
 Do not reinterpret detail grids or fixed totals.
 Never let tail prove COMPLETE by itself.

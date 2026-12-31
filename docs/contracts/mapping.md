@@ -59,15 +59,25 @@ partial-move, or rolled-back transactions by exact file identity and digest, and
 while retaining files on an unknown, missing, or swapped consented target.
 The year-end PPN comparison requires a numeric December balance and does not use earlier
 months in its place. An admitted Badan return can still supply WP Induk values if L1-D is
-absent or lacks required amounts. Each account subtotal requires numeric inputs in its
-own column. Examiner fiscal income and tax stay blank when a required commercial,
-non-taxable, final-income or adjustment amount is blank, even if L1-D reports numeric
-totals. A reported zero remains a valid input.
+absent or lacks required amounts. The WP Akun block keeps literal L1-D blanks. In the
+examiner block, a truly blank Nonobjek/Final/adjustment cell on an account whose commercial
+basis is reported is arithmetic zero. The leaf first preserves a numeric source, then uses
+zero only when the source is blank and the commercial WP basis is numeric; a nonblank
+invalid amount and a missing account (blank commercial basis) still publish a blank. For
+the 5314/5320/5321 detail schedules, a blank base `H/I` adjustment is likewise zero, while
+enabled Aset/Jamuan detail corrections in `F/G` remain part of the `H/I` detail totals.
+The detail leaf stays strict so a failed detail guard cannot be masked by the zero
+fallback. Account subtotal guards then require the commercial account basis, and examiner
+fiscal income and tax stay blank only when that basis or a required total is absent. The
+Aset/Jamuan correction switches default off, so on first generation the examiner amount
+chain equals the WP values for a complete L1-D; an enabled approved correction intentionally
+creates an examiner difference. A reported zero remains a valid input.
 Missing-period formulas suppress results that would otherwise display zero. The worker
 refuses overflow instead of truncating rows or silently
 changing formula ranges. It also refuses duplicate populated L1-D accounts, populated
-accounts without a matching template slot for every value, duplicate displayed fiscal loss
-years, and losses with amounts outside the four displayed years. Older L7 placeholder rows
+accounts without a matching template slot for every value, formula/error cells in L1-D
+amount columns, duplicate displayed fiscal loss years, and losses with amounts outside the
+four displayed years. Older L7 placeholder rows
 with only blank or zero amounts are skipped. The `Sumber` table lists admitted workbooks.
 The desktop reports success after the new file is published and opens it only on **Yes**.
 
@@ -130,6 +140,12 @@ for review. The worker reads back the MPN and appended schedules before publishi
 Badan review cells such as `D100` wrap their arithmetic in numeric guards
 (`COUNT(...)`/`ISNUMBER`) and stay blank until the required inputs are present,
 so a missing examiner value publishes a blank review cell instead of `#VALUE!`.
+Optional Akun split/adjustment leaves default a truly blank source cell to zero
+only when the account's commercial WP basis exists; nonblank invalid text stays
+blank. Detail adjustment rows apply the same blank-only rule to base `H/I`
+inputs and retain enabled Aset/Jamuan corrections, so ordinary blank L1-D splits
+do not collapse the subtotal and Badan/Induk chain without discarding an
+approved correction.
 
 ## Corporate approved templates, controls and footer bindings
 

@@ -42,7 +42,7 @@ Corporate `json-first` needs the explicit `--l3b-api-first` opt-in for native ac
 
 The receipt has exactly these fields: `schema`, `sample`, `mode`, `capture_commit`, `outcome`, `record_count`, `complete_records`, `partial_records`, `detail_used` (`json`/`dom`/`other` counts) and `integrity_digest` (SHA-256 of the private `run.json` bytes read under custody). `capture_commit` is the clean reviewed checkout HEAD that ran the capture; the publication workflow run has its own head SHA, and both are recorded in the evidence. No taxpayer identifier, amount, filename or raw value is included.
 
-`validate` parses the receipt with duplicate-key rejection, rejects any extra field or inconsistent count, and can write canonical bytes with `--output`. Validation fails closed.
+`validate` parses the receipt with duplicate-key rejection, rejects any extra field or inconsistent count, and can write canonical bytes with `--output`. `run` creates a missing parent directory for `--receipt`. Validation fails closed.
 
 ## Reviewed publication and artifact
 

@@ -26,6 +26,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
            period_clear_in_grid=False, ambiguous_period_clear=False,
            duplicate_period_widget=False, transaction_date_clear=None, reference_labels=False,
            direct_case=None, rounded_terminal=False, warm_search_first=None, warm_reset=None, size50=False,
+           size100=False,
            blank_detail_classification=False, native_bootstrap=False):
     import coretax_mpn_ui as ui
     monkeypatch.setenv('SPT_MPN_DIRECT_PAGE_SIZE', '10')
@@ -76,10 +77,15 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         for parent,code in zip(parents,parent_detail_codes):
             parent['AccountingTypeDetailCode']=code
     if direct_case or rounded_terminal:
-        for ordinal in range(1, 53 if size50 else 13 if rounded_terminal else 11):
+        limit = {(True, False, False): 105, (False, True, False): 53,
+                 (False, False, True): 13}.get((size100, size50, bool(rounded_terminal)), 11)
+        qualifying = {(True, False): (50, 99), (False, True): (50,)}.get(
+            (size100, size50), (10,))
+        for ordinal in range(1, limit):
             parent = deepcopy(header)
             parent['RecordId'] = f'00000000-0000-4000-8000-{100 + ordinal:012d}'
-            parent['PeriodCode'] = header['PeriodCode'] if ordinal == (50 if size50 else 10) and not rounded_terminal else '01012024'
+            parent['PeriodCode'] = (header['PeriodCode'] if ordinal in qualifying
+                                    and not rounded_terminal else '01012024')
             parent['TransactionNumber'] = f'SYNTHETIC-PARENT-{ordinal}'
             parents.append(parent)
     if direct_case == 'later_year_parent':
@@ -179,7 +185,8 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
     if delayed_dialog:
         main = main.replace("host.style.display='block';", "setTimeout(()=>host.style.display='block',250);")
     if delayed_page_size:
-        main = 'let selectedSize='+str(25 if warm_search_first==25 else 10)+';' + main.replace('Rows:10,SortField:', 'Rows:selectedSize,SortField:')
+        main = 'let selectedSize='+str(25 if warm_search_first==25 else 10)+';' + main.replace(
+            'Rows:10,SortField:', "Rows:(kind==='list'?selectedSize:10),SortField:")
         main = main.replace('async function loadList(){searches++;',
             "async function loadList(){searches++;const trigger=document.querySelector('.p-paginator .p-dropdown-trigger');"
             "trigger.disabled=true;setTimeout(()=>trigger.disabled=false,1200);")
@@ -187,7 +194,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             "document.addEventListener('DOMContentLoaded',()=>{"
             "document.querySelector('.p-paginator .p-dropdown-trigger').onclick=()=>{"
             "const panel=document.createElement('div');panel.className='p-dropdown-panel';"
-            "for(const size of [10,25,50]){const option=document.createElement('div');"
+            "for(const size of [10,25,50,100]){const option=document.createElement('div');"
             "option.setAttribute('role','option');option.textContent=String(size);"
             "option.onclick=()=>{selectedSize=size;document.querySelector('.p-paginator .p-dropdown-label').textContent=String(size);panel.remove();loadList();};"
             "panel.append(option);}setTimeout(()=>document.body.append(panel),250);};")
@@ -411,12 +418,14 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         elif path == '/accounting/api/taxpayeraccounting/list':
             metrics['list'].append(request.post_data_json)
             raw = list_raw
-            if size50 and request.post_data_json['Rows'] == 50:
+            requested_size = {(True, False): 100, (False, True): 50}.get((size100, size50))
+            if requested_size is not None and request.post_data_json['Rows'] == requested_size:
                 first = request.post_data_json['First']
-                if first:
+                if (first, native_bootstrap) != (0, False):
                     assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
-                assert first in (0, 50, 100)
-                raw = snapshot(parents[first:first+50], total=51 if first==0 else first+50)['raw'].replace(
+                assert first in (0, requested_size, 2 * requested_size)
+                total = requested_size + 1 if first == 0 else first + requested_size
+                raw = snapshot(parents[first:first+requested_size], total=total)['raw'].replace(
                     b'"Payload":{', b'"Payload":{"Index":null,', 1)
             elif rounded_terminal and request.post_data_json['First'] in (10, 20):
                 first = request.post_data_json['First']
@@ -439,13 +448,20 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             if direct_case and request.post_data_json['RecordId'] != HEADER:
                 assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
                 parent_id = request.post_data_json['RecordId']
-                assert parent_id == parents[50 if size50 else 10]['RecordId']
+                qualifying = {(True, False): [50, 99], (False, True): [50]}.get(
+                    (size100, size50), [10])
+                assert parent_id in {parents[index]['RecordId'] for index in qualifying}
                 if direct_case != 'wrong_parent':
                     raw = raw.replace(HEADER.encode(), parent_id.encode())
+                detail_base = 0x900000000000 + int(parent_id[-12:], 16)
+                detail_ids = (
+                    f'00000000-0000-4000-8000-{detail_base + 1:012x}'.encode(),
+                    f'00000000-0000-4000-8000-{detail_base + 2:012x}'.encode(),
+                )
                 raw = raw.replace(
-                    b'00000000-0000-4000-8000-000000000003', b'00000000-0000-4000-8000-000000000013',
+                    b'00000000-0000-4000-8000-000000000003', detail_ids[0],
                 ).replace(
-                    b'00000000-0000-4000-8000-000000000004', b'00000000-0000-4000-8000-000000000014',
+                    b'00000000-0000-4000-8000-000000000004', detail_ids[1],
                 )
             if duplicate_parent and request.post_data_json['RecordId'] != HEADER:
                 raw = raw.replace(HEADER.encode(),request.post_data_json['RecordId'].encode()).replace(
@@ -1387,15 +1403,24 @@ def test_nonempty_terminal_probe_refuses_without_certifying_inventory(browser, t
         event, = [e for e in records(tmp_path / 'log') if e['event'] == 'mpn.terminal_probe_refused']
         assert event['mpn_actual_rows'] == 1 and event['mpn_expected_rows'] == 0
 
-@pytest.mark.parametrize('configuration', ['default','rollback','invalid'])
+@pytest.mark.parametrize('configuration', ['default','rollback50','rollback10','invalid'])
 def test_production_direct_page_size_selection_and_rollback(browser,tmp_path,monkeypatch,configuration):
     from coretax_mpn import mpn_custody
     from coretax_mpn_browser import collect_mpn
     with portal(browser,monkeypatch,direct_case='success',delayed_page_size=True,
-                size50=configuration=='default',
+                size50=configuration=='rollback50',
+                size100=configuration=='default',
+                native_bootstrap=configuration=='default',
                 page_size_label_delay=1250 if configuration=='default' else 0) as (page,metrics):
         if configuration=='default':
             monkeypatch.delenv('SPT_MPN_DIRECT_PAGE_SIZE',raising=False)
+            from types import SimpleNamespace
+            from test_mpn_reference_acquisition import catalog_bytes
+            catalog = catalog_bytes()
+            monkeypatch.setattr(page.context.request, 'get', lambda url, **kwargs:
+                SimpleNamespace(status=200, url=url, body=lambda: catalog, dispose=lambda: None))
+        elif configuration in ('rollback50','rollback10'):
+            monkeypatch.setenv('SPT_MPN_DIRECT_PAGE_SIZE','50' if configuration=='rollback50' else '10')
         elif configuration=='invalid':
             monkeypatch.setenv('SPT_MPN_DIRECT_PAGE_SIZE','25')
         run=scope_run()
@@ -1408,11 +1433,102 @@ def test_production_direct_page_size_selection_and_rollback(browser,tmp_path,mon
             assert not run['complete'] and not run['mpn']['evidence']
             return
         assert run['complete'], [e for e in records(tmp_path/'log') if e['event'] in ('mpn.capture_failed','mpn.observer_refused')]
-        expected_size=50 if configuration=='default' else 10
+        expected_size={'default':100,'rollback50':50,'rollback10':10}[configuration]
+        expected_firsts={'default':[0,100,200],'rollback50':[0,50,100],
+                         'rollback10':[0,10]}[configuration]
+        expected_headers={'default':105,'rollback50':53,'rollback10':11}[configuration]
         lists=[b for b in run['mpn']['bindings'] if b['kind']=='list']
         assert {b['request']['Rows'] for b in lists}=={expected_size}
-        assert [b['request']['First'] for b in lists]==([0,50,100] if configuration=='default' else [0,10])
-        assert run['mpn']['headers']==(53 if configuration=='default' else 11)
-        assert len(run['mpn']['rows'])==2
+        assert [b['request']['First'] for b in lists]==expected_firsts
+        assert run['mpn']['headers']==expected_headers
+        expected_rows={'default':3,'rollback50':2,'rollback10':2}[configuration]
+        assert len(run['mpn']['rows'])==expected_rows
+        if configuration=='default':
+            from coretax_mpn import DIRECT_BOOTSTRAP_ORIGIN, MpnSafetyError, validate_mpn
+            indices=sorted(occ['header_index'] for entry in run['mpn']['provenance']
+                           for occ in entry['occurrences'])
+            assert indices==[0,50,99]
+            bootstrap=next(b for b in lists if b.get('origin')==DIRECT_BOOTSTRAP_ORIGIN)
+            assert lists[0] is bootstrap
+            assert bootstrap['request']['Rows']==100 and bootstrap['request']['LanguageId']=='id-ID'
+            assert {query['Rows'] for query in metrics['list']}=={100}
         with mpn_custody(run,tmp_path):
             pass
+        if configuration=='default':
+            changed=deepcopy(run)
+            bootstrap=next(b for b in changed['mpn']['bindings']
+                           if b.get('origin')==DIRECT_BOOTSTRAP_ORIGIN)
+            bootstrap['request']['Rows']=50
+            with pytest.raises(MpnSafetyError):
+                validate_mpn(changed)
+
+
+@pytest.mark.parametrize('row_count', [0,7])
+@pytest.mark.parametrize('probe_case', ['empty','missing','nonempty'])
+def test_direct_bootstrap_rounded_first_page_requires_empty_probe(
+        browser,tmp_path,monkeypatch,row_count,probe_case):
+    from coretax_mpn import (DIRECT_BOOTSTRAP_ORIGIN, TERMINAL_PROBE_ORIGIN,
+                             MpnSafetyError, mpn_custody)
+    from coretax_mpn_browser import collect_mpn
+    header,_=payment_source()
+    rows=[]
+    for index in range(row_count):
+        row=deepcopy(header)
+        row['RecordId']=f'00000000-0000-4000-8000-{300+index:012d}'
+        row['PeriodCode']='01012024'
+        row['TransactionNumber']=f'SYNTHETIC-ROUNDED-{index}'
+        rows.append(row)
+    def packet(data,total):
+        return snapshot(data,total=total)['raw'].replace(
+            b'"Payload":{', b'"Payload":{"Index":null,', 1)
+    calls=[]
+    with portal(browser,monkeypatch,direct_case='success',
+                native_bootstrap=True) as (page,metrics):
+        monkeypatch.delenv('SPT_MPN_DIRECT_PAGE_SIZE',raising=False)
+        def route(route):
+            q=route.request.post_data_json
+            if q['Rows'] != 100:
+                route.fallback()
+                return
+            assert q['LanguageId']=='id-ID'
+            assert route.request.all_headers().get('authorization')=='Bearer SYNTHETIC_MPN_TOKEN'
+            calls.append((q['First'],q['Rows']))
+            if q['First']==0:
+                route.fulfill(body=packet(rows,100),content_type='application/json')
+            else:
+                assert q['First']==100
+                if probe_case=='missing':
+                    route.abort()
+                else:
+                    probe_rows=[header] if probe_case=='nonempty' else []
+                    route.fulfill(body=packet(probe_rows,200),content_type='application/json')
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run=scope_run()
+        job=tmp_path/'job'
+        job.mkdir()
+        if probe_case=='nonempty':
+            with pytest.raises(MpnSafetyError):
+                collect_mpn(page,run,job,direct_api=True)
+        else:
+            collect_mpn(page,run,job,direct_api=True)
+        value=run['mpn']
+        assert calls==[(0,100),(100,100)]
+        if probe_case=='empty':
+            assert run['complete'] and value['status']=='COMPLETE'
+            assert value['headers']==row_count and len(value['rows'])==0
+            roles=[(b.get('origin'),b.get('terminal_role'))
+                   for b in value['bindings'] if b['kind']=='list']
+            assert roles==[(DIRECT_BOOTSTRAP_ORIGIN,'rounded-tail-v1'),
+                           (TERMINAL_PROBE_ORIGIN,'empty-probe-v1')]
+            with mpn_custody(run,job):
+                pass
+            changed=deepcopy(run)
+            changed['mpn']['bindings'].pop()
+            changed['mpn']['evidence'].pop()
+            with pytest.raises((MpnSafetyError,ValueError)):
+                with mpn_custody(changed,job):
+                    pass
+        else:
+            assert not run['complete'] and value['status']=='PARTIAL'
+            assert not any(b.get('terminal_role')=='empty-probe-v1'
+                           for b in value['bindings'])

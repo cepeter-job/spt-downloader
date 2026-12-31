@@ -63,7 +63,8 @@ neutral event `masa.direct_acquisition_refused` is used with
 `route_policy`, `locale`, `timezone`, `budget`, and `stale_document`; the
 observer gates `masa_observer_gate`/`pph21_observer_gate` forward `budget`,
 `locale`, `timezone`, and `stale_document` instead of reporting them as
-`grid_structure`. Failures releasing table handles are recorded as
+`grid_structure`. The PPN, Unifikasi and PPh 21/26 bounded `Rows=100` probe refusal uses
+the fixed `page_size_probe` gate. Failures releasing table handles are recorded as
 `masa.direct_grid_cleanup_failed` without changing the operation result. These
 events contain no payload, identity, or error text.
 

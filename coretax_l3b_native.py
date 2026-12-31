@@ -15,10 +15,12 @@ _NATIVE_PAGE_SIZE = 10
 _NATIVE_MAX_PAGES = 500
 _NATIVE_CAPTURE_SECONDS = 180
 _NATIVE_REQUEST_MS = 8000
-# Larger rows-per-page values are probed once after the seed verifies and are
-# used only when the reply keeps the seed rows and the paged total. Small
-# grids keep the observed size so a single request is already sufficient.
-_NATIVE_PROBE_SIZES = (100, 50)
+# Larger rows-per-page values are probed in policy order after the seed
+# verifies and are used only when the reply keeps the seed rows and paged
+# total. Small grids keep the observed size so one request is sufficient.
+_NATIVE_PREFERRED_PAGE_SIZE = 100
+_NATIVE_FALLBACK_PROBE_SIZES = (50,)
+_NATIVE_PROBE_SIZES = (_NATIVE_PREFERRED_PAGE_SIZE, *_NATIVE_FALLBACK_PROBE_SIZES)
 _NATIVE_PROBE_MIN_TOTAL = 100
 
 # ECMAScript WhiteSpace + LineTerminator, exactly the \s set used by

@@ -206,7 +206,7 @@ ENUMS = {
     'job_metadata_context': frozenset({'storage_inventory', 'seal_verification', 'prune_eligibility'}),
     'portal_block_reason': frozenset({'automation_blocked'}),
     'portal_block_point': frozenset({'table_failure', 'panel_failure', 'detail_failure',
-                                     'before_dom_fallback', 'inventory_failure'}),
+                                     'before_dom_fallback', 'inventory_failure', 'route_loss'}),
     'table_first_page_step': frozenset({
         'pilot_label_lookup', 'pilot_label_text', 'first_overlay_wait', 'first_settle_wait'}),
     'table_first_page_outcome': frozenset({'returned', 'raised'}),
@@ -441,7 +441,8 @@ ENUMS = {
     'masa_direct_gate': frozenset({'session', 'endpoint_role', 'family_opt_in', 'record_identity',
         'binding', 'document', 'route_policy', 'owner', 'guard', 'locale', 'timezone',
         'initial_request', 'initial_query', 'initial_packet', 'initial_payload', 'marker_total',
-        'page_plan', 'page_guard', 'page_transport', 'page_auth', 'page_packet', 'page_payload',
+        'page_plan', 'page_size_probe', 'page_guard', 'page_transport', 'page_auth',
+        'page_packet', 'page_payload',
         'final_guard', 'request_inventory', 'recovery_ownership',
         'budget', 'stale_document', 'driver_error', 'verified'}),
     'masa_direct_role': frozenset({'ppn', 'unifikasi', 'pph21', 'unresolved'}),

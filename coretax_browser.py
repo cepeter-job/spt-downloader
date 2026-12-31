@@ -254,10 +254,23 @@ FIELDS_JS = r'''(root) => {
  return fields;
 }'''.replace('GROUP', GROUP_JS)
 
+# One synchronous read returns the panel's fields, text and document route.
+# A return that switches mid-extraction cannot combine A's route with B's
+# content, because the caller validates the href returned with the values.
+PANEL_FIELDS_TEXT_JS = ('(root) => ({fields:(' + FIELDS_JS + ')(root),'
+                        ' text:root.innerText, href:document.location.href})')
+
 # Change detection only, not captured data: textContent avoids forced layout
 # on every 500-row pagination poll. Full row sequence remains compared; an
 # unobserved change fails closed under the existing state-poll deadline.
 STATE_JS = "(e)=>JSON.stringify({p:[...e.querySelectorAll('.p-paginator-page.p-highlight')].map(x=>x.textContent.trim()),rows:[...e.querySelectorAll('tbody tr')].map(x=>x.textContent)})"
+
+# Cursor state comparison stays bound to the pinned table rows; page markers
+# remain on the owner because PrimeNG renders pagination beside the table.
+TABLE_STATE_JS = r'''(owner, table) => JSON.stringify({
+ p:[...owner.querySelectorAll('.p-paginator-page.p-highlight')].map(x=>x.textContent.trim()),
+ rows:[...(table||owner).querySelectorAll('tbody tr')].map(x=>x.textContent)
+})'''
 
 # One owner-bound query returns the *original control*, not a boolean that
 # requires a second round-trip to resolve an ElementHandle when it exists.
@@ -293,25 +306,74 @@ OWNED_PILOT_LABEL_TEXT_JS = r'''owner => {
  // query. A negative result is a pilot proof, never a click permission.
  const firstAbsence=owner.querySelector(
    '.p-paginator-first:not([disabled]):not(.p-disabled)')===null;
- return {text:label ? label.innerText : '', first_absent:firstAbsence,
-         renderer_ms:performance.now()-started};
+ return {text:label ? label.innerText : '', present:label!==null,
+         first_absent:firstAbsence, renderer_ms:performance.now()-started};
 }'''
+
+# A pinned detail grid may share its paginator owner with a static sibling
+# table, but any sibling alongside active pagination controls makes the
+# paginator, progress and total ambiguous. Fail closed instead of certifying
+# the pinned table from owner-wide state.
+PINNED_AMBIGUOUS_PAGINATION_JS = r'''(owner, table) => {
+ const sibling=[...owner.querySelectorAll('table')].some(candidate =>
+   candidate!==table && candidate.isConnected &&
+   (candidate.closest('p-table')||candidate.closest('.p-datatable')||
+    candidate.parentElement)===owner);
+ if(!sibling) return false;
+ return owner.querySelector(
+   '.p-paginator-next,.p-paginator-prev,.p-paginator-first,.p-paginator-current,'+
+   '.p-paginator-rpp-options .p-dropdown-label')!==null;
+}'''
+
 
 # Only the no-First 500-row pilot path may reuse its observed negative lookup.
 # Recheck the same enabled First selector, held owner and admitted label
 # atomically with the original initial TABLE_JS read; a newly enabled First
 # fails closed rather than skipping a required reset. No new browser RPC.
-TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected}) => {
+TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected, expected_href}) => {
+ const nearest=table.closest('p-table')||table.closest('.p-datatable')||table.parentElement;
  if(!owner.isConnected || owner.ownerDocument!==document ||
-    !table.isConnected || table.closest('p-table')!==owner)
+    !table.isConnected || nearest!==owner)
    throw new Error('Inspected paginator owner changed before initial snapshot');
+ if((PINNED_AMBIGUOUS)(owner, table))
+   throw new Error('Ambiguous pagination ownership before initial snapshot');
+ if(expected_href && document.location.href!==expected_href)
+   throw new Error('Detail route changed before initial snapshot');
  if(owner.querySelector('.p-paginator-first:not([disabled]):not(.p-disabled)'))
    throw new Error('First-page pilot proof changed before initial snapshot');
  const label=owner.querySelector('.p-paginator-rpp-options .p-dropdown-label');
  if(!label || label.innerText.trim()!==selected)
    throw new Error('Pilot page size changed before initial snapshot');
- return (CAPTURE_TABLE)(table);
-}'''.replace('CAPTURE_TABLE', TABLE_JS)
+ return {data:(CAPTURE_TABLE)(table), href:document.location.href};
+}'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS).replace('CAPTURE_TABLE', TABLE_JS)
+
+
+# A pinned detail read that keeps the owner also pins the page-size cap. The
+# owner-bound label is revalidated atomically with the initial snapshot, so a
+# First/Previous reset cannot silently redraw page 1 at a larger size. A
+# table with no size label has no picker: enforce_cap already proved there is
+# no oversized selection to retain, and a static table keeps its server
+# default. A previously observed picker that disappears or reappears oversized
+# fails closed.
+TABLE_PINNED_INITIAL_JS = r'''(table, {owner, cap, require_picker, expected_href}) => {
+ const nearest=table.closest('p-table')||table.closest('.p-datatable')||table.parentElement;
+ if(!owner.isConnected || owner.ownerDocument!==document ||
+    !table.isConnected || nearest!==owner)
+   throw new Error('Inspected paginator owner changed before initial snapshot');
+ if((PINNED_AMBIGUOUS)(owner, table))
+   throw new Error('Ambiguous pagination ownership before initial snapshot');
+ if(expected_href && document.location.href!==expected_href)
+   throw new Error('Detail route changed before initial snapshot');
+ const label=owner.querySelector('.p-paginator-rpp-options .p-dropdown-label');
+ if(require_picker && !label)
+   throw new Error('Pinned page size picker disappeared before initial snapshot');
+ if(label){
+   const text=label.innerText.trim();
+   if(!text || !/^[0-9]+$/.test(text) || Number(text)>cap)
+     throw new Error('Pinned page size exceeds caller cap before initial snapshot');
+ }
+ return {data:(CAPTURE_TABLE)(table), href:document.location.href};
+}'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS).replace('CAPTURE_TABLE', TABLE_JS)
 
 
 # Diagnostic-only: one read-only selector check on the ORIGINAL held owner.
@@ -399,22 +461,44 @@ NATIVE_PAGINATOR_CLICK_JS = r'''(owner, {selector, marker}) => {
 }'''.replace('OWNED_CLICK', '(' + PAGINATOR_CLICK_JS + ')')
 
 
-# Private remote object only: no page globals, persistent state or hashed rows.
-TABLE_CURSOR_INIT_JS = r'''owner => ({
- owner, document:owner.ownerDocument, href:owner.ownerDocument.location.href,
- created:performance.now(), deadline:null, seen:new Set(), pending:null
-})'''
+# The cursor takes its expected route from the detail snapshot that first
+# trusted this table, never from the live document after the initial read.
+# A route that already changed before cursor creation is kept as the expected
+# route, so the first owner check refuses before any click. Direct cursor
+# callers pass only the owner, which keeps the live document route.
+TABLE_CURSOR_INIT_JS = r'''(owner, options) => {
+ const ownerTag='p-table', datatable='.p-datatable';
+ const {table=null, href=null}=options || {};
+ if(table && (!table.isConnected ||
+    (table.closest(ownerTag)||table.closest(datatable)||table.parentElement)!==owner))
+   throw new Error('Pinned table detached or owner changed before cursor init');
+ return {
+  owner,
+  pinned:Boolean(table),
+  table:table || null,
+  document:owner.ownerDocument, href:href || owner.ownerDocument.location.href,
+  created:performance.now(), deadline:null, seen:new Set(), pending:null
+ };
+}'''
 
 TABLE_CURSOR_OWNER_JS = r'''cursor => {
  const owner=cursor.owner;
  if(!owner.isConnected || owner.ownerDocument!==cursor.document ||
     document!==cursor.document || document.location.href!==cursor.href)
    return 'owner_changed';
+ if(cursor.pinned){
+   const table=cursor.table;
+   if(!table || !table.isConnected) return 'table_missing';
+   if((table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)!==owner)
+     return 'owner_changed';
+   if((PINNED_AMBIGUOUS)(owner, table)) return 'table_ambiguous';
+   return '';
+ }
  const owned=[...owner.querySelectorAll('table')].filter(table =>
    table.isConnected &&
    (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner);
  return owned.length===1 ? '' : owned.length ? 'table_ambiguous' : 'table_missing';
-}'''
+}'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS)
 
 import coretax_capture_budget as _capture_budget
 
@@ -471,7 +555,7 @@ TABLE_CURSOR_ADVANCE_JS = r'''(cursor, options) => {
  // wait_idle path, so both readiness deadlines can never drift apart.
  cursor.overlayMs=Number.isFinite(options.overlay_ms)?options.overlay_ms:OVERLAY_MS_FALLBACK;
  if(performance.now()>=cursor.deadline) return {status:'budget'};
- const state=(READ_STATE)(owner);
+ const state=(READ_STATE)(owner,cursor.table);
  if(cursor.pending!==null || cursor.seen.has(state))
    return {status:'refused',refusal:'repeated_state'};
  if(performance.now()>=cursor.deadline) return {status:'budget'};
@@ -480,14 +564,14 @@ TABLE_CURSOR_ADVANCE_JS = r'''(cursor, options) => {
  if(!(CLICK_NEXT)(next,owner,cursor.deadline))
    return {status:performance.now()>=cursor.deadline?'budget':'unavailable'};
  return {status:'advanced',renderer_ms:performance.now()-started};
-}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('READ_STATE', STATE_JS).replace('CLICK_NEXT', PAGINATOR_CLICK_JS)
+}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('READ_STATE', TABLE_STATE_JS).replace('CLICK_NEXT', PAGINATOR_CLICK_JS)
 
 TABLE_CURSOR_POLL_JS = r'''cursor => {
  // A changed owner is surfaced to the atomic snapshot's fixed refusal gate;
  // it never authorizes cells or a replacement owner.
  if((CHECK_OWNER)(cursor)) return true;
- return (READ_STATE)(cursor.owner)!==cursor.pending;
-}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('READ_STATE', STATE_JS)
+ return (READ_STATE)(cursor.owner,cursor.table)!==cursor.pending;
+}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('READ_STATE', TABLE_STATE_JS)
 
 # Snapshot the unique table inside the exact paginator owner captured
 # before the click. An old locator may no longer resolve after a DOM re-render.
@@ -520,15 +604,25 @@ TABLE_VERIFIED_JS = r'''async (owner, cursor) => {
      await new Promise(resolve=>setTimeout(resolve,Math.min(40,sliceEnd-now)));
    }
  }
- const started=cursor ? performance.now() : null;
+  const started=cursor ? performance.now() : null;
  if(!owner.isConnected) return {refusal:'owner_changed'};
- const owned=[...owner.querySelectorAll('table')].filter(table =>
-    table.isConnected &&
-    (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner);
- if(owned.length!==1)
-    return {refusal:owned.length?'table_ambiguous':'table_missing'};
- const data=(CAPTURE_TABLE)(owned[0]);
- const state=(CAPTURE_STATE)(owner);
+ let captureTable;
+ if(cursor && cursor.pinned){
+   captureTable=cursor.table;
+   if(!captureTable || !captureTable.isConnected) return {refusal:'table_missing'};
+   const nearest=captureTable.closest('p-table')||captureTable.closest('.p-datatable')||captureTable.parentElement;
+   if(nearest!==owner) return {refusal:'table_missing'};
+   if((PINNED_AMBIGUOUS)(owner, captureTable)) return {refusal:'table_ambiguous'};
+ } else {
+   const owned=[...owner.querySelectorAll('table')].filter(table =>
+      table.isConnected &&
+      (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner);
+   if(owned.length!==1)
+      return {refusal:owned.length?'table_ambiguous':'table_missing'};
+   captureTable=owned[0];
+ }
+ const data=(CAPTURE_TABLE)(captureTable);
+ const state=(CAPTURE_STATE)(owner,captureTable);
  if(cursor){
    if(cursor.pending===null || cursor.seen.has(state)) return {refusal:'repeated_state'};
    if(performance.now()>=cursor.deadline) return {budget:true};
@@ -539,7 +633,7 @@ TABLE_VERIFIED_JS = r'''async (owner, cursor) => {
    return {packed,renderer_ms:performance.now()-started};
  }
  return {data,state};
-}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('CAPTURE_TABLE', TABLE_JS).replace('CAPTURE_STATE', STATE_JS)
+}'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS).replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('CAPTURE_TABLE', TABLE_JS).replace('CAPTURE_STATE', TABLE_STATE_JS)
 
 # Large Corporate tables: one guarded browser round-trip can contain the
 # inspected Next click, page-state transition and owned atomic snapshot.
@@ -776,14 +870,51 @@ def wait_idle(page, timeout_ms=TABLE_OVERLAY_LEGACY_TIMEOUT_MS, *, settle=True):
         page.wait_for_timeout(180)
 
 
+def _table_reports_no_rows(container, check):
+    total = container.query_selector('.p-paginator-current')
+    check()
+    if not total:
+        return False
+    total_text = total.inner_text()
+    check()
+    return bool(re.search(r'(?:dari|of)\s+0\s', total_text, re.I))
+
+
+def _empty_grid_already_bounded(container, max_page_size, check):
+    """An empty grid already inside the cap needs no picker interaction."""
+    current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
+    check()
+    if not current:
+        return False
+    selected = current.inner_text().strip()
+    check()
+    return (selected.isascii() and selected.isdecimal()
+            and int(selected) <= max_page_size)
+
+
+def _enforce_page_size_cap(container, max_page_size, check, enforce=True):
+    if not enforce:
+        return
+    current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
+    check()
+    if not current:
+        raise RuntimeError('Paginator page size label is missing')
+    selected = current.inner_text().strip()
+    check()
+    if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
+        raise RuntimeError('Paginator page size exceeds caller cap')
+
+
 def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
-                       check_cancel=None):
+                       check_cancel=None, enforce_cap=False):
     """Choose the largest inspected option within the caller's bounded limit.
 
     ``deadline`` bounds the several browser RPCs and the click this helper
     issues. ``check_cancel`` gives Stop the same authority here as everywhere
     else: it is checked before every step and before the option click.
-    Callers that pass neither keep the previous unbounded behaviour.
+    Callers that pass neither keep the previous unbounded behaviour. With
+    ``enforce_cap``, detail capture fails closed when no bounded option exists
+    and the current selection remains above the caller's cap.
     """
     def check():
         _check_cancel(check_cancel)
@@ -791,12 +922,13 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
             raise _DeadlineExpired()
 
     check()
-    total = container.query_selector('.p-paginator-current')
-    check()
-    if total:
-        total_text = total.inner_text()
-        check()
-        if re.search(r'(?:dari|of)\s+0\s', total_text, re.I):
+    # An empty grid still has to honour the caller's cap when it can: a
+    # supported bounded option is selected so the pinned guard can accept the
+    # empty result. An already-bounded empty grid skips the picker entirely,
+    # so a disabled Size control cannot stall capture. Inventory callers keep
+    # their original early return.
+    if _table_reports_no_rows(container, check):
+        if not enforce_cap or _empty_grid_already_bounded(container, max_page_size, check):
             return False
     trigger = container.query_selector('.p-paginator .p-dropdown-trigger')
     check()
@@ -827,10 +959,10 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
             _overlay_wait(page, deadline, check_cancel)
         else:
             wait_idle(page, timeout_ms=TABLE_OVERLAY_TIMEOUT_MS)
-        return True
     else:
         page.keyboard.press('Escape')
-    return False
+    _enforce_page_size_cap(container, max_page_size, check, enforce_cap)
+    return bool(numeric)
 
 
 def _click_table_paginator(control, container, check_cancel):
@@ -842,6 +974,11 @@ def _click_table_paginator(control, container, check_cancel):
         raise RuntimeError('Unavailable or unsupported pagination control')
 
 
+# Production SPT detail grids prefer 50 rows per DOM page (issue #672; design
+# docs/superpowers/specs/2026-12-30-spt-detail-page-size-design.md). The
+# paginator helper still chooses the largest visible numeric option at or below
+# this cap, so a grid that only offers 10 or 25 keeps its supported option.
+DETAIL_TABLE_PAGE_SIZE = 50
 TABLE_CAPTURE_BUDGET_SECONDS = 180
 # Preparation (page-size selection, pilot guard, first-page navigation,
 # Previous-control inspection and rewind) is bounded separately from
@@ -1151,12 +1288,13 @@ def _observe_dom_rpc_delay(owner, selector, *, stage, ordinal, max_page_size,
 
 
 def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100,
-                  on_page_progress=None):
+                  on_page_progress=None, pin_ownership=False, expected_route=None):
     """Baca tabel dengan Stop, batas halaman dan batas waktu satu tabel."""
     with ExitStack() as resources:
         result = _capture_table(page, table, ordinal, max_pages, check_cancel,
                                 max_page_size=max_page_size, resources=resources,
-                                on_page_progress=on_page_progress)
+                                on_page_progress=on_page_progress,
+                                pin_ownership=pin_ownership, expected_route=expected_route)
     # Disposal is allowed during Stop, but must not authorize a successful
     # return (or another capture probe) if cancellation arrived during it.
     _check_cancel(check_cancel)
@@ -1175,13 +1313,21 @@ def _dispose_table_handle(handle):
 
 
 def _table_pilot_guard(container_handle, ordinal, max_page_size, pre_read_deadline,
-                       check_cancel, passive_rpc_slots, host_cpu_slots):
+                       check_cancel, passive_rpc_slots, host_cpu_slots, *,
+                       enforce_selected=False):
+    """Verify the selected page size against the caller's cap.
+
+    ``enforce_selected`` is set by production detail capture. A table with no
+    size label has no picker: enforce_cap has already proved there is no
+    oversized selection to retain, and a static table keeps its server default.
+    """
     guard_started = _diagnostic_clock()
     pilot_absence_proved = False
     pilot_selected = None
+    picker_present = False
     try:
         _require_deadline(pre_read_deadline, check_cancel)
-        if max_page_size >= 250:
+        if max_page_size >= 250 or enforce_selected:
             # A previously selected larger page must not bypass the pilot limit.
             # Resolve the same displayed label from the held paginator owner
             # in one browser RPC (not query_selector + remote inner_text).
@@ -1194,21 +1340,29 @@ def _table_pilot_guard(container_handle, ordinal, max_page_size, pre_read_deadli
                         timing['renderer_ms'] = label_read.get('renderer_ms')
             # The result is only a bounded structural label, never business
             # data or capture authority. Unexpected shapes fail closed.
-            with _timed_first_page_operation('pilot_label_text', ordinal, max_page_size):
-                if type(label_read) is not dict or type(label_read.get('text')) is not str:
-                    raise RuntimeError('L3-B page size exceeds inspected pilot limit')
-                selected = label_read['text'].strip()
-            if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
+            if type(label_read) is not dict:
                 raise RuntimeError('L3-B page size exceeds inspected pilot limit')
-            pilot_selected = selected
-            # Only the admitted 500-row branch may reuse the read-only
-            # negative First result; a positive result uses the old guarded
-            # Python lookup + click path without extra browser dispatches.
-            pilot_absence_proved = (max_page_size >= 500 and int(selected) == 500
-                                    and label_read.get('first_absent') is True)
-        return False, pilot_absence_proved, pilot_selected
+            picker_present = label_read.get('present') is True
+            # A pinned table with no size label has no picker: enforce_cap has
+            # already proved there is no oversized selection to retain, and a
+            # static table keeps its server default. A present label is always
+            # validated against the caller's cap, whatever that cap is.
+            if max_page_size >= 250 or (enforce_selected and picker_present):
+                with _timed_first_page_operation('pilot_label_text', ordinal, max_page_size):
+                    if type(label_read.get('text')) is not str:
+                        raise RuntimeError('L3-B page size exceeds inspected pilot limit')
+                    selected = label_read['text'].strip()
+                if not selected.isascii() or not selected.isdecimal() or int(selected) > max_page_size:
+                    raise RuntimeError('L3-B page size exceeds inspected pilot limit')
+                pilot_selected = selected
+                # Only the admitted 500-row branch may reuse the read-only
+                # negative First result; a positive result uses the old guarded
+                # Python lookup + click path without extra browser dispatches.
+                pilot_absence_proved = (max_page_size >= 500 and int(selected) == 500
+                                        and label_read.get('first_absent') is True)
+        return False, pilot_absence_proved, pilot_selected, picker_present
     except _DeadlineExpired:
-        return True, pilot_absence_proved, pilot_selected
+        return True, pilot_absence_proved, pilot_selected, picker_present
     finally:
         _record_large_table_reset('pilot_guard', guard_started, ordinal, max_page_size, 1)
 
@@ -1373,7 +1527,8 @@ def _table_previous_rewind(page, container_handle, ordinal, max_page_size, max_p
                                   rewind_clicks[0])
 
 
-def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources):
+def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources,
+                           pin_ownership=False, expected_route=None):
     _check_cancel(check_cancel)
     capture_started = time.monotonic()
     # One absolute ceiling governs both phases; each phase gets its own
@@ -1411,7 +1566,8 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
     size_started = _diagnostic_clock()
     try:
         maximize_page_size(page, container_handle, max_page_size=max_page_size,
-                           deadline=pre_read_deadline, check_cancel=check_cancel)
+                           deadline=pre_read_deadline, check_cancel=check_cancel,
+                           enforce_cap=True)
     except PlaywrightTimeoutError as exc:
         if observer is not None:
             observer.emit('size_idle_timeout', error=exc)
@@ -1423,9 +1579,9 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
         _record_large_table_reset('size_action', size_started, ordinal, max_page_size, 1)
     if observer is not None:
         observer.emit('size_complete')
-    pilot_expired, pilot_absence_proved, pilot_selected = _table_pilot_guard(
+    pilot_expired, pilot_absence_proved, pilot_selected, picker_present = _table_pilot_guard(
         container_handle, ordinal, max_page_size, pre_read_deadline, check_cancel,
-        passive_rpc_slots, host_cpu_slots)
+        passive_rpc_slots, host_cpu_slots, enforce_selected=pin_ownership)
     preparation_expired = pilot_expired
     first_expired = _table_first_page_reset(
         page, container_handle, ordinal, max_page_size, pre_read_deadline,
@@ -1450,18 +1606,46 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
         _record_preparation_overrun(preparation_started)
         return None
     return (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
-            pilot_absence_proved, pilot_selected)
+            pilot_absence_proved, pilot_selected, picker_present, handle)
+
+
+def _unwrap_pinned_initial(result):
+    """Split the pinned initial snapshot from its atomically read route."""
+    if isinstance(result, dict) and 'data' in result and 'rows' not in result:
+        return result['data'], result.get('href')
+    return result, None
 
 
 def _capture_table_initial(table, container_handle, ordinal, max_page_size,
                            passive_rpc_slots, pilot_absence_proved, pilot_selected,
-                           check_cancel):
+                           check_cancel, pin_ownership=False, require_picker=False,
+                           table_handle=None, expected_href=None):
     first_read_started = _diagnostic_clock()
+    href = expected_href
     with _timed_existing_rpc('initial_snapshot', ordinal, max_page_size,
                              passive_rpc_slots):
-        if pilot_absence_proved:
+        if pin_ownership and table_handle is not None:
+            if pilot_absence_proved:
+                result = table_handle.evaluate(
+                    TABLE_PILOT_INITIAL_JS,
+                    {'owner': container_handle, 'selected': pilot_selected,
+                     'expected_href': expected_href})
+            else:
+                args = {'owner': container_handle, 'cap': max_page_size,
+                        'require_picker': require_picker, 'expected_href': expected_href}
+                result = table_handle.evaluate(TABLE_PINNED_INITIAL_JS, args)
+            result, href = _unwrap_pinned_initial(result)
+        elif pilot_absence_proved:
             result = table.evaluate(TABLE_PILOT_INITIAL_JS,
-                                    {'owner': container_handle, 'selected': pilot_selected})
+                                    {'owner': container_handle, 'selected': pilot_selected,
+                                     'expected_href': expected_href})
+            result, href = _unwrap_pinned_initial(result)
+        elif pin_ownership:
+            result = table.evaluate(TABLE_PINNED_INITIAL_JS,
+                                    {'owner': container_handle, 'cap': max_page_size,
+                                     'require_picker': require_picker,
+                                     'expected_href': expected_href})
+            result, href = _unwrap_pinned_initial(result)
         else:
             result = table.evaluate(TABLE_JS)
     # Like advanced snapshots, an initial snapshot returned after Stop is
@@ -1471,7 +1655,7 @@ def _capture_table_initial(table, container_handle, ordinal, max_page_size,
     diagnostics.record('table.page_timing', table_page_stage='initial',
                        pages=1, page_rows=len(result['rows']), page_size_cap=max_page_size,
                        duration_ms=first_read_ms, table_dom_ms=first_read_ms)
-    return result, first_read_ms
+    return result, first_read_ms, href
 
 
 def _table_expire(result, stage):
@@ -1905,16 +2089,27 @@ def _finalize_table_result(result, container_handle, capture_deadline, check_can
 
 
 def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_size,
-                                  passive_rpc_slots, resources, capture_deadline, check_cancel):
+                                  passive_rpc_slots, resources, capture_deadline, check_cancel,
+                                  *, pin_ownership=False, table=None, table_handle=None,
+                                  href=None):
     cursor = None
     cursor_started = 0.0
-    if max_page_size >= 250 and result['complete']:
+    if (max_page_size >= 250 or pin_ownership) and result['complete']:
         # No cursor is created when the initial snapshot already failed its
         # deadline: the extra browser RPC would buy nothing.
+        # Production detail capture creates the cursor even on a single-page
+        # grid, because a Next control can appear after the initial probe and
+        # an unpinned legacy Next would lose the route guard. The cursor pins
+        # the inspected table handle that produced the first snapshot; a
+        # detached or re-owned handle refuses instead of selecting another
+        # same-header sibling.
         _check_cancel(check_cancel)
+        pinned_table = table_handle if pin_ownership and table_handle is not None else (
+            table.element_handle() if pin_ownership and table is not None else None)
         with _timed_existing_rpc('cursor_init', ordinal, max_page_size,
                                  passive_rpc_slots):
-            cursor = container_handle.evaluate_handle(TABLE_CURSOR_INIT_JS)
+            cursor = container_handle.evaluate_handle(
+                TABLE_CURSOR_INIT_JS, {'table': pinned_table, 'href': href})
         resources.callback(_dispose_table_handle, cursor)
         # Creation is itself a synchronous RPC that can overrun. The renderer
         # deadline is mapped from the instant the cursor actually exists, not
@@ -1979,18 +2174,21 @@ def _capture_table_apply_initial_budget(result, capture_deadline, first_read_ms)
 
 
 def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources,
-                   on_page_progress=None):
+                   on_page_progress=None, pin_ownership=False, expected_route=None):
     prepared = _prepare_table_capture(
-        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources)
+        page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources,
+        pin_ownership=pin_ownership)
     if prepared is None:
         return _empty_partial_table(ordinal)
     (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
-     pilot_absence_proved, pilot_selected) = prepared
+     pilot_absence_proved, pilot_selected, picker_present, table_handle) = prepared
     capture_deadline = min(capture_ceiling,
                            time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
-    result, first_read_ms = _capture_table_initial(
+    result, first_read_ms, initial_href = _capture_table_initial(
         table, container_handle, ordinal, max_page_size, passive_rpc_slots,
-        pilot_absence_proved, pilot_selected, check_cancel)
+        pilot_absence_proved, pilot_selected, check_cancel, pin_ownership=pin_ownership,
+        require_picker=picker_present, table_handle=table_handle,
+        expected_href=expected_route)
     result.update(name=f'Tabel {ordinal}', pages=1, complete=True)
     _capture_table_apply_initial_budget(result, capture_deadline, first_read_ms)
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
@@ -2000,7 +2198,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     # Only meaningful when a cursor exists; set immediately before creation.
     cursor, cursor_started = _capture_table_prepare_cursor(
         container_handle, result, ordinal, max_page_size, passive_rpc_slots,
-        resources, capture_deadline, check_cancel)
+        resources, capture_deadline, check_cancel, pin_ownership=pin_ownership,
+        table=table, table_handle=table_handle, href=initial_href)
     _capture_table_notify_progress(result, on_page_progress, check_cancel)
     while True:
         _check_cancel(check_cancel)
@@ -2732,17 +2931,20 @@ def _recover_l9_dom_table(page, table, structure, check_cancel):
 
 
 def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
-                        max_pages, check_cancel, max_page_size):
+                        max_pages, check_cancel, max_page_size, expected_route=None):
     if _l9_dom_count_matches(captured, expected):
         return captured
     try:
         if _recover_l9_dom_table(page, table, structure, check_cancel):
             retry = capture_table(page, table, ordinal, max_pages, check_cancel=check_cancel,
-                                  max_page_size=max_page_size)
+                                  max_page_size=max_page_size, pin_ownership=True,
+                                  expected_route=expected_route)
             if table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure:
                 retry['source_structure'] = structure
                 if _l9_dom_count_matches(retry, expected):
                     return retry
+    except DetailRouteChanged:
+        raise
     except (PlaywrightError, _DeadlineExpired):
         # Recovery is best-effort; retain prior evidence but never mask Stop.
         _check_cancel(check_cancel)
@@ -2751,12 +2953,129 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
     return captured
 
 
+class DetailRouteChanged(RuntimeError):
+    """The detail route left the one verified for this return.
+
+    Carries the held route so the collector can retain it on a PARTIAL record
+    instead of storing the live, navigated URL.
+    """
+
+    def __init__(self, held_url):
+        super().__init__('Detail route changed from the verified return')
+        self.held_url = held_url
+
+
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                  l9_expected_totals=None, financial_statement=None, on_l3b_dom_progress=None):
+                  l9_expected_totals=None, financial_statement=None, on_l3b_dom_progress=None,
+                  expected_route=None):
     return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
                                l9_expected_totals=l9_expected_totals,
                                financial_statement=financial_statement,
-                               on_l3b_dom_progress=on_l3b_dom_progress)
+                               on_l3b_dom_progress=on_l3b_dom_progress,
+                               expected_route=expected_route)
+
+
+def _keep_table_on_route_loss(section, captured, name, errors, check_route, sections):
+    """Keep a verified table when a route loss follows it.
+
+    Both call sites share one completeness and error policy, so a route loss
+    reported after the initial snapshot and one reported after L9 recovery
+    produce the same PARTIAL record.
+    """
+    try:
+        check_route()
+    except DetailRouteChanged:
+        section['tables'].append(captured)
+        if not captured['complete']:
+            errors.append({'object': name, 'message': captured['warning']})
+        sections.append(section)
+        raise
+
+
+def _detail_route_lost_result(expected_route):
+    """Settled PARTIAL for a return whose route changed before any extraction.
+
+    No rows are retained, so nothing read from the foreign return can reach
+    the workbook, and the held route is kept instead of the navigated one.
+    """
+    result = {'sections': [], 'capture_complete': False, 'attachments': [],
+              'errors': [{'object': 'SPT detail',
+                          'message': 'Detail route changed from the verified return'}]}
+    if isinstance(expected_route, str):
+        result['detail_url'] = expected_route
+    return result
+
+
+def _l9_reviewed_retry(page, table, captured, name, i, financial_required,
+                       l9_expected_totals, max_pages, check_cancel, max_page_size,
+                       detail_route):
+    """Attach reviewed L1 structure and run the bounded L9 count retry."""
+    if not (financial_required and name in ('L1-A', 'L1-D', 'L9')):
+        return captured
+    structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
+    if structure:
+        captured['source_structure'] = structure
+    if name != 'L9' or not l9_expected_totals:
+        return captured
+    expected = l9_expected_totals.get(_l9_dom_role(structure))
+    if expected is None:
+        return captured
+    return _retry_l9_dom_table(page, table, structure, captured, expected,
+                               i + 1, max_pages, check_cancel, max_page_size,
+                               expected_route=detail_route)
+
+
+def _dom_financial_attachments(page, record, folder, check_cancel, financial_statement, name):
+    """Download the Induk financial PDF and classify its incomplete outcomes."""
+    from coretax_attachments import download_financial_attachments
+    pdf_options = {'financial_statement': financial_statement} if financial_statement is not None else {}
+    captured = download_financial_attachments(
+        page, record, folder, check_cancel=check_cancel, **pdf_options)
+    _check_cancel(check_cancel)
+    failures = [{'object': name + '/' + attachment['label'],
+                 'message': 'Financial PDF control is unsupported or download incomplete'}
+                for attachment in captured if attachment['status'] != 'COMPLETE']
+    return captured, failures
+
+
+def _detail_capture_result(sections, errors, attachments, expected_route):
+    meaningful = any(s['fields'] or s['tables'] for s in sections)
+    if not meaningful:
+        errors.append({'object': 'SPT detail',
+                       'message': 'No structured fields or tables captured; unsupported detail layout'})
+    result = {'sections': sections, 'capture_complete': meaningful and not errors,
+              'errors': errors, 'attachments': attachments}
+    if isinstance(expected_route, str):
+        result['detail_url'] = expected_route
+    return result
+
+
+def _ppn_catalog_error(page, record, check_cancel):
+    """Return the PPN readiness error, or None when the catalog is complete."""
+    if record is not None and record['meta'].get('Jenis Pajak') == 'PPN':
+        if not _ppn_catalog_ready(page, check_cancel):
+            return {'object': 'SPT detail', 'message': 'PPN form catalog is not ready or incomplete'}
+    return None
+
+
+def _detail_route_baseline(page, expected_route):
+    """The verified detail route, or the current page route for direct callers.
+
+    Test doubles without a route yield None and keep the previous behavior.
+    """
+    if isinstance(expected_route, str):
+        return expected_route
+    current = getattr(page, 'url', None)
+    return current if isinstance(current, str) else None
+
+
+def _require_detail_route(page, expected_route):
+    """Refuse traversal when the live route left the verified return."""
+    if not isinstance(expected_route, str):
+        return
+    current = getattr(page, 'url', None)
+    if current != expected_route:
+        raise DetailRouteChanged(expected_route)
 
 
 def _dom_table_progress_callback(is_l3b, on_l3b_dom_progress):
@@ -2768,23 +3087,82 @@ def _dom_table_progress_callback(is_l3b, on_l3b_dom_progress):
     return table_progress
 
 
+def _capture_panel_table(page, table, section, name, i, errors, sections, *,
+                         financial_required, l9_expected_totals, max_pages, check_cancel,
+                         max_page_size, detail_route, on_l3b_dom_progress, check_route):
+    """Capture one visible detail table and settle a route loss after it."""
+    is_l3b = financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
+        'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
+        'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}
+    table_progress = _dom_table_progress_callback(is_l3b, on_l3b_dom_progress)
+    with diagnostics.measure('table', form_ordinal=len(sections) + 1, table_ordinal=i + 1) as timing:
+        form_token = _INITIAL_FORM_ORDINAL.set(len(sections) + 1)
+        try:
+            captured = capture_table(page, table, i + 1, max_pages, check_cancel=check_cancel,
+                                     max_page_size=max_page_size,
+                                     on_page_progress=table_progress,
+                                     pin_ownership=True,
+                                     expected_route=detail_route)
+        finally:
+            _INITIAL_FORM_ORDINAL.reset(form_token)
+        timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
+                      status='COMPLETE' if captured['complete'] else 'PARTIAL')
+    # A route loss reported through a snapshot or cursor error is rechecked
+    # here, so a PARTIAL result cannot reach L9 recovery or the next tab under
+    # a foreign return. Verified rows of the table that just ended stay in the
+    # result.
+    _keep_table_on_route_loss(section, captured, name, errors, check_route, sections)
+    captured = _l9_reviewed_retry(page, table, captured, name, i, financial_required,
+                                  l9_expected_totals, max_pages, check_cancel,
+                                  max_page_size, detail_route)
+    _keep_table_on_route_loss(section, captured, name, errors, check_route, sections)
+    section['tables'].append(captured)
+    if not captured['complete']:
+        errors.append({'object': name, 'message': captured['warning']})
+
+
+def _detail_route_lost_before_extraction(page, detail_route, check_cancel):
+    """Settle a route loss seen before any panel read; True when it ended."""
+    try:
+        _require_detail_route(page, detail_route)
+    except DetailRouteChanged:
+        # Stop first, then let a recognized access block outrank plain route
+        # loss, so collect_details stops with BLOCKED instead of continuing.
+        _check_cancel(check_cancel)
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='route_loss')
+        return True
+    return False
+
+
 def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         l9_expected_totals=None, financial_statement=None,
-                        on_l3b_dom_progress=None):
+                        on_l3b_dom_progress=None, expected_route=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
     with diagnostics.measure('panel_ready', form_ordinal=1):
         page.locator('.main-content').wait_for(timeout=45000)
         wait_idle(page)
+    # The route verified when the return opened is the baseline for the whole
+    # detail. Initial readiness, size selection, reset or pagination that
+    # switches the route must stop traversal and retain only verified rows
+    # under the held route. Test doubles without a route keep the previous
+    # behavior.
+    detail_route = _detail_route_baseline(page, expected_route)
+    if _detail_route_lost_before_extraction(page, detail_route, check_cancel):
+        return _detail_route_lost_result(detail_route)
     root = page.locator('.main-content').first
     sections = []
     errors = []
     attachments = []
     financial_required = record is not None and record['meta'].get('Jenis Pajak') == 'PPh Badan'
     financial_attempted = False
-    ppn = record is not None and record['meta'].get('Jenis Pajak') == 'PPN'
-    if ppn and not _ppn_catalog_ready(page, check_cancel):
-        errors.append({'object': 'SPT detail', 'message': 'PPN form catalog is not ready or incomplete'})
+    route_lost = False
+    ppn_error = _ppn_catalog_error(page, record, check_cancel)
+    if ppn_error is not None:
+        errors.append(ppn_error)
+
+    def check_route():
+        _require_detail_route(page, detail_route)
 
     def capture_panel(panel, name):
         nonlocal financial_attempted
@@ -2799,10 +3177,16 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                 for expander in expanders:
                     expander.dispose()
             wait_idle(page)
+        check_route()
         if panel.locator('.p-accordion-header a[aria-expanded=false]').count():
             errors.append({'object': name, 'message': 'Some accordion sections remain collapsed; their content could not be fully captured'})
         with diagnostics.measure('panel_extract', form_ordinal=len(sections) + 1):
-            section = {'name': name, 'fields': panel.evaluate(FIELDS_JS), 'text': panel.inner_text(), 'tables': []}
+            # Fields, text and route come from one synchronous evaluation, so a
+            # return that switches mid-read cannot retain foreign content.
+            extracted = panel.evaluate(PANEL_FIELDS_TEXT_JS)
+        if isinstance(detail_route, str) and extracted.get('href') != detail_route:
+            raise DetailRouteChanged(detail_route)
+        section = {'name': name, 'fields': extracted.get('fields'), 'text': extracted.get('text'), 'tables': []}
         tables = panel.locator('table')
         for i in range(tables.count()):
             _check_cancel(check_cancel)
@@ -2814,59 +3198,30 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
             if belongs != owner:
                 continue
             try:
-                max_page_size = 100
-                is_l3b = financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
-                    'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
-                    'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}
-                if is_l3b:
-                    # Live 5 Nov: 250 rows/page exhausted the 180s table
-                    # budget on a 2250+ row table (~20s/page server-bound).
-                    # Use an inspected <=500 option; the selected option
-                    # must pass the bound check. Cursor renderer cost at
-                    # 500 rows stays negligible versus the grid fetch.
-                    max_page_size = 500
-                table_progress = _dom_table_progress_callback(is_l3b, on_l3b_dom_progress)
-                with diagnostics.measure('table', form_ordinal=len(sections) + 1, table_ordinal=i + 1) as timing:
-                    form_token = _INITIAL_FORM_ORDINAL.set(len(sections) + 1)
-                    try:
-                        captured = capture_table(page, table, i + 1, max_pages, check_cancel=check_cancel,
-                                                 max_page_size=max_page_size,
-                                                 on_page_progress=table_progress)
-                    finally:
-                        _INITIAL_FORM_ORDINAL.reset(form_token)
-                    timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
-                                  status='COMPLETE' if captured['complete'] else 'PARTIAL')
-                if financial_required and name in ('L1-A', 'L1-D', 'L9'):
-                    structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
-                    if structure:
-                        captured['source_structure'] = structure
-                    if name == 'L9' and l9_expected_totals:
-                        role = _l9_dom_role(structure)
-                        expected = l9_expected_totals.get(role)
-                        if expected is not None:
-                            captured = _retry_l9_dom_table(page, table, structure, captured, expected,
-                                                           i + 1, max_pages, check_cancel, max_page_size)
-                section['tables'].append(captured)
-                if not captured['complete']:
-                    errors.append({'object': name, 'message': captured['warning']})
+                _capture_panel_table(page, table, section, name, i, errors, sections,
+                                     financial_required=financial_required,
+                                     l9_expected_totals=l9_expected_totals,
+                                     max_pages=max_pages, check_cancel=check_cancel,
+                                     max_page_size=DETAIL_TABLE_PAGE_SIZE,
+                                     detail_route=detail_route,
+                                     on_l3b_dom_progress=on_l3b_dom_progress,
+                                     check_route=check_route)
+            except DetailRouteChanged:
+                raise
             except Exception as exc:
+                check_route()
                 _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='table_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 errors.append({'object': f'{name}/table {i+1}', 'message': _capture_failure_message(exc)})
         sections.append(section)
         # Another form hides Induk; read its inspected href before traversal advances.
         if financial_required and not financial_attempted and name.rsplit(' / ', 1)[-1] == 'Induk':
-            from coretax_attachments import download_financial_attachments
+            check_route()
             financial_attempted = True
-            pdf_options = {'financial_statement': financial_statement} if financial_statement is not None else {}
-            captured_attachments = download_financial_attachments(
-                page, record, folder, check_cancel=check_cancel, **pdf_options)
-            _check_cancel(check_cancel)
-            attachments.extend(captured_attachments)
-            for attachment in captured_attachments:
-                if attachment['status'] != 'COMPLETE':
-                    errors.append({'object': name + '/' + attachment['label'],
-                                   'message': 'Financial PDF control is unsupported or download incomplete'})
+            captured, failures = _dom_financial_attachments(
+                page, record, folder, check_cancel, financial_statement, name)
+            attachments.extend(captured)
+            errors.extend(failures)
         nested = panel.locator('.p-tabview')
         if nested.count():
             visit_view(nested.first, name + ' / ')
@@ -2883,6 +3238,7 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
             raise RuntimeError('No supported tab controls found')
         for i in range(count):
             _check_cancel(check_cancel)
+            check_route()
             name = prefix + 'Tab ' + str(i + 1)
             deadline = time.monotonic() + DETAIL_PANEL_TIMEOUT
             failure_stage = 'tab_eligibility'
@@ -2908,8 +3264,11 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                     panel = _wait_tab_panel(view, tab, caption, check_cancel,
                                             deadline=deadline)
                 _check_cancel(check_cancel)
+                check_route()
                 failure_stage = 'panel_capture'
                 capture_panel(panel, name)
+            except DetailRouteChanged:
+                raise
             except Exception as exc:
                 _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='panel_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc,
@@ -2923,24 +3282,32 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
             visit_view(view)
         else:
             capture_panel(root, 'Halaman SPT')
+    except DetailRouteChanged:
+        # The whole traversal stops on confirmed route loss: later tabs, L9
+        # recovery and attachment work are abandoned, and only verified A data
+        # is returned under A's held route. Stop stays first, and a recognized
+        # access block on the foreign page outranks plain route loss.
+        _check_cancel(check_cancel)
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='route_loss')
+        route_lost = True
+        errors.append({'object': 'SPT detail', 'message': 'Detail route changed from the verified return'})
     except Exception as exc:
         _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='detail_failure')
         diagnostics.record('capture.partial', level='WARNING', error=exc)
         errors.append({'object': 'SPT detail', 'message': _capture_failure_message(exc)})
+    # A confirmed route loss abandons attachment work too; only the settlement
+    # and held route remain.
     if financial_required and not financial_attempted:
         attachments.append({'label': 'Laporan Keuangan', 'relative_path': None,
                             'status': 'PARTIAL', 'bytes': 0, 'hash': None})
-        errors.append({'object': 'Induk/Laporan Keuangan',
-                       'message': 'No inspected corporate Induk found; financial PDF capture unsupported'})
-    if ppn:
+        if not route_lost:
+            errors.append({'object': 'Induk/Laporan Keuangan',
+                           'message': 'No inspected corporate Induk found; financial PDF capture unsupported'})
+    if record is not None and record['meta'].get('Jenis Pajak') == 'PPN':
         captured_forms = [re.sub(r'[-\s]', '', s['name'].upper()) for s in sections]
         if len(captured_forms) != len(_PPN_FORMS) or set(captured_forms) != _PPN_FORMS:
             errors.append({'object': 'SPT detail', 'message': 'PPN form traversal is incomplete'})
-    meaningful = any(s['fields'] or s['tables'] for s in sections)
-    if not meaningful:
-        errors.append({'object': 'SPT detail', 'message': 'No structured fields or tables captured; unsupported detail layout'})
-    return {'sections': sections, 'capture_complete': meaningful and not errors,
-            'errors': errors, 'attachments': attachments}
+    return _detail_capture_result(sections, errors, attachments, expected_route)
 
 
 SEARCH_URL = ORIGIN + '/returnsheets/id-ID/taxpayer-search'
@@ -4908,7 +5275,12 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
 
 def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
                          json_capture=None, verify_source=None):
-    """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya."""
+    """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya.
+
+    Returns the opened page, whether it was a new tab, and the exact URL
+    string verified for this return. That verified route is the baseline for
+    every later detail traversal check, never a later live URL read.
+    """
     # Hanya tombol View persis yang telah diamati; jangan menebak aksi baris lain.
     view = row.locator('button[id=ViewButton]')
     if view.count() != 1:
@@ -4938,11 +5310,12 @@ def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
             raise RuntimeError('View opened multiple tabs; return provenance is ambiguous')
         detail = opened[0] if opened else page
         detail.wait_for_load_state('domcontentloaded', timeout=60000)
-        verify_detail_url(detail.url, taxpayer_id, record_id)
+        verified_url = detail.url
+        verify_detail_url(verified_url, taxpayer_id, record_id)
         if json_capture is not None:
             json_capture.bind_detail_page(detail)
         verified = True
-        return detail, bool(opened)
+        return detail, bool(opened), verified_url
     finally:
         if inspected_view is not None:
             try:
@@ -5159,12 +5532,17 @@ def _refused_hybrid_dom_result(page, manifest, audit, refusal):
     return result
 
 
-def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
+def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first',
+                   verified_route=None):
     if detail_source not in ('json-first', 'json-only'):
         raise ValueError('JSON detail capture requires json-first or json-only')
     if detail_source == 'json-only' and record['meta'].get('Jenis Pajak') != 'PPh Badan':
         raise ValueError('json-only is restricted to PPh Badan details')
     from coretax_json import adapt_corporate_detail
+    if not isinstance(verified_route, str):
+        verified_route = getattr(page, 'url', None)
+        if not isinstance(verified_route, str):
+            verified_route = None
     corporate = record['meta'].get('Jenis Pajak') == 'PPh Badan'
     masa = record['meta'].get('Jenis Pajak') in ('PPN', 'PPh Pasal 21/26', 'PPh Unifikasi')
     if masa:
@@ -5259,7 +5637,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             result = capture_financial_detail(
                 page, record=record, folder=folder, check_cancel=check_cancel, **pdf_options)
         else:
-            result = {'detail_url': page.url, 'capture_complete': True, 'errors': [], 'attachments': []}
+            result = {'detail_url': verified_route or page.url, 'capture_complete': True, 'errors': [], 'attachments': []}
         result['sections'] = decoded['sections']
         audit['reason'] = ('verified_native_corporate_source' if corporate else
                            'verified_native_ppn_source' if record['meta'].get('Jenis Pajak') == 'PPN'
@@ -5274,7 +5652,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             # Keep the held bound URL so checkpoint replay matches the
             # capture manifest exactly; never store a navigated live URL.
             result = {'sections': [], 'capture_complete': False, 'attachments': [],
-                      'detail_url': manifest.get('detail_url') or page.url,
+                      'detail_url': verified_route or manifest.get('detail_url') or page.url,
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         elif refusal is not None:
@@ -5292,7 +5670,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             if dom_progress is not None:
                 options['on_l3b_dom_progress'] = dom_progress
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
-                                    record=record, folder=folder, **options, **pdf_options)
+                                    record=record, folder=folder, expected_route=verified_route,
+                                    **options, **pdf_options)
             _reconcile_l9_dom(result, totals)
     result['detail_source'] = audit
     return result
@@ -5852,18 +6231,25 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                                                 ordinal=ordinal, check_cancel=check_cancel, **api_options)
                                 with session as json_capture:
                                     with diagnostics.measure('open_detail'):
-                                        detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
-                                                                                json_capture=json_capture,
-                                                                                verify_source=observer._check_state)
+                                        detail, is_popup, verified_route = open_return_readonly(
+                                            page, source_row, taxpayer_id, record['record_id'],
+                                            json_capture=json_capture,
+                                            verify_source=observer._check_state)
                                         detail.set_viewport_size({'width': 1600, 'height': 1000})
+                                    # The route verified by open_return_readonly is
+                                    # the baseline for the whole detail traversal; a
+                                    # later viewport resize or SPA switch cannot
+                                    # replace it with a live read.
                                     if json_capture is None:
                                         timing['source_used'] = 'dom'
                                         diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
                                         capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
-                                                                 record=record, folder=folder)
+                                                                 record=record, folder=folder,
+                                                                 expected_route=verified_route)
                                     else:
                                         capture = _hybrid_detail(detail, record, scope, folder, json_capture, max_pages,
-                                                                 check_cancel, detail_source=detail_source)
+                                                                 check_cancel, detail_source=detail_source,
+                                                                 verified_route=verified_route)
                                 timing['source_used'] = capture.get('detail_source', {}).get('used', 'dom')
                                 if 'detail_source' in capture:
                                     record['detail_source'] = capture['detail_source']

@@ -45,13 +45,15 @@ def test_pagination_uses_largest_supported_page_size(browser):
         page = context.new_page()
         page.set_content(HTML)
         page.evaluate('''() => {
+          const picker=document.createElement('div'); picker.className='p-paginator-rpp-options';
+          const label=document.createElement('span'); label.className='p-dropdown-label'; label.textContent='10';
           const trigger=document.createElement('div'); trigger.className='p-dropdown-trigger'; trigger.textContent='page size';
           trigger.onclick=()=>{
             let list=document.createElement('ul'); list.className='p-dropdown-items';
             [10,25,50].forEach(n=>{let li=document.createElement('li'); li.textContent=n; li.onclick=()=>{
-              document.body.dataset.chosen=String(n); list.remove();
+              document.body.dataset.chosen=String(n); label.textContent=String(n); list.remove();
             }; list.appendChild(li);}); document.body.appendChild(list);
-          }; document.querySelector('.p-paginator').appendChild(trigger);
+          }; picker.append(label,trigger); document.querySelector('.p-paginator').appendChild(picker);
         }''')
         result = driver.capture_detail(page, max_pages=5)
         assert page.locator('body').get_attribute('data-chosen') == '50', 'Largest supported UI page size was not selected'
@@ -82,7 +84,7 @@ def test_readonly_view_opens_return_in_new_tab(browser):
         page.route('**/*',lambda route:route.fulfill(body=HTML,content_type='text/html'))
         page.set_content(f'''<div class="main-content"><table><tbody><tr><td><button id="ViewButton" onclick="window.open('{target}')">View</button><button id="Action9" onclick="throw Error('Must not cancel')">Cancel</button></td></tr></tbody></table></div>''')
         context.route('**/*',lambda route:route.fulfill(body=HTML,content_type='text/html'))
-        detail,popup=driver.open_return_readonly(page,page.locator('tbody tr').first,'fixture-taxpayer')
+        detail,popup,_=driver.open_return_readonly(page,page.locator('tbody tr').first,'fixture-taxpayer')
         assert popup
         assert detail.url == target
 
@@ -144,7 +146,7 @@ def test_detail_expands_all_collapsed_accordions(browser):
     with isolated_context(browser) as context:
         page = context.new_page()
         page.set_default_timeout(1500)
-        page.set_content(fixture)
+        page.set_content(fixture, timeout=10000)
         captured = driver.capture_detail(page)
         assert captured['capture_complete'], captured['errors']
         assert [field['value'] for field in captured['sections'][0]['fields']] == ['001', '002']

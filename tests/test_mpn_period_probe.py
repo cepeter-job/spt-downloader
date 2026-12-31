@@ -39,7 +39,7 @@ def test_period_rule_rejects_unproved_candidates(codes):
         period_probe.period_rule(codes)
 
 
-@pytest.mark.parametrize('size', [10,25,50])
+@pytest.mark.parametrize('size', [10,25,50,100])
 def test_experimental_page_contract_distinguishes_empty_and_rounded(size):
     assert period_probe.page_contract(payload(0,0),0,size,None,None) == ('fixed-v1',0,'terminal')
     assert period_probe.page_contract(payload(0,size),0,size,None,None) == ('frontier-v1',size,'rounded')
@@ -147,7 +147,7 @@ def test_real_owned_browser_experimental_query_isolated(browser, tmp_path, monke
         assert all(any(f['PropertyName']=='PeriodCode' for f in q['Filters']) is scoped for q in requests)
 
 
-@pytest.mark.parametrize('size', [10,25,50])
+@pytest.mark.parametrize('size', [10,25,50,100])
 @pytest.mark.parametrize('count', [0,3])
 def test_owned_first_rounded_search_returns_candidate_not_complete(tmp_path, monkeypatch, size, count):
     from coretax_mpn import DEBIT_NONZERO_INVENTORY

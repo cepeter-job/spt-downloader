@@ -1219,7 +1219,7 @@ def test_real_initial_prefill_before_view_returns_is_bound_and_list_observer_unp
         try:
             with new_capture(module, context, page, tmp_path) as capture:
                 row = page.locator('tbody tr').first
-                detail, is_popup = driver.open_return_readonly(page, row, TAXPAYER, RECORD, json_capture=capture)
+                detail, is_popup, _ = driver.open_return_readonly(page, row, TAXPAYER, RECORD, json_capture=capture)
                 detail.wait_for_function('document.body.dataset.ready === "yes"')
                 result = capture.drain()
                 assert result['complete'] is True and result['counts']['accepted'] == 1

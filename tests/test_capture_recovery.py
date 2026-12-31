@@ -68,6 +68,8 @@ def test_portal_block_during_detail_keeps_checkpoint_and_skips_progress_export(m
     monkeypatch.setattr(driver, 'capture_detail', blocked)
     progress = []
     run = run_fixture()
+    second = dict(run['records'][0], key='fixture-key-2', record_id='fixture-record-2')
+    run['records'].append(second)
     with pytest.raises(driver.PortalAccessBlocked):
         driver.collect_details(source, run, tmp_path, max_pages=2,
                                on_progress=lambda *args: progress.append(args))
@@ -76,6 +78,8 @@ def test_portal_block_during_detail_keeps_checkpoint_and_skips_progress_export(m
     record = json.loads((tmp_path / 'returns' / '0001.json').read_text(encoding='utf-8'))
     assert record['capture_complete'] is False
     assert record['sections'] == []
+    assert not (tmp_path / 'returns' / '0002.json').exists()
+    assert second['capture_complete'] is False
     assert json.loads((tmp_path / 'run.json').read_text(encoding='utf-8'))['complete'] is False
 
 

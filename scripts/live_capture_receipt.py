@@ -376,7 +376,9 @@ def canonical_bytes(receipt):
 
 
 def write_receipt(receipt, destination):
-    Path(destination).write_bytes(canonical_bytes(receipt))
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(canonical_bytes(receipt))
 
 
 def _git(root, *arguments, check=True):

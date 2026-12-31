@@ -1406,13 +1406,22 @@ def _l3b_initialization_proof(requests, sequences, adopted=None, receipts=None):
     if adopted_key is not None and any(json.dumps(q, sort_keys=True) == adopted_key for q in non10):
         size = adopted_query['Rows']
         pages = sorted((q for q in non10 if q.get('Rows') == size), key=lambda q: q.get('First'))
-        others = [q for q in non10 if q.get('Rows') != size]
+        page_keys = {json.dumps(q, sort_keys=True) for q in pages}
+        rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
+        seed_key = json.dumps(seed, sort_keys=True)
+        others = [q for q in requests
+                  if json.dumps(q, sort_keys=True) not in rejected_keys
+                  and json.dumps(q, sort_keys=True) not in page_keys
+                  and json.dumps(q, sort_keys=True) != seed_key]
+        # Only packets observed before the seed are legacy initialization
+        # dependencies; any later unreceipted packet stays fail-closed
+        # through the legacy shape below.
+        legacy = [q for q in others if seq(q) < seed_sequence]
         if (all(type(q.get('First')) is int and q['First'] == index * size
                 for index, q in enumerate(pages))
-                and all(seq(q) > seed_sequence for q in pages)):
-            rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
-            if not any(json.dumps(q, sort_keys=True) not in rejected_keys for q in others):
-                return {'pagination_initialization': [seed], 'rejected_probes': rejected}
+                and all(seq(q) > seed_sequence for q in pages)
+                and len(legacy) == len(others)):
+            return {'pagination_initialization': [seed, *legacy], 'rejected_probes': rejected}
         # An adopted plan contradicted by the observed inventory stays
         # fail-closed: the legacy shape below is refused by the partition.
         return {'pagination_initialization': non10, 'rejected_probes': []}
@@ -1683,7 +1692,8 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
                     return refuse('paginator')
         elif observed_tables != tables:
             return refuse('stable_table_metadata')
-    observations = capture.request_observations()
+    observations = _corporate_filter_reviewed_pages(
+        capture, CORPORATE_L11A_GRID_URLS, capture.request_observations())
     responses = []
     for url in CORPORATE_L11A_GRID_URLS:
         requests, seen = [], set()
@@ -2982,7 +2992,9 @@ def _corporate_grid_request_page(ctx, event, endpoint, group):
 
 def _corporate_collect_grid_pages(ctx, endpoint, group):
     pages, seen = [], set()
-    for event in ctx.capture.request_observations():
+    observations = _corporate_filter_reviewed_pages(
+        ctx.capture, (endpoint,), ctx.capture.request_observations())
+    for event in observations:
         page = _corporate_grid_request_page(ctx, event, endpoint, group)
         if page is None:
             continue
@@ -2993,6 +3005,21 @@ def _corporate_collect_grid_pages(ctx, endpoint, group):
             seen.add(key)
             pages.append(page)
     return pages
+
+
+def _corporate_filter_reviewed_pages(capture, endpoints, observations):
+    getter = getattr(capture, 'reviewed_grid_ignored_sequences', None)
+    if not callable(getter):
+        return observations
+    ignored = {}
+    for endpoint in endpoints:
+        sequences = getter(endpoint)
+        if sequences:
+            ignored[endpoint] = set(sequences)
+    if not ignored:
+        return observations
+    return [item for item in observations
+            if item.get('sequence') not in ignored.get(item.get('url'), ())]
 
 
 def _corporate_append_l4_footer(ctx, endpoint):

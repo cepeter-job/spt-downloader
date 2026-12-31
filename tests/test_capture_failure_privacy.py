@@ -336,6 +336,55 @@ def test_confirmed_block_during_table_failure_unwinds_panel_traversal(routed, tm
     assert requests == [('GET', DETAIL)]
 
 
+def test_confirmed_block_on_route_loss_outranks_partial(routed, tmp_path, monkeypatch):
+    """A recognized access block on a foreign page stops capture as BLOCKED."""
+    page, requests = routed(control='')
+    expected = page.url
+    original_initial = driver._capture_table_initial
+
+    def snapshot_blocked(*args, **kwargs):
+        original_initial(*args, **kwargs)
+        page.evaluate('''() => {
+            history.replaceState({}, '', '/returnsheet/id-ID/view-returnsheet/blocked');
+            document.body.insertAdjacentHTML('beforeend', '<h1>Pola akses menyerupai bot</h1>');
+        }''')
+        raise driver.PlaywrightTimeoutError('SYNTHETIC_PRIVATE_FAILURE')
+
+    monkeypatch.setattr(driver, '_capture_table_initial', snapshot_blocked)
+    with driver.diagnostics.session(tmp_path / 'logs', 'worker') as log:
+        with pytest.raises(driver.PortalAccessBlocked):
+            driver.capture_detail(page, record={'meta': {'Jenis Pajak': 'PPh Badan'}},
+                                  expected_route=expected)
+        assert log.flush()
+    events = [r for r in diagnostic_records(tmp_path / 'logs')
+              if r['event'] == 'portal.access_blocked']
+    assert len(events) == 1
+    assert events[0]['portal_block_reason'] == 'automation_blocked'
+    assert events[0]['portal_block_point'] == 'route_loss'
+    assert requests == [('GET', DETAIL)]
+
+
+def test_plain_route_loss_without_warning_stays_partial(routed, monkeypatch):
+    """A route mismatch without a recognized block warning stays PARTIAL."""
+    page, requests = routed(control='')
+    expected = page.url
+    original_initial = driver._capture_table_initial
+
+    def snapshot_route_loss(*args, **kwargs):
+        original_initial(*args, **kwargs)
+        page.evaluate("() => history.replaceState({}, '', '/returnsheet/id-ID/view-returnsheet/other')")
+        raise driver.PlaywrightTimeoutError('SYNTHETIC_PRIVATE_FAILURE')
+
+    monkeypatch.setattr(driver, '_capture_table_initial', snapshot_route_loss)
+    result = driver.capture_detail(page, record={'meta': {'Jenis Pajak': 'PPh Badan'}},
+                                   expected_route=expected)
+    assert result['capture_complete'] is False
+    assert result['detail_url'] == expected
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
+    assert requests == [('GET', DETAIL)]
+
+
 def test_stop_has_priority_over_visible_portal_warning(routed, tmp_path):
     page, _ = routed(control='')
     page.evaluate('document.body.insertAdjacentHTML("beforeend", "<h1>Pola akses menyerupai bot</h1>")')
