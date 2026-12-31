@@ -69,24 +69,57 @@ def _replace_json(path, data):
         temporary.unlink(missing_ok=True)
 
 
-def _registration_owner(path):
-    """Return a valid pointer owner, None when absent, or '' when unreadable."""
+def _registration_record(path):
+    """Return a registration object, None when absent, or False when invalid."""
     try:
         with locked_file(path) as stream:
             raw = stream.read(4097)
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
-        return ''
+        return False
     if len(raw) > 4096:
-        return ''
+        return False
     try:
         value = json.loads(raw)
     except ValueError:
+        return False
+    return value if isinstance(value, dict) else False
+
+
+def _registration_owner(path):
+    record = _registration_record(path)
+    if record is None:
+        return None
+    if record is False:
         return ''
-    owner = value.get('job_id') if isinstance(value, dict) else None
+    owner = record.get('job_id')
     return owner if isinstance(owner, str) and re.fullmatch(
         r'[A-Za-z0-9_-]{1,64}', owner) else ''
+
+
+def _registration_generation(path):
+    return _record_generation(_registration_record(path))
+
+
+def _record_generation(record):
+    if record is False or record is None:
+        return 0
+    generation = record.get('generation')
+    return generation if type(generation) is int and generation >= 1 else 0
+
+
+def _allocate_registration_generation(folder, pointer_name, marker_name):
+    key_name = pointer_name[len('latest-'):] if pointer_name.startswith('latest-') else pointer_name
+    counter = folder / f'generation-{key_name}'
+    current = max(
+        _registration_generation(counter),
+        _registration_generation(folder / pointer_name),
+        _registration_generation(folder / marker_name),
+    )
+    generation = current + 1
+    _replace_json(counter, {'schema': 1, 'generation': generation})
+    return generation
 
 
 def _named_account(account):
@@ -173,6 +206,7 @@ class TaskProgress:
         self._terminal = None
         self._terminal_attempts = 0
         self._index_binding = None
+        self._generation = 0
         self.update('RUNNING', 0)
         if scope is not None and tool in ('spt', 'spt_resume', 'mpn'):
             self._index_binding = (scope[0], scope[1], inventory_job or job_id)
@@ -186,16 +220,34 @@ class TaskProgress:
             with _private_folder(self.workspace, 'task-progress', create=True) as folder:
                 pointer = folder / path.name
                 marker = folder / blocked.name
-                if not takeover:
-                    marker_owner = _registration_owner(marker)
-                    pointer_owner = _registration_owner(pointer)
-                    if marker_owner not in (None, self.job_id):
+                if takeover:
+                    self._generation = _allocate_registration_generation(
+                        folder, path.name, blocked.name)
+                else:
+                    pointer_record = _registration_record(pointer)
+                    marker_record = _registration_record(marker)
+                    pointer_generation = _record_generation(pointer_record)
+                    marker_generation = _record_generation(marker_record)
+                    current_generation = max(pointer_generation, marker_generation)
+                    if self._generation < current_generation:
                         return False
-                    if (pointer_owner not in (None, self.job_id)
-                            and marker_owner != self.job_id):
-                        return False
+                    if self._generation > 0:
+                        for record in (pointer_record, marker_record):
+                            if (isinstance(record, dict)
+                                    and record.get('generation') == self._generation
+                                    and record.get('job_id') != self.job_id):
+                                return False
+                    else:
+                        marker_owner = _registration_owner(marker)
+                        pointer_owner = _registration_owner(pointer)
+                        if marker_owner not in (None, self.job_id):
+                            return False
+                        if (pointer_owner not in (None, self.job_id)
+                                and marker_owner != self.job_id):
+                            return False
                 _replace_json(folder / path.name,
-                              {'job_id': self.job_id, 'inventory_job': inventory_job})
+                              {'job_id': self.job_id, 'inventory_job': inventory_job,
+                               'generation': self._generation})
                 (folder / blocked.name).unlink(missing_ok=True)
             return True
         except (OSError, ValueError) as error:
@@ -203,7 +255,8 @@ class TaskProgress:
             try:
                 with _private_folder(self.workspace, 'task-progress', create=True) as folder:
                     _replace_json(folder / blocked.name,
-                                  {'schema': 1, 'job_id': self.job_id})
+                                  {'schema': 1, 'job_id': self.job_id,
+                                   'generation': self._generation})
             except (OSError, ValueError) as blocked_error:
                 self._warn(blocked_error)
         return False
