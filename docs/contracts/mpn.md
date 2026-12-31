@@ -162,7 +162,7 @@ Preserve either reviewed literal `en-US` or `id-ID` LanguageId for Accounting gr
 Bind one language throughout owned attempt and held original query reconciliation; treat change between known languages as fatal and keep unknown codes unsupported.
 Keep reference GET strictly id-ID.
 Retain already verified initial page size for legacy owned pagination.
-Request initial owned list size of 50 for explicit direct API transport (rollback SPT_MPN_DIRECT_PAGE_SIZE=10; refuse other values).
+Request initial owned list size of 100 for explicit direct API transport (rollback SPT_MPN_DIRECT_PAGE_SIZE=50 or 10; refuse other values). Keep native scoped-only bootstrap/inventory proof and experimental period/coverage list queries on their existing 50-row contract. Keep detail grids at their existing reviewed sizes; do not probe or admit Rows=100 on detail.
 If original Search uses different size, select exact numeric option from single owned paginator, within shared preparation deadline, and require its original offset-zero unfiltered response, unchanged normalized query except Rows, and matching label.
 Allow label to settle within original shared preparation deadline without repeating selection.
 Keep run PARTIAL for missing/late label; keep changed original query fatal.
@@ -220,7 +220,7 @@ Grant only already inspected detail action, add no source/request or output meta
 Validate every participating peer's original taxpayer/cancellation ownership before caption or numeric fallback.
 Latch unsupported numeric fields/peers while still checking every independently supported value and visible binding; never let earlier unsupported field/peer hide later known contradiction.
 
-Allow Accounting original null-Index/full-page totals to declare bounded `frontier-v1` continuation contract: require first total to be Rows+1 and every continuation total First+Rows+1.
+Allow Accounting original null-Index/full-page totals to declare bounded `frontier-v1` continuation contract for reviewed list Rows=10/25/50/100: require first total to be Rows+1 and every continuation total First+Rows+1. Keep detail pagination on its existing reviewed page sizes and never reinterpret detail totals with the list extension.
 Bind identical queries, page sizes, and languages, contiguous offsets, and previous frontier=next First+1.
 Fill reviewed filter defaults (`CaseSensitive=true`, `AsString=false`) for query identity comparison only, so Search request omitting those optional keys and paginator request writing them explicitly are same query.
 Canonicalize order after strict per-rule name/operator/value-type/default validation only for exact reviewed three nonzero Debit list predicates; keep other filter sets ordered.
@@ -236,7 +236,7 @@ Retain legacy `fixed-v1` exact-total semantics when mode is missing.
 Require held readers to reconcile independently eligibility, mode consistency, every transition, and terminal counts; treat unknown/mixed descriptors as fatal.
 Admit no extra route or request and do not relax selected taxpayer, source pins, privacy, or publication gates with these rules.
 
-Apply rounded list frontier extension (17 December 2026 observation) only to reviewed debit-nonzero-v1 list with Rows=10/25/50, First aligned, previous literal frontier=First+1 (or First=0 with no previous page), null Index, fewer than Rows rows, and literal TotalRecords=First+Rows; declare rounded-tail-v1 only then.
+Apply rounded list frontier extension (17 December 2026 observation) only to reviewed debit-nonzero-v1 list with Rows=10/25/50/100, First aligned, previous literal frontier=First+1 (or First=0 with no previous page), null Index, fewer than Rows rows, and literal TotalRecords=First+Rows; declare rounded-tail-v1 only then. Keep detail grids at Rows=10/25/50 and do not interpret their totals with this rounded list extension.
 Validate contiguous prior coverage and unique parent identities across entire list, including tail.
 Do not reinterpret detail grids or fixed totals.
 Never let tail prove COMPLETE by itself.

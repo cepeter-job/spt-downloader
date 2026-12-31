@@ -30,10 +30,10 @@ If the multi-value query is unsupported, investigate single-code equality
 partitions separately; do not substitute an unverified operator or silently
 drop records.
 
-Rounded terminal tests now cover 10/25/50 and first-page short/empty cases.
-Only an owned empty aligned probe closes a rounded candidate. The prior
-10-row acceptance remains the baseline; 25/50 and first-page shapes need
-live verification.
+Rounded terminal tests now cover list 10/25/50/100 and first-page short/empty cases.
+Only an owned empty aligned probe closes a rounded candidate. Detail grids stay at
+10/25/50. The prior 10-row acceptance remains the baseline; 25/50/100 and
+first-page shapes need independent live verification.
 
 
 ## Warm-session pagination reset
@@ -63,12 +63,14 @@ browser state. Live acceptance of the control is still required.
 
 ## Direct API page size and operator follow-up
 
-Direct API now requests 50 rows for the initial owned list Search; the
-paginator's exact 50 option and original response are required if the initial
+Direct API now requests 100 rows for the initial owned list Search; the
+paginator's exact 100 option and original response are required if the initial
 size differs. The original observed list/detail bootstrap and fixed query
-custody remain unchanged. Set SPT_MPN_DIRECT_PAGE_SIZE=10 for the explicit
-rollback; other values refuse. Legacy is not changed. If the picker cannot
-be proved, the capture remains PARTIAL rather than silently using 10.
+custody remain unchanged. Set SPT_MPN_DIRECT_PAGE_SIZE=50 or 10 for the explicit
+rollback; other values refuse. Native scoped-only bootstrap/inventory and
+experimental period/coverage probes remain fixed at 50 rows; detail grids stay
+at 10/25/50. Legacy is not changed. If the picker cannot be proved, the capture
+remains PARTIAL rather than silently falling back.
 
 The prior experiment matched 903/903 parent fingerprints in 20 requests at
 50 rows versus 92 at 10. The multi-value OR returned only 5/73, all from the

@@ -16,13 +16,32 @@ def payload(count, total, *, index=True):
     return decode_mpn(json.dumps(value).encode())
 
 
-@pytest.mark.parametrize('size', [10,25,50])
+@pytest.mark.parametrize('size', [10,25,50,100])
 def test_frontier_total_requires_original_terminal_page(size):
-    from coretax_mpn import validate_page_total
+    from coretax_mpn import validate_page_total, MPN_LIST_PAGE_SIZES
     previous = None
     for first,count,total in [(0,size,size+1),(size,size,2*size+1),(2*size,3,2*size+3)]:
-        previous = validate_page_total(payload(count,total),first,size,previous,mode='frontier-v1')
+        previous = validate_page_total(payload(count,total),first,size,previous,
+                                       mode='frontier-v1',sizes=MPN_LIST_PAGE_SIZES)
     assert previous == 2*size+3
+
+
+def test_rows100_is_list_only_and_keeps_detail_page_contract():
+    from coretax_mpn import validate_page_total, MPN_LIST_PAGE_SIZES
+    with pytest.raises(MpnSafetyError):
+        validate_page_total(payload(100,101),0,100,mode='frontier-v1')
+    assert validate_page_total(payload(100,101),0,100,mode='frontier-v1',
+                               sizes=MPN_LIST_PAGE_SIZES) == 101
+
+
+def test_accept_snapshot_refuses_detail_rows100():
+    from coretax_mpn_browser import _accept_snapshot
+    parent='00000000-0000-4000-8000-000000000020'
+    packet=snapshot(source_rows(1,parent=parent),kind='detail',parent=parent)
+    packet['page_size']=100
+    packet['request']['Rows']=100
+    with pytest.raises(MpnSafetyError):
+        _accept_snapshot(packet,'detail',0)
 
 
 @pytest.mark.parametrize('first,count,total,previous,index', [
@@ -431,7 +450,7 @@ def test_rounded_terminal_requires_exact_preceding_frontier(count, total, first,
     with pytest.raises(MpnSafetyError):
         rounded_terminal_total(payload(count, total), first, 10, previous)
 
-@pytest.mark.parametrize('size', [10, 25, 50])
+@pytest.mark.parametrize('size', [10, 25, 50, 100])
 @pytest.mark.parametrize('count_kind', ['empty', 'short', 'multi'])
 def test_generalized_rounded_list_and_held_probe(monkeypatch, tmp_path, size, count_kind):
     import coretax_mpn_browser as module
@@ -470,7 +489,7 @@ def test_generalized_rounded_list_and_held_probe(monkeypatch, tmp_path, size, co
             pass
 
 
-@pytest.mark.parametrize('size', [10, 25, 50])
+@pytest.mark.parametrize('size', [10, 25, 50, 100])
 def test_first_rounded_candidate_requires_probe_and_rejects_wrong_size(size):
     from coretax_mpn import rounded_terminal_total, validate_terminal_probe
     assert rounded_terminal_total(payload(0, size), 0, size, None) == size

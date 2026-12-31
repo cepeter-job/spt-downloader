@@ -37,6 +37,9 @@ SCOPED_POST_ORIGIN = 'scoped-post-v1'
 SCOPED_BOOTSTRAP_ORIGIN = 'scoped-bootstrap-post-v1'
 PROBE_ORIGIN = 'period-probe-diagnostic-v1'
 MPN_PAGE_SIZES = (10, 25, 50)
+MPN_LIST_PAGE_SIZES = (10, 25, 50, 100)
+MPN_DIRECT_LIST_PAGE_SIZES = ('10', '50', '100')
+MPN_DIRECT_DEFAULT_PAGE_SIZE = 100
 MPN_PROBE_PAGE_SIZE = 50
 SCOPED_ONLY_MODE = 'scoped-only'
 LEGACY_SCOPED_ONLY_FORMAT = 'scoped-only-in-v1'
@@ -142,7 +145,8 @@ def source_integer(value):
     return int(value)
 
 
-def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1'):
+def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1',
+                        sizes=MPN_PAGE_SIZES):
     """Reconcile literal fixed totals or the original null-Index frontier.
 
     A frontier is only a promise of at least one more row. It is never a final
@@ -151,7 +155,7 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
     if mode not in ('fixed-v1', 'frontier-v1'):
         raise MpnSafetyError('MPN original page total mode is unknown')
     if (not isinstance(payload, dict) or type(first) is not int or first < 0
-            or type(size) is not int or size not in MPN_PAGE_SIZES or first % size
+            or type(size) is not int or size not in sizes or first % size
             or previous is not None and (type(previous) is not int or previous < 0)):
         raise MpnSafetyError('MPN original page position/size is invalid')
     total = source_integer(payload.get('TotalRecords'))
@@ -178,7 +182,7 @@ def validate_page_total(payload, first, size, previous=None, *, mode='fixed-v1')
 def rounded_terminal_total(payload, first, size, previous):
     # The rounded bound is relative to the actual approved page size.
     # A first-page short/empty candidate still needs an independent probe.
-    if (type(first) is not int or first < 0 or type(size) is not int or size not in MPN_PAGE_SIZES
+    if (type(first) is not int or first < 0 or type(size) is not int or size not in MPN_LIST_PAGE_SIZES
             or first % size or (previous is not None if first == 0 else
                                 type(previous) is not int or previous != first + 1)
             or not isinstance(payload, dict)
@@ -193,7 +197,7 @@ def rounded_terminal_total(payload, first, size, previous):
 def validate_terminal_probe(payload, first, size, actual):
     # A single aligned next-page read, never a row-bearing continuation.
     # Metadata may be zero, exact, or rounded without a continuation bit.
-    if (type(first) is not int or type(size) is not int or size not in MPN_PAGE_SIZES
+    if (type(first) is not int or type(size) is not int or size not in MPN_LIST_PAGE_SIZES
             or first < size or first % size or type(actual) is not int
             or not (first - size <= actual < first)
             or actual == first - size and first != size
@@ -264,9 +268,9 @@ def mpn_experimental_anchor_matches(request, baseline):
     scope = DEBIT_NONZERO_INVENTORY
     if (not isinstance(request, dict) or not isinstance(baseline, dict)
             or type(baseline.get('First')) is not int or baseline['First'] != 0
-            or type(baseline.get('Rows')) is not int or baseline['Rows'] not in MPN_PAGE_SIZES
+            or type(baseline.get('Rows')) is not int or baseline['Rows'] not in MPN_LIST_PAGE_SIZES
             or type(request.get('First')) is not int or request['First'] < 0
-            or type(request.get('Rows')) is not int or request['Rows'] not in MPN_PAGE_SIZES
+            or type(request.get('Rows')) is not int or request['Rows'] not in MPN_LIST_PAGE_SIZES
             or request['First'] % request['Rows']
             or not mpn_parent_filters_match(baseline, inventory_scope=scope)):
         return False
@@ -878,9 +882,10 @@ def _mpn_reconcile_complete_gates(value, complete, *, scoped_only, scoped_contex
 
 def _mpn_request_shape_valid(kind, request, total, role):
     identity = TAXPAYER_AGGREGATE_FIELD if kind == 'list' else 'RecordId'
+    sizes = MPN_LIST_PAGE_SIZES if kind == 'list' else MPN_PAGE_SIZES
     return (set(request) == {identity, 'First', 'Rows', 'SortField', 'SortOrder', 'LanguageId', 'Filters'}
             and type(request['First']) is int and request['First'] >= 0
-            and type(request['Rows']) is int and request['Rows'] in MPN_PAGE_SIZES
+            and type(request['Rows']) is int and request['Rows'] in sizes
             and not request['First'] % request['Rows']
             and (role is not None or request['First'] <= total)
             and type(request['LanguageId']) is str and request['LanguageId'] in REQUEST_LANGUAGES
@@ -1153,7 +1158,8 @@ def _reconcile_held(run, readers, scoped_context=None):
                     raise MpnSafetyError('MPN rounded terminal prior inventory is not unique')
                 rounded_tail = total
             else:
-                validate_page_total(payload, request['First'], request['Rows'], list_total, mode=mode)
+                validate_page_total(payload, request['First'], request['Rows'], list_total,
+                                    mode=mode, sizes=MPN_LIST_PAGE_SIZES)
             list_first += len(rows)
             list_total = total
             list_mode, list_query = mode, query

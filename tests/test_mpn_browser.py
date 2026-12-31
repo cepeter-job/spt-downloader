@@ -186,6 +186,36 @@ def test_changed_reviewed_request_language_is_fatal_before_response(tmp_path):
     capture.close()
 
 
+def test_accounting_observer_accepts_list_rows100_and_refuses_detail_rows100(tmp_path):
+    from coretax_mpn import MpnUnsupported
+    page, capture = observer(tmp_path)
+    capture.on_navigation(page.main_frame)
+    request = Request(page)
+    request.post_data_json['Rows'] = 100
+    request.post_data = json.dumps(request.post_data_json)
+    rows = [{'RecordId': PARENT, 'TaxpayerAggregateIdentifier': TAXPAYER}
+            for _ in range(100)]
+    raw = json.dumps({'IsSuccessful': True, 'Payload': {
+        'TotalRecords': 101, 'Data': rows, 'Index': None}}).encode()
+    capture.on_request(request)
+    response = Response(request)
+    response._body = raw
+    capture.on_response(response)
+    snapshot = capture.wait(0, 'list')
+    assert snapshot['page_size'] == 100 and snapshot['total'] == 101
+    assert len(snapshot['rows']) == 100
+    assert not capture.failed and not capture.safety_failed
+    capture.begin_detail(PARENT)
+    bad = Request(page, kind='detail')
+    bad.post_data_json['Rows'] = 100
+    bad.post_data = json.dumps(bad.post_data_json)
+    capture.on_request(bad)
+    assert capture.failed and not capture.safety_failed
+    with pytest.raises(MpnUnsupported):
+        capture.wait(1, 'detail')
+    capture.close()
+
+
 def test_close_releases_request_references_and_registered_handlers(tmp_path):
     page, capture = observer(tmp_path)
     capture.on_navigation(page.main_frame)

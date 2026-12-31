@@ -17,6 +17,8 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches,
                          mpn_list_first_detail_query, CURRENT_SOURCE_PINS,
                          MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN, SCOPED_BOOTSTRAP_ORIGIN,
+                         MPN_PAGE_SIZES, MPN_LIST_PAGE_SIZES,
+                         MPN_DIRECT_LIST_PAGE_SIZES, MPN_DIRECT_DEFAULT_PAGE_SIZE,
                          mpn_scoped_bootstrap_query, mpn_scoped_bootstrap_matches)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
@@ -1331,8 +1333,10 @@ class _AccountingPagesMixin:
             rounded = snapshot.get('terminal_role') == 'rounded-tail-v1'
             if rounded and (kind != 'list' or mode != 'frontier-v1'):
                 raise MpnSafetyError('MPN rounded terminal mode changed')
+            sizes = MPN_LIST_PAGE_SIZES if kind == 'list' else MPN_PAGE_SIZES
             total = (rounded_terminal_total(payload, expected_first, snapshot['page_size'], total)
-                     if rounded else validate_page_total(payload, expected_first, snapshot['page_size'], total, mode=mode))
+                     if rounded else validate_page_total(payload, expected_first, snapshot['page_size'],
+                                                         total, mode=mode, sizes=sizes))
             if kind == 'list':
                 diagnostics.record('mpn.inventory_page_cardinality', mpn_paginator_kind=kind,
                     mpn_request_first=expected_first, mpn_request_rows=snapshot['page_size'],
@@ -1593,7 +1597,7 @@ class _AccountingDetailMixin:
 
 class AccountingUI(_AccountingSessionMixin, _AccountingSourceMixin, _AccountingReferenceMixin, _AccountingControlsMixin, _AccountingPreparationMixin, _AccountingOpenMixin, _AccountingDispatchMixin, _AccountingPagesMixin, _AccountingDetailMixin):
 
-    def __init__(self, page, run, folder, *, check_cancel=None, direct_api=False):
+    def __init__(self, page, run, folder, *, check_cancel=None, direct_api=False, scoped_only=False):
         self.page, self.run, self.folder = page, run, folder
         self.check_cancel = check_cancel
         self.taxpayer = taxpayer_id(run)
@@ -1601,10 +1605,15 @@ class AccountingUI(_AccountingSessionMixin, _AccountingSourceMixin, _AccountingR
         self.period_probe_enabled = False
         self.period_probe_query = None
         self.scoped_inventory_query = None
-        # The wire can report 25 rows; the operator override requests only 10 or 50.
-        self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', '50')
+        # The wire can report 25 rows; direct list requests 100 by default with
+        # reviewed 10/50 rollback values. Scoped-only proof remains 50 rows.
+        default_size = (str(MPN_PROBE_PAGE_SIZE) if scoped_only
+                        else str(MPN_DIRECT_DEFAULT_PAGE_SIZE))
+        self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', default_size)
                                  if direct_api else None)
-        if self.direct_list_size not in (None, '10', '50'):
+        if (self.direct_list_size not in (None, *MPN_DIRECT_LIST_PAGE_SIZES)
+                or scoped_only and direct_api
+                and self.direct_list_size != str(MPN_PROBE_PAGE_SIZE)):
             raise MpnUnsupported('MPN direct page size configuration is unsupported')
         self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
         self.observer.preparation_scope = self._inventory_scope()
