@@ -737,7 +737,6 @@ def test_l3_initialization_receipts_keep_legacy_reverse_page_order_exempt():
     # initialization packets remain bounded by the offset-zero page as before.
     total = 120
     old = _probe_query(50, 50)
-    seed = _probe_query(0, 10)
     pages = [_probe_query(offset, 10) for offset in range(0, total, 10)]
     rows = [{'RecordId': f'S{i}'} for i in range(total)]
     packets = {
