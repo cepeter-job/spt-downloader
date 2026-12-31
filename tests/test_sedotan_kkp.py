@@ -811,6 +811,12 @@ def test_bundled_badan_examiner_requires_numeric_account_basis(tmp_path, account
         assert akun['D6'].value == '=IF(ISNUMBER(D44),D44,"")'
         assert akun['D9'].value == '=IF(COUNT(D6:D8)=3,SUM(D6:D7)-D8,"")'
         assert akun['D39'].value == '=IF(COUNT(D25,D38)=2,SUM(D25,D38),"")'
+        # The detail fallback still requires the account's commercial basis;
+        # absent L1-D therefore leaves the detail total and leaf unavailable.
+        assert akun['D148'].value == (
+            '=IF(ISNUMBER(H53),H53,IF(AND(ISBLANK(H53),ISNUMBER(D53)),0,""))')
+        assert akun['H148'].value == '=IF(COUNT(D148,F148)=2,SUM(D148,F148),"")'
+        assert akun['H15'].value == '=IF(ISNUMBER(H148),H148,"")'
         assert badan['D17'].value == (
             '=IF(AND(COUNT(D12:D16)=5,COUNT(Akun!D77:F77,Akun!H77:I77)=5),D12-D13-D14+D15-D16,"")')
         assert badan['D18'].value == '=IF(COUNT(D17,D61:D62)=3,D17+(D62-D61),"")'
@@ -857,13 +863,21 @@ def test_bundled_badan_does_not_infer_zero_fiscal_amount_from_commercial_amount(
         akun, badan, induk = (workbook[name] for name in ('Akun', 'Badan', 'Induk'))
         assert (badan['D61'].value, badan['D62'].value, badan['D63'].value) == (10_000, 10_000, 2_200)
         assert akun['D53'].value == 0 and akun['H77'].value == 1_000
-        for column, branch in (('E', 'E53'), ('F', 'F53'), ('H', 'H148'), ('I', 'I148')):
+        for column in ('E', 'F'):
             assert akun[f'{column}53'].value == (None if column == missing_column else 0)
-            assert akun[f'{column}15'].value == f'=IF(ISNUMBER({branch}),{branch},"")'
+            assert akun[f'{column}15'].value == (
+                f'=IF(ISNUMBER({column}53),{column}53,'
+                f'IF(AND(ISBLANK({column}53),ISNUMBER(D53)),0,""))')
+        for column in ('H', 'I'):
+            assert akun[f'{column}53'].value == (None if column == missing_column else 0)
+            assert akun[f'{column}15'].value == f'=IF(ISNUMBER({column}148),{column}148,"")'
+        for column in 'EFGHI':
             assert akun[f'{column}24'].value == f'=IF(COUNT({column}12:{column}23)=12,SUM({column}12:{column}23),"")'
             assert akun[f'{column}39'].value == f'=IF(COUNT({column}25,{column}38)=2,SUM({column}25,{column}38),"")'
-        assert akun['D148'].value == '=IF(ISNUMBER(H53),H53,"")'
-        assert akun['E148'].value == '=IF(ISNUMBER(I53),I53,"")'
+        assert akun['D148'].value == (
+            '=IF(ISNUMBER(H53),H53,IF(AND(ISBLANK(H53),ISNUMBER(D53)),0,""))')
+        assert akun['E148'].value == (
+            '=IF(ISNUMBER(I53),I53,IF(AND(ISBLANK(I53),ISNUMBER(D53)),0,""))')
         assert akun['H148'].value == '=IF(COUNT(D148,F148)=2,SUM(D148,F148),"")'
         assert akun['I148'].value == '=IF(COUNT(E148,G148)=2,SUM(E148,G148),"")'
         assert akun['G15'].value == '=IF(COUNT(D15:F15)=3,D15-SUM(E15:F15),"")'
@@ -872,6 +886,202 @@ def test_bundled_badan_does_not_infer_zero_fiscal_amount_from_commercial_amount(
         assert induk['G12'].value.startswith('=IF(COUNT(E12:F12)=2,')
     finally:
         workbook.close()
+
+
+def _full_blank_split_account_rows():
+    # All 31 coded WP Akun rows, in template order. Only revenue is nonzero;
+    # optional split/adjustment cells are blank except explicit reported-zero
+    # rows and the final 4800 totals required by the Badan guard. Synthetic.
+    codes = (
+        '4021', '4013', '5020', '4300', '4199',
+        '5311', '5312', '5313', '5314', '5315', '5316', '5317', '5318',
+        '5319', '5320', '5321', '5399', '5400', '4500',
+        '4501', '4503', '4511', '4599', '4600',
+        '5405', '5409', '5421', '5499', '5500', '4700', '4800',
+    )
+    commercial = {'4021': 1000, '4300': 1000, '4500': 1000, '4800': 1000}
+    reported_zero = {'4013', '4800'}
+    rows = []
+    for code in codes:
+        amount = commercial.get(code, 0)
+        if code in reported_zero:
+            rows.append((code, 'Synthetic', amount, 0, 0, amount, 0, 0, None, amount))
+        else:
+            rows.append((code, 'Synthetic', amount, None, None, amount, None, None, None, amount))
+    return rows
+
+
+def test_bundled_badan_blank_optional_splits_reconcile_full_leaf_chain(tmp_path):
+    # Coretax L1-D exports leave non-applicable Nonobjek/Final and some
+    # adjustment cells blank while the Nonfinal/Fiskal totals are numeric.
+    # Those blanks are arithmetic zero on a reported account; treating them as
+    # missing evidence collapses the examiner Akun/Badan/Induk chain. The full
+    # leaf set is required so the COUNT subtotal guards have every account.
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    _write_badan(scope, account_rows=_full_blank_split_account_rows(),
+                 fiscal_amount=1000, tax_amount=0)
+    template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    output = tmp_path / 'result.xlsx'
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output, read_only=True)
+    try:
+        akun, badan, induk = workbook['Akun'], workbook['Badan'], workbook['Induk']
+        subtotal_rows = {9, 24, 25, 31, 37, 38, 39}
+        label_rows = {11, 26, 32}
+        detail_rows = {15: 148, 21: 149, 22: 150}
+        leaf_rows = [row for row in range(6, 40)
+                     if row not in subtotal_rows and row not in label_rows]
+        assert len(leaf_rows) == 24
+
+        # WP projection keeps literal blank split cells.
+        assert akun['D44'].value == 1000
+        assert akun['E44'].value is None and akun['F44'].value is None
+        assert akun['H44'].value is None and akun['I44'].value is None
+        # A reported numeric zero stays a literal zero rather than becoming blank.
+        assert (akun['D45'].value, akun['E45'].value, akun['F45'].value,
+                akun['H45'].value, akun['I45'].value) == (0, 0, 0, 0, 0)
+        assert (akun['D77'].value, akun['E77'].value, akun['F77'].value,
+                akun['H77'].value, akun['I77'].value) == (1000, 0, 0, 0, 0)
+
+        for row in leaf_rows:
+            wp = row + 38
+            assert akun[f'D{row}'].value == f'=IF(ISNUMBER(D{wp}),D{wp},"")'
+            for column in 'EF':
+                assert akun[f'{column}{row}'].value == (
+                    f'=IF(ISNUMBER({column}{wp}),{column}{wp},'
+                    f'IF(AND(ISBLANK({column}{wp}),ISNUMBER(D{wp})),0,""))')
+            if row in detail_rows:
+                detail = detail_rows[row]
+                assert akun[f'H{row}'].value == f'=IF(ISNUMBER(H{detail}),H{detail},"")'
+                assert akun[f'I{row}'].value == f'=IF(ISNUMBER(I{detail}),I{detail},"")'
+            else:
+                for column in 'HI':
+                    assert akun[f'{column}{row}'].value == (
+                        f'=IF(ISNUMBER({column}{wp}),{column}{wp},'
+                        f'IF(AND(ISBLANK({column}{wp}),ISNUMBER(D{wp})),0,""))')
+            assert akun[f'G{row}'].value == (
+                f'=IF(COUNT(D{row}:F{row})=3,D{row}-SUM(E{row}:F{row}),"")')
+            assert akun[f'K{row}'].value.startswith(f'=IF(COUNT(G{row}:I{row})=3,')
+
+        for row, detail in detail_rows.items():
+            wp = row + 38
+            assert akun[f'D{detail}'].value == (
+                f'=IF(ISNUMBER(H{wp}),H{wp},'
+                f'IF(AND(ISBLANK(H{wp}),ISNUMBER(D{wp})),0,""))')
+            assert akun[f'E{detail}'].value == (
+                f'=IF(ISNUMBER(I{wp}),I{wp},'
+                f'IF(AND(ISBLANK(I{wp}),ISNUMBER(D{wp})),0,""))')
+            assert akun[f'H{detail}'].value == (
+                f'=IF(COUNT(D{detail},F{detail})=2,SUM(D{detail},F{detail}),"")')
+            assert akun[f'I{detail}'].value == (
+                f'=IF(COUNT(E{detail},G{detail})=2,SUM(E{detail},G{detail}),"")')
+
+        # Aset and Jamuan corrections feed both positive and negative detail
+        # columns; the default-off switches and allocation formulas stay intact.
+        assert akun['G142'].value == 0 and akun['G143'].value == 0
+        assert akun['H142'].value == '=IF(G142=1,MAX(0,F142),0)'
+        assert akun['I142'].value == '=IF(G142=1,MAX(0,-F142),0)'
+        assert akun['H143'].value == '=IF(G143=1,MAX(0,F143),0)'
+        assert akun['I143'].value == '=IF(G143=1,MAX(0,-F143),0)'
+        assert akun['F148'].value == (
+            '=IF($C$142&""=B148&"",$H$142,0)+IF($C$143&""=B148&"",$H$143,0)')
+        assert akun['G148'].value == (
+            '=IF($C$142&""=B148&"",$I$142,0)+IF($C$143&""=B148&"",$I$143,0)')
+        assert akun['F149'].value == (
+            '=IF($C$142&""=B149&"",$H$142,0)+IF($C$143&""=B149&"",$H$143,0)')
+        assert akun['G149'].value == (
+            '=IF($C$142&""=B149&"",$I$142,0)+IF($C$143&""=B149&"",$I$143,0)')
+
+        # Downstream subtotal and Badan/Induk guards stay in place; Excel
+        # evaluates them to the WP values once the leaf blanks are zero.
+        assert akun['E39'].value == '=IF(COUNT(E25,E38)=2,SUM(E25,E38),"")'
+        assert badan['D13'].value == '=IF(ISNUMBER(Akun!E39),Akun!E39,"")'
+        assert badan['D14'].value == '=IF(ISNUMBER(Akun!F39),Akun!F39,"")'
+        assert badan['D17'].value.startswith('=IF(AND(COUNT(D12:D16)=5,')
+        assert induk['F11'].value == '=IF(ISNUMBER(Badan!D17),Badan!D17,"")'
+        assert induk['F14'].value == '=IF(ISNUMBER(Badan!D24),Badan!D24,"")'
+    finally:
+        workbook.close()
+
+
+def test_bundled_badan_invalid_optional_amount_is_not_zeroed(tmp_path):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    rows = _full_blank_split_account_rows()
+    mutated = set()
+    for index, row in enumerate(rows):
+        if row[0] == '5020':
+            # Tuple field 3 is L1-D Nonobjek, projected to Akun!E46.
+            rows[index] = row[:3] + ('INVALID',) + row[4:]
+            mutated.add(row[0])
+        elif row[0] == '5314':
+            # Tuple field 6 is Koreksi+, projected to Akun!H53/detail D148.
+            rows[index] = row[:6] + ('INVALID',) + row[7:]
+            mutated.add(row[0])
+    assert mutated == {'5020', '5314'}
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    _write_badan(scope, account_rows=rows, fiscal_amount=1000, tax_amount=0)
+    template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    output = tmp_path / 'result.xlsx'
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output, read_only=True)
+    try:
+        akun = workbook['Akun']
+        assert akun['E46'].value == 'INVALID'
+        assert akun['E8'].value == (
+            '=IF(ISNUMBER(E46),E46,'
+            'IF(AND(ISBLANK(E46),ISNUMBER(D46)),0,""))')
+        assert akun['G8'].value == '=IF(COUNT(D8:F8)=3,D8-SUM(E8:F8),"")'
+        assert akun['H53'].value == 'INVALID'
+        assert akun['D148'].value == (
+            '=IF(ISNUMBER(H53),H53,'
+            'IF(AND(ISBLANK(H53),ISNUMBER(D53)),0,""))')
+        assert akun['H148'].value == '=IF(COUNT(D148,F148)=2,SUM(D148,F148),"")'
+        assert akun['H15'].value == '=IF(ISNUMBER(H148),H148,"")'
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize('cell_kind', ['formula', 'error'])
+def test_bundled_badan_rejects_formula_or_error_l1d_amount(tmp_path, cell_kind):
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    _write_badan(scope, account_rows=_full_blank_split_account_rows(),
+                 fiscal_amount=1000, tax_amount=0)
+    source = scope / 'SPT_Badan_Januari - Desember 2025_Normal.xlsx'
+    workbook = load_workbook(source)
+    try:
+        sheet = workbook['L1-D']
+        for row in range(2, sheet.max_row + 1):
+            if sheet[f'A{row}'].value == '5020':
+                if cell_kind == 'formula':
+                    sheet[f'D{row}'] = '=1/0'
+                else:
+                    sheet[f'D{row}'] = '#DIV/0!'
+                    sheet[f'D{row}'].data_type = 'e'
+                break
+        else:
+            raise AssertionError('5020 source row missing')
+        workbook.save(source)
+    finally:
+        workbook.close()
+
+    template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    output = tmp_path / 'result.xlsx'
+    with pytest.raises(ValueError, match='literal values'):
+        merge_sedotan(scope, template, output)
+    assert not output.exists()
 
 
 def test_merge_table_replaces_sample_rows_without_changing_format_or_formulas():
