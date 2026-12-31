@@ -225,20 +225,22 @@ class _WorkspaceLayout:
         shell = self.centralWidget()
         shell.setStyleSheet(_LAYOUT_STYLE + (_COMPACT_STYLE if compact else ''))
         outer = shell.layout()
-        shell_margins = (12, 6, 12, 6) if compact else (16, 12, 16, 12)
+        shell_margins = (12, 6, 12, 6) if compact else (16, 8, 16, 8)
         card_margins = (8, 3, 8, 3) if compact else (12, 8, 12, 8)
         outer.setContentsMargins(*shell_margins)
-        outer.setSpacing(6 if compact else 12)
+        outer.setSpacing(6 if compact else 8)
         self._body_layout.setSpacing(6 if compact else 12)
         self.columns.setSpacing(6 if compact else 12)
-        self._tools_layout.setSpacing(4 if compact else 9)
+        self._tools_layout.setSpacing(4 if compact else 7)
         for panel in (self.scope_panel, self.dock_panel, self.upload_panel):
             if panel is None:
                 continue
             if compact:
                 panel.layout().setContentsMargins(8, 4, 8, 4)
+            elif panel is self.upload_panel:
+                panel.layout().setContentsMargins(12, 6, 12, 6)
             else:
-                panel.layout().unsetContentsMargins()
+                panel.layout().setContentsMargins(12, 8, 12, 8)
         if self.upload_notice is not None:
             self.upload_notice.setVisible(not compact)
         for key, (heading, details) in self._download_content.items():

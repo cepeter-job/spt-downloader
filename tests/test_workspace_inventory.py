@@ -180,11 +180,13 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     inventory.remember_consolidation_inventory(tmp_path, run, 'synthetic-spt', lambda: None)
     assert inspect().consolidation is not None
     write_index_row(status='OK', receipt='different-receipt')
-    with pytest.raises(ValueError, match='Resume index contradicts'):
-        sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR)
+    with pytest.raises(ValueError, match='Resume index contradicts'), \
+            sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
+        pytest.fail('A mismatched resume receipt must block consolidation')
     write_index_row(status='ERROR', receipt='latest-receipt')
-    with pytest.raises(ValueError, match='Resume index contradicts'):
-        sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR)
+    with pytest.raises(ValueError, match='Resume index contradicts'), \
+            sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
+        pytest.fail('A non-OK resume row must block consolidation')
     latest.unlink()
     assert inspect().consolidation is None
 
