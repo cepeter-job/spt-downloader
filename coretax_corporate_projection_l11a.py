@@ -608,7 +608,7 @@ def project_l11a(form, *, previous, pages, headers, footer_spans, tax_type, loca
             for page_index, page in enumerate(declarations):
                 if (not isinstance(page, dict) or set(page) != {'offset', 'rows', 'total', 'data'}
                         or any(type(page[key]) is not int for key in ('offset', 'rows', 'total'))
-                        or page['offset'] != cursor or page['rows'] not in (10, 25, 50)
+                        or page['offset'] != cursor or page['rows'] not in (10, 25, 50, 100)
                         or not 0 <= page['total'] <= 100000 or not isinstance(page['data'], list)):
                     raise _UnsupportedMetadata('unsupported_corporate_l11a_page')
                 if total is None:

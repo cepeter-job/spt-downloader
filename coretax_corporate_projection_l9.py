@@ -783,7 +783,7 @@ def project_l9_grid(*, index, pages, total, headers, footer_spans, tax_type,
             or locale != 'id-ID' or timezone_name != 'Asia/Jakarta' or not isinstance(labels, dict)):
         raise _UnsupportedMetadata('unverified_corporate_l9_grid_structure')
     if (not isinstance(pages, list) or not 1 <= len(pages) <= 1000
-            or type(page_size) is not int or page_size not in (10, 50)):
+            or type(page_size) is not int or page_size not in (10, 50, 100)):
         raise _UnsupportedMetadata('unsupported_corporate_l9_grid_pages')
     rows, provenance, cursor, source_total = [], [], 0, None
     group = L9_GRIDS[index][0].rsplit('/', 1)[1]

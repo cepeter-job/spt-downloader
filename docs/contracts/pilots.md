@@ -64,7 +64,7 @@ native acquisition.
 Only in owned L3-B API-first CLI experiment, after establishing reviewed L9
 details capability and exact table ownership, reset
 each group's observed read query independently (First=0, then full
-contiguous offsets). Allow only observed Rows=10 or Rows=50 and keep
+contiguous offsets). Allow observed Rows=10, Rows=50 or Rows=100 and keep
 all other fields including GroupType unchanged. Do not edit browser
 storage or infer missing group query. Shared stale offset may yield
 empty response with First >= TotalRecords and First > 0. Admit that
@@ -74,8 +74,13 @@ with same total. Nonempty overflow and changed counts are fatal.
 Reacquire original in-range nonzero page and require byte
 equality. Keep all original packets in custody. Exclude initialization
 from canonical coverage. Preserve historical Rows=10 proofs.
-Require explicit new group_pagination capability for Rows=50
-and initialization dependencies. Final projection checks exact partition,
+Require explicit new group_pagination capability for Rows=50 or Rows=100
+and initialization dependencies. After a verified natural offset-zero
+multi-page seed with Rows=10 or Rows=50, use at most one bounded Rows=100
+First=0 probe with the same guard, deadline, response budget, exact typed
+prefix, total/cardinality, original-byte equality and seed-size fallback
+as the reviewed direct grids; keep adopted or rejected ignored sequences
+in private custody only. Final projection checks exact partition,
 query size, group, dependency receipt/sequence/hash and original
 catalogs. Original-packet adapter revalidates on replay.
 Use 120s shared L9 acquisition budget, 8s request timeout, 4 MiB body,
@@ -89,13 +94,23 @@ six exact online grid endpoints: L10-A, L4 and L11-A tables 1, 2, 3, 5.
 Keep current build/owner/visibility/provider bindings and downstream
 native/held-replay contracts unchanged. Offline L11-A table remains
 primary DTO evidence. Require exactly one original natural POST, exact
-reviewed unfiltered query (10/50 for L10-A/L11-A; reviewed
+reviewed unfiltered query (10/50/100 for L10-A/L11-A; reviewed
 10/25/50/100/250/500 sizes plus selected period's PeriodYear for L4),
 in-range aligned offset, stable total,
 canonical page cardinality, same selected return, owned visible table,
 and same document/locale/timezone. Reuse that page even if last.
 Derive only First for missing offsets. Never dispatch to fix overflow
 seed, change paginator, retry uncertain response or add transport.
+After a verified natural offset-zero multi-page seed smaller than 100,
+send at most one bounded Rows=100 First=0 probe with the same guards,
+budget, exact typed prefix, total/cardinality and original-byte equality;
+adopt only exact matching rows, or retain a readable rejected probe in
+private custody and fall back to the seed-size plan. Non-200 or missing
+packet refuses direct acquisition for whole-record fallback; 401/403,
+declared valid total contradiction even with unsupported shape, and byte
+mismatch are fatal. Exclude ignored seed/probe sequences from canonical
+pages and projection; reject duplicate or unexpected extras. Historical
+10/50 proofs remain readable; no new public output metadata fields.
 Limit each form to 120 s shared across its online grids, 8 s/request,
 4 MiB response, existing attempt limits and min(max_pages,1000).
 Every direct result must match unique original captured response byte

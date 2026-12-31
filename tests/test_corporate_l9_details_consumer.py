@@ -511,6 +511,36 @@ def test_l9_completeness_contiguous_multipage_group_and_rebind(shared_catalog_co
     assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
 
 
+def test_l9_completeness_accepts_original_rows100_pages(shared_catalog_contract):
+    from coretax_l9_pagination import MODE
+    urls = shared_catalog_contract
+    forms, raw = bindings(urls), packets(urls)
+    forms[1]['projection']['group_pagination'] = MODE
+    grid = forms[1]['grids'][0]
+    first = raw[1]['context']
+    for page in grid['pages']:
+        page['request_json'].update(First=0, Rows=100)
+    second_query = {**grid['pages'][0]['request_json'], 'First': 100}
+    grid['pages'].append({'offset': 100, 'request_json': second_query})
+    raw[1] = corpus.packet({'IsSuccessful': True, 'Payload': {'TotalRecords': 102,
+        'Data': [wire_asset(0) for _ in range(100)], 'Index': None}}, first['sequence'],
+        endpoint=first['url'], request=grid['pages'][0]['request_json'])
+    sequence = max(item['context']['sequence'] for item in raw) + 1
+    raw.append(corpus.packet({'IsSuccessful': True, 'Payload': {'TotalRecords': 102,
+        'Data': [wire_asset(0), wire_asset(0)], 'Index': None}}, sequence,
+        endpoint=first['url'], request=second_query))
+    for item in (raw[1], raw[-1]):
+        item['context'].update(frame_url=ROUTE, component_lifetime=lifetime(), clock_interval=clock())
+    result = adapt(urls, forms=forms, raw=raw)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section, _, contract = completeness_parts(result)
+    pages = contract['groups'][0]['pages']
+    assert [page['rows'] for page in pages] == [100, 2]
+    assert [page['offset'] for page in pages] == [0, 100]
+    assert section['tables'][0]['body_row_count'] == 102
+
+
 @pytest.mark.parametrize('main_state', ['present', 'absent', 'null'])
 @pytest.mark.parametrize('flag', [False, corpus.Number('0')], ids=['boolean', 'number'])
 def test_l9_migration_flag_resolves_exact_original_container(shared_catalog_contract, main_state, flag):

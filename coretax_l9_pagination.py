@@ -2,7 +2,7 @@
 from coretax_json import JsonSafetyError, _UnsupportedMetadata, _corporate_integer
 
 MODE = 'observed-group-size-v1'
-SIZES = (10, 50)
+SIZES = (10, 50, 100)
 QUERY_KEYS = {'ReturnSheetRecordId', 'GroupType', 'First', 'Rows', 'SortField',
               'SortOrder', 'Filters', 'LanguageId'}
 

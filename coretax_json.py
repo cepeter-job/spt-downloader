@@ -1812,6 +1812,129 @@ def _corporate_check_catalog_snapshots(ctx, payload, success, reference_kinds, c
         prior.setdefault(ctx['url'], set()).add(fingerprint)
 
 
+def _corporate_ignored_endpoint_query(endpoint, request, selected, record):
+    from coretax_corporate_projection import (_REVIEWED_UNFILTERED_GRID_SIZES,
+                                               _reviewed_unfiltered_grid_query)
+    from coretax_corporate_projection_l4 import (_L4_REVIEWED_GRID_SIZES,
+                                                  _l4_reviewed_query)
+    from coretax_corporate_projection_l9 import L9_GRIDS
+    from coretax_l9_pagination import SIZES as L9_SIZES, valid_query
+
+    if not isinstance(request, dict):
+        return None
+    offset = request.get('First')
+    try:
+        if endpoint == CORPORATE_L4_GRID_URL:
+            period = record.get('source_fields', {}).get('TaxPeriodCode')
+            if not isinstance(period, str) or len(period) != 8:
+                return None
+            canonical = _l4_reviewed_query(request, selected['record_id'], offset, period)
+            return (canonical, _L4_REVIEWED_GRID_SIZES,
+                    lambda query: _l4_reviewed_query(
+                        query, selected['record_id'], query.get('First'), period))
+        if endpoint == CORPORATE_L10A_GRID_URL or endpoint in CORPORATE_L11A_GRID_URLS:
+            canonical = _reviewed_unfiltered_grid_query(
+                request, selected['record_id'], offset,
+                reason='unsupported_corporate_ignored_grid_request')
+            return (canonical, _REVIEWED_UNFILTERED_GRID_SIZES,
+                    lambda query: _reviewed_unfiltered_grid_query(
+                        query, selected['record_id'], query.get('First'),
+                        reason='unsupported_corporate_ignored_grid_request'))
+        if endpoint in {url for _, url in L9_GRIDS}:
+            group = request.get('GroupType')
+            if not isinstance(group, str) or not valid_query(
+                    request, selected['record_id'], group):
+                return None
+            return (request, L9_SIZES,
+                    lambda query: query if valid_query(
+                        query, selected['record_id'], group) else None)
+    except _UnsupportedMetadata:
+        return None
+    return None
+
+
+def _corporate_ignored_alternatives(endpoint, request, selected, record):
+    resolved = _corporate_ignored_endpoint_query(endpoint, request, selected, record)
+    if resolved is None:
+        return ()
+    canonical, sizes, validate = resolved
+    size = canonical['Rows']
+    if size == 100:
+        alternatives = tuple(value for value in sizes if value < 100)
+    elif size < 100:
+        alternatives = (100,) if 100 in sizes else ()
+    else:
+        alternatives = ()
+    result = []
+    for value in alternatives:
+        query = {**canonical, 'First': 0, 'Rows': value}
+        try:
+            if validate(query) is None:
+                continue
+        except _UnsupportedMetadata:
+            continue
+        result.append(query)
+    return tuple(result)
+
+
+def _corporate_ignored_allowlist(observed_forms, selected, record):
+    allowed = {}
+    for form in observed_forms:
+        for state in form.get('grids', []) or []:
+            endpoint = state.get('endpoint')
+            for declaration in state.get('pages', []) or []:
+                request = declaration.get('request_json') if isinstance(declaration, dict) else None
+                for query in _corporate_ignored_alternatives(
+                        endpoint, request, selected, record):
+                    key = (endpoint, _corporate_request_key(query))
+                    base = (endpoint, _corporate_request_key(
+                        {name: value for name, value in query.items()
+                         if name not in ('First', 'Rows')}))
+                    allowed[key] = base
+        for state in form.get('responses', []) or []:
+            endpoint = state.get('endpoint')
+            for request in state.get('requests', []) or []:
+                for query in _corporate_ignored_alternatives(
+                        endpoint, request, selected, record):
+                    key = (endpoint, _corporate_request_key(query))
+                    base = (endpoint, _corporate_request_key(
+                        {name: value for name, value in query.items()
+                         if name not in ('First', 'Rows')}))
+                    allowed[key] = base
+    return allowed
+
+
+def _corporate_take_ignored(base, consumed, ctx):
+    if ctx.get('status') != 200 or base in consumed:
+        return False
+    consumed.add(base)
+    return True
+
+
+def _corporate_check_l4_footer(payload, primary_source):
+    if primary_source is None or not isinstance(payload, dict) \
+            or set(payload) != {'IncomeTax', 'IncomeTaxUsd', 'TaxBase', 'TaxBaseUsd'}:
+        raise _UnsupportedMetadata('unverified_corporate_l4_footer')
+    stored = primary_source[0].get(
+        'ListOfIncomeSubjectToFinalTaxAndNonTaxableObject', {})
+    try:
+        # USD totals have no FormData counterpart; validate numeric JSON
+        # type + finite decimals only.
+        if (type(payload['TaxBaseUsd']) is not _CorporateNumber
+                or type(payload['IncomeTaxUsd']) is not _CorporateNumber):
+            raise _UnsupportedMetadata('unverified_corporate_l4_footer')
+        usd = [Decimal(str(payload['TaxBaseUsd'])),
+               Decimal(str(payload['IncomeTaxUsd']))]
+        if any(not value.is_finite() for value in usd):
+            raise _UnsupportedMetadata('unverified_corporate_l4_footer')
+        if (Decimal(str(payload['TaxBase'])) != Decimal(str(stored['TotalTaxBase']))
+                or Decimal(str(payload['IncomeTax']))
+                != Decimal(str(stored['TotalFinalIncomeTaxPayable']))):
+            raise JsonSafetyError('Corporate L4 footer contradicts stored totals')
+    except (KeyError, TypeError, ValueError, InvalidOperation):
+        raise _UnsupportedMetadata('unverified_corporate_l4_footer') from None
+
+
 def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                            accept_financial_statement=None) -> dict:
     """Pure, source-bound corporate evidence; coverage never grants PDF/run COMPLETE.
@@ -1832,6 +1955,8 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
     primary_source, country_packets, reference_packets, auxiliary_packets = None, {}, {}, {}
     financial_statement = None
     grid_packets = {}
+    ignored_allowlist = _corporate_ignored_allowlist(observed_forms, selected, record)
+    ignored_consumed = set()
     supported_tax = record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
     _corporate_initial_reasons(reasons, supported_tax, selected, observed_forms, paths, primary)
     for item in bodies:
@@ -1849,6 +1974,7 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
         (request, key, binding, is_primary, is_country,
          reference_kinds, is_auxiliary) = _corporate_packet_identity(
             ctx, payload, success, selected, primary, request_bindings, snapshots)
+        ignored_base = ignored_allowlist.get(key)
         _corporate_check_query_snapshot(ctx, payload, success, request, selected, query_counts)
         _corporate_check_catalog_snapshots(ctx, payload, success, reference_kinds, catalog_snapshots)
         try:
@@ -1935,33 +2061,16 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                         _corporate_rows(payload, ('Payload',), rows)
                         state['seen'][key] = {'sha256': ctx['sha256'], 'rows': rows}
                         if state['endpoint'] == CORPORATE_L4_FOOTER_URL:
-                            if primary_source is None or not isinstance(payload, dict) \
-                                    or set(payload) != {'IncomeTax', 'IncomeTaxUsd', 'TaxBase', 'TaxBaseUsd'}:
-                                raise _UnsupportedMetadata('unverified_corporate_l4_footer')
-                            stored = primary_source[0].get(
-                                'ListOfIncomeSubjectToFinalTaxAndNonTaxableObject', {})
-                            try:
-                                # USD totals have no FormData counterpart; validate
-                                # numeric JSON type + finite decimals only.
-                                if (type(payload['TaxBaseUsd']) is not _CorporateNumber
-                                        or type(payload['IncomeTaxUsd']) is not _CorporateNumber):
-                                    raise _UnsupportedMetadata('unverified_corporate_l4_footer')
-                                usd = [Decimal(str(payload['TaxBaseUsd'])),
-                                       Decimal(str(payload['IncomeTaxUsd']))]
-                                if any(not value.is_finite() for value in usd):
-                                    raise _UnsupportedMetadata('unverified_corporate_l4_footer')
-                                if (Decimal(str(payload['TaxBase'])) != Decimal(str(stored['TotalTaxBase']))
-                                        or Decimal(str(payload['IncomeTax']))
-                                        != Decimal(str(stored['TotalFinalIncomeTaxPayable']))):
-                                    raise JsonSafetyError('Corporate L4 footer contradicts stored totals')
-                            except (KeyError, TypeError, ValueError, InvalidOperation):
-                                raise _UnsupportedMetadata('unverified_corporate_l4_footer') from None
+                            _corporate_check_l4_footer(payload, primary_source)
                         if is_auxiliary or (state['section']['name'] == 'L9'
                                 and state['kind'] == 'dependencies'):
                             # Explicit L9 initialization dependencies retain
                             # original empty out-of-range packets for replay;
                             # they never enter generic page coverage.
                             auxiliary_packets[key] = {'payload': payload, 'event': event}
+            elif ignored_base is not None:
+                if not _corporate_take_ignored(ignored_base, ignored_consumed, ctx):
+                    raise _UnsupportedMetadata('unbound_corporate_source_response')
             elif (ctx['url'] == CORPORATE_TIN_LOOKUP_URL and ctx['method'] == 'POST' and ctx['status'] == 400
                   and isinstance(envelope, dict) and envelope.get('IsSuccessful') is False
                   and 'Payload' in envelope and payload is None):

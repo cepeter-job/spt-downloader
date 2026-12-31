@@ -2312,7 +2312,7 @@ class _L9GroupMixin:
         from coretax_corporate_projection_l9 import L9_GRIDS
         from coretax_json import _UnsupportedMetadata
         from coretax_l3b_native import _payload, _reviewed_url
-        from coretax_l9_pagination import valid_query, page_shape, plan
+        from coretax_l9_pagination import valid_query, page_shape
         from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
         label = f"L9/{endpoint.rsplit('/', 1)[-1]}/{group}"
@@ -2390,15 +2390,20 @@ class _L9GroupMixin:
                                table_ordinal=ordinal, page_rows=query['Rows'],
                                l9_pagination_offset=query['First'], total=total)
             gate = 'page_plan'
-            queries = plan(query, total, max_pages)
-            if queries is None or self._seen + len(queries) - (query['First'] == 0) > self._limits['responses']:
-                return None
             js = ('async (doc, spec) => {const same = ' + guard + ';'
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
                   'return same(doc,spec) ? reply : null;}')
+
+            prepared = _l9_group_prepare_plan(
+                self, endpoint, group, query, raw, total, max_pages,
+                self.record_id, initial['sequence'], js, spec, bound,
+                deadline, check_cancel)
+            if prepared is None:
+                return None
+            first_captured, queries, expected = prepared
             for q in queries:
-                if query['First'] == 0 and q == query:
+                if q == first_captured:
                     pages += 1
                     continue
                 gate = 'reset_packet' if q['First'] == 0 else 'page_packet'
@@ -2437,7 +2442,6 @@ class _L9GroupMixin:
             actual = [item['request_json'] for item in _scoped_observations(self)
                       if item['url'] == endpoint and isinstance(item['request_json'], dict)
                       and item['request_json'].get('GroupType') == group]
-            expected = queries + ([query] if query['First'] != 0 else [])
             gate = 'request_inventory'
             if (sorted(json.dumps(q, sort_keys=True) for q in actual)
                     != sorted(json.dumps(q, sort_keys=True) for q in expected)):
@@ -2493,6 +2497,10 @@ def _reviewed_grid_page_total(endpoint, q, raw, expected=None):
     from coretax_l3b_native import _payload
 
     payload = _payload(raw)
+    if expected is not None:
+        declared = _grid_declared_total(payload)
+        if declared is not None and declared != expected:
+            raise JsonSafetyError('Direct grid source total changed within one query')
     if not _active_grid_payload(payload):
         raise _UnsupportedMetadata('unsupported_direct_grid_payload')
     n = _corporate_integer(payload['TotalRecords'])
@@ -2509,8 +2517,226 @@ def _reviewed_grid_page_total(endpoint, q, raw, expected=None):
     return n
 
 
+def _grid_declared_total(payload):
+    """Read one valid declared total without judging the rest of the shape."""
+    from coretax_json import _corporate_integer
+    if not isinstance(payload, dict) or 'TotalRecords' not in payload:
+        return None
+    try:
+        return _corporate_integer(payload['TotalRecords'])
+    except JsonSafetyError:
+        return None
+
+
+def _grid_exact_match(left, right):
+    if type(left) is dict and type(right) is dict:
+        return (left.keys() == right.keys()
+                and all(_grid_exact_match(left[key], right[key]) for key in left))
+    if type(left) is list and type(right) is list:
+        return (len(left) == len(right)
+                and all(_grid_exact_match(a, b) for a, b in zip(left, right)))
+    return type(left) is type(right) and left == right
+
+
+def _grid_probe_sequence(capture, endpoint, query, after):
+    matches = [item['sequence'] for item in _scoped_observations(capture)
+               if item['url'] == endpoint and item['method'] == 'POST'
+               and item['request_json'] == query and item['sequence'] > after
+               and item['status'] == 200]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _grid_rows_prefix_match(probe_rows, seed_rows):
+    return (isinstance(probe_rows, list) and isinstance(seed_rows, list)
+            and len(probe_rows) >= len(seed_rows)
+            and all(_grid_exact_match(probe_rows[index], seed_rows[index])
+                    for index in range(len(seed_rows))))
+
+
+def _note_direct_ignored(capture, endpoint, sequence):
+    if type(sequence) is not int or sequence <= 0:
+        return False
+    ignored = getattr(capture, '_direct_ignored_pages', None)
+    if not isinstance(ignored, dict):
+        ignored = {}
+        setattr(capture, '_direct_ignored_pages', ignored)
+    ignored.setdefault(endpoint, set()).add(sequence)
+    return True
+
+
+def _reviewed_grid_probe_query(endpoint, seed, record_id, total, scope):
+    from coretax_json import CORPORATE_L4_GRID_URL, _UnsupportedMetadata
+
+    if (not isinstance(seed, dict) or seed.get('First') != 0
+            or type(seed.get('Rows')) is not int or not 0 < seed['Rows'] < 100
+            or type(total) is not int or total <= seed.get('Rows')):
+        return None
+    try:
+        if endpoint == CORPORATE_L4_GRID_URL:
+            from coretax_corporate_projection_l4 import _l4_reviewed_query
+            period = '0112' + scope[1]
+            accepted = _l4_reviewed_query(seed, record_id, 0, period)
+            return _l4_reviewed_query(
+                {**accepted, 'First': 0, 'Rows': 100}, record_id, 0, period)
+        from coretax_corporate_projection import _reviewed_unfiltered_grid_query
+        accepted = _reviewed_unfiltered_grid_query(
+            seed, record_id, 0, reason='unsupported_direct_grid_query')
+        return _reviewed_unfiltered_grid_query(
+            {**accepted, 'First': 0, 'Rows': 100}, record_id, 0, size=100,
+            reason='unsupported_direct_grid_query')
+    except _UnsupportedMetadata:
+        return None
+
+
+def _reviewed_grid_probe_matches(probe_raw, seed_raw, probe_query, total, endpoint):
+    from coretax_json import _UnsupportedMetadata
+    from coretax_l3b_native import _payload
+
+    try:
+        _reviewed_grid_page_total(endpoint, probe_query, probe_raw, total)
+        probe_rows = _payload(probe_raw)['Data']
+        seed_rows = _payload(seed_raw)['Data']
+    except _UnsupportedMetadata:
+        return False
+    return _grid_rows_prefix_match(probe_rows, seed_rows)
+
+
+def _l9_group_probe_query(query, record_id, group, total):
+    from coretax_l9_pagination import valid_query
+
+    if (not valid_query(query, record_id, group) or query['First'] != 0
+            or query['Rows'] not in (10, 50)
+            or type(total) is not int or total <= query['Rows']):
+        return None
+    probe = {**query, 'First': 0, 'Rows': 100}
+    return probe if valid_query(probe, record_id, group) else None
+
+
+def _l9_group_probe_matches(probe_raw, seed_raw, probe_query, total):
+    from coretax_json import _UnsupportedMetadata
+    from coretax_l3b_native import _payload
+    from coretax_l9_pagination import page_shape
+
+    try:
+        payload = _payload(probe_raw)
+        declared = _grid_declared_total(payload)
+        if declared is not None and declared != total:
+            raise JsonSafetyError('Corporate L9 group total changed during initialization')
+        page_shape(probe_query, payload, expected_total=total)
+        probe_rows = payload['Data']
+        seed_rows = _payload(seed_raw)['Data']
+    except _UnsupportedMetadata:
+        return False
+    return _grid_rows_prefix_match(probe_rows, seed_rows)
+
+
+def _grid_probe_send(capture, endpoint, query, *, js, spec, bound, deadline,
+                     check_cancel, matches, set_gate=None,
+                     byte_message='Direct grid response contradicts original bytes'):
+    from coretax_portal_request import CORETAX_SESSION_PREFIX
+
+    if callable(set_gate):
+        set_gate('page_size_probe')
+    if not bound() or capture._seen >= capture._limits['responses']:
+        return 'stop', None
+    before = capture._seen
+    remaining = int((deadline - time.monotonic()) * 1000)
+    if remaining <= 0:
+        return 'stop', None
+    reply = capture._component_document.evaluate(js, {**spec, 'origin': ORIGIN,
+        'method': 'POST', 'path': urlparse(endpoint).path, 'body': query,
+        'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+        'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
+    capture._cancel(check_cancel)
+    if isinstance(reply, dict) and reply.get('status') in (401, 403):
+        capture._reason('authorization-rejected')
+        return 'stop', None
+    if (not bound() or not isinstance(reply, dict) or reply.get('status') != 200
+            or not isinstance(reply.get('raw'), str)):
+        return 'stop', None
+    packet = capture._l3b_take_packet(endpoint, query, 'POST',
+        min(deadline, time.monotonic() + 8), check_cancel, after=before)
+    if packet is None:
+        return 'stop', None
+    if packet != reply['raw'].encode('utf-8'):
+        raise JsonSafetyError(byte_message)
+    if matches(packet):
+        return 'adopted', None
+    sequence = _grid_probe_sequence(capture, endpoint, query, before)
+    return ('rejected', sequence) if sequence is not None else ('stop', None)
+
+
+def _reviewed_grid_prepare_plan(capture, endpoint, seed, seed_raw, total, seed_plan,
+                                record_id, scope, seed_sequence, js, spec, bound,
+                                deadline, check_cancel, set_gate=None):
+    probe_query = _reviewed_grid_probe_query(endpoint, seed, record_id, total, scope)
+    if (probe_query is None
+            or capture._seen + len(seed_plan) > capture._limits['responses']):
+        return seed, seed_plan, seed_plan
+    offsets = range(0, max(total, 1), 100)
+    probe_plan = [{**probe_query, 'First': first} for first in offsets]
+    if len(probe_plan) > len(seed_plan):
+        return seed, seed_plan, seed_plan
+    outcome, sequence = _grid_probe_send(
+        capture, endpoint, probe_query,
+        js=js, spec=spec, bound=bound, deadline=deadline, check_cancel=check_cancel,
+        matches=lambda raw: _reviewed_grid_probe_matches(
+            raw, seed_raw, probe_query, total, endpoint),
+        set_gate=set_gate)
+    if outcome == 'stop':
+        return None
+    if outcome == 'adopted':
+        if not _note_direct_ignored(capture, endpoint, seed_sequence):
+            return None
+        return probe_query, probe_plan, [seed, *probe_plan]
+    if sequence is None or not _note_direct_ignored(capture, endpoint, sequence):
+        return None
+    return seed, seed_plan, [seed, probe_query, *seed_plan[1:]]
+
+
+def _l9_group_prepare_plan(capture, endpoint, group, query, seed_raw, total, max_pages,
+                           record_id, seed_sequence, js, spec, bound, deadline,
+                           check_cancel, set_gate=None):
+    from coretax_l9_pagination import plan
+
+    seed_plan = plan(query, total, max_pages)
+    if seed_plan is None:
+        return None
+    natural = query['First'] == 0
+    headroom = len(seed_plan) - (1 if natural else 0)
+    if capture._seen + headroom > capture._limits['responses']:
+        return None
+    if not natural:
+        return None, seed_plan, seed_plan + [query]
+    probe_query = _l9_group_probe_query(query, record_id, group, total)
+    if (probe_query is None
+            or capture._seen + len(seed_plan) > capture._limits['responses']):
+        return query, seed_plan, seed_plan
+    probe_plan = plan(probe_query, total, max_pages)
+    if probe_plan is None or len(probe_plan) > len(seed_plan):
+        return query, seed_plan, seed_plan
+    outcome, sequence = _grid_probe_send(
+        capture, endpoint, probe_query,
+        js=js, spec=spec, bound=bound, deadline=deadline, check_cancel=check_cancel,
+        matches=lambda raw: _l9_group_probe_matches(raw, seed_raw, probe_query, total),
+        set_gate=set_gate,
+        byte_message='Direct L9 group response contradicts original bytes')
+    if outcome == 'stop':
+        return None
+    if outcome == 'adopted':
+        if not _note_direct_ignored(capture, endpoint, seed_sequence):
+            return None
+        return probe_query, probe_plan, [query, *probe_plan]
+    if sequence is None or not _note_direct_ignored(capture, endpoint, sequence):
+        return None
+    return query, seed_plan, [query, probe_query, *seed_plan[1:]]
+
+
 class _ReviewedGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
+
+    def reviewed_grid_ignored_sequences(self, endpoint):
+        return set(getattr(self, '_direct_ignored_pages', {}).get(endpoint, ()))
 
     def acquire_reviewed_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
         """Acquire missing L4/L10-A/L11-A pages from one admitted natural seed.
@@ -2605,17 +2831,23 @@ class _ReviewedGridMixin:
             if (type(max_pages) is not int or not 1 <= len(offsets) <= min(max_pages, 1000)
                     or self._seen + len(offsets)-1 > self._limits['responses']):
                 return False
-            queries = [{**seed, 'First': first} for first in offsets]
-            pages = 1
-            if not _reviewed_grid_progress_or_stop(
-                    self, check_cancel, deadline, progress_label, pages, len(queries)):
-                return False
+            seed_plan = [{**seed, 'First': first} for first in offsets]
             js = ('async (doc, spec) => {const same = ' + guard + ';'
                   'if (!same(doc,spec)) return null;'
                   'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
                   'return same(doc,spec) ? reply : null;}')
+            prepared = _reviewed_grid_prepare_plan(
+                self, endpoint, seed, raw, total, seed_plan, self.record_id,
+                scope, initial['sequence'], js, spec, bound, deadline, check_cancel)
+            if prepared is None:
+                return False
+            first_captured, queries, expected = prepared
+            pages = 1
+            if not _reviewed_grid_progress_or_stop(
+                    self, check_cancel, deadline, progress_label, pages, len(queries)):
+                return False
             for q in queries:
-                if q == seed:
+                if q == first_captured:
                     continue  # Retain original seed exactly once, even when it was the last page.
                 if not bound():
                     return False
@@ -2648,7 +2880,7 @@ class _ReviewedGridMixin:
                 return False
             # No unplanned request or unexplained duplicate earns a binding.
             actual = [item['request_json'] for item in _scoped_observations(self) if item['url'] == endpoint]
-            if sorted(json.dumps(q, sort_keys=True) for q in actual) != sorted(json.dumps(q, sort_keys=True) for q in queries):
+            if sorted(json.dumps(q, sort_keys=True) for q in actual) != sorted(json.dumps(q, sort_keys=True) for q in expected):
                 return False
             complete = True
             return True
@@ -3458,21 +3690,11 @@ def _masa_ppn_probe_query(seed, record_id, total, *, ppn_normal_vat):
 
 
 def _masa_probe_sequence(capture, endpoint, query, after):
-    matches = [item['sequence'] for item in _scoped_observations(capture)
-               if item['url'] == endpoint and item['method'] == 'POST'
-               and item['request_json'] == query and item['sequence'] > after
-               and item['status'] == 200]
-    return matches[0] if len(matches) == 1 else None
+    return _grid_probe_sequence(capture, endpoint, query, after)
 
 
 def _masa_exact_match(left, right):
-    if type(left) is dict and type(right) is dict:
-        return (left.keys() == right.keys()
-                and all(_masa_exact_match(left[key], right[key]) for key in left))
-    if type(left) is list and type(right) is list:
-        return (len(left) == len(right)
-                and all(_masa_exact_match(a, b) for a, b in zip(left, right)))
-    return type(left) is type(right) and left == right
+    return _grid_exact_match(left, right)
 
 
 def _masa_ppn_probe_matches(raw, seed_raw, query, total):
@@ -4121,6 +4343,7 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self._masa_direct_attempt_totals = {}
         self._masa_failed_seeds = {}
         self._masa_ignored_pages = {}
+        self._direct_ignored_pages = {}
         self._masa_seed_reacquire_attempted = set()
         self._masa_consumed_seeds = {}
         self._masa_completed_endpoints = set()

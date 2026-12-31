@@ -75,6 +75,25 @@ def test_tangible_group1_populated_rows_keep_duplicates_and_original_coordinates
     assert original == before
 
 
+def test_l9_rows100_pages_keep_contiguous_offsets_and_original_coordinates():
+    first = asset(0)
+    second = asset(0, RecordId='22222222-2222-4222-8222-222222222222')
+    source = [
+        {'offset': 0, 'rows': 100, 'payload': {
+            'Data': [deepcopy(first) for _ in range(100)],
+            'TotalRecords': Number('102'), 'Index': None}},
+        {'offset': 100, 'rows': 100, 'payload': {
+            'Data': [deepcopy(second), deepcopy(second)],
+            'TotalRecords': Number('102'), 'Index': None}},
+    ]
+    result = project(0, pages=source, total=Number('102'))
+    table = result['table']
+    assert table['body_row_count'] == table['source_total'] == 102
+    assert len(table['rows']) == 103 and table['footer'] == [['TOTAL', '102', '']]
+    assert {entry['page_index'] for entry in result['provenance']
+            if entry['source'] == 'grid'} == {0, 1}
+
+
 @pytest.mark.parametrize('index', [5, 6])
 def test_both_building_groups_use_building_catalog_and_approved_owner(index):
     result = project(index)

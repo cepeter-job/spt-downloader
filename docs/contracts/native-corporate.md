@@ -124,23 +124,54 @@ Corporate Induk v9 control capability accepts one additional exact CIT/MAIN/VEND
 
 ## L10-A observed page-size contract
 
-L10-A's existing reviewed empty and populated native contracts accept only literal integer Rows=10 or Rows=50 from original observed exact query. Use one consistent size for every canonical page; offsets must be aligned, contiguous from zero, and each populated page must contain exactly min(Rows, TotalRecords-First) rows with stable total. Never synthesize 50-row query or relax selected-return, sort, filter, locale, row order, original-response, catalog, lifetime or header gates. Empty still requires one exact first-page response with original null/array evidence. Bind each compact page digest to exact observed grid declaration and its original successful POST provenance event; preserve query and original response sequence, not reconstructed ten-row assumption. Held replay reruns same adapter and final contract; historical ten-row proof shape is unchanged. This change grants no new acquisition or publication authority.
+L10-A's existing reviewed empty and populated native contracts accept literal integer Rows=10, Rows=50 or Rows=100 from original observed exact query. Use one consistent size for every canonical page; offsets must be aligned, contiguous from zero, and each populated page must contain exactly min(Rows, TotalRecords-First) rows with stable total. Never synthesize an unprobed page-size query or relax selected-return, sort, filter, locale, row order, original-response, catalog, lifetime or header gates. Empty still requires one exact first-page response with original null/array evidence. Bind each compact page digest to exact observed grid declaration and its original successful POST provenance event; preserve query and original response sequence, not a reconstructed size assumption. Held replay reruns same adapter and final contract; historical ten-row and fifty-row proof shapes remain readable. Accepted direct-grid `Rows=100` probes are bounded by the separate direct-acquisition rules below; this admission grants no new publication authority.
 
 ## L9 DOM fallback completeness and L11-A observed page-size contract
 
 Verified original L9 response totals are negative completeness evidence even if whole-return native projection later refuses. Reconcile every admitted total by exact reviewed component/group structure (not display ordinal or group sum), and require both DOM total and actual body count. For mismatch attempt at most one bounded owned paginator First or different inspected size option (10/50); never modify browser storage, enable disabled controls, or synthesize DOM values from API. Re-read and accept only matching complete DOM. If still contradictory, keep partial evidence and refuse COMPLETE; missing or duplicate owners also refuse. Recheck old completed corporate DOM checkpoints against held original L9 totals before resume, without changing historical original bytes. Verified zero total may reconcile complete, owned, genuinely empty DOM body without reported paginator total; any explicit contradictory or invalid total still refuses. Playwright recovery errors preserve prior PARTIAL evidence; Stop and safety failures still propagate. No source value is fabricated. Unsupported original shapes do not establish total. Conflicting verified totals retain safety-error authority.
 
-L11-A consumes same exact observed unfiltered query contract as L10-A: only integer Rows=10 or 50, stable per endpoint; every canonical offset aligned and contiguous from zero, exact last-page cardinality, and all original duplicate/custody checks and compact final contract remain. Use original request size in final gate and replay, not hardcoded ten-row assumption. Do not expand endpoints or active request authority. L3-B experimental CLI progress reports verified original pages at first page, each 25-page boundary and final page. UI paginator is not moved to report progress. Counts and integer percent in diagnostics are informational only; 100% acquisition does not authorize publication. Reviewed L4/L10-A/L11-A desktop page events and the single whole-record fallback reset remain presentation-only under the existing attachment pilot; they reuse verified acquisition boundaries and follow [attachment progress](attachment-progress.md), without pilot promotion, new requests, page-size/budget changes or live acceptance claims. L9, Induk catalog acquisition and financial-statement downloads have no reviewed desktop page producer.
+L11-A consumes same exact observed unfiltered query contract as L10-A: integer Rows=10, 50 or 100, stable per endpoint; every canonical offset aligned and contiguous from zero, exact last-page cardinality, and all original duplicate/custody checks and compact final contract remain. L9 group-pagination observed pages likewise admit Rows=10, 50 or 100 with the same exact query, aligned contiguous offsets, exact cardinality and stable total, while historical 10/50 proofs remain readable. Use original request size in final gate and replay, not hardcoded ten-row assumption. Do not expand endpoints or active request authority. L3-B experimental CLI progress reports verified original pages at first page, each 25-page boundary and final page. UI paginator is not moved to report progress. Counts and integer percent in diagnostics are informational only; 100% acquisition does not authorize publication. Reviewed L4/L10-A/L11-A desktop page events and the single whole-record fallback reset remain presentation-only under the existing attachment pilot; they reuse verified acquisition boundaries and follow [attachment progress](attachment-progress.md), without pilot promotion, new requests, page-size/budget changes or live acceptance claims. L9, Induk catalog acquisition and financial-statement downloads have no reviewed desktop page producer.
 
 After the seed page verifies, L3-B uses `_NATIVE_PREFERRED_PAGE_SIZE = 100`
 as its first direct probe and `_NATIVE_FALLBACK_PROBE_SIZES = (50,)` as the
 reviewed fallback; `_NATIVE_PROBE_SIZES` remains exactly `(100, 50)`. It
 adopts a larger size only when the probe keeps the seed rows, the paged total
 and the exact original-packet byte equality; otherwise the reviewed 10-row
-plan stays. This explicit policy applies only to L3-B. L4, L9, L10-A, L11-A,
-Masa and other non-L3-B JSON grids continue to replay their observed seed
-size until a separate capability probe and reviewed contract change authorize
-a larger request. Tail pages carry 50-250 ms of jitter, and after five measured
+plan stays. Reviewed Corporate direct grids L4, L9, L10-A and L11-A now use
+one bounded `Rows=100`, `First=0` probe after a verified natural offset-zero
+seed whose reviewed size is smaller than 100 and whose total is multi-page
+(`TotalRecords > Rows`). Confirm the seed-size plan fits page and response
+budgets first; the probe uses the same owned guard, deadline, response budget,
+locale/timezone, 8-second request, 4 MiB response, and original-byte equality
+gates as the reviewed direct pages. Adopt `Rows=100` only when the probe is
+HTTP 200, its original captured bytes equal the direct reply, its declared
+`TotalRecords` equals the seed total, its canonical `min(100, total)` rows
+match cardinality, and its seeded prefix rows match the seed exactly with
+recursive scalar JSON type and lexical equality while ignoring object-key
+order. On adoption, retain the natural seed packet in private custody, mark
+its sequence ignored, exclude it from canonical page inventory and
+projection, and dispatch contiguous aligned `Rows=100` offsets from zero
+(including the probe and tail requests in the final observed-request set).
+If a readable HTTP 200 probe fails cardinality or exact prefix matching
+without contradicting `TotalRecords`, retain it in original custody, mark
+its sequence ignored, exclude it from canonical page inventory and
+projection, and continue with the verified seed-size plan; the final
+observed-request set includes both the rejected probe and all seed-size
+pages. A probe `401`/`403` is a fatal authorization refusal; non-200 or
+missing-packet probe refusals stop direct acquisition and permit the existing
+whole-record fallback. A `TotalRecords` contradiction from a declared valid
+count, even when the probe payload shape is unsupported, or an original-byte
+mismatch is fatal. Zero-row, single-page, offset-nonzero, and seed sizes of
+100 or larger never probe; L9 stale nonzero-seed initialization dependencies
+remain unchanged. Observer bindings exclude ignored sequences from declared
+canonical pages and responses; the adapter derives a strict same-base
+`First=0` alternate query from canonical declarations, accepts at most one
+ignored packet per endpoint/base only when canonical size 100 allows a smaller
+reviewed size or canonical size below 100 allows 100, keeps it only in
+provenance events, and refuses duplicate, unexpected or ambiguous extras.
+No new production pagination defaults or public output metadata fields follow.
+Masa and other non-L3-B JSON grids keep their own reviewed probe policies.
+Tail pages carry 50-250 ms of jitter, and after five measured
 pages a throughput ETA that cannot fit the remaining capture budget refuses
 the native path early with the `eta_exceeded` gate instead of burning the
 budget. Every in-page read is a read-only POST that the transport may repeat
