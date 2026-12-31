@@ -450,6 +450,41 @@ class DirectPph21Fixture(Pph21Fixture):
             branch_summary=branch_summary,
         )
 
+    def _probe_defect_reply(self, rows, q, total):
+        if self.direct_defect == 'probe-short':
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': rows[:10], 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-prefix':
+            changed = deepcopy(rows[:q['Rows']])
+            changed[0]['GrossIncome'] = 999999
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-prefix-type-num-str':
+            changed = deepcopy(rows[:q['Rows']])
+            changed[0]['GrossIncome'] = str(changed[0]['GrossIncome'])
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-prefix-type-str-num':
+            changed = deepcopy(rows[:q['Rows']])
+            changed[0]['GrossIncome'] = int(changed[0]['GrossIncome'])
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-unsupported-shape':
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': rows[:q['Rows']], 'TotalRecords': total, 'Index': 1}}
+        if self.direct_defect == 'probe-changed-total-bad-shape':
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': 1}}
+        if self.direct_defect == 'probe-unsuccessful':
+            return {'IsSuccessful': False}
+        if self.direct_defect == 'probe-unsuccessful-changed-total':
+            return {'IsSuccessful': False, 'Payload': {
+                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': None}}
+        if self.direct_defect == 'probe-unsuccessful-changed-total-bad-shape':
+            return {'IsSuccessful': False, 'Payload': {
+                'Data': 'unsupported', 'TotalRecords': total + 1, 'Index': 1}}
+        return None
+
     def route(self, route):
         req = route.request
         url = req.url
@@ -458,7 +493,9 @@ class DirectPph21Fixture(Pph21Fixture):
             suffix = url.rsplit('/', 1)[-1].removesuffix('-grid')
             base_row = json.loads(self.source_packets[url])['Payload']['Data'][0]
             total = self.totals[suffix]
-            rows = [{**deepcopy(base_row), 'GrossIncome': 1200 + i} for i in range(total)]
+            rows = [{**deepcopy(base_row), 'GrossIncome': (
+                str(1200 + i) if self.direct_defect == 'probe-prefix-type-str-num'
+                else 1200 + i)} for i in range(total)]
             q = req.post_data_json
             if req.header_value('authorization') is not None:
                 self.direct.append((suffix, q['First']))
@@ -476,6 +513,11 @@ class DirectPph21Fixture(Pph21Fixture):
                         'IsSuccessful': True,
                         'Payload': {'Data': sliced[:-1], 'TotalRecords': total, 'Index': None},
                     }))
+                if q['Rows'] == 100:
+                    probe_reply = self._probe_defect_reply(rows, q, total)
+                    if probe_reply is not None:
+                        return route.fulfill(
+                            content_type='application/json', body=json.dumps(probe_reply))
             return route.fulfill(content_type='application/json', body=json.dumps({
                 'IsSuccessful': True,
                 'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
@@ -1052,10 +1094,18 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
         {**seed, 'Rows': 50}, RECORD, 25, endpoint=endpoint, ppn_normal_vat=False) is None
     assert _masa_probe_query(
         seed, RECORD, 25, endpoint=endpoint, ppn_normal_vat=True) is None
+    pph21_endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
     assert _masa_probe_query(
-        seed, RECORD, 25,
-        endpoint=ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid',
-        ppn_normal_vat=False) is None
+        seed, RECORD, 25, endpoint=pph21_endpoint, ppn_normal_vat=False) == {
+            **seed, 'Rows': 100}
+    assert _masa_probe_query(
+        seed, RECORD, 25, endpoint=pph21_endpoint, ppn_normal_vat=True) is None
+    for unreviewed in (
+        ORIGIN + '/returnsheet/api/loadarticle2126/branchid-summary-grid',
+        ORIGIN + '/returnsheet/api/loadarticle2126/not-reviewed-grid',
+    ):
+        assert _masa_probe_query(
+            seed, RECORD, 25, endpoint=unreviewed, ppn_normal_vat=False) is None
     assert _masa_probe_query(
         seed, RECORD, 25,
         endpoint=ORIGIN + '/returnsheet/api/loadndvat/la2-grid',
@@ -1105,12 +1155,22 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
     assert calls == [(endpoint, probe)]
     assert fake._masa_ignored_pages == {endpoint: {3}}
 
-    monkeypatch.setattr(
-        'coretax_json_capture._masa_probe',
-        lambda *args: pytest.fail('non-Unifikasi/PPN endpoints must not probe'))
-    pph21_endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+    calls.clear()
+    fake._masa_ignored_pages = {}
     assert _masa_prepare_plan(
         fake, pph21_endpoint, seed, seed_raw, 25, 50, False, RECORD, 3,
+        {'table': 'synthetic'}, lambda: True, lambda *args: None,
+        time.monotonic() + 30, None, lambda value: None) == (
+            probe, probe_plan, [seed, *probe_plan])
+    assert calls == [(pph21_endpoint, probe)]
+    assert fake._masa_ignored_pages == {pph21_endpoint: {3}}
+
+    monkeypatch.setattr(
+        'coretax_json_capture._masa_probe',
+        lambda *args: pytest.fail('unreviewed endpoints must not probe'))
+    fake._masa_ignored_pages = {}
+    assert _masa_prepare_plan(
+        fake, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', seed, seed_raw, 25, 50, False, RECORD, 3,
         {'table': 'synthetic'}, lambda: True, lambda *args: None,
         time.monotonic() + 30, None, lambda value: None) == (
             seed, seed_plan, seed_plan)
@@ -1588,15 +1648,337 @@ def test_unifikasi_adopted_probe_replay_reconciles_retained_seed(
         fixture.context.close()
 
 
-def test_pph21_replay_never_exempts_unreviewed_probe_endpoint(monkeypatch):
+def test_pph21_rejected_probe_replay_exempts_reviewed_endpoint(monkeypatch):
     record, bodies, forms, probe = _pph21_probe_rejection_case()
     base = adapt_masa_detail(
         bodies, record=record, scope=SCOPE, observed_forms=forms)
     assert base['eligible'], base['reason']
-    refused = adapt_masa_detail(
-        [*bodies, probe], record=record, scope=SCOPE, observed_forms=forms)
-    assert not refused['eligible']
-    assert 'failed_masa_grid_response' in refused['reason']
+    for packets in ([*bodies, probe], [probe, *bodies]):
+        replayed = adapt_masa_detail(
+            packets, record=record, scope=SCOPE, observed_forms=forms)
+        assert replayed['eligible'] and replayed['sections'] == base['sections']
+
+
+def _pph21_single_target_fixture(browser, *, defect=None, total=115):
+    totals = {name: 0 for name in PPH21_GRIDS}
+    totals['l1a'] = total
+    firsts = {name: 0 for name in PPH21_GRIDS}
+    return DirectPph21Fixture(
+        browser, totals=totals, firsts=firsts, defect=defect)
+
+
+def test_pph21_direct_probe_rows100_multipage_matches_passive_workbook(
+        browser, tmp_path, monkeypatch):
+    pin_pph21(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    direct_dir = tmp_path / 'direct'
+    passive_dir = tmp_path / 'passive'
+    direct_dir.mkdir()
+    passive_dir.mkdir()
+    fixture = _pph21_single_target_fixture(browser, total=115)
+    passive = _pph21_single_target_fixture(browser, total=115)
+    diag_root = tmp_path / 'diag'
+    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+    try:
+        with diagnostics.session(diag_root, 'worker') as log:
+            result, manifest, observed_forms = _run_masa_capture(
+                fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
+            assert log.flush()
+        passive_result, _, _ = _run_masa_capture(
+            passive, PPH21_FRAME, passive_dir, masa_api_first=False)
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert passive_result['detail_source']['used'] == 'json'
+        assert manifest['complete']
+        assert fixture.page.evaluate('window.turnClicks') == 0
+        assert passive.page.evaluate('window.turnClicks') > 0
+        assert fixture.direct == [('l1a', 0), ('l1a', 100)]
+        assert fixture.requests.count((endpoint, 'POST')) == 3
+        binding = next(
+            table for form in observed_forms for table in form['tables']
+            if table['name'] == 'l1a')
+        pages = binding['pages']
+        assert [page['request_json']['Rows'] for page in pages] == [100, 100]
+        assert [page['request_json']['First'] for page in pages] == [0, 100]
+        fixture.record['detail_url'] = PPH21_FRAME
+        held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+        replayed = adapt_masa_detail(
+            held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+        assert result['sections'] == passive_result['sections']
+        direct_book = export_pph21(
+            run_for(result['sections'], key=fixture.record['record_id']), tmp_path / 'xlsx-direct')
+        passive_book = export_pph21(
+            run_for(passive_result['sections'], key=passive.record['record_id']), tmp_path / 'xlsx-passive')
+        try:
+            assert_saved_workbook_parity(direct_book, passive_book)
+        finally:
+            direct_book.close()
+            passive_book.close()
+        events = [row for row in diagnostic_records(diag_root)
+                  if row['event'] == 'pph21.direct_acquisition']
+        event = next(row for row in events if row['total'] == 115)
+        assert event['pages'] == 2
+        assert event['status'] == 'COMPLETE' and event['masa_direct_gate'] == 'verified'
+    finally:
+        fixture.context.close()
+        passive.context.close()
+
+
+@pytest.mark.parametrize('defect', [
+    'probe-short', 'probe-prefix', 'probe-prefix-type-num-str',
+    'probe-prefix-type-str-num', 'probe-unsupported-shape', 'probe-unsuccessful'])
+def test_pph21_direct_probe_rejection_falls_back_to_seed_size(
+        browser, tmp_path, monkeypatch, defect):
+    pin_pph21(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    diag_root = tmp_path / 'diag'
+    direct_dir = tmp_path / 'direct'
+    passive_dir = tmp_path / 'passive'
+    direct_dir.mkdir()
+    passive_dir.mkdir()
+    fixture = _pph21_single_target_fixture(browser, defect=defect, total=25)
+    passive = None
+    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+    try:
+        with diagnostics.session(diag_root, 'worker') as log:
+            result, manifest, observed_forms = _run_masa_capture(
+                fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
+            assert log.flush()
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert manifest['complete']
+        assert fixture.direct == [('l1a', 0), ('l1a', 10), ('l1a', 20)]
+        assert fixture.requests.count((endpoint, 'POST')) == 4
+        assert fixture.page.evaluate('window.turnClicks') == 0
+        binding = next(
+            table for form in observed_forms for table in form['tables']
+            if table['name'] == 'l1a')
+        pages = binding['pages']
+        assert [page['request_json']['Rows'] for page in pages] == [10, 10, 10]
+        assert [page['request_json']['First'] for page in pages] == [0, 10, 20]
+        fixture.record['detail_url'] = PPH21_FRAME
+        held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+        replayed = adapt_masa_detail(
+            held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+        passive = _pph21_single_target_fixture(browser, defect=defect, total=25)
+        passive_result, _, _ = _run_masa_capture(
+            passive, PPH21_FRAME, passive_dir, masa_api_first=False)
+        assert passive_result['detail_source']['used'] == 'json'
+        assert result['sections'] == passive_result['sections']
+        direct_book = export_pph21(
+            run_for(result['sections'], key=fixture.record['record_id']), tmp_path / 'xlsx-direct')
+        passive_book = export_pph21(
+            run_for(passive_result['sections'], key=passive.record['record_id']), tmp_path / 'xlsx-passive')
+        try:
+            assert_saved_workbook_parity(direct_book, passive_book)
+        finally:
+            direct_book.close()
+            passive_book.close()
+        events = [row for row in diagnostic_records(diag_root)
+                  if row['event'] == 'pph21.direct_acquisition']
+        event = next(row for row in events if row['total'] == 25)
+        assert event['pages'] == 3
+        assert event['status'] == 'COMPLETE' and event['masa_direct_gate'] == 'verified'
+    finally:
+        fixture.context.close()
+        if passive is not None:
+            passive.context.close()
+
+
+def _rejected_pph21_probe_capture(browser, tmp_path, monkeypatch):
+    pin_pph21(monkeypatch)
+    fixture = _pph21_single_target_fixture(
+        browser, defect='probe-unsuccessful', total=25)
+    direct_dir = tmp_path / 'direct'
+    direct_dir.mkdir()
+    result, manifest, observed_forms = _run_masa_capture(
+        fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
+    fixture.record['detail_url'] = PPH21_FRAME
+    held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+    return fixture, result, held, observed_forms
+
+
+def test_pph21_rejected_probe_replay_custody_and_canonical_failure(
+        browser, tmp_path, monkeypatch):
+    fixture, result, held, observed_forms = _rejected_pph21_probe_capture(
+        browser, tmp_path, monkeypatch)
+    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+    try:
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert _packet_at_request(held, endpoint, 100, 0)['body'] == b'{"IsSuccessful": false}'
+        for packets in (held, list(reversed(held))):
+            replayed = adapt_masa_detail(
+                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+            assert replayed['eligible'] and replayed['sections'] == result['sections']
+        tampered = _replace_canonical_page(
+            held, endpoint, 10, b'{"IsSuccessful": false}')
+        refused = adapt_masa_detail(
+            tampered, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert not refused['eligible'] and 'failed_masa_grid_response' in refused['reason']
+    finally:
+        fixture.context.close()
+
+
+def test_pph21_rejected_probe_replay_uses_chronology_and_query_identity(
+        browser, tmp_path, monkeypatch):
+    fixture, _result, held, observed_forms = _rejected_pph21_probe_capture(
+        browser, tmp_path, monkeypatch)
+    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+    try:
+        probe_request = _packet_at_request(
+            held, endpoint, 100, 0)['context']['request_json']
+        wrong_type = _replace_probe_packets(
+            held, endpoint, request_json={**probe_request, 'SortOrder': True})
+        refused_type = adapt_masa_detail(
+            list(reversed(wrong_type)), record=fixture.record,
+            scope=SCOPE, observed_forms=observed_forms)
+        assert not refused_type['eligible']
+        assert 'failed_masa_grid_response' in refused_type['reason']
+
+        late_sequence = max(item['context']['sequence'] for item in held) + 20
+        late = _replace_probe_packets(held, endpoint, sequence=late_sequence)
+        refused_late = adapt_masa_detail(
+            list(reversed(late)), record=fixture.record,
+            scope=SCOPE, observed_forms=observed_forms)
+        assert not refused_late['eligible']
+        assert 'failed_masa_grid_response' in refused_late['reason']
+
+        duplicate_held, duplicate_forms = _duplicate_seed_packets(
+            held, observed_forms, endpoint)
+        refused_duplicate = adapt_masa_detail(
+            list(reversed(duplicate_held)), record=fixture.record,
+            scope=SCOPE, observed_forms=duplicate_forms)
+        assert not refused_duplicate['eligible']
+        assert 'failed_masa_grid_response' in refused_duplicate['reason']
+    finally:
+        fixture.context.close()
+
+
+def test_pph21_extra_probe_replay_total_validation_controls(
+        browser, tmp_path, monkeypatch):
+    fixture, result, held, observed_forms = _rejected_pph21_probe_capture(
+        browser, tmp_path, monkeypatch)
+    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+    try:
+        same_total = json.dumps({
+            'IsSuccessful': True,
+            'Payload': {'Data': [], 'TotalRecords': 25, 'Index': 1},
+        }).encode()
+        accepted = adapt_masa_detail(
+            list(reversed(_replace_probe_packets(held, endpoint, body=same_total))),
+            record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert accepted['eligible'] and accepted['sections'] == result['sections']
+
+        changed_total = json.dumps({
+            'IsSuccessful': True,
+            'Payload': {'Data': [], 'TotalRecords': 26, 'Index': 1},
+        }).encode()
+        with pytest.raises(JsonSafetyError):
+            adapt_masa_detail(
+                list(reversed(_replace_probe_packets(held, endpoint, body=changed_total))),
+                record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+    finally:
+        fixture.context.close()
+
+
+def _adopted_pph21_rows100_capture(browser, tmp_path, monkeypatch):
+    pin_pph21(monkeypatch)
+    fixture = _pph21_single_target_fixture(browser, total=115)
+    direct_dir = tmp_path / 'adopted'
+    direct_dir.mkdir()
+    result, manifest, observed_forms = _run_masa_capture(
+        fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
+    fixture.record['detail_url'] = PPH21_FRAME
+    held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+    return fixture, result, held, observed_forms
+
+
+def test_pph21_adopted_probe_replay_reconciles_retained_seed(
+        browser, tmp_path, monkeypatch):
+    fixture, result, held, observed_forms = _adopted_pph21_rows100_capture(
+        browser, tmp_path, monkeypatch)
+    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+    try:
+        seed = _packet_at_request(held, endpoint, 10, 0)
+        assert json.loads(seed['body'])['Payload']['TotalRecords'] == 115
+        for packets in (held, list(reversed(held))):
+            replayed = adapt_masa_detail(
+                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+            assert replayed['eligible'] and replayed['sections'] == result['sections']
+
+        natural = [item for item in held if item is not seed]
+        natural_replay = adapt_masa_detail(
+            natural, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert natural_replay['eligible'] and natural_replay['sections'] == result['sections']
+
+        changed = json.loads(seed['body'])
+        changed['Payload']['TotalRecords'] = 116
+        changed_packets = _replace_grid_request_body(
+            held, endpoint, 10, 0, json.dumps(changed).encode())
+        for packets in (changed_packets, list(reversed(changed_packets))):
+            with pytest.raises(JsonSafetyError):
+                adapt_masa_detail(
+                    packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+
+        typed = json.loads(seed['body'])
+        typed_row = typed['Payload']['Data'][0]
+        typed_row['GrossIncome'] = str(typed_row['GrossIncome'])
+        typed_packets = _replace_grid_request_body(
+            held, endpoint, 10, 0, json.dumps(typed).encode())
+        for packets in (typed_packets, list(reversed(typed_packets))):
+            refused = adapt_masa_detail(
+                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+            assert not refused['eligible']
+            assert 'unbound_masa_source_response' in refused['reason']
+    finally:
+        fixture.context.close()
+
+
+@pytest.mark.parametrize('defect', [
+    'probe-unsuccessful-changed-total',
+    'probe-unsuccessful-changed-total-bad-shape',
+])
+def test_pph21_unsuccessful_probe_changed_total_is_fatal(
+        browser, tmp_path, monkeypatch, defect):
+    pin_pph21(monkeypatch)
+    fixture = _pph21_single_target_fixture(browser, defect=defect, total=25)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='pph21') as capture:
+            fixture.page.goto(PPH21_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            with pytest.raises(JsonSafetyError):
+                pph21_observer.observe_pph21_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            assert fixture.direct == [('l1a', 0)]
+    finally:
+        fixture.context.close()
+
+
+@pytest.mark.parametrize('defect', ['auth', 'probe-changed-total-bad-shape'])
+def test_pph21_probe_auth_and_changed_total_with_bad_shape_are_fatal(
+        browser, tmp_path, monkeypatch, defect):
+    pin_pph21(monkeypatch)
+    fixture = _pph21_single_target_fixture(browser, defect=defect, total=25)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='pph21') as capture:
+            fixture.page.goto(PPH21_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            with pytest.raises(JsonSafetyError):
+                pph21_observer.observe_pph21_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            assert fixture.direct == [('l1a', 0)]
+    finally:
+        fixture.context.close()
 
 
 @pytest.mark.parametrize('defect', [
@@ -2115,10 +2497,10 @@ def test_pph21_direct_binds_each_group_and_matches_passive_workbook(
         assert fixture.page.evaluate('window.forbiddenClicks') == 0
         assert fixture.unexpected == []
         assert fixture.direct == [
-            ('l1a', 10), ('l1a', 20),
+            ('l1a', 0),
             ('l1b-bpa2', 0),
             ('l2-bpa2', 0),
-            ('l3-bp21', 10),
+            ('l3-bp21', 0),
             ('l3-bp26', 0),
         ]
         # Induk prefill (onManualClick=false) and optional Branch ID Summary stay untouched.
@@ -2164,9 +2546,8 @@ def test_pph21_old_projected_page_local_checkpoint_reused_without_reprojection(
             fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
         assert result['capture_complete'] and result['detail_source']['used'] == 'json'
         assert manifest['complete']
-        # l1a total 25 over reviewed 10-row pages: active direct acquisition
-        # fetches the second and third pages at First=10 and First=20.
-        assert ('l1a', 10) in fixture.direct and ('l1a', 20) in fixture.direct
+        # l1a total 25 adopts the reviewed Rows=100 probe at First=0.
+        assert ('l1a', 0) in fixture.direct and ('l1a', 10) not in fixture.direct
         l1a = next(t for s in result['sections']
                    for t in s.get('tables', []) if t.get('name') == 'l1a')
         assert l1a['body_row_count'] == 25

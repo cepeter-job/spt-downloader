@@ -3716,12 +3716,23 @@ def _masa_plan(capture, seed, total, page_size, max_pages, *, extra=0):
 
 
 def _masa_probe_query(seed, record_id, total, *, endpoint, ppn_normal_vat=False):
-    prefix = ('/returnsheet/api/loadndvat/' if ppn_normal_vat
-              else '/returnsheet/api/loadwtr/')
-    if (not isinstance(endpoint, str)
-            or not endpoint.startswith(ORIGIN + prefix)
-            or not endpoint.endswith('-grid')
-            or seed.get('First') != 0
+    base = ORIGIN + '/returnsheet/api/'
+    if not isinstance(endpoint, str) or not endpoint.endswith('-grid'):
+        return None
+    if ppn_normal_vat:
+        if not endpoint.startswith(base + 'loadndvat/'):
+            return None
+    elif endpoint.startswith(base + 'loadwtr/'):
+        pass
+    elif endpoint.startswith(base + 'loadarticle2126/'):
+        from coretax_pph21_json_bindings import GRID_COLUMNS
+
+        suffix = endpoint[len(base + 'loadarticle2126/'):-len('-grid')]
+        if suffix not in GRID_COLUMNS:
+            return None
+    else:
+        return None
+    if (seed.get('First') != 0
             or seed.get('Rows') != 10
             or type(total) is not int
             or total <= seed.get('Rows', 0)):

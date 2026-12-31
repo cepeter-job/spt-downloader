@@ -606,6 +606,10 @@ def adapt_masa_detail(bodies, *, record, scope, observed_forms):
         for kind, forms in FORMS.items() if kind in ('PPN', 'PPh Unifikasi')
         for _, roles in forms.values() for _, suffix in roles
     }
+    probe_paths.update(
+        '/returnsheet/api/loadarticle2126/' + suffix + '-grid'
+        for suffix in GRID_COLUMNS
+    )
     observed_grids = _observed_grid_inventory(observed_forms, probe_paths)
     exempted_probe_endpoints = set()
     attempt, total_bytes = None, 0
