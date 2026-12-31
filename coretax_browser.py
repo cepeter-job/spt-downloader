@@ -336,7 +336,7 @@ TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected}) => {
  const label=owner.querySelector('.p-paginator-rpp-options .p-dropdown-label');
  if(!label || label.innerText.trim()!==selected)
    throw new Error('Pilot page size changed before initial snapshot');
- return (CAPTURE_TABLE)(table);
+ return {data:(CAPTURE_TABLE)(table), href:document.location.href};
 }'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS).replace('CAPTURE_TABLE', TABLE_JS)
 
 
@@ -362,7 +362,7 @@ TABLE_PINNED_INITIAL_JS = r'''(table, {owner, cap, require_picker}) => {
    if(!text || !/^[0-9]+$/.test(text) || Number(text)>cap)
      throw new Error('Pinned page size exceeds caller cap before initial snapshot');
  }
- return (CAPTURE_TABLE)(table);
+ return {data:(CAPTURE_TABLE)(table), href:document.location.href};
 }'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS).replace('CAPTURE_TABLE', TABLE_JS)
 
 
@@ -451,11 +451,14 @@ NATIVE_PAGINATOR_CLICK_JS = r'''(owner, {selector, marker}) => {
 }'''.replace('OWNED_CLICK', '(' + PAGINATOR_CLICK_JS + ')')
 
 
-# Private remote object only: no page globals, persistent state or hashed rows.
-# A pinned cursor keeps the inspected table handle; the owner check verifies
-# that same handle rather than resolving a possibly replaced table again.
-TABLE_CURSOR_INIT_JS = r'''(owner, table) => {
+# The cursor takes its expected route from the detail snapshot that first
+# trusted this table, never from the live document after the initial read.
+# A route that already changed before cursor creation is kept as the expected
+# route, so the first owner check refuses before any click. Direct cursor
+# callers pass only the owner, which keeps the live document route.
+TABLE_CURSOR_INIT_JS = r'''(owner, options) => {
  const ownerTag='p-table', datatable='.p-datatable';
+ const {table=null, href=null}=options || {};
  if(table && (!table.isConnected ||
     (table.closest(ownerTag)||table.closest(datatable)||table.parentElement)!==owner))
    throw new Error('Pinned table detached or owner changed before cursor init');
@@ -463,7 +466,7 @@ TABLE_CURSOR_INIT_JS = r'''(owner, table) => {
   owner,
   pinned:Boolean(table),
   table:table || null,
-  document:owner.ownerDocument, href:owner.ownerDocument.location.href,
+  document:owner.ownerDocument, href:href || owner.ownerDocument.location.href,
   created:performance.now(), deadline:null, seen:new Set(), pending:null
  };
 }'''
@@ -897,7 +900,10 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
             raise _DeadlineExpired()
 
     check()
-    if _table_reports_no_rows(container, check):
+    # An empty grid still has to honour the caller's cap when it can: a
+    # supported bounded option is selected so the pinned guard can accept the
+    # empty result. Inventory callers keep their original early return.
+    if _table_reports_no_rows(container, check) and not enforce_cap:
         return False
     trigger = container.query_selector('.p-paginator .p-dropdown-trigger')
     check()
@@ -1578,11 +1584,19 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
             pilot_absence_proved, pilot_selected, picker_present, handle)
 
 
+def _unwrap_pinned_initial(result):
+    """Split the pinned initial snapshot from its atomically read route."""
+    if isinstance(result, dict) and 'data' in result and 'rows' not in result:
+        return result['data'], result.get('href')
+    return result, None
+
+
 def _capture_table_initial(table, container_handle, ordinal, max_page_size,
                            passive_rpc_slots, pilot_absence_proved, pilot_selected,
                            check_cancel, pin_ownership=False, require_picker=False,
                            table_handle=None):
     first_read_started = _diagnostic_clock()
+    href = None
     with _timed_existing_rpc('initial_snapshot', ordinal, max_page_size,
                              passive_rpc_slots):
         if pin_ownership and table_handle is not None:
@@ -1594,13 +1608,16 @@ def _capture_table_initial(table, container_handle, ordinal, max_page_size,
                 args = {'owner': container_handle, 'cap': max_page_size,
                         'require_picker': require_picker}
                 result = table_handle.evaluate(TABLE_PINNED_INITIAL_JS, args)
+            result, href = _unwrap_pinned_initial(result)
         elif pilot_absence_proved:
             result = table.evaluate(TABLE_PILOT_INITIAL_JS,
                                     {'owner': container_handle, 'selected': pilot_selected})
+            result, href = _unwrap_pinned_initial(result)
         elif pin_ownership:
             result = table.evaluate(TABLE_PINNED_INITIAL_JS,
                                     {'owner': container_handle, 'cap': max_page_size,
                                      'require_picker': require_picker})
+            result, href = _unwrap_pinned_initial(result)
         else:
             result = table.evaluate(TABLE_JS)
     # Like advanced snapshots, an initial snapshot returned after Stop is
@@ -1610,7 +1627,7 @@ def _capture_table_initial(table, container_handle, ordinal, max_page_size,
     diagnostics.record('table.page_timing', table_page_stage='initial',
                        pages=1, page_rows=len(result['rows']), page_size_cap=max_page_size,
                        duration_ms=first_read_ms, table_dom_ms=first_read_ms)
-    return result, first_read_ms
+    return result, first_read_ms, href
 
 
 def _table_expire(result, stage):
@@ -2045,7 +2062,8 @@ def _finalize_table_result(result, container_handle, capture_deadline, check_can
 
 def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_size,
                                   passive_rpc_slots, resources, capture_deadline, check_cancel,
-                                  *, pin_ownership=False, table=None, table_handle=None):
+                                  *, pin_ownership=False, table=None, table_handle=None,
+                                  href=None):
     cursor = None
     cursor_started = 0.0
     if (max_page_size >= 250 or pin_ownership) and result['complete']:
@@ -2063,7 +2081,7 @@ def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_si
         with _timed_existing_rpc('cursor_init', ordinal, max_page_size,
                                  passive_rpc_slots):
             cursor = container_handle.evaluate_handle(
-                TABLE_CURSOR_INIT_JS, pinned_table)
+                TABLE_CURSOR_INIT_JS, {'table': pinned_table, 'href': href})
         resources.callback(_dispose_table_handle, cursor)
         # Creation is itself a synchronous RPC that can overrun. The renderer
         # deadline is mapped from the instant the cursor actually exists, not
@@ -2138,7 +2156,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
      pilot_absence_proved, pilot_selected, picker_present, table_handle) = prepared
     capture_deadline = min(capture_ceiling,
                            time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
-    result, first_read_ms = _capture_table_initial(
+    result, first_read_ms, initial_href = _capture_table_initial(
         table, container_handle, ordinal, max_page_size, passive_rpc_slots,
         pilot_absence_proved, pilot_selected, check_cancel, pin_ownership=pin_ownership,
         require_picker=picker_present, table_handle=table_handle)
@@ -2152,7 +2170,7 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     cursor, cursor_started = _capture_table_prepare_cursor(
         container_handle, result, ordinal, max_page_size, passive_rpc_slots,
         resources, capture_deadline, check_cancel, pin_ownership=pin_ownership,
-        table=table, table_handle=table_handle)
+        table=table, table_handle=table_handle, href=initial_href)
     _capture_table_notify_progress(result, on_page_progress, check_cancel)
     while True:
         _check_cancel(check_cancel)

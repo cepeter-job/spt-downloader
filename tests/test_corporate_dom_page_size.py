@@ -446,6 +446,55 @@ def test_detail_static_sibling_without_pagination_keeps_rows(page):
     assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(101)] + [['TOTAL', '0']]
 
 
+def test_detail_route_change_after_initial_read_refuses_before_next(page, monkeypatch):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        const next = document.querySelector('.p-paginator-next');
+        next.disabled = false;
+        next.onclick = () => {
+            moves++;
+            const rows = document.querySelector('tbody');
+            rows.innerHTML = '<tr><td>B1</td><td>0</td></tr>';
+            next.disabled = true;
+            document.querySelector('.p-paginator-current').textContent = 'Showing 1 of 51 entries';
+        };
+    }""")
+    original_initial = driver._capture_table_initial
+
+    def switch_route_after_initial(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("""() => {
+            history.replaceState({}, '', '#other-return');
+            document.querySelector('tbody').innerHTML =
+                Array.from({length: 50}, (_, i) =>
+                    '<tr><td>' + String(Math.floor(i / 2) + 1) + '</td><td>0</td></tr>').join('');
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_capture_table_initial', switch_route_after_initial)
+    table = captured_table(capture(page))
+    assert not table['complete']
+    assert table['warning'] == 'Table ownership or uniqueness changed during pagination'
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 50
+    assert table['source_total'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(50)] + [['TOTAL', '0']]
+    assert page.evaluate('moves') == 0
+
+
+def test_detail_empty_grid_selects_supported_cap_and_keeps_footer(page):
+    fixture(page, total=0, sizes=(10, 50, 100), selected=100)
+    table = captured_table(capture(page))
+    assert table['complete']
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 0
+    assert table['source_total'] == 0
+    assert table['rows'] == [['TOTAL', '0']]
+    assert table['footer'] == [['TOTAL', '0']]
+    assert page.evaluate('({sizeChanges,moves,size})') == {
+        'sizeChanges': [50], 'moves': 0, 'size': 50}
+
+
 def test_detail_first_reset_redraw_at_500_fails_closed_before_initial_snapshot(page):
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     page.evaluate("""() => {
