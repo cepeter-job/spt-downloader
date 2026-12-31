@@ -41,13 +41,14 @@ _ERRORS = frozenset({
 
 
 class _AuditLayout:
-    def __init__(self, parent, year, catalog_loader, select_case, start, stop):
+    def __init__(self, parent, scope, catalog_loader, resolve_case, start, stop):
         super().__init__(parent)
         self.setWindowTitle(copy_text('tools.audit_program'))
         self.resize(1060, 720)
         self._catalog_loader = catalog_loader
         self._catalog = self._draft_catalog = catalog_loader()
-        self._select_case, self._start, self._stop = select_case, start, stop
+        self.scope = scope
+        self._resolve_case, self._start, self._stop = resolve_case, start, stop
         self._state = AuditProgramEditorState()
         self._provenance = None
         self._staged = None
@@ -65,7 +66,7 @@ class _AuditLayout:
         self._populate(AuditDraft(
             document_version=self._catalog['document_versions']['Normal'],
             purpose=self._catalog['audit_purposes']['COMPLIANCE'],
-            period_start=f'{year}-01', period_end=f'{year}-12',
+            period_start=f'{scope.year}-01', period_end=f'{scope.year}-12',
             working_papers=tuple(self._catalog['working_papers'].values()),
         ))
         self._apply_state()
@@ -154,12 +155,13 @@ class _AuditLayout:
 
     def _case_page(self):
         page = self._page('case')
+        scope = self.scope
+        self.scope_summary = plain_label(f'{scope.case.name} · {scope.year}')
+        page.addWidget(self.scope_summary)
+        page.addWidget(plain_label(f'NPWP {scope.npwp} · {scope.case_number}'))
         form = self._form(page)
-        self.case_picker_button = action_button('wp_picker.title', self._pick_case)
-        self.case_picker_button.setAutoDefault(False)
-        page.addWidget(self.case_picker_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.case_fields = {}
-        for key in ('case_url', 'document_version', 'purpose', 'period_start', 'period_end'):
+        for key in ('document_version', 'purpose', 'period_start', 'period_end'):
             widget = combo((), '', editable=True) if key == 'purpose' else QLineEdit(readOnly=True)
             self.case_fields[key] = add_field(form, f'audit_program.field.{key}', widget)
         page.addStretch()
@@ -212,7 +214,6 @@ class _AuditRows:
         if not state.live_loaded:
             self.sections.setCurrentRow(0)
         self.sections.setEnabled(state.live_loaded and not busy)
-        self.case_picker_button.setEnabled(not busy)
         self.case_fields['purpose'].setEnabled(state.live_loaded and not (busy or state.recovery))
 
     def _populate(self, draft):
@@ -557,15 +558,13 @@ class _AuditLiveLoad:
         self.status.setText(message)
         self._apply_state()
 
-    def _pick_case(self):
-        if self._state.action_allowed('load_live') and not self._selecting_case:
-            self._select_case()
-
     def _load_live(self):
+        if not self._state.action_allowed('load_live') or self._selecting_case:
+            return
         if self._draft.case_url:
             self.apply_case_selection({'url': self._draft.case_url})
         else:
-            self._pick_case()
+            self._resolve_case()
 
     def apply_case_selection(self, option):
         if not self._state.action_allowed('load_live') or self._selecting_case:
@@ -582,7 +581,6 @@ class _AuditLiveLoad:
             if url != self._draft.case_url:
                 self._attachment_label = ''
                 self._invalidate_loaded()
-            self.case_fields['case_url'].setText(url)
             self._draft = replace(self._draft, case_url=url)
             self._load_case_url = url
             self._staged = None

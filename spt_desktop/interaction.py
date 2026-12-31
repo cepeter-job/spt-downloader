@@ -28,6 +28,7 @@ START_FRAME_LIMIT = 32768
 MY_CASE_PAGE_LIMIT = 50
 MY_CASE_PAGE_SIZE = 10
 AUDIT_PROGRAM_CASE_PATH = '/case-management/id-ID/case-routing/'
+AUDIT_PROGRAM_CASE_STEP = 'Create Audit Program'
 MY_CASE_PICKER_ROUTES = {
     'audit_program': CORETAX_ORIGIN + AUDIT_PROGRAM_CASE_PATH,
     'kkp': CORETAX_ORIGIN + KKP_CASE_PATH,
@@ -191,11 +192,16 @@ def validate_my_case_row(row):
 
 def _validate_case_picker_rows(rows, selection):
     route = re.compile(re.escape(MY_CASE_PICKER_ROUTES[selection]) + GUID)
+    fields = {'url', 'taxpayer_name', 'tax_year', 'case_number'}
+    if selection == 'audit_program':
+        fields.add('npwp')
     for item in rows:
         if (not isinstance(item, dict)
-                or set(item) != {'url', 'taxpayer_name', 'tax_year', 'case_number'}
+                or set(item) != fields
                 or not isinstance(item['url'], str)
                 or not route.fullmatch(item['url'])
+                or (selection == 'audit_program'
+                    and (not isinstance(item['npwp'], str) or not re.fullmatch(r'[0-9]{16}', item['npwp'])))
                 or not _valid_my_case_display(item['taxpayer_name'], item['tax_year'], item['case_number'])):
             raise ValueError('Invalid case picker row')
     if (len({item['url'] for item in rows}) != len(rows)

@@ -22,6 +22,7 @@ EDITORS = (
 _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
 _WIDE_WIDTH = 800
 _WIDE_HEIGHT = 640
+_NORMAL_WIDTH = 960
 _LAYOUT_STYLE = """
 QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
     background: #f4f6f9;
@@ -222,17 +223,16 @@ class _WorkspaceLayout:
                 panel.layout().setContentsMargins(8, 4, 8, 4)
             else:
                 panel.layout().unsetContentsMargins()
-        for key, (header, title, details) in self._download_content.items():
+        for key, (heading, details) in self._download_content.items():
             card = self.download_cards[key].layout()
             button = self.tool_buttons[key]
             card.setContentsMargins(*card_margins)
-            title.setVisible(not compact)
             details.setVisible(not compact)
             if compact:
                 card.removeWidget(button)
-                header.addWidget(button, 0, 0, Qt.AlignmentFlag.AlignLeft)
+                heading.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
             else:
-                header.removeWidget(button)
+                heading.removeWidget(button)
                 card.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
 
     def show_fitted(self):
@@ -241,13 +241,19 @@ class _WorkspaceLayout:
         frame = self.windowHandle().frameMargins()
         frame_width = frame.left() + frame.right()
         frame_height = frame.top() + frame.bottom()
-        width = min(_WIDE_WIDTH, area.width() - frame_width)
-        height_limit = min(_WIDE_HEIGHT - 1, area.height() - frame_height)
+        width = min(_NORMAL_WIDTH, area.width() - frame_width)
+        height_limit = area.height() - frame_height
+        if width < _WIDE_WIDTH:
+            height_limit = min(height_limit, _WIDE_HEIGHT - 1)
         self._reflow(width, height_limit)
         self.resize(width, height_limit)
         self.move(area.x(), area.y())
         self.show()
         QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
+        if not self._compact_layout and self.scroll.verticalScrollBar().maximum():
+            height_limit = _WIDE_HEIGHT - 1
+            self.resize(width, height_limit)
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
         self._trim_startup_height(height_limit)
         self.move(area.x() + max(0, (area.width() - self.width() - frame_width) // 2),
                   area.y() + max(0, (area.height() - self.height() - frame_height) // 2))
@@ -261,7 +267,8 @@ class _WorkspaceLayout:
         needed = max(content.sizeHint().height(), content.heightForWidth(viewport.width()))
         spare = viewport.height() - needed
         if spare > 0:
-            self.resize(self.width(), self.height() - spare)
+            minimum = 0 if self._compact_layout else _WIDE_HEIGHT
+            self.resize(self.width(), max(minimum, self.height() - spare))
             QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
             if scrollbar.maximum():
                 self.resize(self.width(), height_limit)
@@ -281,17 +288,19 @@ class _WorkspaceTools:
             card = _panel('download')
             content = QVBoxLayout(card)
             content.setContentsMargins(14, 12, 14, 12)
-            header = QGridLayout()
+            header = QHBoxLayout()
+            heading = QVBoxLayout()
+            heading.setSpacing(2)
             title = _layout_label(caption, 'heading')
             font = title.font()
             font.setPointSizeF(font.pointSizeF() + 2)
             title.setFont(font)
-            header.addWidget(title, 0, 0)
+            heading.addWidget(title)
+            header.addLayout(heading, 1)
             badge = plain_label()
             badge.setProperty('role', 'resultStatus')
             badge.setMaximumWidth(152)
-            header.addWidget(badge, 0, 1, Qt.AlignmentFlag.AlignRight)
-            header.setColumnStretch(0, 1)
+            header.addWidget(badge, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             content.addLayout(header)
             details = QWidget()
             detail_layout = QVBoxLayout(details)
@@ -308,7 +317,7 @@ class _WorkspaceTools:
             self.badges[key] = badge
             self.download_cards[key] = card
             self.tool_buttons[key] = button
-            self._download_content[key] = (header, title, details)
+            self._download_content[key] = (heading, details)
             row, column = divmod(index, 2)
             cards.addWidget(card, row, column)
         if self.tool_buttons:
@@ -412,7 +421,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._build_layout()
         self.invalidate_results()
         self.set_job_state(active=False, scoped=False, stopping=False)
-        self.resize(960, 640)
+        self.resize(_NORMAL_WIDTH, _WIDE_HEIGHT)
 
     def resizeEvent(self, event):
         self._reflow(event.size().width(), event.size().height())

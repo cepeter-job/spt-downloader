@@ -105,11 +105,14 @@ def test_picker_projects_only_eligible_cases_to_the_requested_route(selection, r
     assert result["partial"] is False
     assert enriched == numbers
     assert [item["case_number"] for item in result["rows"]] == numbers
-    assert result["rows"][0] == {
+    expected = {
         "url": f"https://coretax.intranet.pajak.go.id/case-management/id-ID/{route}/"
                "AB111111-2222-4333-8444-000000000001",
         "taxpayer_name": "Synthetic Taxpayer", "tax_year": "2025", "case_number": "TEST-001",
     }
+    if selection == "audit_program":
+        expected["npwp"] = audit["MainTaxpayerTIN"]
+    assert result["rows"][0] == expected
 
 
 def test_audit_picker_does_not_report_incomplete_scan_as_empty():
@@ -933,7 +936,7 @@ def test_private_picker_result_cannot_be_used_by_the_other_generator(tmp_path):
     result = {"partial": False, "rows": [{
         "url": ("https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/"
                 "11111111-2222-4333-8444-000000000001"),
-        "taxpayer_name": "Synthetic", "tax_year": "", "case_number": "TEST-001",
+        "taxpayer_name": "Synthetic", "tax_year": "", "case_number": "TEST-001", "npwp": "0000000000000001",
     }]}
     write_my_cases_result(folder, job_id, result, selection="audit_program")
     with pytest.raises(ValueError, match="Invalid case picker row"):

@@ -38,8 +38,9 @@ selected Coretax case and tax year. **Coretax KKP Generator** uses its own case
 and period fields. **Download KKP EWS** and **Upload KKP EWS** ask the operator
 to select a matching case from the EWS My Task list. The uploader also asks
 for a folder and requires private confirmation showing the verified taxpayer,
-tax year, and file list before any POST. **Audit Program Generator** opens
-its editor.
+tax year, and file list before any POST. **Audit Program Generator** uses the
+case and tax year selected in the main workspace, as described in the
+[Audit Program contract](audit-program.md#live-form-load).
 **Unduh MPN** uses the scoped-only acquisition described in the
 [MPN contract](mpn.md) for that year.
 **Merge Sedotan SPT** takes a local download folder and a new workbook destination.
@@ -219,17 +220,19 @@ lets the operator start a fresh refresh. The diagnostic records only a fixed
 reason and request categories, without the authorization URL or response body.
 
 The native Design B workspace places its four download cards beside **Folder
-hasil** at reference widths. The normal startup window uses a compact layout
-and fits its content within the monitor's available work area, including the
-window frame. Each compact card shows its action beside the result status and
-exposes its description through a tooltip and accessible description. The
-window can still be resized or maximized. Narrow
+hasil** at reference widths. Startup uses full cards with visible descriptions
+when they fit within the monitor's work area, including the window frame. It
+trims spare height and uses compact cards if full cards would require scrolling.
+Compact cards keep their title, action, and result status visible. The action
+also exposes its description through a tooltip and to assistive technology.
+The window can still be resized or maximized. Narrow
 windows stack the folder panel below the actions. The body can scroll on smaller
 work areas or after resizing; the progress and Stop dock stays visible.
 **Upload KKP EWS** has a separate preparation panel that explains the send and
 confirmation steps.
-Source and frozen GUI self-tests check the wide and narrow placement and the
-visible Stop control during a synthetic job.
+Source and frozen GUI self-tests check wide and narrow placement, the visible
+Stop control during a synthetic job, and opening Audit Program with its bundled
+catalog and selected case-year without starting a worker.
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
 the operator selects a case-year entry, **Detail Kasus** shows the selected

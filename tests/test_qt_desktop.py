@@ -722,7 +722,23 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         window.close()
 
 
-def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch):
+def _assert_startup_card_content(window, viewport, full_cards):
+    from PySide6.QtWidgets import QLabel
+
+    for card in window.download_cards.values():
+        labels = {label.property('role'): label for label in card.findChildren(QLabel)}
+        title = labels['heading']
+        assert title.isVisibleTo(viewport), title.text()
+        bounds = title.rect().translated(title.mapTo(viewport, title.rect().topLeft()))
+        assert viewport.rect().contains(bounds), (title.text(), bounds, viewport.size())
+        assert labels['caption'].isVisibleTo(viewport) is full_cards
+
+
+@pytest.mark.parametrize('width,height,full_cards', [
+    pytest.param(960, 510, False, id='short-work-area'),
+    pytest.param(1280, 900, True, id='roomy-work-area'),
+])
+def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch, width, height, full_cards):
     from types import SimpleNamespace
 
     from PySide6.QtCore import QRect, Qt
@@ -731,7 +747,7 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
     import spt_qt
     from spt_desktop.qt_app import QtWorkspaceApp
 
-    work_area = QRect(0, 0, 960, 510)
+    work_area = QRect(0, 0, width, height)
     monkeypatch.setattr(QScreen, 'availableGeometry', lambda screen: work_area)
     monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', lambda *_: 0)
     monkeypatch.setattr(spt_qt, 'QtWorkspaceApp',
@@ -758,12 +774,14 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
             window.frameGeometry(), window.size(), viewport.size(),
             window.scope_panel.size(), window.dock_panel.size(),
         )
+        _assert_startup_card_content(window, viewport, full_cards)
         assert window.refresh_button.isVisible() and window.settings_button.isVisible()
         artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
         if artifact:
             path = Path(artifact)
             path.parent.mkdir(parents=True, exist_ok=True)
-            assert window.grab().save(str(path.with_stem(path.stem + '-startup')), 'PNG')
+            suffix = '-startup-full' if full_cards else '-startup'
+            assert window.grab().save(str(path.with_stem(path.stem + suffix)), 'PNG')
         size = window.size()
         window.resize(size.width() + 40, size.height() + 30)
         qt.processEvents()
@@ -1434,6 +1452,57 @@ def test_kkp_delete_toggles_non_adjacent_rows_without_modifiers(qt):
         dialog.close()
 
 
+class _AuditController:
+    active = False
+    job_id = None
+    stop_accepted = False
+
+    def __init__(self, callback, catalog, packets):
+        self.callback = callback
+        self.starts = []
+        self.replies = []
+        self.case_reads = []
+        self.case_result = None
+        self.catalog = catalog
+        self.packets = packets
+
+    def start_my_cases(self, browser, headless, *, account, selection):
+        self.case_reads.append(selection)
+        self.active, self.operation = True, 'my_cases'
+        self.job_id = 'synthetic-audit-lookup'
+        return self.job_id
+
+    def take_my_cases_result(self):
+        result, self.case_result = self.case_result, None
+        return result
+
+    def start_audit_program(self, case, *args, account, **options):
+        self.starts.append((case, options))
+        self.active, self.operation = True, 'audit_program'
+        self.job_id = f'synthetic-audit-{len(self.starts)}'
+        return self.job_id
+
+    def read_request(self, event):
+        return self.packets[event['type'].removesuffix('_required')]
+
+    def request(self, kind, request_id):
+        self.callback({'type': f'{kind}_required', 'job_id': self.job_id, 'request_id': request_id})
+
+    def finish(self, status, **fields):
+        self.active = False
+        self.callback({'type': 'terminal', 'job_id': self.job_id, 'status': status, 'percent': 100, **fields})
+
+    def respond(self, kind, request_id, payload):
+        self.replies.append((kind, request_id, payload))
+        return True
+
+    def stop(self):
+        return self.stop_accepted
+
+    def close(self):
+        self.active = False
+
+
 @pytest.fixture
 def qt_audit(qt, tmp_path, monkeypatch):
     from spt_desktop import qt_app
@@ -1456,50 +1525,20 @@ def qt_audit(qt, tmp_path, monkeypatch):
     post_packet = {'step': 'confirm_save', 'case_url': url, 'tin': '0000000000000000', 'taxpayer': 'Synthetic WP',
                    'diff': {'added': 0, 'removed': 0, 'changed': 0}}
 
-    class Controller:
-        active = False
-        job_id = None
-        stop_accepted = False
+    packets = {'audit_program': load_packet, 'audit_program_save': post_packet}
 
-        def __init__(self, workspace, callback):
-            self.callback = callback
-            self.starts = []
-            self.replies = []
-            self.catalog = catalog
-            self.packets = {'audit_program': load_packet, 'audit_program_save': post_packet}
+    def factory(_root, callback):
+        return _AuditController(callback, catalog, packets)
 
-        def start_audit_program(self, case, *args, account, **options):
-            self.starts.append((case, options))
-            self.active, self.operation = True, 'audit_program'
-            self.job_id = f'synthetic-audit-{len(self.starts)}'
-            return self.job_id
-
-        def read_request(self, event):
-            return self.packets[event['type'].removesuffix('_required')]
-
-        def request(self, kind, request_id):
-            self.callback({'type': f'{kind}_required', 'job_id': self.job_id, 'request_id': request_id})
-
-        def finish(self, status, **fields):
-            self.active = False
-            self.callback({'type': 'terminal', 'job_id': self.job_id, 'status': status, 'percent': 100, **fields})
-
-        def respond(self, kind, request_id, payload):
-            self.replies.append((kind, request_id, payload))
-            return True
-
-        def stop(self):
-            return self.stop_accepted
-
-        def close(self):
-            self.active = False
-
-    controller = None
-    monkeypatch.setattr(qt_app, 'load_audit_program_catalog', lambda _: controller.catalog)
-    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=factory, automatic_updates=False)
     window._timer.stop()
     controller = window.controller
+    monkeypatch.setattr(qt_app, 'load_audit_program_catalog', lambda _: controller.catalog)
     try:
+        window._finish_cases({'partial': False, 'rows': [
+            ['0000000000000000', 'Synthetic WP', '2024, 2025', 'SYN-A', 'Create Audit Program'],
+        ]}, 'complete')
+        window.case_picker.setCurrentIndex(1)
         window.editor_buttons['audit_program'].click()
         dialog = window._tool_dialog
         yield dialog, controller
@@ -1510,6 +1549,55 @@ def qt_audit(qt, tmp_path, monkeypatch):
             window._tool_dialog.deleteLater()
             window._tool_dialog = None
         window.close()
+
+
+@pytest.mark.parametrize('changes,status,code,starts_load', [
+    ({}, 'COMPLETE', None, True),
+    ({'npwp': '0000000000000001'}, 'COMPLETE', None, False),
+    ({'tax_year': '2024'}, 'COMPLETE', None, False),
+    ({'taxpayer_name': 'Another synthetic taxpayer'}, 'COMPLETE', None, False),
+    ({}, 'PARTIAL', None, False),
+    ({}, 'BLOCKED', 'my_cases.auth_http_500', False),
+    ({}, 'CANCELLED', None, False),
+])
+def test_qt_audit_resolves_only_the_main_case_year(qt_audit, changes, status, code, starts_load):
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    url = controller.packets['audit_program_save']['case_url']
+    assert dialog.scope_summary.text() == 'Synthetic WP · 2025'
+    assert 'case_url' not in dialog.case_fields
+    assert controller.case_reads == []
+    dialog.buttons['load'].click()
+    assert controller.case_reads == ['audit_program']
+    assert controller.starts == []
+    case = {'url': url, 'npwp': '0000000000000000', 'taxpayer_name': 'Synthetic WP',
+            'tax_year': '2024, 2025', 'case_number': 'SYN-A'}
+    controller.case_result = {'partial': status == 'PARTIAL', 'rows': [
+        dict(case, case_number='SYN-B', url=url[:-1] + '2'), {**case, **changes},
+    ]}
+    controller.finish(status, message_code=code)
+    assert controller.starts == ([(url, {})] if starts_load else [])
+    assert dialog.parentWidget().interaction is None
+    if code:
+        assert dialog.status.text() == copy_text('my_cases.auth_http_500')
+
+
+def test_qt_audit_requires_an_eligible_workspace_scope(qt_audit):
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    window = dialog.parentWidget()
+    dialog.reject()
+    window._finish_cases({'partial': False, 'rows': [
+        ['0000000000000000', 'Synthetic WP', '2025', 'SYN-B', 'Another step'],
+    ]}, 'complete')
+    for index in (-1, 0):
+        window.case_picker.setCurrentIndex(index)
+        window.editor_buttons['audit_program'].click()
+        assert window._tool_dialog is None
+        assert window.status.text() == copy_text('audit_program.error.workspace_scope')
+    assert controller.case_reads == []
 
 
 @pytest.mark.parametrize('stop_accepted', [None, False, True])

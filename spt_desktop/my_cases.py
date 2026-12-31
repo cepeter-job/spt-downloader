@@ -13,7 +13,7 @@ from coretax_portal_request import (CORETAX_BROWSER_REQUEST_ABORTABLE, CORETAX_S
 from coretax_transport import system_ca_manager
 from .auth import AuthBlocked, CORETAX_ORIGIN, CoretaxAuthorizeUnavailable, authenticate_owned
 from .interaction import (
-    MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, MY_CASE_PICKER_ROUTES,
+    AUDIT_PROGRAM_CASE_STEP, MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, MY_CASE_PICKER_ROUTES,
     validate_my_case_row, write_my_cases_result,
 )
 from .json_policy import strict_object_pairs
@@ -25,7 +25,6 @@ _LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caselist/mycases'
 _PROCESSING_LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caseprocessingrequest/getcaseprocessingrequests'
 _CASE_TYPE = 'Pemeriksaan Lengkap di KPP'
 _CASE_STATUS = 'In Progress'
-_AUDIT_PROGRAM_STEP = 'Create Audit Program'
 _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
 _NEXT = 'csm-my-cases-list-grid p-paginator button.p-paginator-next'
 _REFRESH = 'csm-my-cases-list-grid button:has(span.pi-refresh)'
@@ -327,7 +326,7 @@ def _admit_case_page(data, seen_numbers, seen_ids):
 
 def _eligible_cases(admitted, selection):
     if selection == 'audit_program':
-        return [row for row in admitted if row['WorkflowStep'] == _AUDIT_PROGRAM_STEP]
+        return [row for row in admitted if row['WorkflowStep'] == AUDIT_PROGRAM_CASE_STEP]
     return admitted
 
 
@@ -336,8 +335,11 @@ def _project_admitted_page(admitted, selection):
     for raw in admitted:
         row = _project(raw)
         if selection is not None:
+            npwp, name, year, number, _step = row
             row = {'url': MY_CASE_PICKER_ROUTES[selection] + raw['AggregateIdentifier'],
-                   'taxpayer_name': row[1], 'tax_year': row[2], 'case_number': row[3]}
+                   'taxpayer_name': name, 'tax_year': year, 'case_number': number}
+            if selection == 'audit_program':
+                row['npwp'] = npwp
         else:
             due_date = raw.get('TopDueDate')
             if due_date not in (None, '', '0001-01-01T00:00:00'):

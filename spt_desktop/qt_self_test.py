@@ -74,6 +74,19 @@ def _check_selection(window):
         dialog.close()
 
 
+def _check_audit_editor(window):
+    window.selection = window.selection.with_cases({'partial': False, 'rows': [
+        ['0000000000000000', 'Synthetic WP', '2025', 'SYN-A', 'Create Audit Program'],
+    ]}).select('SYN-A', '2025')
+    window.set_job_state(active=False, scoped=True, stopping=False)
+    window.editor_buttons['audit_program'].click()
+    dialog = window._tool_dialog
+    require(dialog is not None and dialog.isVisible(), 'Audit Program opens with the bundled catalog')
+    require(dialog.scope_summary.text() == 'Synthetic WP · 2025', 'Audit Program shows the selected case and year')
+    require(not window.controller.active, 'Opening Audit Program does not start a worker')
+    dialog.reject()
+
+
 def self_test(report):
     application = QApplication.instance() or QApplication([])
     with TemporaryDirectory(prefix='spt-qt-selftest-') as workspace:
@@ -83,6 +96,7 @@ def self_test(report):
             for name, passed in checks.items():
                 require(passed, name)
             _check_selection(window)
+            _check_audit_editor(window)
         finally:
             window.close()
         diagnostic_report = diagnostics.self_test(Path(workspace) / 'diagnostic-test')

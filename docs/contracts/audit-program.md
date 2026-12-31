@@ -616,7 +616,16 @@ is `CANCELLED`.
 
 ## Live form load
 
-**Pilih Wajib Pajak** shows cases from the Coretax **Kasus Saya** picker whose
+Qt's **Audit Program Generator** uses the case and tax year selected in the
+main workspace. It opens only for the `Create Audit Program` workflow step and
+shows the selected scope directly. On the first **Muat Data Live Coretax**, a
+fresh, complete read of **Kasus Saya** must match the selected NPWP, taxpayer
+name, case number, year and workflow step before the worker uses the verified
+`AggregateIdentifier` to load that case. A partial, stopped, failed or
+mismatched lookup does not start the form load. To switch cases, close the
+editor and change the selection in the main workspace.
+
+In legacy Tk, **Pilih Wajib Pajak** shows cases from the Coretax **Kasus Saya** picker whose
 workflow step is exactly `Create Audit Program`. Confirming a case uses its
 `AggregateIdentifier` in `/case-management/id-ID/case-routing/{case}` and
 starts the read-only live load. The case link is read-only, and opening a local
@@ -646,7 +655,8 @@ block. The Simpan payload builder refuses a draft whose working-paper selection
 differs from the loaded record's own non-empty selection, so the posted selection
 is always the verified source selection. Before
 a successful live load commits, every action button and the section navigator
-are disabled; **Pilih Wajib Pajak** and **Muat Data Live Coretax** remain available (and **Hentikan
+are disabled; **Muat Data Live Coretax** remains available (also **Pilih Wajib
+Pajak** in Tk, and **Hentikan
 Proses** while a job is active). This includes **Simpan Template**, **Load
 Template**, **Sync Data Coretax**, all position, description
 and borrow-document row buttons, **Unggah Lampiran**, **Hapus Lampiran**,

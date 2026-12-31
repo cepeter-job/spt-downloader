@@ -15,6 +15,7 @@ from .audit_program_catalog import load_catalog as load_audit_program_catalog
 from .controller import JobController, read_workspace_results
 from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences
 from .event_display import event_display_message
+from .interaction import AUDIT_PROGRAM_CASE_STEP
 from .job_maintenance import resumable_jobs
 from .kkp_catalog import load_catalog as load_kkp_catalog
 from .paths import configured_storage_folder, downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
@@ -241,9 +242,12 @@ class _GeneratorDialogs:
         if self.controller.active or self._tool_dialog is not None or self._closing:
             return
         scope = self.selection.scope
+        if scope is None or scope.case.workflow_step != AUDIT_PROGRAM_CASE_STEP:
+            self.status.setText(copy_text('audit_program.error.workspace_scope'))
+            return
         try:
             dialog = AuditProgramDialog(
-                self, scope.year if scope is not None else date.today().year,
+                self, scope,
                 lambda: load_audit_program_catalog(self.workspace),
                 lambda: self._start_generator_case(dialog, 'audit_program'),
                 self._start_audit_program, self.stop)
@@ -353,13 +357,36 @@ class _GeneratorJobs:
         self._generator_case = None
         result = self.controller.take_my_cases_result()
         key = self._generator_case_status(event['status'], result, selection)
+        if selection == 'audit_program':
+            self._finish_audit_case_lookup(owner, result, key, event.get('message_code'))
+            return
         owner.set_busy(False, copy_text(key))
         self._render_job(copy_text(key))
-        if key in ('wp_picker.help_audit', 'wp_picker.help_kkp'):
+        if key == 'wp_picker.help_kkp':
             self._show_generator_case_picker(owner, job_id, result['rows'], key)
 
+    def _finish_audit_case_lookup(self, owner, result, key, message_code):
+        match = None
+        if key == 'wp_picker.help_audit':
+            scope = owner.scope
+            matches = [case for case in result['rows']
+                       if case['case_number'] == scope.case_number and case['npwp'] == scope.npwp
+                       and case['taxpayer_name'] == scope.case.name and scope.year in case['tax_year'].split(', ')]
+            if len(matches) == 1:
+                match = matches[0]
+            key = 'audit_program.loading' if match else 'audit_program.error.workspace_case'
+        elif key == 'wp_picker.empty_audit':
+            key = 'audit_program.error.workspace_case'
+        elif key == 'wp_picker.error' and message_code == 'my_cases.auth_http_500':
+            key = message_code
+        message = copy_text(key)
+        owner.set_busy(False, message)
+        self._render_job(message)
+        if match:
+            owner.apply_case_selection(match)
+
     def _generator_case_status(self, status, result, selection):
-        if self._closing or status == 'CANCELLED' or self.state.view_state == 'stopping':
+        if self._closing or self._poll_failed or status == 'CANCELLED' or self.state.view_state == 'stopping':
             return 'my_cases.cancelled'
         if result is None or status not in ('COMPLETE', 'PARTIAL'):
             return 'wp_picker.error'
