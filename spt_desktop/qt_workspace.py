@@ -152,7 +152,8 @@ class _WorkspaceLayout:
         panel = _panel('scope')
         self.scope_panel = panel
         scope_layout = QVBoxLayout(panel)
-        scope_layout.addWidget(_layout_label('workspace.scope', 'caption'))
+        self.scope_caption = _layout_label('workspace.scope', 'caption')
+        scope_layout.addWidget(self.scope_caption)
         heading = QHBoxLayout()
         self.scope_summary = plain_label(copy_text('workspace.scope_unselected'))
         font = self.scope_summary.font()
@@ -355,6 +356,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         card_margins = (10, 6, 10, 6) if compact else (14, 12, 14, 12)
         outer.setContentsMargins(*shell_margins)
         outer.setSpacing(8 if compact else 12)
+        self.scope_caption.setVisible(not compact)
         for panel in (self.scope_panel, self.dock_panel):
             if compact:
                 panel.layout().setContentsMargins(8, 6, 8, 6)
@@ -373,7 +375,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
                 header.removeWidget(button)
                 card.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
 
-    def fit_startup(self):
+    def show_fitted(self):
         self.winId()
         area = self.screen().availableGeometry()
         frame = self.windowHandle().frameMargins()
@@ -382,19 +384,25 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         width = min(_WIDE_WIDTH, area.width() - frame_width)
         height_limit = min(_WIDE_HEIGHT - 1, area.height() - frame_height)
         self._reflow(width, height_limit)
-        self.ensurePolished()
-        outer = self.centralWidget().layout()
-        margins = outer.contentsMargins()
-        content_width = width - margins.left() - margins.right()
-        height = margins.top() + margins.bottom() + outer.spacing() * (outer.count() - 1)
-        for index in range(outer.count()):
-            widget = outer.itemAt(index).widget()
-            content = self.scroll.widget() if widget is self.scroll else widget
-            height += max(content.sizeHint().height(), content.heightForWidth(content_width))
-        height = min(height, height_limit)
-        self.resize(width, height)
+        self.resize(width, height_limit)
+        self.move(area.x(), area.y())
+        self.show()
+        self._trim_startup_height(height_limit)
         self.move(area.x() + max(0, (area.width() - self.width() - frame_width) // 2),
                   area.y() + max(0, (area.height() - self.height() - frame_height) // 2))
+
+    def _trim_startup_height(self, height_limit):
+        scrollbar = self.scroll.verticalScrollBar()
+        if scrollbar.maximum():
+            return
+        viewport = self.scroll.viewport()
+        content = self.scroll.widget()
+        needed = max(content.sizeHint().height(), content.heightForWidth(viewport.width()))
+        spare = viewport.height() - needed
+        if spare > 0:
+            self.resize(self.width(), self.height() - spare)
+            if scrollbar.maximum():
+                self.resize(self.width(), height_limit)
 
     def resizeEvent(self, event):
         self._reflow(event.size().width(), event.size().height())
