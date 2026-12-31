@@ -495,6 +495,45 @@ def test_detail_empty_grid_selects_supported_cap_and_keeps_footer(page):
         'sizeChanges': [50], 'moves': 0, 'size': 50}
 
 
+def test_detail_route_switch_during_size_selection_refuses_before_snapshot(page):
+    fixture(page, total=51, sizes=(50, 100), selected=100)
+    page.evaluate("""() => {
+        const options = document.querySelector('.p-dropdown-items');
+        options.querySelectorAll('li').forEach(li => li.onclick = () => {
+            sizeChanges.push(Number(li.textContent));
+            size = Number(li.textContent); at = 0; options.hidden = true;
+            history.replaceState({}, '', '#return-b');
+            draw();
+            document.querySelector('tbody').innerHTML =
+                Array.from({length: 51}, (_, i) =>
+                    '<tr><td>B' + i + '</td><td>0</td></tr>').join('');
+        });
+    }""")
+    result = capture(page)
+    assert result['sections'][0]['tables'] == []
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
+    assert page.evaluate('({sizeChanges,moves,size})') == {
+        'sizeChanges': [50], 'moves': 0, 'size': 50}
+
+
+def test_detail_empty_grid_already_bounded_with_disabled_picker_keeps_footer(page):
+    fixture(page, total=0, sizes=(10, 50, 100), selected=50)
+    page.evaluate("""() => {
+        document.querySelector('.p-dropdown-trigger').disabled = true;
+    }""")
+    table = captured_table(capture(page))
+    assert table['complete']
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 0
+    assert table['source_total'] == 0
+    assert table['rows'] == [['TOTAL', '0']]
+    assert table['footer'] == [['TOTAL', '0']]
+    assert page.evaluate('({sizeChanges,moves,size})') == {
+        'sizeChanges': [], 'moves': 0, 'size': 50}
+
+
 def test_detail_first_reset_redraw_at_500_fails_closed_before_initial_snapshot(page):
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     page.evaluate("""() => {

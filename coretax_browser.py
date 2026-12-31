@@ -324,13 +324,15 @@ PINNED_AMBIGUOUS_PAGINATION_JS = r'''(owner, table) => {
 # Recheck the same enabled First selector, held owner and admitted label
 # atomically with the original initial TABLE_JS read; a newly enabled First
 # fails closed rather than skipping a required reset. No new browser RPC.
-TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected}) => {
+TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected, expected_href}) => {
  const nearest=table.closest('p-table')||table.closest('.p-datatable')||table.parentElement;
  if(!owner.isConnected || owner.ownerDocument!==document ||
     !table.isConnected || nearest!==owner)
    throw new Error('Inspected paginator owner changed before initial snapshot');
  if((PINNED_AMBIGUOUS)(owner, table))
    throw new Error('Ambiguous pagination ownership before initial snapshot');
+ if(expected_href && document.location.href!==expected_href)
+   throw new Error('Detail route changed before initial snapshot');
  if(owner.querySelector('.p-paginator-first:not([disabled]):not(.p-disabled)'))
    throw new Error('First-page pilot proof changed before initial snapshot');
  const label=owner.querySelector('.p-paginator-rpp-options .p-dropdown-label');
@@ -347,13 +349,15 @@ TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected}) => {
 # no oversized selection to retain, and a static table keeps its server
 # default. A previously observed picker that disappears or reappears oversized
 # fails closed.
-TABLE_PINNED_INITIAL_JS = r'''(table, {owner, cap, require_picker}) => {
+TABLE_PINNED_INITIAL_JS = r'''(table, {owner, cap, require_picker, expected_href}) => {
  const nearest=table.closest('p-table')||table.closest('.p-datatable')||table.parentElement;
  if(!owner.isConnected || owner.ownerDocument!==document ||
     !table.isConnected || nearest!==owner)
    throw new Error('Inspected paginator owner changed before initial snapshot');
  if((PINNED_AMBIGUOUS)(owner, table))
    throw new Error('Ambiguous pagination ownership before initial snapshot');
+ if(expected_href && document.location.href!==expected_href)
+   throw new Error('Detail route changed before initial snapshot');
  const label=owner.querySelector('.p-paginator-rpp-options .p-dropdown-label');
  if(require_picker && !label)
    throw new Error('Pinned page size picker disappeared before initial snapshot');
@@ -870,6 +874,18 @@ def _table_reports_no_rows(container, check):
     return bool(re.search(r'(?:dari|of)\s+0\s', total_text, re.I))
 
 
+def _empty_grid_already_bounded(container, max_page_size, check):
+    """An empty grid already inside the cap needs no picker interaction."""
+    current = container.query_selector('.p-paginator-rpp-options .p-dropdown-label')
+    check()
+    if not current:
+        return False
+    selected = current.inner_text().strip()
+    check()
+    return (selected.isascii() and selected.isdecimal()
+            and int(selected) <= max_page_size)
+
+
 def _enforce_page_size_cap(container, max_page_size, check, enforce=True):
     if not enforce:
         return
@@ -902,9 +918,12 @@ def maximize_page_size(page, container, *, max_page_size=100, deadline=None,
     check()
     # An empty grid still has to honour the caller's cap when it can: a
     # supported bounded option is selected so the pinned guard can accept the
-    # empty result. Inventory callers keep their original early return.
-    if _table_reports_no_rows(container, check) and not enforce_cap:
-        return False
+    # empty result. An already-bounded empty grid skips the picker entirely,
+    # so a disabled Size control cannot stall capture. Inventory callers keep
+    # their original early return.
+    if _table_reports_no_rows(container, check):
+        if not enforce_cap or _empty_grid_already_bounded(container, max_page_size, check):
+            return False
     trigger = container.query_selector('.p-paginator .p-dropdown-trigger')
     check()
     if not trigger:
@@ -1263,13 +1282,13 @@ def _observe_dom_rpc_delay(owner, selector, *, stage, ordinal, max_page_size,
 
 
 def capture_table(page, table, ordinal, max_pages, check_cancel=None, *, max_page_size=100,
-                  on_page_progress=None, pin_ownership=False):
+                  on_page_progress=None, pin_ownership=False, expected_route=None):
     """Baca tabel dengan Stop, batas halaman dan batas waktu satu tabel."""
     with ExitStack() as resources:
         result = _capture_table(page, table, ordinal, max_pages, check_cancel,
                                 max_page_size=max_page_size, resources=resources,
                                 on_page_progress=on_page_progress,
-                                pin_ownership=pin_ownership)
+                                pin_ownership=pin_ownership, expected_route=expected_route)
     # Disposal is allowed during Stop, but must not authorize a successful
     # return (or another capture probe) if cancellation arrived during it.
     _check_cancel(check_cancel)
@@ -1503,7 +1522,7 @@ def _table_previous_rewind(page, container_handle, ordinal, max_page_size, max_p
 
 
 def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources,
-                           pin_ownership=False):
+                           pin_ownership=False, expected_route=None):
     _check_cancel(check_cancel)
     capture_started = time.monotonic()
     # One absolute ceiling governs both phases; each phase gets its own
@@ -1594,29 +1613,32 @@ def _unwrap_pinned_initial(result):
 def _capture_table_initial(table, container_handle, ordinal, max_page_size,
                            passive_rpc_slots, pilot_absence_proved, pilot_selected,
                            check_cancel, pin_ownership=False, require_picker=False,
-                           table_handle=None):
+                           table_handle=None, expected_href=None):
     first_read_started = _diagnostic_clock()
-    href = None
+    href = expected_href
     with _timed_existing_rpc('initial_snapshot', ordinal, max_page_size,
                              passive_rpc_slots):
         if pin_ownership and table_handle is not None:
             if pilot_absence_proved:
                 result = table_handle.evaluate(
                     TABLE_PILOT_INITIAL_JS,
-                    {'owner': container_handle, 'selected': pilot_selected})
+                    {'owner': container_handle, 'selected': pilot_selected,
+                     'expected_href': expected_href})
             else:
                 args = {'owner': container_handle, 'cap': max_page_size,
-                        'require_picker': require_picker}
+                        'require_picker': require_picker, 'expected_href': expected_href}
                 result = table_handle.evaluate(TABLE_PINNED_INITIAL_JS, args)
             result, href = _unwrap_pinned_initial(result)
         elif pilot_absence_proved:
             result = table.evaluate(TABLE_PILOT_INITIAL_JS,
-                                    {'owner': container_handle, 'selected': pilot_selected})
+                                    {'owner': container_handle, 'selected': pilot_selected,
+                                     'expected_href': expected_href})
             result, href = _unwrap_pinned_initial(result)
         elif pin_ownership:
             result = table.evaluate(TABLE_PINNED_INITIAL_JS,
                                     {'owner': container_handle, 'cap': max_page_size,
-                                     'require_picker': require_picker})
+                                     'require_picker': require_picker,
+                                     'expected_href': expected_href})
             result, href = _unwrap_pinned_initial(result)
         else:
             result = table.evaluate(TABLE_JS)
@@ -2146,7 +2168,7 @@ def _capture_table_apply_initial_budget(result, capture_deadline, first_read_ms)
 
 
 def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_size, resources,
-                   on_page_progress=None, pin_ownership=False):
+                   on_page_progress=None, pin_ownership=False, expected_route=None):
     prepared = _prepare_table_capture(
         page, table, ordinal, max_pages, check_cancel, max_page_size=max_page_size, resources=resources,
         pin_ownership=pin_ownership)
@@ -2159,7 +2181,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     result, first_read_ms, initial_href = _capture_table_initial(
         table, container_handle, ordinal, max_page_size, passive_rpc_slots,
         pilot_absence_proved, pilot_selected, check_cancel, pin_ownership=pin_ownership,
-        require_picker=picker_present, table_handle=table_handle)
+        require_picker=picker_present, table_handle=table_handle,
+        expected_href=expected_route)
     result.update(name=f'Tabel {ordinal}', pages=1, complete=True)
     _capture_table_apply_initial_budget(result, capture_deadline, first_read_ms)
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
@@ -2902,13 +2925,14 @@ def _recover_l9_dom_table(page, table, structure, check_cancel):
 
 
 def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
-                        max_pages, check_cancel, max_page_size):
+                        max_pages, check_cancel, max_page_size, expected_route=None):
     if _l9_dom_count_matches(captured, expected):
         return captured
     try:
         if _recover_l9_dom_table(page, table, structure, check_cancel):
             retry = capture_table(page, table, ordinal, max_pages, check_cancel=check_cancel,
-                                  max_page_size=max_page_size, pin_ownership=True)
+                                  max_page_size=max_page_size, pin_ownership=True,
+                                  expected_route=expected_route)
             if table.evaluate(CORPORATE_STRUCTURE_JS, 'L9') == structure:
                 retry['source_structure'] = structure
                 if _l9_dom_count_matches(retry, expected):
@@ -2946,6 +2970,10 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
     with diagnostics.measure('panel_ready', form_ordinal=1):
         page.locator('.main-content').wait_for(timeout=45000)
         wait_idle(page)
+    # The route verified before panel extraction is the baseline for every
+    # table in this detail. A size click, reset or pagination that switches the
+    # route after fields were read must refuse instead of adopting the new URL.
+    detail_route = page.url
     root = page.locator('.main-content').first
     sections = []
     errors = []
@@ -2995,7 +3023,8 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         captured = capture_table(page, table, i + 1, max_pages, check_cancel=check_cancel,
                                                  max_page_size=max_page_size,
                                                  on_page_progress=table_progress,
-                                                 pin_ownership=True)
+                                                 pin_ownership=True,
+                                                 expected_route=detail_route)
                     finally:
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
@@ -3009,7 +3038,8 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         expected = l9_expected_totals.get(role)
                         if expected is not None:
                             captured = _retry_l9_dom_table(page, table, structure, captured, expected,
-                                                           i + 1, max_pages, check_cancel, max_page_size)
+                                                           i + 1, max_pages, check_cancel, max_page_size,
+                                                           expected_route=detail_route)
                 section['tables'].append(captured)
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})
