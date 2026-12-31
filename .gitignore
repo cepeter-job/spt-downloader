@@ -23,6 +23,7 @@ Local State
 !/resources/kkp-catalog-default.json
 !/tests/complexity_ratchet_baseline.json
 !/tests/length_ratchet_baseline.json
+!/docs/evidence/live-capture-receipts/*.json
 *.jsonl
 *.zip
 .env
