@@ -459,6 +459,115 @@ def test_newer_blocked_job_retry_repairs_its_own_registration(tmp_path, monkeypa
     assert completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn') == 'new-blocked-owner'
 
 
+def test_failed_generation_allocation_marker_blocks_old_retry(tmp_path, monkeypatch):
+    from spt_desktop import qt_workspace_storage
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    blocked = index.with_suffix('.blocked')
+    counter = index.with_name(index.name.replace('latest-', 'generation-', 1))
+    real_replace = qt_workspace_storage._replace_json
+
+    old = TaskProgress(tmp_path, 'old-generation', 'mpn', scope=(NPWP, YEAR))
+    old_write = old._write
+
+    def deny_old_terminal(snapshot):
+        if snapshot['status'] == 'COMPLETE':
+            raise PermissionError('old terminal is locked')
+        return old_write(snapshot)
+
+    monkeypatch.setattr(old, '_write', deny_old_terminal)
+    assert old.finish('COMPLETE', 100) is True
+
+    def fail_generation_counter(path, data):
+        if path.name.startswith('generation-') and path.suffix == '.json':
+            raise PermissionError('generation counter is locked')
+        return real_replace(path, data)
+
+    monkeypatch.setattr(qt_workspace_storage, '_replace_json', fail_generation_counter)
+    new = TaskProgress(tmp_path, 'new-counter-failed', 'mpn', scope=(NPWP, YEAR))
+    assert new.finish('PARTIAL', 50) is False
+
+    assert json.loads(counter.read_text(encoding='utf-8'))['generation'] == 1
+    assert json.loads(blocked.read_text(encoding='utf-8'))['job_id'] == 'new-counter-failed'
+    assert json.loads(blocked.read_text(encoding='utf-8'))['generation'] == 0
+
+    monkeypatch.setattr(old, '_write', old_write)
+    assert old.retry_terminal() is False
+
+    assert json.loads(index.read_text(encoding='utf-8'))['job_id'] == 'old-generation'
+    marker = json.loads(blocked.read_text(encoding='utf-8'))
+    assert marker['job_id'] == 'new-counter-failed'
+    assert marker['generation'] == 0
+    with pytest.raises(ValueError, match='registration is incomplete'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
+
+
+def test_advanced_counter_invalidates_stale_pointer_after_restart(tmp_path, monkeypatch):
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    counter = index.with_name(index.name.replace('latest-', 'generation-', 1))
+    old = TaskProgress(tmp_path, 'stale-complete', 'mpn', scope=(NPWP, YEAR))
+    old_write = old._write
+
+    def deny_terminal(snapshot):
+        if snapshot['status'] == 'COMPLETE':
+            raise PermissionError('terminal is locked')
+        return old_write(snapshot)
+
+    monkeypatch.setattr(old, '_write', deny_terminal)
+    assert old.finish('COMPLETE', 100) is True
+    counter.write_text(json.dumps({'schema': 1, 'generation': 2}), encoding='utf-8')
+
+    monkeypatch.setattr(old, '_write', old_write)
+    assert old.retry_terminal() is False
+    assert json.loads(index.read_text(encoding='utf-8'))['generation'] == 1
+    with pytest.raises(ValueError, match='registration'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
+
+    (index.parent / 'restarted-complete.json').write_text(json.dumps({
+        'schema': 1, 'job_id': 'restarted-complete', 'tool': 'mpn',
+        'status': 'COMPLETE', 'percent': 100,
+    }), encoding='utf-8')
+    index.write_text(json.dumps({
+        'job_id': 'restarted-complete', 'inventory_job': 'inventory-restarted',
+        'generation': 2,
+    }), encoding='utf-8')
+    assert completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn') == 'inventory-restarted'
+
+
+def test_legacy_registration_without_generation_records_keeps_owner_guard(tmp_path):
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    blocked = index.with_suffix('.blocked')
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({'job_id': 'legacy-a', 'inventory_job': 'inv-a'}),
+                     encoding='utf-8')
+    blocked.write_text(json.dumps({'schema': 1, 'job_id': 'legacy-b'}), encoding='utf-8')
+
+    monitor = TaskProgress.__new__(TaskProgress)
+    monitor.workspace = tmp_path
+    monitor.job_id = 'legacy-a'
+    monitor.tool = 'mpn'
+    monitor._generation = 0
+    monitor._index_binding = (NPWP, YEAR, 'inv-a')
+
+    assert monitor._write_index() is False
+    assert json.loads(index.read_text(encoding='utf-8'))['job_id'] == 'legacy-a'
+
+    blocked.unlink()
+    assert monitor._write_index() is True
+    pointer = json.loads(index.read_text(encoding='utf-8'))
+    assert pointer['job_id'] == 'legacy-a'
+    assert pointer['generation'] == 0
+    assert not index.with_name(index.name.replace('latest-', 'generation-', 1)).exists()
+
+
 def test_receipt_proves_only_selected_spt_and_mpn_proof_is_scope_bound(scope, monkeypatch):
     write_resume(scope / 'resume.xlsx')
     historical = scope / '20250101-120000-000000-synthetic'
