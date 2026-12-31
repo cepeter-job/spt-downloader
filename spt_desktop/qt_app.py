@@ -358,14 +358,14 @@ class _GeneratorJobs:
         result = self.controller.take_my_cases_result()
         key = self._generator_case_status(event['status'], result, selection)
         if selection == 'audit_program':
-            self._finish_audit_case_lookup(owner, result, key, event.get('message_code'))
+            self._finish_audit_case_lookup(owner, result, key, event)
             return
         owner.set_busy(False, copy_text(key))
         self._render_job(copy_text(key))
         if key == 'wp_picker.help_kkp':
             self._show_generator_case_picker(owner, job_id, result['rows'], key)
 
-    def _finish_audit_case_lookup(self, owner, result, key, message_code):
+    def _finish_audit_case_lookup(self, owner, result, key, event):
         match = None
         if key == 'wp_picker.help_audit':
             scope = owner.scope
@@ -377,9 +377,9 @@ class _GeneratorJobs:
             key = 'audit_program.loading' if match else 'audit_program.error.workspace_case'
         elif key == 'wp_picker.empty_audit':
             key = 'audit_program.error.workspace_case'
-        elif key == 'wp_picker.error' and message_code == 'my_cases.auth_http_500':
-            key = message_code
-        message = copy_text(key)
+        message = (event_display_message(event, 'my_cases')
+                   if key == 'wp_picker.error' and event.get('message_code') == 'my_cases.auth_http_500'
+                   else copy_text(key))
         owner.set_busy(False, message)
         self._render_job(message)
         if match:

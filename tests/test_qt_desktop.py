@@ -1561,8 +1561,6 @@ def qt_audit(qt, tmp_path, monkeypatch):
     ({}, 'CANCELLED', None, False),
 ])
 def test_qt_audit_resolves_only_the_main_case_year(qt_audit, changes, status, code, starts_load):
-    from spt_desktop.ui_copy import copy_text
-
     dialog, controller = qt_audit
     url = controller.packets['audit_program_save']['case_url']
     assert dialog.scope_summary.text() == 'Synthetic WP · 2025'
@@ -1576,11 +1574,12 @@ def test_qt_audit_resolves_only_the_main_case_year(qt_audit, changes, status, co
     controller.case_result = {'partial': status == 'PARTIAL', 'rows': [
         dict(case, case_number='SYN-B', url=url[:-1] + '2'), {**case, **changes},
     ]}
-    controller.finish(status, message_code=code)
+    controller.finish(status, stage='finished', message_code=code)
     assert controller.starts == ([(url, {})] if starts_load else [])
     assert dialog.parentWidget().interaction is None
     if code:
-        assert dialog.status.text() == copy_text('my_cases.auth_http_500')
+        assert dialog.status.text() == 'Login Coretax gagal (HTTP 500). Coba lagi nanti.'
+        assert dialog.parentWidget().status.text() == dialog.status.text()
 
 
 def test_qt_audit_requires_an_eligible_workspace_scope(qt_audit):
