@@ -3789,6 +3789,11 @@ class _MasaSeedMixin:
             if any(sequence not in consumed for sequence in sequences):
                 self._reason('request-failed')
 
+    def _note_masa_direct_attempt(self, endpoint):
+        attempted = getattr(self, '_masa_direct_attempted', None)
+        if attempted is not None:
+            attempted.add(endpoint)
+
     def masa_direct_summary(self):
         if not getattr(self, 'masa_api_first', False):
             return None
@@ -3816,11 +3821,6 @@ class _MasaSeedMixin:
 
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
-
-    def _note_masa_direct_attempt(self, endpoint):
-        attempted = getattr(self, '_masa_direct_attempted', None)
-        if attempted is not None:
-            attempted.add(endpoint)
 
     def _record_masa_direct_result(self, endpoint, pages, total):
         attempt_pages = getattr(self, '_masa_direct_attempt_pages', None)
@@ -3952,9 +3952,9 @@ class _MasaGridMixin:
                 return False
             gate = 'page_plan'
             plan_result = _masa_prepare_plan(
-                self, endpoint, seed, raw, total, max_pages, ppn_normal_vat,
-                self.record_id, initial['sequence'], spec, bound, guarded_evaluate,
-                deadline, check_cancel, set_gate)
+                self, endpoint, seed, raw, total, max_pages, ppn_normal_vat, self.record_id,
+                initial['sequence'], spec, bound, guarded_evaluate, deadline, check_cancel,
+                set_gate)
             if plan_result is None:
                 return False
             first_page, queries, expected_queries = plan_result
