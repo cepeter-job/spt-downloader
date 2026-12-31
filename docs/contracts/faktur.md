@@ -100,9 +100,11 @@ follow the audit-named CSV kinds: any Faktur CSV requires
 complete workbook cannot bypass those checks with only the six source columns.
 For `Cocok` rows, the verifier resolves both key columns from the validated
 header and requires nonblank text-literal cells with exactly equal values;
-numeric coercion such as `0007` versus `7` is rejected. Data cells are read as
-typed cells, so formula and error cells are not accepted as literal data. The
-all-`KOSONG`, zero-data workbook remains the sole six-column exception.
+numeric coercion such as `0007` versus `7`, and whitespace-only keys, are
+rejected. Header and data cells are read as typed cells, so formula and error
+cells are not accepted as literal data; text cells that begin with `=` remain
+valid strings. The all-`KOSONG`, zero-data workbook remains the sole
+six-column exception.
 
 Audit and workbook parsing, SHA-256 hashing and `fstat` size binding use the
 same held binary stream. The consolidation gate also pins `Detail Faktur`

@@ -258,11 +258,19 @@ def _join_key_cell(cells, header_index, key):
     return cells[index]
 
 
+def _validate_typed_cells(cells):
+    for cell in cells:
+        if cell.value is not None and cell.data_type not in ('s', 'n', 'd'):
+            raise FakturReceiptError('Faktur workbook contains a formula or unsupported cell value')
+
+
 def _literal_join_key(cell):
-    if cell.value is None or cell.value == '':
+    if cell.value is None:
         return ''
-    if cell.data_type != 's' or not isinstance(cell.value, str):
+    if not isinstance(cell.value, str) or cell.data_type != 's':
         raise FakturReceiptError('Faktur workbook join key must be a literal text value')
+    if not cell.value.strip():
+        return ''
     return cell.value
 
 
@@ -285,9 +293,7 @@ def _validate_data_row(cells, sheet_role, year, entries, header_index):
         return
     if len(cells) < 6:
         raise FakturReceiptError('Faktur workbook row is too short')
-    for cell in cells:
-        if cell.value is not None and cell.data_type not in ('s', 'n', 'd'):
-            raise FakturReceiptError('Faktur workbook contains a formula or unsupported cell value')
+    _validate_typed_cells(cells)
     row_year, month, role, match_status, faktur_file, detail_file = values[:6]
     if str(row_year) != str(year) or not _MONTH.fullmatch(str(month)) or role != sheet_role:
         raise FakturReceiptError('Faktur workbook row scope is inconsistent')
@@ -316,6 +322,7 @@ def _verify_workbook_sheet(sheet, sheet_name, role, year, entries, required_keys
         raise FakturReceiptError('Faktur workbook header is missing') from error
     if not title or title[0].value != sheet_name:
         raise FakturReceiptError('Faktur workbook title is invalid')
+    _validate_typed_cells(header)
     header_index = _validate_workbook_header(
         tuple(cell.value for cell in header), required_keys)
     for row in rows:

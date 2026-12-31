@@ -58,7 +58,8 @@ def matching_workbook_rows():
     return rows
 
 
-def write_workbook(folder, rows=(), *, headers=_SOURCE_COLUMNS, sheets=SHEETS):
+def write_workbook(folder, rows=(), *, headers=_SOURCE_COLUMNS, sheets=SHEETS,
+                   text_header_columns=()):
     path = folder / FAKTUR_WORKBOOK_NAME
     workbook = Workbook()
     first = workbook.active
@@ -67,6 +68,8 @@ def write_workbook(folder, rows=(), *, headers=_SOURCE_COLUMNS, sheets=SHEETS):
     for sheet in (first, second):
         sheet.append([sheet.title])
         sheet.append(list(headers))
+        for column in text_header_columns:
+            sheet.cell(row=2, column=column + 1).data_type = 's'
     for row in rows:
         target = first if row[2] == 'Pembeli' else second
         target.append(row)
@@ -339,6 +342,7 @@ def test_workbook_validates_status_filename_presence(tmp_path, status, faktur, d
 @pytest.mark.parametrize(('invoice_key', 'detail_key', 'message'), [
     ('0007', '7', 'inconsistent join keys'),
     ('', '', 'inconsistent join keys'),
+    ('   ', '   ', 'inconsistent join keys'),
     (7, 7, 'literal text'),
     ('=1+1', '=1+1', 'formula or unsupported'),
 ])
@@ -354,6 +358,36 @@ def test_cocok_join_keys_must_match_exact_literal_text(
 
     with pytest.raises(ValueError, match=message):
         verify_faktur_folder(folder, NPWP, YEAR)
+
+
+def test_workbook_rejects_formula_in_extra_header(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    write_audit(folder, complete_audit_rows())
+    headers = (*JOINED_WORKBOOK_HEADERS, '=UNSAFE_HEADER')
+    write_workbook(folder, [[
+        YEAR, '01', 'Penjual', 'Cocok',
+        '2025-01-Penjual-Faktur.csv', '2025-01-Penjual-Detail.csv',
+        '0007', '0007',
+    ]], headers=headers)
+
+    with pytest.raises(ValueError, match='formula or unsupported'):
+        verify_faktur_folder(folder, NPWP, YEAR)
+
+
+def test_workbook_accepts_text_header_starting_with_equals(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    write_audit(folder, complete_audit_rows())
+    headers = (*JOINED_WORKBOOK_HEADERS, '=LITERAL_HEADER')
+    write_workbook(folder, [[
+        YEAR, '01', 'Penjual', 'Cocok',
+        '2025-01-Penjual-Faktur.csv', '2025-01-Penjual-Detail.csv',
+        '0007', '0007',
+    ]], headers=headers, text_header_columns=(8,))
+
+    receipt = verify_faktur_folder(folder, NPWP, YEAR)
+
+    assert receipt.audit_complete is True
+    assert receipt.workbook_sha256 is not None
 
 
 def test_real_writer_accepts_leading_zero_cocok_key(tmp_path):
