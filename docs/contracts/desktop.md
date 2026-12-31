@@ -210,6 +210,11 @@ Year hints, when present, only change the order of the choices. Account changes
 clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
 list remains selectable with a visible warning.
+If the owned browser observes HTTP 500 on the main-frame GET to Coretax's
+sign-in authorization endpoint, the worker stops waiting for login and returns
+`BLOCKED` before reading the case grid. The workspace shows the HTTP 500 and
+lets the operator start a fresh refresh. The diagnostic records only a fixed
+reason and request categories, without the authorization URL or response body.
 
 The native Design B workspace places its four download cards beside **Folder
 hasil** at reference widths. Narrow windows stack the folder panel below the
@@ -250,9 +255,12 @@ Qt restores the last admitted **Kasus Saya** list for the same saved Coretax
 account at startup without launching a browser. The private workspace
 `my-cases.json` preserves row order, empty results, and the partial flag.
 **Muat ulang** refreshes the list from Coretax; a failed or stopped refresh
-keeps the current list. Results obtained through a manual login prompt are
-session-only because the app cannot bind them to the saved account. Saving or
-removing login credentials clears the snapshot. Cached rows can go stale;
+keeps the current list, including when Coretax reports HTTP 500 during sign-in.
+The worker binds the result to the saved account only after saved sign-in
+succeeds in the fresh, owned headless browser. Visible login and manual
+fallback results are session-only, even if no login prompt appeared. Older
+cache files without this requirement are ignored. Saving or removing login
+credentials clears the snapshot. Cached rows can go stale;
 the operator still selects a case and tax year, and jobs still enforce their
 normal live access and scope checks.
 
@@ -267,8 +275,10 @@ Qt download jobs (SPT, MPN, Faktur, KKP EWS, and SPT continuation) write
 file records the tool, UTC timestamps, progress percentage, and status. It
 starts at `RUNNING` and records `STOPPING` when Stop is accepted. The
 controller's reconciled terminal event supplies `COMPLETE`, `PARTIAL`,
-`ERROR`, `BLOCKED`, or `CANCELLED`. A force-closed app can leave the last
-nonterminal snapshot. These files contain no taxpayer fields, worker
+`ERROR`, `BLOCKED`, or `CANCELLED`. Qt retries a terminal write blocked by a
+file permission or sharing error up to five times on its poll timer. Normal
+close waits for these attempts. A persistent write failure or force-close
+can leave the last nonterminal snapshot. These files contain no taxpayer fields, worker
 messages, or output paths. They are separate from receipts, checkpoints,
 and published outputs.
 

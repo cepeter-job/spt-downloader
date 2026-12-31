@@ -196,6 +196,7 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
 
         def __init__(self, root, callback):
             self.callback = callback
+            self.case_result = None
             self.replies = []
 
         def start_my_cases(self, browser, headless, *, account):
@@ -203,8 +204,7 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
             return self.job_id
 
         def take_my_cases_result(self):
-            return {'rows': [['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-A', 'Audit']],
-                    'partial': False}
+            return self.case_result
 
         def start(self, npwp, year, browser, headless, **options):
             self.start_scope = npwp, year, options
@@ -236,6 +236,17 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
         window.refresh_button.click()
         assert controller.active
         controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'stage': 'finished',
+                             'status': 'BLOCKED', 'message_code': 'my_cases.auth_http_500'})
+        assert window.refresh_button.isEnabled()
+        assert window.status.text() == 'Login Coretax gagal (HTTP 500). Coba lagi nanti.'
+        assert not window.tool_buttons['spt'].isEnabled()
+
+        window.refresh_button.click()
+        assert controller.active
+        controller.active = False
+        controller.case_result = {
+            'rows': [['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-A', 'Audit']], 'partial': False}
         controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'COMPLETE'})
         window.case_picker.setCurrentIndex(0)
         assert not window.tool_buttons['spt'].isEnabled()
@@ -315,7 +326,7 @@ def test_case_refresh_restores_local_rows_and_matches_folders_on_restart(qt, tmp
         ]}
         first.controller.active = False
         first.controller.callback({'type': 'terminal', 'job_id': first.controller.job_id,
-                                   'status': 'PARTIAL' if partial else 'COMPLETE'})
+                                   'status': 'PARTIAL' if partial else 'COMPLETE', 'case_account_bound': True})
     finally:
         first.close()
 
@@ -334,7 +345,9 @@ def test_case_refresh_restores_local_rows_and_matches_folders_on_restart(qt, tmp
 
         second.refresh_button.click()
         second.controller.active = False
-        second.controller.callback({'type': 'terminal', 'job_id': second.controller.job_id, 'status': 'ERROR'})
+        second.controller.callback({'type': 'terminal', 'job_id': second.controller.job_id, 'stage': 'finished',
+                                    'status': 'BLOCKED', 'message_code': 'my_cases.auth_http_500'})
+        assert second.status.text() == 'Login Coretax gagal (HTTP 500). Coba lagi nanti.'
         assert second.case_picker.count() == 2
     finally:
         second.close()
@@ -347,19 +360,22 @@ def test_case_refresh_restores_local_rows_and_matches_folders_on_restart(qt, tmp
         other.close()
 
 
-def test_manually_authenticated_refresh_keeps_case_rows_session_only(qt, tmp_path):
+@pytest.mark.parametrize('login_prompt', [True, False])
+def test_unbound_case_refresh_keeps_rows_session_only(qt, tmp_path, login_prompt):
     from spt_desktop import qt_app
     from spt_desktop.desktop_preferences import save_preferences
 
     storage, workspace = tmp_path / 'Downloads', tmp_path / 'workspace'
     storage.mkdir()
-    save_preferences(workspace, {'identifier': 'synthetic-operator', 'storage_folder': str(storage)})
+    save_preferences(workspace, {'identifier': 'synthetic-operator', 'storage_folder': str(storage),
+                                 'headless': False})
     window = qt_app.QtWorkspaceApp(workspace, controller_factory=_CaseRefreshController,
                                    automatic_updates=False)
     try:
         window.refresh_button.click()
         controller = window.controller
-        controller.callback({'type': 'login_required', 'job_id': controller.job_id})
+        if login_prompt:
+            controller.callback({'type': 'login_required', 'job_id': controller.job_id})
         controller.result = {'partial': False, 'rows': [
             ['0000000000000000', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
         ]}
@@ -370,11 +386,41 @@ def test_manually_authenticated_refresh_keeps_case_rows_session_only(qt, tmp_pat
     finally:
         window.close()
 
+    reopened = qt_app.QtWorkspaceApp(workspace, controller_factory=_CaseRefreshController,
+                                     automatic_updates=False)
+    try:
+        assert reopened.case_picker.count() == 0
+    finally:
+        reopened.close()
 
-@pytest.mark.parametrize('status,percent', [('COMPLETE', 100), ('PARTIAL', 40), ('ERROR', 40),
-                                            ('BLOCKED', 40), ('CANCELLED', 40)])
-def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypatch, status, percent):
+
+def test_legacy_unbound_case_cache_is_ignored(qt, tmp_path):
     from spt_desktop import qt_app
+    from spt_desktop.desktop_preferences import save_preferences
+
+    save_preferences(tmp_path, {'identifier': 'synthetic-operator'})
+    (tmp_path / 'my-cases.json').write_text(json.dumps({
+        'schema': 1, 'account': 'synthetic-operator',
+        'result': {'partial': False, 'rows': [
+            ['0000000000000000', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
+        ]},
+    }), encoding='utf-8')
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=_CaseRefreshController,
+                                   automatic_updates=False)
+    try:
+        assert window.case_picker.count() == 0
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('status,percent,retry', [
+    ('COMPLETE', 100, False), ('PARTIAL', 40, False), ('ERROR', 40, False),
+    ('BLOCKED', 40, False), ('CANCELLED', 40, False), ('COMPLETE', 100, True), ('CANCELLED', 40, True),
+])
+def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypatch, status, percent, retry):
+    from PySide6.QtTest import QTest
+
+    from spt_desktop import qt_app, qt_workspace_storage
 
     job_id = 'a' * 32
 
@@ -396,6 +442,9 @@ def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypa
 
         def stop(self):
             return True
+
+        def poll(self):
+            return self.active
 
     monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
     monkeypatch.setattr(qt_app, 'scan_case_folders', lambda *_: frozenset())
@@ -424,8 +473,27 @@ def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypa
         if status == 'CANCELLED':
             window.stop_button.click()
             assert read_monitor()['status'] == 'STOPPING'
+        failures = []
+        if retry:
+            replace_json = qt_workspace_storage._replace_json
+
+            def briefly_busy(path, snapshot):
+                if path == monitor_path and snapshot['status'] == status and not failures:
+                    failures.append(path)
+                    raise PermissionError('Synthetic sharing violation')
+                return replace_json(path, snapshot)
+
+            monkeypatch.setattr(qt_workspace_storage, '_replace_json', briefly_busy)
         window.controller.active = False
         window.controller.callback(terminal)
+        if retry:
+            assert failures == [monitor_path]
+            assert read_monitor()['status'] == ('STOPPING' if status == 'CANCELLED' else 'RUNNING')
+            assert window.close() is False
+            for _ in range(20):
+                QTest.qWait(50)
+                if read_monitor()['status'] == status:
+                    break
         latest = read_monitor()
         assert (latest['status'], latest['percent'], latest['tool']) == (status, percent, 'spt')
         assert set(latest) == {'schema', 'job_id', 'tool', 'status', 'percent', 'started_at', 'updated_at'}

@@ -17,8 +17,10 @@ from .paths import held_storage_folder, kkp_ews_taxpayer, snapshot_storage_folde
 
 
 _CASE_CACHE = 'my-cases.json'
+_CASE_CACHE_SCHEMA = 2
 _CASE_CACHE_MAX_BYTES = 4 * 1024 * 1024
 _FOLDER_SCAN_LIMIT = 16_384
+_TERMINAL_WRITE_ATTEMPTS = 6
 
 
 def _directory_chain(path):
@@ -81,7 +83,7 @@ def load_case_cache(workspace, account):
         packet = json.loads(raw, object_pairs_hook=lambda pairs: strict_object_pairs(
             pairs, lambda: ValueError('Duplicate case cache key')))
         if (not isinstance(packet, dict) or set(packet) != {'schema', 'account', 'result'}
-                or type(packet['schema']) is not int or packet['schema'] != 1
+                or type(packet['schema']) is not int or packet['schema'] != _CASE_CACHE_SCHEMA
                 or packet['account'] != account):
             return None
         result = packet['result']
@@ -97,7 +99,7 @@ def save_case_cache(workspace, account, result):
     try:
         validate_my_cases_result(result)
         with _private_folder(workspace, create=True) as folder:
-            _replace_json(folder / _CASE_CACHE, {'schema': 1, 'account': account, 'result': result})
+            _replace_json(folder / _CASE_CACHE, {'schema': _CASE_CACHE_SCHEMA, 'account': account, 'result': result})
     except (OSError, ValueError) as error:
         diagnostics.record('gui.poll_failed', level='WARNING', error=error)
 
@@ -147,6 +149,8 @@ class TaskProgress:
         self.tool = tool
         self.started_at = datetime.now(UTC).isoformat()
         self._last = None
+        self._terminal = None
+        self._terminal_attempts = 0
         self.update('RUNNING', 0)
 
     def update(self, status, percent):
@@ -155,13 +159,40 @@ class TaskProgress:
         if previous == (status, percent):
             return
         try:
-            with _private_folder(self.workspace, 'task-progress', create=True) as folder:
-                _replace_json(folder / f'{self.job_id}.json', {
-                    'schema': 1, 'job_id': self.job_id, 'tool': self.tool,
-                    'status': status, 'percent': percent, 'started_at': self.started_at,
-                    'updated_at': datetime.now(UTC).isoformat(),
-                })
+            self._write(self._snapshot(status, percent))
         except (OSError, ValueError) as error:
-            diagnostics.record('gui.poll_failed', job_id=self.job_id, level='WARNING', error=error)
+            self._warn(error)
         else:
             self._last = status, percent
+
+    def finish(self, status, percent):
+        self._terminal = self._snapshot(status, percent)
+        return self.retry_terminal()
+
+    def retry_terminal(self):
+        """Return whether to retry on the next Qt timer tick."""
+        self._terminal_attempts += 1
+        try:
+            self._write(self._terminal)
+        except PermissionError as error:
+            if self._terminal_attempts < _TERMINAL_WRITE_ATTEMPTS:
+                return True
+            self._warn(error)
+        except (OSError, ValueError) as error:
+            self._warn(error)
+        self._terminal = None
+        return False
+
+    def _snapshot(self, status, percent):
+        return {
+            'schema': 1, 'job_id': self.job_id, 'tool': self.tool,
+            'status': status, 'percent': percent, 'started_at': self.started_at,
+            'updated_at': datetime.now(UTC).isoformat(),
+        }
+
+    def _write(self, snapshot):
+        with _private_folder(self.workspace, 'task-progress', create=True) as folder:
+            _replace_json(folder / f'{self.job_id}.json', snapshot)
+
+    def _warn(self, error):
+        diagnostics.record('gui.poll_failed', job_id=self.job_id, level='WARNING', error=error)

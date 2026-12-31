@@ -45,7 +45,7 @@ def test_stop_between_credential_actions_prevents_the_next_action(monkeypatch, t
         if stopped.is_set():
             raise CaptureCancelled('Synthetic Stop during credential entry')
 
-    page = SimpleNamespace(url=origin + '/login', goto=lambda *args, **kwargs: None)
+    page = SimpleNamespace(url=origin + '/login', goto=lambda *args, **kwargs: None, on=lambda *args: None)
     closed = []
     context = SimpleNamespace(pages=[page], close=lambda: closed.append(True))
     engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *args, **kwargs: context))

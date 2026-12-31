@@ -367,6 +367,9 @@ MESSAGES = {
     "terminal.auth.visible_unready": MessageSpec(
         "worker.terminal.auth.visible_unready", "terminal", "finished", "BLOCKED", "export", "none",
         "Sesi browser terlihat belum siap.", (), False),
+    "terminal.auth.coretax_http_500": MessageSpec(
+        "worker.terminal.auth.coretax_http_500", "terminal", "finished", "BLOCKED", "export", "none",
+        "Login Coretax gagal (HTTP 500). Coba lagi nanti.", (), False),
     "terminal.faktur_auth.background_missing": MessageSpec(
         "worker.terminal.faktur_auth.background_missing", "terminal", "finished", "BLOCKED", "faktur", "none",
         "Sesi login Appportal tidak tersedia di background. Coba dengan background dinonaktifkan.", (), False),
@@ -490,6 +493,9 @@ MESSAGES = {
     "controller.my_cases_result_invalid": MessageSpec(
         "my_cases.error", "terminal", "*", "ERROR", "my_cases", "none",
         "Daftar kasus belum dapat dimuat. Coba lagi.", (), True),
+    "my_cases.auth_http_500": MessageSpec(
+        "worker.terminal.auth.coretax_http_500", "terminal", "finished", "BLOCKED", "my_cases", "none",
+        "Login Coretax gagal (HTTP 500). Coba lagi nanti.", (), False),
     "controller.output_invalid": MessageSpec(
         "worker.controller.output_invalid", "terminal", "*", "ERROR", "*", "none",
         "Folder hasil tidak dapat diverifikasi; tidak ada hasil COMPLETE.", (), True),

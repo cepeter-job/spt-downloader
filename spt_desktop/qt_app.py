@@ -59,6 +59,7 @@ class _WorkspaceScope:
         self._folder_scan = None
         self._case_refresh_account = ''
         self._task_progress = None
+        self._pending_task_monitors = set()
         self._evidence = None
         self._tool_dialog = None
         self._generator_case = None
@@ -108,9 +109,9 @@ class _WorkspaceScope:
         self._invalidate_evidence()
         self._begin_job(job_id, 'my_cases.loading')
 
-    def _finish_cases(self, result, status):
+    def _finish_cases(self, result, status, *, message=''):
         if result is None:
-            text = copy_text(f'my_cases.{status}')
+            text = message or copy_text(f'my_cases.{status}')
         else:
             try:
                 self.selection = self.selection.with_cases(result)
@@ -710,11 +711,17 @@ class _WorkspaceJobs:
             result = self.controller.take_my_cases_result()
             account, self._case_refresh_account = self._case_refresh_account, ''
             if result is not None:
-                if account and account == self.preferences['identifier']:
+                if (event.get('case_account_bound') is True and account
+                        and account == self.preferences['identifier']):
                     save_case_cache(self.workspace, account, result)
                 else:
                     clear_case_cache(self.workspace)
-            self._finish_cases(result, 'cancelled' if event['status'] == 'CANCELLED' else 'error')
+            message = ''
+            if event.get('message_code') == 'my_cases.auth_http_500':
+                message = event_display_message(event, 'my_cases')
+            self._finish_cases(result,
+                               'cancelled' if event['status'] == 'CANCELLED' else 'error',
+                               message=message)
 
     def _on_export_event(self, event, operation):
         kind = event['type']
@@ -727,7 +734,12 @@ class _WorkspaceJobs:
         was_stopping = self.state.view_state in ('stopping', 'cancellation_pending')
         self.state = state
         if self._task_progress is not None:
-            self._task_progress.update(state.terminal_status or 'RUNNING', state.percent)
+            if state.terminal_status is None:
+                self._task_progress.update('RUNNING', state.percent)
+            else:
+                monitor, self._task_progress = self._task_progress, None
+                if monitor.finish(state.terminal_status, state.percent):
+                    self._pending_task_monitors.add(monitor)
         message = event_display_message(event, operation)[:450]
         if kind == 'terminal':
             self._refresh_case_folders()
@@ -884,6 +896,9 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
             self.status.setText(copy_text('main.dialog.body.folder.log.belum.tersedia.atau'))
 
     def _poll(self):
+        self._pending_task_monitors = {
+            monitor for monitor in self._pending_task_monitors if monitor.retry_terminal()
+        }
         try:
             self.controller.poll()
             self._poll_case_folders()
@@ -899,11 +914,16 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
                     self._tool_dialog.stopping(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
                 self.controller.close()
             self._render_job(copy_text('main.status.proses.belum.bisa.dipantau.menunggu'))
-        if self._closing and not self.controller.active:
+        if self._closing and not self.controller.active and not self._pending_task_monitors:
             self.close()
 
     def closeEvent(self, event):
         if not self.controller.active:
+            if self._pending_task_monitors:
+                self._closing = True
+                self._render_job(self.status.text())
+                event.ignore()
+                return
             if isinstance(self._tool_dialog, AuditProgramDialog) and not self._closing:
                 event.ignore()
                 self._tool_dialog.request_workspace_close()

@@ -586,7 +586,7 @@ ENUMS = {
         'code_exchange_allowed', 'code_exchange_failed', 'home_detected', 'search_opened',
         'active', 'unknown', 'global_recovery', 'deadline', 'seal_or_recovery',
         'no_terminal', 'wrong_status', 'recovery', 'changed', 'error',
-        'headless_relaunch_failed',
+         'headless_relaunch_failed', 'coretax_authorize_http_500',
         'disabled', 'removed', 'no_candidates',
         'no_eligible_candidates', 'verification_failed', 'ineligible',
         'run_not_object', 'run_mismatch', 'recovery_present',
