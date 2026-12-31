@@ -261,7 +261,7 @@ def test_detail_ignored_size_click_refuses_oversized_selection_before_snapshot(p
         });
     }""")
     result = capture(page)
-    assert result['sections'][0]['tables'] == []
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
     assert not result['capture_complete']
     assert result['attachments'][0]['status'] == 'PARTIAL'
     assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
@@ -273,7 +273,7 @@ def test_detail_ignored_size_click_refuses_oversized_selection_before_snapshot(p
 def test_detail_1000_only_fixture_fails_closed_without_size_change_or_rows(page):
     fixture(page, total=601, sizes=(1000,), selected=1000)
     result = capture(page)
-    assert result['sections'][0]['tables'] == []
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
     assert not result['capture_complete']
     assert result['attachments'][0]['status'] == 'PARTIAL'
     assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
@@ -510,10 +510,11 @@ def test_detail_route_switch_during_size_selection_refuses_before_snapshot(page)
         });
     }""")
     result = capture(page)
-    assert result['sections'][0]['tables'] == []
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
     assert not result['capture_complete']
     assert result['attachments'][0]['status'] == 'PARTIAL'
-    assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
     assert page.evaluate('({sizeChanges,moves,size})') == {
         'sizeChanges': [50], 'moves': 0, 'size': 50}
 
@@ -562,6 +563,8 @@ def test_detail_route_loss_stops_later_tabs_and_keeps_held_url(page):
             '<input value="B-ONLY-MARKER">' +
             '<p>B-ONLY-MARKER foreign return text</p></div>';
         panels.appendChild(wrapper);
+        window.tabClicks = 0;
+        nav.addEventListener('click', e => { if (e.target.closest('[role=tab]')) tabClicks++; });
         const options = document.querySelector('.p-dropdown-items');
         options.querySelectorAll('li').forEach(li => li.onclick = () => {
             sizeChanges.push(Number(li.textContent));
@@ -582,6 +585,39 @@ def test_detail_route_loss_stops_later_tabs_and_keeps_held_url(page):
     assert {'object': 'SPT detail',
             'message': 'Detail route changed from the verified return'} in result['errors']
     assert page.evaluate('moves') == 0
+    assert page.evaluate('tabClicks') == 1
+
+
+def test_detail_snapshot_route_error_stops_l9_recovery_and_tabs(page, monkeypatch):
+    fixture(page, total=51, sizes=(50, 100), selected=100)
+    page.evaluate("""() => {
+        const nav = document.querySelector('.p-tabview-nav');
+        const item = document.createElement('li');
+        item.innerHTML = '<a role="tab" aria-controls="other">Induk</a>';
+        nav.appendChild(item);
+        window.tabClicks = 0;
+        nav.addEventListener('click', e => { if (e.target.closest('[role=tab]')) tabClicks++; });
+    }""")
+    recoveries = []
+    monkeypatch.setattr(driver, '_recover_l9_dom_table',
+                        lambda *args, **kwargs: recoveries.append(True) or False)
+    original_initial = driver._capture_table_initial
+
+    def snapshot_route_error(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("() => history.replaceState({}, '', '#return-b')")
+        raise driver.PlaywrightError('Detail route changed before initial snapshot')
+
+    monkeypatch.setattr(driver, '_capture_table_initial', snapshot_route_error)
+    expected = page.url
+    result = driver.capture_detail(page, record={'meta': {'Jenis Pajak': 'PPh Badan'}},
+                                   expected_route=expected)
+    assert result['detail_url'] == expected
+    assert not result['capture_complete']
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
+    assert page.evaluate('tabClicks') == 1
+    assert recoveries == []
 
 
 def test_detail_first_reset_redraw_at_500_fails_closed_before_initial_snapshot(page):
@@ -593,7 +629,7 @@ def test_detail_first_reset_redraw_at_500_fails_closed_before_initial_snapshot(p
         first.onclick = () => { original(); size = 500; at = 0; draw(); };
     }""")
     result = capture(page)
-    assert result['sections'][0]['tables'] == []
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
     assert not result['capture_complete']
     assert result['attachments'][0]['status'] == 'PARTIAL'
     assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
@@ -621,7 +657,7 @@ def test_detail_reset_size_change_without_precheck_is_refused(page, monkeypatch)
 
     monkeypatch.setattr(driver, '_table_pilot_guard', guard_that_misses_change)
     result = capture(page)
-    assert result['sections'][0]['tables'] == []
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
     assert not result['capture_complete']
     assert result['attachments'][0]['status'] == 'PARTIAL'
     assert page.evaluate('({sizeChanges,moves,size,at})') == {
@@ -1055,7 +1091,7 @@ def test_large_previous_owned_handle_disappearing_at_panel_omits_table(
     monkeypatch.setattr(driver, '_click_table_paginator', disappear_before_click)
     result = capture(page)
     assert not result['capture_complete']
-    assert result['sections'][0]['tables'] == []
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
     assert any(e['message'] == 'capture_failed' and
                e['object'] == 'L3/table 1' for e in result['errors'])
     assert page.evaluate('moves') == 0

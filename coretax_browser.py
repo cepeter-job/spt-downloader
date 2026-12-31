@@ -254,6 +254,12 @@ FIELDS_JS = r'''(root) => {
  return fields;
 }'''.replace('GROUP', GROUP_JS)
 
+# One synchronous read returns the panel's fields, text and document route.
+# A return that switches mid-extraction cannot combine A's route with B's
+# content, because the caller validates the href returned with the values.
+PANEL_FIELDS_TEXT_JS = ('(root) => ({fields:(' + FIELDS_JS + ')(root),'
+                        ' text:root.innerText, href:document.location.href})')
+
 # Change detection only, not captured data: textContent avoids forced layout
 # on every 500-row pagination poll. Full row sequence remains compared; an
 # unobserved change fails closed under the existing state-poll deadline.
@@ -3113,7 +3119,12 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
         if panel.locator('.p-accordion-header a[aria-expanded=false]').count():
             errors.append({'object': name, 'message': 'Some accordion sections remain collapsed; their content could not be fully captured'})
         with diagnostics.measure('panel_extract', form_ordinal=len(sections) + 1):
-            section = {'name': name, 'fields': panel.evaluate(FIELDS_JS), 'text': panel.inner_text(), 'tables': []}
+            # Fields, text and route come from one synchronous evaluation, so a
+            # return that switches mid-read cannot retain foreign content.
+            extracted = panel.evaluate(PANEL_FIELDS_TEXT_JS)
+        if isinstance(detail_route, str) and extracted.get('href') != detail_route:
+            raise DetailRouteChanged(detail_route)
+        section = {'name': name, 'fields': extracted.get('fields'), 'text': extracted.get('text'), 'tables': []}
         tables = panel.locator('table')
         for i in range(tables.count()):
             _check_cancel(check_cancel)
@@ -3142,15 +3153,34 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
                                   status='COMPLETE' if captured['complete'] else 'PARTIAL')
+                # A route loss reported through a snapshot or cursor error is
+                # rechecked here, so a PARTIAL result cannot reach L9 recovery
+                # or the next tab under a foreign return. Verified rows of the
+                # table that just ended stay in the result.
+                try:
+                    check_route()
+                except DetailRouteChanged:
+                    section['tables'].append(captured)
+                    if not captured['complete']:
+                        errors.append({'object': name, 'message': captured['warning']})
+                    sections.append(section)
+                    raise
                 captured = _l9_reviewed_retry(page, table, captured, name, i, financial_required,
                                               l9_expected_totals, max_pages, check_cancel,
                                               max_page_size, detail_route)
+                try:
+                    check_route()
+                except DetailRouteChanged:
+                    section['tables'].append(captured)
+                    sections.append(section)
+                    raise
                 section['tables'].append(captured)
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})
             except DetailRouteChanged:
                 raise
             except Exception as exc:
+                check_route()
                 _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='table_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
                 errors.append({'object': f'{name}/table {i+1}', 'message': _capture_failure_message(exc)})
@@ -3179,6 +3209,7 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
             raise RuntimeError('No supported tab controls found')
         for i in range(count):
             _check_cancel(check_cancel)
+            check_route()
             name = prefix + 'Tab ' + str(i + 1)
             deadline = time.monotonic() + DETAIL_PANEL_TIMEOUT
             failure_stage = 'tab_eligibility'
@@ -5212,7 +5243,7 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
 
 
 def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
-                         json_capture=None, verify_source=None):
+                         json_capture=None, verify_source=None, return_verified_url=False):
     """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya."""
     # Hanya tombol View persis yang telah diamati; jangan menebak aksi baris lain.
     view = row.locator('button[id=ViewButton]')
@@ -5243,11 +5274,12 @@ def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
             raise RuntimeError('View opened multiple tabs; return provenance is ambiguous')
         detail = opened[0] if opened else page
         detail.wait_for_load_state('domcontentloaded', timeout=60000)
-        verify_detail_url(detail.url, taxpayer_id, record_id)
+        verified_url = detail.url
+        verify_detail_url(verified_url, taxpayer_id, record_id)
         if json_capture is not None:
             json_capture.bind_detail_page(detail)
         verified = True
-        return detail, bool(opened)
+        return (detail, bool(opened), verified_url) if return_verified_url else (detail, bool(opened))
     finally:
         if inspected_view is not None:
             try:
@@ -6163,13 +6195,16 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                                                 ordinal=ordinal, check_cancel=check_cancel, **api_options)
                                 with session as json_capture:
                                     with diagnostics.measure('open_detail'):
-                                        detail, is_popup = open_return_readonly(page, source_row, taxpayer_id, record['record_id'],
-                                                                                json_capture=json_capture,
-                                                                                verify_source=observer._check_state)
+                                        detail, is_popup, verified_route = open_return_readonly(
+                                            page, source_row, taxpayer_id, record['record_id'],
+                                            json_capture=json_capture,
+                                            verify_source=observer._check_state,
+                                            return_verified_url=True)
                                         detail.set_viewport_size({'width': 1600, 'height': 1000})
-                                    # The route verified when the return opened is
-                                    # the baseline for the whole detail traversal.
-                                    verified_route = detail.url
+                                    # The route verified by open_return_readonly is
+                                    # the baseline for the whole detail traversal; a
+                                    # later viewport resize or SPA switch cannot
+                                    # replace it with a live read.
                                     if json_capture is None:
                                         timing['source_used'] = 'dom'
                                         diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
