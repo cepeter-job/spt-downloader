@@ -575,6 +575,57 @@ def test_l3b_initialization_proof_separates_rejected_probes():
         receipts=[{'query': rejected, 'adopted': False}])
     assert proof == {'pagination_initialization': [], 'rejected_probes': [rejected]}
 
+    # Live shape: a legacy old-size packet observed before the seed stays an
+    # explicit dependency while a fully adopted 100-row plan publishes pages.
+    # The seed and the legacy packet are both initialization; only the plan's
+    # pages are published.
+    old = {'ReturnSheetRecordId': 'R', 'First': 50, 'Rows': 50}
+    pages100 = [{'ReturnSheetRecordId': 'R', 'First': index * 100, 'Rows': 100}
+                for index in range(2)]
+    requests = pages100 + [old, seed]
+    sequences = {json.dumps(old, sort_keys=True): 2,
+                 json.dumps(seed, sort_keys=True): 3,
+                 **{json.dumps(q, sort_keys=True): 4 + index for index, q in enumerate(pages100)}}
+    proof = _l3b_initialization_proof(
+        requests, sequences, adopted=pages100[0],
+        receipts=[{'query': pages100[0], 'adopted': True}])
+    assert proof == {'pagination_initialization': [seed, old], 'rejected_probes': []}
+    published, initialization = l3_slice._l3_initialization_partition(
+        requests, proof)
+    assert published == sorted(pages100, key=lambda q: q['First'])
+    assert initialization == [seed, old]
+
+
+def test_l3_initialization_receipts_accept_legacy_packet_with_adopted_plan():
+    # Live shape: the persistent paginator's earlier 50-row packet at a high
+    # offset precedes the 10-row seed, and the adopted 100-row plan publishes
+    # pages. Both the seed and the legacy packet stay explicit dependencies
+    # with own receipts; the published pages are validated separately.
+    total = 120
+    seed = _probe_query(0, 10)
+    legacy = _probe_query(50, 50)
+    pages = [_probe_query(0, 100), _probe_query(100, 100)]
+    rows = [{'RecordId': f'S{i}'} for i in range(total)]
+    seed_rows = rows[:10]
+    legacy_rows = rows[50:100]
+    packets = {
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(legacy)):
+            _probe_packet(2, total=total, rows=50, seed_rows=legacy_rows),
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed)):
+            _probe_packet(3, total=total, rows=10, seed_rows=seed_rows),
+    }
+    page_info = [
+        {'offset': 0, 'rows': 100, 'total': total, 'data': rows[:100]},
+        {'offset': 100, 'rows': 100, 'total': total, 'data': rows[100:]},
+    ]
+    page_sources = [{'sequence': 4}, {'sequence': 5}]
+    receipts = l3_slice._l3_initialization_receipts(
+        [seed, legacy], pages, page_info, page_sources, packets)
+    assert [r['sequence'] for r in receipts] == [3, 2]
+    assert [r['query_digest'] for r in receipts] == [
+        l3_slice._corporate_contract_digest(seed),
+        l3_slice._corporate_contract_digest(legacy)]
+
 
 def _probe_query(first=0, rows=100, **over):
     query = {'ReturnSheetRecordId': 'R', 'PeriodYear': '2025', 'First': first, 'Rows': rows,

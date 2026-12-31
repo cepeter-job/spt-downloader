@@ -1406,13 +1406,18 @@ def _l3b_initialization_proof(requests, sequences, adopted=None, receipts=None):
     if adopted_key is not None and any(json.dumps(q, sort_keys=True) == adopted_key for q in non10):
         size = adopted_query['Rows']
         pages = sorted((q for q in non10 if q.get('Rows') == size), key=lambda q: q.get('First'))
-        others = [q for q in non10 if q.get('Rows') != size]
+        rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
+        others = [q for q in non10 if q.get('Rows') != size
+                  and json.dumps(q, sort_keys=True) not in rejected_keys]
+        # Only noncanonical packets observed before the seed are legacy
+        # initialization dependencies; any later unreceipted packet stays
+        # fail-closed through the legacy shape below.
+        legacy = [q for q in others if seq(q) < seed_sequence]
         if (all(type(q.get('First')) is int and q['First'] == index * size
                 for index, q in enumerate(pages))
-                and all(seq(q) > seed_sequence for q in pages)):
-            rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
-            if not any(json.dumps(q, sort_keys=True) not in rejected_keys for q in others):
-                return {'pagination_initialization': [seed], 'rejected_probes': rejected}
+                and all(seq(q) > seed_sequence for q in pages)
+                and len(legacy) == len(others)):
+            return {'pagination_initialization': [seed, *legacy], 'rejected_probes': rejected}
         # An adopted plan contradicted by the observed inventory stays
         # fail-closed: the legacy shape below is refused by the partition.
         return {'pagination_initialization': non10, 'rejected_probes': []}

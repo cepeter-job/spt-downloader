@@ -374,29 +374,33 @@ def _l3_initialization_partition(requests, proof):
     """Old-size packets are explicit dependencies; rejected probes are neither."""
     initialization = proof.get('pagination_initialization', [])
     rejected = proof.get('rejected_probes', [])
-    if (not isinstance(initialization, list) or len(initialization) > 1
+    if (not isinstance(initialization, list)
             or 'pagination_initialization' in proof and not initialization and not rejected
             or any(not isinstance(q, dict) for q in initialization)
             or not isinstance(rejected, list) or any(not isinstance(q, dict) for q in rejected)
             or any(not isinstance(q, dict) for q in requests)):
         raise _UnsupportedMetadata('invalid_corporate_l3_pagination_initialization')
     rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
-    extra = [q for q in requests if q.get('Rows') != 10
+    init_keys = {json.dumps(q, sort_keys=True) for q in initialization}
+    non10 = [q for q in requests if q.get('Rows') != 10
              and json.dumps(q, sort_keys=True) not in rejected_keys]
-    if extra == initialization:
+    if non10 == initialization:
         # Legacy: old-size packets are explicit dependencies, never pages.
         return [q for q in requests if q.get('Rows') == 10
-                and json.dumps(q, sort_keys=True) not in rejected_keys], extra
+                and json.dumps(q, sort_keys=True) not in rejected_keys], non10
     # Adopted probe plan: the observer proved one uniform 100/50 page sequence
-    # read strictly after the single verified 10-row seed; the seed stays an
-    # explicit dependency and the probe pages publish. Rejected probes stay
-    # negative evidence in the projection, never pages or dependencies.
-    if (len(initialization) == 1 and initialization[0].get('Rows') == 10
+    # read strictly after the single verified 10-row seed; the seed and any
+    # earlier legacy noncanonical packet stay explicit dependencies and the
+    # probe pages publish. Rejected probes stay negative evidence in the
+    # projection, never pages or dependencies.
+    pages = [q for q in non10 if json.dumps(q, sort_keys=True) not in init_keys]
+    if (initialization and initialization[0].get('Rows') == 10
             and initialization[0].get('First') == 0
-            and len({q.get('Rows') for q in extra}) == 1
+            and all(q.get('Rows') != 10 for q in initialization[1:])
+            and len({q.get('Rows') for q in pages}) == 1
             and all(q.get('Rows') in (100, 50) and type(q.get('First')) is int
-                    and q['First'] >= 0 and q['First'] % q['Rows'] == 0 for q in extra)):
-        return sorted(extra, key=lambda q: q['First']), initialization
+                    and q['First'] >= 0 and q['First'] % q['Rows'] == 0 for q in pages)):
+        return sorted(pages, key=lambda q: q['First']), initialization
     raise _UnsupportedMetadata('unbound_corporate_l3_pagination_initialization')
 
 
