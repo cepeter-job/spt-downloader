@@ -16,10 +16,13 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
                          period_code_year, DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match,
                          mpn_parent_matches_scope, mpn_preparation_date_query,
-                         DIRECT_POST_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT, TERMINAL_PROBE_ORIGIN,
+                         DIRECT_POST_ORIGIN, DIRECT_BOOTSTRAP_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT,
+                         TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
                          mpn_experimental_anchor_matches, mpn_scoped_filters_match,
-                         MPN_PAGE_SIZES, PROBE_ORIGIN, SCOPED_POST_ORIGIN, SCOPED_ONLY_MODE,
+                         mpn_direct_bootstrap_query,
+                         MPN_PAGE_SIZES, MPN_LIST_PAGE_SIZES, PROBE_ORIGIN, SCOPED_POST_ORIGIN,
+                         SCOPED_ONLY_MODE,
                          SCOPED_BOOTSTRAP_ORIGIN, supports_blank_detail_classification)
 from coretax_portal_request import dispose_owned_document
 
@@ -223,7 +226,8 @@ class _AccountingObserverRequest:
         if data[key] != (self.taxpayer_id if kind == 'list' else self.parent_id):
             raise MpnSafetyError('MPN grid request contradicts its owned identity')
         first, size = source_integer(data['First']), source_integer(data['Rows'])
-        if (size not in MPN_PAGE_SIZES or first % size
+        allowed_sizes = MPN_LIST_PAGE_SIZES if kind == 'list' else MPN_PAGE_SIZES
+        if (size not in allowed_sizes or first % size
                 or type(data['LanguageId']) is not str or data['LanguageId'] not in REQUEST_LANGUAGES
                 or data['SortField'] != ('PostingDate' if kind == 'list' else 'TransactionDate')
                 or type(data['SortOrder']) is not MpnNumber or str(data['SortOrder']) != '-1'
@@ -336,7 +340,7 @@ class _AccountingObserverAction:
                 and self._document is not None and action is not None and action is self._action
                 and action['attempt'] is attempt and action['request'] is request
                 and posted['First'] == 0 and posted['Rows'] == total
-                and posted['Rows'] in MPN_PAGE_SIZES
+                and posted['Rows'] in MPN_LIST_PAGE_SIZES
                 and 0 <= len(rows) < total and 'Index' in payload and payload['Index'] is None
                 and mpn_preparation_date_query(posted, inventory_scope=self.preparation_scope)):
             return False
@@ -477,6 +481,7 @@ def _mpn_store_response(observer, kind, posted, rows, raw, total, *, probe,
     if observer.direct_action is not None and observer.direct_action['request'] is request:
         observer.latest[kind]['origin'] = (
             SCOPED_BOOTSTRAP_ORIGIN if observer.direct_action.get('scoped_bootstrap')
+            else DIRECT_BOOTSTRAP_ORIGIN if observer.direct_action.get('direct_bootstrap')
             else TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN)
     if scoped_inventory:
         observer.latest[kind]['origin'] = SCOPED_POST_ORIGIN
@@ -488,6 +493,30 @@ def _mpn_store_response(observer, kind, posted, rows, raw, total, *, probe,
     if (action is not None and action is observer._action and action['attempt'] is attempt
             and action['request'] is request):
         action['snapshot'] = observer.latest[kind]
+
+
+def _mpn_rounded_first_page_candidate(observer, kind, posted, rows, total, payload, *,
+                                      action, attempt, request, diagnostic_probe,
+                                      scoped_inventory):
+    direct = (observer.direct_action is not None
+              and observer.direct_action.get('direct_bootstrap') is True
+              and observer.direct_action['request'] is request
+              and posted == mpn_direct_bootstrap_query(observer.taxpayer_id))
+    observed = (action is not None and action is observer._action
+                and action['attempt'] is attempt and action['request'] is request
+                and observer.direct_action is None and not observer._binding_document
+                and observer._document is not None)
+    return all((
+        not (diagnostic_probe or scoped_inventory),
+        kind == 'list',
+        observer.preparation_scope == DEBIT_NONZERO_INVENTORY,
+        posted['First'] == 0,
+        len(rows) < posted['Rows'],
+        total == posted['Rows'],
+        'Index' in payload and payload['Index'] is None,
+        mpn_parent_filters_match(posted, inventory_scope=observer.preparation_scope),
+        observed or direct,
+    ))
 
 
 class _AccountingObserverResponse:
@@ -612,20 +641,17 @@ class _AccountingObserverResponse:
                                        mpn_paginator_kind=kind, **cardinality)
                     raise
                 terminal_role = 'empty-probe-v1'
-            elif (not (diagnostic_probe or scoped_inventory) and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
-                    and posted['First'] == 0 and action is not None and action is self._action
-                    and action['attempt'] is attempt and action['request'] is request
-                    and self.direct_action is None and not self._binding_document and self._document is not None
-                    and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
-                    and len(rows) < posted['Rows'] and total == posted['Rows']
-                    and 'Index' in payload and payload['Index'] is None):
+            elif _mpn_rounded_first_page_candidate(
+                    self, kind, posted, rows, total, payload, action=action, attempt=attempt,
+                    request=request, diagnostic_probe=diagnostic_probe,
+                    scoped_inventory=scoped_inventory):
                 rounded_terminal_total(payload, 0, posted['Rows'], None)
                 terminal_role = 'rounded-tail-v1'
             elif (not (diagnostic_probe or scoped_inventory) and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
                     and action is None and previous is not None and previous.get('total_mode') == 'frontier-v1'
                     and previous['first'] + previous['page_size'] == posted['First']
                     and len(previous['rows']) == previous['page_size'] == posted['Rows']
-                    and posted['Rows'] in MPN_PAGE_SIZES
+                    and posted['Rows'] in MPN_LIST_PAGE_SIZES
                     and previous['total'] == posted['First'] + 1
                     and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
                     and normalized_mpn_query(posted) == normalized_mpn_query(previous['request'])
@@ -686,11 +712,12 @@ exceptions, tracebacks, URLs, request bodies or authentication material.
 
 
 
-def open_accounting_ui(page, run, folder, *, check_cancel=None, direct_api=False):
+def open_accounting_ui(page, run, folder, *, check_cancel=None, direct_api=False, scoped_only=False):
     # Lazy to keep source qualification/observer imports independent of UI code.
     from coretax_mpn_ui import AccountingUI as owned_ui, prepare_accounting_session
     prepare_accounting_session(page, run, check_cancel=check_cancel)
-    return owned_ui(page, run, folder, check_cancel=check_cancel, direct_api=direct_api)
+    return owned_ui(page, run, folder, check_cancel=check_cancel, direct_api=direct_api,
+                    scoped_only=scoped_only)
 
 
 def _digest(value):
@@ -711,10 +738,12 @@ def _accept_snapshot(snapshot, kind, first, total=None, *, total_mode='fixed-v1'
         raise MpnSafetyError('MPN rounded tail requires list frontier')
     if not rounded and snapshot.get('terminal_role') is not None:
         raise MpnSafetyError('MPN terminal probe is not a data page')
+    allowed_sizes = MPN_LIST_PAGE_SIZES if kind == 'list' else MPN_PAGE_SIZES
     actual_total = (rounded_terminal_total(payload, first, size, total) if rounded else
-                    validate_page_total(payload, first, size, total, mode=total_mode))
+                    validate_page_total(payload, first, size, total, mode=total_mode,
+                                        sizes=allowed_sizes))
     rows = payload.get('Data')
-    if (type(size) is not int or size not in MPN_PAGE_SIZES or snapshot.get('first') != first
+    if (type(size) is not int or size not in allowed_sizes or snapshot.get('first') != first
             or actual_total != snapshot.get('total') or snapshot.get('total_mode', 'fixed-v1') != total_mode
             or not isinstance(rows, list) or not rounded and len(rows) != min(size, max(0, actual_total - first))
             or not all(isinstance(row, dict) for row in rows)
@@ -790,7 +819,8 @@ def _mpn_evidence(snapshot, kind, *, stop, private, value, budget):
         binding['origin'] = snapshot.get('origin', 'observed-get-v1')
     else:
         binding.update(request=deepcopy(snapshot['request']), parent_id=snapshot.get('parent_id'))
-        if snapshot.get('origin') in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN, SCOPED_POST_ORIGIN):
+        if snapshot.get('origin') in (DIRECT_POST_ORIGIN, DIRECT_BOOTSTRAP_ORIGIN,
+                                      TERMINAL_PROBE_ORIGIN, SCOPED_POST_ORIGIN):
             binding['origin'] = snapshot['origin']
         if 'terminal_role' in snapshot:
             binding['terminal_role'] = snapshot['terminal_role']
@@ -938,6 +968,26 @@ def _mpn_checkpoint_progress(value, total, last_checkpoint, checkpoint, on_progr
     return last_checkpoint
 
 
+def _mpn_open_options(direct_api, scoped_only):
+    if not direct_api:
+        return {}
+    return {'direct_api': True, **({'scoped_only': True} if scoped_only else {})}
+
+
+def _mpn_record_capture_failure(*, value, capture_stage, ui, error, message,
+                                checkpoint, clear_unproved_year_inventory,
+                                retain_after_failure, diagnostics):
+    clear_unproved_year_inventory()
+    if ui is not None:
+        retain_after_failure()
+    diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
+                       mpn_capture_stage=capture_stage,
+                       mpn_ui_stage=getattr(ui, 'diagnostic_stage', None), error=error)
+    value['status'] = 'PARTIAL'
+    value['audit'].append({'message': message})
+    checkpoint()
+
+
 def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
                        on_progress, check_cancel, guard, direct_api=False, scoped_only=False):
     """Capture owned non-cancelled Debit parents, then qualify complete details.
@@ -993,7 +1043,7 @@ No partial DOM page is combined with another source. Raw pages stay private.
             # Stop and safety refusals still propagate.
             pass
     try:
-        api_options = {'direct_api': True} if direct_api else {}
+        api_options = _mpn_open_options(direct_api, scoped_only)
         with open_accounting_ui(page, run, folder, check_cancel=check_cancel, **api_options) as ui:
             capture_stage = 'open'
             if scoped_only:
@@ -1127,25 +1177,18 @@ No partial DOM page is combined with another source. Raw pages stay private.
             value['status'] = 'COMPLETE'
             diagnostics.record('mpn.scoped_only_verified', pages=pages, mpn_actual_rows=value['headers'])
     except MpnSafetyError as error:
-        clear_unproved_year_inventory()
-        if ui is not None:
-            retain_after_failure()
-        diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
-                           mpn_capture_stage=capture_stage,
-                           mpn_ui_stage=getattr(ui, 'diagnostic_stage', None), error=error)
-        value['status'] = 'PARTIAL'
-        value['audit'].append({'message': 'Identitas atau snapshot MPN berubah; pengambilan ditolak.'})
-        checkpoint()
+        _mpn_record_capture_failure(
+            value=value, capture_stage=capture_stage, ui=ui, error=error,
+            message='Identitas atau snapshot MPN berubah; pengambilan ditolak.',
+            checkpoint=checkpoint, clear_unproved_year_inventory=clear_unproved_year_inventory,
+            retain_after_failure=retain_after_failure, diagnostics=diagnostics)
         raise
     except (MpnUnsupported, PlaywrightError) as error:
-        clear_unproved_year_inventory()
-        if ui is not None:
-            retain_after_failure()
-        diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
-                           mpn_capture_stage=capture_stage,
-                           mpn_ui_stage=getattr(ui, 'diagnostic_stage', None), error=error)
-        value['status'] = 'PARTIAL'
-        value['audit'].append({'message': 'Pengambilan MPN belum lengkap; lihat checkpoint privat dan coba kembali.'})
+        _mpn_record_capture_failure(
+            value=value, capture_stage=capture_stage, ui=ui, error=error,
+            message='Pengambilan MPN belum lengkap; lihat checkpoint privat dan coba kembali.',
+            checkpoint=checkpoint, clear_unproved_year_inventory=clear_unproved_year_inventory,
+            retain_after_failure=retain_after_failure, diagnostics=diagnostics)
     except KeyboardInterrupt:
         value['status'] = 'PARTIAL'
         clear_unproved_year_inventory()

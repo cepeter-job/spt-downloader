@@ -324,6 +324,7 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
                 baseline = scope_run()
                 baseline_root = tmp_path / 'all-years'
                 baseline_root.mkdir()
+                monkeypatch.setenv('SPT_MPN_DIRECT_PAGE_SIZE', '50')
                 collect_mpn(page, baseline, baseline_root, direct_api=True)
                 assert baseline['complete']
                 assert baseline['mpn']['rows'] == value['rows']
@@ -365,6 +366,7 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
                 base_root.mkdir()
                 baseline=scope_run()
                 # Avoid the test route for an ordinary run; only non-filtered requests occur.
+                monkeypatch.setenv('SPT_MPN_DIRECT_PAGE_SIZE', '50')
                 collect_mpn(page,baseline,base_root,direct_api=True)
                 assert baseline['complete']
                 assert baseline['mpn']['rows']==value['rows']

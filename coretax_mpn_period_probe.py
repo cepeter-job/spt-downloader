@@ -16,6 +16,7 @@ from coretax_mpn import (DEBIT_NONZERO_INVENTORY, MAX_BODY, MpnSafetyError, MpnU
                          mpn_custody, mpn_parent_filters_match, mpn_parent_matches_scope,
                          period_code_year, rounded_terminal_total, source_integer,
                          validate_page_total, validate_terminal_probe,
+                         MPN_LIST_PAGE_SIZES,
                          LEGACY_SCOPED_ONLY_FORMAT, MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN,
                          SCOPED_POST_ORIGIN, SCOPED_BOOTSTRAP_ORIGIN,
                          mpn_scoped_bootstrap_matches, mpn_scoped_filters_match)
@@ -113,7 +114,7 @@ def page_contract(payload, first, size, previous, mode):
     if mode == 'frontier-v1' and len(rows) < size and total == first+size:
         rounded_terminal_total(payload, first, size, previous)
         return mode, total, 'rounded'
-    validate_page_total(payload, first, size, previous, mode=mode)
+    validate_page_total(payload, first, size, previous, mode=mode, sizes=MPN_LIST_PAGE_SIZES)
     return mode, total, 'terminal' if first+len(rows) == total else 'continue'
 
 
