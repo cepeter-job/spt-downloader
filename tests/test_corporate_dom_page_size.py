@@ -534,6 +534,56 @@ def test_detail_empty_grid_already_bounded_with_disabled_picker_keeps_footer(pag
         'sizeChanges': [], 'moves': 0, 'size': 50}
 
 
+def test_detail_route_switch_during_initial_readiness_returns_held_route(page):
+    fixture(page, total=51, sizes=(50, 100), selected=100)
+    page.evaluate("""() => {
+        setTimeout(() => history.replaceState({}, '', '#return-b'), 40);
+    }""")
+    expected = page.url
+    result = driver.capture_detail(page, record={'meta': {'Jenis Pajak': 'PPh Badan'}},
+                                   expected_route=expected)
+    assert result['sections'] == []
+    assert not result['capture_complete']
+    assert result['detail_url'] == expected
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
+
+
+def test_detail_route_loss_stops_later_tabs_and_keeps_held_url(page):
+    fixture(page, total=51, sizes=(50, 100), selected=100)
+    page.evaluate("""() => {
+        const nav = document.querySelector('.p-tabview-nav');
+        const item = document.createElement('li');
+        item.innerHTML = '<a role="tab" aria-controls="other">Induk</a>';
+        nav.appendChild(item);
+        const panels = document.querySelector('.p-tabview-panels');
+        const wrapper = document.createElement('p-tabpanel');
+        wrapper.innerHTML = '<div class="p-tabview-panel" id="other">' +
+            '<input value="B-ONLY-MARKER">' +
+            '<p>B-ONLY-MARKER foreign return text</p></div>';
+        panels.appendChild(wrapper);
+        const options = document.querySelector('.p-dropdown-items');
+        options.querySelectorAll('li').forEach(li => li.onclick = () => {
+            sizeChanges.push(Number(li.textContent));
+            size = Number(li.textContent); at = 0; options.hidden = true;
+            history.replaceState({}, '', '#return-b');
+            draw();
+            document.querySelector('tbody').innerHTML =
+                Array.from({length: 51}, (_, i) =>
+                    '<tr><td>B' + i + '</td><td>0</td></tr>').join('');
+        });
+    }""")
+    expected = page.url
+    result = driver.capture_detail(page, record={'meta': {'Jenis Pajak': 'PPh Badan'}},
+                                   expected_route=expected)
+    assert result['detail_url'] == expected
+    assert not result['capture_complete']
+    assert 'B-ONLY-MARKER' not in repr(result['sections'])
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
+    assert page.evaluate('moves') == 0
+
+
 def test_detail_first_reset_redraw_at_500_fails_closed_before_initial_snapshot(page):
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     page.evaluate("""() => {

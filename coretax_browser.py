@@ -2937,6 +2937,8 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
                 retry['source_structure'] = structure
                 if _l9_dom_count_matches(retry, expected):
                     return retry
+    except DetailRouteChanged:
+        raise
     except (PlaywrightError, _DeadlineExpired):
         # Recovery is best-effort; retain prior evidence but never mask Stop.
         _check_cancel(check_cancel)
@@ -2945,12 +2947,112 @@ def _retry_l9_dom_table(page, table, structure, captured, expected, ordinal,
     return captured
 
 
+class DetailRouteChanged(RuntimeError):
+    """The detail route left the one verified for this return.
+
+    Carries the held route so the collector can retain it on a PARTIAL record
+    instead of storing the live, navigated URL.
+    """
+
+    def __init__(self, held_url):
+        super().__init__('Detail route changed from the verified return')
+        self.held_url = held_url
+
+
 def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, folder=None,
-                  l9_expected_totals=None, financial_statement=None, on_l3b_dom_progress=None):
+                  l9_expected_totals=None, financial_statement=None, on_l3b_dom_progress=None,
+                  expected_route=None):
     return _capture_dom_detail(page, max_pages, check_cancel, record=record, folder=folder,
                                l9_expected_totals=l9_expected_totals,
                                financial_statement=financial_statement,
-                               on_l3b_dom_progress=on_l3b_dom_progress)
+                               on_l3b_dom_progress=on_l3b_dom_progress,
+                               expected_route=expected_route)
+
+
+def _detail_route_lost_result(expected_route):
+    """Settled PARTIAL for a return whose route changed before any extraction.
+
+    No rows are retained, so nothing read from the foreign return can reach
+    the workbook, and the held route is kept instead of the navigated one.
+    """
+    result = {'sections': [], 'capture_complete': False, 'attachments': [],
+              'errors': [{'object': 'SPT detail',
+                          'message': 'Detail route changed from the verified return'}]}
+    if isinstance(expected_route, str):
+        result['detail_url'] = expected_route
+    return result
+
+
+def _l9_reviewed_retry(page, table, captured, name, i, financial_required,
+                       l9_expected_totals, max_pages, check_cancel, max_page_size,
+                       detail_route):
+    """Attach reviewed L1 structure and run the bounded L9 count retry."""
+    if not (financial_required and name in ('L1-A', 'L1-D', 'L9')):
+        return captured
+    structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
+    if structure:
+        captured['source_structure'] = structure
+    if name != 'L9' or not l9_expected_totals:
+        return captured
+    expected = l9_expected_totals.get(_l9_dom_role(structure))
+    if expected is None:
+        return captured
+    return _retry_l9_dom_table(page, table, structure, captured, expected,
+                               i + 1, max_pages, check_cancel, max_page_size,
+                               expected_route=detail_route)
+
+
+def _dom_financial_attachments(page, record, folder, check_cancel, financial_statement, name):
+    """Download the Induk financial PDF and classify its incomplete outcomes."""
+    from coretax_attachments import download_financial_attachments
+    pdf_options = {'financial_statement': financial_statement} if financial_statement is not None else {}
+    captured = download_financial_attachments(
+        page, record, folder, check_cancel=check_cancel, **pdf_options)
+    _check_cancel(check_cancel)
+    failures = [{'object': name + '/' + attachment['label'],
+                 'message': 'Financial PDF control is unsupported or download incomplete'}
+                for attachment in captured if attachment['status'] != 'COMPLETE']
+    return captured, failures
+
+
+def _detail_capture_result(sections, errors, attachments, expected_route):
+    meaningful = any(s['fields'] or s['tables'] for s in sections)
+    if not meaningful:
+        errors.append({'object': 'SPT detail',
+                       'message': 'No structured fields or tables captured; unsupported detail layout'})
+    result = {'sections': sections, 'capture_complete': meaningful and not errors,
+              'errors': errors, 'attachments': attachments}
+    if isinstance(expected_route, str):
+        result['detail_url'] = expected_route
+    return result
+
+
+def _ppn_catalog_error(page, record, check_cancel):
+    """Return the PPN readiness error, or None when the catalog is complete."""
+    if record is not None and record['meta'].get('Jenis Pajak') == 'PPN':
+        if not _ppn_catalog_ready(page, check_cancel):
+            return {'object': 'SPT detail', 'message': 'PPN form catalog is not ready or incomplete'}
+    return None
+
+
+def _detail_route_baseline(page, expected_route):
+    """The verified detail route, or the current page route for direct callers.
+
+    Test doubles without a route yield None and keep the previous behavior.
+    """
+    if isinstance(expected_route, str):
+        return expected_route
+    current = getattr(page, 'url', None)
+    return current if isinstance(current, str) else None
+
+
+def _require_detail_route(page, expected_route):
+    """Refuse traversal when the live route left the verified return."""
+    if not isinstance(expected_route, str):
+        return
+    current = getattr(page, 'url', None)
+    if current != expected_route:
+        raise DetailRouteChanged(expected_route)
 
 
 def _dom_table_progress_callback(is_l3b, on_l3b_dom_progress):
@@ -2964,28 +3066,35 @@ def _dom_table_progress_callback(is_l3b, on_l3b_dom_progress):
 
 def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         l9_expected_totals=None, financial_statement=None,
-                        on_l3b_dom_progress=None):
+                        on_l3b_dom_progress=None, expected_route=None):
     """Baca panel, field, dan tabel yang didukung; layout tak dikenal tetap parsial."""
     _check_cancel(check_cancel)
     with diagnostics.measure('panel_ready', form_ordinal=1):
         page.locator('.main-content').wait_for(timeout=45000)
         wait_idle(page)
-    # The route verified before panel extraction is the baseline for every
-    # table in this detail. A size click, reset or pagination that switches the
-    # route after fields were read must refuse instead of adopting the new URL.
-    # Test doubles without a route keep the previous behavior.
-    detail_route = getattr(page, 'url', None)
-    if not isinstance(detail_route, str):
-        detail_route = None
+    # The route verified when the return opened is the baseline for the whole
+    # detail. Initial readiness, size selection, reset or pagination that
+    # switches the route must stop traversal and retain only verified rows
+    # under the held route. Test doubles without a route keep the previous
+    # behavior.
+    detail_route = _detail_route_baseline(page, expected_route)
+    try:
+        _require_detail_route(page, detail_route)
+    except DetailRouteChanged:
+        return _detail_route_lost_result(detail_route)
     root = page.locator('.main-content').first
     sections = []
     errors = []
     attachments = []
     financial_required = record is not None and record['meta'].get('Jenis Pajak') == 'PPh Badan'
     financial_attempted = False
-    ppn = record is not None and record['meta'].get('Jenis Pajak') == 'PPN'
-    if ppn and not _ppn_catalog_ready(page, check_cancel):
-        errors.append({'object': 'SPT detail', 'message': 'PPN form catalog is not ready or incomplete'})
+    route_lost = False
+    ppn_error = _ppn_catalog_error(page, record, check_cancel)
+    if ppn_error is not None:
+        errors.append(ppn_error)
+
+    def check_route():
+        _require_detail_route(page, detail_route)
 
     def capture_panel(panel, name):
         nonlocal financial_attempted
@@ -3000,6 +3109,7 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                 for expander in expanders:
                     expander.dispose()
             wait_idle(page)
+        check_route()
         if panel.locator('.p-accordion-header a[aria-expanded=false]').count():
             errors.append({'object': name, 'message': 'Some accordion sections remain collapsed; their content could not be fully captured'})
         with diagnostics.measure('panel_extract', form_ordinal=len(sections) + 1):
@@ -3032,20 +3142,14 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         _INITIAL_FORM_ORDINAL.reset(form_token)
                     timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
                                   status='COMPLETE' if captured['complete'] else 'PARTIAL')
-                if financial_required and name in ('L1-A', 'L1-D', 'L9'):
-                    structure = table.evaluate(CORPORATE_STRUCTURE_JS, name)
-                    if structure:
-                        captured['source_structure'] = structure
-                    if name == 'L9' and l9_expected_totals:
-                        role = _l9_dom_role(structure)
-                        expected = l9_expected_totals.get(role)
-                        if expected is not None:
-                            captured = _retry_l9_dom_table(page, table, structure, captured, expected,
-                                                           i + 1, max_pages, check_cancel, max_page_size,
-                                                           expected_route=detail_route)
+                captured = _l9_reviewed_retry(page, table, captured, name, i, financial_required,
+                                              l9_expected_totals, max_pages, check_cancel,
+                                              max_page_size, detail_route)
                 section['tables'].append(captured)
                 if not captured['complete']:
                     errors.append({'object': name, 'message': captured['warning']})
+            except DetailRouteChanged:
+                raise
             except Exception as exc:
                 _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='table_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc)
@@ -3053,17 +3157,12 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
         sections.append(section)
         # Another form hides Induk; read its inspected href before traversal advances.
         if financial_required and not financial_attempted and name.rsplit(' / ', 1)[-1] == 'Induk':
-            from coretax_attachments import download_financial_attachments
+            check_route()
             financial_attempted = True
-            pdf_options = {'financial_statement': financial_statement} if financial_statement is not None else {}
-            captured_attachments = download_financial_attachments(
-                page, record, folder, check_cancel=check_cancel, **pdf_options)
-            _check_cancel(check_cancel)
-            attachments.extend(captured_attachments)
-            for attachment in captured_attachments:
-                if attachment['status'] != 'COMPLETE':
-                    errors.append({'object': name + '/' + attachment['label'],
-                                   'message': 'Financial PDF control is unsupported or download incomplete'})
+            captured, failures = _dom_financial_attachments(
+                page, record, folder, check_cancel, financial_statement, name)
+            attachments.extend(captured)
+            errors.extend(failures)
         nested = panel.locator('.p-tabview')
         if nested.count():
             visit_view(nested.first, name + ' / ')
@@ -3105,8 +3204,11 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                     panel = _wait_tab_panel(view, tab, caption, check_cancel,
                                             deadline=deadline)
                 _check_cancel(check_cancel)
+                check_route()
                 failure_stage = 'panel_capture'
                 capture_panel(panel, name)
+            except DetailRouteChanged:
+                raise
             except Exception as exc:
                 _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='panel_failure')
                 diagnostics.record('capture.partial', level='WARNING', error=exc,
@@ -3120,24 +3222,30 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
             visit_view(view)
         else:
             capture_panel(root, 'Halaman SPT')
+    except DetailRouteChanged:
+        # The whole traversal stops on confirmed route loss: later tabs, L9
+        # recovery and attachment work are abandoned, and only verified A data
+        # is returned under A's held route.
+        _check_cancel(check_cancel)
+        route_lost = True
+        errors.append({'object': 'SPT detail', 'message': 'Detail route changed from the verified return'})
     except Exception as exc:
         _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='detail_failure')
         diagnostics.record('capture.partial', level='WARNING', error=exc)
         errors.append({'object': 'SPT detail', 'message': _capture_failure_message(exc)})
+    # A confirmed route loss abandons attachment work too; only the settlement
+    # and held route remain.
     if financial_required and not financial_attempted:
         attachments.append({'label': 'Laporan Keuangan', 'relative_path': None,
                             'status': 'PARTIAL', 'bytes': 0, 'hash': None})
-        errors.append({'object': 'Induk/Laporan Keuangan',
-                       'message': 'No inspected corporate Induk found; financial PDF capture unsupported'})
-    if ppn:
+        if not route_lost:
+            errors.append({'object': 'Induk/Laporan Keuangan',
+                           'message': 'No inspected corporate Induk found; financial PDF capture unsupported'})
+    if record is not None and record['meta'].get('Jenis Pajak') == 'PPN':
         captured_forms = [re.sub(r'[-\s]', '', s['name'].upper()) for s in sections]
         if len(captured_forms) != len(_PPN_FORMS) or set(captured_forms) != _PPN_FORMS:
             errors.append({'object': 'SPT detail', 'message': 'PPN form traversal is incomplete'})
-    meaningful = any(s['fields'] or s['tables'] for s in sections)
-    if not meaningful:
-        errors.append({'object': 'SPT detail', 'message': 'No structured fields or tables captured; unsupported detail layout'})
-    return {'sections': sections, 'capture_complete': meaningful and not errors,
-            'errors': errors, 'attachments': attachments}
+    return _detail_capture_result(sections, errors, attachments, expected_route)
 
 
 SEARCH_URL = ORIGIN + '/returnsheets/id-ID/taxpayer-search'
@@ -5356,12 +5464,17 @@ def _refused_hybrid_dom_result(page, manifest, audit, refusal):
     return result
 
 
-def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first'):
+def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel, *, detail_source='json-first',
+                   verified_route=None):
     if detail_source not in ('json-first', 'json-only'):
         raise ValueError('JSON detail capture requires json-first or json-only')
     if detail_source == 'json-only' and record['meta'].get('Jenis Pajak') != 'PPh Badan':
         raise ValueError('json-only is restricted to PPh Badan details')
     from coretax_json import adapt_corporate_detail
+    if not isinstance(verified_route, str):
+        verified_route = getattr(page, 'url', None)
+        if not isinstance(verified_route, str):
+            verified_route = None
     corporate = record['meta'].get('Jenis Pajak') == 'PPh Badan'
     masa = record['meta'].get('Jenis Pajak') in ('PPN', 'PPh Pasal 21/26', 'PPh Unifikasi')
     if masa:
@@ -5456,7 +5569,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             result = capture_financial_detail(
                 page, record=record, folder=folder, check_cancel=check_cancel, **pdf_options)
         else:
-            result = {'detail_url': page.url, 'capture_complete': True, 'errors': [], 'attachments': []}
+            result = {'detail_url': verified_route or page.url, 'capture_complete': True, 'errors': [], 'attachments': []}
         result['sections'] = decoded['sections']
         audit['reason'] = ('verified_native_corporate_source' if corporate else
                            'verified_native_ppn_source' if record['meta'].get('Jenis Pajak') == 'PPN'
@@ -5471,7 +5584,7 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             # Keep the held bound URL so checkpoint replay matches the
             # capture manifest exactly; never store a navigated live URL.
             result = {'sections': [], 'capture_complete': False, 'attachments': [],
-                      'detail_url': manifest.get('detail_url') or page.url,
+                      'detail_url': verified_route or manifest.get('detail_url') or page.url,
                       'errors': [{'object': 'Detail JSON',
                                   'message': 'Verified JSON detail is incomplete; DOM fallback disabled.'}]}
         elif refusal is not None:
@@ -5489,7 +5602,8 @@ def _hybrid_detail(page, record, scope, folder, capture, max_pages, check_cancel
             if dom_progress is not None:
                 options['on_l3b_dom_progress'] = dom_progress
             result = capture_detail(page, max_pages=max_pages, check_cancel=check_cancel,
-                                    record=record, folder=folder, **options, **pdf_options)
+                                    record=record, folder=folder, expected_route=verified_route,
+                                    **options, **pdf_options)
             _reconcile_l9_dom(result, totals)
     result['detail_source'] = audit
     return result
@@ -6053,14 +6167,19 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                                                                 json_capture=json_capture,
                                                                                 verify_source=observer._check_state)
                                         detail.set_viewport_size({'width': 1600, 'height': 1000})
+                                    # The route verified when the return opened is
+                                    # the baseline for the whole detail traversal.
+                                    verified_route = detail.url
                                     if json_capture is None:
                                         timing['source_used'] = 'dom'
                                         diagnostics.record('detail.source', source_used='dom', source_reason='dom_requested')
                                         capture = capture_detail(detail, max_pages=max_pages, check_cancel=check_cancel,
-                                                                 record=record, folder=folder)
+                                                                 record=record, folder=folder,
+                                                                 expected_route=verified_route)
                                     else:
                                         capture = _hybrid_detail(detail, record, scope, folder, json_capture, max_pages,
-                                                                 check_cancel, detail_source=detail_source)
+                                                                 check_cancel, detail_source=detail_source,
+                                                                 verified_route=verified_route)
                                 timing['source_used'] = capture.get('detail_source', {}).get('used', 'dom')
                                 if 'detail_source' in capture:
                                     record['detail_source'] = capture['detail_source']
