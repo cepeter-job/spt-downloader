@@ -2973,7 +2973,10 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
     # The route verified before panel extraction is the baseline for every
     # table in this detail. A size click, reset or pagination that switches the
     # route after fields were read must refuse instead of adopting the new URL.
-    detail_route = page.url
+    # Test doubles without a route keep the previous behavior.
+    detail_route = getattr(page, 'url', None)
+    if not isinstance(detail_route, str):
+        detail_route = None
     root = page.locator('.main-content').first
     sections = []
     errors = []
