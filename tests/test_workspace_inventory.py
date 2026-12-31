@@ -539,6 +539,82 @@ def test_advanced_counter_invalidates_stale_pointer_after_restart(tmp_path, monk
     assert completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn') == 'inventory-restarted'
 
 
+def test_counter_only_registration_blocks_without_pointer(tmp_path):
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    counter = index.with_name(index.name.replace('latest-', 'generation-', 1))
+    counter.parent.mkdir(parents=True)
+    counter.write_text(json.dumps({'schema': 1, 'generation': 1}), encoding='utf-8')
+
+    with pytest.raises(ValueError, match='registration'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
+
+    counter.write_text('{invalid counter', encoding='utf-8')
+    with pytest.raises(ValueError):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
+
+    counter.unlink()
+    assert completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn') is None
+
+
+def test_unreadable_foreign_marker_blocks_retry_until_read_recovers(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from spt_desktop import qt_workspace_storage
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    blocked = index.with_suffix('.blocked')
+    counter = index.with_name(index.name.replace('latest-', 'generation-', 1))
+    real_replace = qt_workspace_storage._replace_json
+
+    old = TaskProgress(tmp_path, 'old-generation', 'mpn', scope=(NPWP, YEAR))
+    old_write = old._write
+
+    def deny_terminal(snapshot):
+        if snapshot['status'] == 'COMPLETE':
+            raise PermissionError('terminal is locked')
+        return old_write(snapshot)
+
+    monkeypatch.setattr(old, '_write', deny_terminal)
+    assert old.finish('COMPLETE', 100) is True
+
+    def fail_counter(path, data):
+        if path.name.startswith('generation-') and path.suffix == '.json':
+            raise PermissionError('counter is locked')
+        return real_replace(path, data)
+
+    monkeypatch.setattr(qt_workspace_storage, '_replace_json', fail_counter)
+    new = TaskProgress(tmp_path, 'new-unreadable-marker', 'mpn', scope=(NPWP, YEAR))
+    assert new.finish('PARTIAL', 50) is False
+    assert json.loads(blocked.read_text(encoding='utf-8'))['generation'] == 0
+
+    real_locked_file = qt_workspace_storage.locked_file
+    failure = {'remaining': 1}
+
+    @contextmanager
+    def flaky_locked_file(path):
+        if failure['remaining'] and str(path).endswith(blocked.name):
+            failure['remaining'] -= 1
+            raise PermissionError('marker read is temporarily locked')
+        with real_locked_file(path) as stream:
+            yield stream
+
+    monkeypatch.setattr(qt_workspace_storage, 'locked_file', flaky_locked_file)
+    monkeypatch.setattr(old, '_write', old_write)
+    assert old.retry_terminal() is False
+
+    assert failure['remaining'] == 0
+    assert blocked.is_file()
+    assert json.loads(blocked.read_text(encoding='utf-8'))['job_id'] == 'new-unreadable-marker'
+    assert json.loads(index.read_text(encoding='utf-8'))['job_id'] == 'old-generation'
+    assert json.loads(counter.read_text(encoding='utf-8'))['generation'] == 1
+    with pytest.raises(ValueError, match='registration is incomplete'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
+
+
 def test_legacy_registration_without_generation_records_keeps_owner_guard(tmp_path):
     from spt_desktop.qt_workspace_storage import TaskProgress
     from spt_desktop.workspace_evidence import task_progress_index
