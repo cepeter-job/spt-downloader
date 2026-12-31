@@ -811,7 +811,8 @@ def test_l10a_contract_preserves_nonidentical_row_order():
 
 
 
-@pytest.mark.parametrize('total,size', [(0, 50), (31, 50), (63, 50), (31, 10)])
+@pytest.mark.parametrize('total,size', [(0, 50), (31, 50), (63, 50), (31, 10),
+                                        (63, 100), (125, 100)])
 def test_l10a_observed_page_size_original_packets_and_final_contract(total, size):
     raw = packets([row(Name=f'SYNTHETIC {i}', Index=0) for i in range(total)], page_size=size)
     forms = observed_grid_packets(raw)
@@ -830,7 +831,7 @@ def test_l10a_observed_page_size_original_packets_and_final_contract(total, size
     assert replay['provenance']['field_contracts'] == result['provenance']['field_contracts']
     assert sorted(replay['provenance']['events'], key=lambda e:e['sequence']) == sorted(
         result['provenance']['events'], key=lambda e:e['sequence'])
-    forms[-1]['grids'][0]['pages'][0]['request_json']['Rows'] = 10 if size == 50 else 50
+    forms[-1]['grids'][0]['pages'][0]['request_json']['Rows'] = 10 if size != 10 else 50
     assert not _table_contract_complete(result, forms)
 
 
@@ -849,6 +850,140 @@ def test_l10a_mixed_page_sizes_refused_even_when_total_coverage_is_complete():
     raw[-1]['context']['request_json']['Rows'] = 10
     result = adapt(raw, observed_grid_packets(raw))
     assert not result['eligible']
+
+
+def _extra_grid_packet(source, sequence, payload, query):
+    item = owned(corpus.packet({'IsSuccessful': True, 'Payload': payload}, sequence,
+                               endpoint=GRID, request=query))
+    item['context'].update({
+        name: deepcopy(source['context'][name])
+        for name in ('corporate_reference_providers', 'clock_interval')})
+    return item
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_l10a_ignored_probe_packet_stays_in_events_not_projection(reverse):
+    raw = packets([row(Name=f'SYNTHETIC {i}', Index=0) for i in range(25)], page_size=10)
+    forms = observed_grid_packets(raw)
+    probe_query = {**request(0), 'Rows': 100}
+    probe = _extra_grid_packet(raw[1], 99, {
+        'TotalRecords': 25, 'Data': [], 'Index': None}, probe_query)
+    bodies = raw + [probe]
+    result = adapt(list(reversed(bodies)) if reverse else bodies, forms)
+    assert result['eligible'] and _table_contract_complete(result, forms), result['reason']
+    contract = result['provenance']['field_contracts']['L10-A']
+    assert [page['query']['Rows'] for page in contract['pages']] == [10, 10, 10]
+    assert any(event['sequence'] == 99 and event['request_json'] == probe_query
+               for event in result['provenance']['events'])
+    section = next(s for s in result['sections'] if s['name'] == 'L10-A')
+    assert section['tables'][0]['body_row_count'] == 25
+
+    duplicate = _extra_grid_packet(raw[1], 100, {
+        'TotalRecords': 25, 'Data': [], 'Index': None}, probe_query)
+    refused = adapt(raw + [probe, duplicate], forms)
+    assert not refused['eligible'] and 'unbound_corporate_source_response' in refused['reason']
+    unexpected = _extra_grid_packet(raw[1], 101, {
+        'TotalRecords': 25, 'Data': [], 'Index': None},
+        {**request(0), 'Rows': 100, 'SortField': 'Name'})
+    assert not adapt(raw + [unexpected], forms)['eligible']
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('unsupported_data', [False, True])
+def test_l10a_ignored_probe_rejects_changed_total_in_any_order(reverse, unsupported_data):
+    raw = packets([row(Name=f'SYNTHETIC {i}', Index=0) for i in range(25)], page_size=10)
+    forms = observed_grid_packets(raw)
+    probe_query = {**request(0), 'Rows': 100}
+    probe_payload = {
+        'TotalRecords': 26,
+        'Data': 'SYNTHETIC UNSUPPORTED SHAPE' if unsupported_data else [],
+        'Index': None}
+    if unsupported_data:
+        probe_payload['Extra'] = True
+    probe = _extra_grid_packet(raw[1], 99, probe_payload, probe_query)
+    bodies = raw + [probe]
+    with pytest.raises(adapter.JsonSafetyError, match='declared counts disagree'):
+        adapt(list(reversed(bodies)) if reverse else bodies, forms)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_l10a_adopted_rows100_canonical_pages_accept_one_ignored_seed(reverse):
+    raw = packets([row(Name=f'SYNTHETIC {i}', Index=0) for i in range(25)], page_size=100)
+    forms = observed_grid_packets(raw)
+    seed_query = {**request(0), 'Rows': 10}
+    seed = _extra_grid_packet(raw[1], 99, {
+        'TotalRecords': 25, 'Data': [row(Name=f'SYNTHETIC {i}', Index=0)
+                                     for i in range(10)], 'Index': None}, seed_query)
+    bodies = raw + [seed]
+    result = adapt(list(reversed(bodies)) if reverse else bodies, forms)
+    assert result['eligible'] and _table_contract_complete(result, forms), result['reason']
+    contract = result['provenance']['field_contracts']['L10-A']
+    assert [page['query']['Rows'] for page in contract['pages']] == [100]
+    assert any(event['sequence'] == 99 and event['request_json'] == seed_query
+               for event in result['provenance']['events'])
+    second = _extra_grid_packet(raw[1], 100, {
+        'TotalRecords': 25, 'Data': [], 'Index': None}, {**request(0), 'Rows': 50})
+    assert not adapt(raw + [seed, second], forms)['eligible']
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_l10a_adopted_rows100_ignored_seed_requires_exact_prefix(reverse):
+    rows = [row(Name=f'SYNTHETIC {i}', Index=0) for i in range(25)]
+    raw = packets(rows, page_size=100)
+    forms = observed_grid_packets(raw)
+    changed = [row(Name=f'SYNTHETIC {i}', Index=0) for i in range(10)]
+    changed[0] = row(Name='SYNTHETIC CHANGED PREFIX', Index=0)
+    seed = _extra_grid_packet(raw[1], 99, {
+        'TotalRecords': 25, 'Data': changed, 'Index': None},
+        {**request(0), 'Rows': 10})
+    bodies = raw + [seed]
+    result = adapt(list(reversed(bodies)) if reverse else bodies, forms)
+    assert not result['eligible']
+    assert result['reason'] == 'unbound_corporate_source_response'
+    assert not _table_contract_complete(result, forms)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_l10a_adopted_rows100_ignored_seed_must_be_full(reverse):
+    rows = [row(Name=f'SYNTHETIC {i}', Index=0) for i in range(25)]
+    raw = packets(rows, page_size=100)
+    forms = observed_grid_packets(raw)
+    seed = _extra_grid_packet(raw[1], 99, {
+        'TotalRecords': 25, 'Data': [row(Name=f'SYNTHETIC {i}', Index=0)
+                                     for i in range(9)], 'Index': None},
+        {**request(0), 'Rows': 10})
+    bodies = raw + [seed]
+    result = adapt(list(reversed(bodies)) if reverse else bodies, forms)
+    assert not result['eligible']
+    assert result['reason'] == 'unbound_corporate_source_response'
+    assert not _table_contract_complete(result, forms)
+
+
+def test_l10a_adopted_rows100_rejects_lone_short_seed_at_total():
+    rows = [row(Name=f'SYNTHETIC {i}', Index=0) for i in range(25)]
+    raw = packets(rows, page_size=100)
+    forms = observed_grid_packets(raw)
+    seed = _extra_grid_packet(raw[1], 99, {
+        'TotalRecords': 25, 'Data': rows, 'Index': None},
+        {**request(0), 'Rows': 50})
+    result = adapt(raw + [seed], forms)
+    assert not result['eligible']
+    assert result['reason'] == 'unbound_corporate_source_response'
+    assert not _table_contract_complete(result, forms)
+
+
+@pytest.mark.parametrize(('total', 'page_size'), [(25, 50), (10, 10)])
+def test_l10a_rejects_unsolicited_probe_for_single_page_seed(total, page_size):
+    rows = [row(Name=f'SYNTHETIC {i}', Index=0) for i in range(total)]
+    raw = packets(rows, page_size=page_size)
+    forms = observed_grid_packets(raw)
+    probe = _extra_grid_packet(raw[1], 99, {
+        'TotalRecords': total, 'Data': rows, 'Index': None},
+        {**request(0), 'Rows': 100})
+    result = adapt(raw + [probe], forms)
+    assert not result['eligible']
+    assert result['reason'] == 'unbound_corporate_source_response'
+    assert not _table_contract_complete(result, forms)
 
 
 

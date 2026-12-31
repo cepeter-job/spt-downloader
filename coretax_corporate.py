@@ -1692,7 +1692,8 @@ def _observe_l11a(page, form, capture, digest, record, max_pages, check_cancel, 
                     return refuse('paginator')
         elif observed_tables != tables:
             return refuse('stable_table_metadata')
-    observations = capture.request_observations()
+    observations = _corporate_filter_reviewed_pages(
+        capture, CORPORATE_L11A_GRID_URLS, capture.request_observations())
     responses = []
     for url in CORPORATE_L11A_GRID_URLS:
         requests, seen = [], set()
@@ -2991,7 +2992,9 @@ def _corporate_grid_request_page(ctx, event, endpoint, group):
 
 def _corporate_collect_grid_pages(ctx, endpoint, group):
     pages, seen = [], set()
-    for event in ctx.capture.request_observations():
+    observations = _corporate_filter_reviewed_pages(
+        ctx.capture, (endpoint,), ctx.capture.request_observations())
+    for event in observations:
         page = _corporate_grid_request_page(ctx, event, endpoint, group)
         if page is None:
             continue
@@ -3002,6 +3005,21 @@ def _corporate_collect_grid_pages(ctx, endpoint, group):
             seen.add(key)
             pages.append(page)
     return pages
+
+
+def _corporate_filter_reviewed_pages(capture, endpoints, observations):
+    getter = getattr(capture, 'reviewed_grid_ignored_sequences', None)
+    if not callable(getter):
+        return observations
+    ignored = {}
+    for endpoint in endpoints:
+        sequences = getter(endpoint)
+        if sequences:
+            ignored[endpoint] = set(sequences)
+    if not ignored:
+        return observations
+    return [item for item in observations
+            if item.get('sequence') not in ignored.get(item.get('url'), ())]
 
 
 def _corporate_append_l4_footer(ctx, endpoint):

@@ -271,7 +271,7 @@ L10A_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 
 
 
-_REVIEWED_UNFILTERED_GRID_SIZES = (10, 50)
+_REVIEWED_UNFILTERED_GRID_SIZES = (10, 50, 100)
 
 
 def _reviewed_unfiltered_grid_query(query, record_id, offset, *, size=None, reason):

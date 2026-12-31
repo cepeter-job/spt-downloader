@@ -313,6 +313,167 @@ def completeness_parts(result):
     return section, report, result['provenance']['field_contracts']['L9']
 
 
+def _l9_page_packet(source, sequence, payload, query):
+    item = corpus.packet({'IsSuccessful': True, 'Payload': payload}, sequence,
+        endpoint=source['context']['url'], request=query)
+    item['context'].update({
+        name: deepcopy(source['context'][name])
+        for name in ('frame_url', 'component_lifetime', 'clock_interval')})
+    return item
+
+
+def _l9_multipage_pages(forms, raw, rows_per_page):
+    grid = forms[1]['grids'][0]
+    seed = deepcopy(grid['pages'][0]['request_json'])
+    queries = [{**seed, 'First': offset} for offset in range(0, sum(rows_per_page), 10)]
+    grid['pages'] = [
+        {'offset': query['First'], 'request_json': query} for query in queries]
+    source = raw[1]
+    total = sum(rows_per_page)
+    next_sequence = max(item['context']['sequence'] for item in raw) + 1
+    raw[1] = _l9_page_packet(source, source['context']['sequence'], {
+        'TotalRecords': total, 'Data': [wire_asset(0) for _ in range(rows_per_page[0])],
+        'Index': None}, queries[0])
+    for query, count in zip(queries[1:], rows_per_page[1:], strict=True):
+        raw.append(_l9_page_packet(source, next_sequence, {
+            'TotalRecords': total, 'Data': [wire_asset(0) for _ in range(count)],
+            'Index': None}, query))
+        next_sequence += 1
+    return seed, next_sequence
+
+
+@pytest.mark.parametrize('with_extra', [False, True])
+def test_l9_legacy_binding_without_group_pagination_refuses_probe(
+        shared_catalog_contract, with_extra):
+    urls = shared_catalog_contract
+    forms, raw = bindings(urls), packets(urls)
+    seed, next_sequence = _l9_multipage_pages(forms, raw, [10, 2])
+    if with_extra:
+        raw.append(_l9_page_packet(raw[1], next_sequence, {
+            'TotalRecords': 12, 'Data': [], 'Index': None},
+            {**seed, 'First': 0, 'Rows': 100}))
+    result = adapt(urls, forms=forms, raw=raw)
+    if with_extra:
+        assert not result['eligible']
+        assert result['reason'] == 'unbound_corporate_source_response'
+        assert not driver._reviewed_corporate_field_contracts_complete(
+            forms=forms, decoded=result)
+    else:
+        assert result['eligible'] and result['coverage']['complete'], result['reason']
+        assert driver._reviewed_corporate_field_contracts_complete(
+            forms=forms, decoded=result)
+
+
+def _l9_stale_mode_case(urls):
+    from coretax_l9_pagination import MODE
+    forms, raw = bindings(urls), packets(urls)
+    forms[1]['projection']['group_pagination'] = MODE
+    grid = forms[1]['grids'][0]
+    seed = deepcopy(grid['pages'][0]['request_json'])
+    second = {**seed, 'First': 10}
+    stale = {**seed, 'First': 20}
+    grid['pages'] = [{'offset': 0, 'request_json': seed},
+                     {'offset': 10, 'request_json': second}]
+    forms[1]['dependencies'] = [{'endpoint': grid['endpoint'], 'request_json': stale}]
+    source = raw[1]
+    raw[1] = _l9_page_packet(source, source['context']['sequence'], {
+        'TotalRecords': 12, 'Data': [], 'Index': None}, stale)
+    next_sequence = max(item['context']['sequence'] for item in raw) + 1
+    raw.append(_l9_page_packet(source, next_sequence, {
+        'TotalRecords': 12, 'Data': [wire_asset(0) for _ in range(10)],
+        'Index': None}, seed))
+    raw.append(_l9_page_packet(source, next_sequence + 1, {
+        'TotalRecords': 12, 'Data': [wire_asset(0), wire_asset(0)],
+        'Index': None}, second))
+    return forms, raw, seed, next_sequence + 2
+
+
+@pytest.mark.parametrize('with_extra', [False, True])
+def test_l9_stale_initialization_group_refuses_probe(
+        shared_catalog_contract, with_extra):
+    urls = shared_catalog_contract
+    forms, raw, seed, next_sequence = _l9_stale_mode_case(urls)
+    if with_extra:
+        raw.append(_l9_page_packet(raw[1], next_sequence, {
+            'TotalRecords': 12, 'Data': [], 'Index': None},
+            {**seed, 'First': 0, 'Rows': 100}))
+    result = adapt(urls, forms=forms, raw=raw)
+    if with_extra:
+        assert not result['eligible']
+        assert result['reason'] == 'unbound_corporate_source_response'
+        assert not driver._reviewed_corporate_field_contracts_complete(
+            forms=forms, decoded=result)
+    else:
+        assert result['eligible'] and result['coverage']['complete'], result['reason']
+        assert driver._reviewed_corporate_field_contracts_complete(
+            forms=forms, decoded=result)
+
+
+@pytest.mark.parametrize('payload', [
+    {'TotalRecords': 12, 'Data': [], 'Index': None},
+    {'TotalRecords': 12, 'Data': [
+        {**wire_asset(0), 'Notes': 'SYNTHETIC CHANGED PREFIX'},
+        *[wire_asset(0) for _ in range(9)], wire_asset(0), wire_asset(0)],
+     'Index': None},
+])
+def test_l9_natural_offset_zero_mode_accepts_rejected_probe(
+        shared_catalog_contract, payload):
+    from coretax_l9_pagination import MODE
+    urls = shared_catalog_contract
+    forms, raw = bindings(urls), packets(urls)
+    forms[1]['projection']['group_pagination'] = MODE
+    seed, next_sequence = _l9_multipage_pages(forms, raw, [10, 2])
+    query = {**seed, 'First': 0, 'Rows': 100}
+    raw.append(_l9_page_packet(raw[1], next_sequence, payload, query))
+    result = adapt(urls, forms=forms, raw=raw)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert any(event.get('request_json') == query
+               for event in result['provenance']['events'])
+
+
+@pytest.mark.parametrize('defect', ['identity', 'overflow', 'short-identity'])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_l9_rejected_probe_keeps_fatal_group_contradictions(
+        shared_catalog_contract, defect, reverse):
+    from coretax_l9_pagination import MODE
+    urls = shared_catalog_contract
+    forms, raw = bindings(urls), packets(urls)
+    forms[1]['projection']['group_pagination'] = MODE
+    seed, next_sequence = _l9_multipage_pages(forms, raw, [10, 10, 5])
+    count = 10 if defect == 'short-identity' else 25 if defect == 'identity' else 26
+    rows = [wire_asset(0) for _ in range(count)]
+    if defect in ('identity', 'short-identity'):
+        rows[0]['GroupType'] = 'Group 2'
+    extra = _l9_page_packet(raw[1], next_sequence, {
+        'TotalRecords': 25, 'Data': rows, 'Index': None},
+        {**seed, 'First': 0, 'Rows': 100})
+    bodies = raw + [extra]
+    with pytest.raises(adapter.JsonSafetyError):
+        adapt(urls, forms=forms, raw=list(reversed(bodies)) if reverse else bodies)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_l9_short_group1_probe_falls_back_to_seed_size(
+        shared_catalog_contract, reverse):
+    from coretax_l9_pagination import MODE
+    urls = shared_catalog_contract
+    forms, raw = bindings(urls), packets(urls)
+    forms[1]['projection']['group_pagination'] = MODE
+    seed, next_sequence = _l9_multipage_pages(forms, raw, [10, 10, 5])
+    rows = [wire_asset(0) for _ in range(10)]
+    extra = _l9_page_packet(raw[1], next_sequence, {
+        'TotalRecords': 25, 'Data': rows, 'Index': None},
+        {**seed, 'First': 0, 'Rows': 100})
+    bodies = raw + [extra]
+    result = adapt(urls, forms=forms,
+        raw=list(reversed(bodies)) if reverse else bodies)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert any(event.get('request_json') == {**seed, 'First': 0, 'Rows': 100}
+               for event in result['provenance']['events'])
+
+
 @pytest.mark.parametrize('index', range(12))
 def test_l9_requires_every_reviewed_grid(shared_catalog_contract, index):
     result, forms = completeness_case(shared_catalog_contract)
@@ -509,6 +670,36 @@ def test_l9_completeness_contiguous_multipage_group_and_rebind(shared_catalog_co
     result['provenance']['events'].append(repeated)
     pages[1]['sequence'] = repeated['sequence']
     assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+def test_l9_completeness_accepts_original_rows100_pages(shared_catalog_contract):
+    from coretax_l9_pagination import MODE
+    urls = shared_catalog_contract
+    forms, raw = bindings(urls), packets(urls)
+    forms[1]['projection']['group_pagination'] = MODE
+    grid = forms[1]['grids'][0]
+    first = raw[1]['context']
+    for page in grid['pages']:
+        page['request_json'].update(First=0, Rows=100)
+    second_query = {**grid['pages'][0]['request_json'], 'First': 100}
+    grid['pages'].append({'offset': 100, 'request_json': second_query})
+    raw[1] = corpus.packet({'IsSuccessful': True, 'Payload': {'TotalRecords': 102,
+        'Data': [wire_asset(0) for _ in range(100)], 'Index': None}}, first['sequence'],
+        endpoint=first['url'], request=grid['pages'][0]['request_json'])
+    sequence = max(item['context']['sequence'] for item in raw) + 1
+    raw.append(corpus.packet({'IsSuccessful': True, 'Payload': {'TotalRecords': 102,
+        'Data': [wire_asset(0), wire_asset(0)], 'Index': None}}, sequence,
+        endpoint=first['url'], request=second_query))
+    for item in (raw[1], raw[-1]):
+        item['context'].update(frame_url=ROUTE, component_lifetime=lifetime(), clock_interval=clock())
+    result = adapt(urls, forms=forms, raw=raw)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    section, _, contract = completeness_parts(result)
+    pages = contract['groups'][0]['pages']
+    assert [page['rows'] for page in pages] == [100, 2]
+    assert [page['offset'] for page in pages] == [0, 100]
+    assert section['tables'][0]['body_row_count'] == 102
 
 
 @pytest.mark.parametrize('main_state', ['present', 'absent', 'null'])

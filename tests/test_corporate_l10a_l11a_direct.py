@@ -1,6 +1,5 @@
 """Direct page acquisition retains the existing original-packet contracts."""
 from copy import deepcopy
-import json
 
 import pytest
 
@@ -25,6 +24,7 @@ def prepare(page):
 class DirectL10(L10Fixture):
     def __init__(self, browser, monkeypatch, *, total=63, size=50, defect=None):
         self.direct = []
+        self.direct_queries = []
         self.total, self.direct_defect = total, defect
         super().__init__(browser, monkeypatch, page_size=size)
         self.rows = [{**row(Name=f'SYNTHETIC {i}'), 'Index': 0} for i in range(total)]
@@ -41,7 +41,10 @@ class DirectL10(L10Fixture):
             return route.fulfill(content_type='application/json', body=corpus.wire({
                 'IsSuccessful': True, 'Payload': {'Data': self.rows[:50], 'TotalRecords': 63, 'Index': None}}))
         if req.url == GRID and req.header_value('authorization') is not None:
-            self.direct.append(req.post_data_json['First'])
+            query = req.post_data_json
+            self.requests.append((req.url, req.method))
+            self.direct.append(query['First'])
+            self.direct_queries.append(query)
             if self.direct_defect == 'http':
                 return route.fulfill(status=503, content_type='application/json', body='{}')
             if self.direct_defect == 'auth':
@@ -49,13 +52,34 @@ class DirectL10(L10Fixture):
             if self.direct_defect == 'changed-total':
                 return route.fulfill(content_type='application/json', body=corpus.wire({
                     'IsSuccessful': True, 'Payload': {'Data': self.rows[50:], 'TotalRecords': 64, 'Index': None}}))
+            if self.direct_defect == 'changed-total-bad-shape':
+                return route.fulfill(content_type='application/json', body=corpus.wire({
+                    'IsSuccessful': True, 'Payload': {'Data': 'SYNTHETIC UNSUPPORTED SHAPE',
+                        'TotalRecords': 64, 'Extra': True}}))
             if self.direct_defect == 'short':
                 return route.fulfill(content_type='application/json', body=corpus.wire({
                     'IsSuccessful': True, 'Payload': {'Data': self.rows[50:-1], 'TotalRecords': 63, 'Index': None}}))
+            if self.direct_defect == 'probe-short' and query['Rows'] == 100:
+                return route.fulfill(content_type='application/json', body=corpus.wire({
+                    'IsSuccessful': True, 'Payload': {'Data': self.rows[:10],
+                        'TotalRecords': self.total, 'Index': None}}))
+            if self.direct_defect == 'probe-prefix' and query['Rows'] == 100:
+                rows = deepcopy(self.rows[:min(query['Rows'], self.total)])
+                rows[0]['Name'] = 'SYNTHETIC CHANGED PREFIX'
+                return route.fulfill(content_type='application/json', body=corpus.wire({
+                    'IsSuccessful': True, 'Payload': {'Data': rows,
+                        'TotalRecords': self.total, 'Index': None}}))
+            first = query['First']
+            count = 0 if first >= self.total else min(query['Rows'], self.total - first)
+            return route.fulfill(content_type='application/json', body=corpus.wire({
+                'IsSuccessful': True, 'Payload': {'Data': self.rows[first:first + count],
+                    'TotalRecords': self.total, 'Index': None}}))
         return super().route(route)
 
 
-@pytest.mark.parametrize('total,size,expected', [(31,50,[]),(63,50,[50]),(21,10,[10,20])])
+@pytest.mark.parametrize('total,size,expected', [
+    (31,50,[]),(63,50,[0]),(21,10,[0]),(125,10,[0,100]),
+])
 def test_l10a_direct_uses_seed_once_and_original_replay(browser,tmp_path,monkeypatch,total,size,expected):
     fixture = DirectL10(browser,monkeypatch,total=total,size=size)
     try:
@@ -70,6 +94,8 @@ def test_l10a_direct_uses_seed_once_and_original_replay(browser,tmp_path,monkeyp
             original = list(capture.iter_bodies())
             assert fixture.direct == expected
             assert fixture.requests.count((GRID,'POST')) == 1 + len(expected)
+            if total >= 100:
+                assert [q['Rows'] for q in fixture.direct_queries] == [100, 100]
             result = adapter.adapt_corporate_detail(original,fixture.record,corpus.SCOPE,forms)
             assert result['eligible'] and _table_contract_complete(result,forms),result['reason']
             section = next(s for s in result['sections'] if s['name']=='L10-A')
@@ -84,7 +110,8 @@ def test_l10a_direct_uses_seed_once_and_original_replay(browser,tmp_path,monkeyp
         fixture.close()
 
 
-@pytest.mark.parametrize('defect', ['http','auth','changed-total','short','page-cap','unreviewed-query'])
+@pytest.mark.parametrize('defect', ['http','auth','changed-total','changed-total-bad-shape',
+    'short','page-cap','unreviewed-query'])
 def test_l10a_direct_refusal_never_claims_native(browser,tmp_path,monkeypatch,defect):
     fixture=DirectL10(browser,monkeypatch,defect=defect)
     try:
@@ -95,7 +122,7 @@ def test_l10a_direct_refusal_never_claims_native(browser,tmp_path,monkeypatch,de
             def observe():
                 return observer.observe_forms(page,fixture.record,corpus.SCOPE,capture,
                     approved_digest=fixture.pins[ASSET],max_pages=1 if defect=='page-cap' else 1000)
-            if defect=='changed-total':
+            if defect in ('changed-total','changed-total-bad-shape'):
                 with pytest.raises(adapter.JsonSafetyError,match='total changed'):
                     observe()
                 return
@@ -103,8 +130,43 @@ def test_l10a_direct_refusal_never_claims_native(browser,tmp_path,monkeypatch,de
             manifest=capture.drain()
             if defect=='auth':
                 assert 'authorization-rejected' in manifest['reasons']
-            assert fixture.direct == ([] if defect in ('page-cap','unreviewed-query') else [50])
+            expected = {
+                'http': [0], 'auth': [0], 'short': [0, 50],
+            }.get(defect, [])
+            assert fixture.direct == expected
             assert page.evaluate('window.forbiddenClicks') == 0
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('defect', ['probe-short', 'probe-prefix'])
+def test_l10a_probe_rejection_falls_back_to_seed_size(
+        browser, tmp_path, monkeypatch, defect):
+    fixture = DirectL10(browser, monkeypatch, total=25, size=10, defect=defect)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path,
+                               l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            prepare(page)
+            forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                           approved_digest=fixture.pins[ASSET])
+            assert forms is not None
+            manifest = capture.drain()
+            assert manifest['complete']
+            assert fixture.direct == [0, 10, 20]
+            assert fixture.requests.count((GRID, 'POST')) == 4
+            original = list(capture.iter_bodies())
+            result = adapter.adapt_corporate_detail(original, fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] and _table_contract_complete(result, forms), result['reason']
+            section = next(s for s in result['sections'] if s['name'] == 'L10-A')
+            assert section['tables'][0]['body_row_count'] == 25
+            assert [r[0] for r in section['tables'][0]['rows']] == [
+                f'SYNTHETIC {i}' for i in range(25)]
+            fixture.record['detail_url'] = FRAME
+            held = checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE)
+            assert adapter.adapt_corporate_detail(held, fixture.record, corpus.SCOPE, forms) == result
+            assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
+            assert fixture.unexpected == []
     finally:
         fixture.close()
 
@@ -112,10 +174,12 @@ def test_l10a_direct_refusal_never_claims_native(browser,tmp_path,monkeypatch,de
 class DirectL11(L11Fixture):
     def __init__(self,browser,monkeypatch,*,initial=250,defect=None):
         self.initial, self.direct_defect, self.direct = initial,defect,[]
+        self.direct_queries = []
         super().__init__(browser,monkeypatch,transport='none')
         form,pages=entertainment_inputs()
         sample=pages[ENDPOINTS[1]][0]['data'][0]
         rows=[{**deepcopy(sample),'RecordId':f'synthetic-{i}','Description':f'SYNTHETIC {i}'} for i in range(285)]
+        self.rows = rows
         pages[ENDPOINTS[1]]=[{'offset':n,'rows':50,'total':285,'data':rows[n:n+50]} for n in range(0,285,50)]
         raw=packets(transport='none',form=form,pages=pages)
         self.grid_raw={(p['context']['url'],p['context']['request_json']['First']):p['body']
@@ -133,17 +197,34 @@ class DirectL11(L11Fixture):
             return super().route(route)
         self.requests.append((req.url,req.method))
         q=req.post_data_json
-        expected=50 if req.url==GRIDS[ENDPOINTS[1]] else 10
-        assert q=={**request(q['First']),'Rows':expected}
+        if req.url==GRIDS[ENDPOINTS[1]]:
+            assert q=={**request(q['First']),'Rows':q['Rows']}
+            if q['Rows']==100:
+                assert q['First'] in range(0,285,100)
+            else:
+                assert q['Rows']==50 and q['First'] in range(0,285,50)
+        else:
+            assert q=={**request(q['First']),'Rows':10}
         if req.header_value('authorization') is not None:
             self.direct.append((req.url,q['First']))
+            self.direct_queries.append(q)
             if self.direct_defect=='auth':
                 return route.fulfill(status=403,content_type='application/json',body='{}')
-        raw=self.grid_raw[(req.url,q['First'])]
-        if self.direct_defect=='changed-total' and q['First']==0 and req.url==GRIDS[ENDPOINTS[1]]:
-            value=json.loads(raw)
-            value['Payload']['TotalRecords']=286
-            raw=corpus.wire(value)
+        if req.url==GRIDS[ENDPOINTS[1]]:
+            total=285
+            first=q['First']
+            data=deepcopy(self.rows[first:first+q['Rows']])
+            if self.direct_defect=='probe-short' and q['Rows']==100:
+                data=deepcopy(self.rows[:10])
+            if self.direct_defect=='probe-prefix' and q['Rows']==100:
+                data=deepcopy(self.rows[:min(q['Rows'],total)])
+                data[0]['Description']='SYNTHETIC CHANGED PREFIX'
+            if self.direct_defect=='changed-total' and first==0:
+                total=286
+            raw=corpus.wire({'IsSuccessful':True,'Payload':{
+                'TotalRecords':total,'Data':data,'Index':None}}).encode()
+        else:
+            raw=self.grid_raw[(req.url,q['First'])]
         return route.fulfill(content_type='application/json',body=raw)
 
 
@@ -161,9 +242,14 @@ def test_l11a_direct_285_rows_reuses_seed_without_rewind(browser,tmp_path,monkey
             assert manifest['complete']
             originals=list(capture.iter_bodies())
             endpoint=GRIDS[ENDPOINTS[1]]
-            assert fixture.direct==[(endpoint,n) for n in range(0,285,50) if n!=initial]
-            assert fixture.requests.count((endpoint,'POST'))==6
-            assert len(originals)==10 # primary plus nine grid responses
+            if initial==0:
+                assert fixture.direct==[(endpoint,0),(endpoint,100),(endpoint,200)]
+                assert fixture.requests.count((endpoint,'POST'))==4
+                assert len(originals)==8 # primary plus seven captured grid responses
+            else:
+                assert fixture.direct==[(endpoint,n) for n in range(0,285,50) if n!=initial]
+                assert fixture.requests.count((endpoint,'POST'))==6
+                assert len(originals)==10 # primary plus nine grid responses
             result=adapter.adapt_corporate_detail(originals,fixture.record,corpus.SCOPE,forms)
             assert result['eligible'] and driver._reviewed_corporate_field_contracts_complete(forms=forms,decoded=result),result['reason']
             section=next(s for s in result['sections'] if s['name']=='L11-A')
@@ -179,6 +265,43 @@ def test_l11a_direct_285_rows_reuses_seed_without_rewind(browser,tmp_path,monkey
              'complete':True,'errors':[],'records':[fixture.record]}
         coretax.save_output(run,tmp_path/'export')
         coretax.verify_outputs(run,tmp_path/'export')
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('defect', ['probe-short', 'probe-prefix'])
+def test_l11a_probe_rejection_falls_back_to_seed_size(
+        browser, tmp_path, monkeypatch, defect):
+    fixture = DirectL11(browser, monkeypatch, initial=0, defect=defect)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path,
+                               l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            prepare(page)
+            forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                           approved_digest=fixture.pins[ASSET])
+            assert forms is not None
+            manifest = capture.drain()
+            assert manifest['complete']
+            endpoint = GRIDS[ENDPOINTS[1]]
+            assert fixture.direct == [
+                (endpoint, n) for n in (0, 50, 100, 150, 200, 250)]
+            assert fixture.requests.count((endpoint, 'POST')) == 7
+            originals = list(capture.iter_bodies())
+            assert len(originals) == 11
+            result = adapter.adapt_corporate_detail(
+                originals, fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] and driver._reviewed_corporate_field_contracts_complete(
+                forms=forms, decoded=result), result['reason']
+            section = next(s for s in result['sections'] if s['name'] == 'L11-A')
+            assert [t['body_row_count'] for t in section['tables']] == [0, 285, 0, 0, 0]
+            assert [r[-1] for r in section['tables'][1]['rows']] == [
+                f'SYNTHETIC {i}' for i in range(285)]
+            fixture.record['detail_url'] = DETAIL
+            held = checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE)
+            assert adapter.adapt_corporate_detail(held, fixture.record, corpus.SCOPE, forms) == result
+            assert page.evaluate('window.businessReads') == page.evaluate('window.forbiddenClicks') == 0
+            assert fixture.unexpected == []
     finally:
         fixture.close()
 
@@ -244,8 +367,8 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp
         def monotonic():
             return clock[0]
         monkeypatch.setattr('coretax_json_capture.time', SimpleNamespace(monotonic=monotonic))
-    def wire(first):
-        payload={'Data': None if total==0 else [{}]*max(0,min(50,total-first)),
+    def wire(first, rows=50):
+        payload={'Data': None if total==0 else [{}]*max(0,min(rows,total-first)),
                  'TotalRecords':total,'Index':None}
         if defect=='payload':
             payload['Index']=1
@@ -274,14 +397,14 @@ def test_reviewed_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp
         fake._seen+=1
         if defect=='extra-request':
             obs.append(observation(q,len(obs)+1))
-        raw=wire(q['First']).decode()
+        raw=wire(q['First'], q['Rows']).decode()
         return {'status':200,'raw':raw+' ' if defect=='bytes' else raw}
     def take(url,q,method,deadline,check_cancel,*,after):
         if defect=='seed-missing' and q==seed or defect=='direct-missing' and q!=seed:
             return None
         if defect=='between-pages' and q!=seed:
             clock[0]=31.
-        return wire(q['First'])
+        return wire(q['First'], q['Rows'])
     def stop(*args):
         if defect=='driver-stop' and counters['dispatch']:
             raise KeyboardInterrupt
@@ -384,12 +507,12 @@ def _reviewed_protocol_endpoint(defect):
 def _assert_reviewed_protocol_reports(defect, reports):
     expected={
         'empty-null':[(('L10-A',1,1),{})],
-        'cleanup':[(('L10-A',1,2),{}),(('L10-A',2,2),{})],
-        'bytes':[(('L10-A',1,2),{})],
-        'driver-stop':[(('L10-A',1,2),{})],
-        'driver-binding':[(('L10-A',1,2),{})],
-        'direct-missing':[(('L10-A',1,2),{})],
-        'between-pages':[(('L10-A',1,3),{})],
+        'cleanup':[(('L10-A',1,1),{})],
+        'bytes':[],
+        'driver-stop':[],
+        'driver-binding':[],
+        'direct-missing':[],
+        'between-pages':[],
         'seed-missing':[],
     }.get(defect)
     if expected is not None:
