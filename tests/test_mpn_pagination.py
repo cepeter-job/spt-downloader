@@ -35,13 +35,30 @@ def test_rows100_is_list_only_and_keeps_detail_page_contract():
 
 
 def test_accept_snapshot_refuses_detail_rows100():
-    from coretax_mpn_browser import _accept_snapshot
+    import coretax_mpn_browser as module
     parent='00000000-0000-4000-8000-000000000020'
     packet=snapshot(source_rows(1,parent=parent),kind='detail',parent=parent)
     packet['page_size']=100
     packet['request']['Rows']=100
     with pytest.raises(MpnSafetyError):
-        _accept_snapshot(packet,'detail',0)
+        module._accept_snapshot(packet,'detail',0)
+
+
+def test_direct_bootstrap_query_requires_reviewed_rows_language_and_current_pins():
+    from coretax_mpn import (CURRENT_SOURCE_PINS, mpn_direct_bootstrap_matches,
+                             mpn_direct_bootstrap_query)
+    taxpayer='00000000-0000-4000-8000-000000000001'
+    query=mpn_direct_bootstrap_query(taxpayer)
+    assert query['Rows']==100 and query['First']==0
+    assert mpn_direct_bootstrap_matches(query,taxpayer,CURRENT_SOURCE_PINS)
+    assert not mpn_direct_bootstrap_matches(query,taxpayer,{'other':'0'*64})
+    for field,value in [('Rows',50),('First',100),('LanguageId','en-US')]:
+        changed=deepcopy(query)
+        changed[field]=value
+        assert not mpn_direct_bootstrap_matches(changed,taxpayer,CURRENT_SOURCE_PINS)
+    changed=deepcopy(query)
+    changed['Filters'][0]['Value']='1'
+    assert not mpn_direct_bootstrap_matches(changed,taxpayer,CURRENT_SOURCE_PINS)
 
 
 def test_list_rows100_qualifies_page_local_50_and_99_and_bounds_provenance(
@@ -84,6 +101,13 @@ def test_list_rows100_qualifies_page_local_50_and_99_and_bounds_provenance(
         with pytest.raises(MpnSafetyError):
             with mpn_custody(changed,tmp_path):
                 pass
+    changed=deepcopy(run)
+    binding=next(item for item in changed['mpn']['bindings']
+                 if item['kind']=='list' and item['request']['First']==0)
+    binding['request']['Rows']=10
+    from coretax_mpn import validate_mpn
+    with pytest.raises(MpnSafetyError):
+        validate_mpn(changed)
 
 
 @pytest.mark.parametrize('first,count,total,previous,index', [

@@ -16,7 +16,8 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          _mpn_directories, _source_digest, REQUEST_LANGUAGES, validate_page_total,
                          period_code_year, DEBIT_NONZERO_INVENTORY, mpn_parent_filters_match,
                          mpn_parent_matches_scope, mpn_preparation_date_query,
-                         DIRECT_POST_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT, TERMINAL_PROBE_ORIGIN,
+                         DIRECT_POST_ORIGIN, DIRECT_BOOTSTRAP_ORIGIN, DIRECT_LIST_FIRST_TRANSPORT,
+                         TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
                          mpn_experimental_anchor_matches, mpn_scoped_filters_match,
                          MPN_PAGE_SIZES, MPN_LIST_PAGE_SIZES, PROBE_ORIGIN, SCOPED_POST_ORIGIN,
@@ -479,6 +480,7 @@ def _mpn_store_response(observer, kind, posted, rows, raw, total, *, probe,
     if observer.direct_action is not None and observer.direct_action['request'] is request:
         observer.latest[kind]['origin'] = (
             SCOPED_BOOTSTRAP_ORIGIN if observer.direct_action.get('scoped_bootstrap')
+            else DIRECT_BOOTSTRAP_ORIGIN if observer.direct_action.get('direct_bootstrap')
             else TERMINAL_PROBE_ORIGIN if probe else DIRECT_POST_ORIGIN)
     if scoped_inventory:
         observer.latest[kind]['origin'] = SCOPED_POST_ORIGIN
@@ -795,7 +797,8 @@ def _mpn_evidence(snapshot, kind, *, stop, private, value, budget):
         binding['origin'] = snapshot.get('origin', 'observed-get-v1')
     else:
         binding.update(request=deepcopy(snapshot['request']), parent_id=snapshot.get('parent_id'))
-        if snapshot.get('origin') in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN, SCOPED_POST_ORIGIN):
+        if snapshot.get('origin') in (DIRECT_POST_ORIGIN, DIRECT_BOOTSTRAP_ORIGIN,
+                                      TERMINAL_PROBE_ORIGIN, SCOPED_POST_ORIGIN):
             binding['origin'] = snapshot['origin']
         if 'terminal_role' in snapshot:
             binding['terminal_role'] = snapshot['terminal_role']
@@ -947,6 +950,20 @@ def _mpn_open_options(direct_api, scoped_only):
     if not direct_api:
         return {}
     return {'direct_api': True, **({'scoped_only': True} if scoped_only else {})}
+
+
+def _mpn_record_capture_failure(*, value, capture_stage, ui, error, message,
+                                checkpoint, clear_unproved_year_inventory,
+                                retain_after_failure, diagnostics):
+    clear_unproved_year_inventory()
+    if ui is not None:
+        retain_after_failure()
+    diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
+                       mpn_capture_stage=capture_stage,
+                       mpn_ui_stage=getattr(ui, 'diagnostic_stage', None), error=error)
+    value['status'] = 'PARTIAL'
+    value['audit'].append({'message': message})
+    checkpoint()
 
 
 def _collect_mpn_owned(page, run, folder, *, detail_source, max_pages,
@@ -1138,25 +1155,18 @@ No partial DOM page is combined with another source. Raw pages stay private.
             value['status'] = 'COMPLETE'
             diagnostics.record('mpn.scoped_only_verified', pages=pages, mpn_actual_rows=value['headers'])
     except MpnSafetyError as error:
-        clear_unproved_year_inventory()
-        if ui is not None:
-            retain_after_failure()
-        diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
-                           mpn_capture_stage=capture_stage,
-                           mpn_ui_stage=getattr(ui, 'diagnostic_stage', None), error=error)
-        value['status'] = 'PARTIAL'
-        value['audit'].append({'message': 'Identitas atau snapshot MPN berubah; pengambilan ditolak.'})
-        checkpoint()
+        _mpn_record_capture_failure(
+            value=value, capture_stage=capture_stage, ui=ui, error=error,
+            message='Identitas atau snapshot MPN berubah; pengambilan ditolak.',
+            checkpoint=checkpoint, clear_unproved_year_inventory=clear_unproved_year_inventory,
+            retain_after_failure=retain_after_failure, diagnostics=diagnostics)
         raise
     except (MpnUnsupported, PlaywrightError) as error:
-        clear_unproved_year_inventory()
-        if ui is not None:
-            retain_after_failure()
-        diagnostics.record('mpn.capture_failed', level='WARNING', status='PARTIAL',
-                           mpn_capture_stage=capture_stage,
-                           mpn_ui_stage=getattr(ui, 'diagnostic_stage', None), error=error)
-        value['status'] = 'PARTIAL'
-        value['audit'].append({'message': 'Pengambilan MPN belum lengkap; lihat checkpoint privat dan coba kembali.'})
+        _mpn_record_capture_failure(
+            value=value, capture_stage=capture_stage, ui=ui, error=error,
+            message='Pengambilan MPN belum lengkap; lihat checkpoint privat dan coba kembali.',
+            checkpoint=checkpoint, clear_unproved_year_inventory=clear_unproved_year_inventory,
+            retain_after_failure=retain_after_failure, diagnostics=diagnostics)
     except KeyboardInterrupt:
         value['status'] = 'PARTIAL'
         clear_unproved_year_inventory()

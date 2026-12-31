@@ -32,6 +32,7 @@ CURRENT_SOURCE_PINS = {
     '/accounting/id-ID/vendor.af967961a4e3aedd.js': 'cfbf4291f3aac1055b79fc671cedc58c94085b0999bc5386240db96db6a38362',
 }
 DIRECT_POST_ORIGIN = 'direct-post-v1'
+DIRECT_BOOTSTRAP_ORIGIN = 'direct-bootstrap-post-v1'
 TERMINAL_PROBE_ORIGIN = 'terminal-probe-v1'
 SCOPED_POST_ORIGIN = 'scoped-post-v1'
 SCOPED_BOOTSTRAP_ORIGIN = 'scoped-bootstrap-post-v1'
@@ -634,6 +635,26 @@ def mpn_scoped_bootstrap_matches(request, taxpayer, pins):
             and mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY))
 
 
+def mpn_direct_bootstrap_query(taxpayer):
+    """The reviewed first-page request for fresh production direct API startup."""
+    return {TAXPAYER_AGGREGATE_FIELD: taxpayer, 'First': 0,
+            'Rows': MPN_DIRECT_DEFAULT_PAGE_SIZE,
+            'SortField': 'PostingDate', 'SortOrder': -1, 'LanguageId': 'id-ID',
+            'Filters': [
+                {'PropertyName': 'IsCancelled', 'Value': '0', 'MatchMode': 'equals',
+                 'CaseSensitive': True, 'AsString': False},
+                {'PropertyName': 'Amount', 'Value': 0, 'MatchMode': 'notEquals'},
+                {'PropertyName': 'TransactionType', 'Value': 'Debit', 'MatchMode': 'equals'},
+            ]}
+
+
+def mpn_direct_bootstrap_matches(request, taxpayer, pins):
+    return (pins == CURRENT_SOURCE_PINS
+            and request == mpn_direct_bootstrap_query(taxpayer)
+            and all(type(request[key]) is int for key in ('First', 'Rows', 'SortOrder'))
+            and mpn_parent_filters_match(request, inventory_scope=DEBIT_NONZERO_INVENTORY))
+
+
 def mpn_list_first_detail_query(parent_id, language):
     """Fixed detail request verified for the reviewed Accounting providers."""
     return {'RecordId': parent_id, 'First': 0, 'Rows': 10,
@@ -719,7 +740,9 @@ def validate_mpn(run):
     if size > MAX_EVIDENCE:
         raise ValueError('MPN private evidence byte budget exceeded')
     if 'attempt' in value or 'provenance' in value:
-        validate_provenance(value['rows'], value.get('provenance'), value['evidence'])
+        header_rows, detail_rows = _mpn_provenance_page_sizes(value)
+        validate_provenance(value['rows'], value.get('provenance'), value['evidence'],
+                            header_rows=header_rows, detail_rows=detail_rows)
     if 'inventory_scope' in value and value['inventory_scope'] not in DEBIT_SCOPES:
         raise MpnSafetyError('MPN inventory scope is unsupported')
     direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
@@ -745,21 +768,57 @@ def validate_mpn(run):
     for binding in value.get('bindings', []):
         if not isinstance(binding, dict) or 'origin' not in binding:
             continue
-        kind, origin = binding.get('kind'), binding['origin']
-        if type(origin) is not str or not (
-                kind == 'catalog' and origin in ('observed-get-v1', 'adapter-get-v1')
-                or kind in ('list', 'detail') and direct_api and origin == DIRECT_POST_ORIGIN
-                or kind == 'list' and origin == SCOPED_POST_ORIGIN and scope_mode in SCOPED_ONLY_MODES
-                or kind == 'list' and origin == TERMINAL_PROBE_ORIGIN
-                and binding.get('terminal_role') == 'empty-probe-v1'):
+        if not _mpn_origin_supported(binding, value, direct_api, scope_mode):
             raise MpnSafetyError('MPN evidence origin is unsupported')
 
 
-def _mpn_provenance_index(value, sizes):
-    return type(value) is int and 0 <= value < max(sizes)
+def _mpn_origin_supported(binding, value, direct_api, scope_mode):
+    kind, origin = binding.get('kind'), binding['origin']
+    if type(origin) is not str:
+        return False
+    if kind == 'catalog':
+        return origin in ('observed-get-v1', 'adapter-get-v1')
+    if kind in ('list', 'detail') and direct_api and origin == DIRECT_POST_ORIGIN:
+        return True
+    if kind == 'list' and origin == SCOPED_POST_ORIGIN:
+        return scope_mode in SCOPED_ONLY_MODES
+    if kind == 'list' and origin == DIRECT_BOOTSTRAP_ORIGIN:
+        return (value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
+                and scope_mode is None and binding.get('terminal_role') is None
+                and binding.get('parent_id') is None
+                and isinstance(binding.get('request'), dict)
+                and mpn_direct_bootstrap_matches(
+                    binding['request'], value['taxpayer_id'], value.get('source_pins')))
+    return (kind == 'list' and origin == TERMINAL_PROBE_ORIGIN
+            and binding.get('terminal_role') == 'empty-probe-v1')
 
 
-def validate_provenance(rows, provenance, evidence):
+def _mpn_provenance_page_sizes(value):
+    bindings = value.get('bindings')
+    if not isinstance(bindings, list):
+        return None, None
+    paths = {item.get('path'): item.get('sha256') for item in value['evidence']
+             if isinstance(item, dict)}
+    header_rows, detail_rows = {}, {}
+    for binding in bindings:
+        if not isinstance(binding, dict):
+            continue
+        kind, request = binding.get('kind'), binding.get('request')
+        rows = request.get('Rows') if isinstance(request, dict) else None
+        sha = paths.get(binding.get('path'))
+        if type(rows) is int and type(sha) is str:
+            if kind == 'list':
+                header_rows[sha] = rows
+            elif kind == 'detail':
+                detail_rows[sha] = rows
+    return header_rows, detail_rows
+
+
+def _mpn_provenance_index(value, limit, sizes):
+    return type(value) is int and type(limit) is int and limit in sizes and 0 <= value < limit
+
+
+def validate_provenance(rows, provenance, evidence, *, header_rows=None, detail_rows=None):
     """Bind ordered qualified rows to their declared original evidence occurrences.
 
     Require exact record identities and known response hashes, with bounded
@@ -784,8 +843,14 @@ def validate_provenance(rows, provenance, evidence):
                     'header_sha256', 'header_index', 'detail_sha256', 'detail_index'}
                     or any(type(item[key]) is not str or item[key] not in hashes
                            for key in ('header_sha256', 'detail_sha256'))
-                    or not _mpn_provenance_index(item.get('header_index'), MPN_LIST_PAGE_SIZES)
-                    or not _mpn_provenance_index(item.get('detail_index'), MPN_PAGE_SIZES)):
+                    or not _mpn_provenance_index(
+                        item.get('header_index'),
+                        (header_rows.get(item['header_sha256']) if header_rows is not None
+                         else max(MPN_LIST_PAGE_SIZES)), MPN_LIST_PAGE_SIZES)
+                    or not _mpn_provenance_index(
+                        item.get('detail_index'),
+                        (detail_rows.get(item['detail_sha256']) if detail_rows is not None
+                         else max(MPN_PAGE_SIZES)), MPN_PAGE_SIZES)):
                 raise MpnSafetyError('MPN qualified provenance has an invalid original row binding')
 
 
@@ -1016,8 +1081,16 @@ def _mpn_check_direct_binding(kind, binding, request, identity, query, *, value,
                               original_list_query, list_first_transport, detail_offsets,
                               detail_queries, scoped_only, scoped_context,
                               current_list_ids, observed_detail_parent,
-                              direct_list_started, direct_started, direct_detail_parents):
-    if binding.get('origin') == DIRECT_POST_ORIGIN:
+                              direct_list_started, direct_started, direct_detail_parents,
+                              inventory_scope, list_first):
+    if binding.get('origin') == DIRECT_BOOTSTRAP_ORIGIN:
+        _mpn_check_direct_bootstrap(
+            kind, binding, request, value, list_first_transport=list_first_transport,
+            scoped_only=scoped_only, inventory_scope=inventory_scope,
+            list_first=list_first, original_list_query=original_list_query,
+            direct_list_started=direct_list_started, direct_started=direct_started)
+        direct_list_started = direct_started = True
+    elif binding.get('origin') == DIRECT_POST_ORIGIN:
         _mpn_require_direct_bootstrap(kind, request, original_list_query=original_list_query,
             list_first_transport=list_first_transport, detail_offsets=detail_offsets,
             observed_detail_parent=observed_detail_parent)
@@ -1036,6 +1109,22 @@ def _mpn_check_direct_binding(kind, binding, request, identity, query, *, value,
             detail_offsets=detail_offsets, scoped_only=scoped_only,
             scoped_context=scoped_context, current_list_ids=current_list_ids)
     return direct_list_started, direct_started, observed_detail_parent
+
+
+def _mpn_check_direct_bootstrap(kind, binding, request, value, *,
+                                list_first_transport, scoped_only, inventory_scope,
+                                list_first, original_list_query,
+                                direct_list_started, direct_started):
+    if (not list_first_transport or scoped_only
+            or inventory_scope != DEBIT_NONZERO_INVENTORY
+            or kind != 'list' or binding.get('terminal_role') is not None
+            or request['First'] != 0 or list_first != 0
+            or original_list_query is not None
+            or direct_list_started or direct_started
+            or binding.get('parent_id') is not None
+            or not mpn_direct_bootstrap_matches(
+                request, value['taxpayer_id'], value.get('source_pins'))):
+        raise MpnSafetyError('MPN direct bootstrap binding changed')
 
 
 def _reconcile_held(run, readers, scoped_context=None):
@@ -1147,7 +1236,8 @@ def _reconcile_held(run, readers, scoped_context=None):
                 scoped_context=scoped_context, current_list_ids=current_list_ids,
                 observed_detail_parent=observed_detail_parent,
                 direct_list_started=direct_list_started, direct_started=direct_started,
-                direct_detail_parents=direct_detail_parents)
+                direct_detail_parents=direct_detail_parents,
+                inventory_scope=inventory_scope, list_first=list_first)
         if kind == 'list':
             if (request[identity] != value['taxpayer_id'] or request['First'] != list_first
                     or list_mode is not None and list_mode != mode

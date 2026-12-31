@@ -13,13 +13,15 @@ from coretax_mpn import (ORIGIN, MpnUnsupported, MpnSafetyError, decode_mpn,
                          normalized_mpn_query, period_code_year, DEBIT_NONZERO_INVENTORY, DEBIT_SCOPES,
                          mpn_filter_matches, mpn_scope_filters, mpn_parent_matches_scope, mpn_preparation_date_query,
                          mpn_reviewed_filter_shape, mpn_parent_filters_match,
-                         DIRECT_POST_ORIGIN, MAX_BODY, SCOPED_POST_ORIGIN, TERMINAL_PROBE_ORIGIN,
+                         DIRECT_POST_ORIGIN, DIRECT_BOOTSTRAP_ORIGIN, MAX_BODY, SCOPED_POST_ORIGIN,
+                         TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, mpn_experimental_anchor_matches,
                          mpn_list_first_detail_query, CURRENT_SOURCE_PINS,
                          MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN, SCOPED_BOOTSTRAP_ORIGIN,
                          MPN_PAGE_SIZES, MPN_LIST_PAGE_SIZES,
                          MPN_DIRECT_LIST_PAGE_SIZES, MPN_DIRECT_DEFAULT_PAGE_SIZE,
-                         mpn_scoped_bootstrap_query, mpn_scoped_bootstrap_matches)
+                         mpn_scoped_bootstrap_query, mpn_scoped_bootstrap_matches,
+                         mpn_direct_bootstrap_query, mpn_direct_bootstrap_matches)
 from coretax_mpn_browser import AccountingObserver, _digest, LIST_PATH, DETAIL_PATH
 from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 from spt_desktop import diagnostics
@@ -61,6 +63,36 @@ def _reference_type_shape(url):
             'mpn_catalog_known_count': len(expected.intersection(codes)),
             'mpn_catalog_unknown_count': sum(code not in expected for code in codes),
             'mpn_catalog_period_present': 'yes' if 'PERIOD' in codes else 'no'}
+
+
+def _direct_list_page_size(direct_api, scoped_only):
+    """Resolve and validate the reviewed direct list page size."""
+    if not direct_api:
+        return None
+    default_size = (str(MPN_PROBE_PAGE_SIZE) if scoped_only
+                    else str(MPN_DIRECT_DEFAULT_PAGE_SIZE))
+    size = os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', default_size)
+    if (size not in MPN_DIRECT_LIST_PAGE_SIZES
+            or (scoped_only and size != str(MPN_PROBE_PAGE_SIZE))):
+        raise MpnUnsupported('MPN direct page size configuration is unsupported')
+    return size
+
+
+def _mpn_bootstrap_dispatch_valid(ui, kind, query, previous, *, scoped_bootstrap,
+                                  direct_bootstrap, scoped_inventory, period_probe,
+                                  terminal_probe):
+    observer = ui.observer
+    common = (not (scoped_inventory or period_probe or terminal_probe)
+              and kind == 'list' and previous is None and ui.list_snapshot is None
+              and observer.sequence == 0 and not observer.pending
+              and observer.request_language is None
+              and ui._inventory_scope() == DEBIT_NONZERO_INVENTORY)
+    if scoped_bootstrap:
+        return (not direct_bootstrap and common
+                and mpn_scoped_bootstrap_matches(query, ui.taxpayer, ui.pins))
+    if direct_bootstrap:
+        return common and mpn_direct_bootstrap_matches(query, ui.taxpayer, ui.pins)
+    return True
 
 
 ZERO_DROPDOWN = 'acc-balance-sheet-light form ui-dropdown#ShowZeroValue'
@@ -993,6 +1025,37 @@ class _AccountingPreparationMixin:
 
 class _AccountingOpenMixin:
 
+    def _scoped_bootstrap_ready(self, scoped_only):
+        return (scoped_only and self.direct_api
+                and self.direct_list_size == str(MPN_PROBE_PAGE_SIZE)
+                and self.pins == CURRENT_SOURCE_PINS
+                and self.observer.sequence == 0 and not self.observer.pending)
+
+    def _direct_bootstrap_ready(self, scoped_only):
+        return (not scoped_only and self.direct_api
+                and self.direct_list_size == str(MPN_DIRECT_DEFAULT_PAGE_SIZE)
+                and self.pins == CURRENT_SOURCE_PINS
+                and self.observer.sequence == 0 and not self.observer.pending
+                and self.observer.request_language is None)
+
+    def _bootstrap_open(self, scoped_only):
+        if self._scoped_bootstrap_ready(scoped_only):
+            self.diagnostic_stage = 'scoped_bootstrap'
+            self._freeze_catalog()
+            self.list_snapshot = self._direct_page(
+                'list', mpn_scoped_bootstrap_query(self.taxpayer), None, scoped_bootstrap=True)
+        elif self._direct_bootstrap_ready(scoped_only):
+            self.diagnostic_stage = 'direct_bootstrap'
+            self._freeze_catalog()
+            self.list_snapshot = self._direct_page(
+                'list', mpn_direct_bootstrap_query(self.taxpayer), None, direct_bootstrap=True)
+        else:
+            return False
+        self._stop()
+        self.preparation_deadline = None
+        self.diagnostic_stage = 'ready'
+        return True
+
     def open(self, *, scoped_only=False):
         self.diagnostic_stage = 'navigation'
         self._stop()
@@ -1019,16 +1082,7 @@ class _AccountingOpenMixin:
                     re.escape(ORIGIN) + r'/accounting/id-ID/(?:main|vendor)\.', url))
                     != {ORIGIN + path for path in self.pins}):
             raise MpnUnsupported('MPN reviewed loaded script providers are unavailable')
-        if (scoped_only and self.direct_api and self.direct_list_size == str(MPN_PROBE_PAGE_SIZE)
-                and self.pins == CURRENT_SOURCE_PINS
-                and self.observer.sequence == 0 and not self.observer.pending):
-            self.diagnostic_stage = 'scoped_bootstrap'
-            self._freeze_catalog()
-            self.list_snapshot = self._direct_page(
-                'list', mpn_scoped_bootstrap_query(self.taxpayer), None, scoped_bootstrap=True)
-            self._stop()
-            self.preparation_deadline = None
-            self.diagnostic_stage = 'ready'
+        if self._bootstrap_open(scoped_only):
             return
         self.diagnostic_stage = 'dropdowns'
         scope = self._inventory_scope()
@@ -1205,17 +1259,16 @@ class _AccountingDispatchMixin:
             self.page.wait_for_timeout(100)
 
     def _direct_page(self, kind, query, previous, *, terminal_probe=False, period_probe=False,
-                     scoped_inventory=False, scoped_bootstrap=False):
+                     scoped_inventory=False, scoped_bootstrap=False, direct_bootstrap=False):
         """Read one positively bound Accounting page from the retained document."""
         self._owned()
         observer = self.observer
-        if scoped_bootstrap and (
-                scoped_inventory or period_probe or terminal_probe or kind != 'list'
-                or previous is not None or self.list_snapshot is not None
-                or observer.sequence != 0 or observer.pending or observer.request_language is not None
-                or self._inventory_scope() != DEBIT_NONZERO_INVENTORY
-                or not mpn_scoped_bootstrap_matches(query, self.taxpayer, self.pins)):
-            raise MpnSafetyError('MPN scoped bootstrap dispatch is unproved')
+        if ((scoped_bootstrap or direct_bootstrap)
+                and not _mpn_bootstrap_dispatch_valid(
+                    self, kind, query, previous, scoped_bootstrap=scoped_bootstrap,
+                    direct_bootstrap=direct_bootstrap, scoped_inventory=scoped_inventory,
+                    period_probe=period_probe, terminal_probe=terminal_probe)):
+            raise MpnSafetyError('MPN bootstrap dispatch is unproved')
         if scoped_inventory and (
                 period_probe or terminal_probe or kind != 'list' or self.scoped_inventory_query is None
                 or type(query.get('First')) is not int or query['First'] < 0
@@ -1252,7 +1305,8 @@ class _AccountingDispatchMixin:
         document = observer._document
         observer.direct_action = {'kind': kind, 'posted': query, 'request': None,
                                   'terminal_probe': terminal_probe, 'period_probe': period_probe,
-                                  'scoped_inventory': scoped_inventory, 'scoped_bootstrap': scoped_bootstrap}
+                                  'scoped_inventory': scoped_inventory, 'scoped_bootstrap': scoped_bootstrap,
+                                  'direct_bootstrap': direct_bootstrap}
         deadline = time.monotonic() + 15
         try:
             try:
@@ -1275,6 +1329,7 @@ class _AccountingDispatchMixin:
                     or time.monotonic() >= deadline):
                 raise MpnUnsupported('MPN direct grid response did not settle inside its dispatch')
             expected_origin = (SCOPED_BOOTSTRAP_ORIGIN if scoped_bootstrap else
+                               DIRECT_BOOTSTRAP_ORIGIN if direct_bootstrap else
                                PROBE_ORIGIN if period_probe else
                                SCOPED_POST_ORIGIN if scoped_inventory else
                                TERMINAL_PROBE_ORIGIN if terminal_probe else DIRECT_POST_ORIGIN)
@@ -1287,7 +1342,8 @@ class _AccountingDispatchMixin:
 
     def list_pages(self, max_pages):
         for snapshot in self._pages('list', self.list_owner, self.list_snapshot, max_pages):
-            if snapshot.get('origin') not in (DIRECT_POST_ORIGIN, TERMINAL_PROBE_ORIGIN):
+            if snapshot.get('origin') not in (DIRECT_POST_ORIGIN, DIRECT_BOOTSTRAP_ORIGIN,
+                                              TERMINAL_PROBE_ORIGIN):
                 self._table(self.list_owner, LIST_HEADERS, len(snapshot['rows']))
             yield snapshot
 
@@ -1520,7 +1576,8 @@ class _AccountingDetailMixin:
         direct_query = getattr(self, '_direct_detail_query', None)
         snapshot = self.list_snapshot
         if (direct_query is None and getattr(self, 'direct_api', False) and snapshot is not None
-                and snapshot.get('origin') in (DIRECT_POST_ORIGIN, SCOPED_POST_ORIGIN)):
+                and snapshot.get('origin') in (DIRECT_POST_ORIGIN, SCOPED_POST_ORIGIN,
+                                               DIRECT_BOOTSTRAP_ORIGIN)):
             # A direct list page has no rendered row to open. Only the pinned
             # Accounting source may use the separately verified detail shape.
             if self.pins != CURRENT_SOURCE_PINS:
@@ -1607,14 +1664,7 @@ class AccountingUI(_AccountingSessionMixin, _AccountingSourceMixin, _AccountingR
         self.scoped_inventory_query = None
         # The wire can report 25 rows; direct list requests 100 by default with
         # reviewed 10/50 rollback values. Scoped-only proof remains 50 rows.
-        default_size = (str(MPN_PROBE_PAGE_SIZE) if scoped_only
-                        else str(MPN_DIRECT_DEFAULT_PAGE_SIZE))
-        self.direct_list_size = (os.environ.get('SPT_MPN_DIRECT_PAGE_SIZE', default_size)
-                                 if direct_api else None)
-        if (self.direct_list_size not in (None, *MPN_DIRECT_LIST_PAGE_SIZES)
-                or scoped_only and direct_api
-                and self.direct_list_size != str(MPN_PROBE_PAGE_SIZE)):
-            raise MpnUnsupported('MPN direct page size configuration is unsupported')
+        self.direct_list_size = _direct_list_page_size(direct_api, scoped_only)
         self.observer = AccountingObserver(page, self.taxpayer, folder, check_cancel)
         self.observer.preparation_scope = self._inventory_scope()
         self.observer.preparation_npwp = run.get('npwp')

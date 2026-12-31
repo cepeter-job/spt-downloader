@@ -63,14 +63,16 @@ browser state. Live acceptance of the control is still required.
 
 ## Direct API page size and operator follow-up
 
-Direct API now requests 100 rows for the initial owned list Search; the
-paginator's exact 100 option and original response are required if the initial
-size differs. The original observed list/detail bootstrap and fixed query
-custody remain unchanged. Set SPT_MPN_DIRECT_PAGE_SIZE=50 or 10 for the explicit
-rollback; other values refuse. Native scoped-only bootstrap/inventory and
-experimental period/coverage probes remain fixed at 50 rows; detail grids stay
-at 10/25/50. Legacy is not changed. If the picker cannot be proved, the capture
-remains PARTIAL rather than silently falling back.
+Direct API now requests 100 rows for fresh production startup through one owned
+reviewed first-page list POST at offset zero after verifying the current source
+pair, only when no other list requests exist on the retained document; its
+original request/response and `direct-bootstrap-post-v1` origin are retained for
+held replay. Rollback SPT_MPN_DIRECT_PAGE_SIZE=50 or 10 keeps the owned Search
+and paginator picker path; other values refuse. Native scoped-only
+bootstrap/inventory and experimental period/coverage probes remain fixed at 50
+rows; detail grids stay at 10/25/50. Legacy is not changed. If a required picker
+or bootstrap proof cannot be proved, the capture remains PARTIAL rather than
+silently falling back.
 
 The prior experiment matched 903/903 parent fingerprints in 20 requests at
 50 rows versus 92 at 10. The multi-value OR returned only 5/73, all from the
