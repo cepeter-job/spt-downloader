@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from spt_desktop.runtime import WORKER_FILES, python_version
-from support_build_reports import sorting_report
+from support_build_reports import qt_report, sorting_report
 from spt_desktop.ui_copy import copy_text
 
 
@@ -69,6 +69,52 @@ def test_readback_checks_each_allowed_file_and_actual_selftest_version(artifact)
     assert len((artifact / 'SHA256SUMS.txt').read_text().splitlines()) == 7
     with pytest.raises(ValueError, match='Python'):
         module.verify(artifact, '3.11.17')
+
+
+def test_standard_windows_verification_rejects_tk_report(artifact):
+    verifier().write_checksums(artifact, '3.14.8')
+    with pytest.raises(ValueError, match='Qt'):
+        verifier().verify(artifact, '3.14.8', require_qt=True)
+
+
+def test_qt_distribution_verifies_and_rejects_missing_native_platform_plugin(artifact):
+    report_path = artifact / 'build-selftest.json'
+    report = {**qt_report(), 'build_profile': 'production'}
+    report_path.write_text(json.dumps(report), encoding='utf-8')
+    module = delivery_module('ci_sbom')
+    native = [
+        'python314.dll', 'tools/uv.exe', 'PySide6/Qt6Core.dll', 'PySide6/Qt6Gui.dll',
+        'PySide6/Qt6Widgets.dll', 'PySide6/QtCore.pyd', 'PySide6/QtGui.pyd', 'PySide6/QtWidgets.pyd',
+        'shiboken6/Shiboken.pyd', 'shiboken6/shiboken6.abi3.dll',
+        'PySide6/plugins/platforms/qwindows.dll',
+    ]
+    arguments = {
+        'build_info': report['build_info'],
+        'executable_digest': hashlib.sha256((artifact / 'SPTDownloader.exe').read_bytes()).hexdigest(),
+        'runtime_packages': {'playwright': '1.64.0', 'openpyxl': '3.1.5'},
+        'runtime_lock_digest': 'f' * 64,
+        'versions': {'python': '3.14.8', 'uv': '0.14.0', 'pyinstaller': '6.22.3',
+                     'qt': '6.12.1', 'pyside6': '6.12.1', 'shiboken6': '6.12.1'},
+    }
+
+    def make_sbom(paths):
+        return module.make_sbom(**arguments, native_files=[
+            {'path': path, 'sha256': 'e' * 64, 'size_bytes': 100} for path in paths])
+
+    data = make_sbom(native)
+    path = artifact / 'distribution-sbom.json'
+    path.write_text(json.dumps(data), encoding='utf-8')
+    verifier().write_checksums(artifact, '3.14.8', require_qt=True)
+    verifier().verify(artifact, '3.14.8', require_qt=True)
+    delivery_module('ci_release').verify_payload(artifact, source_evidence()[-1])
+
+    for invalid_native in (native[:-1], [*native, '_tkinter.pyd']):
+        with pytest.raises(ValueError, match='native GUI inventory'):
+            make_sbom(invalid_native)
+    report['build_info'] = {**report['build_info'], 'run_attempt': 3}
+    report_path.write_text(json.dumps(report), encoding='utf-8')
+    with pytest.raises(ValueError, match='build identity'):
+        verifier().write_checksums(artifact, '3.14.8', require_qt=True)
 
 
 @pytest.mark.parametrize('damage', ['extra_file', 'extra_directory', 'changed', 'missing',

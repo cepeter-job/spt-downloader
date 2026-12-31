@@ -72,12 +72,16 @@ def read_mpn_source(path, npwp, year):
     except FileNotFoundError:
         return None
     with locked_file(path) as stream:
-        check_package(stream)
-        workbook = load_workbook(stream, read_only=True, keep_links=False)
-        try:
-            proof = read_mpn_proof(workbook)
-        finally:
-            workbook.close()
+        return checked_mpn_rows(stream, npwp, year)
+
+
+def checked_mpn_rows(stream, npwp, year):
+    check_package(stream)
+    workbook = load_workbook(stream, read_only=True, keep_links=False)
+    try:
+        proof = read_mpn_proof(workbook)
+    finally:
+        workbook.close()
     if (not proof or proof['scope'] != [npwp, year, 'period'] or proof['status'] != 'COMPLETE'
             or len(proof['rows']) > _LAST_DETAIL - _FIRST_DETAIL + 1):
         raise InvalidMpnInput('MPN scope, completion or row capacity could not be verified')

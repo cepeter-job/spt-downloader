@@ -251,16 +251,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv venv --managed-python --python "$env:PYTHON_VERSION+gil" .venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/test.txt
+          uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/test.txt locks/desktop-qt-windows.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv pip check --python .venv/Scripts/python.exe
-      - name: Run the selected Windows partition including native, Tk and Edge fixtures
+      - name: Run the selected Windows partition including native, Qt, Tk and Edge fixtures
         id: tests
         env:
           CI_UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
           CI_PYTHON_CACHE_HIT: ${{ steps.uv.outputs.python-cache-hit }}
           CI_SHARD: ${{ matrix.shard }}
           COVERAGE_FILE: ${{ runner.temp }}/.coverage.${{ matrix.mode }}
+          SPT_QT_TEST_REQUIRED: '1'
         run: |
           $pytestArgs = @(
             '-m', 'coverage', 'run', '--rcfile=.coveragerc', '-m', 'pytest', 'tests', '-p', 'scripts.ci_tests', '--ci-workload', 'windows', '-q',
@@ -353,7 +354,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv venv --managed-python --python "$env:PYTHON_VERSION+gil" .venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/build.txt
+          uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/build.txt locks/desktop-qt-windows.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv pip check --python .venv/Scripts/python.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -434,7 +435,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv venv --managed-python --python "$env:PYTHON_VERSION+gil" .venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/build.txt
+          uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/build.txt locks/desktop-qt-windows.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv pip check --python .venv/Scripts/python.exe
       - name: Resolve original successful attempt per test producer
@@ -716,9 +717,11 @@ jobs:
       - name: Record the immutable build identity before source and frozen self-tests
         run: .venv/Scripts/python.exe -m scripts.ci_artifact build-info . --python-version "$env:PYTHON_VERSION"
       - name: Exercise the source GUI without accounts
-        run: .venv/Scripts/python.exe spt_gui.py --self-test --report "$env:RUNNER_TEMP/source-selftest.json"
+        run: .venv/Scripts/python.exe spt_qt.py --self-test --report "$env:RUNNER_TEMP/source-selftest.json"
       - name: Build and exercise the frozen GUI
-        run: .venv/Scripts/python.exe build_desktop.py --python-profile "$env:PYTHON_PROFILE" --output dist
+        run: >-
+          .venv/Scripts/python.exe build_desktop.py --python-profile "$env:PYTHON_PROFILE"
+          --output dist --source-report "$env:RUNNER_TEMP/source-selftest.json"
       - name: Inventory the actual packaged native bytes and managed worker dependencies
         run: .venv/Scripts/python.exe -m scripts.ci_sbom create dist --python-version "$env:PYTHON_VERSION"
       - name: Create update.json only for a trusted main push
@@ -803,6 +806,10 @@ jobs:
         run: >-
           .venv/Scripts/python.exe -m scripts.ci_artifact verify
           "$env:RUNNER_TEMP/artifact-readback" --python-version "$env:PYTHON_VERSION"
+      - name: Reopen Layout B from the exact uploaded executable
+        run: >-
+          .venv/Scripts/python.exe build_desktop.py --python-profile "$env:PYTHON_PROFILE"
+          --output "$env:RUNNER_TEMP/artifact-readback" --replay-report "$env:RUNNER_TEMP/qt-selftest-readback.json"
       - name: Exercise clean bootstrap, reuse and owned cancellation from the exact uploaded executable
         id: packaged-runtime
         env:
@@ -816,6 +823,15 @@ jobs:
         with:
           name: packaged-bootstrap-python${{ matrix.python }}-${{ github.sha }}-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/packaged-bootstrap.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain source and downloaded Qt workspace evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qt-workspace-python${{ matrix.python }}-${{ github.sha }}-attempt${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/source-selftest.json
+            ${{ runner.temp }}/qt-selftest-readback.json
           if-no-files-found: error
           retention-days: 14
       - name: Record verified artifact coordinates

@@ -51,6 +51,9 @@ def test_mpn_tool_collects_then_closes_browser(tmp_path, monkeypatch, mpn_comple
     assert state['browser_closed'] and state['driver_closed']
     assert events[-1]['status'] == ('COMPLETE' if mpn_complete else 'PARTIAL')
     assert (Path(events[-1]['output']) / 'MPN_2025.xlsx').is_file()
+    manifest = next((tmp_path / 'root').glob('scope-coverage-*.json'))
+    coverage = json.loads(manifest.read_text(encoding='utf-8'))
+    assert coverage['tools']['mpn']['proof_status'] == ('COMPLETE' if mpn_complete else 'PARTIAL')
     assert not (tmp_path / 'root' / 'jobs' / 'synthetic-mpn-flow' / 'selection.json').exists()
     assert any(event['stage'] == 'mpn' for event in events)
     if not mpn_complete:

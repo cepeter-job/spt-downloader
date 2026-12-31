@@ -44,6 +44,10 @@ non-blocking. Show no popup. Never auto-delete PARTIAL/failed jobs.
 ## Automatic completed-job pruning (Settings)
 
 Desktop Settings allows 0–100 retained jobs (default 30, 0 disables).
+The normal Qt launcher schedules one background pass at startup and excludes
+the controller's active job. Injected controllers and self-tests do not
+schedule it. Closing the window does not wait for the pass on the UI thread;
+an in-flight pass finishes under the existing per-job fences.
 Limit background pruning to jobs explicitly sealed after
 verified COMPLETE publication by seal-supporting version.
 Checkpoint or folder age never permits deletion. Protect the configured number
@@ -108,3 +112,9 @@ Storage dashboard reports count of newest jobs covered by retention
 and count of oversized job metadata encountered during bounded inventory.
 Treat oversize count as lower bound when scan incomplete. Keep
 128 MiB limit and existing seal, output verification and deletion rules.
+
+The opt-in Qt Settings dashboard inspects private storage in the background
+when opened. Qt requires a complete scan before offering either cleanup
+confirmation. The incomplete-job picker shows only anonymous row numbers,
+status, timestamp and estimated size. Manual cleanup holds Settings and the
+workspace idle through preview, consent and revalidation.

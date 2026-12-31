@@ -5,13 +5,99 @@ import hashlib
 from itertools import islice
 import json
 import os
+from pathlib import Path
+import re
 
+from .json_policy import strict_object_pairs
 from .output_windows import DirectoryGuard, locked_file
-from .paths import SPT_EXPORT_FOLDER
+from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER,
+                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER)
 
 
 YEAR_ENTRY_LIMIT = 256
-_EVIDENCE_BYTES_LIMIT = 64 * 1024 * 1024
+_EVIDENCE_BYTES_LIMIT = 256 * 1024 * 1024
+_JOB_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
+
+
+def _task_progress_key(npwp, year, tool):
+    key = hashlib.sha256(f'{npwp}:{year}:{tool}'.encode()).hexdigest()
+    return key
+
+
+def task_progress_index(workspace, npwp, year, tool):
+    key = _task_progress_key(npwp, year, tool)
+    return Path(workspace) / 'task-progress' / f'latest-{key}.json'
+
+
+def task_progress_generation_index(workspace, npwp, year, tool):
+    key = _task_progress_key(npwp, year, tool)
+    return Path(workspace) / 'task-progress' / f'generation-{key}.json'
+
+
+def _progress_json(stack, path):
+    stream = stack.enter_context(locked_file(path))
+    raw = stream.read(4097)
+    if len(raw) > 4096:
+        raise ValueError('Task progress exceeds its byte budget')
+    value = json.loads(raw, object_pairs_hook=lambda pairs: strict_object_pairs(
+        pairs, lambda: ValueError('Duplicate task progress key')))
+    if not isinstance(value, dict):
+        raise ValueError('Task progress is not a JSON object')
+    return value
+
+
+def _pointer_generation(index):
+    generation = index.get('generation', 0)
+    if generation is None:
+        generation = 0
+    if type(generation) is not int or generation < 0:
+        raise ValueError('Invalid scoped task generation')
+    return generation
+
+
+def _counter_generation(stack, path):
+    try:
+        counter = _progress_json(stack, path)
+    except FileNotFoundError:
+        return 0
+    if (counter.get('schema') != 1
+            or type(counter.get('generation')) is not int
+            or counter['generation'] < 1):
+        raise ValueError('Invalid scoped task generation counter')
+    return counter['generation']
+
+
+def completed_download_monitor(workspace, npwp, year, tool):
+    """Return the inventory job referenced by a complete monitor, or None if absent."""
+    index_path = task_progress_index(workspace, npwp, year, tool)
+    generation_path = task_progress_generation_index(workspace, npwp, year, tool)
+    if index_path.with_suffix('.blocked').exists():
+        raise ValueError('Scoped task monitor registration is incomplete')
+    with ExitStack() as stack:
+        counter_generation = _counter_generation(stack, generation_path)
+        try:
+            index = _progress_json(stack, index_path)
+        except FileNotFoundError:
+            if counter_generation:
+                raise ValueError('Scoped task monitor registration is incomplete')
+            return None
+        identifiers = (index.get('job_id'), index.get('inventory_job'))
+        if not all(isinstance(value, str) and _JOB_ID.fullmatch(value) for value in identifiers):
+            raise ValueError('Invalid scoped task progress reference')
+        identifier, inventory_job = identifiers
+        pointer_generation = _pointer_generation(index)
+        if counter_generation > pointer_generation:
+            raise ValueError('Scoped task monitor registration is stale')
+        try:
+            snapshot = _progress_json(stack, index_path.with_name(f'{identifier}.json'))
+        except FileNotFoundError:
+            return None
+        tool_names = ('spt', 'spt_resume') if tool == 'spt' else ('mpn',)
+        if (type(snapshot.get('schema')) is not int or snapshot['schema'] != 1
+                or snapshot.get('job_id') != identifier or snapshot.get('tool') not in tool_names
+                or snapshot.get('status') != 'COMPLETE' or snapshot.get('percent') != 100):
+            raise ValueError('Latest scoped download task is not complete')
+        return inventory_job
 
 
 def _directory_ids(path):
@@ -32,6 +118,9 @@ def _receipt_candidates(folder):
 def _existing_receipts(folder, runs):
     files = [folder / 'resume.xlsx', folder / f'MPN_{folder.name}.xlsx']
     files.extend(run / 'resume.xlsx' for run in runs)
+    faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
+    files.extend((faktur_folder / FAKTUR_AUDIT_NAME,
+                  faktur_folder / FAKTUR_WORKBOOK_NAME))
     return tuple(path for path in files if _present(path))
 
 
@@ -50,6 +139,10 @@ def hold_workspace_evidence(folder, *, expected=None):
     with ExitStack() as stack:
         guard = stack.enter_context(DirectoryGuard())
         directories = _directory_ids(folder)
+        faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
+        if _present(faktur_folder):
+            info = faktur_folder.lstat()
+            directories[faktur_folder] = (info.st_dev, info.st_ino)
         guard.include(directories)
         runs = _receipt_candidates(folder)
         for run in runs:
