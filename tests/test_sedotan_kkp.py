@@ -811,6 +811,12 @@ def test_bundled_badan_examiner_requires_numeric_account_basis(tmp_path, account
         assert akun['D6'].value == '=IF(ISNUMBER(D44),D44,"")'
         assert akun['D9'].value == '=IF(COUNT(D6:D8)=3,SUM(D6:D7)-D8,"")'
         assert akun['D39'].value == '=IF(COUNT(D25,D38)=2,SUM(D25,D38),"")'
+        # The detail fallback still requires the account's commercial basis;
+        # absent L1-D therefore leaves the detail total and leaf unavailable.
+        assert akun['D148'].value == (
+            '=IF(ISNUMBER(H53),H53,IF(AND(ISBLANK(H53),ISNUMBER(D53)),0,""))')
+        assert akun['H148'].value == '=IF(COUNT(D148,F148)=2,SUM(D148,F148),"")'
+        assert akun['H15'].value == '=IF(ISNUMBER(H148),H148,"")'
         assert badan['D17'].value == (
             '=IF(AND(COUNT(D12:D16)=5,COUNT(Akun!D77:F77,Akun!H77:I77)=5),D12-D13-D14+D15-D16,"")')
         assert badan['D18'].value == '=IF(COUNT(D17,D61:D62)=3,D17+(D62-D61),"")'
@@ -884,8 +890,8 @@ def test_bundled_badan_does_not_infer_zero_fiscal_amount_from_commercial_amount(
 
 def _full_blank_split_account_rows():
     # All 31 coded WP Akun rows, in template order. Only revenue is nonzero;
-    # every optional split/adjustment is blank except the final 4800 totals
-    # required by the Badan guard. Values are synthetic.
+    # optional split/adjustment cells are blank except explicit reported-zero
+    # rows and the final 4800 totals required by the Badan guard. Synthetic.
     codes = (
         '4021', '4013', '5020', '4300', '4199',
         '5311', '5312', '5313', '5314', '5315', '5316', '5317', '5318',
@@ -976,8 +982,12 @@ def test_bundled_badan_blank_optional_splits_reconcile_full_leaf_chain(tmp_path)
                 f'=IF(COUNT(E{detail},G{detail})=2,SUM(E{detail},G{detail}),"")')
 
         # Aset and Jamuan corrections feed both positive and negative detail
-        # columns; the enabled switches and allocation formulas stay intact.
+        # columns; the default-off switches and allocation formulas stay intact.
         assert akun['G142'].value == 0 and akun['G143'].value == 0
+        assert akun['H142'].value == '=IF(G142=1,MAX(0,F142),0)'
+        assert akun['I142'].value == '=IF(G142=1,MAX(0,-F142),0)'
+        assert akun['H143'].value == '=IF(G143=1,MAX(0,F143),0)'
+        assert akun['I143'].value == '=IF(G143=1,MAX(0,-F143),0)'
         assert akun['F148'].value == (
             '=IF($C$142&""=B148&"",$H$142,0)+IF($C$143&""=B148&"",$H$143,0)')
         assert akun['G148'].value == (
