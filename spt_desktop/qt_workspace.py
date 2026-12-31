@@ -520,9 +520,10 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
             folder is not None and bool(statuses.get('consolidation'))
             and statuses.get('spt') == 'receipt' and statuses.get('mpn') == 'complete'
             and statuses.get('faktur') == 'complete')
-        consolidation_tooltip = self._consolidation_tooltip(statuses)
-        self.tool_buttons['consolidation'].setToolTip(consolidation_tooltip)
-        self.badges['consolidation'].setToolTip(consolidation_tooltip)
+        if 'consolidation' in self.tool_buttons:
+            consolidation_tooltip = self._consolidation_tooltip(statuses)
+            self.tool_buttons['consolidation'].setToolTip(consolidation_tooltip)
+            self.badges['consolidation'].setToolTip(consolidation_tooltip)
         self.output_path.setText(str(folder) if folder is not None else copy_text('workspace.outputs_unverified'))
         self.result_receipts.clear()
         if folder is not None:
