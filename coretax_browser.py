@@ -2975,6 +2975,23 @@ def capture_detail(page, max_pages=1000, check_cancel=None, *, record=None, fold
                                expected_route=expected_route)
 
 
+def _keep_table_on_route_loss(section, captured, name, errors, check_route, sections):
+    """Keep a verified table when a route loss follows it.
+
+    Both call sites share one completeness and error policy, so a route loss
+    reported after the initial snapshot and one reported after L9 recovery
+    produce the same PARTIAL record.
+    """
+    try:
+        check_route()
+    except DetailRouteChanged:
+        section['tables'].append(captured)
+        if not captured['complete']:
+            errors.append({'object': name, 'message': captured['warning']})
+        sections.append(section)
+        raise
+
+
 def _detail_route_lost_result(expected_route):
     """Settled PARTIAL for a return whose route changed before any extraction.
 
@@ -3070,6 +3087,53 @@ def _dom_table_progress_callback(is_l3b, on_l3b_dom_progress):
     return table_progress
 
 
+def _capture_panel_table(page, table, section, name, i, errors, sections, *,
+                         financial_required, l9_expected_totals, max_pages, check_cancel,
+                         max_page_size, detail_route, on_l3b_dom_progress, check_route):
+    """Capture one visible detail table and settle a route loss after it."""
+    is_l3b = financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
+        'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
+        'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}
+    table_progress = _dom_table_progress_callback(is_l3b, on_l3b_dom_progress)
+    with diagnostics.measure('table', form_ordinal=len(sections) + 1, table_ordinal=i + 1) as timing:
+        form_token = _INITIAL_FORM_ORDINAL.set(len(sections) + 1)
+        try:
+            captured = capture_table(page, table, i + 1, max_pages, check_cancel=check_cancel,
+                                     max_page_size=max_page_size,
+                                     on_page_progress=table_progress,
+                                     pin_ownership=True,
+                                     expected_route=detail_route)
+        finally:
+            _INITIAL_FORM_ORDINAL.reset(form_token)
+        timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
+                      status='COMPLETE' if captured['complete'] else 'PARTIAL')
+    # A route loss reported through a snapshot or cursor error is rechecked
+    # here, so a PARTIAL result cannot reach L9 recovery or the next tab under
+    # a foreign return. Verified rows of the table that just ended stay in the
+    # result.
+    _keep_table_on_route_loss(section, captured, name, errors, check_route, sections)
+    captured = _l9_reviewed_retry(page, table, captured, name, i, financial_required,
+                                  l9_expected_totals, max_pages, check_cancel,
+                                  max_page_size, detail_route)
+    _keep_table_on_route_loss(section, captured, name, errors, check_route, sections)
+    section['tables'].append(captured)
+    if not captured['complete']:
+        errors.append({'object': name, 'message': captured['warning']})
+
+
+def _detail_route_lost_before_extraction(page, detail_route, check_cancel):
+    """Settle a route loss seen before any panel read; True when it ended."""
+    try:
+        _require_detail_route(page, detail_route)
+    except DetailRouteChanged:
+        # Stop first, then let a recognized access block outrank plain route
+        # loss, so collect_details stops with BLOCKED instead of continuing.
+        _check_cancel(check_cancel)
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='route_loss')
+        return True
+    return False
+
+
 def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
                         l9_expected_totals=None, financial_statement=None,
                         on_l3b_dom_progress=None, expected_route=None):
@@ -3084,9 +3148,7 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
     # under the held route. Test doubles without a route keep the previous
     # behavior.
     detail_route = _detail_route_baseline(page, expected_route)
-    try:
-        _require_detail_route(page, detail_route)
-    except DetailRouteChanged:
+    if _detail_route_lost_before_extraction(page, detail_route, check_cancel):
         return _detail_route_lost_result(detail_route)
     root = page.locator('.main-content').first
     sections = []
@@ -3136,47 +3198,14 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
             if belongs != owner:
                 continue
             try:
-                max_page_size = DETAIL_TABLE_PAGE_SIZE
-                is_l3b = financial_required and name == 'L3' and table.evaluate(CORPORATE_STRUCTURE_JS, name) == {
-                    'form': 'L3', 'component': 'rshshr-citr-l3-grid2',
-                    'groups': ['B. PPh YANG DIPOTONG/DIPUNGUT PIHAK LAIN']}
-                table_progress = _dom_table_progress_callback(is_l3b, on_l3b_dom_progress)
-                with diagnostics.measure('table', form_ordinal=len(sections) + 1, table_ordinal=i + 1) as timing:
-                    form_token = _INITIAL_FORM_ORDINAL.set(len(sections) + 1)
-                    try:
-                        captured = capture_table(page, table, i + 1, max_pages, check_cancel=check_cancel,
-                                                 max_page_size=max_page_size,
-                                                 on_page_progress=table_progress,
-                                                 pin_ownership=True,
-                                                 expected_route=detail_route)
-                    finally:
-                        _INITIAL_FORM_ORDINAL.reset(form_token)
-                    timing.update(body_rows=captured.get('body_row_count'), pages=captured.get('pages'),
-                                  status='COMPLETE' if captured['complete'] else 'PARTIAL')
-                # A route loss reported through a snapshot or cursor error is
-                # rechecked here, so a PARTIAL result cannot reach L9 recovery
-                # or the next tab under a foreign return. Verified rows of the
-                # table that just ended stay in the result.
-                try:
-                    check_route()
-                except DetailRouteChanged:
-                    section['tables'].append(captured)
-                    if not captured['complete']:
-                        errors.append({'object': name, 'message': captured['warning']})
-                    sections.append(section)
-                    raise
-                captured = _l9_reviewed_retry(page, table, captured, name, i, financial_required,
-                                              l9_expected_totals, max_pages, check_cancel,
-                                              max_page_size, detail_route)
-                try:
-                    check_route()
-                except DetailRouteChanged:
-                    section['tables'].append(captured)
-                    sections.append(section)
-                    raise
-                section['tables'].append(captured)
-                if not captured['complete']:
-                    errors.append({'object': name, 'message': captured['warning']})
+                _capture_panel_table(page, table, section, name, i, errors, sections,
+                                     financial_required=financial_required,
+                                     l9_expected_totals=l9_expected_totals,
+                                     max_pages=max_pages, check_cancel=check_cancel,
+                                     max_page_size=DETAIL_TABLE_PAGE_SIZE,
+                                     detail_route=detail_route,
+                                     on_l3b_dom_progress=on_l3b_dom_progress,
+                                     check_route=check_route)
             except DetailRouteChanged:
                 raise
             except Exception as exc:
@@ -3256,8 +3285,10 @@ def _capture_dom_detail(page, max_pages, check_cancel, *, record, folder,
     except DetailRouteChanged:
         # The whole traversal stops on confirmed route loss: later tabs, L9
         # recovery and attachment work are abandoned, and only verified A data
-        # is returned under A's held route.
+        # is returned under A's held route. Stop stays first, and a recognized
+        # access block on the foreign page outranks plain route loss.
         _check_cancel(check_cancel)
+        _refuse_confirmed_portal_block(page, check_cancel, stage='details', point='route_loss')
         route_lost = True
         errors.append({'object': 'SPT detail', 'message': 'Detail route changed from the verified return'})
     except Exception as exc:
