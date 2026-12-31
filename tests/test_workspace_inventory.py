@@ -103,12 +103,19 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     from spt_desktop.qt_workspace_storage import TaskProgress
     from test_mpn_publication import mpn_run
 
-    def record(identifier, period, model):
-        return {'record_id': identifier, 'meta': {'Jenis Pajak': 'PPN', 'Masa Pajak': period, 'Model SPT': model}}
+    def record(identifier, period, model, receipt, submitted):
+        return {'record_id': identifier, 'meta': {
+            'Jenis Pajak': 'PPN', 'Masa Pajak': period, 'Model SPT': model,
+            'Jenis Surat Pemberitahuan Pajak': 'SPT Masa PPN',
+            'Nomor Bukti Penerimaan': receipt,
+            'Tanggal Submit SPT': submitted,
+        }}
 
-    normal = record('normal', 'Januari 2025', 'Normal')
-    amendment = record('latest', 'Januari 2025', 'Pembetulan Ke-2')
-    february = record('february', 'Februari 2025', 'Normal')
+    normal = record('normal', 'Januari 2025', 'Normal', 'normal-receipt', '01-01-2025')
+    amendment = record('latest', 'Januari 2025', 'Pembetulan Ke-2',
+                       'latest-receipt', '01-01-2025')
+    february = record('february', 'Februari 2025', 'Normal',
+                      'february-receipt', '01-02-2025')
     run = {'npwp': NPWP, 'year': YEAR, 'year_basis': 'period', 'inventory_complete': True,
            'records': [normal, amendment, february]}
     write_resume(scope / 'resume.xlsx')
@@ -130,19 +137,34 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
         book.close()
         return path
 
-    def write_index_row(*, status, receipt):
+    def write_index_rows(rows):
         write_resume(scope / 'resume.xlsx')
         book = load_workbook(scope / 'resume.xlsx')
         summary = book['Ringkasan']
-        summary.cell(7, 2, 1)
-        summary.cell(8, 2, 1)
+        summary.cell(7, 2, len(rows))
+        summary.cell(8, 2, sum(row['status'] == 'OK' for row in rows))
         sheet = book['Daftar SPT']
-        values = (None, 'PPN', 'SPT Masa PPN', 'Januari 2025', 'Pembetulan Ke-2',
-                  'Terlapor', receipt, '01-01-2025', status)
-        for column, value in enumerate(values, 1):
-            sheet.cell(5, column, value)
+        for offset, row in enumerate(rows):
+            values = (row['family'], row['kind'], row['period'], row['model'], 'Terlapor',
+                      row['receipt'], row['submitted'], row['status'])
+            for column, value in enumerate(values, 2):
+                sheet.cell(5 + offset, column, value)
         book.save(scope / 'resume.xlsx')
         book.close()
+
+    def jan_row(**overrides):
+        row = {'family': 'PPN', 'kind': 'SPT Masa PPN', 'period': 'Januari 2025',
+               'model': 'Pembetulan Ke-2', 'receipt': 'latest-receipt',
+               'submitted': '01-01-2025', 'status': 'OK'}
+        row.update(overrides)
+        return row
+
+    def feb_row(**overrides):
+        row = {'family': 'PPN', 'kind': 'SPT Masa PPN', 'period': 'Februari 2025',
+               'model': 'Normal', 'receipt': 'february-receipt',
+               'submitted': '01-02-2025', 'status': 'OK'}
+        row.update(overrides)
+        return row
 
     monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
     old = write_return(normal)
@@ -182,14 +204,30 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     assert inspect().consolidation is None
     inventory.remember_consolidation_inventory(tmp_path, run, 'synthetic-spt', lambda: None)
     assert inspect().consolidation is not None
-    write_index_row(status='OK', receipt='different-receipt')
+    january = jan_row()
+    write_index_rows([january])
+    with sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR) as (_, sources, _):
+        assert sources['PPN', 1].meta['Nomor Bukti Penerimaan'] == 'latest-receipt'
+        assert ('PPN', 2) in sources
+
+    write_index_rows([jan_row(receipt='different-receipt')])
     with pytest.raises(ValueError, match='Resume index contradicts'), \
             sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
         pytest.fail('A mismatched resume receipt must block consolidation')
-    write_index_row(status='ERROR', receipt='latest-receipt')
+
+    write_index_rows([jan_row(status='ERROR')])
     with pytest.raises(ValueError, match='Resume index contradicts'), \
             sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
         pytest.fail('A non-OK resume row must block consolidation')
+
+    write_index_rows([january, feb_row(status='ERROR')])
+    with pytest.raises(ValueError, match='Resume index contradicts'), \
+            sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
+        pytest.fail('A contradictory legacy-filename resume row must block consolidation')
+
+    write_index_rows([january, feb_row()])
+    with sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR) as (_, sources, _):
+        assert len(sources) == 2
     latest.unlink()
     assert inspect().consolidation is None
 
@@ -244,6 +282,80 @@ def test_failed_scope_index_registration_blocks_stale_complete_pointer(tmp_path,
     assert blocked.is_file()
     index.write_text(json.dumps({'job_id': 'old-complete', 'inventory_job': 'old-complete'}),
                      encoding='utf-8')
+    with pytest.raises(ValueError, match='registration is incomplete'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
+
+
+def test_delayed_terminal_retry_cannot_overwrite_newer_pointer(tmp_path, monkeypatch):
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    old = TaskProgress(tmp_path, 'old-complete', 'mpn', scope=(NPWP, YEAR))
+    old_write = old._write
+
+    def deny_terminal(snapshot):
+        if snapshot['status'] == 'COMPLETE':
+            raise PermissionError('synthetic terminal lock')
+        return old_write(snapshot)
+
+    monkeypatch.setattr(old, '_write', deny_terminal)
+    assert old.finish('COMPLETE', 100) is True
+
+    new = TaskProgress(tmp_path, 'new-partial', 'mpn', scope=(NPWP, YEAR))
+    assert new.finish('PARTIAL', 50) is False
+    assert json.loads(index.read_text(encoding='utf-8'))['job_id'] == 'new-partial'
+
+    monkeypatch.setattr(old, '_write', old_write)
+    assert old.retry_terminal() is False
+
+    pointer = json.loads(index.read_text(encoding='utf-8'))
+    assert pointer['job_id'] == 'new-partial'
+    assert (index.parent / 'old-complete.json').is_file()
+    with pytest.raises(ValueError, match='not complete'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
+
+
+def test_delayed_terminal_retry_cannot_clear_newer_blocked_marker(tmp_path, monkeypatch):
+    from spt_desktop import qt_workspace_storage
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    blocked = index.with_suffix('.blocked')
+    old = TaskProgress(tmp_path, 'old-complete', 'mpn', scope=(NPWP, YEAR))
+    old_write = old._write
+
+    def deny_terminal(snapshot):
+        if snapshot['status'] == 'COMPLETE':
+            raise PermissionError('synthetic terminal lock')
+        return old_write(snapshot)
+
+    monkeypatch.setattr(old, '_write', deny_terminal)
+    assert old.finish('COMPLETE', 100) is True
+
+    real_replace = qt_workspace_storage._replace_json
+    fail_latest = {'on': True}
+
+    def fail_pointer(path, data):
+        if (fail_latest['on'] and path.name.startswith('latest-')
+                and path.suffix == '.json'):
+            raise PermissionError('synthetic locked pointer')
+        return real_replace(path, data)
+
+    monkeypatch.setattr(qt_workspace_storage, '_replace_json', fail_pointer)
+    new = TaskProgress(tmp_path, 'new-blocked', 'mpn', scope=(NPWP, YEAR))
+    assert new.finish('PARTIAL', 50) is False
+    assert blocked.is_file()
+    assert json.loads(blocked.read_text(encoding='utf-8'))['job_id'] == 'new-blocked'
+
+    fail_latest['on'] = False
+    monkeypatch.setattr(old, '_write', old_write)
+    assert old.retry_terminal() is False
+
+    assert blocked.is_file()
+    assert json.loads(blocked.read_text(encoding='utf-8'))['job_id'] == 'new-blocked'
+    assert json.loads(index.read_text(encoding='utf-8'))['job_id'] == 'old-complete'
     with pytest.raises(ValueError, match='registration is incomplete'):
         completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
 
