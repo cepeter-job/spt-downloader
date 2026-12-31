@@ -459,6 +459,16 @@ def test_retain_offset_completes_rejected_100_adopted_50_replay(
                     request(4500)]
                 assert proof['rejected_probes'] == [{**request(0), 'Rows': 100}]
                 original = list(capture.iter_bodies())
+                retained = [p for p in original if p['context']['url'] == GRID
+                            and p['context']['request_json']['First'] == 4500]
+                assert len(retained) == 2
+                assert {(p['context']['request_json']['Rows'], p['body'])
+                        for p in retained} == {
+                    (500, wire({'Data': fixture.source_rows[4500:5000],
+                                'TotalRecords': 4654, 'Index': None})),
+                    (10, wire({'Data': fixture.source_rows[4500:4510],
+                               'TotalRecords': 4654})),
+                }
                 result = adapt_corporate_detail(iter(original), fixture.record,
                                                 corpus.SCOPE, forms)
                 assert result['eligible'] and result['coverage']['complete'], result['reason']
