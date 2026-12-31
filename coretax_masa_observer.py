@@ -271,6 +271,15 @@ def _pages(events, endpoint, record_id, total):
     return pages
 
 
+def _masa_ignored_sequences(capture, endpoint):
+    ignored = set()
+    for name in ('masa_failed_seed_sequences', 'masa_ignored_page_sequences'):
+        getter = getattr(capture, name, None)
+        if callable(getter):
+            ignored.update(getter(endpoint))
+    return ignored
+
+
 def _gate(name):
     """Record which strict gate refused native coverage (fixed enum only)."""
     return record_gate('masa.observer_gate', 'masa_observer_gate', name)
@@ -469,9 +478,8 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
                 if total is None:
                     return _gate('total')
                 events = _observations(capture, record, scope)
-                failed = capture.masa_failed_seed_sequences(endpoint) \
-                    if hasattr(capture, 'masa_failed_seed_sequences') else set()
-                pages = _pages([item for item in events if item['sequence'] not in failed],
+                ignored = _masa_ignored_sequences(capture, endpoint)
+                pages = _pages([item for item in events if item['sequence'] not in ignored],
                                endpoint, record['record_id'], total)
                 metadata = physical.evaluate(TABLE.replace('GROUP', GROUP_JS))
                 if (not metadata['headers'] or not all(metadata['headers'])

@@ -9,7 +9,8 @@ from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
 from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
-                                   _acquire_or_reacquire, _failure_gate, _reference_order_build,
+                                   _acquire_or_reacquire, _failure_gate, _masa_ignored_sequences,
+                                   _reference_order_build,
                                    _MASA_GRID_BUDGET_SECONDS, _MASA_TAB_CEILING_SECONDS)
 
 MAIN_SOURCE = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
@@ -435,9 +436,8 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                         return _gate('table_shape')
                     stage = 'grid_requests'
                     events = _observations(capture, record, scope)
-                    failed = capture.masa_failed_seed_sequences(endpoint) \
-                        if hasattr(capture, 'masa_failed_seed_sequences') else set()
-                    pages = _pages([item for item in events if item['sequence'] not in failed],
+                    ignored = _masa_ignored_sequences(capture, endpoint)
+                    pages = _pages([item for item in events if item['sequence'] not in ignored],
                                    endpoint, record['record_id'], total)
                     binding['tables'].append({'name': suffix, **metadata, 'endpoint': endpoint,
                                                'pages': pages, 'source_total': total})
