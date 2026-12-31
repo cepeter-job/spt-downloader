@@ -449,6 +449,51 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         window.close()
 
 
+def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QRect, Qt
+    from PySide6.QtGui import QScreen
+
+    import spt_qt
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    work_area = QRect(0, 0, 960, 510)
+    monkeypatch.setattr(QScreen, 'availableGeometry', lambda screen: work_area)
+    monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', lambda *_: 0)
+    monkeypatch.setattr(spt_qt, 'QtWorkspaceApp',
+                        lambda root, **_: QtWorkspaceApp(root, automatic_updates=False))
+
+    def inspect_window():
+        qt.processEvents()
+        window = next(widget for widget in qt.topLevelWidgets()
+                      if isinstance(widget, QtWorkspaceApp) and widget.isVisible())
+        assert not window.isMaximized()
+        assert window.frameGeometry().size().boundedTo(work_area.size()) == window.frameGeometry().size()
+        assert window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
+        viewport = window.scroll.viewport()
+        actions = (*window.tool_buttons.values(), *window.editor_buttons.values(),
+                   window.open_button, window.copy_path)
+        for button in actions:
+            assert button.isVisibleTo(viewport)
+            bounds = button.rect().translated(button.mapTo(viewport, button.rect().topLeft()))
+            assert viewport.rect().contains(bounds), (button.text(), bounds, viewport.size())
+        assert window.scroll.verticalScrollBar().maximum() == 0
+        assert window.refresh_button.isVisible() and window.settings_button.isVisible()
+        artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
+        if artifact:
+            path = Path(artifact)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            assert window.grab().save(str(path.with_stem(path.stem + '-startup')), 'PNG')
+        size = window.size()
+        window.resize(size.width() + 40, size.height() + 30)
+        qt.processEvents()
+        assert window.width() > size.width() and window.height() > size.height()
+        return 0
+
+    assert spt_qt._run_gui(SimpleNamespace(exec=inspect_window), tmp_path) == 0
+
+
 def test_selection_dialog_keyboard_and_opening_sample(qt):
     import json
     from statistics import median
