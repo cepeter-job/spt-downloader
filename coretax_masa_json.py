@@ -14,6 +14,8 @@ from coretax_json import (
     _CorporateNumber,
     _UnsupportedMetadata,
     _corporate_json,
+    _corporate_grid_prefix_match,
+    _corporate_integer,
     _corporate_packet,
     _corporate_request_key,
     _corporate_privacy,
@@ -167,6 +169,78 @@ def _check_masa_grid_response(path, tax, ctx, envelope, successful, observed,
     if not successful and not _masa_probe_rejection_admitted(
             ctx, extra_probe, exempted):
         reasons.append('failed_masa_grid_response')
+
+
+def _adopted_zero_page(info):
+    zeros = [
+        (request, sequences)
+        for request, sequences in info.get('pages', [])
+        if type(request.get('First')) is int and request['First'] == 0
+        and type(request.get('Rows')) is int and request['Rows'] == 100
+    ]
+    if len(zeros) != 1 or not zeros[0][1]:
+        return None
+    return zeros[0]
+
+
+def _matching_unbound_seeds(packets, endpoint, zero_request, zero_sequences, bound):
+    base = _corporate_request_key(_probe_request_base(zero_request))
+    earliest = min(zero_sequences)
+    matches = []
+    for sequence, packet in packets.items():
+        event = packet.get('event') or {}
+        request = event.get('request_json')
+        if (event.get('url') != endpoint or sequence in bound
+                or packet.get('successful') is not True
+                or not isinstance(request, dict)
+                or type(request.get('First')) is not int or request['First'] != 0
+                or type(request.get('Rows')) is not int or request['Rows'] != 10
+                or sequence >= earliest
+                or _corporate_request_key(_probe_request_base(request)) != base):
+            continue
+        matches.append(packet)
+    return matches
+
+
+def _payload_total(payload):
+    if not isinstance(payload, dict) or 'TotalRecords' not in payload:
+        return None
+    try:
+        return _corporate_integer(payload['TotalRecords'])
+    except JsonSafetyError:
+        return None
+
+
+def _verify_adopted_seed(seed_packet, zero_payload, source_total):
+    if type(source_total) is not int:
+        return False
+    seed_total = _payload_total(seed_packet.get('payload'))
+    zero_total = _payload_total(zero_payload)
+    if ((seed_total is not None and seed_total != source_total)
+            or (zero_total is not None and zero_total != source_total)):
+        raise JsonSafetyError('Direct Masa adopted seed total contradicts bound grid')
+    if seed_total != source_total or zero_total != source_total:
+        return False
+    seed_data = seed_packet['payload'].get('Data')
+    zero_data = zero_payload.get('Data') if isinstance(zero_payload, dict) else None
+    return (isinstance(seed_data, list) and len(seed_data) == 10
+            and _corporate_grid_prefix_match(zero_data, seed_data))
+
+
+def _check_adopted_grid_seeds(packets, observed, reasons):
+    for endpoint, info in observed.items():
+        parsed = _adopted_zero_page(info)
+        if parsed is None:
+            continue
+        zero_request, zero_sequences = parsed
+        seeds = _matching_unbound_seeds(
+            packets, endpoint, zero_request, zero_sequences, info['sequences'])
+        if not seeds:
+            continue
+        zero_payload = packets.get(min(zero_sequences), {}).get('payload')
+        if len(seeds) != 1 or not _verify_adopted_seed(
+                seeds[0], zero_payload, info.get('source_total')):
+            reasons.append('unbound_masa_source_response')
 
 
 def check_masa_request_identities(observations, record, scope):
@@ -589,6 +663,7 @@ def adapt_masa_detail(bodies, *, record, scope, observed_forms):
             reasons.append('unbound_masa_source_response')
         packets[ctx['sequence']] = {'event': event, 'payload': payload, 'form': form, 'successful': successful}
         del item
+    _check_adopted_grid_seeds(packets, observed_grids, reasons)
     if not primary_seen:
         reasons.append('missing_masa_primary_response')
     try:
