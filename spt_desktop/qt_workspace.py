@@ -1,7 +1,5 @@
 """Qt Widgets view for the case-scoped Design B workspace."""
 
-from datetime import date
-
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -120,12 +118,6 @@ def _panel(kind):
     return frame
 
 
-def _tax_years(hints):
-    year = min(2100, max(1900, date.today().year))
-    years = (str(value) for value in (*range(year, 1899, -1), *range(year + 1, 2101)))
-    return tuple(dict.fromkeys((*hints, *years)))
-
-
 class _WorkspaceLayout:
     def _build_layout(self):
         shell = QWidget()
@@ -190,20 +182,13 @@ class _WorkspaceLayout:
         self.case_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.case_picker.setPlaceholderText(copy_text('my_cases.title'))
         self.case_picker.currentIndexChanged.connect(self._case_changed)
-        self.year_picker = QComboBox()
-        self.year_picker.setObjectName('workspace_year')
-        self.year_picker.currentIndexChanged.connect(self._year_changed)
-        labels = (
-            (plain_label(copy_text('workspace.case')), self.case_picker),
-            (plain_label(copy_text('workspace.year')), self.year_picker),
-        )
-        for column, (label, picker) in enumerate(labels):
-            label.setBuddy(picker)
-            picker.setAccessibleName(label.text())
-            layout.addWidget(label, 0, column)
-            layout.addWidget(picker, 1, column)
+        label = plain_label(copy_text('workspace.case_scope'))
+        label.setBuddy(self.case_picker)
+        self.case_picker.setAccessibleName(label.text())
+        layout.addWidget(label, 0, 0)
+        layout.addWidget(self.case_picker, 1, 0)
         self.refresh_button = action_button('my_cases.refresh', self.actions.get('cases'))
-        layout.addWidget(self.refresh_button, 1, 2)
+        layout.addWidget(self.refresh_button, 1, 1)
         layout.setColumnStretch(0, 1)
         self.case_warning = plain_label(copy_text('workspace.partial_cases'))
         self.case_warning.hide()
@@ -221,7 +206,7 @@ class _WorkspaceTools:
         cards = QGridLayout()
         cards.setSpacing(10)
         self.tool_buttons, self.badges, self.download_cards = {}, {}, {}
-        self.download_details = []
+        self._download_content = {}
         for index, (key, caption, label) in enumerate(row for row in DOWNLOADS if row[0] in self.actions):
             card = _panel('download')
             content = QVBoxLayout(card)
@@ -245,7 +230,6 @@ class _WorkspaceTools:
             detail_layout.addWidget(description)
             detail_layout.addSpacing(8)
             content.addWidget(details)
-            self.download_details.append(details)
             button = action_button(label, self.actions[key])
             button.setProperty('role', 'download')
             button.setAccessibleDescription(description.text())
@@ -254,6 +238,7 @@ class _WorkspaceTools:
             self.badges[key] = badge
             self.download_cards[key] = card
             self.tool_buttons[key] = button
+            self._download_content[key] = (header, title, details)
             row, column = divmod(index, 2)
             cards.addWidget(card, row, column)
         if self.tool_buttons:
@@ -375,10 +360,18 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
                 panel.layout().setContentsMargins(8, 6, 8, 6)
             else:
                 panel.layout().unsetContentsMargins()
-        for card in self.download_cards.values():
-            card.layout().setContentsMargins(*card_margins)
-        for details in self.download_details:
+        for key, (header, title, details) in self._download_content.items():
+            card = self.download_cards[key].layout()
+            button = self.tool_buttons[key]
+            card.setContentsMargins(*card_margins)
+            title.setVisible(not compact)
             details.setVisible(not compact)
+            if compact:
+                card.removeWidget(button)
+                header.addWidget(button, 0, 0, Qt.AlignmentFlag.AlignLeft)
+            else:
+                header.removeWidget(button)
+                card.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
 
     def fit_startup(self):
         self.winId()
@@ -397,7 +390,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         for index in range(outer.count()):
             widget = outer.itemAt(index).widget()
             content = self.scroll.widget() if widget is self.scroll else widget
-            height += max(content.minimumSizeHint().height(), content.heightForWidth(content_width))
+            height += max(content.sizeHint().height(), content.heightForWidth(content_width))
         height = min(height, height_limit)
         self.resize(width, height)
         self.move(area.x() + max(0, (area.width() - self.width() - frame_width) // 2),
@@ -413,14 +406,18 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         with QSignalBlocker(self.case_picker):
             self.case_picker.clear()
             selected = -1
-            for index, (number, label, hints) in enumerate(cases):
-                self.case_picker.addItem(label, (number, hints))
-                if number == selected_case:
-                    selected = index
+            for number, label, years in cases:
+                for case_year in years or ('',):
+                    year_label = case_year or copy_text('workspace.case_year_unavailable')
+                    index = self.case_picker.count()
+                    self.case_picker.addItem(f'{year_label} · {label}', (number, case_year))
+                    if not case_year:
+                        self.case_picker.model().item(index).setEnabled(False)
+                    elif (number, case_year) == (selected_case, year):
+                        selected = index
             self.case_picker.setCurrentIndex(selected)
-        self._fill_years(year)
         self.case_warning.setVisible(partial)
-        self.set_job_state(active=self._active, scoped=selected >= 0 and self.year_picker.currentIndex() >= 0,
+        self.set_job_state(active=self._active, scoped=selected >= 0,
                            stopping=self._stopping)
 
     def _toggle_scope_editor(self):
@@ -430,28 +427,16 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         if editing:
             self.case_picker.setFocus()
 
-    def _fill_years(self, year=''):
-        data = self.case_picker.currentData()
-        with QSignalBlocker(self.year_picker):
-            self.year_picker.clear()
-            if data is not None:
-                self.year_picker.addItems(_tax_years(data[1]))
-            self.year_picker.setCurrentIndex(self.year_picker.findText(year))
-
     def _case_changed(self, index):
         if self._active or index < 0:
             return
-        self._fill_years()
-        self.set_job_state(active=False, scoped=False, stopping=False)
-        self._on_scope(self.case_picker.currentData()[0], '')
-
-    def _year_changed(self, index):
-        data = self.case_picker.currentData()
-        if not self._active and data is not None and index >= 0:
-            self.invalidate_results()
-            self._on_scope(data[0], self.year_picker.currentText())
-            if self._scoped:
-                self._update_scope_summary()
+        number, year = self.case_picker.currentData()
+        if not year:
+            return
+        self.invalidate_results()
+        self._on_scope(number, year)
+        if self._scoped:
+            self._update_scope_summary()
 
     def invalidate_results(self):
         self.results_generation += 1
@@ -493,8 +478,11 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         data = self.case_picker.currentData()
         text, details = copy_text('workspace.scope_unselected'), ''
         if self._scoped and data is not None:
-            name, details = self._case_context.get(data[0], (self.case_picker.currentText(), ''))
-            text = f'{name} · {self.year_picker.currentText()}'
+            number, year = data
+            text = self.case_picker.currentText()
+            if number in self._case_context:
+                name, details = self._case_context[number]
+                text = f'{name} · {year}'
         self.scope_summary.setText(text)
         self.scope_identity.setText(details)
         self.scope_identity.setVisible(bool(details))
@@ -515,7 +503,6 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.change_scope.setVisible(scoped)
         self.change_scope.setEnabled(scoped and not active)
         self.case_picker.setEnabled(bool(self.case_picker.count()) and not active)
-        self.year_picker.setEnabled(self.case_picker.currentIndex() >= 0 and not active)
         self.settings_button.setEnabled('settings' in self.actions and not active)
         self.refresh_button.setEnabled('cases' in self.actions and not active)
         for key, button in self.editor_buttons.items():

@@ -192,7 +192,7 @@ def build(output, python_profile='production', *, source_report=None):
         'Dependency worker memakai lock SHA-256 yang disertakan; Python sistem dan registry tidak diubah.\n'
         'Persiapan pertama memerlukan internet; ekspor membutuhkan akses intranet yang sah dan Edge/Chrome.\n'
         'Masukkan akun/sandi melalui Pengaturan; sandi disimpan di Windows Credential Manager.\n'
-        'Pilih WP dari Kasus Saya dan Tahun Pajak, lalu pilih Download SPT.\n'
+        'Pilih entri kasus dan tahun pajak dari Kasus Saya, lalu pilih Download SPT.\n'
         'Setelah inventaris, pilih SPT lalu klik Sedot SPT terpilih. Tidak ada pilihan otomatis.\n'
         'Untuk riwayat pembayaran, pilih Unduh MPN pada lingkup yang sama. Status Download SPT tidak mencakup MPN.\n'
         'Hasil pembayaran ditulis ke MPN_<tahun>.xlsx; verifikasi statusnya pada pekerjaan Unduh MPN.\n'

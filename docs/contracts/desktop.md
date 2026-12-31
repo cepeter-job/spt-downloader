@@ -204,9 +204,10 @@ exception text.
 
 ### Coretax workspace
 
-The main window selects a case from **Kasus Saya** and requires a separate
-tax-year choice. Case numbers distinguish multiple cases with the same NPWP.
-Year hints, when present, only change the order of the choices. Account changes
+In Qt, one **Kasus Saya** choice selects both the case and the tax year. The
+picker lists one entry per detected case year and identifies cases by case
+number as well as NPWP. A case without a detected year is visible but cannot be
+selected. Legacy Tk still uses a separate tax-year choice. Account changes
 clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
 list remains selectable with a visible warning.
@@ -219,8 +220,9 @@ reason and request categories, without the authorization URL or response body.
 The native Design B workspace places its four download cards beside **Folder
 hasil** at reference widths. The normal startup window uses a compact layout
 and fits its content within the monitor's available work area, including the
-window frame. The compact cards expose their descriptions through tooltips and
-accessible descriptions. The window can still be resized or maximized. Narrow
+window frame. Each compact card shows its action beside the result status and
+exposes its description through a tooltip and accessible description. The
+window can still be resized or maximized. Narrow
 windows stack the folder panel below the actions. The body can scroll on smaller
 work areas or after resizing; the progress and Stop dock stays visible.
 **Upload KKP EWS** has a separate preparation panel that explains the send and
@@ -229,8 +231,8 @@ Source and frozen GUI self-tests check the wide and narrow placement and the
 visible Stop control during a synthetic job.
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
-the operator selects a case and tax year, the scope header collapses the
-selectors behind **Ganti lingkup…**. Folder actions are disabled during an
+the operator selects a case-year entry, the scope header collapses the
+picker behind **Ganti lingkup…**. Folder actions are disabled during an
 active job and cleared when scope or storage changes. The status cards use
 verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. Folder hasil lists only relative

@@ -844,10 +844,12 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.kkp_ews_upload.select_case">Pilih kasus EWS dari daftar My Task.</string>
   <string id="worker.consent.upload">Konfirmasi unggahan KKP EWS.</string>
   <string id="workspace.scope">Lingkup Pemeriksaan</string>
-  <string id="workspace.scope_unselected">Pilih kasus dan tahun pajak</string>
+  <string id="workspace.scope_unselected">Pilih kasus dari Kasus Saya</string>
   <string id="workspace.change_scope">Ganti lingkup…</string>
   <string id="workspace.close_scope">Tutup pilihan lingkup</string>
   <string id="workspace.case">WP dari Kasus Saya</string>
+  <string id="workspace.case_scope">Kasus dan tahun pajak</string>
+  <string id="workspace.case_year_unavailable">Tahun pajak belum tersedia</string>
   <string id="workspace.year">Tahun Pajak</string>
   <string id="workspace.partial_cases">Daftar kasus belum lengkap. Kasus yang sudah terverifikasi tetap dapat dipilih.</string>
   <string id="workspace.downloads">Unduhan untuk lingkup terpilih</string>

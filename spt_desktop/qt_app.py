@@ -123,8 +123,7 @@ class _WorkspaceScope:
     def _change_scope(self, case_number, year):
         if self.controller.active or self._closing:
             return
-        self.selection = (self.selection.select(case_number, year) if year
-                          else replace(self.selection, scope=None))
+        self.selection = self.selection.select(case_number, year)
         self._refresh_results()
         self._render_job(self.status.text())
 

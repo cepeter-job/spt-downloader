@@ -110,7 +110,7 @@ def test_upload_consent_requires_affirmative_action(qt):
             dialog.close()
 
 
-def test_case_and_year_gate_downloads(qt):
+def test_case_picker_lists_only_detected_years_as_selectable_scopes(qt):
     from spt_desktop.qt_workspace import WorkspaceWindow
 
     selected = []
@@ -118,13 +118,19 @@ def test_case_and_year_gate_downloads(qt):
                              lambda *scope: selected.append(scope))
     try:
         download = window.tool_buttons['spt']
-        window.set_cases([('SYN-A', 'Synthetic case', ('2025',))], partial=True)
+        window.set_cases([
+            ('SYN-A', 'SYN-A', ('2025', '2024')),
+            ('SYN-B', 'SYN-B', ()),
+        ], partial=True)
         assert not download.isEnabled()
-        window.case_picker.setCurrentIndex(0)
-        assert selected == [('SYN-A', '')]
-        assert not download.isEnabled()
-        window.year_picker.setCurrentIndex(0)
-        assert selected[-1] == ('SYN-A', '2025')
+        picker = window.case_picker
+        assert picker.count() == 3
+        assert picker.itemText(0) == '2025 · SYN-A'
+        assert picker.itemText(1) == '2024 · SYN-A'
+        assert picker.itemText(2) == 'Tahun pajak belum tersedia · SYN-B'
+        assert not picker.model().item(2).isEnabled()
+        picker.setCurrentIndex(1)
+        assert selected == [('SYN-A', '2024')]
         window.set_job_state(active=False, scoped=True, stopping=False)
         assert download.isEnabled()
         window.set_job_state(active=True, scoped=True, stopping=False)
@@ -146,14 +152,14 @@ def test_workspace_scope_summary_and_change_controls(qt):
         window.show()
         qt.processEvents()
         assert window.case_picker.isVisible()
-        window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025',))],
+        window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2024', '2025'))],
                          partial=False, selected_case='SYN-A', year='2025')
         qt.processEvents()
-        assert window.scope_summary.text() == 'PT Contoh Fiktif · 2025'
+        assert window.scope_summary.text() == '2025 · PT Contoh Fiktif'
+        assert window.case_picker.currentIndex() == 1
         assert not window.case_picker.isVisible()
         window.change_scope.click()
         assert window.case_picker.isVisible()
-        assert window.year_picker.isVisible()
         window.set_job_state(active=True, scoped=True, stopping=False)
         assert not window.change_scope.isEnabled()
         assert not window.case_picker.isEnabled()
@@ -176,7 +182,7 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
         window.copy_path.click()
         assert qt.clipboard().text() == str(tmp_path)
         window.change_scope.click()
-        window.year_picker.setCurrentText('2024')
+        window.case_picker.setCurrentIndex(1)
         window.set_results(tmp_path, {'spt': 'receipt', 'receipts': ['resume.xlsx']}, generation=generation)
         assert not window.open_button.isEnabled()
         assert not window.copy_path.isEnabled()
@@ -245,11 +251,10 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
         assert controller.active
         controller.active = False
         controller.case_result = {
-            'rows': [['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-A', 'Audit']], 'partial': False}
+            'rows': [['0000000000000000', 'PT Contoh Fiktif', '2024, 2025', 'SYN-A', 'Audit']], 'partial': False}
         controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'COMPLETE'})
-        window.case_picker.setCurrentIndex(0)
         assert not window.tool_buttons['spt'].isEnabled()
-        window.year_picker.setCurrentText('2025')
+        window.case_picker.setCurrentIndex(1)
         window.tool_buttons['spt'].click()
         assert controller.start_scope == (
             '0000000000000000', '2025', {'detail_source': 'json-first', 'account': '', 'case_bound': True})
