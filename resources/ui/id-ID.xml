@@ -688,6 +688,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.terminal.auth.origin_refused">Login beralih ke origin yang tidak disetujui. Hubungi administrator.</string>
   <string id="worker.terminal.auth.manual_timeout">Login manual belum selesai; tekan Mulai untuk mencoba lagi.</string>
   <string id="worker.terminal.auth.visible_unready">Sesi browser terlihat belum siap.</string>
+  <string id="worker.terminal.auth.coretax_http_500">Login Coretax gagal (HTTP 500). Coba lagi nanti.</string>
   <string id="worker.terminal.faktur_auth.background_missing">Sesi login Appportal tidak tersedia di background. Coba dengan background dinonaktifkan.</string>
   <string id="worker.terminal.faktur_auth.manual_needed">Appportal memerlukan login di browser terlihat.</string>
   <string id="worker.terminal.faktur_auth.manual_timeout">Login Appportal belum selesai. Buka kembali Tools untuk mencoba lagi.</string>

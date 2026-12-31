@@ -196,6 +196,7 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
 
         def __init__(self, root, callback):
             self.callback = callback
+            self.case_result = None
             self.replies = []
 
         def start_my_cases(self, browser, headless, *, account):
@@ -203,8 +204,7 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
             return self.job_id
 
         def take_my_cases_result(self):
-            return {'rows': [['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-A', 'Audit']],
-                    'partial': False}
+            return self.case_result
 
         def start(self, npwp, year, browser, headless, **options):
             self.start_scope = npwp, year, options
@@ -235,6 +235,17 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
         window.refresh_button.click()
         assert controller.active
         controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'stage': 'finished',
+                             'status': 'BLOCKED', 'message_code': 'my_cases.auth_http_500'})
+        assert window.refresh_button.isEnabled()
+        assert window.status.text() == 'Login Coretax gagal (HTTP 500). Coba lagi nanti.'
+        assert not window.tool_buttons['spt'].isEnabled()
+
+        window.refresh_button.click()
+        assert controller.active
+        controller.active = False
+        controller.case_result = {
+            'rows': [['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-A', 'Audit']], 'partial': False}
         controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'COMPLETE'})
         window.case_picker.setCurrentIndex(0)
         assert not window.tool_buttons['spt'].isEnabled()

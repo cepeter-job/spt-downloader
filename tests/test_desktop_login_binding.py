@@ -14,7 +14,7 @@ ORIGIN = 'https://satu.intranet.pajak.go.id'
 
 def test_owned_download_context_blocks_service_worker_route_bypass(monkeypatch, tmp_path):
     launches = []
-    page = SimpleNamespace(goto=lambda *args, **kwargs: None)
+    page = SimpleNamespace(goto=lambda *args, **kwargs: None, on=lambda *args: None)
     context = SimpleNamespace(pages=[page], close=lambda: None)
     def launch(profile, **options):
         launches.append(options)
@@ -32,7 +32,7 @@ def test_owned_download_context_blocks_service_worker_route_bypass(monkeypatch, 
 @pytest.mark.parametrize('headless', [False, True])
 def test_owned_download_context_binds_native_display_environment(monkeypatch, tmp_path, browser, headless):
     launches = []
-    page = SimpleNamespace(goto=lambda *args, **kwargs: None)
+    page = SimpleNamespace(goto=lambda *args, **kwargs: None, on=lambda *args: None)
     context = SimpleNamespace(pages=[page], close=lambda: None)
     def launch(profile, **options):
         launches.append(options)
@@ -215,6 +215,7 @@ def test_initial_inspection_cannot_use_another_approved_origins_credential(login
         return inspected(current)
 
     page.goto = lambda *args, **kwargs: None
+    page.on = lambda *args: None
     context = SimpleNamespace(pages=[page], route=lambda *args: None,
                               close=lambda: closed.append(True))
     engine = SimpleNamespace(chromium=SimpleNamespace(

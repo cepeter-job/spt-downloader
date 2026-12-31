@@ -210,6 +210,11 @@ Year hints, when present, only change the order of the choices. Account changes
 clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
 list remains selectable with a visible warning.
+If the owned browser observes HTTP 500 on the main-frame GET to Coretax's
+sign-in authorization endpoint, the worker stops waiting for login and returns
+`BLOCKED` before reading the case grid. The workspace shows the HTTP 500 and
+lets the operator start a fresh refresh. The diagnostic records only a fixed
+reason and request categories, without the authorization URL or response body.
 
 The native Design B workspace places its four download cards beside **Folder
 hasil** at reference widths. Narrow windows stack the folder panel below the

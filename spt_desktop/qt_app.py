@@ -98,10 +98,10 @@ class _WorkspaceScope:
         self._invalidate_evidence()
         self._begin_job(job_id, 'my_cases.loading')
 
-    def _finish_cases(self, result, status):
+    def _finish_cases(self, result, status, *, message=''):
         if result is None:
             self.selection = self.selection.account_changed()
-            text = copy_text(f'my_cases.{status}')
+            text = message or copy_text(f'my_cases.{status}')
         else:
             try:
                 self.selection = self.selection.with_cases(result)
@@ -658,8 +658,12 @@ class _WorkspaceJobs:
         elif kind == 'login_required' and self.state.view_state != 'stopping':
             self._render_job(copy_text('my_cases.login'))
         elif kind == 'terminal' and not self.controller.active:
+            message = ''
+            if event.get('message_code') == 'my_cases.auth_http_500':
+                message = event_display_message(event, 'my_cases')
             self._finish_cases(self.controller.take_my_cases_result(),
-                               'cancelled' if event['status'] == 'CANCELLED' else 'error')
+                               'cancelled' if event['status'] == 'CANCELLED' else 'error',
+                               message=message)
 
     def _on_export_event(self, event, operation):
         kind = event['type']

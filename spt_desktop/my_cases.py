@@ -11,7 +11,7 @@ from coretax_browser import CaptureCancelled
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST_ABORTABLE, CORETAX_SESSION_PREFIX,
                                     dispose_owned_document)
 from coretax_transport import system_ca_manager
-from .auth import AuthBlocked, CORETAX_ORIGIN, authenticate_owned
+from .auth import AuthBlocked, CORETAX_ORIGIN, CoretaxAuthorizeUnavailable, authenticate_owned
 from .interaction import (
     MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, MY_CASE_PICKER_ROUTES,
     validate_my_case_row, write_my_cases_result,
@@ -631,9 +631,9 @@ def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, p
         if kind == 'login_required':
             emit({'job_id': job_id, 'type': kind, 'stage': 'authentication', 'percent': 0})
 
-    def finish(status, code):
+    def finish(status, code, **fields):
         emit({'job_id': job_id, 'type': 'terminal', 'stage': 'finished',
-              'status': status, 'percent': 100 if status == 'COMPLETE' else 0})
+              'status': status, 'percent': 100 if status == 'COMPLETE' else 0, **fields})
         return code
 
     try:
@@ -657,6 +657,8 @@ def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, p
         return finish('PARTIAL', 2) if result['partial'] else finish('COMPLETE', 0)
     except CaptureCancelled:
         return finish('CANCELLED', 4)
+    except CoretaxAuthorizeUnavailable:
+        return finish('BLOCKED', 3, message_code='my_cases.auth_http_500')
     except AuthBlocked:
         return finish('BLOCKED', 3)
     except Exception:

@@ -1,12 +1,17 @@
 """Use only an inspected origin-bound sign-in form; challenges stay manual."""
-from spt_desktop import diagnostics
 import time
+from functools import partial
 from urllib.parse import urlsplit
+
+from playwright.sync_api import Error as PlaywrightError
+
+from . import diagnostics
 from .credentials import ALLOWED_ORIGINS,LOGIN_ORIGIN,read_login
 
 SEARCH_URL = 'https://coretax.intranet.pajak.go.id/returnsheets/id-ID/taxpayer-search'
 CORETAX_ORIGIN = 'https://coretax.intranet.pajak.go.id'
 HOME_PATH = '/home/id-ID/'
+_AUTHORIZE_PATH = '/identityprovider/connect/authorize'
 # Relaunching headless on a persistent profile just after closing the visible
 # context can race the profile lock; a short bounded retry clears it.
 _RELAUNCH_ATTEMPTS = 3
@@ -17,9 +22,44 @@ class AuthBlocked(RuntimeError):
     pass
 
 
+class CoretaxAuthorizeUnavailable(AuthBlocked):
+    def __init__(self):
+        super().__init__('Login Coretax gagal (HTTP 500). Coba lagi nanti.')
+
+
 def _origin(url):
     parts=urlsplit(url)
     return f'{parts.scheme}://{parts.netloc}'
+
+
+def _watch_authorize_failure(page, check_cancel):
+    failed = False
+
+    def observe(response):
+        nonlocal failed
+        if failed or response.status != 500:
+            return
+        url = response.url
+        if _origin(url) != CORETAX_ORIGIN or urlsplit(url).path != _AUTHORIZE_PATH:
+            return
+        request = response.request
+        if request.method != 'GET' or not request.is_navigation_request():
+            return
+        try:
+            failed = request.frame == page.main_frame
+        except PlaywrightError:
+            return
+        if failed:
+            diagnostics.record('auth.state', reason='coretax_authorize_http_500',
+                               observed_origin='coretax', method='GET', resource_type='document')
+
+    def check_auth():
+        check_cancel()
+        if failed:
+            raise CoretaxAuthorizeUnavailable
+
+    page.on('response', observe)
+    return check_auth
 
 
 def authenticated(page):
@@ -151,6 +191,7 @@ def _wait_ready(page,deadline,check_cancel,emit=None):
             opened_search=_open_search_from_home(page,check_cancel,timeout=min(30000,remaining),emit=emit)
             continue
         page.wait_for_timeout(200)
+    check_cancel()
     return False
 
 
@@ -165,6 +206,32 @@ def _backoff(seconds, check_cancel, slice_seconds=0.25):
         time.sleep(min(slice_seconds, remaining))
 
 
+def _launch_owned_browser(playwright, profile, browser, check_cancel, headless):
+    check_cancel()
+    try:
+        owned = playwright.chromium.launch_persistent_context(
+            str(profile), channel=browser, headless=headless, viewport={'width': 1600, 'height': 1000},
+            service_workers='block', locale='id-ID', timezone_id='Asia/Jakarta', chromium_sandbox=True,
+            args=['--disable-blink-features=AutomationControlled'])
+        # Only contexts created with this policy may capture/replay a PDF POST.
+        owned._spt_financial_route_policy = 'service_workers_blocked'
+    except Exception:
+        raise AuthBlocked('Browser tidak dapat dibuka. Pastikan Edge/Chrome terpasang dan profil tidak dipakai.') from None
+    try:
+        page = owned.pages[0] if owned.pages else owned.new_page()
+        check_auth = _watch_authorize_failure(page, check_cancel)
+        try:
+            page.goto(SEARCH_URL, wait_until='domcontentloaded', timeout=60000)
+        except PlaywrightError:
+            check_auth()
+            raise
+        check_auth()
+        return owned, page, check_auth
+    except BaseException:
+        owned.close()
+        raise
+
+
 @diagnostics.traced('authentication')
 def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,manual_timeout=300,*,account=None):
     """Return an application-owned authorized browser context for read-only capture.
@@ -175,35 +242,18 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
     never bypass CAPTCHA/MFA. Caller must close the returned owned context."""
     if browser not in ('msedge','chrome'):raise AuthBlocked('Pilih Microsoft Edge atau Chrome.')
     context=None
-    def launch(hidden):
-        check_cancel()
-        try:
-            owned=playwright.chromium.launch_persistent_context(str(profile),channel=browser,
-                headless=hidden,viewport={'width':1600,'height':1000},service_workers='block',
-                locale='id-ID',timezone_id='Asia/Jakarta',
-                chromium_sandbox=True,
-                args=['--disable-blink-features=AutomationControlled'])
-            # Only contexts created with this policy may capture/replay a PDF POST.
-            owned._spt_financial_route_policy = 'service_workers_blocked'
-        except Exception:
-            raise AuthBlocked('Browser tidak dapat dibuka. Pastikan Edge/Chrome terpasang dan profil tidak dipakai.') from None
-        try:
-            page=owned.pages[0] if owned.pages else owned.new_page()
-            page.goto(SEARCH_URL,wait_until='domcontentloaded',timeout=60000)
-            return owned,page
-        except BaseException:
-            owned.close()
-            raise
+    launch = partial(_launch_owned_browser, playwright, profile, browser, check_cancel)
     try:
-        context,page=launch(headless)
+        context,page,check_auth=launch(headless)
         if account and (authenticated(page) or _at_home(page)):
             raise AuthBlocked('Sesi SSO belum dapat dikaitkan dengan akun tersimpan. Gunakan mode login manual.')
         if authenticated(page):return context,page
-        if _at_home(page) and _wait_ready(page,time.monotonic()+10,check_cancel,emit=emit):return context,page
+        if _at_home(page) and _wait_ready(page,time.monotonic()+10,check_auth,emit=emit):return context,page
         if _origin(page.url) not in ALLOWED_ORIGINS:
             raise AuthBlocked('Login beralih ke origin yang tidak disetujui. Hubungi administrator.')
-        attempted=try_saved_login(page,check_cancel,account=account) if account is not None else try_saved_login(page,check_cancel)
-        if attempted and _wait_ready(page,time.monotonic()+20,check_cancel,emit=emit):return context,page
+        attempted=try_saved_login(page,check_auth,account=account) if account is not None else try_saved_login(page,check_auth)
+        check_auth()
+        if attempted and _wait_ready(page,time.monotonic()+20,check_auth,emit=emit):return context,page
         if not attempted:
             # The login readiness probe may have discovered an existing SSO
             # session while waiting for the form. Reuse it only in manual
@@ -214,14 +264,14 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
             if ready or home:
                 if account:
                     raise AuthBlocked('Sesi SSO belum dapat dikaitkan dengan akun tersimpan. Gunakan mode login manual.')
-                if ready or _wait_ready(page,time.monotonic()+10,check_cancel,emit=emit):
-                    check_cancel()
+                if ready or _wait_ready(page,time.monotonic()+10,check_auth,emit=emit):
+                    check_auth()
                     return context,page
         if headless:
             context.close(); context=None
-            context,page=launch(False)
+            context,page,check_auth=launch(False)
         emit('login_required','Selesaikan login/CAPTCHA/MFA di browser aplikasi. Maksimal 5 menit; otomatis lanjut setelah Pencarian WP terverifikasi.')
-        if not _wait_ready(page,time.monotonic()+manual_timeout,check_cancel,emit=emit):
+        if not _wait_ready(page,time.monotonic()+manual_timeout,check_auth,emit=emit):
             raise AuthBlocked('Login manual belum selesai; tekan Mulai untuk mencoba lagi.')
         if headless:
             # The visible session is authenticated at this point. Relaunching
@@ -232,8 +282,10 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
             context.close(); context=None
             for attempt in range(_RELAUNCH_ATTEMPTS):
                 try:
-                    context,page=launch(True)
+                    context,page,check_auth=launch(True)
                     break
+                except CoretaxAuthorizeUnavailable:
+                    raise
                 except Exception:
                     # Exception, not BaseException: a cancellation (KeyboardInterrupt)
                     # must propagate instead of being retried as a profile race.
@@ -243,23 +295,28 @@ def authenticate_owned(playwright,profile,browser,headless,emit,check_cancel,man
             if context is None:
                 diagnostics.record('auth.state', reason='headless_relaunch_failed',
                                    transport_failure='context_closed')
-                context,page=launch(False)
+                context,page,check_auth=launch(False)
                 # The session is already authenticated, so the visible context
                 # normally reaches ready at once; only ask for a login when it
                 # genuinely does not.
-                if not _wait_ready(page,time.monotonic()+10,check_cancel,emit=emit):
+                if not _wait_ready(page,time.monotonic()+10,check_auth,emit=emit):
                     emit('login_required','Sesi headless tidak dapat dibuka; lanjutkan di browser terlihat.')
-            elif _wait_ready(page,time.monotonic()+10,check_cancel,emit=emit):
+            elif _wait_ready(page,time.monotonic()+10,check_auth,emit=emit):
                 return context,page
             else:
                 context.close(); context=None
-                context,page=launch(False)
+                context,page,check_auth=launch(False)
                 emit('login_required','Sesi headless tidak diterima. Lanjutkan login di browser terlihat.')
-            if not _wait_ready(page,time.monotonic()+manual_timeout,check_cancel,emit=emit):
+            if not _wait_ready(page,time.monotonic()+manual_timeout,check_auth,emit=emit):
                 raise AuthBlocked('Sesi browser terlihat belum siap.')
         return context,page
-    except BaseException:
-        if context is not None:context.close()
+    except BaseException as error:
+        if context is not None:
+            try:
+                if isinstance(error, PlaywrightError):
+                    check_auth()
+            finally:
+                context.close()
         raise
 
 
