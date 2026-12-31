@@ -30,7 +30,7 @@ from coretax_json_capture import (
     checkpoint_bodies,
 )
 from coretax_masa_json import adapt_masa_detail
-from masa_json_fixtures import FOREIGN, RECORD, SCOPE, selected
+from masa_json_fixtures import FOREIGN, RECORD, SCOPE, packet, selected
 from masa_observer_fixture import ASSETS, BUILD, FORMS as MASA_FORMS, FRAME as MASA_FRAME, MAIN, Fixture as MasaFixture
 from masa_projection_fixture import native_case as ppn_native_case
 from support.pph21_observer_fixture import (
@@ -1340,55 +1340,198 @@ def test_unifikasi_direct_probe_rejection_falls_back_to_seed_size(
             passive.context.close()
 
 
-def test_unifikasi_rejected_probe_replay_custody_and_canonical_failure(
-        browser, tmp_path, monkeypatch):
+def _rejected_unifikasi_probe_capture(browser, tmp_path, monkeypatch):
     pin_masa(monkeypatch)
     fixture = _unifikasi_single_target_fixture(
         browser, defect='probe-unsuccessful', total=25)
-    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
     direct_dir = tmp_path / 'direct'
     direct_dir.mkdir()
-    try:
-        result, manifest, observed_forms = _run_masa_capture(
-            fixture, MASA_FRAME, direct_dir, masa_api_first='unifikasi')
-        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
-        fixture.record['detail_url'] = MASA_FRAME
-        held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
-        probe_packets = [
-            item for item in held
-            if item['context']['url'] == endpoint
-            and item['context'].get('request_json', {}).get('Rows') == 100
-            and item['context'].get('request_json', {}).get('First') == 0
-        ]
-        assert len(probe_packets) == 1
-        assert probe_packets[0]['body'] == b'{"IsSuccessful": false}'
-        replayed = adapt_masa_detail(
-            held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-        assert replayed['eligible'] and replayed['sections'] == result['sections']
+    result, manifest, observed_forms = _run_masa_capture(
+        fixture, MASA_FRAME, direct_dir, masa_api_first='unifikasi')
+    fixture.record['detail_url'] = MASA_FRAME
+    held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+    return fixture, result, held, observed_forms
 
-        failed_body = b'{"IsSuccessful": false}'
-        tampered = []
-        replaced = False
-        for item in held:
-            request = item['context'].get('request_json') or {}
-            if (not replaced and item['context']['url'] == endpoint
-                    and request.get('Rows') == 10 and request.get('First') == 10):
-                context = {
-                    **item['context'],
-                    'bytes': len(failed_body),
-                    'sha256': hashlib.sha256(failed_body).hexdigest(),
-                }
-                tampered.append({**item, 'body': failed_body, 'context': context})
-                replaced = True
-            else:
-                tampered.append(item)
-        assert replaced
+
+def _packet_at_request(packets, endpoint, rows, first):
+    return next(
+        item for item in packets
+        if item['context']['url'] == endpoint
+        and (item['context'].get('request_json') or {}).get('Rows') == rows
+        and (item['context'].get('request_json') or {}).get('First') == first)
+
+
+def _replace_packet_body(item, body):
+    return {**item, 'body': body, 'context': {
+        **item['context'],
+        'bytes': len(body),
+        'sha256': hashlib.sha256(body).hexdigest(),
+    }}
+
+
+def _replace_probe_packets(packets, endpoint, *, body=None, **context_changes):
+    replaced = []
+    for item in packets:
+        request = item['context'].get('request_json') or {}
+        if (item['context']['url'] == endpoint
+                and request.get('Rows') == 100 and request.get('First') == 0):
+            updated = {**item, 'context': {**item['context'], **context_changes}}
+            replaced.append(_replace_packet_body(updated, body) if body is not None else updated)
+        else:
+            replaced.append(item)
+    return replaced
+
+
+def _replace_canonical_page(packets, endpoint, first, body):
+    replaced = []
+    for item in packets:
+        request = item['context'].get('request_json') or {}
+        if (item['context']['url'] == endpoint
+                and request.get('Rows') == 10 and request.get('First') == first):
+            replaced.append(_replace_packet_body(item, body))
+        else:
+            replaced.append(item)
+    return replaced
+
+
+def _duplicate_seed_packets(held, observed_forms, endpoint):
+    seed = _packet_at_request(held, endpoint, 10, 0)
+    duplicate_sequence = max(item['context']['sequence'] for item in held) + 10
+    duplicate = {**seed, 'context': {
+        **seed['context'],
+        'sequence': duplicate_sequence,
+        'relative_path': seed['context']['relative_path'].rsplit('-', 1)[0]
+        + f'-{duplicate_sequence:04d}.json',
+    }}
+    forms = deepcopy(observed_forms)
+    for form in forms:
+        for table in form.get('tables') or []:
+            if table.get('endpoint') == endpoint:
+                page = next(page for page in table['pages']
+                            if page['request_json'].get('First') == 0
+                            and page['request_json'].get('Rows') == 10)
+                page['sequences'].append(duplicate_sequence)
+    return [*held, duplicate], forms
+
+
+def _pph21_probe_rejection_case():
+    from support.pph21_projection_fixture import TAX, case as pph21_case
+    record, bodies, forms = pph21_case()
+    form = next(item for item in forms if item['name'] == 'L-IA')
+    table = form['tables'][0]
+    endpoint = table['endpoint']
+    old = [item for item in bodies if item['context']['url'] == endpoint]
+    row = json.loads(old[0]['body'])['Payload']['Data'][0]
+    bodies = [item for item in bodies if item['context']['url'] != endpoint]
+    base = old[0]['context']['request_json']
+    pages = []
+    for first, count, sequence in ((0, 10, 100), (10, 10, 102), (20, 5, 103)):
+        request = {**base, 'First': first, 'Rows': 10}
+        item = packet(TAX, {
+            'Data': [deepcopy(row) for _ in range(count)], 'TotalRecords': 25,
+        }, sequence=sequence, request=request)
+        item['context']['url'] = endpoint
+        bodies.append(item)
+        pages.append({'offset': first, 'request_json': request, 'sequences': [sequence]})
+    probe = packet(
+        TAX, {}, sequence=101, request={**base, 'First': 0, 'Rows': 100}, successful=False)
+    probe['context']['url'] = endpoint
+    table.update(source_total=25, pages=pages)
+    return record, bodies, forms, probe
+
+
+def test_unifikasi_rejected_probe_replay_custody_and_canonical_failure(
+        browser, tmp_path, monkeypatch):
+    fixture, result, held, observed_forms = _rejected_unifikasi_probe_capture(
+        browser, tmp_path, monkeypatch)
+    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
+    try:
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert _packet_at_request(held, endpoint, 100, 0)['body'] == b'{"IsSuccessful": false}'
+        for packets in (held, list(reversed(held))):
+            replayed = adapt_masa_detail(
+                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+            assert replayed['eligible'] and replayed['sections'] == result['sections']
+        tampered = _replace_canonical_page(
+            held, endpoint, 10, b'{"IsSuccessful": false}')
         refused = adapt_masa_detail(
             tampered, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-        assert not refused['eligible']
-        assert 'failed_masa_grid_response' in refused['reason']
+        assert not refused['eligible'] and 'failed_masa_grid_response' in refused['reason']
     finally:
         fixture.context.close()
+
+
+def test_unifikasi_rejected_probe_replay_uses_chronology_and_query_identity(
+        browser, tmp_path, monkeypatch):
+    fixture, _result, held, observed_forms = _rejected_unifikasi_probe_capture(
+        browser, tmp_path, monkeypatch)
+    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
+    try:
+        probe_request = _packet_at_request(
+            held, endpoint, 100, 0)['context']['request_json']
+        wrong_type = _replace_probe_packets(
+            held, endpoint, request_json={**probe_request, 'SortOrder': True})
+        refused_type = adapt_masa_detail(
+            list(reversed(wrong_type)), record=fixture.record,
+            scope=SCOPE, observed_forms=observed_forms)
+        assert not refused_type['eligible']
+        assert 'failed_masa_grid_response' in refused_type['reason']
+
+        late_sequence = max(item['context']['sequence'] for item in held) + 20
+        late = _replace_probe_packets(held, endpoint, sequence=late_sequence)
+        refused_late = adapt_masa_detail(
+            list(reversed(late)), record=fixture.record,
+            scope=SCOPE, observed_forms=observed_forms)
+        assert not refused_late['eligible']
+        assert 'failed_masa_grid_response' in refused_late['reason']
+
+        duplicate_held, duplicate_forms = _duplicate_seed_packets(
+            held, observed_forms, endpoint)
+        refused_duplicate = adapt_masa_detail(
+            list(reversed(duplicate_held)), record=fixture.record,
+            scope=SCOPE, observed_forms=duplicate_forms)
+        assert not refused_duplicate['eligible']
+        assert 'failed_masa_grid_response' in refused_duplicate['reason']
+    finally:
+        fixture.context.close()
+
+
+def test_unifikasi_extra_probe_replay_total_validation_controls(
+        browser, tmp_path, monkeypatch):
+    fixture, result, held, observed_forms = _rejected_unifikasi_probe_capture(
+        browser, tmp_path, monkeypatch)
+    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
+    try:
+        same_total = json.dumps({
+            'IsSuccessful': True,
+            'Payload': {'Data': [], 'TotalRecords': 25, 'Index': 1},
+        }).encode()
+        accepted = adapt_masa_detail(
+            list(reversed(_replace_probe_packets(held, endpoint, body=same_total))),
+            record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert accepted['eligible'] and accepted['sections'] == result['sections']
+
+        changed_total = json.dumps({
+            'IsSuccessful': True,
+            'Payload': {'Data': [], 'TotalRecords': 26, 'Index': 1},
+        }).encode()
+        with pytest.raises(JsonSafetyError):
+            adapt_masa_detail(
+                list(reversed(_replace_probe_packets(held, endpoint, body=changed_total))),
+                record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+    finally:
+        fixture.context.close()
+
+
+def test_pph21_replay_never_exempts_unreviewed_probe_endpoint(monkeypatch):
+    record, bodies, forms, probe = _pph21_probe_rejection_case()
+    base = adapt_masa_detail(
+        bodies, record=record, scope=SCOPE, observed_forms=forms)
+    assert base['eligible'], base['reason']
+    refused = adapt_masa_detail(
+        [*bodies, probe], record=record, scope=SCOPE, observed_forms=forms)
+    assert not refused['eligible']
+    assert 'failed_masa_grid_response' in refused['reason']
 
 
 @pytest.mark.parametrize('defect', [
