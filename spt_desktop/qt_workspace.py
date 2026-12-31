@@ -1,12 +1,12 @@
 """Qt Widgets view for the case-scoped Design B workspace."""
 
-from PySide6.QtCore import QEvent, QSignalBlocker, Qt
+from PySide6.QtCore import QDate, QEvent, QLocale, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .ui_copy import copy_text
+from .ui_copy import copy_text, format_text
 
 
 DOWNLOADS = (
@@ -152,21 +152,28 @@ class _WorkspaceLayout:
         panel = _panel('scope')
         self.scope_panel = panel
         scope_layout = QVBoxLayout(panel)
-        self.scope_caption = _layout_label('workspace.scope', 'caption')
-        scope_layout.addWidget(self.scope_caption)
         heading = QHBoxLayout()
-        self.scope_summary = plain_label(copy_text('workspace.scope_unselected'))
-        font = self.scope_summary.font()
+        title = plain_label(copy_text('workspace.case_detail'))
+        font = title.font()
         font.setPointSizeF(font.pointSizeF() + 3)
         font.setBold(True)
-        self.scope_summary.setFont(font)
+        title.setFont(font)
         identity = QVBoxLayout()
         identity.setSpacing(2)
+        identity.addWidget(title)
+        self.scope_summary = plain_label()
+        self.scope_summary.hide()
         identity.addWidget(self.scope_summary)
         self.scope_identity = plain_label()
         self.scope_identity.setProperty('role', 'caption')
         self.scope_identity.hide()
         identity.addWidget(self.scope_identity)
+        self.case_progress = plain_label()
+        self.case_progress.hide()
+        identity.addWidget(self.case_progress)
+        self.case_due = plain_label()
+        self.case_due.hide()
+        identity.addWidget(self.case_due)
         heading.addLayout(identity, 1)
         self.change_scope = action_button('workspace.change_scope', self._toggle_scope_editor)
         heading.addWidget(self.change_scope)
@@ -191,10 +198,7 @@ class _WorkspaceLayout:
         self.refresh_button = action_button('my_cases.refresh', self.actions.get('cases'))
         layout.addWidget(self.refresh_button, 1, 1)
         layout.setColumnStretch(0, 1)
-        self.case_warning = plain_label(copy_text('workspace.partial_cases'))
-        self.case_warning.hide()
         scope_layout.addWidget(self.scope_editor)
-        scope_layout.addWidget(self.case_warning)
         body.addWidget(panel)
 
 
@@ -358,7 +362,6 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         card_margins = (10, 6, 10, 6) if compact else (14, 12, 14, 12)
         outer.setContentsMargins(*shell_margins)
         outer.setSpacing(6 if compact else 12)
-        self.scope_caption.setVisible(not compact)
         for panel in (self.scope_panel, self.dock_panel, self.upload_panel):
             if panel is None:
                 continue
@@ -414,7 +417,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._reflow(event.size().width(), event.size().height())
         super().resizeEvent(event)
 
-    def set_cases(self, cases, *, partial, selected_case=None, year='', context=None):
+    def set_cases(self, cases, *, selected_case=None, year='', context=None):
         self.invalidate_results()
         self._case_context = context or {}
         with QSignalBlocker(self.case_picker):
@@ -430,7 +433,6 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
                     elif (number, case_year) == (selected_case, year):
                         selected = index
             self.case_picker.setCurrentIndex(selected)
-        self.case_warning.setVisible(partial)
         self.set_job_state(active=self._active, scoped=selected >= 0,
                            stopping=self._stopping)
 
@@ -490,16 +492,28 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
 
     def _update_scope_summary(self):
         data = self.case_picker.currentData()
-        text, details = copy_text('workspace.scope_unselected'), ''
+        text, details, progress, due = '', '', '', ''
         if self._scoped and data is not None:
             number, year = data
             text = self.case_picker.currentText()
-            if number in self._case_context:
-                name, details = self._case_context[number]
-                text = f'{name} · {year}'
+            case = self._case_context.get(number)
+            if case is not None:
+                text = f'{case.name} · {year}'
+                details = f'NPWP {case.npwp} · {number}'
+                progress = format_text('workspace.case_progress', step=case.workflow_step)
+                due = copy_text('workspace.case_due_unavailable')
+                if case.due_date:
+                    date = QDate.fromString(case.due_date[:10], Qt.DateFormat.ISODate)
+                    display = QLocale(QLocale.Language.Indonesian).toString(date, 'd MMMM yyyy')
+                    due = format_text('workspace.case_due', date=display)
         self.scope_summary.setText(text)
+        self.scope_summary.setVisible(bool(text))
         self.scope_identity.setText(details)
         self.scope_identity.setVisible(bool(details))
+        self.case_progress.setText(progress)
+        self.case_progress.setVisible(bool(progress))
+        self.case_due.setText(due)
+        self.case_due.setVisible(bool(due))
 
     def set_job_state(self, *, active, scoped, stopping):
         self._active = active

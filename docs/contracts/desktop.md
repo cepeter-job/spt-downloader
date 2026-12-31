@@ -210,7 +210,8 @@ number as well as NPWP. A case without a detected year is visible but cannot be
 selected. Legacy Tk still uses a separate tax-year choice. Account changes
 clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
-list remains selectable with a visible warning.
+list remains selectable. Qt reports its partial status and verified case count
+in the job dock.
 If the owned browser observes HTTP 500 on the main-frame GET to Coretax's
 sign-in authorization endpoint, the worker stops waiting for login and returns
 `BLOCKED` before reading the case grid. The workspace shows the HTTP 500 and
@@ -231,8 +232,12 @@ Source and frozen GUI self-tests check the wide and narrow placement and the
 visible Stop control during a synthetic job.
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
-the operator selects a case-year entry, the scope header collapses the
-picker behind **Ganti lingkup…**. Folder actions are disabled during an
+the operator selects a case-year entry, **Detail Kasus** shows the selected
+case's literal workflow step and **Jatuh Tempo Kasus** from **Tanggal Jatuh
+Tempo Tertinggi** (`TopDueDate`). Qt formats the source calendar date in
+Indonesian without shifting time zones. Missing, empty, null, and the portal's
+`0001-01-01T00:00:00` blank value display as **tidak tersedia**. The picker collapses behind
+**Ganti lingkup…**. Folder actions are disabled during an
 active job and cleared when scope or storage changes. The status cards use
 verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. Folder hasil lists only relative
@@ -337,13 +342,16 @@ access refusals, invalid UTF-8, ambiguous JSON, identity mismatches, and
 document-ownership changes. The exact `CaseStatus` filter value is
 `In Progress`. List pagination uses the returned total and the portal's
 Next control; an off-filter, oversized, duplicate, or invalid-identifier
-page is not enriched. Only the five displayed values cross the job-bound
+page is not enriched. The five core values cross the job-bound
 private channel, in panel order: `MainTaxpayerTIN`, `MainTaxpayerName`,
 derived tax year, `CaseNumber`, and `WorkflowStep`. Preserve the four list
 values literally and their portal order; the year is derived only from a
 validated `TaxPeriodCode`, `StartTaxablePeriod`, or `EndTaxablePeriod` suffix or is blank. Require a 16-digit NPWP,
 distinct case numbers and canonical case identifiers, bounded captions,
 and nonblank values except the optional year, without control characters.
+A populated `TopDueDate` is validated as an ISO timestamp and appended
+literally to the private workspace row. Malformed timestamps are rejected.
+Five-value rows remain valid without a due date.
 A nonblank year must be `YYYY` or comma-separated unique `YYYY` values.
 If list or processing inventory cannot be completely reconciled, show
 verified rows with an incomplete status. An empty list is verified only

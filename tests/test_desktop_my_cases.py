@@ -46,6 +46,30 @@ def test_refresh_refuses_a_row_outside_the_observed_status():
         cases.collect_my_cases(lambda _: (1, [_source_row(status="Closed")]), lambda: None)
 
 
+@pytest.mark.parametrize(("source", "due_column"), [
+    ("2027-03-12T00:00:00+07:00", ["2027-03-12T00:00:00+07:00"]),
+    ("2027-03-12T18:30:00", ["2027-03-12T18:30:00"]),
+    ("0001-01-01T00:00:00", []),
+    ("", []),
+    (None, []),
+])
+def test_refresh_projects_only_the_populated_top_due_date(source, due_column):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    row = dict(_source_row(), TopDueDate=source, EndDate="2029-12-01T00:00:00")
+
+    result = cases.collect_my_cases(lambda _: (1, [row]), lambda: None)
+
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step", *due_column]]}
+
+
+@pytest.mark.parametrize("source", ["2027-02-29T00:00:00", 20270312, "2027-03-12\n"])
+def test_refresh_rejects_malformed_top_due_date(source):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with pytest.raises(ValueError, match="Invalid case due date"):
+        cases.collect_my_cases(lambda _: (1, [dict(_source_row(), TopDueDate=source)]), lambda: None)
+
+
 def test_refresh_accepts_verified_empty_result():
     cases = importlib.import_module("spt_desktop.my_cases")
 

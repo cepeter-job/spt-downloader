@@ -121,7 +121,7 @@ def test_case_picker_lists_only_detected_years_as_selectable_scopes(qt):
         window.set_cases([
             ('SYN-A', 'SYN-A', ('2025', '2024')),
             ('SYN-B', 'SYN-B', ()),
-        ], partial=True)
+        ])
         assert not download.isEnabled()
         picker = window.case_picker
         assert picker.count() == 3
@@ -137,7 +137,7 @@ def test_case_picker_lists_only_detected_years_as_selectable_scopes(qt):
         assert not download.isEnabled()
         assert not window.case_picker.isEnabled()
         assert window.stop_button.isEnabled() is False  # No Stop action supplied.
-        window.set_cases([], partial=False)
+        window.set_cases([])
         window.set_job_state(active=False, scoped=False, stopping=False)
         assert not download.isEnabled()
     finally:
@@ -153,7 +153,7 @@ def test_workspace_scope_summary_and_change_controls(qt):
         qt.processEvents()
         assert window.case_picker.isVisible()
         window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2024', '2025'))],
-                         partial=False, selected_case='SYN-A', year='2025')
+                         selected_case='SYN-A', year='2025')
         qt.processEvents()
         assert window.scope_summary.text() == '2025 · PT Contoh Fiktif'
         assert window.case_picker.currentIndex() == 1
@@ -173,7 +173,7 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
     window = WorkspaceWindow({'open': lambda: None, 'spt': lambda: None}, lambda *_: None)
     try:
         window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025', '2024'))],
-                         partial=False, selected_case='SYN-A', year='2025')
+                         selected_case='SYN-A', year='2025')
         generation = window.results_generation
         window.set_results(tmp_path, {'spt': 'receipt', 'receipts': ['resume.xlsx']}, generation=generation)
         assert window.open_button.isEnabled()
@@ -194,7 +194,12 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
 
 
 def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QLabel
+
     from spt_desktop import qt_app
+
+    def visible_case_text(window):
+        return {label.text() for label in window.scope_panel.findChildren(QLabel) if label.isVisibleTo(window)}
 
     class Controller:
         active = False
@@ -251,10 +256,25 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
         assert controller.active
         controller.active = False
         controller.case_result = {
-            'rows': [['0000000000000000', 'PT Contoh Fiktif', '2024, 2025', 'SYN-A', 'Audit']], 'partial': False}
-        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'COMPLETE'})
+            'rows': [
+                ['0000000000000000', 'PT Contoh Fiktif', '2024, 2025', 'SYN-A',
+                 'Create Notification of Audit Result (SPHP)', '2027-03-12T00:00:00+07:00'],
+                ['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-B', 'Create Audit Program'],
+            ],
+            'partial': True,
+        }
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'PARTIAL'})
+        assert visible_case_text(window) == {'Detail Kasus', 'Kasus dan tahun pajak'}
+        assert window.status.text() == 'Hasil parsial: 2 kasus terverifikasi.'
         assert not window.tool_buttons['spt'].isEnabled()
+        window.case_picker.setCurrentIndex(2)
+        assert 'Progess Kasus : Create Audit Program' in visible_case_text(window)
+        assert 'Jatuh Tempo Kasus : tidak tersedia' in visible_case_text(window)
+        window.change_scope.click()
         window.case_picker.setCurrentIndex(1)
+        assert 'Progess Kasus : Create Audit Program' not in visible_case_text(window)
+        assert 'Progess Kasus : Create Notification of Audit Result (SPHP)' in visible_case_text(window)
+        assert 'Jatuh Tempo Kasus : 12 Maret 2027' in visible_case_text(window)
         window.tool_buttons['spt'].click()
         assert controller.start_scope == (
             '0000000000000000', '2025', {'detail_source': 'json-first', 'account': '', 'case_bound': True})
@@ -392,6 +412,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
     from PySide6.QtTest import QTest
 
     from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.workspace_scope import WorkspaceCase
 
     stopped = []
 
@@ -404,9 +425,11 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
     actions['stop'] = lambda: stopped.append(True)
     window = WorkspaceWindow(actions, noop)
     try:
-        window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))], partial=False,
+        window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))],
                          selected_case='SYN-B', year='2025',
-                         context={'SYN-B': ('PT Contoh Fiktif', 'NPWP 0000000000000000 · SYN-B')})
+                         context={'SYN-B': WorkspaceCase('0000000000000000', 'PT Contoh Fiktif', 'SYN-B',
+                                                        'Create Notification of Audit Result (SPHP)',
+                                                        due_date='2027-03-12T00:00:00+07:00')})
         window.set_results(r'C:\Synthetic\PT Contoh Fiktif\2025',
                            {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing', 'kkp_ews': 'missing',
                             'receipts': ['resume.xlsx', 'MPN_2025.xlsx']},

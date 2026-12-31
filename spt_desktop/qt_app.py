@@ -109,14 +109,13 @@ class _WorkspaceScope:
                 self._finish_cases(None, 'error')
                 return
             count = len(self.selection.cases)
-            status = 'partial' if self.selection.partial else 'complete' if count else 'empty'
+            status = 'qt_partial' if self.selection.partial else 'complete' if count else 'empty'
             text = copy_text(f'my_cases.{status}', count=count) if status != 'empty' else copy_text('my_cases.empty')
         scope = self.selection.scope
         self.set_cases(((case.case_number, f'{case.name} · {case.npwp} · {case.case_number}', case.suggested_years)
-                        for case in self.selection.cases), partial=self.selection.partial,
+                         for case in self.selection.cases),
                        selected_case=scope.case_number if scope else None, year=scope.year if scope else '',
-                       context={case.case_number: (case.name, f'NPWP {case.npwp} · {case.case_number}')
-                                for case in self.selection.cases})
+                       context={case.case_number: case for case in self.selection.cases})
         self._refresh_results()
         self._render_job(text)
 

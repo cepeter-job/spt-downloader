@@ -338,6 +338,11 @@ def _project_admitted_page(admitted, selection):
         if selection is not None:
             row = {'url': MY_CASE_PICKER_ROUTES[selection] + raw['AggregateIdentifier'],
                    'taxpayer_name': row[1], 'tax_year': row[2], 'case_number': row[3]}
+        else:
+            due_date = raw.get('TopDueDate')
+            if due_date not in (None, '', '0001-01-01T00:00:00'):
+                row.append(due_date)
+                validate_my_case_row(row)
         page_rows.append(row)
     return page_rows
 
