@@ -174,7 +174,10 @@ class DirectPpnFixture(MasaFixture):
                     template = data[0]
                     self.rows_by_url[url] = [
                         {**deepcopy(template), 'Name': f'SYNTHETIC BUYER {i}',
-                         'DocumentNumber': f'0000{i:03d}', 'TaxBase': 1200 + i}
+                         'DocumentNumber': f'0000{i:03d}',
+                         'TaxBase': (str(1200 + i)
+                                     if self.direct_defect == 'probe-prefix-type-str-num'
+                                     else 1200 + i)}
                         for i in range(total)
                     ]
                 else:
@@ -198,6 +201,22 @@ class DirectPpnFixture(MasaFixture):
             changed[0]['Name'] = 'SYNTHETIC CHANGED BUYER'
             return {'IsSuccessful': True, 'Payload': {
                 'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-prefix-type-num-str':
+            changed = deepcopy(rows[:q['Rows']])
+            changed[0]['TaxBase'] = str(changed[0]['TaxBase'])
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-prefix-type-str-num':
+            changed = deepcopy(rows[:q['Rows']])
+            changed[0]['TaxBase'] = int(changed[0]['TaxBase'])
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-unsupported-shape':
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': rows[:q['Rows']], 'TotalRecords': total, 'Index': 1}}
+        if self.direct_defect == 'probe-changed-total-bad-shape':
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': 1}}
         return None
 
     def route(self, route):
@@ -664,15 +683,20 @@ def test_ppn_direct_probe_rows100_multipage_matches_passive_workbook(
         passive.context.close()
 
 
-@pytest.mark.parametrize('defect', ['probe-short', 'probe-prefix'])
+@pytest.mark.parametrize('defect', [
+    'probe-short', 'probe-prefix', 'probe-prefix-type-num-str',
+    'probe-prefix-type-str-num', 'probe-unsupported-shape'])
 def test_ppn_direct_probe_rejection_falls_back_to_seed_size(
         browser, tmp_path, monkeypatch, defect):
     pin_masa(monkeypatch)
     monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
     diag_root = tmp_path / 'diag'
     direct_dir = tmp_path / 'direct'
+    passive_dir = tmp_path / 'passive'
     direct_dir.mkdir()
+    passive_dir.mkdir()
     fixture = DirectPpnFixture(browser, total=25, size=10, seed_first=0, defect=defect)
+    passive = None
     try:
         with diagnostics.session(diag_root, 'worker') as log:
             result, manifest, observed_forms = _run_masa_capture(
@@ -696,6 +720,18 @@ def test_ppn_direct_probe_rejection_falls_back_to_seed_size(
         replayed = adapt_masa_detail(
             held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
         assert replayed['eligible'] and replayed['sections'] == result['sections']
+        passive = DirectPpnFixture(browser, total=25, size=10, seed_first=0, defect=defect)
+        passive_result, _, _ = _run_masa_capture(
+            passive, MASA_FRAME, passive_dir, masa_api_first=False)
+        assert passive_result['detail_source']['used'] == 'json'
+        assert result['sections'] == passive_result['sections']
+        direct_book = exported(tmp_path / 'xlsx-direct', 'PPN', result['sections'])
+        passive_book = exported(tmp_path / 'xlsx-passive', 'PPN', passive_result['sections'])
+        try:
+            assert_saved_workbook_parity(direct_book, passive_book)
+        finally:
+            direct_book.close()
+            passive_book.close()
         events = [row for row in diagnostic_records(diag_root)
                   if row['event'] == 'masa.ppn_direct_acquisition']
         a2_event = next(event for event in events if event['table_ordinal'] == 2)
@@ -703,6 +739,8 @@ def test_ppn_direct_probe_rejection_falls_back_to_seed_size(
         assert a2_event['status'] == 'COMPLETE' and a2_event['masa_direct_gate'] == 'verified'
     finally:
         fixture.context.close()
+        if passive is not None:
+            passive.context.close()
 
 
 def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
@@ -715,20 +753,55 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
     assert _masa_ppn_probe_query({**seed, 'First': 10}, RECORD, 25, ppn_normal_vat=True) is None
     assert _masa_ppn_probe_query({**seed, 'Rows': 50}, RECORD, 25, ppn_normal_vat=True) is None
 
-    def wire(rows, total=25):
-        return json.dumps({'IsSuccessful': True, 'Payload': {
-            'Data': rows, 'TotalRecords': total, 'Index': None}}).encode()
+    def wire(rows, total=25, **extra):
+        payload = {'Data': rows, 'TotalRecords': total, 'Index': None}
+        payload.update(extra)
+        return json.dumps({'IsSuccessful': True, 'Payload': payload}).encode()
 
-    seed_rows = [{'Name': f'SYNTHETIC {index}'} for index in range(10)]
-    probe_rows = [{'Name': f'SYNTHETIC {index}'} for index in range(25)]
+    seed_rows = [{'Name': f'SYNTHETIC {index}', 'TaxBase': 1200 + index}
+                 for index in range(10)]
+    probe_rows = [{'Name': f'SYNTHETIC {index}', 'TaxBase': 1200 + index}
+                  for index in range(25)]
+    text_seed_rows = [{**row, 'TaxBase': str(row['TaxBase'])} for row in seed_rows]
+    text_probe_rows = [{**row, 'TaxBase': str(row['TaxBase'])} for row in probe_rows]
     seed_raw = wire(seed_rows)
     assert _masa_ppn_probe_matches(wire(probe_rows), seed_raw, probe, 25) is True
+    assert _masa_ppn_probe_matches(wire(text_probe_rows), seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire(probe_rows), wire(text_seed_rows), probe, 25) is False
+    reordered_probe = [{'TaxBase': row['TaxBase'], 'Name': row['Name']}
+                       for row in probe_rows]
+    assert _masa_ppn_probe_matches(wire(reordered_probe), seed_raw, probe, 25) is True
+    nested_seed = [{'Name': row['Name'], 'Meta': {
+        'A': [row['TaxBase'], 'x'], 'B': index % 2 == 0}}
+        for index, row in enumerate(seed_rows)]
+    nested_probe = [{'Name': row['Name'], 'Meta': {
+        'B': index % 2 == 0, 'A': [row['TaxBase'], 'x']}}
+        for index, row in enumerate(probe_rows)]
+    assert _masa_ppn_probe_matches(
+        wire(nested_probe), wire(nested_seed), probe, 25) is True
+    nested_bad = deepcopy(nested_probe)
+    nested_bad[0]['Meta']['A'][0] = str(nested_bad[0]['Meta']['A'][0])
+    assert _masa_ppn_probe_matches(
+        wire(nested_bad), wire(nested_seed), probe, 25) is False
     assert _masa_ppn_probe_matches(wire(probe_rows[:5]), seed_raw, probe, 25) is False
     assert _masa_ppn_probe_matches(
         wire([{'Name': 'SYNTHETIC CHANGED'}, *probe_rows[1:]]), seed_raw, probe, 25) is False
     assert _masa_ppn_probe_matches(b'{"IsSuccessful":false}', seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire(probe_rows, Index=1), seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire(probe_rows, Extra=1), seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire(probe_rows, total='25', Index=1), seed_raw, probe, 25) is False
     with pytest.raises(JsonSafetyError):
         _masa_ppn_probe_matches(wire(probe_rows, total=26), seed_raw, probe, 25)
+    with pytest.raises(JsonSafetyError):
+        _masa_ppn_probe_matches(
+            wire(probe_rows, total=26, Index=1), seed_raw, probe, 25)
+    with pytest.raises(JsonSafetyError):
+        _masa_ppn_probe_matches(
+            wire(probe_rows, total='25'), seed_raw, probe, 25)
 
     fake = SimpleNamespace(_seen=1, _limits={'responses': 2})
     assert _masa_plan(fake, seed, 25, 10, 50) is None
@@ -797,9 +870,9 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
     assert reasons == ['authorization-rejected'] and gates[-1] == 'page_auth'
     assert run_probe({'status': 503}) == ('stop', None)
     assert run_probe({'status': 200, 'raw': '{"IsSuccessful":true}'}) == ('stop', None)
-    import coretax_json_capture as capture_module
     clock = [0.0]
-    monkeypatch.setattr(capture_module, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(
+        'coretax_json_capture.time', SimpleNamespace(monotonic=lambda: clock[0]))
     def expiring_packet(*args, **kwargs):
         clock[0] = 11.0
         return None
@@ -808,7 +881,7 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
         capture, endpoint, probe, seed_raw, 25, {'table': 'synthetic'}, lambda: True,
         lambda *args: {'status': 200, 'raw': '{}'}, 10, None, gates.append) == ('stop', None)
     assert gates[-1] == 'budget'
-    monkeypatch.setattr(capture_module, 'time', time)
+    monkeypatch.setattr('coretax_json_capture.time', time)
     capture._l3b_take_packet = lambda *args, **kwargs: wire(probe_rows)
     with pytest.raises(JsonSafetyError):
         run_probe({'status': 200, 'raw': wire(probe_rows).decode() + ' '})
@@ -836,7 +909,7 @@ def test_ppn_direct_probe_rejected_sequence_is_excluded_from_pages():
 
 
 @pytest.mark.parametrize('defect', [
-    'http', 'auth', 'changed-total', 'short', 'page-cap',
+    'http', 'auth', 'changed-total', 'probe-changed-total-bad-shape', 'short', 'page-cap',
     'unreviewed-query', 'filtered', 'marker-mismatch', 'foreign-identity', 'metadata-drift', 'cancel',
 ])
 def test_ppn_direct_refusals_and_fatal_safety_boundaries(browser, tmp_path, monkeypatch, defect):
@@ -878,10 +951,13 @@ def test_ppn_direct_refusals_and_fatal_safety_boundaries(browser, tmp_path, monk
                 with pytest.raises(driver.CaptureCancelled):
                     observe()
                 return
-            if defect in ('auth', 'changed-total', 'foreign-identity'):
+            if defect in ('auth', 'changed-total', 'probe-changed-total-bad-shape',
+                          'foreign-identity'):
                 with pytest.raises(JsonSafetyError):
                     observe()
                 assert fixture.page.evaluate('window.turnClicks') == 0
+                if defect == 'probe-changed-total-bad-shape':
+                    assert fixture.direct == [(fixture.la2_url, 0)]
                 return
             assert observe() is None
             assert fixture.page.evaluate('window.turnClicks') == 0

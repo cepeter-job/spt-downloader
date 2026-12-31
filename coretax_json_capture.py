@@ -3419,6 +3419,14 @@ def _masa_grid_page_total(q, raw, expected=None):
     from coretax_l3b_native import _payload
 
     payload = _payload(raw)
+    declared = None
+    if isinstance(payload, dict) and 'TotalRecords' in payload:
+        try:
+            declared = _corporate_integer(payload['TotalRecords'])
+        except JsonSafetyError:
+            pass
+    if expected is not None and declared is not None and declared != expected:
+        raise JsonSafetyError('Direct Masa grid source total changed within one query')
     if not _active_grid_payload(payload):
         raise _UnsupportedMetadata('unsupported_direct_masa_grid_payload')
     n = _corporate_integer(payload['TotalRecords'])
@@ -3457,6 +3465,16 @@ def _masa_probe_sequence(capture, endpoint, query, after):
     return matches[0] if len(matches) == 1 else None
 
 
+def _masa_exact_match(left, right):
+    if type(left) is dict and type(right) is dict:
+        return (left.keys() == right.keys()
+                and all(_masa_exact_match(left[key], right[key]) for key in left))
+    if type(left) is list and type(right) is list:
+        return (len(left) == len(right)
+                and all(_masa_exact_match(a, b) for a, b in zip(left, right)))
+    return type(left) is type(right) and left == right
+
+
 def _masa_ppn_probe_matches(raw, seed_raw, query, total):
     from coretax_json import _UnsupportedMetadata
     from coretax_l3b_native import _payload
@@ -3468,7 +3486,8 @@ def _masa_ppn_probe_matches(raw, seed_raw, query, total):
     except _UnsupportedMetadata:
         return False
     return (isinstance(seed_rows, list) and len(probe_rows) >= len(seed_rows)
-            and probe_rows[:len(seed_rows)] == seed_rows)
+            and all(_masa_exact_match(probe_rows[index], seed_rows[index])
+                    for index in range(len(seed_rows))))
 
 
 def _masa_ppn_probe(capture, endpoint, query, seed_raw, total, spec, bound,
