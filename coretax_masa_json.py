@@ -31,42 +31,57 @@ _GRID_PREFIXES = ('/returnsheet/api/loadndvat/', '/returnsheet/api/loadwtr/',
                   '/returnsheet/api/loadarticle2126/')
 
 
+def _observed_grid_page(page):
+    if not isinstance(page, dict):
+        return None
+    request = page.get('request_json')
+    sequences = page.get('sequences')
+    if (not isinstance(request, dict) or not isinstance(sequences, list)
+            or not sequences
+            or any(type(sequence) is not int or sequence <= 0
+                   for sequence in sequences)):
+        return None
+    return request, set(sequences)
+
+
+def _observed_grid_table(table):
+    if not isinstance(table, dict):
+        return None
+    endpoint = table.get('endpoint')
+    pages = table.get('pages')
+    if not isinstance(endpoint, str) or not isinstance(pages, list) or not pages:
+        return None
+    bound = []
+    for page in pages:
+        parsed = _observed_grid_page(page)
+        if parsed is None:
+            return None
+        bound.append(parsed)
+    return endpoint, {
+        'source_total': table.get('source_total'),
+        'pages': bound,
+        'sequences': {
+            sequence for _, sequences in bound for sequence in sequences
+        },
+    }
+
+
 def _observed_grid_inventory(observed_forms):
     """Map each bound grid endpoint to its canonical pages and source total."""
     inventory = {}
     if not isinstance(observed_forms, list):
         return inventory
     for form in observed_forms:
-        if not isinstance(form, dict) or not isinstance(form.get('tables'), list):
+        tables = form.get('tables') if isinstance(form, dict) else None
+        if not isinstance(tables, list):
             continue
-        for table in form['tables']:
-            if not isinstance(table, dict):
+        for table in tables:
+            parsed = _observed_grid_table(table)
+            if parsed is None:
                 continue
-            endpoint = table.get('endpoint')
-            if not isinstance(endpoint, str) or endpoint in inventory:
-                continue
-            pages = table.get('pages')
-            if not isinstance(pages, list) or not pages:
-                continue
-            bound, invalid = [], False
-            for page in pages:
-                request = page.get('request_json') if isinstance(page, dict) else None
-                sequences = page.get('sequences') if isinstance(page, dict) else None
-                if (not isinstance(request, dict) or not isinstance(sequences, list)
-                        or not sequences
-                        or any(type(sequence) is not int or sequence <= 0
-                               for sequence in sequences)):
-                    invalid = True
-                    break
-                bound.append((request, set(sequences)))
-            if not invalid:
-                inventory[endpoint] = {
-                    'source_total': table.get('source_total'),
-                    'pages': bound,
-                    'sequences': {
-                        sequence for _, sequences in bound for sequence in sequences
-                    },
-                }
+            endpoint, info = parsed
+            if endpoint not in inventory:
+                inventory[endpoint] = info
     return inventory
 
 
@@ -74,21 +89,18 @@ def _probe_request_base(request):
     return {key: value for key, value in request.items() if key not in ('First', 'Rows')}
 
 
-def _masa_probe_rejection_admitted(ctx, envelope, observed, exempted):
-    """Return True only for one proven HTTP 200 rejected grid probe."""
+def _probe_rejection_candidate(ctx, info):
     endpoint = ctx.get('url')
-    if not isinstance(endpoint, str) or endpoint not in observed:
-        return False
-    info = observed[endpoint]
     source_total = info.get('source_total')
     request = ctx.get('request_json')
-    if (ctx.get('status') != 200
+    if (not isinstance(endpoint, str)
+            or ctx.get('status') != 200
             or ctx.get('sequence') in info.get('sequences', set())
             or type(source_total) is not int or source_total <= 10
             or not isinstance(request, dict)
             or type(request.get('First')) is not int or request['First'] != 0
             or type(request.get('Rows')) is not int or request['Rows'] != 100):
-        return False
+        return None
     seed_pages = [
         (page_request, sequences)
         for page_request, sequences in info['pages']
@@ -96,11 +108,21 @@ def _masa_probe_rejection_admitted(ctx, envelope, observed, exempted):
             and type(page_request.get('Rows')) is int and page_request['Rows'] == 10)
     ]
     if len(seed_pages) != 1:
-        return False
+        return None
     seed_request, seed_sequences = seed_pages[0]
     if (_probe_request_base(request) != _probe_request_base(seed_request)
             or not seed_sequences or ctx.get('sequence') <= min(seed_sequences)):
+        return None
+    return request
+
+
+def _masa_probe_rejection_admitted(ctx, envelope, observed, exempted):
+    """Return True only for one proven HTTP 200 rejected grid probe."""
+    endpoint = ctx.get('url')
+    info = observed.get(endpoint) if isinstance(endpoint, str) else None
+    if info is None or _probe_rejection_candidate(ctx, info) is None:
         return False
+    source_total = info['source_total']
     declared = _envelope_declared_total(envelope)
     if declared is not None and declared != source_total:
         raise JsonSafetyError('Direct Masa grid probe total contradicts bound seed')

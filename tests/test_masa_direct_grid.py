@@ -331,8 +331,6 @@ class DirectUnifikasiFixture(UnifikasiNativeFixture):
             'unreviewed-query', 'filtered') else None)
 
     def _probe_defect_reply(self, rows, q, total):
-        if q['Rows'] != 100:
-            return None
         if self.direct_defect == 'probe-short':
             return {'IsSuccessful': True, 'Payload': {
                 'Data': rows[:10], 'TotalRecords': total, 'Index': None}}
@@ -399,9 +397,10 @@ class DirectUnifikasiFixture(UnifikasiNativeFixture):
                     return self.json(route, {'IsSuccessful': True, 'Payload': {
                         'Data': sliced[:-1], 'TotalRecords': total, 'Index': None,
                     }})
-                probe_reply = self._probe_defect_reply(rows, q, total)
-                if probe_reply is not None:
-                    return self.json(route, probe_reply)
+                if q['Rows'] == 100:
+                    probe_reply = self._probe_defect_reply(rows, q, total)
+                    if probe_reply is not None:
+                        return self.json(route, probe_reply)
             return self.json(route, {'IsSuccessful': True, 'Payload': {
                 'Data': rows[q['First']:q['First'] + q['Rows']],
                 'TotalRecords': total, 'Index': None,
