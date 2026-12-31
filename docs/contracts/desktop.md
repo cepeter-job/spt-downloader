@@ -301,13 +301,17 @@ writer creates `latest-<scope>.blocked`, and consolidation refuses the stale
 pointer until a later job replaces the pointer and removes the marker.
 Terminal retries are ownership- and generation-bound. Each scope registration
 receives a monotonic generation stored in the pointer, blocked marker, and a
-private generation counter. A delayed retry from an older generation cannot
-replace a newer job's pointer or remove the newer job's blocked marker. Only
-the current generation's owner may repair its own registration, and a newly
-started scope job allocates the next generation and may supersede the previous
-registration. These files contain no taxpayer fields, worker messages, or
-output paths. They are separate from receipts, checkpoints, and published
-outputs.
+private generation counter. The counter is the durable allocation authority:
+if it advances beyond the pointer generation, the reader treats the old pointer
+as stale and refuses it. In a generation-aware scope, a blocked marker without
+a valid positive generation is untrusted and an older retry cannot remove it.
+A delayed retry from an older generation cannot replace a newer job's pointer
+or remove the newer job's blocked marker. Only the current generation's owner
+may repair its own registration, and a newly started scope job allocates the
+next generation and may supersede the previous registration. Scopes with no
+counter and no generation fields retain the older owner-only behavior. These
+files contain no taxpayer fields, worker messages, or output paths. They are
+separate from receipts, checkpoints, and published outputs.
 
 SPT, MPN, and SPT continuation also update private references keyed by taxpayer,
 tax year, and tool. Consolidation checks the latest referenced task monitor

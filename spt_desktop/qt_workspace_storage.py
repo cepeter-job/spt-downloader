@@ -14,7 +14,7 @@ from .interaction import validate_my_cases_result
 from .json_policy import strict_object_pairs
 from .output_windows import DirectoryGuard, locked_file
 from .paths import held_storage_folder, kkp_ews_taxpayer, snapshot_storage_folder
-from .workspace_evidence import task_progress_index
+from .workspace_evidence import task_progress_generation_index, task_progress_index
 
 
 _CASE_CACHE = 'my-cases.json'
@@ -89,6 +89,10 @@ def _registration_record(path):
 
 def _registration_owner(path):
     record = _registration_record(path)
+    return _record_owner(record)
+
+
+def _record_owner(record):
     if record is None:
         return None
     if record is False:
@@ -109,9 +113,8 @@ def _record_generation(record):
     return generation if type(generation) is int and generation >= 1 else 0
 
 
-def _allocate_registration_generation(folder, pointer_name, marker_name):
-    key_name = pointer_name[len('latest-'):] if pointer_name.startswith('latest-') else pointer_name
-    counter = folder / f'generation-{key_name}'
+def _allocate_registration_generation(folder, counter_name, pointer_name, marker_name):
+    counter = folder / counter_name
     current = max(
         _registration_generation(counter),
         _registration_generation(folder / pointer_name),
@@ -120,6 +123,47 @@ def _allocate_registration_generation(folder, pointer_name, marker_name):
     generation = current + 1
     _replace_json(counter, {'schema': 1, 'generation': generation})
     return generation
+
+
+def _legacy_retry_allowed(pointer, marker, job_id):
+    marker_owner = _record_owner(marker)
+    pointer_owner = _record_owner(pointer)
+    if marker_owner not in (None, job_id):
+        return False
+    if pointer_owner not in (None, job_id) and marker_owner != job_id:
+        return False
+    return True
+
+
+def _foreign_marker_allowed(marker, job_id, generation):
+    if not isinstance(marker, dict) or marker.get('job_id') == job_id:
+        return True
+    marker_generation = _record_generation(marker)
+    return 0 < marker_generation < generation
+
+
+def _foreign_pointer_allowed(pointer, job_id, generation):
+    if not isinstance(pointer, dict) or pointer.get('job_id') == job_id:
+        return True
+    return _record_generation(pointer) < generation
+
+
+def _registration_retry_allowed(*, pointer, marker, counter, job_id, generation):
+    counter_generation = _record_generation(counter)
+    if counter is False or (counter is not None and (
+            counter.get('schema') != 1 or counter_generation < 1)):
+        return False
+    pointer_generation = _record_generation(pointer)
+    marker_generation = _record_generation(marker)
+    generation_aware = (
+        counter is not None or pointer_generation > 0 or marker_generation > 0)
+    if not generation_aware:
+        return _legacy_retry_allowed(pointer, marker, job_id)
+    durable_generation = max(counter_generation, pointer_generation, marker_generation)
+    if generation < durable_generation:
+        return False
+    return (_foreign_marker_allowed(marker, job_id, generation)
+            and _foreign_pointer_allowed(pointer, job_id, generation))
 
 
 def _named_account(account):
@@ -214,37 +258,28 @@ class TaskProgress:
 
     def _write_index(self, *, takeover=False):
         npwp, year, inventory_job = self._index_binding
-        path = task_progress_index(self.workspace, npwp, year, 'mpn' if self.tool == 'mpn' else 'spt')
+        progress_tool = 'mpn' if self.tool == 'mpn' else 'spt'
+        path = task_progress_index(self.workspace, npwp, year, progress_tool)
+        counter_path = task_progress_generation_index(self.workspace, npwp, year, progress_tool)
         blocked = path.with_suffix('.blocked')
         try:
             with _private_folder(self.workspace, 'task-progress', create=True) as folder:
                 pointer = folder / path.name
                 marker = folder / blocked.name
+                counter = folder / counter_path.name
                 if takeover:
                     self._generation = _allocate_registration_generation(
-                        folder, path.name, blocked.name)
+                        folder, counter.name, path.name, blocked.name)
                 else:
-                    pointer_record = _registration_record(pointer)
-                    marker_record = _registration_record(marker)
-                    pointer_generation = _record_generation(pointer_record)
-                    marker_generation = _record_generation(marker_record)
-                    current_generation = max(pointer_generation, marker_generation)
-                    if self._generation < current_generation:
+                    allowed = _registration_retry_allowed(
+                        pointer=_registration_record(pointer),
+                        marker=_registration_record(marker),
+                        counter=_registration_record(counter),
+                        job_id=self.job_id,
+                        generation=self._generation,
+                    )
+                    if not allowed:
                         return False
-                    if self._generation > 0:
-                        for record in (pointer_record, marker_record):
-                            if (isinstance(record, dict)
-                                    and record.get('generation') == self._generation
-                                    and record.get('job_id') != self.job_id):
-                                return False
-                    else:
-                        marker_owner = _registration_owner(marker)
-                        pointer_owner = _registration_owner(pointer)
-                        if marker_owner not in (None, self.job_id):
-                            return False
-                        if (pointer_owner not in (None, self.job_id)
-                                and marker_owner != self.job_id):
-                            return False
                 _replace_json(folder / path.name,
                               {'job_id': self.job_id, 'inventory_job': inventory_job,
                                'generation': self._generation})

@@ -18,9 +18,19 @@ _EVIDENCE_BYTES_LIMIT = 64 * 1024 * 1024
 _JOB_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 
 
-def task_progress_index(workspace, npwp, year, tool):
+def _task_progress_key(npwp, year, tool):
     key = hashlib.sha256(f'{npwp}:{year}:{tool}'.encode()).hexdigest()
+    return key
+
+
+def task_progress_index(workspace, npwp, year, tool):
+    key = _task_progress_key(npwp, year, tool)
     return Path(workspace) / 'task-progress' / f'latest-{key}.json'
+
+
+def task_progress_generation_index(workspace, npwp, year, tool):
+    key = _task_progress_key(npwp, year, tool)
+    return Path(workspace) / 'task-progress' / f'generation-{key}.json'
 
 
 def _progress_json(stack, path):
@@ -35,9 +45,31 @@ def _progress_json(stack, path):
     return value
 
 
+def _pointer_generation(index):
+    generation = index.get('generation', 0)
+    if generation is None:
+        generation = 0
+    if type(generation) is not int or generation < 0:
+        raise ValueError('Invalid scoped task generation')
+    return generation
+
+
+def _counter_generation(stack, path):
+    try:
+        counter = _progress_json(stack, path)
+    except FileNotFoundError:
+        return 0
+    if (counter.get('schema') != 1
+            or type(counter.get('generation')) is not int
+            or counter['generation'] < 1):
+        raise ValueError('Invalid scoped task generation counter')
+    return counter['generation']
+
+
 def completed_download_monitor(workspace, npwp, year, tool):
     """Return the inventory job referenced by a complete monitor, or None if absent."""
     index_path = task_progress_index(workspace, npwp, year, tool)
+    generation_path = task_progress_generation_index(workspace, npwp, year, tool)
     if index_path.with_suffix('.blocked').exists():
         raise ValueError('Scoped task monitor registration is incomplete')
     with ExitStack() as stack:
@@ -49,6 +81,10 @@ def completed_download_monitor(workspace, npwp, year, tool):
         if not all(isinstance(value, str) and _JOB_ID.fullmatch(value) for value in identifiers):
             raise ValueError('Invalid scoped task progress reference')
         identifier, inventory_job = identifiers
+        pointer_generation = _pointer_generation(index)
+        counter_generation = _counter_generation(stack, generation_path)
+        if counter_generation > pointer_generation:
+            raise ValueError('Scoped task monitor registration is stale')
         try:
             snapshot = _progress_json(stack, index_path.with_name(f'{identifier}.json'))
         except FileNotFoundError:
