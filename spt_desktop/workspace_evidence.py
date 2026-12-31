@@ -73,16 +73,18 @@ def completed_download_monitor(workspace, npwp, year, tool):
     if index_path.with_suffix('.blocked').exists():
         raise ValueError('Scoped task monitor registration is incomplete')
     with ExitStack() as stack:
+        counter_generation = _counter_generation(stack, generation_path)
         try:
             index = _progress_json(stack, index_path)
         except FileNotFoundError:
+            if counter_generation:
+                raise ValueError('Scoped task monitor registration is incomplete')
             return None
         identifiers = (index.get('job_id'), index.get('inventory_job'))
         if not all(isinstance(value, str) and _JOB_ID.fullmatch(value) for value in identifiers):
             raise ValueError('Invalid scoped task progress reference')
         identifier, inventory_job = identifiers
         pointer_generation = _pointer_generation(index)
-        counter_generation = _counter_generation(stack, generation_path)
         if counter_generation > pointer_generation:
             raise ValueError('Scoped task monitor registration is stale')
         try:

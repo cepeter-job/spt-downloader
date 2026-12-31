@@ -136,22 +136,24 @@ def _legacy_retry_allowed(pointer, marker, job_id):
 
 
 def _foreign_marker_allowed(marker, job_id, generation):
-    if not isinstance(marker, dict) or marker.get('job_id') == job_id:
+    if marker is None or marker.get('job_id') == job_id:
         return True
     marker_generation = _record_generation(marker)
     return 0 < marker_generation < generation
 
 
 def _foreign_pointer_allowed(pointer, job_id, generation):
-    if not isinstance(pointer, dict) or pointer.get('job_id') == job_id:
+    if pointer is None or pointer.get('job_id') == job_id:
         return True
     return _record_generation(pointer) < generation
 
 
 def _registration_retry_allowed(*, pointer, marker, counter, job_id, generation):
+    if pointer is False or marker is False or counter is False:
+        return False
     counter_generation = _record_generation(counter)
-    if counter is False or (counter is not None and (
-            counter.get('schema') != 1 or counter_generation < 1)):
+    if counter is not None and (
+            counter.get('schema') != 1 or counter_generation < 1):
         return False
     pointer_generation = _record_generation(pointer)
     marker_generation = _record_generation(marker)

@@ -302,9 +302,11 @@ pointer until a later job replaces the pointer and removes the marker.
 Terminal retries are ownership- and generation-bound. Each scope registration
 receives a monotonic generation stored in the pointer, blocked marker, and a
 private generation counter. The counter is the durable allocation authority:
-if it advances beyond the pointer generation, the reader treats the old pointer
-as stale and refuses it. In a generation-aware scope, a blocked marker without
-a valid positive generation is untrusted and an older retry cannot remove it.
+if it exists but the pointer is missing, invalid, or behind its generation, the
+reader refuses the registration. An unreadable or malformed counter, pointer,
+or blocked marker fails closed; only an absent record means absent. In a
+generation-aware scope, a blocked marker without a valid positive generation is
+untrusted and an older retry cannot remove it.
 A delayed retry from an older generation cannot replace a newer job's pointer
 or remove the newer job's blocked marker. Only the current generation's owner
 may repair its own registration, and a newly started scope job allocates the
