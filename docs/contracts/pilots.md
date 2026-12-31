@@ -109,7 +109,14 @@ private custody and fall back to the seed-size plan. Non-200 or missing
 packet refuses direct acquisition for whole-record fallback; 401/403,
 declared valid total contradiction even with unsupported shape, and byte
 mismatch are fatal. Exclude ignored seed/probe sequences from canonical
-pages and projection; reject duplicate or unexpected extras. Historical
+pages and projection; reject duplicate or unexpected extras. Adapter replay
+compares valid declared totals across canonical and ignored same-base packets
+regardless of order or unsupported `Data` shape; disagreement is fatal. A
+canonical `Rows=100` plan accepts a smaller ignored seed only when it is
+successful, full, offset-zero, has total greater than seed size, and matches
+canonical page zero with exact recursive type/lexical prefix. Smaller canonical
+pages accept an ignored `Rows=100` probe only when a full offset-zero
+multi-page seed was possible; rejected-probe prefix is not required. Historical
 10/50 proofs remain readable; no new public output metadata fields.
 Limit each form to 120 s shared across its online grids, 8 s/request,
 4 MiB response, existing attempt limits and min(max_pages,1000).

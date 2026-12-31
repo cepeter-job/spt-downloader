@@ -1877,31 +1877,35 @@ def _corporate_ignored_alternatives(endpoint, request, selected, record):
     return tuple(result)
 
 
-def _corporate_ignored_allowlist(observed_forms, selected, record):
-    allowed = {}
+def _corporate_ignored_declarations(observed_forms):
     for form in observed_forms:
         for state in form.get('grids', []) or []:
-            endpoint = state.get('endpoint')
             for declaration in state.get('pages', []) or []:
                 request = declaration.get('request_json') if isinstance(declaration, dict) else None
-                for query in _corporate_ignored_alternatives(
-                        endpoint, request, selected, record):
-                    key = (endpoint, _corporate_request_key(query))
-                    base = (endpoint, _corporate_request_key(
-                        {name: value for name, value in query.items()
-                         if name not in ('First', 'Rows')}))
-                    allowed[key] = base
+                yield state.get('endpoint'), request
         for state in form.get('responses', []) or []:
-            endpoint = state.get('endpoint')
             for request in state.get('requests', []) or []:
-                for query in _corporate_ignored_alternatives(
-                        endpoint, request, selected, record):
-                    key = (endpoint, _corporate_request_key(query))
-                    base = (endpoint, _corporate_request_key(
-                        {name: value for name, value in query.items()
-                         if name not in ('First', 'Rows')}))
-                    allowed[key] = base
-    return allowed
+                yield state.get('endpoint'), request
+
+
+def _corporate_grid_base_key(endpoint, request):
+    return (endpoint, _corporate_request_key(
+        {name: value for name, value in request.items()
+         if name not in ('First', 'Rows')}))
+
+
+def _corporate_ignored_key(endpoint, query):
+    return (endpoint, _corporate_request_key(query)), _corporate_grid_base_key(endpoint, query)
+
+
+def _corporate_ignored_allowlist(observed_forms, selected, record):
+    allowed = {}
+    for endpoint, request in _corporate_ignored_declarations(observed_forms):
+        for query in _corporate_ignored_alternatives(
+                endpoint, request, selected, record):
+            key, base = _corporate_ignored_key(endpoint, query)
+            allowed[key] = base
+    return allowed, frozenset(allowed.values())
 
 
 def _corporate_take_ignored(base, consumed, ctx):
@@ -1909,6 +1913,131 @@ def _corporate_take_ignored(base, consumed, ctx):
         return False
     consumed.add(base)
     return True
+
+
+def _corporate_declared_total(payload):
+    if not isinstance(payload, dict) or 'TotalRecords' not in payload:
+        return None
+    try:
+        return _corporate_integer(payload['TotalRecords'])
+    except JsonSafetyError:
+        return None
+
+
+def _corporate_track_grid_total(grid_totals, base, payload):
+    total = _corporate_declared_total(payload)
+    if total is None:
+        return
+    previous = grid_totals.setdefault(base, total)
+    if previous != total:
+        raise JsonSafetyError('Corporate grid declared counts disagree across page sizes')
+
+
+def _corporate_track_reviewed_packet(grid_totals, canonical_pages, bases,
+                                     ctx, request, payload, binding, success):
+    if not isinstance(request, dict):
+        return
+    base = _corporate_grid_base_key(ctx['url'], request)
+    if base not in bases:
+        return
+    _corporate_track_grid_total(grid_totals, base, payload)
+    if (success and binding is not None
+            and binding[0]['kind'] in ('grids', 'responses')
+            and binding[0]['endpoint'] == ctx['url']):
+        canonical_pages.setdefault(base, []).append(
+            {'request': request, 'payload': payload})
+
+
+def _corporate_note_ignored_probe(probes, base, endpoint, request, payload, success):
+    probes.append({'base': base, 'endpoint': endpoint, 'request': request,
+                   'payload': payload, 'success': success})
+
+
+def _corporate_grid_exact_value(left, right):
+    if type(left) is dict and type(right) is dict:
+        return (left.keys() == right.keys()
+                and all(_corporate_grid_exact_value(left[key], right[key]) for key in left))
+    if type(left) is list and type(right) is list:
+        return (len(left) == len(right)
+                and all(_corporate_grid_exact_value(a, b) for a, b in zip(left, right)))
+    return type(left) is type(right) and left == right
+
+
+def _corporate_grid_prefix_match(rows, prefix):
+    return (isinstance(rows, list) and isinstance(prefix, list)
+            and len(rows) >= len(prefix)
+            and all(_corporate_grid_exact_value(rows[index], prefix[index])
+                    for index in range(len(prefix))))
+
+
+def _corporate_canonical_zero(pages, rows=None):
+    matches = [page for page in pages
+               if isinstance(page.get('request'), dict)
+               and page['request'].get('First') == 0
+               and (rows is None or page['request'].get('Rows') == rows)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _corporate_canonical_size(pages):
+    requests = [page['request'] for page in pages if isinstance(page.get('request'), dict)]
+    sizes = {request.get('Rows') for request in requests}
+    if len(requests) != len(pages) or len(sizes) != 1:
+        return None
+    size = next(iter(sizes))
+    return size if type(size) is int and size > 0 else None
+
+
+def _corporate_adopted_seed_valid(probe, pages, seed_size):
+    canonical_size = _corporate_canonical_size(pages)
+    if probe['success'] is not True or canonical_size != 100:
+        return False
+    seed_payload = probe['payload']
+    total = _corporate_declared_total(seed_payload)
+    if total is None or total <= seed_size:
+        return False
+    seed_data = seed_payload.get('Data') if isinstance(seed_payload, dict) else None
+    if not isinstance(seed_data, list) or len(seed_data) != seed_size:
+        return False
+    zero = _corporate_canonical_zero(pages, 100)
+    if zero is None or _corporate_declared_total(zero['payload']) != total:
+        return False
+    canonical_data = zero['payload'].get('Data') if isinstance(zero['payload'], dict) else None
+    return _corporate_grid_prefix_match(canonical_data, seed_data)
+
+
+def _corporate_rejected_probe_valid(pages):
+    canonical_size = _corporate_canonical_size(pages)
+    if canonical_size is None or not 0 < canonical_size < 100:
+        return False
+    zero = _corporate_canonical_zero(pages, canonical_size)
+    if zero is None:
+        return False
+    total = _corporate_declared_total(zero['payload'])
+    if total is None or total <= canonical_size:
+        return False
+    data = zero['payload'].get('Data') if isinstance(zero['payload'], dict) else None
+    return isinstance(data, list) and len(data) == canonical_size
+
+
+def _corporate_ignored_probe_valid(probe, pages):
+    request = probe['request']
+    if not isinstance(request, dict):
+        return False
+    size = request.get('Rows')
+    if type(size) is not int or request.get('First') != 0:
+        return False
+    if size == 100:
+        return _corporate_rejected_probe_valid(pages)
+    if not 0 < size < 100:
+        return False
+    return _corporate_adopted_seed_valid(probe, pages, size)
+
+
+def _corporate_validate_ignored_probes(probes, canonical_pages, reasons):
+    for probe in probes:
+        if not _corporate_ignored_probe_valid(
+                probe, canonical_pages.get(probe['base'], [])):
+            reasons.append('unbound_corporate_source_response')
 
 
 def _corporate_check_l4_footer(payload, primary_source):
@@ -1935,6 +2064,26 @@ def _corporate_check_l4_footer(payload, primary_source):
         raise _UnsupportedMetadata('unverified_corporate_l4_footer') from None
 
 
+def _corporate_take_reference_packet(payload, success, is_country, event,
+                                     reference_kinds, reference_packets, country_packets):
+    if isinstance(payload, list):
+        for catalog in payload:
+            if not isinstance(catalog, dict):
+                continue
+            entries = catalog.get('Details')
+            for value in [catalog, *(entries if isinstance(entries, list) else [])]:
+                if isinstance(value, dict) and 'language' in value and value['language'] != 'id-ID':
+                    raise JsonSafetyError('Corporate country locale contradicts observed source')
+    if len(reference_kinds) == 1:
+        event['reference_catalog'] = reference_kinds[0]
+    else:
+        event['reference_catalogs'] = list(reference_kinds)
+    packet = {'payload': payload, 'event': event, 'successful': success}
+    reference_packets[event['sequence']] = packet
+    if is_country:
+        country_packets[event['sequence']] = packet
+
+
 def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                            accept_financial_statement=None) -> dict:
     """Pure, source-bound corporate evidence; coverage never grants PDF/run COMPLETE.
@@ -1955,8 +2104,10 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
     primary_source, country_packets, reference_packets, auxiliary_packets = None, {}, {}, {}
     financial_statement = None
     grid_packets = {}
-    ignored_allowlist = _corporate_ignored_allowlist(observed_forms, selected, record)
+    ignored_allowlist, reviewed_bases = _corporate_ignored_allowlist(
+        observed_forms, selected, record)
     ignored_consumed = set()
+    ignored_probes, canonical_reviewed_pages, grid_base_totals = [], {}, {}
     supported_tax = record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan'
     _corporate_initial_reasons(reasons, supported_tax, selected, observed_forms, paths, primary)
     for item in bodies:
@@ -1975,6 +2126,9 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
          reference_kinds, is_auxiliary) = _corporate_packet_identity(
             ctx, payload, success, selected, primary, request_bindings, snapshots)
         ignored_base = ignored_allowlist.get(key)
+        _corporate_track_reviewed_packet(
+            grid_base_totals, canonical_reviewed_pages, reviewed_bases,
+            ctx, request, payload, binding, success)
         _corporate_check_query_snapshot(ctx, payload, success, request, selected, query_counts)
         _corporate_check_catalog_snapshots(ctx, payload, success, reference_kinds, catalog_snapshots)
         try:
@@ -1988,22 +2142,9 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
                 # Even an unused naturally observed catalog keeps all generic
                 # packet/clock/snapshot/privacy checks. Its presence must not
                 # change old L7/evidence-leaf coverage into an unbound response.
-                if isinstance(payload, list):
-                    for catalog in payload:
-                        if not isinstance(catalog, dict):
-                            continue
-                        entries = catalog.get('Details')
-                        for value in [catalog, *(entries if isinstance(entries, list) else [])]:
-                            if isinstance(value, dict) and 'language' in value and value['language'] != 'id-ID':
-                                raise JsonSafetyError('Corporate country locale contradicts observed source')
-                if len(reference_kinds) == 1:
-                    event['reference_catalog'] = reference_kinds[0]
-                else:
-                    event['reference_catalogs'] = list(reference_kinds)
-                packet = {'payload': payload, 'event': event, 'successful': success}
-                reference_packets[event['sequence']] = packet
-                if is_country:
-                    country_packets[event['sequence']] = packet
+                _corporate_take_reference_packet(
+                    payload, success, is_country, event, reference_kinds,
+                    reference_packets, country_packets)
             elif is_primary:
                 if not success:
                     reasons.append('failed_corporate_primary_response')
@@ -2071,6 +2212,8 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
             elif ignored_base is not None:
                 if not _corporate_take_ignored(ignored_base, ignored_consumed, ctx):
                     raise _UnsupportedMetadata('unbound_corporate_source_response')
+                _corporate_note_ignored_probe(
+                    ignored_probes, ignored_base, ctx['url'], request, payload, success)
             elif (ctx['url'] == CORPORATE_TIN_LOOKUP_URL and ctx['method'] == 'POST' and ctx['status'] == 400
                   and isinstance(envelope, dict) and envelope.get('IsSuccessful') is False
                   and 'Payload' in envelope and payload is None):
@@ -2091,6 +2234,8 @@ def adapt_corporate_detail(bodies, record: dict, scope, observed_forms: list, *,
             reasons.append(str(error))
         # Do not retain collector wrapper dictionaries across iterator advances.
         del item
+    _corporate_validate_ignored_probes(
+        ignored_probes, canonical_reviewed_pages, reasons)
     if primary_hash is None:
         reasons.append('missing_corporate_primary_response')
     _corporate_grid_coverage(grids, coverage, reasons)

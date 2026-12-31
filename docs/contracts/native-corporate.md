@@ -168,7 +168,17 @@ canonical pages and responses; the adapter derives a strict same-base
 `First=0` alternate query from canonical declarations, accepts at most one
 ignored packet per endpoint/base only when canonical size 100 allows a smaller
 reviewed size or canonical size below 100 allows 100, keeps it only in
-provenance events, and refuses duplicate, unexpected or ambiguous extras.
+provenance events, and refuses duplicate, unexpected or ambiguous extras. On
+replay, valid declared totals for canonical and ignored packets sharing an
+endpoint and exact base query (including L9 `GroupType`, excluding `First` and
+`Rows`) must agree regardless of arrival order or unsupported `Data` shape;
+disagreement is fatal. For canonical `Rows=100`, a smaller ignored seed must be
+successful, full, offset-zero, have `TotalRecords > Rows`, and match canonical
+page zero with the same recursive scalar type and lexical prefix. For canonical
+sizes below 100, an ignored `Rows=100` probe is admitted only when the canonical
+offset-zero seed was a full multi-page seed; a legitimately rejected probe need
+not match the seed prefix and stays excluded from projection. Historical 10/50
+captures without an extra packet remain readable.
 No new production pagination defaults or public output metadata fields follow.
 Masa and other non-L3-B JSON grids keep their own reviewed probe policies.
 Tail pages carry 50-250 ms of jitter, and after five measured

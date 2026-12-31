@@ -2491,6 +2491,61 @@ def _reviewed_grid_progress_or_stop(capture, check_cancel, deadline, label, page
     return True
 
 
+def _reviewed_grid_reply_ok(capture, reply, bound, check_cancel):
+    capture._cancel(check_cancel)
+    if isinstance(reply, dict) and reply.get('status') in (401, 403):
+        capture._reason('authorization-rejected')
+        return False
+    return (bound() and isinstance(reply, dict) and reply.get('status') == 200
+            and isinstance(reply.get('raw'), str))
+
+
+def _reviewed_grid_send_page(capture, endpoint, query, total, *, js, spec, bound,
+                             deadline, check_cancel, after):
+    from coretax_portal_request import CORETAX_SESSION_PREFIX
+
+    if not bound():
+        return False
+    remaining = int((deadline - time.monotonic()) * 1000)
+    if remaining <= 0:
+        return False
+    reply = capture._component_document.evaluate(js, {**spec, 'origin': ORIGIN,
+        'method': 'POST', 'path': urlparse(endpoint).path, 'body': query,
+        'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
+        'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
+    if not _reviewed_grid_reply_ok(capture, reply, bound, check_cancel):
+        return False
+    packet = capture._l3b_take_packet(endpoint, query, 'POST',
+        min(deadline, time.monotonic() + 8), check_cancel, after=after)
+    if packet is None:
+        return False
+    if packet != reply['raw'].encode('utf-8'):
+        raise JsonSafetyError('Direct grid response contradicts original bytes')
+    _reviewed_grid_page_total(endpoint, query, packet, total)
+    return True
+
+
+def _reviewed_grid_send_plan(capture, endpoint, queries, first_captured, total, *,
+                             js, spec, bound, deadline, check_cancel, progress_label):
+    pages = 1
+    if not _reviewed_grid_progress_or_stop(
+            capture, check_cancel, deadline, progress_label, pages, len(queries)):
+        return False, pages
+    for query in queries:
+        if query == first_captured:
+            continue  # Retain original seed exactly once, even when it was the last page.
+        before = capture._seen
+        if not _reviewed_grid_send_page(
+                capture, endpoint, query, total, js=js, spec=spec, bound=bound,
+                deadline=deadline, check_cancel=check_cancel, after=before):
+            return False, pages
+        pages += 1
+        if not _reviewed_grid_progress_or_stop(
+                capture, check_cancel, deadline, progress_label, pages, len(queries)):
+            return False, pages
+    return True, pages
+
+
 def _reviewed_grid_page_total(endpoint, q, raw, expected=None):
     from coretax_corporate_projection import _active_grid_payload
     from coretax_json import CORPORATE_L10A_GRID_URL, _UnsupportedMetadata, _corporate_integer
@@ -2574,7 +2629,7 @@ def _reviewed_grid_probe_query(endpoint, seed, record_id, total, scope):
     try:
         if endpoint == CORPORATE_L4_GRID_URL:
             from coretax_corporate_projection_l4 import _l4_reviewed_query
-            period = '0112' + scope[1]
+            period = _reviewed_l4_period(scope)
             accepted = _l4_reviewed_query(seed, record_id, 0, period)
             return _l4_reviewed_query(
                 {**accepted, 'First': 0, 'Rows': 100}, record_id, 0, period)
@@ -2586,6 +2641,15 @@ def _reviewed_grid_probe_query(endpoint, seed, record_id, total, scope):
             reason='unsupported_direct_grid_query')
     except _UnsupportedMetadata:
         return None
+
+
+def _reviewed_l4_period(scope):
+    from coretax_json import _UnsupportedMetadata
+
+    year = scope[1] if isinstance(scope, (list, tuple)) and len(scope) >= 2 else None
+    if type(year) is not str or not re.fullmatch(r'[0-9]{4}', year) or year == '0000':
+        raise _UnsupportedMetadata('unsupported_corporate_l4_transport_period')
+    return '0112' + year
 
 
 def _reviewed_grid_probe_matches(probe_raw, seed_raw, probe_query, total, endpoint):
@@ -2748,7 +2812,7 @@ class _ReviewedGridMixin:
 
         from coretax_json import CORPORATE_L10A_GRID_URL, CORPORATE_L4_GRID_URL, _UnsupportedMetadata
         from coretax_l3b_native import _reviewed_url
-        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST
 
         roles = _reviewed_grid_roles()
         role = roles.get(endpoint)
@@ -2813,7 +2877,8 @@ class _ReviewedGridMixin:
             if endpoint == CORPORATE_L4_GRID_URL:
                 # _reviewed_url already proved an exact annual period.
                 from coretax_corporate_projection_l4 import _l4_reviewed_query
-                seed = _l4_reviewed_query(query, self.record_id, query.get('First'), '0112' + scope[1])
+                seed = _l4_reviewed_query(
+                    query, self.record_id, query.get('First'), _reviewed_l4_period(scope))
             else:
                 from coretax_corporate_projection import _reviewed_unfiltered_grid_query
                 seed = _reviewed_unfiltered_grid_query(query, self.record_id, query.get('First'),
@@ -2842,40 +2907,12 @@ class _ReviewedGridMixin:
             if prepared is None:
                 return False
             first_captured, queries, expected = prepared
-            pages = 1
-            if not _reviewed_grid_progress_or_stop(
-                    self, check_cancel, deadline, progress_label, pages, len(queries)):
+            complete_plan, pages = _reviewed_grid_send_plan(
+                self, endpoint, queries, first_captured, total, js=js, spec=spec,
+                bound=bound, deadline=deadline, check_cancel=check_cancel,
+                progress_label=progress_label)
+            if not complete_plan:
                 return False
-            for q in queries:
-                if q == first_captured:
-                    continue  # Retain original seed exactly once, even when it was the last page.
-                if not bound():
-                    return False
-                before = self._seen
-                remaining = int((deadline-time.monotonic())*1000)
-                if remaining <= 0:
-                    return False
-                reply = self._component_document.evaluate(js, {**spec, 'origin': ORIGIN,
-                    'method': 'POST', 'path': urlparse(endpoint).path, 'body': q,
-                    'rawResponse': True, 'tokenPrefix': CORETAX_SESSION_PREFIX,
-                    'timeoutMs': min(8000, remaining), 'maxChars': 4*1024*1024})
-                self._cancel(check_cancel)
-                if isinstance(reply, dict) and reply.get('status') in (401, 403):
-                    self._reason('authorization-rejected')
-                    return False
-                if (not bound() or not isinstance(reply, dict) or reply.get('status') != 200
-                        or not isinstance(reply.get('raw'), str)):
-                    return False
-                packet = take(q, before)
-                if packet is None:
-                    return False
-                if packet != reply['raw'].encode('utf-8'):
-                    raise JsonSafetyError('Direct grid response contradicts original bytes')
-                _reviewed_grid_page_total(endpoint, q, packet, total)
-                pages += 1
-                if not _reviewed_grid_progress_or_stop(
-                        self, check_cancel, deadline, progress_label, pages, len(queries)):
-                    return False
             if not bound() or self.observe_component_lifetime(check_cancel=check_cancel) is None or not bound():
                 return False
             # No unplanned request or unexplained duplicate earns a binding.
