@@ -360,6 +360,105 @@ def test_delayed_terminal_retry_cannot_clear_newer_blocked_marker(tmp_path, monk
         completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
 
 
+def test_older_marker_owner_cannot_override_newer_pointer(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from spt_desktop import qt_workspace_storage
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    blocked = index.with_suffix('.blocked')
+    real_replace = qt_workspace_storage._replace_json
+    locks = {'old_pointer': True, 'marker': False}
+
+    def fail_locked_replace(path, data):
+        if (path.name.startswith('latest-') and path.suffix == '.json'
+                and data.get('job_id') == 'old-generation' and locks['old_pointer']):
+            raise PermissionError('old pointer is locked')
+        if path.name.endswith('.blocked') and locks['marker']:
+            raise PermissionError('marker is locked')
+        return real_replace(path, data)
+
+    real_unlink = Path.unlink
+
+    def fail_locked_unlink(path, *args, **kwargs):
+        if path.name.endswith('.blocked') and locks['marker']:
+            raise PermissionError('marker deletion is locked')
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(qt_workspace_storage, '_replace_json', fail_locked_replace)
+    monkeypatch.setattr(Path, 'unlink', fail_locked_unlink)
+
+    old = TaskProgress(tmp_path, 'old-generation', 'mpn', scope=(NPWP, YEAR))
+    assert json.loads(blocked.read_text(encoding='utf-8'))['job_id'] == 'old-generation'
+    old_write = old._write
+
+    def deny_old_terminal(snapshot):
+        if snapshot['status'] == 'COMPLETE':
+            raise PermissionError('old terminal is locked')
+        return old_write(snapshot)
+
+    monkeypatch.setattr(old, '_write', deny_old_terminal)
+    assert old.finish('COMPLETE', 100) is True
+
+    locks['marker'] = True
+    new = TaskProgress(tmp_path, 'new-pointer', 'mpn', scope=(NPWP, YEAR))
+    assert new.finish('PARTIAL', 50) is False
+    assert json.loads(index.read_text(encoding='utf-8'))['job_id'] == 'new-pointer'
+    assert json.loads(blocked.read_text(encoding='utf-8'))['job_id'] == 'old-generation'
+
+    locks['old_pointer'] = False
+    locks['marker'] = False
+    monkeypatch.setattr(old, '_write', old_write)
+    assert old.retry_terminal() is False
+
+    pointer = json.loads(index.read_text(encoding='utf-8'))
+    marker = json.loads(blocked.read_text(encoding='utf-8'))
+    assert pointer['job_id'] == 'new-pointer'
+    assert marker['job_id'] == 'old-generation'
+    with pytest.raises(ValueError, match='registration is incomplete'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
+
+
+def test_newer_blocked_job_retry_repairs_its_own_registration(tmp_path, monkeypatch):
+    from spt_desktop import qt_workspace_storage
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    blocked = index.with_suffix('.blocked')
+    real_replace = qt_workspace_storage._replace_json
+    lock_pointer = {'on': True}
+
+    def fail_pointer(path, data):
+        if (lock_pointer['on'] and path.name.startswith('latest-')
+                and path.suffix == '.json'):
+            raise PermissionError('pointer is locked')
+        return real_replace(path, data)
+
+    monkeypatch.setattr(qt_workspace_storage, '_replace_json', fail_pointer)
+    job = TaskProgress(tmp_path, 'new-blocked-owner', 'mpn', scope=(NPWP, YEAR))
+    assert blocked.is_file()
+    job_write = job._write
+
+    def deny_terminal(snapshot):
+        if snapshot['status'] == 'COMPLETE':
+            raise PermissionError('terminal is locked')
+        return job_write(snapshot)
+
+    monkeypatch.setattr(job, '_write', deny_terminal)
+    assert job.finish('COMPLETE', 100) is True
+
+    lock_pointer['on'] = False
+    monkeypatch.setattr(job, '_write', job_write)
+    assert job.retry_terminal() is False
+
+    assert not blocked.exists()
+    assert json.loads(index.read_text(encoding='utf-8'))['job_id'] == 'new-blocked-owner'
+    assert completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn') == 'new-blocked-owner'
+
+
 def test_receipt_proves_only_selected_spt_and_mpn_proof_is_scope_bound(scope, monkeypatch):
     write_resume(scope / 'resume.xlsx')
     historical = scope / '20250101-120000-000000-synthetic'
