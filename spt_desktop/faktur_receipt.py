@@ -204,10 +204,11 @@ def _validate_workbook_header(header, required_keys):
     if not required_keys:
         if len(header_values) != 6:
             raise FakturReceiptError('Empty Faktur workbook cannot carry source columns')
-        return
+        return {}
     missing = required_keys.difference(header_values)
     if missing:
         raise FakturReceiptError('Faktur workbook is missing a required join key')
+    return {name: index for index, name in enumerate(header_values)}
 
 
 def _validate_source_filename(name, column_kind, year, month, role):
@@ -250,11 +251,43 @@ def _validate_row_audit_filenames(faktur_name, detail_name, entry, year, month, 
             raise FakturReceiptError('Faktur workbook detail CSV does not match its audit row')
 
 
-def _validate_data_row(values, sheet_role, year, entries):
-    if not values or all(value in (None, '') for value in values):
+def _join_key_cell(cells, header_index, key):
+    index = header_index.get(key)
+    if index is None or index >= len(cells):
+        raise FakturReceiptError('Faktur workbook join-key cell is missing')
+    return cells[index]
+
+
+def _literal_join_key(cell):
+    if cell.value is None or cell.value == '':
+        return ''
+    if cell.data_type != 's' or not isinstance(cell.value, str):
+        raise FakturReceiptError('Faktur workbook join key must be a literal text value')
+    return cell.value
+
+
+def _validate_cocok_join_keys(cells, header_index, match_status):
+    if match_status != 'Cocok':
         return
-    if len(values) < 6:
+    invoice_key = _literal_join_key(
+        _join_key_cell(cells, header_index, 'TAX_INVOICE_NUMBER'))
+    detail_key = _literal_join_key(
+        _join_key_cell(cells, header_index, 'NO_FAKTUR'))
+    if not invoice_key or not detail_key or invoice_key != detail_key:
+        raise FakturReceiptError('Matched Faktur workbook row has inconsistent join keys')
+
+
+def _validate_data_row(cells, sheet_role, year, entries, header_index):
+    if not cells:
+        return
+    values = tuple(cell.value for cell in cells)
+    if all(value in (None, '') for value in values):
+        return
+    if len(cells) < 6:
         raise FakturReceiptError('Faktur workbook row is too short')
+    for cell in cells:
+        if cell.value is not None and cell.data_type not in ('s', 'n', 'd'):
+            raise FakturReceiptError('Faktur workbook contains a formula or unsupported cell value')
     row_year, month, role, match_status, faktur_file, detail_file = values[:6]
     if str(row_year) != str(year) or not _MONTH.fullmatch(str(month)) or role != sheet_role:
         raise FakturReceiptError('Faktur workbook row scope is inconsistent')
@@ -271,20 +304,22 @@ def _validate_data_row(values, sheet_role, year, entries):
     _validate_row_file_presence(match_status, faktur_name, detail_name)
     _validate_row_audit_filenames(
         faktur_name, detail_name, entry, year, month, role)
+    _validate_cocok_join_keys(cells, header_index, match_status)
 
 
 def _verify_workbook_sheet(sheet, sheet_name, role, year, entries, required_keys):
-    rows = sheet.iter_rows(min_row=1, values_only=True)
+    rows = sheet.iter_rows(min_row=1)
     try:
         title = next(rows)
         header = next(rows)
     except StopIteration as error:
         raise FakturReceiptError('Faktur workbook header is missing') from error
-    if not title or title[0] != sheet_name:
+    if not title or title[0].value != sheet_name:
         raise FakturReceiptError('Faktur workbook title is invalid')
-    _validate_workbook_header(header, required_keys)
+    header_index = _validate_workbook_header(
+        tuple(cell.value for cell in header), required_keys)
     for row in rows:
-        _validate_data_row(row, role, year, entries)
+        _validate_data_row(row, role, year, entries, header_index)
 
 
 def _verify_workbook_stream(stream, year, entries):

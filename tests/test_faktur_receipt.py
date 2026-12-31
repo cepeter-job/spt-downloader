@@ -86,16 +86,17 @@ def _write_csv(path, columns, rows):
         writer.writerows(rows)
 
 
-def write_real_csv_pair(folder, month, role, *, row_count=1):
+def write_real_csv_pair(folder, month, role, *, row_count=1, number=None):
     invoice_name = _csv_name(month, role, 'Faktur')
     detail_name = _csv_name(month, role, 'Detail')
     role_code = {'Penjual': 'S', 'Pembeli': 'B'}[role]
     invoice_rows = []
     detail_rows = []
     for index in range(row_count):
-        number = f'{YEAR}{month:02d}{role_code}{index + 1:07d}'
-        invoice_rows.append([number, *[f'F{column:02d}-{index}' for column in range(22)]])
-        detail_rows.append([number, *[f'D{column:02d}-{index}' for column in range(15)]])
+        pair_number = number if number is not None else (
+            f'{YEAR}{month:02d}{role_code}{index + 1:07d}')
+        invoice_rows.append([pair_number, *[f'F{column:02d}-{index}' for column in range(22)]])
+        detail_rows.append([pair_number, *[f'D{column:02d}-{index}' for column in range(15)]])
     _write_csv(folder / invoice_name, FAKTUR_CSV_COLUMNS, invoice_rows)
     _write_csv(folder / detail_name, DETAIL_CSV_COLUMNS, detail_rows)
     return [invoice_name, detail_name]
@@ -176,10 +177,11 @@ def test_real_writer_accepts_7000_by_45_boundary(tmp_path):
     assert receipt.workbook_bytes == workbook.stat().st_size
     checked = load_workbook(workbook, read_only=True)
     try:
-        sheet = checked['Faktur Penjualan']
-        assert sheet.max_row == 7002
-        assert sheet.max_column == 45
-        assert checked['Faktur Pembelian'].max_row == 2
+        sales_rows = list(checked['Faktur Penjualan'].iter_rows(values_only=True))
+        purchase_rows = list(checked['Faktur Pembelian'].iter_rows(values_only=True))
+        assert len(sales_rows) == 7002
+        assert len(sales_rows[1]) == 45
+        assert len(purchase_rows) == 2
     finally:
         checked.close()
 
@@ -332,6 +334,41 @@ def test_workbook_validates_status_filename_presence(tmp_path, status, faktur, d
 
     with pytest.raises(ValueError, match=message):
         verify_faktur_folder(folder, NPWP, YEAR)
+
+
+@pytest.mark.parametrize(('invoice_key', 'detail_key', 'message'), [
+    ('0007', '7', 'inconsistent join keys'),
+    ('', '', 'inconsistent join keys'),
+    (7, 7, 'literal text'),
+    ('=1+1', '=1+1', 'formula or unsupported'),
+])
+def test_cocok_join_keys_must_match_exact_literal_text(
+        tmp_path, invoice_key, detail_key, message):
+    folder = tmp_path / 'Detail Faktur'
+    write_audit(folder, complete_audit_rows())
+    write_workbook(folder, [[
+        YEAR, '01', 'Penjual', 'Cocok',
+        '2025-01-Penjual-Faktur.csv', '2025-01-Penjual-Detail.csv',
+        invoice_key, detail_key,
+    ]], headers=JOINED_WORKBOOK_HEADERS)
+
+    with pytest.raises(ValueError, match=message):
+        verify_faktur_folder(folder, NPWP, YEAR)
+
+
+def test_real_writer_accepts_leading_zero_cocok_key(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    folder.mkdir(parents=True)
+    names = write_real_csv_pair(folder, 1, 'Penjual', number='0007')
+    workbook = folder / FAKTUR_WORKBOOK_NAME
+    write_faktur_workbook(folder, names, workbook, lambda: None)
+    write_audit(folder, complete_audit_rows())
+
+    receipt = verify_faktur_folder(folder, NPWP, YEAR)
+
+    assert receipt.audit_complete is True
+    assert receipt.complete_rows == 24
+    assert receipt.workbook_sha256 is not None
 
 
 def test_workbook_rejects_csv_kind_in_wrong_column(tmp_path):
