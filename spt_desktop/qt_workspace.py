@@ -22,6 +22,8 @@ EDITORS = (
     ('merge_sedotan', 'tools.merge_sedotan'), ('resume', 'tools.resume'),
 )
 _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
+_WIDE_WIDTH = 800
+_WIDE_HEIGHT = 640
 _LAYOUT_STYLE = """
 QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
     background: #f4f6f9;
@@ -84,6 +86,10 @@ QWidget#workspaceShell QListWidget {
 }
 QWidget#workspaceShell QListWidget:focus { border: 2px solid #043f78; }
 QWidget#workspaceShell QListWidget::item { padding: 4px 0; }
+"""
+_COMPACT_STYLE = """
+QWidget#workspaceShell QPushButton[role="generator"] { min-height: 0; padding: 5px 9px; }
+QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 4px 8px; }
 """
 
 
@@ -152,6 +158,7 @@ class _WorkspaceLayout:
 
     def _build_scope(self, body):
         panel = _panel('scope')
+        self.scope_panel = panel
         scope_layout = QVBoxLayout(panel)
         scope_layout.addWidget(_layout_label('workspace.scope', 'caption'))
         heading = QHBoxLayout()
@@ -214,6 +221,7 @@ class _WorkspaceTools:
         cards = QGridLayout()
         cards.setSpacing(10)
         self.tool_buttons, self.badges, self.download_cards = {}, {}, {}
+        self.download_details = []
         for index, (key, caption, label) in enumerate(row for row in DOWNLOADS if row[0] in self.actions):
             card = _panel('download')
             content = QVBoxLayout(card)
@@ -230,10 +238,18 @@ class _WorkspaceTools:
             header.addWidget(badge, 0, 1, Qt.AlignmentFlag.AlignRight)
             header.setColumnStretch(0, 1)
             content.addLayout(header)
-            content.addWidget(_layout_label(f'workspace.tool.{key}.description', 'caption'))
-            content.addSpacing(8)
+            details = QWidget()
+            detail_layout = QVBoxLayout(details)
+            detail_layout.setContentsMargins(0, 0, 0, 0)
+            description = _layout_label(f'workspace.tool.{key}.description', 'caption')
+            detail_layout.addWidget(description)
+            detail_layout.addSpacing(8)
+            content.addWidget(details)
+            self.download_details.append(details)
             button = action_button(label, self.actions[key])
             button.setProperty('role', 'download')
+            button.setAccessibleDescription(description.text())
+            button.setToolTip(description.text())
             content.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
             self.badges[key] = badge
             self.download_cards[key] = card
@@ -295,6 +311,7 @@ class _WorkspaceTools:
         self.status = plain_label(copy_text('my_cases.idle'))
         self.status.setProperty('role', 'caption')
         panel = _panel('dock')
+        self.dock_panel = panel
         dock = QVBoxLayout(panel)
         status_row = QHBoxLayout()
         status_row.addWidget(self.status, 1)
@@ -331,6 +348,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._scoped = False
         self._folder = None
         self._case_context = {}
+        self._compact_layout = False
         self.results_generation = 0
         self.setWindowTitle(copy_text('app.title'))
         self._build_layout()
@@ -338,10 +356,55 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.set_job_state(active=False, scoped=False, stopping=False)
         self.resize(960, 640)
 
+    def _reflow(self, width, height):
+        self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
+                                  else QBoxLayout.Direction.TopToBottom)
+        compact = width < _WIDE_WIDTH or height < _WIDE_HEIGHT
+        if compact == self._compact_layout:
+            return
+        self._compact_layout = compact
+        shell = self.centralWidget()
+        shell.setStyleSheet(_LAYOUT_STYLE + (_COMPACT_STYLE if compact else ''))
+        outer = shell.layout()
+        shell_margins = (12, 8, 12, 8) if compact else (16, 12, 16, 12)
+        card_margins = (10, 6, 10, 6) if compact else (14, 12, 14, 12)
+        outer.setContentsMargins(*shell_margins)
+        outer.setSpacing(8 if compact else 12)
+        for panel in (self.scope_panel, self.dock_panel):
+            if compact:
+                panel.layout().setContentsMargins(8, 6, 8, 6)
+            else:
+                panel.layout().unsetContentsMargins()
+        for card in self.download_cards.values():
+            card.layout().setContentsMargins(*card_margins)
+        for details in self.download_details:
+            details.setVisible(not compact)
+
+    def fit_startup(self):
+        self.winId()
+        area = self.screen().availableGeometry()
+        frame = self.windowHandle().frameMargins()
+        frame_width = frame.left() + frame.right()
+        frame_height = frame.top() + frame.bottom()
+        width = min(_WIDE_WIDTH, area.width() - frame_width)
+        height_limit = min(_WIDE_HEIGHT - 1, area.height() - frame_height)
+        self._reflow(width, height_limit)
+        self.ensurePolished()
+        outer = self.centralWidget().layout()
+        margins = outer.contentsMargins()
+        content_width = width - margins.left() - margins.right()
+        height = margins.top() + margins.bottom() + outer.spacing() * (outer.count() - 1)
+        for index in range(outer.count()):
+            widget = outer.itemAt(index).widget()
+            content = self.scroll.widget() if widget is self.scroll else widget
+            height += max(content.minimumSizeHint().height(), content.heightForWidth(content_width))
+        height = min(height, height_limit)
+        self.resize(width, height)
+        self.move(area.x() + max(0, (area.width() - self.width() - frame_width) // 2),
+                  area.y() + max(0, (area.height() - self.height() - frame_height) // 2))
+
     def resizeEvent(self, event):
-        direction = (QBoxLayout.Direction.LeftToRight if event.size().width() >= 800
-                     else QBoxLayout.Direction.TopToBottom)
-        self.columns.setDirection(direction)
+        self._reflow(event.size().width(), event.size().height())
         super().resizeEvent(event)
 
     def set_cases(self, cases, *, partial, selected_case=None, year='', context=None):

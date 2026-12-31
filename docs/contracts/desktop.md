@@ -217,10 +217,14 @@ lets the operator start a fresh refresh. The diagnostic records only a fixed
 reason and request categories, without the authorization URL or response body.
 
 The native Design B workspace places its four download cards beside **Folder
-hasil** at reference widths. Narrow windows stack the folder panel below the
-actions. The workspace body scrolls while the progress and Stop dock stays
-visible. **Upload KKP EWS** has a separate preparation panel that explains
-the send and confirmation steps.
+hasil** at reference widths. The normal startup window uses a compact layout
+and fits its content within the monitor's available work area, including the
+window frame. The compact cards expose their descriptions through tooltips and
+accessible descriptions. The window can still be resized or maximized. Narrow
+windows stack the folder panel below the actions. The body can scroll on smaller
+work areas or after resizing; the progress and Stop dock stays visible.
+**Upload KKP EWS** has a separate preparation panel that explains the send and
+confirmation steps.
 Source and frozen GUI self-tests check the wide and narrow placement and the
 visible Stop control during a synthetic job.
 
@@ -256,7 +260,9 @@ The copy catalog loader has no dependency on the worker event protocol.
 
 The Windows Qt workflow captures wide and compact synthetic Layout B previews,
 checks keyboard activation and Escape, and records opening samples for a
-1,000-row selection dialog. It repeats those checks at `QT_SCALE_FACTOR=2`.
+1,000-row selection dialog. It checks startup at a 960 × 510 logical-pixel work
+area with all tool and folder actions visible without scrolling. It repeats
+those checks at `QT_SCALE_FACTOR=2`.
 Forced Qt scale is separate from native Windows per-monitor DPI and screen-reader
 acceptance. Opening timings are reported without a flaky pass threshold.
 

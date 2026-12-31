@@ -469,7 +469,7 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
         window = next(widget for widget in qt.topLevelWidgets()
                       if isinstance(widget, QtWorkspaceApp) and widget.isVisible())
         assert not window.isMaximized()
-        assert window.frameGeometry().size().boundedTo(work_area.size()) == window.frameGeometry().size()
+        assert work_area.contains(window.frameGeometry())
         assert window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
         viewport = window.scroll.viewport()
         actions = (*window.tool_buttons.values(), *window.editor_buttons.values(),
@@ -489,6 +489,10 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
         window.resize(size.width() + 40, size.height() + 30)
         qt.processEvents()
         assert window.width() > size.width() and window.height() > size.height()
+        window.showMaximized()
+        assert window.isMaximized()
+        window.showNormal()
+        assert not window.isMaximized()
         return 0
 
     assert spt_qt._run_gui(SimpleNamespace(exec=inspect_window), tmp_path) == 0

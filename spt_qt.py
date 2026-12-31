@@ -35,6 +35,7 @@ def _run_gui(application, workspace):
     diagnostics.record('runtime.cache_ownership', ownership_repaired_count=repaired)
     # The shared upstream update channel is not a Qt distribution channel.
     window = QtWorkspaceApp(workspace, automatic_updates=not getattr(sys, 'frozen', False))
+    window.fit_startup()
     window.show()
     try:
         return application.exec()
