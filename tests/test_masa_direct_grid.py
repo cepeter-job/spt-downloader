@@ -21,6 +21,11 @@ from coretax_json_capture import (
     _masa_api_families,
     _masa_fetch_pages,
     _masa_grid_roles,
+    _masa_plan,
+    _masa_ppn_probe,
+    _masa_ppn_probe_matches,
+    _masa_ppn_probe_query,
+    _masa_prepare_plan,
     _masa_reviewed_grid_query,
     checkpoint_bodies,
 )
@@ -169,7 +174,10 @@ class DirectPpnFixture(MasaFixture):
                     template = data[0]
                     self.rows_by_url[url] = [
                         {**deepcopy(template), 'Name': f'SYNTHETIC BUYER {i}',
-                         'DocumentNumber': f'0000{i:03d}', 'TaxBase': 1200 + i}
+                         'DocumentNumber': f'0000{i:03d}',
+                         'TaxBase': (str(1200 + i)
+                                     if self.direct_defect == 'probe-prefix-type-str-num'
+                                     else 1200 + i)}
                         for i in range(total)
                     ]
                 else:
@@ -181,6 +189,35 @@ class DirectPpnFixture(MasaFixture):
 
     def shape(self, suffix):
         return next(t for f in self.native['forms'] for t in f['tables'] if t['name'] == suffix)
+
+    def _probe_defect_reply(self, rows, q, total):
+        if q['Rows'] != 100:
+            return None
+        if self.direct_defect == 'probe-short':
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': rows[:10], 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-prefix':
+            changed = deepcopy(rows[:q['Rows']])
+            changed[0]['Name'] = 'SYNTHETIC CHANGED BUYER'
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-prefix-type-num-str':
+            changed = deepcopy(rows[:q['Rows']])
+            changed[0]['TaxBase'] = str(changed[0]['TaxBase'])
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-prefix-type-str-num':
+            changed = deepcopy(rows[:q['Rows']])
+            changed[0]['TaxBase'] = int(changed[0]['TaxBase'])
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': changed, 'TotalRecords': total, 'Index': None}}
+        if self.direct_defect == 'probe-unsupported-shape':
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': rows[:q['Rows']], 'TotalRecords': total, 'Index': 1}}
+        if self.direct_defect == 'probe-changed-total-bad-shape':
+            return {'IsSuccessful': True, 'Payload': {
+                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': 1}}
+        return None
 
     def route(self, route):
         req = route.request
@@ -213,6 +250,10 @@ class DirectPpnFixture(MasaFixture):
                         'IsSuccessful': True,
                         'Payload': {'Data': sliced[:-1], 'TotalRecords': total, 'Index': None},
                     }))
+                probe_reply = self._probe_defect_reply(rows, q, total)
+                if probe_reply is not None:
+                    return route.fulfill(
+                        content_type='application/json', body=json.dumps(probe_reply))
             return route.fulfill(content_type='application/json', body=json.dumps({
                 'IsSuccessful': True,
                 'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
@@ -462,15 +503,15 @@ def _run_masa_capture(fixture, frame_url, tmp_path, *, masa_api_first):
         setattr(observer_mod, observer_name, original_observe)
 
 
-@pytest.mark.parametrize('total,size,seed_first,expected', [
-    (0, 10, 0, []),
-    (7, 10, 0, []),
-    (25, 10, 0, [10, 20]),
-    (12, 10, 10, [0]),
-    (63, 50, 0, [50]),
+@pytest.mark.parametrize('total,size,seed_first,expected,expected_pages', [
+    (0, 10, 0, [], 1),
+    (7, 10, 0, [], 1),
+    (25, 10, 0, [0], 1),
+    (12, 10, 10, [0], 2),
+    (63, 50, 0, [50], 2),
 ])
 def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
-        browser, tmp_path, monkeypatch, total, size, seed_first, expected):
+        browser, tmp_path, monkeypatch, total, size, seed_first, expected, expected_pages):
     pin_masa(monkeypatch)
     monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
     diag_root = tmp_path / 'diag'
@@ -521,7 +562,7 @@ def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
         assert detail_event['masa_direct_pages'] == sum(event['pages'] for event in events)
         assert detail_event['masa_direct_total'] == sum(event['total'] for event in events)
         a2_event = next(e for e in events if e['table_ordinal'] == 2)
-        assert a2_event['pages'] == 1 + len(expected) and a2_event['total'] == total
+        assert a2_event['pages'] == expected_pages and a2_event['total'] == total
 
         if (total, size, seed_first) in ((25, 10, 0), (12, 10, 10)):
             passive_dir = tmp_path / 'passive'
@@ -587,6 +628,286 @@ def test_ppn_direct_cross_page_size_global_ordinal_workbook_parity(
         passive.context.close()
 
 
+def test_ppn_direct_probe_rows100_multipage_matches_passive_workbook(
+        browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    direct_dir = tmp_path / 'direct'
+    passive_dir = tmp_path / 'passive'
+    direct_dir.mkdir()
+    passive_dir.mkdir()
+    direct = DirectPpnFixture(browser, total=115, size=10, seed_first=0)
+    passive = DirectPpnFixture(browser, total=115, size=10, seed_first=0)
+    diag_root = tmp_path / 'diag'
+    try:
+        with diagnostics.session(diag_root, 'worker') as log:
+            result, manifest, observed_forms = _run_masa_capture(
+                direct, MASA_FRAME, direct_dir, masa_api_first='ppn')
+            assert log.flush()
+        passive_result, _, _ = _run_masa_capture(
+            passive, MASA_FRAME, passive_dir, masa_api_first=False)
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert passive_result['detail_source']['used'] == 'json'
+        assert manifest['complete']
+        assert direct.page.evaluate('window.turnClicks') == 0
+        assert passive.page.evaluate('window.turnClicks') > 0
+        assert direct.direct == [(direct.la2_url, 0), (direct.la2_url, 100)]
+        assert direct.requests.count((direct.la2_url, 'POST')) == 3
+        a2 = next(s for s in result['sections'] if s['name'] == 'A-2')['tables'][0]
+        assert a2['body_row_count'] == 115
+        assert [row[0] for row in a2['rows'][:115]] == [str(i) for i in range(1, 116)]
+        assert [row[3] for row in a2['rows'][:115]] == [f'0000{i:03d}' for i in range(115)]
+        binding = next(form for form in observed_forms if form['name'] == 'A-2')
+        pages = binding['tables'][0]['pages']
+        assert [page['request_json']['Rows'] for page in pages] == [100, 100]
+        assert [page['request_json']['First'] for page in pages] == [0, 100]
+        direct.record['detail_url'] = MASA_FRAME
+        held = checkpoint_bodies(direct_dir, manifest, direct.record, SCOPE)
+        replayed = adapt_masa_detail(
+            held, record=direct.record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+        direct_book = exported(tmp_path / 'xlsx-direct', 'PPN', result['sections'])
+        passive_book = exported(tmp_path / 'xlsx-passive', 'PPN', passive_result['sections'])
+        try:
+            assert_saved_workbook_parity(direct_book, passive_book)
+        finally:
+            direct_book.close()
+            passive_book.close()
+        events = [row for row in diagnostic_records(diag_root)
+                  if row['event'] == 'masa.ppn_direct_acquisition']
+        a2_event = next(event for event in events if event['table_ordinal'] == 2)
+        assert a2_event['pages'] == 2 and a2_event['total'] == 115
+        assert a2_event['status'] == 'COMPLETE' and a2_event['masa_direct_gate'] == 'verified'
+    finally:
+        direct.context.close()
+        passive.context.close()
+
+
+@pytest.mark.parametrize('defect', [
+    'probe-short', 'probe-prefix', 'probe-prefix-type-num-str',
+    'probe-prefix-type-str-num', 'probe-unsupported-shape'])
+def test_ppn_direct_probe_rejection_falls_back_to_seed_size(
+        browser, tmp_path, monkeypatch, defect):
+    pin_masa(monkeypatch)
+    monkeypatch.setattr(driver, 'capture_detail', lambda *a, **kw: pytest.fail('Unexpected DOM fallback'))
+    diag_root = tmp_path / 'diag'
+    direct_dir = tmp_path / 'direct'
+    passive_dir = tmp_path / 'passive'
+    direct_dir.mkdir()
+    passive_dir.mkdir()
+    fixture = DirectPpnFixture(browser, total=25, size=10, seed_first=0, defect=defect)
+    passive = None
+    try:
+        with diagnostics.session(diag_root, 'worker') as log:
+            result, manifest, observed_forms = _run_masa_capture(
+                fixture, MASA_FRAME, direct_dir, masa_api_first='ppn')
+            assert log.flush()
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        assert manifest['complete']
+        assert fixture.direct == [
+            (fixture.la2_url, 0), (fixture.la2_url, 10), (fixture.la2_url, 20)]
+        assert fixture.requests.count((fixture.la2_url, 'POST')) == 4
+        assert fixture.page.evaluate('window.turnClicks') == 0
+        a2 = next(s for s in result['sections'] if s['name'] == 'A-2')['tables'][0]
+        assert a2['body_row_count'] == 25
+        assert [row[0] for row in a2['rows'][:25]] == [str(i) for i in range(1, 26)]
+        binding = next(form for form in observed_forms if form['name'] == 'A-2')
+        pages = binding['tables'][0]['pages']
+        assert [page['request_json']['Rows'] for page in pages] == [10, 10, 10]
+        assert [page['request_json']['First'] for page in pages] == [0, 10, 20]
+        fixture.record['detail_url'] = MASA_FRAME
+        held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+        replayed = adapt_masa_detail(
+            held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+        passive = DirectPpnFixture(browser, total=25, size=10, seed_first=0, defect=defect)
+        passive_result, _, _ = _run_masa_capture(
+            passive, MASA_FRAME, passive_dir, masa_api_first=False)
+        assert passive_result['detail_source']['used'] == 'json'
+        assert result['sections'] == passive_result['sections']
+        direct_book = exported(tmp_path / 'xlsx-direct', 'PPN', result['sections'])
+        passive_book = exported(tmp_path / 'xlsx-passive', 'PPN', passive_result['sections'])
+        try:
+            assert_saved_workbook_parity(direct_book, passive_book)
+        finally:
+            direct_book.close()
+            passive_book.close()
+        events = [row for row in diagnostic_records(diag_root)
+                  if row['event'] == 'masa.ppn_direct_acquisition']
+        a2_event = next(event for event in events if event['table_ordinal'] == 2)
+        assert a2_event['pages'] == 3 and a2_event['total'] == 25
+        assert a2_event['status'] == 'COMPLETE' and a2_event['masa_direct_gate'] == 'verified'
+    finally:
+        fixture.context.close()
+        if passive is not None:
+            passive.context.close()
+
+
+def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
+    seed = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': [],
+            'SortField': '', 'SortOrder': 1, 'LanguageId': 'id-ID', 'IsNormalVAT': True}
+    probe = _masa_ppn_probe_query(seed, RECORD, 25, ppn_normal_vat=True)
+    assert probe == {**seed, 'Rows': 100}
+    assert _masa_ppn_probe_query(seed, RECORD, 10, ppn_normal_vat=True) is None
+    assert _masa_ppn_probe_query(seed, RECORD, 25, ppn_normal_vat=False) is None
+    assert _masa_ppn_probe_query({**seed, 'First': 10}, RECORD, 25, ppn_normal_vat=True) is None
+    assert _masa_ppn_probe_query({**seed, 'Rows': 50}, RECORD, 25, ppn_normal_vat=True) is None
+
+    def wire(rows, total=25, **extra):
+        payload = {'Data': rows, 'TotalRecords': total, 'Index': None}
+        payload.update(extra)
+        return json.dumps({'IsSuccessful': True, 'Payload': payload}).encode()
+
+    seed_rows = [{'Name': f'SYNTHETIC {index}', 'TaxBase': 1200 + index}
+                 for index in range(10)]
+    probe_rows = [{'Name': f'SYNTHETIC {index}', 'TaxBase': 1200 + index}
+                  for index in range(25)]
+    text_seed_rows = [{**row, 'TaxBase': str(row['TaxBase'])} for row in seed_rows]
+    text_probe_rows = [{**row, 'TaxBase': str(row['TaxBase'])} for row in probe_rows]
+    seed_raw = wire(seed_rows)
+    assert _masa_ppn_probe_matches(wire(probe_rows), seed_raw, probe, 25) is True
+    assert _masa_ppn_probe_matches(wire(text_probe_rows), seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire(probe_rows), wire(text_seed_rows), probe, 25) is False
+    reordered_probe = [{'TaxBase': row['TaxBase'], 'Name': row['Name']}
+                       for row in probe_rows]
+    assert _masa_ppn_probe_matches(wire(reordered_probe), seed_raw, probe, 25) is True
+    nested_seed = [{'Name': row['Name'], 'Meta': {
+        'A': [row['TaxBase'], 'x'], 'B': index % 2 == 0}}
+        for index, row in enumerate(seed_rows)]
+    nested_probe = [{'Name': row['Name'], 'Meta': {
+        'B': index % 2 == 0, 'A': [row['TaxBase'], 'x']}}
+        for index, row in enumerate(probe_rows)]
+    assert _masa_ppn_probe_matches(
+        wire(nested_probe), wire(nested_seed), probe, 25) is True
+    nested_bad = deepcopy(nested_probe)
+    nested_bad[0]['Meta']['A'][0] = str(nested_bad[0]['Meta']['A'][0])
+    assert _masa_ppn_probe_matches(
+        wire(nested_bad), wire(nested_seed), probe, 25) is False
+    assert _masa_ppn_probe_matches(wire(probe_rows[:5]), seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire([{'Name': 'SYNTHETIC CHANGED'}, *probe_rows[1:]]), seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(b'{"IsSuccessful":false}', seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire(probe_rows, Index=1), seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire(probe_rows, Extra=1), seed_raw, probe, 25) is False
+    assert _masa_ppn_probe_matches(
+        wire(probe_rows, total='25', Index=1), seed_raw, probe, 25) is False
+    with pytest.raises(JsonSafetyError):
+        _masa_ppn_probe_matches(wire(probe_rows, total=26), seed_raw, probe, 25)
+    with pytest.raises(JsonSafetyError):
+        _masa_ppn_probe_matches(
+            wire(probe_rows, total=26, Index=1), seed_raw, probe, 25)
+    with pytest.raises(JsonSafetyError):
+        _masa_ppn_probe_matches(
+            wire(probe_rows, total='25'), seed_raw, probe, 25)
+
+    fake = SimpleNamespace(_seen=1, _limits={'responses': 2})
+    assert _masa_plan(fake, seed, 25, 10, 50) is None
+    assert _masa_plan(fake, seed, 25, 10, 2) is None
+    fake._seen, fake._limits = 1, {'responses': 3}
+    assert _masa_plan(fake, seed, 25, 10, 50, extra=1) is None
+    seed_plan = _masa_plan(fake, seed, 25, 10, 50)
+    assert [query['First'] for query in seed_plan] == [0, 10, 20]
+    assert _masa_prepare_plan(
+        fake, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', seed, seed_raw, 25, 50,
+        True, RECORD, 1, {'table': 'synthetic'}, lambda: True,
+        lambda *args: pytest.fail('budget-refused probe must not dispatch'),
+        time.monotonic() + 30, None, lambda value: None) == (seed, seed_plan, seed_plan)
+    fake._seen, fake._limits, fake._masa_ignored_pages = 0, {'responses': 10}, {}
+    offset_seed = {**seed, 'First': 10}
+    offset_plan = _masa_plan(fake, offset_seed, 25, 10, 50)
+    assert _masa_prepare_plan(
+        fake, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', offset_seed, seed_raw, 25, 50,
+        True, RECORD, 1, {'table': 'synthetic'}, lambda: True,
+        lambda *args: pytest.fail('non-zero seed must not probe'),
+        time.monotonic() + 30, None, lambda value: None) == (
+            offset_seed, offset_plan, offset_plan)
+    endpoint = ORIGIN + '/returnsheet/api/loadndvat/la2-grid'
+    probe_plan = _masa_plan(fake, probe, 25, 100, 50, extra=1)
+    original_probe = _masa_ppn_probe
+    for outcome, sequence, expected in [
+        ('adopted', None, (probe, probe_plan, [seed, *probe_plan])),
+        ('rejected', 7, (seed, seed_plan, [seed, probe, *seed_plan[1:]])),
+        ('rejected', None, None),
+    ]:
+        fake._masa_ignored_pages = {}
+        monkeypatch.setattr('coretax_json_capture._masa_ppn_probe',
+                            lambda *args, _o=outcome, _s=sequence: (_o, _s))
+        result = _masa_prepare_plan(
+            fake, endpoint, seed, seed_raw, 25, 50, True, RECORD, 3,
+            {'table': 'synthetic'}, lambda: True, lambda *args: None,
+            time.monotonic() + 30, None, lambda value: None)
+        assert result == expected
+        if outcome == 'adopted':
+            assert fake._masa_ignored_pages == {endpoint: {3}}
+        elif sequence is not None:
+            assert fake._masa_ignored_pages == {endpoint: {7}}
+    monkeypatch.setattr('coretax_json_capture._masa_ppn_probe', original_probe)
+
+    reasons, gates, observations = [], [], []
+    capture = SimpleNamespace(
+        _seen=0, _cancel=lambda callback: None, _reason=reasons.append,
+        _l3b_take_packet=lambda *args, **kwargs: None,
+        request_observations=lambda: observations,
+    )
+
+    def run_probe(reply, deadline=time.monotonic() + 30):
+        gates.clear()
+        return _masa_ppn_probe(
+            capture, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', probe, seed_raw, 25,
+            {'table': 'synthetic'}, lambda: True,
+            lambda *args: reply, deadline, None, gates.append)
+
+    assert _masa_ppn_probe(
+        capture, endpoint, probe, seed_raw, 25, {'table': 'synthetic'}, lambda: False,
+        lambda *args: pytest.fail('unbound probe must not dispatch'),
+        time.monotonic() + 30, None, gates.append) == ('stop', None)
+    assert run_probe({'status': 200, 'raw': '{}'}, time.monotonic() - 1) == ('stop', None)
+    assert gates[-1] == 'budget'
+    assert run_probe({'status': 403}) == ('stop', None)
+    assert reasons == ['authorization-rejected'] and gates[-1] == 'page_auth'
+    assert run_probe({'status': 503}) == ('stop', None)
+    assert run_probe({'status': 200, 'raw': '{"IsSuccessful":true}'}) == ('stop', None)
+    clock = [0.0]
+    monkeypatch.setattr(
+        'coretax_json_capture.time', SimpleNamespace(monotonic=lambda: clock[0]))
+    def expiring_packet(*args, **kwargs):
+        clock[0] = 11.0
+        return None
+    capture._l3b_take_packet = expiring_packet
+    assert _masa_ppn_probe(
+        capture, endpoint, probe, seed_raw, 25, {'table': 'synthetic'}, lambda: True,
+        lambda *args: {'status': 200, 'raw': '{}'}, 10, None, gates.append) == ('stop', None)
+    assert gates[-1] == 'budget'
+    monkeypatch.setattr('coretax_json_capture.time', time)
+    capture._l3b_take_packet = lambda *args, **kwargs: wire(probe_rows)
+    with pytest.raises(JsonSafetyError):
+        run_probe({'status': 200, 'raw': wire(probe_rows).decode() + ' '})
+    capture._l3b_take_packet = lambda *args, **kwargs: wire(probe_rows[:5])
+    assert run_probe({'status': 200, 'raw': wire(probe_rows[:5]).decode()}) == ('stop', None)
+    observations.append({'url': endpoint, 'method': 'POST', 'sequence': 1,
+                         'request_json': probe, 'status': 200})
+    assert run_probe({'status': 200, 'raw': wire(probe_rows[:5]).decode()}) == ('rejected', 1)
+    from spt_desktop.diagnostics import _safe_fields
+    assert _safe_fields({'masa_direct_gate': 'page_size_probe'}) == {
+        'masa_direct_gate': 'page_size_probe'}
+
+
+def test_ppn_direct_probe_rejected_sequence_is_excluded_from_pages():
+    from coretax_json_capture import _masa_probe_sequence
+    endpoint = ORIGIN + '/returnsheet/api/loadndvat/la2-grid'
+    query = {'First': 0, 'Rows': 100, 'Filters': []}
+    observation = {'url': endpoint, 'method': 'POST', 'sequence': 2,
+                   'request_json': query, 'status': 200}
+    capture = SimpleNamespace(request_observations=lambda: [observation])
+    assert _masa_probe_sequence(capture, endpoint, query, 1) == 2
+    assert _masa_probe_sequence(capture, endpoint, query, 2) is None
+    observation['status'] = 500
+    assert _masa_probe_sequence(capture, endpoint, query, 1) is None
+
+
 @pytest.mark.parametrize('defect', [
     'http', 'auth', 'changed-total', 'short', 'page-cap',
     'unreviewed-query', 'filtered', 'marker-mismatch', 'foreign-identity', 'metadata-drift', 'cancel',
@@ -642,6 +963,28 @@ def test_ppn_direct_refusals_and_fatal_safety_boundaries(browser, tmp_path, monk
                 assert fixture.direct == []
             else:
                 assert fixture.direct
+    finally:
+        fixture.context.close()
+
+
+def test_ppn_probe_changed_total_with_bad_shape_is_fatal(browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    fixture = DirectPpnFixture(
+        browser, total=25, size=10, seed_first=0,
+        defect='probe-changed-total-bad-shape')
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='ppn') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            with pytest.raises(JsonSafetyError):
+                masa_observer.observe_masa_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            assert fixture.direct == [(fixture.la2_url, 0)]
     finally:
         fixture.context.close()
 

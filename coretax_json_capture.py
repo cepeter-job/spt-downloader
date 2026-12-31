@@ -716,6 +716,7 @@ _MASA_ALLOWED_QUERY_KEYS = _MASA_REQUIRED_QUERY_KEYS | frozenset({'SortField', '
 # Live PPN loadndvat grid POSTs also carry the portal's Normal-VAT kind flag.
 # The reviewed PPN flow admits only literal true; Unifikasi/PPh21 never send it.
 _MASA_PPN_LOADNDVAT_EXTRA_KEYS = frozenset({'IsNormalVAT'})
+_MASA_PPN_PROBE_PAGE_SIZE = 100
 
 
 def _masa_api_families(value):
@@ -3418,6 +3419,14 @@ def _masa_grid_page_total(q, raw, expected=None):
     from coretax_l3b_native import _payload
 
     payload = _payload(raw)
+    declared = None
+    if isinstance(payload, dict) and 'TotalRecords' in payload:
+        try:
+            declared = _corporate_integer(payload['TotalRecords'])
+        except JsonSafetyError:
+            declared = None  # invalid declared count is handled by the shape gate
+    if expected is not None and declared is not None and declared != expected:
+        raise JsonSafetyError('Direct Masa grid source total changed within one query')
     if not _active_grid_payload(payload):
         raise _UnsupportedMetadata('unsupported_direct_masa_grid_payload')
     n = _corporate_integer(payload['TotalRecords'])
@@ -3430,6 +3439,126 @@ def _masa_grid_page_total(q, raw, expected=None):
             or len(data) != min(q['Rows'], n - q['First'])):
         raise _UnsupportedMetadata('unsupported_direct_masa_grid_cardinality')
     return n
+
+
+def _masa_plan(capture, seed, total, page_size, max_pages, *, extra=0):
+    offsets = range(0, max(total, 1), page_size)
+    if (type(max_pages) is not int or not 1 <= len(offsets) <= min(max_pages, 1000)
+            or capture._seen + len(offsets) - 1 + extra > capture._limits['responses']):
+        return None
+    return [{**seed, 'First': first, 'Rows': page_size} for first in offsets]
+
+
+def _masa_ppn_probe_query(seed, record_id, total, *, ppn_normal_vat):
+    if (not ppn_normal_vat or seed.get('First') != 0
+            or seed.get('Rows') != 10 or total <= seed.get('Rows', 0)):
+        return None
+    return _masa_reviewed_grid_query(
+        {**seed, 'Rows': _MASA_PPN_PROBE_PAGE_SIZE}, record_id, ppn_normal_vat=True)
+
+
+def _masa_probe_sequence(capture, endpoint, query, after):
+    matches = [item['sequence'] for item in _scoped_observations(capture)
+               if item['url'] == endpoint and item['method'] == 'POST'
+               and item['request_json'] == query and item['sequence'] > after
+               and item['status'] == 200]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _masa_exact_match(left, right):
+    if type(left) is dict and type(right) is dict:
+        return (left.keys() == right.keys()
+                and all(_masa_exact_match(left[key], right[key]) for key in left))
+    if type(left) is list and type(right) is list:
+        return (len(left) == len(right)
+                and all(_masa_exact_match(a, b) for a, b in zip(left, right)))
+    return type(left) is type(right) and left == right
+
+
+def _masa_ppn_probe_matches(raw, seed_raw, query, total):
+    from coretax_json import _UnsupportedMetadata
+    from coretax_l3b_native import _payload
+
+    try:
+        _masa_grid_page_total(query, raw, total)
+        probe_rows = _payload(raw)['Data']
+        seed_rows = _payload(seed_raw)['Data']
+    except _UnsupportedMetadata:
+        return False
+    return (isinstance(seed_rows, list) and len(probe_rows) >= len(seed_rows)
+            and all(_masa_exact_match(probe_rows[index], seed_rows[index])
+                    for index in range(len(seed_rows))))
+
+
+def _masa_ppn_probe(capture, endpoint, query, seed_raw, total, spec, bound,
+                    guarded_evaluate, deadline, check_cancel, set_gate):
+    from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+    js = ('async (doc, spec) => {const same = ' + _MASA_GRID_GUARD_JS + ';'
+          'if (same(doc, spec) !== true) return null;'
+          'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+          'return same(doc, spec) === true ? reply : null;}')
+    set_gate('page_size_probe')
+    if not bound():
+        return 'stop', None
+    before = capture._seen
+    remaining = int((deadline - time.monotonic()) * 1000)
+    if remaining <= 0:
+        set_gate('budget')
+        return 'stop', None
+    reply = guarded_evaluate(js, {**spec, 'origin': ORIGIN, 'method': 'POST',
+        'path': urlparse(endpoint).path, 'body': query, 'rawResponse': True,
+        'tokenPrefix': CORETAX_SESSION_PREFIX,
+        'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
+    capture._cancel(check_cancel)
+    if isinstance(reply, dict) and reply.get('status') in (401, 403):
+        set_gate('page_auth')
+        capture._reason('authorization-rejected')
+        return 'stop', None
+    if (not bound() or not isinstance(reply, dict) or reply.get('status') != 200
+            or not isinstance(reply.get('raw'), str)):
+        return 'stop', None
+    packet = capture._l3b_take_packet(endpoint, query, 'POST',
+        min(deadline, time.monotonic() + 8), check_cancel, after=before)
+    if packet is None:
+        if time.monotonic() >= deadline:
+            set_gate('budget')
+        return 'stop', None
+    if packet != reply['raw'].encode('utf-8'):
+        raise JsonSafetyError('Direct Masa grid response contradicts original bytes')
+    if _masa_ppn_probe_matches(packet, seed_raw, query, total):
+        return 'adopted', None
+    sequence = _masa_probe_sequence(capture, endpoint, query, before)
+    return ('rejected', sequence) if sequence is not None else ('stop', None)
+
+
+def _masa_prepare_plan(capture, endpoint, seed, seed_raw, total, max_pages,
+                       ppn_normal_vat, record_id, initial_sequence, spec, bound,
+                       guarded_evaluate, deadline, check_cancel, set_gate):
+    seed_plan = _masa_plan(capture, seed, total, seed['Rows'], max_pages)
+    if seed_plan is None:
+        return None
+    probe_query = _masa_ppn_probe_query(
+        seed, record_id, total, ppn_normal_vat=ppn_normal_vat)
+    if (probe_query is None
+            or _masa_plan(capture, seed, total, seed['Rows'], max_pages, extra=1) is None):
+        return seed, seed_plan, seed_plan
+    # A larger-page plan has fewer pages than the verified seed plan, so the
+    # seed-plan headroom check above also guarantees this plan fits.
+    probe_plan = _masa_plan(
+        capture, probe_query, total, _MASA_PPN_PROBE_PAGE_SIZE, max_pages, extra=1)
+    outcome, sequence = _masa_ppn_probe(
+        capture, endpoint, probe_query, seed_raw, total, spec, bound,
+        guarded_evaluate, deadline, check_cancel, set_gate)
+    if outcome == 'stop':
+        return None
+    if outcome == 'adopted':
+        capture._masa_ignored_pages.setdefault(endpoint, set()).add(initial_sequence)
+        return probe_query, probe_plan, [seed, *probe_plan]
+    if sequence is None:
+        return None
+    capture._masa_ignored_pages.setdefault(endpoint, set()).add(sequence)
+    return seed, seed_plan, [seed, probe_query, *seed_plan[1:]]
 
 
 def _masa_page_progress_reporter(capture, role_token):
@@ -3626,6 +3755,9 @@ class _MasaSeedMixin:
     def masa_failed_seed_sequences(self, endpoint):
         return set(getattr(self, '_masa_failed_seeds', {}).get(endpoint, ()))
 
+    def masa_ignored_page_sequences(self, endpoint):
+        return set(getattr(self, '_masa_ignored_pages', {}).get(endpoint, ()))
+
     def masa_seed_reacquire_pending(self, endpoint):
         return bool(self.masa_failed_seed_sequences(endpoint)
                     and endpoint not in getattr(self, '_masa_seed_reacquire_attempted', set())
@@ -3676,6 +3808,11 @@ class _MasaSeedMixin:
             if any(sequence not in consumed for sequence in sequences):
                 self._reason('request-failed')
 
+    def _note_masa_direct_attempt(self, endpoint):
+        attempted = getattr(self, '_masa_direct_attempted', None)
+        if attempted is not None:
+            attempted.add(endpoint)
+
     def masa_direct_summary(self):
         if not getattr(self, 'masa_api_first', False):
             return None
@@ -3703,11 +3840,6 @@ class _MasaSeedMixin:
 
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
-
-    def _note_masa_direct_attempt(self, endpoint):
-        attempted = getattr(self, '_masa_direct_attempted', None)
-        if attempted is not None:
-            attempted.add(endpoint)
 
     def _record_masa_direct_result(self, endpoint, pages, total):
         attempt_pages = getattr(self, '_masa_direct_attempt_pages', None)
@@ -3838,11 +3970,13 @@ class _MasaGridMixin:
             if not _masa_wait_marker(self, guarded_evaluate, spec, total, deadline, check_cancel, set_gate):
                 return False
             gate = 'page_plan'
-            offsets = range(0, max(total, 1), seed['Rows'])
-            if (type(max_pages) is not int or not 1 <= len(offsets) <= min(max_pages, 1000)
-                    or self._seen + len(offsets) - 1 > self._limits['responses']):
+            plan_result = _masa_prepare_plan(
+                self, endpoint, seed, raw, total, max_pages, ppn_normal_vat, self.record_id,
+                initial['sequence'], spec, bound, guarded_evaluate, deadline, check_cancel,
+                set_gate)
+            if plan_result is None:
                 return False
-            queries = [{**seed, 'First': first} for first in offsets]
+            first_page, queries, expected_queries = plan_result
             pages = 1
             page_total = len(queries)
             report_page_progress = _masa_page_progress_reporter(self, role_token)
@@ -3852,7 +3986,7 @@ class _MasaGridMixin:
             self._masa_dispatch_active = dispatch_depth + 1
             try:
                 ok, pages = _masa_fetch_pages(
-                    self, endpoint, queries, seed, spec, total, bound, guarded_evaluate,
+                    self, endpoint, queries, first_page, spec, total, bound, guarded_evaluate,
                     deadline, check_cancel, set_gate, set_pages, report_page_progress)
             finally:
                 self._masa_dispatch_active = dispatch_depth
@@ -3863,7 +3997,7 @@ class _MasaGridMixin:
                 return False
             gate = 'request_inventory'
             if not _masa_inventory_matches(
-                    self, endpoint, queries, failed_sequences, recovery_floor):
+                    self, endpoint, expected_queries, failed_sequences, recovery_floor):
                 return False
             recovery_ok, recovery_gate = _masa_recovery_consumption(
                 self, endpoint, initial['sequence'], failed_sequences)
@@ -3986,6 +4120,7 @@ class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLi
         self._masa_direct_attempt_pages = {}
         self._masa_direct_attempt_totals = {}
         self._masa_failed_seeds = {}
+        self._masa_ignored_pages = {}
         self._masa_seed_reacquire_attempted = set()
         self._masa_consumed_seeds = {}
         self._masa_completed_endpoints = set()
