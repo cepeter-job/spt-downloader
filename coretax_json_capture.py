@@ -3684,18 +3684,15 @@ _MASA_MARKER_JS = ('(doc, spec) => {const same = ' + _MASA_GRID_GUARD_JS + ';'
 
 def _masa_grid_page_total(q, raw, expected=None):
     from coretax_corporate_projection import _active_grid_payload
-    from coretax_json import _UnsupportedMetadata, _corporate_integer
+    from coretax_json import (
+        _UnsupportedMetadata, _corporate_integer, _corporate_json, _envelope_declared_total,
+    )
     from coretax_l3b_native import _payload
 
-    payload = _payload(raw)
-    declared = None
-    if isinstance(payload, dict) and 'TotalRecords' in payload:
-        try:
-            declared = _corporate_integer(payload['TotalRecords'])
-        except JsonSafetyError:
-            declared = None  # invalid declared count is handled by the shape gate
+    declared = _envelope_declared_total(_corporate_json(raw))
     if expected is not None and declared is not None and declared != expected:
         raise JsonSafetyError('Direct Masa grid source total changed within one query')
+    payload = _payload(raw)
     if not _active_grid_payload(payload):
         raise _UnsupportedMetadata('unsupported_direct_masa_grid_payload')
     n = _corporate_integer(payload['TotalRecords'])
@@ -3734,13 +3731,6 @@ def _masa_probe_query(seed, record_id, total, *, endpoint, ppn_normal_vat=False)
         ppn_normal_vat=ppn_normal_vat)
 
 
-def _masa_ppn_probe_query(seed, record_id, total, *, ppn_normal_vat):
-    return _masa_probe_query(
-        seed, record_id, total,
-        endpoint=ORIGIN + '/returnsheet/api/loadndvat/la2-grid',
-        ppn_normal_vat=ppn_normal_vat)
-
-
 def _masa_probe_sequence(capture, endpoint, query, after):
     return _grid_probe_sequence(capture, endpoint, query, after)
 
@@ -3762,9 +3752,6 @@ def _masa_probe_matches(raw, seed_raw, query, total):
     return (isinstance(seed_rows, list) and len(probe_rows) >= len(seed_rows)
             and all(_masa_exact_match(probe_rows[index], seed_rows[index])
                     for index in range(len(seed_rows))))
-
-
-_masa_ppn_probe_matches = _masa_probe_matches
 
 
 def _masa_probe(capture, endpoint, query, seed_raw, total, spec, bound,
@@ -3807,9 +3794,6 @@ def _masa_probe(capture, endpoint, query, seed_raw, total, spec, bound,
         return 'adopted', None
     sequence = _masa_probe_sequence(capture, endpoint, query, before)
     return ('rejected', sequence) if sequence is not None else ('stop', None)
-
-
-_masa_ppn_probe = _masa_probe
 
 
 def _masa_prepare_plan(capture, endpoint, seed, seed_raw, total, max_pages,

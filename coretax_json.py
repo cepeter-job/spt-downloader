@@ -1221,6 +1221,17 @@ def _corporate_integer(value):
     raise JsonSafetyError('Native corporate count or year is not a nonnegative JSON integer')
 
 
+def _envelope_declared_total(envelope):
+    """Read one valid declared TotalRecords even from an unsupported envelope."""
+    payload = envelope.get('Payload') if isinstance(envelope, dict) else None
+    if not isinstance(payload, dict) or 'TotalRecords' not in payload:
+        return None
+    try:
+        return _corporate_integer(payload['TotalRecords'])
+    except JsonSafetyError:
+        return None
+
+
 def _paginator_total(text):
     """Parse a localized paginator total such as 'of 1.234' or 'dari 1,234'."""
     if not isinstance(text, str):

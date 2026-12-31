@@ -25,9 +25,6 @@ from coretax_json_capture import (
     _masa_probe,
     _masa_probe_matches,
     _masa_probe_query,
-    _masa_ppn_probe,
-    _masa_ppn_probe_matches,
-    _masa_ppn_probe_query,
     _masa_prepare_plan,
     _masa_reviewed_grid_query,
     checkpoint_bodies,
@@ -360,6 +357,14 @@ class DirectUnifikasiFixture(UnifikasiNativeFixture):
         if self.direct_defect == 'probe-changed-total-bad-shape':
             return {'IsSuccessful': True, 'Payload': {
                 'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': 1}}
+        if self.direct_defect == 'probe-unsuccessful':
+            return {'IsSuccessful': False}
+        if self.direct_defect == 'probe-unsuccessful-changed-total':
+            return {'IsSuccessful': False, 'Payload': {
+                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': None}}
+        if self.direct_defect == 'probe-unsuccessful-changed-total-bad-shape':
+            return {'IsSuccessful': False, 'Payload': {
+                'Data': 'unsupported', 'TotalRecords': total + 1, 'Index': 1}}
         return None
 
     def route(self, route):
@@ -783,12 +788,20 @@ def test_ppn_direct_probe_rejection_falls_back_to_seed_size(
 def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
     seed = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': [],
             'SortField': '', 'SortOrder': 1, 'LanguageId': 'id-ID', 'IsNormalVAT': True}
-    probe = _masa_ppn_probe_query(seed, RECORD, 25, ppn_normal_vat=True)
+    ppn_endpoint = ORIGIN + '/returnsheet/api/loadndvat/la2-grid'
+    probe = _masa_probe_query(
+        seed, RECORD, 25, endpoint=ppn_endpoint, ppn_normal_vat=True)
     assert probe == {**seed, 'Rows': 100}
-    assert _masa_ppn_probe_query(seed, RECORD, 10, ppn_normal_vat=True) is None
-    assert _masa_ppn_probe_query(seed, RECORD, 25, ppn_normal_vat=False) is None
-    assert _masa_ppn_probe_query({**seed, 'First': 10}, RECORD, 25, ppn_normal_vat=True) is None
-    assert _masa_ppn_probe_query({**seed, 'Rows': 50}, RECORD, 25, ppn_normal_vat=True) is None
+    assert _masa_probe_query(
+        seed, RECORD, 10, endpoint=ppn_endpoint, ppn_normal_vat=True) is None
+    assert _masa_probe_query(
+        seed, RECORD, 25, endpoint=ppn_endpoint, ppn_normal_vat=False) is None
+    assert _masa_probe_query(
+        {**seed, 'First': 10}, RECORD, 25, endpoint=ppn_endpoint,
+        ppn_normal_vat=True) is None
+    assert _masa_probe_query(
+        {**seed, 'Rows': 50}, RECORD, 25, endpoint=ppn_endpoint,
+        ppn_normal_vat=True) is None
 
     def wire(rows, total=25, **extra):
         payload = {'Data': rows, 'TotalRecords': total, 'Index': None}
@@ -802,42 +815,42 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
     text_seed_rows = [{**row, 'TaxBase': str(row['TaxBase'])} for row in seed_rows]
     text_probe_rows = [{**row, 'TaxBase': str(row['TaxBase'])} for row in probe_rows]
     seed_raw = wire(seed_rows)
-    assert _masa_ppn_probe_matches(wire(probe_rows), seed_raw, probe, 25) is True
-    assert _masa_ppn_probe_matches(wire(text_probe_rows), seed_raw, probe, 25) is False
-    assert _masa_ppn_probe_matches(
+    assert _masa_probe_matches(wire(probe_rows), seed_raw, probe, 25) is True
+    assert _masa_probe_matches(wire(text_probe_rows), seed_raw, probe, 25) is False
+    assert _masa_probe_matches(
         wire(probe_rows), wire(text_seed_rows), probe, 25) is False
     reordered_probe = [{'TaxBase': row['TaxBase'], 'Name': row['Name']}
                        for row in probe_rows]
-    assert _masa_ppn_probe_matches(wire(reordered_probe), seed_raw, probe, 25) is True
+    assert _masa_probe_matches(wire(reordered_probe), seed_raw, probe, 25) is True
     nested_seed = [{'Name': row['Name'], 'Meta': {
         'A': [row['TaxBase'], 'x'], 'B': index % 2 == 0}}
         for index, row in enumerate(seed_rows)]
     nested_probe = [{'Name': row['Name'], 'Meta': {
         'B': index % 2 == 0, 'A': [row['TaxBase'], 'x']}}
         for index, row in enumerate(probe_rows)]
-    assert _masa_ppn_probe_matches(
+    assert _masa_probe_matches(
         wire(nested_probe), wire(nested_seed), probe, 25) is True
     nested_bad = deepcopy(nested_probe)
     nested_bad[0]['Meta']['A'][0] = str(nested_bad[0]['Meta']['A'][0])
-    assert _masa_ppn_probe_matches(
+    assert _masa_probe_matches(
         wire(nested_bad), wire(nested_seed), probe, 25) is False
-    assert _masa_ppn_probe_matches(wire(probe_rows[:5]), seed_raw, probe, 25) is False
-    assert _masa_ppn_probe_matches(
+    assert _masa_probe_matches(wire(probe_rows[:5]), seed_raw, probe, 25) is False
+    assert _masa_probe_matches(
         wire([{'Name': 'SYNTHETIC CHANGED'}, *probe_rows[1:]]), seed_raw, probe, 25) is False
-    assert _masa_ppn_probe_matches(b'{"IsSuccessful":false}', seed_raw, probe, 25) is False
-    assert _masa_ppn_probe_matches(
+    assert _masa_probe_matches(b'{"IsSuccessful":false}', seed_raw, probe, 25) is False
+    assert _masa_probe_matches(
         wire(probe_rows, Index=1), seed_raw, probe, 25) is False
-    assert _masa_ppn_probe_matches(
+    assert _masa_probe_matches(
         wire(probe_rows, Extra=1), seed_raw, probe, 25) is False
-    assert _masa_ppn_probe_matches(
+    assert _masa_probe_matches(
         wire(probe_rows, total='25', Index=1), seed_raw, probe, 25) is False
     with pytest.raises(JsonSafetyError):
-        _masa_ppn_probe_matches(wire(probe_rows, total=26), seed_raw, probe, 25)
+        _masa_probe_matches(wire(probe_rows, total=26), seed_raw, probe, 25)
     with pytest.raises(JsonSafetyError):
-        _masa_ppn_probe_matches(
+        _masa_probe_matches(
             wire(probe_rows, total=26, Index=1), seed_raw, probe, 25)
     with pytest.raises(JsonSafetyError):
-        _masa_ppn_probe_matches(
+        _masa_probe_matches(
             wire(probe_rows, total='25'), seed_raw, probe, 25)
 
     fake = SimpleNamespace(_seen=1, _limits={'responses': 2})
@@ -861,7 +874,7 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
         lambda *args: pytest.fail('non-zero seed must not probe'),
         time.monotonic() + 30, None, lambda value: None) == (
             offset_seed, offset_plan, offset_plan)
-    endpoint = ORIGIN + '/returnsheet/api/loadndvat/la2-grid'
+    endpoint = ppn_endpoint
     probe_plan = _masa_plan(fake, probe, 25, 100, 50, extra=1)
     original_probe = _masa_probe
     for outcome, sequence, expected in [
@@ -892,12 +905,12 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
 
     def run_probe(reply, deadline=time.monotonic() + 30):
         gates.clear()
-        return _masa_ppn_probe(
+        return _masa_probe(
             capture, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', probe, seed_raw, 25,
             {'table': 'synthetic'}, lambda: True,
             lambda *args: reply, deadline, None, gates.append)
 
-    assert _masa_ppn_probe(
+    assert _masa_probe(
         capture, endpoint, probe, seed_raw, 25, {'table': 'synthetic'}, lambda: False,
         lambda *args: pytest.fail('unbound probe must not dispatch'),
         time.monotonic() + 30, None, gates.append) == ('stop', None)
@@ -914,7 +927,7 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
         clock[0] = 11.0
         return None
     capture._l3b_take_packet = expiring_packet
-    assert _masa_ppn_probe(
+    assert _masa_probe(
         capture, endpoint, probe, seed_raw, 25, {'table': 'synthetic'}, lambda: True,
         lambda *args: {'status': 200, 'raw': '{}'}, 10, None, gates.append) == ('stop', None)
     assert gates[-1] == 'budget'
@@ -1065,8 +1078,15 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
     assert _masa_probe_matches(
         wire([{**probe_rows[0], 'TaxBase': str(probe_rows[0]['TaxBase'])},
               *probe_rows[1:]]), seed_raw, probe, 25) is False
+    assert _masa_probe_matches(b'{"IsSuccessful":false}', seed_raw, probe, 25) is False
     with pytest.raises(JsonSafetyError):
         _masa_probe_matches(wire(probe_rows, total=26), seed_raw, probe, 25)
+    for unsupported in (
+        b'{"IsSuccessful":false,"Payload":{"TotalRecords":26,"Data":[]}}',
+        b'{"IsSuccessful":false,"Payload":{"TotalRecords":26,"Data":"unsupported","Index":1}}',
+    ):
+        with pytest.raises(JsonSafetyError):
+            _masa_probe_matches(unsupported, seed_raw, probe, 25)
 
     fake = SimpleNamespace(_seen=0, _limits={'responses': 10}, _masa_ignored_pages={})
     seed_plan = _masa_plan(fake, seed, 25, 10, 50)
@@ -1263,7 +1283,7 @@ def test_unifikasi_direct_probe_rows100_multipage_matches_passive_workbook(
 
 @pytest.mark.parametrize('defect', [
     'probe-short', 'probe-prefix', 'probe-prefix-type-num-str',
-    'probe-prefix-type-str-num', 'probe-unsupported-shape'])
+    'probe-prefix-type-str-num', 'probe-unsupported-shape', 'probe-unsuccessful'])
 def test_unifikasi_direct_probe_rejection_falls_back_to_seed_size(
         browser, tmp_path, monkeypatch, defect):
     pin_masa(monkeypatch)
@@ -1319,6 +1339,82 @@ def test_unifikasi_direct_probe_rejection_falls_back_to_seed_size(
         fixture.context.close()
         if passive is not None:
             passive.context.close()
+
+
+def test_unifikasi_rejected_probe_replay_custody_and_canonical_failure(
+        browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    fixture = _unifikasi_single_target_fixture(
+        browser, defect='probe-unsuccessful', total=25)
+    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
+    direct_dir = tmp_path / 'direct'
+    direct_dir.mkdir()
+    try:
+        result, manifest, observed_forms = _run_masa_capture(
+            fixture, MASA_FRAME, direct_dir, masa_api_first='unifikasi')
+        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+        fixture.record['detail_url'] = MASA_FRAME
+        held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
+        probe_packets = [
+            item for item in held
+            if item['context']['url'] == endpoint
+            and item['context'].get('request_json', {}).get('Rows') == 100
+            and item['context'].get('request_json', {}).get('First') == 0
+        ]
+        assert len(probe_packets) == 1
+        assert probe_packets[0]['body'] == b'{"IsSuccessful": false}'
+        replayed = adapt_masa_detail(
+            held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+
+        failed_body = b'{"IsSuccessful": false}'
+        tampered = []
+        replaced = False
+        for item in held:
+            request = item['context'].get('request_json') or {}
+            if (not replaced and item['context']['url'] == endpoint
+                    and request.get('Rows') == 10 and request.get('First') == 10):
+                context = {
+                    **item['context'],
+                    'bytes': len(failed_body),
+                    'sha256': hashlib.sha256(failed_body).hexdigest(),
+                }
+                tampered.append({**item, 'body': failed_body, 'context': context})
+                replaced = True
+            else:
+                tampered.append(item)
+        assert replaced
+        refused = adapt_masa_detail(
+            tampered, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
+        assert not refused['eligible']
+        assert 'failed_masa_grid_response' in refused['reason']
+    finally:
+        fixture.context.close()
+
+
+@pytest.mark.parametrize('defect', [
+    'probe-unsuccessful-changed-total',
+    'probe-unsuccessful-changed-total-bad-shape',
+])
+def test_unifikasi_unsuccessful_probe_changed_total_is_fatal(
+        browser, tmp_path, monkeypatch, defect):
+    pin_masa(monkeypatch)
+    fixture = _unifikasi_single_target_fixture(browser, defect=defect, total=25)
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='unifikasi') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            with pytest.raises(JsonSafetyError):
+                masa_observer.observe_masa_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            assert fixture.direct == [('list-ii-sp', 0)]
+    finally:
+        fixture.context.close()
 
 
 @pytest.mark.parametrize('defect', ['auth', 'probe-changed-total-bad-shape'])
