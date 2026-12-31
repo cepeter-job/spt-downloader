@@ -379,6 +379,14 @@ def test_run_publishes_partial_receipt_for_exit_two(tmp_path, monkeypatch):
     assert loaded['partial_records'] == 1
 
 
+def test_run_creates_missing_receipt_parent(tmp_path, monkeypatch):
+    stub_child(monkeypatch, 0)
+    args = capture_args(tmp_path)
+    args.receipt = tmp_path / 'docs' / 'evidence' / 'receipt.json'
+    receipt._run_capture(args)
+    assert receipt.read_receipt(args.receipt)['outcome'] == 'COMPLETE'
+
+
 @pytest.mark.parametrize('code', [1, 3, 130])
 def test_run_refuses_other_exit_codes(tmp_path, monkeypatch, code):
     stub_child(monkeypatch, code)
