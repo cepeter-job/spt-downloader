@@ -31,7 +31,8 @@ def _check_layout(application, window):
     application.processEvents()
     cards = window.columns.itemAt(0).widget()
     wide = (window.isVisible() and window.folder_panel.x() > cards.x()
-            and set(window.download_cards) == {'spt', 'mpn', 'faktur', 'kkp_ews'}
+            and set(window.download_cards) == {'spt', 'mpn', 'consolidation', 'faktur', 'kkp_ews'}
+            and not window.tool_buttons['consolidation'].isEnabled()
             and not window.stop_button.isVisible())
     window.resize(690, 580)
     window.set_job_state(active=True, scoped=False, stopping=False)

@@ -107,6 +107,9 @@
   <string id="tools.audit_program">Audit Program Generator</string>
   <string id="tools.audit_program.help">Siapkan pilihan Program Pemeriksaan, muat data dari Coretax, dan simpan draf lokal.</string>
   <string id="tools.merge_sedotan">Merge Sedotan SPT</string>
+  <string id="tools.consolidation">Buat KKP Konsolidasi</string>
+  <string id="workspace.consolidation.source">Folder hasil untuk tahun pajak yang dipilih</string>
+  <string id="workspace.consolidation.destination">Simpan KKP Konsolidasi</string>
   <string id="merge_sedotan.scope">Pilih folder hasil unduhan untuk satu tahun pajak</string>
   <string id="merge_sedotan.destination">Simpan hasil Merge Sedotan SPT</string>
   <string id="merge_sedotan.choose_destination">Pilih nama hasil…</string>
@@ -864,9 +867,11 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.partial_cases">Daftar kasus belum lengkap. Kasus yang sudah terverifikasi tetap dapat dipilih.</string>
   <string id="workspace.downloads">Unduhan untuk lingkup terpilih</string>
   <string id="workspace.tool.spt">SPT</string>
+  <string id="workspace.tool.consolidation">KKP Konsolidasi</string>
   <string id="workspace.tool.faktur">Detail faktur</string>
   <string id="workspace.tool.kkp_ews">KKP EWS</string>
   <string id="workspace.tool.spt.description">PPh 21/26, Unifikasi, PPN, dan PPh Badan</string>
+  <string id="workspace.tool.consolidation.description">Memerlukan SPT terbaru dan MPN lengkap. Gunakan Download SPT untuk memeriksa unduhan lama.</string>
   <string id="workspace.tool.mpn.description">Pembayaran Accounting</string>
   <string id="workspace.tool.faktur.description">Faktur penjual dan pembeli</string>
   <string id="workspace.tool.kkp_ews.description">Berkas dari My Task EWS</string>
@@ -884,4 +889,6 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.result.receipt">Hasil pilihan terverifikasi</string>
   <string id="workspace.result.partial">Hasil sebagian</string>
   <string id="workspace.result.complete">Lengkap untuk cakupan unduhan</string>
+  <string id="workspace.consolidation.ready">Siap dibuat</string>
+  <string id="workspace.consolidation.blocked">Belum siap</string>
 </resources>

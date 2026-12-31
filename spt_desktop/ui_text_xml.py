@@ -15,7 +15,7 @@ CATALOG_FILE = Path(__file__).resolve().parent.parent / 'resources' / 'ui' / 'id
 # then from 800 for the native workspace (804 reviewed IDs at PR #655)
 # and from 832 for the Qt workspace and dialogs (834 reviewed IDs);
 # the catalog stays a bounded, reviewed developer file.
-_MAX_BYTES = 90112
+_MAX_BYTES = 92160
 _MAX_ENTRIES = 864
 _KEY_PATTERN = re.compile(r'[a-z][a-z0-9_.]*\Z')
 _FIELD_PATTERN = re.compile(r'[a-z][a-z0-9_]*\Z')

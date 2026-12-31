@@ -12,12 +12,13 @@ from .ui_copy import copy_text, format_text
 DOWNLOADS = (
     ('spt', 'workspace.tool.spt', 'action.start'),
     ('mpn', 'tools.mpn.compact', 'tools.mpn'),
+    ('consolidation', 'workspace.tool.consolidation', 'tools.consolidation'),
     ('faktur', 'workspace.tool.faktur', 'tools.faktur'),
     ('kkp_ews', 'workspace.tool.kkp_ews', 'tools.kkp_ews'),
 )
 EDITORS = (
     ('kkp', 'tools.kkp'), ('audit_program', 'tools.audit_program'),
-    ('merge_sedotan', 'tools.merge_sedotan'), ('resume', 'tools.resume'),
+    ('resume', 'tools.resume'),
 )
 _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
 _WIDE_WIDTH = 800
@@ -53,6 +54,11 @@ QWidget#workspaceShell QPushButton[role="download"] {
 }
 QWidget#workspaceShell QPushButton[role="download"]:hover { background: #085391; }
 QWidget#workspaceShell QPushButton[role="download"]:pressed { background: #063e6e; }
+QWidget#workspaceShell QPushButton[role="consolidation"] {
+    background: #166044; color: #ffffff; border-color: #166044; font-weight: bold;
+}
+QWidget#workspaceShell QPushButton[role="consolidation"]:hover { background: #114c36; }
+QWidget#workspaceShell QPushButton[role="consolidation"]:pressed { background: #0e3b2a; }
 QWidget#workspaceShell QPushButton[role="generator"] {
     text-align: left; font-weight: bold; border-radius: 8px;
     min-height: 22px; padding: 10px 12px;
@@ -63,6 +69,9 @@ QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus
 QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 9px 11px; }
 QWidget#workspaceShell QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {
     background: #edf0f4; color: #536173; border-color: #c5ced9;
+}
+QWidget#workspaceShell QPushButton[role="consolidation"]:disabled {
+    background: #fbe9e8; color: #8b272c; border-color: #b25a61;
 }
 QWidget#workspaceShell QLabel[role="resultStatus"] {
     background: #eef2f7; color: #273b53; border: 1px solid #d1dae7;
@@ -87,8 +96,10 @@ QWidget#workspaceShell QListWidget:focus { border: 2px solid #043f78; }
 QWidget#workspaceShell QListWidget::item { padding: 4px 0; }
 """
 _COMPACT_STYLE = """
-QWidget#workspaceShell QPushButton[role="generator"] { min-height: 0; padding: 5px 9px; }
-QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 4px 8px; }
+QWidget#workspaceShell QPushButton { padding: 3px 8px; }
+QWidget#workspaceShell QPushButton:focus { padding: 2px 7px; }
+QWidget#workspaceShell QPushButton[role="generator"] { min-height: 0; padding: 4px 8px; }
+QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 3px 7px; }
 """
 
 
@@ -139,6 +150,7 @@ class _WorkspaceLayout:
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(0, 0, 0, 0)
         body_layout.setSpacing(12)
+        self._body_layout = body_layout
         self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.columns.setSpacing(12)
         self._build_tools()
@@ -213,9 +225,12 @@ class _WorkspaceLayout:
         shell.setStyleSheet(_LAYOUT_STYLE + (_COMPACT_STYLE if compact else ''))
         outer = shell.layout()
         shell_margins = (12, 6, 12, 6) if compact else (16, 12, 16, 12)
-        card_margins = (10, 6, 10, 6) if compact else (14, 12, 14, 12)
+        card_margins = (8, 3, 8, 3) if compact else (14, 12, 14, 12)
         outer.setContentsMargins(*shell_margins)
         outer.setSpacing(6 if compact else 12)
+        self._body_layout.setSpacing(6 if compact else 12)
+        self.columns.setSpacing(6 if compact else 12)
+        self._tools_layout.setSpacing(4 if compact else 9)
         for panel in (self.scope_panel, self.dock_panel, self.upload_panel):
             if panel is None:
                 continue
@@ -223,10 +238,13 @@ class _WorkspaceLayout:
                 panel.layout().setContentsMargins(8, 4, 8, 4)
             else:
                 panel.layout().unsetContentsMargins()
+        if self.upload_notice is not None:
+            self.upload_notice.setVisible(not compact)
         for key, (heading, details) in self._download_content.items():
             card = self.download_cards[key].layout()
             button = self.tool_buttons[key]
             card.setContentsMargins(*card_margins)
+            card.setSpacing(2 if compact else 8)
             details.setVisible(not compact)
             if compact:
                 card.removeWidget(button)
@@ -279,15 +297,18 @@ class _WorkspaceTools:
         tools = QWidget()
         layout = QVBoxLayout(tools)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(9)
+        self._tools_layout = layout
         layout.addWidget(_layout_label('workspace.downloads', 'sectionHeading'))
         cards = QGridLayout()
-        cards.setSpacing(10)
+        cards.setSpacing(8)
         self.tool_buttons, self.badges, self.download_cards = {}, {}, {}
         self._download_content = {}
         for index, (key, caption, label) in enumerate(row for row in DOWNLOADS if row[0] in self.actions):
             card = _panel('download')
             content = QVBoxLayout(card)
             content.setContentsMargins(14, 12, 14, 12)
+            content.setSpacing(8)
             header = QHBoxLayout()
             heading = QVBoxLayout()
             heading.setSpacing(2)
@@ -310,7 +331,7 @@ class _WorkspaceTools:
             detail_layout.addSpacing(8)
             content.addWidget(details)
             button = action_button(label, self.actions[key])
-            button.setProperty('role', 'download')
+            button.setProperty('role', 'consolidation' if key == 'consolidation' else 'download')
             button.setAccessibleDescription(description.text())
             button.setToolTip(description.text())
             content.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -324,27 +345,34 @@ class _WorkspaceTools:
             layout.addLayout(cards)
         self.editor_buttons = {}
         editors = QGridLayout()
-        for index, (key, caption) in enumerate(row for row in EDITORS if row[0] in self.actions):
+        editor_rows = [row for row in EDITORS if row[0] in self.actions]
+        editor_columns = min(3, len(editor_rows)) or 1
+        editors.setSpacing(6)
+        for index, (key, caption) in enumerate(editor_rows):
             button = action_button(caption, self.actions[key])
             if key in ('kkp', 'audit_program'):
                 button.setProperty('role', 'generator')
                 button.setAccessibleDescription(copy_text(f'{caption}.help'))
             self.editor_buttons[key] = button
-            row, column = divmod(index, 2)
+            row, column = divmod(index, editor_columns)
             editors.addWidget(button, row, column)
             editors.setColumnStretch(column, 1)
         if self.editor_buttons:
             layout.addLayout(editors)
         self.upload_panel = None
+        self.upload_notice = None
         if 'upload' in self.actions:
             upload = _panel('upload')
             self.upload_panel = upload
             upload_layout = QHBoxLayout(upload)
             notice = QVBoxLayout()
             notice.addWidget(_layout_label('tools.kkp_ews_upload', 'heading'))
-            notice.addWidget(plain_label(copy_text('workspace.upload_notice')))
+            self.upload_notice = plain_label(copy_text('workspace.upload_notice'))
+            notice.addWidget(self.upload_notice)
             upload_layout.addLayout(notice, 1)
             button = action_button('workspace.upload_prepare', self.actions['upload'])
+            button.setToolTip(copy_text('workspace.upload_notice'))
+            button.setAccessibleDescription(copy_text('workspace.upload_notice'))
             self.editor_buttons['upload'] = button
             upload_layout.addWidget(button)
             layout.addWidget(upload)
@@ -413,6 +441,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._stopping = False
         self._scoped = False
         self._folder = None
+        self._consolidation_ready = False
         self._case_context = {}
         self._compact_layout = False
         self._case_rows = []
@@ -483,6 +512,8 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
 
     def _render_results(self, folder, statuses):
         self._folder = folder
+        self._consolidation_ready = (folder is not None and bool(statuses.get('consolidation'))
+                                     and statuses.get('spt') == 'receipt' and statuses.get('mpn') == 'complete')
         self.output_path.setText(str(folder) if folder is not None else copy_text('workspace.outputs_unverified'))
         self.result_receipts.clear()
         if folder is not None:
@@ -490,20 +521,30 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.result_receipts.setVisible(bool(self.result_receipts.count()))
         for key, label in self.badges.items():
             status = statuses.get(key, 'unverified')
+            if key == 'consolidation':
+                status = 'complete' if self._consolidation_ready else 'unverified'
             status = status if status in _STATUSES else 'unverified'
-            label.setText(copy_text(f'workspace.result.{status}'))
+            label.setText(self._result_label(key, status))
             for widget in (label, self.download_cards[key]):
                 if widget.property('resultStatus') != status:
                     widget.setProperty('resultStatus', status)
                     widget.style().unpolish(widget)
                     widget.style().polish(widget)
                     widget.updateGeometry()
-        self._enable_open()
+        self._enable_scope_actions()
 
-    def _enable_open(self):
+    def _result_label(self, key, status):
+        if key == 'consolidation':
+            return copy_text('workspace.consolidation.ready' if status == 'complete'
+                             else 'workspace.consolidation.blocked')
+        return copy_text(f'workspace.result.{status}')
+
+    def _enable_scope_actions(self):
         enabled = self._folder is not None and self._scoped and not self._active
         self.open_button.setEnabled('open' in self.actions and enabled)
         self.copy_path.setEnabled(enabled)
+        if 'consolidation' in self.tool_buttons:
+            self.tool_buttons['consolidation'].setEnabled(enabled and self._consolidation_ready)
 
     def _copy_path(self):
         if self.copy_path.isEnabled():
@@ -554,8 +595,9 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.refresh_button.setEnabled('cases' in self.actions and not active)
         for key, button in self.editor_buttons.items():
             button.setEnabled(not active and (key != 'upload' or scoped))
-        for button in self.tool_buttons.values():
-            button.setEnabled(scoped and not active)
+        for key, button in self.tool_buttons.items():
+            if key != 'consolidation':
+                button.setEnabled(scoped and not active)
         self.stop_button.setEnabled('stop' in self.actions and active and not stopping)
         self.job_controls.setVisible(active)
-        self._enable_open()
+        self._enable_scope_actions()

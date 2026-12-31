@@ -1,3 +1,4 @@
+import json
 import os
 
 import pytest
@@ -82,7 +83,7 @@ def test_owned_reader_accepts_results_only_from_its_pinned_storage(tmp_path, mon
         proof = evidence.pop('proof')
         assert evidence == {'folder': str(folder), 'spt': 'receipt',
                             'mpn': 'missing', 'faktur': 'missing', 'kkp_ews': 'missing',
-                            'receipts': ['resume.xlsx']}
+                            'receipts': ['resume.xlsx'], 'consolidation': None}
         assert len(proof) == 64
 
 
@@ -93,6 +94,110 @@ def test_empty_folders_do_not_verify_outputs(scope):
     assert results.folder is None
     assert results.spt == results.mpn == 'missing'
     assert results.faktur == results.kkp_ews == 'unverified'
+
+
+def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scope, tmp_path, monkeypatch):
+    from coretax_exporter import workbook_groups, workbook_proof, workbook_sheet_titles
+    from coretax_mpn_export import export_mpn_workbook
+    from spt_desktop import sedotan_kkp
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from test_mpn_publication import mpn_run
+
+    def record(identifier, period, model):
+        return {'record_id': identifier, 'meta': {'Jenis Pajak': 'PPN', 'Masa Pajak': period, 'Model SPT': model}}
+
+    normal = record('normal', 'Januari 2025', 'Normal')
+    amendment = record('latest', 'Januari 2025', 'Pembetulan Ke-2')
+    february = record('february', 'Februari 2025', 'Normal')
+    run = {'npwp': NPWP, 'year': YEAR, 'year_basis': 'period', 'inventory_complete': True,
+           'records': [normal, amendment, february]}
+    write_resume(scope / 'resume.xlsx')
+    mpn_path = scope / f'MPN_{YEAR}.xlsx'
+    payments = mpn_run()
+    export_mpn_workbook(payments, mpn_path)
+
+    def write_return(row, *, legacy=False, npwp=NPWP):
+        import json
+
+        record_proof = dict(row, capture_complete=True, sections=[{'name': 'Synthetic'}])
+        path = scope / next(iter(workbook_groups({'records': [record_proof]}, legacy=legacy)))
+        path.parent.mkdir(exist_ok=True)
+        book = Workbook()
+        book.active.title = workbook_sheet_titles([record_proof], presentation=False)[0][0]
+        proof = workbook_proof(dict(run, npwp=npwp, complete=True, records=[record_proof]), presentation=False)
+        book.properties.identifier = json.dumps(proof)
+        book.save(path)
+        book.close()
+        return path
+
+    monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
+    old = write_return(normal)
+    write_return(february, legacy=True)
+
+    def inspect():
+        return inventory.inspect_workspace(scope.parent.parent, NPWP, YEAR, workspace=tmp_path)
+
+    assert inspect().consolidation is None
+    inventory.remember_consolidation_inventory(tmp_path, run, 'synthetic-spt', lambda: None)
+    assert inspect().consolidation is None
+    old.unlink()
+    write_return(amendment, npwp='0000000000000002')
+    assert inspect().consolidation is None
+    latest = write_return(amendment)
+    token = inspect().consolidation
+    assert token is not None
+    with sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR, expected=token) as (_, sources, mpn):
+        assert sources['PPN', 1].meta['Model SPT'] == 'Pembetulan Ke-2'
+        assert len(sources) == 2
+        assert len(mpn) == 1
+    spt = TaskProgress(tmp_path, 'synthetic-spt', 'spt', scope=(NPWP, YEAR))
+    mpn = TaskProgress(tmp_path, 'synthetic-mpn', 'mpn', scope=(NPWP, YEAR))
+    assert inspect().consolidation is None
+    spt.finish('COMPLETE', 100)
+    mpn.finish('PARTIAL', 50)
+    assert inspect().consolidation is None
+    (tmp_path / 'task-progress' / 'synthetic-mpn.json').unlink()
+    assert inspect().consolidation == token
+    payments['mpn']['rows'][0]['revenue_code'] = '411212'
+    export_mpn_workbook(payments, mpn_path)
+    with pytest.raises(ValueError, match='evidence changed'), sedotan_kkp.hold_consolidation_sources(
+            tmp_path, scope, NPWP, YEAR, expected=token):
+        pytest.fail('Changed sources must be refused before consolidation')
+    inventory.remember_consolidation_inventory(tmp_path, dict(run, inventory_complete=False),
+                                               'synthetic-partial', lambda: None)
+    assert inspect().consolidation is None
+    inventory.remember_consolidation_inventory(tmp_path, run, 'synthetic-spt', lambda: None)
+    assert inspect().consolidation is not None
+    latest.unlink()
+    assert inspect().consolidation is None
+
+
+def test_completed_monitor_is_preferred_and_missing_snapshot_falls_back(tmp_path):
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'spt')
+    index.parent.mkdir()
+
+    def write_index(value):
+        index.write_text(json.dumps(value), encoding='utf-8')
+
+    def write_snapshot(job_id, *, status='COMPLETE', percent=100, tool='spt'):
+        (index.parent / f'{job_id}.json').write_text(json.dumps({
+            'schema': 1, 'job_id': job_id, 'tool': tool,
+            'status': status, 'percent': percent,
+        }), encoding='utf-8')
+
+    assert completed_download_monitor(tmp_path, NPWP, YEAR, 'spt') is None
+    write_index({'job_id': 'job-1', 'inventory_job': 'inventory-1'})
+    assert completed_download_monitor(tmp_path, NPWP, YEAR, 'spt') is None
+    write_snapshot('job-1', status='PARTIAL', percent=40)
+    with pytest.raises(ValueError, match='not complete'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'spt')
+    write_snapshot('job-1')
+    assert completed_download_monitor(tmp_path, NPWP, YEAR, 'spt') == 'inventory-1'
+    write_index({'job_id': 'bad job', 'inventory_job': 'inventory-1'})
+    with pytest.raises(ValueError, match='Invalid scoped task'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'spt')
 
 
 def test_receipt_proves_only_selected_spt_and_mpn_proof_is_scope_bound(scope, monkeypatch):

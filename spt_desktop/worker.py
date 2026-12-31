@@ -539,6 +539,7 @@ def _collect_selected_inventory(page, requests, root, folder, npwp, year, detail
     check_cancel()
     if requests is None:
         raise RuntimeError('A private selection channel is required before detail capture')
+    _remember_spt_coverage(root, run, progress.job_id, check_cancel)
     if run['records']:
         inventory = {'records': [{'record_id': record['record_id'], 'meta': record['meta']}
                                   for record in run['records']]}
@@ -555,6 +556,16 @@ def _collect_selected_inventory(page, requests, root, folder, npwp, year, detail
         emit_resume_attest(progress, origin)
         return run, origin
     return run, None
+
+
+def _remember_spt_coverage(root, run, job_id, check_cancel):
+    from .workspace_inventory import remember_consolidation_inventory
+
+    try:
+        remember_consolidation_inventory(root, run, job_id, check_cancel)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                           error=error, reason='consolidation_inventory_failed')
 
 
 def emit_resume_attest(progress, origin):

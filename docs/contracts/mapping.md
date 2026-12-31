@@ -26,6 +26,13 @@ header does not match the supported layout. It leaves those returns out of `Sumb
 keeps dependent formulas blank. The merge never substitutes an older amendment. If no returns
 qualify, the result contains only the template layout, formulas, and labels for the selected year.
 
+The Qt **Buat KKP Konsolidasi** action applies the stricter
+[workspace readiness gate](desktop.md#coretax-workspace). It requires every
+latest return from the verified submitted inventory and a complete MPN workbook.
+A required workbook missing physical proof or an unambiguous supported layout
+blocks consolidation instead of leaving that period blank. The worker reads
+only workbook and MPN cells; PDF completion stays outside this mapping gate.
+
 The worker writes a new workbook, keeps the source files and template, and reuses the
 template's styles, table slots, and calculations. In the WP/Pemeriksa layout, source amounts
 go into the WP schedules and existing Pemeriksa formulas calculate from those inputs.

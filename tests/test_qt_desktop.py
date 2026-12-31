@@ -666,7 +666,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
 
     actions = dict.fromkeys(
         ('cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp', 'audit_program',
-         'upload', 'resume', 'merge_sedotan', 'stop', 'open', 'logs'), noop)
+         'upload', 'resume', 'consolidation', 'stop', 'open', 'logs'), noop)
     actions['stop'] = lambda: stopped.append(True)
     window = WorkspaceWindow(actions, noop)
     try:
@@ -689,6 +689,12 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         assert window.badges['spt'].property('resultStatus') == 'receipt'
         assert window.badges['mpn'].property('resultStatus') == 'partial'
         assert window.tool_buttons['spt'].property('role') == 'download'
+        consolidate = window.download_cards['consolidation']
+        assert consolidate.x() == window.download_cards['spt'].x()
+        assert consolidate.y() == window.download_cards['faktur'].y()
+        assert consolidate.y() > window.download_cards['spt'].y()
+        assert window.download_cards['kkp_ews'].y() > consolidate.y()
+        assert not window.tool_buttons['consolidation'].isEnabled()
         assert not window.stop_button.isVisible()
         badge = window.badges['spt']
         assert badge.mapTo(window.download_cards['spt'], badge.rect().topLeft()).x() > 14
@@ -964,7 +970,8 @@ def test_qt_sealed_prune_uses_only_previewed_candidates(qt, tmp_path, monkeypatc
         window.close()
 
 
-def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path, monkeypatch):
+def test_consolidation_waits_for_scoped_evidence_and_pinned_overwrite_consent(qt, tmp_path, monkeypatch):
+    from concurrent.futures import Future
     from hashlib import sha256
 
     from PySide6.QtWidgets import QMessageBox
@@ -982,20 +989,40 @@ def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path, monkeypa
 
         def merge_sedotan(self, scope, template, output, **options):
             calls.append((scope, template, output, options))
-            return MergeSedotanStatus.WITHOUT_MPN
+            return MergeSedotanStatus.WITH_MPN
 
         def close(self):
             pass
 
-    monkeypatch.setattr(qt_app, 'configured_storage_folder', lambda _workspace: tmp_path)
+    storage = {'path': str(tmp_path)}
+    monkeypatch.setattr(qt_app, 'snapshot_storage_folder', lambda *_: storage)
+    monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
+    source = tmp_path / '0000000000000000 - Synthetic' / '2025'
+    source.mkdir(parents=True)
     destination = tmp_path / 'synthetic.xlsx'
     destination.write_bytes(b'synthetic destination')
     window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
     try:
-        window.editor_buttons['merge_sedotan'].click()
+        button = window.tool_buttons['consolidation']
+        button.click()
+        assert window._tool_dialog is None
+        window._finish_cases({'partial': False, 'rows': [
+            ['0000000000000000', 'Synthetic', '2025', 'SYN-A', 'Audit'],
+        ]}, 'complete')
+        window.case_picker.setCurrentIndex(0)
+        assert not button.isEnabled()
+        proof = 'a' * 64
+        future = Future()
+        future.set_result(({'folder': str(source), 'proof': 'b' * 64, 'spt': 'receipt',
+                            'mpn': 'complete', 'consolidation': proof}, storage))
+        window._results_future = window.results_generation, future
+        window._poll_results()
+        assert button.isEnabled()
+        button.click()
         dialog = window._tool_dialog
         assert isinstance(dialog, MergeSedotanDialog)
-        assert dialog.initial_folder == tmp_path
+        assert dialog.initial_folder == source
+        assert dialog.source.isReadOnly()
         dialog.source.setText(str(tmp_path))
         dialog.destination.setText(str(destination))
         dialog.start_button.click()
@@ -1007,9 +1034,10 @@ def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path, monkeypa
         dialog.future.result(timeout=5)
         assert len(calls) == 1
         scope, _, output, options = calls[0]
-        assert scope == tmp_path
+        assert scope == source
         assert output == destination
         assert options['overwrite'] is True
+        assert options['coverage_proof'] == proof
         digest = sha256(b'synthetic destination').hexdigest()
         assert options['expected_output_digest'] == options['expected_output_state'][-1] == digest
         dialog._poll()

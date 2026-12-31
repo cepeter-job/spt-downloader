@@ -246,7 +246,7 @@ verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. Folder hasil lists only relative
 receipt filenames validated by the offline reader for the selected scope.
 It lists no unverified output files. The default `spt_qt.py` launcher
-connects Kasus Saya, SPT, MPN, Faktur, Resume, Merge Sedotan, KKP Generator,
+connects Kasus Saya, SPT, MPN, Faktur, Resume, KKP consolidation, KKP Generator,
 Audit Program and KKP EWS to the existing controller. The Qt KKP Generator uses its own
 verified case picker. It previews the exact worker batch before creation and
 lists every selected draft in a default-No deletion confirmation. Catalog
@@ -299,6 +299,14 @@ can leave the last nonterminal snapshot. These files contain no taxpayer fields,
 messages, or output paths. They are separate from receipts, checkpoints,
 and published outputs.
 
+SPT, MPN, and SPT continuation also update private references keyed by taxpayer,
+tax year, and tool. Consolidation checks the latest referenced task monitor
+first. If a monitor exists, it must report `COMPLETE`; a malformed or incomplete
+monitor blocks consolidation. If the monitor is absent, the reader falls back
+to the scoped files. A completed SPT monitor must reference the job that
+captured the full submitted inventory, including when continuation finished
+that job.
+
 Both desktop launchers render checked event codes through `event_display.py`.
 The copy catalog loader has no dependency on the worker event protocol.
 
@@ -321,6 +329,20 @@ The results cards distinguish selected SPT receipts and scoped MPN workbook
 proof. Existing Faktur and KKP EWS folders show as unverified until a tool-specific
 offline receipt can prove their contents. Live job outcomes still appear in job
 status. SPT receipts do not prove annual coverage.
+
+**Buat KKP Konsolidasi** sits below **Download SPT**, beside **Unduh detail faktur**.
+**Download KKP EWS** starts the next row. Consolidation is red and disabled until
+the reader verifies full SPT coverage and a complete MPN workbook for the selected
+taxpayer-year. It is green when ready and unavailable during another job.
+**Download SPT** records the required latest returns from the complete
+**SPT Dilaporkan** list before selection. It also supplies the inventory needed
+to verify existing downloads when no task JSON is available. A verified latest
+**Pembetulan** satisfies its period without the **Normal** workbook. Filenames
+alone, ambiguous latest returns, partial inventories, and wrong-scope proofs
+cannot enable consolidation. The consolidation dialog locks the selected source
+folder and asks for a destination. The offline worker rechecks and holds the
+verified SPT workbooks and the complete MPN workbook through publication. PDF completion
+remains a separate output gate and is not a KKP template input.
 
 The offline reader rejects ambiguous roots and contradictory tax-period receipts
 before enabling **Buka folder hasil**. Workbook inspection stays in the owned

@@ -18,7 +18,7 @@ from .event_display import event_display_message
 from .interaction import AUDIT_PROGRAM_CASE_STEP
 from .job_maintenance import resumable_jobs
 from .kkp_catalog import load_catalog as load_kkp_catalog
-from .paths import configured_storage_folder, downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
+from .paths import downloads_folder, held_storage_folder, kkp_ews_scope, snapshot_storage_folder
 from .qt_audit_program import AuditProgramDialog
 from .qt_interactions import OverwriteDialog, RowPickerDialog, SelectionDialog, UploadDialog
 from .qt_kkp import KkpDialog
@@ -42,7 +42,7 @@ class _WorkspaceScope:
             'upload': lambda: self._prepare_ews(upload=True), 'resume': self._show_resume,
             'settings': self._show_settings,
             'kkp': self._show_kkp, 'audit_program': self._show_audit_program,
-            'merge_sedotan': self._show_merge_sedotan,
+            'consolidation': self._show_consolidation,
             'stop': self.stop, 'open': lambda: self._use_folder(copy=False),
             'copy_path': lambda: self._use_folder(copy=True), 'logs': self._open_logs,
         }, self._change_scope)
@@ -62,6 +62,7 @@ class _WorkspaceScope:
         self._task_progress = None
         self._pending_task_monitors = set()
         self._evidence = None
+        self._consolidation_proof = None
         self._tool_dialog = None
         self._generator_case = None
         self._resume_scan = None
@@ -92,7 +93,10 @@ class _WorkspaceScope:
         self._poll_failed = False
         self._seen_requests.clear()
         self.state = begin_export(job_id, npwp, year)
-        self._task_progress = TaskProgress(self.workspace, job_id, download) if download else None
+        inventory_job = resume_origin[0] if resume_origin is not None else job_id
+        self._task_progress = (TaskProgress(self.workspace, job_id, download, scope=(npwp, year),
+                                            inventory_job=inventory_job)
+                               if download else None)
         self._render_job(copy_text(message_key))
         self.stop_button.setFocus()
 
@@ -199,20 +203,25 @@ class _WorkspaceScope:
         self.selection = self.selection.account_changed()
         self._finish_cases(None, 'idle')
 
-    def _show_merge_sedotan(self):
-        if self.controller.active or self._tool_dialog is not None or self._closing:
+    def _show_consolidation(self):
+        if (not self.tool_buttons['consolidation'].isEnabled() or self._tool_dialog is not None
+                or self._closing or self._evidence is None or self._consolidation_proof is None):
             return
+        folder, _, snapshot = self._evidence
         try:
-            folder = configured_storage_folder(self.workspace) or downloads_folder()
+            if snapshot_storage_folder(self.workspace, downloads_folder) != snapshot:
+                raise ValueError('Workspace storage selection changed')
         except (OSError, ValueError):
-            self.status.setText(copy_text('settings.storage_folder.invalid'))
+            self._refresh_results()
+            self.status.setText(copy_text('workspace.outputs_unverified'))
             return
-        dialog = MergeSedotanDialog(self, folder, self.controller)
+        dialog = MergeSedotanDialog(self, Path(folder), self.controller, self._consolidation_proof)
         self._tool_dialog = dialog
 
         def finished():
             self._tool_dialog = None
-            self.editor_buttons['merge_sedotan'].setFocus()
+            self.tool_buttons['consolidation'].setFocus()
+            self._refresh_results()
             dialog.deleteLater()
 
         dialog.finished.connect(finished)
@@ -867,6 +876,7 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
             self._results_future[1].cancel()
         self._results_future = None
         self._evidence = None
+        self._consolidation_proof = None
         self.invalidate_results()
 
     def _refresh_results(self):
@@ -894,6 +904,7 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
             evidence, storage = result
             if evidence['folder'] and evidence['proof']:
                 self._evidence = evidence['folder'], evidence['proof'], storage
+                self._consolidation_proof = evidence.get('consolidation')
             self.set_results(evidence['folder'], evidence, generation=generation)
 
     def _use_folder(self, *, copy):
@@ -925,10 +936,13 @@ class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _Worksp
             self.status.setText(copy_text('main.dialog.body.folder.log.belum.tersedia.atau'))
 
     def _poll(self):
+        pending = bool(self._pending_task_monitors)
         self._pending_task_monitors = {
             monitor for monitor in self._pending_task_monitors if monitor.retry_terminal()
         }
         try:
+            if pending and not self._pending_task_monitors and not self.controller.active:
+                self._refresh_results()
             self.controller.poll()
             self._poll_case_folders()
             self._poll_results()

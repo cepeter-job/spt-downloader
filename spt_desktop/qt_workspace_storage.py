@@ -14,6 +14,7 @@ from .interaction import validate_my_cases_result
 from .json_policy import strict_object_pairs
 from .output_windows import DirectoryGuard, locked_file
 from .paths import held_storage_folder, kkp_ews_taxpayer, snapshot_storage_folder
+from .workspace_evidence import task_progress_index
 
 
 _CASE_CACHE = 'my-cases.json'
@@ -141,7 +142,7 @@ def scan_case_folders(workspace, npwps, default, cancelled):
 class TaskProgress:
     """One monitor per download; only the GUI's reconciled outcome is terminal."""
 
-    def __init__(self, workspace, job_id, tool):
+    def __init__(self, workspace, job_id, tool, *, scope=None, inventory_job=None):
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', job_id):
             raise ValueError('Invalid progress job identifier')
         self.workspace = workspace
@@ -152,6 +153,16 @@ class TaskProgress:
         self._terminal = None
         self._terminal_attempts = 0
         self.update('RUNNING', 0)
+        if scope is not None and tool in ('spt', 'spt_resume', 'mpn'):
+            self._index_scope(*scope, inventory_job=inventory_job or job_id)
+
+    def _index_scope(self, npwp, year, *, inventory_job):
+        path = task_progress_index(self.workspace, npwp, year, 'mpn' if self.tool == 'mpn' else 'spt')
+        try:
+            with _private_folder(self.workspace, 'task-progress', create=True) as folder:
+                _replace_json(folder / path.name, {'job_id': self.job_id, 'inventory_job': inventory_job})
+        except (OSError, ValueError) as error:
+            self._warn(error)
 
     def update(self, status, percent):
         previous = self._last
