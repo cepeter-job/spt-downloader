@@ -25,8 +25,7 @@ from coretax_resume_layout import summary_scope
 from spt_desktop import MergeSedotanStatus
 from spt_desktop.output_windows import (DirectoryGuard, delete_verified, locked_file,
                                         move_no_replace)
-from spt_desktop.paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER,
-                               FAKTUR_WORKBOOK_NAME, reject_windows_device_component)
+from spt_desktop.paths import FAKTUR_OUTPUT_FOLDER, reject_windows_device_component
 from spt_desktop.sedotan_kkp_mpn import (SCHEDULE_STARTS, InvalidMpnInput, checked_mpn_rows,
                                        integrate_mpn, read_mpn_source)
 from spt_desktop.sedotan_kkp_package import check_package
@@ -618,7 +617,7 @@ def _coverage_tool(coverage, tool, missing_code):
     return section
 
 
-def _verify_mpn_gate(coverage, year, actual_digest, monitor_job):
+def _verify_mpn_gate(coverage, year, actual_digest, monitor_job, *, row_count, actual_bytes):
     section = _coverage_tool(coverage, 'mpn', 'mpn_coverage_missing')
     if section.get('state') != 'complete' or section.get('proof_status') != 'COMPLETE':
         raise ConsolidationGateError('mpn_proof_incomplete', 'MPN coverage is not complete')
@@ -626,9 +625,11 @@ def _verify_mpn_gate(coverage, year, actual_digest, monitor_job):
         raise ConsolidationGateError('mpn_monitor_incomplete', 'MPN coverage job does not match its monitor')
     artifact = section.get('workbook')
     if (not isinstance(artifact, dict) or artifact.get('path') != f'MPN_{year}.xlsx'
-            or artifact.get('sha256') != actual_digest):
+            or artifact.get('sha256') != actual_digest
+            or artifact.get('bytes') != actual_bytes
+            or section.get('row_count') != row_count):
         raise ConsolidationGateError('mpn_coverage_digest_mismatch',
-                                     'MPN workbook changed after coverage was written')
+                                     'MPN workbook proof or metadata changed after coverage was written')
 
 
 def _verify_faktur_gate(coverage, receipt):
@@ -640,29 +641,16 @@ def _verify_faktur_gate(coverage, receipt):
     audit = section.get('audit')
     workbook = section.get('workbook')
     if (not isinstance(audit, dict) or audit.get('sha256') != receipt.audit_sha256
+            or audit.get('bytes') != receipt.audit_bytes
             or not isinstance(workbook, dict)
             or workbook.get('sha256') != receipt.workbook_sha256
+            or workbook.get('bytes') != receipt.workbook_bytes
             or section.get('month_role_rows') != receipt.month_role_rows
             or section.get('complete_rows') != receipt.complete_rows
             or section.get('empty_rows') != receipt.empty_rows
             or section.get('partial_rows') != receipt.partial_rows):
         raise ConsolidationGateError('faktur_coverage_digest_mismatch',
                                      'Faktur evidence changed after coverage was written')
-
-
-def _hold_faktur_files(stack, faktur_folder, receipt):
-    audit_stream = stack.enter_context(locked_file(faktur_folder / FAKTUR_AUDIT_NAME))
-    if file_digest(audit_stream, 'sha256').hexdigest() != receipt.audit_sha256:
-        raise ConsolidationGateError('faktur_coverage_digest_mismatch',
-                                     'Faktur audit changed while acquiring custody')
-    audit_stream.seek(0)
-    if receipt.workbook_sha256 is not None:
-        workbook_stream = stack.enter_context(
-            locked_file(faktur_folder / FAKTUR_WORKBOOK_NAME))
-        if file_digest(workbook_stream, 'sha256').hexdigest() != receipt.workbook_sha256:
-            raise ConsolidationGateError('faktur_coverage_digest_mismatch',
-                                         'Faktur workbook changed while acquiring custody')
-        workbook_stream.seek(0)
 
 
 def _consolidation_monitor_jobs(workspace, npwp, year):
@@ -706,29 +694,31 @@ def _hold_mpn_gate(stack, coverage, folder, npwp, year, mpn_job):
         mpn = stack.enter_context(locked_file(mpn_path))
     except FileNotFoundError as error:
         raise ConsolidationGateError('mpn_missing', 'MPN workbook is missing') from error
+    mpn_bytes = os.fstat(mpn.fileno()).st_size
     mpn_digest = file_digest(mpn, 'sha256').hexdigest()
     mpn.seek(0)
-    _verify_mpn_gate(coverage, year, mpn_digest, mpn_job)
     rows = checked_mpn_rows(mpn, npwp, year)
     mpn.seek(0)
+    _verify_mpn_gate(
+        coverage, year, mpn_digest, mpn_job,
+        row_count=len(rows), actual_bytes=mpn_bytes)
     return rows, mpn_digest
 
 
 def _hold_faktur_gate(stack, coverage, folder, npwp, year):
-    from spt_desktop.faktur_receipt import verify_faktur_folder
+    from spt_desktop.faktur_receipt import hold_faktur_receipt
 
     faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
     if not faktur_folder.is_dir():
         raise ConsolidationGateError('faktur_missing', 'Faktur output folder is missing')
     try:
-        receipt = verify_faktur_folder(faktur_folder, npwp, year)
+        receipt = hold_faktur_receipt(stack, faktur_folder, npwp, year)
     except FileNotFoundError as error:
         raise ConsolidationGateError(
             'faktur_workbook_invalid', 'Faktur audit or workbook is missing') from error
     except ValueError as error:
         raise ConsolidationGateError('faktur_workbook_invalid', str(error)) from error
     _verify_faktur_gate(coverage, receipt)
-    _hold_faktur_files(stack, faktur_folder, receipt)
     return receipt
 
 

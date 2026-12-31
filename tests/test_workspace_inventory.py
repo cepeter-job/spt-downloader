@@ -289,6 +289,78 @@ def test_gate_mpn_digest_mismatch_returns_fixed_code(tmp_path, monkeypatch):
     _assert_gate_code(tmp_path, env['scope'], 'mpn_coverage_digest_mismatch')
 
 
+def _coverage_manifest_path(tmp_path):
+    return tmp_path / f'scope-coverage-{NPWP}-{YEAR}.json'
+
+
+def _mutate_coverage_manifest(tmp_path, mutate):
+    path = _coverage_manifest_path(tmp_path)
+    packet = json.loads(path.read_text(encoding='utf-8'))
+    mutate(packet['tools'])
+    path.write_text(json.dumps(packet, ensure_ascii=False), encoding='utf-8')
+
+
+@pytest.mark.parametrize(('code', 'mutate'), [
+    ('mpn_coverage_digest_mismatch',
+     lambda tools: tools['mpn'].__setitem__('row_count', tools['mpn']['row_count'] + 1)),
+    ('mpn_coverage_digest_mismatch',
+     lambda tools: tools['mpn']['workbook'].__setitem__(
+         'bytes', tools['mpn']['workbook']['bytes'] + 1)),
+    ('faktur_coverage_digest_mismatch',
+     lambda tools: tools['faktur']['audit'].__setitem__(
+         'bytes', tools['faktur']['audit']['bytes'] + 1)),
+    ('faktur_coverage_digest_mismatch',
+     lambda tools: tools['faktur']['workbook'].__setitem__(
+         'bytes', tools['faktur']['workbook']['bytes'] + 1)),
+], ids=['mpn-row-count', 'mpn-bytes', 'faktur-audit-bytes', 'faktur-workbook-bytes'])
+def test_gate_rejects_manifest_metadata_mismatch_without_file_change(
+        tmp_path, monkeypatch, code, mutate):
+    from spt_desktop import sedotan_kkp
+
+    monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
+    env = _build_gate_scope(tmp_path)
+    _mutate_coverage_manifest(tmp_path, mutate)
+    _assert_gate_code(tmp_path, env['scope'], code)
+
+
+def test_coverage_writers_bind_actual_row_count_and_held_sizes(tmp_path):
+    from coretax_mpn_export import read_mpn_proof
+
+    env = _build_gate_scope(tmp_path)
+    packet = json.loads(_coverage_manifest_path(tmp_path).read_text(encoding='utf-8'))
+    mpn = packet['tools']['mpn']
+    faktur = packet['tools']['faktur']
+    mpn_workbook = load_workbook(env['mpn_path'], read_only=True)
+    try:
+        proof = read_mpn_proof(mpn_workbook)
+    finally:
+        mpn_workbook.close()
+
+    assert mpn['row_count'] == len(proof['rows'])
+    assert mpn['workbook']['bytes'] == env['mpn_path'].stat().st_size
+    audit_path = env['scope'] / 'Detail Faktur' / 'Audit_Faktur.csv'
+    workbook_path = env['scope'] / 'Detail Faktur' / 'Faktur Gabungan.xlsx'
+    assert faktur['audit']['bytes'] == audit_path.stat().st_size
+    assert faktur['workbook']['bytes'] == workbook_path.stat().st_size
+
+
+@pytest.mark.parametrize('artifact', ['audit', 'workbook'])
+def test_gate_holds_faktur_streams_against_replacement(tmp_path, monkeypatch, artifact):
+    from spt_desktop import sedotan_kkp
+
+    monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
+    env = _build_gate_scope(tmp_path)
+    target = env['scope'] / 'Detail Faktur' / (
+        'Audit_Faktur.csv' if artifact == 'audit' else 'Faktur Gabungan.xlsx')
+
+    with pytest.raises((OSError, ValueError)):
+        with sedotan_kkp.hold_consolidation_sources(tmp_path, env['scope'], NPWP, YEAR):
+            if artifact == 'audit':
+                target.write_text('replacement audit bytes', encoding='utf-8')
+            else:
+                target.write_bytes(b'replacement workbook bytes')
+
+
 def test_gate_old_spt_v1_file_does_not_satisfy_v2_section(tmp_path, monkeypatch):
     from spt_desktop import sedotan_kkp
 
@@ -940,3 +1012,89 @@ def test_open_evidence_changes_with_folder_or_receipt(scope, change):
     with pytest.raises(ValueError, match='Workspace receipts changed'), hold_workspace_evidence(
             scope, expected=result.proof):
         pytest.fail('Changed evidence must be refused before opening the folder')
+
+
+def _write_audit_only_faktur(folder):
+    detail = folder / 'Detail Faktur'
+    detail.mkdir(parents=True, exist_ok=True)
+    with (detail / 'Audit_Faktur.csv').open('w', encoding='utf-8-sig', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(('NPWP', 'Tahun', 'Masa', 'Peran', 'Status',
+                         'Faktur', 'Detil Objek Faktur', 'Keterangan'))
+        for month in range(1, 13):
+            for role in ('Penjual', 'Pembeli'):
+                if month == 1 and role == 'Penjual':
+                    writer.writerow((
+                        NPWP, YEAR, '01', role, 'PARTIAL', '',
+                        f'{YEAR}-01-{role}-Detail.csv', 'Detail tidak tersedia'))
+                else:
+                    writer.writerow((NPWP, YEAR, f'{month:02d}', role, 'KOSONG', '', '', ''))
+    return detail
+
+
+@pytest.mark.parametrize('mutation', [
+    'audit-content', 'audit-remove', 'workbook-content', 'workbook-remove', 'directory-replace',
+])
+def test_open_evidence_binds_faktur_receipts_and_directory(tmp_path, scope, mutation):
+    from spt_desktop.workspace_evidence import hold_workspace_evidence
+
+    detail = write_complete_faktur(scope)
+    inventory.remember_faktur_coverage(
+        tmp_path, detail, NPWP, YEAR, 'faktur-evidence', lambda: None)
+    audit = detail / 'Audit_Faktur.csv'
+    workbook = detail / 'Faktur Gabungan.xlsx'
+    audit_bytes = audit.read_bytes()
+    workbook_bytes = workbook.read_bytes()
+    result = inventory.inspect_workspace(
+        scope.parent.parent, NPWP, YEAR, workspace=tmp_path)
+    assert result.folder == scope
+    assert result.faktur == 'complete'
+    assert 'Detail Faktur/Audit_Faktur.csv' in result.receipts
+    assert 'Detail Faktur/Faktur Gabungan.xlsx' in result.receipts
+
+    with hold_workspace_evidence(scope, expected=result.proof) as proof:
+        assert proof == result.proof
+
+    if mutation == 'audit-content':
+        with audit.open('ab') as stream:
+            stream.write(b' ')
+    elif mutation == 'audit-remove':
+        audit.unlink()
+    elif mutation == 'workbook-content':
+        with workbook.open('ab') as stream:
+            stream.write(b' ')
+    elif mutation == 'workbook-remove':
+        workbook.unlink()
+    else:
+        replacement = scope / 'Detail Faktur Replaced'
+        detail.rename(replacement)
+        detail.mkdir()
+        (detail / audit.name).write_bytes(audit_bytes)
+        (detail / workbook.name).write_bytes(workbook_bytes)
+
+    with pytest.raises(ValueError, match='Workspace receipts changed'), hold_workspace_evidence(
+            scope, expected=result.proof):
+        pytest.fail('Changed Faktur evidence must be refused before opening the folder')
+
+
+@pytest.mark.parametrize('remove', [False, True], ids=['replace-audit', 'remove-audit'])
+def test_open_evidence_binds_audit_only_partial_faktur(scope, remove):
+    from spt_desktop.workspace_evidence import hold_workspace_evidence
+
+    detail = _write_audit_only_faktur(scope)
+    audit = detail / 'Audit_Faktur.csv'
+    result = inventory.inspect_workspace(scope.parent.parent, NPWP, YEAR)
+    assert result.folder == scope
+    assert result.faktur == 'partial'
+    assert 'faktur_audit_incomplete' in result.blockers
+    assert result.receipts == ('Detail Faktur/Audit_Faktur.csv',)
+
+    if remove:
+        audit.unlink()
+    else:
+        with audit.open('ab') as stream:
+            stream.write(b' ')
+
+    with pytest.raises(ValueError, match='Workspace receipts changed'), hold_workspace_evidence(
+            scope, expected=result.proof):
+        pytest.fail('Audit-only Faktur mutation must be refused before opening the folder')

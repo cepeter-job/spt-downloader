@@ -1,6 +1,6 @@
 """Read-only desktop result evidence for one taxpayer and tax year."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from hashlib import file_digest
 from pathlib import Path
@@ -8,6 +8,7 @@ from typing import Literal
 from xml.etree.ElementTree import ParseError  # nosec B405 - Exception type only; no XML is parsed here.
 from zipfile import BadZipFile
 import json
+import os
 import sys
 
 from openpyxl import load_workbook
@@ -16,7 +17,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from coretax_exporter import validate_scope, workbook_proof
 from coretax_mpn_export import read_mpn_proof
 from . import scope_coverage
-from .faktur_receipt import verify_faktur_folder
+from .faktur_receipt import hold_faktur_receipt, verify_faktur_folder
 from .output_windows import locked_file
 from .interaction import START_FRAME_LIMIT
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, FAKTUR_WORKBOOK_NAME,
@@ -46,11 +47,6 @@ class WorkspaceInventory:
     blockers: tuple[str, ...] = ()
 
 
-def _file_sha256(path):
-    with locked_file(path) as stream:
-        return file_digest(stream, 'sha256').hexdigest()
-
-
 def remember_consolidation_inventory(workspace, run, job_id, check_cancel):
     """Record latest returns in the unified v2 SPT coverage section."""
     if run.get('year_basis') != 'period':
@@ -76,7 +72,7 @@ def remember_mpn_coverage(workspace, year_folder, npwp, year, job_id, check_canc
     npwp, year = validate_scope(npwp, year)
     workbook_path = Path(year_folder) / f'MPN_{year}.xlsx'
     try:
-        proof = _mpn_proof(workbook_path)
+        proof, workbook_digest, workbook_bytes = _mpn_proof_fingerprint(workbook_path)
     except _READ_FAILURES as error:
         raise ValueError('MPN coverage proof is invalid') from error
     if not proof or proof.get('scope') != [npwp, year, 'period'] or proof.get('status') not in (
@@ -88,8 +84,8 @@ def remember_mpn_coverage(workspace, year_folder, npwp, year, job_id, check_canc
         'state': 'complete' if proof['status'] == 'COMPLETE' else 'partial',
         'workbook': {
             'path': f'MPN_{year}.xlsx',
-            'sha256': _file_sha256(workbook_path),
-            'bytes': workbook_path.stat().st_size,
+            'sha256': workbook_digest,
+            'bytes': workbook_bytes,
         },
         'proof_status': proof['status'],
         'row_count': len(proof['rows']),
@@ -100,31 +96,32 @@ def remember_mpn_coverage(workspace, year_folder, npwp, year, job_id, check_canc
 def remember_faktur_coverage(workspace, faktur_folder, npwp, year, job_id, check_cancel):
     """Bind verified published Faktur audit/workbook bytes into v2 coverage."""
     npwp, year = validate_scope(npwp, year)
-    receipt = verify_faktur_folder(faktur_folder, npwp, year)
-    check_cancel()
-    workbook = None
-    if receipt.workbook_sha256 is not None:
-        workbook = {
-            'path': f'{FAKTUR_OUTPUT_FOLDER}/{FAKTUR_WORKBOOK_NAME}',
-            'sha256': receipt.workbook_sha256,
-            'bytes': receipt.workbook_bytes,
+    with ExitStack() as stack:
+        receipt = hold_faktur_receipt(stack, faktur_folder, npwp, year)
+        check_cancel()
+        workbook = None
+        if receipt.workbook_sha256 is not None:
+            workbook = {
+                'path': f'{FAKTUR_OUTPUT_FOLDER}/{FAKTUR_WORKBOOK_NAME}',
+                'sha256': receipt.workbook_sha256,
+                'bytes': receipt.workbook_bytes,
+            }
+        section = {
+            'job_id': job_id,
+            'state': 'complete' if receipt.audit_complete and workbook is not None else 'partial',
+            'audit': {
+                'path': f'{FAKTUR_OUTPUT_FOLDER}/{FAKTUR_AUDIT_NAME}',
+                'sha256': receipt.audit_sha256,
+                'bytes': receipt.audit_bytes,
+            },
+            'workbook': workbook,
+            'audit_complete': receipt.audit_complete,
+            'month_role_rows': receipt.month_role_rows,
+            'complete_rows': receipt.complete_rows,
+            'empty_rows': receipt.empty_rows,
+            'partial_rows': receipt.partial_rows,
         }
-    section = {
-        'job_id': job_id,
-        'state': 'complete' if receipt.audit_complete and workbook is not None else 'partial',
-        'audit': {
-            'path': f'{FAKTUR_OUTPUT_FOLDER}/{FAKTUR_AUDIT_NAME}',
-            'sha256': receipt.audit_sha256,
-            'bytes': receipt.audit_bytes,
-        },
-        'workbook': workbook,
-        'audit_complete': receipt.audit_complete,
-        'month_role_rows': receipt.month_role_rows,
-        'complete_rows': receipt.complete_rows,
-        'empty_rows': receipt.empty_rows,
-        'partial_rows': receipt.partial_rows,
-    }
-    scope_coverage.update_tool_section(workspace, npwp, year, 'faktur', section)
+        scope_coverage.update_tool_section(workspace, npwp, year, 'faktur', section)
 
 
 def _latest_required_returns(run, year):
@@ -179,12 +176,25 @@ def _checked_workbook(path):
 
 
 def _mpn_proof(path):
-    with _checked_workbook(path) as stream:
+    proof, _digest, _size = _mpn_proof_fingerprint(path)
+    return proof
+
+
+def _mpn_proof_fingerprint(path):
+    from .output import _safe_path
+
+    with locked_file(_safe_path(path)) as stream:
+        check_package(stream)
+        stream.seek(0)
+        workbook_digest = file_digest(stream, 'sha256').hexdigest()
+        workbook_bytes = os.fstat(stream.fileno()).st_size
+        stream.seek(0)
         workbook = load_workbook(stream, read_only=True, data_only=False, keep_links=False)
         try:
-            return read_mpn_proof(workbook)
+            proof = read_mpn_proof(workbook)
         finally:
             workbook.close()
+    return proof, workbook_digest, workbook_bytes
 
 
 def _read_period_receipt(path, npwp, year):
@@ -249,8 +259,10 @@ def _faktur_section_matches(section, receipt):
         and section.get('partial_rows') == receipt.partial_rows
         and isinstance(audit, dict)
         and audit.get('sha256') == receipt.audit_sha256
+        and audit.get('bytes') == receipt.audit_bytes
         and isinstance(workbook, dict)
         and workbook.get('sha256') == receipt.workbook_sha256
+        and workbook.get('bytes') == receipt.workbook_bytes
     )
 
 

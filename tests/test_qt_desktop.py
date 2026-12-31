@@ -167,6 +167,62 @@ def test_workspace_scope_summary_and_change_controls(qt):
         window.close()
 
 
+@pytest.mark.parametrize('copy', [False, True], ids=['open-folder', 'copy-path'])
+def test_use_folder_blocks_shell_and_clipboard_when_faktur_evidence_changes(
+        qt, tmp_path, monkeypatch, copy):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from spt_desktop import qt_app
+    from spt_desktop.workspace_evidence import hold_workspace_evidence
+
+    npwp = '0000000000000001'
+    year = '2025'
+    folder = tmp_path / f'{npwp} - Synthetic WP' / year
+    detail = folder / 'Detail Faktur'
+    detail.mkdir(parents=True)
+    audit = detail / 'Audit_Faktur.csv'
+    audit.write_text('NPWP,Tahun\n', encoding='utf-8')
+    with hold_workspace_evidence(folder) as proof:
+        pass
+
+    opened = []
+    monkeypatch.setattr(qt_app.os, 'startfile', lambda path: opened.append(path), raising=False)
+    monkeypatch.setattr(qt_app, 'copy_text', lambda _key: 'unverified')
+    monkeypatch.setattr(qt_app, 'snapshot_storage_folder', lambda *_args: 'snapshot')
+
+    @contextmanager
+    def held_storage(_workspace, _snapshot, _downloads):
+        yield tmp_path
+
+    monkeypatch.setattr(qt_app, 'held_storage_folder', held_storage)
+    monkeypatch.setattr(qt_app, 'kkp_ews_scope', lambda _storage, path: Path(path))
+
+    refreshed = []
+
+    class Status:
+        def setText(self, text):
+            self.text = text
+
+    fake = SimpleNamespace(
+        selection=SimpleNamespace(scope=SimpleNamespace(npwp=npwp, year=year)),
+        controller=SimpleNamespace(active=False),
+        _closing=False,
+        _evidence=(str(folder), proof, 'snapshot'),
+        workspace=tmp_path,
+        status=Status(),
+        _refresh_results=lambda: refreshed.append(True),
+    )
+    audit.unlink()
+    qt.clipboard().clear()
+
+    qt_app.QtWorkspaceApp._use_folder(fake, copy=copy)
+
+    assert refreshed == [True]
+    assert opened == []
+    assert qt.clipboard().text() == ''
+
+
 def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
     from spt_desktop.qt_workspace import WorkspaceWindow
 

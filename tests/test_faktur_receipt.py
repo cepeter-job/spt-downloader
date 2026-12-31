@@ -6,7 +6,7 @@ import hashlib
 import pytest
 from openpyxl import Workbook
 
-from spt_desktop.faktur_excel import _SOURCE_COLUMNS
+from spt_desktop.faktur_excel import _SOURCE_COLUMNS, write_faktur_workbook
 from spt_desktop.faktur_receipt import verify_faktur_folder
 from spt_desktop.paths import FAKTUR_AUDIT_NAME, FAKTUR_WORKBOOK_NAME
 
@@ -16,6 +16,9 @@ HEADER = ('NPWP', 'Tahun', 'Masa', 'Peran', 'Status',
           'Faktur', 'Detil Objek Faktur', 'Keterangan')
 ROLES = ('Penjual', 'Pembeli')
 SHEETS = ('Faktur Pembelian', 'Faktur Penjualan')
+FAKTUR_CSV_COLUMNS = ('TAX_INVOICE_NUMBER', *[f'FAKTUR_FIELD_{index:02d}' for index in range(1, 23)])
+DETAIL_CSV_COLUMNS = ('NO_FAKTUR', *[f'DETAIL_FIELD_{index:02d}' for index in range(1, 16)])
+JOINED_WORKBOOK_HEADERS = (*_SOURCE_COLUMNS, 'TAX_INVOICE_NUMBER', 'NO_FAKTUR')
 
 
 def audit_record(month, role, status, *, npwp=NPWP, year=YEAR, faktur='', detail='', note=''):
@@ -72,6 +75,41 @@ def write_workbook(folder, rows=(), *, headers=_SOURCE_COLUMNS, sheets=SHEETS):
     return path
 
 
+def _csv_name(month, role, kind):
+    return f'{YEAR}-{month:02d}-{role}-{kind}.csv'
+
+
+def _write_csv(path, columns, rows):
+    with path.open('w', encoding='utf-8', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(columns)
+        writer.writerows(rows)
+
+
+def write_real_csv_pair(folder, month, role, *, row_count=1):
+    invoice_name = _csv_name(month, role, 'Faktur')
+    detail_name = _csv_name(month, role, 'Detail')
+    role_code = {'Penjual': 'S', 'Pembeli': 'B'}[role]
+    invoice_rows = []
+    detail_rows = []
+    for index in range(row_count):
+        number = f'{YEAR}{month:02d}{role_code}{index + 1:07d}'
+        invoice_rows.append([number, *[f'F{column:02d}-{index}' for column in range(22)]])
+        detail_rows.append([number, *[f'D{column:02d}-{index}' for column in range(15)]])
+    _write_csv(folder / invoice_name, FAKTUR_CSV_COLUMNS, invoice_rows)
+    _write_csv(folder / detail_name, DETAIL_CSV_COLUMNS, detail_rows)
+    return [invoice_name, detail_name]
+
+
+def write_real_writer_workbook(folder, pairs, *, row_count=1):
+    files = []
+    for month, role in pairs:
+        files.extend(write_real_csv_pair(folder, month, role, row_count=row_count))
+    destination = folder / FAKTUR_WORKBOOK_NAME
+    write_faktur_workbook(folder, files, destination, lambda: None)
+    return destination
+
+
 def test_all_empty_audit_and_six_column_workbook_is_complete(tmp_path):
     folder = tmp_path / 'Detail Faktur'
     audit = write_audit(folder, empty_audit_rows())
@@ -90,10 +128,11 @@ def test_all_empty_audit_and_six_column_workbook_is_complete(tmp_path):
     assert receipt.workbook_bytes == workbook.stat().st_size
 
 
-def test_complete_audit_with_matching_workbook_rows_returns_digests(tmp_path):
+def test_complete_audit_with_real_writer_rows_returns_digests(tmp_path):
     folder = tmp_path / 'Detail Faktur'
+    pairs = [(month, role) for month in range(1, 13) for role in ROLES]
+    workbook = write_real_writer_workbook(folder, pairs)
     audit = write_audit(folder, complete_audit_rows())
-    workbook = write_workbook(folder, matching_workbook_rows())
 
     receipt = verify_faktur_folder(folder, NPWP, YEAR)
 
@@ -103,6 +142,45 @@ def test_complete_audit_with_matching_workbook_rows_returns_digests(tmp_path):
     assert receipt.partial_rows == 0
     assert receipt.workbook_sha256 == hashlib.sha256(workbook.read_bytes()).hexdigest()
     assert receipt.audit_sha256 == hashlib.sha256(audit.read_bytes()).hexdigest()
+
+
+def test_complete_audit_with_six_column_populated_rows_is_rejected(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    write_audit(folder, complete_audit_rows())
+    write_workbook(folder, matching_workbook_rows())
+
+    with pytest.raises(ValueError, match='join key'):
+        verify_faktur_folder(folder, NPWP, YEAR)
+
+
+def test_real_writer_accepts_7000_by_45_boundary(tmp_path):
+    from openpyxl import load_workbook
+
+    from spt_desktop.sedotan_kkp_package import check_package
+
+    folder = tmp_path / 'Detail Faktur'
+    workbook = write_real_writer_workbook(folder, [(1, 'Penjual')], row_count=7000)
+    with workbook.open('rb') as stream:
+        with pytest.raises(ValueError, match='XLSX layout exceeds'):
+            check_package(stream)
+
+    rows = empty_audit_rows()
+    rows[0] = audit_record(1, 'Penjual', 'LENGKAP')
+    write_audit(folder, rows)
+
+    receipt = verify_faktur_folder(folder, NPWP, YEAR)
+
+    assert receipt.complete_rows == 1
+    assert receipt.empty_rows == 23
+    assert receipt.workbook_bytes == workbook.stat().st_size
+    checked = load_workbook(workbook, read_only=True)
+    try:
+        sheet = checked['Faktur Penjualan']
+        assert sheet.max_row == 7002
+        assert sheet.max_column == 45
+        assert checked['Faktur Pembelian'].max_row == 2
+    finally:
+        checked.close()
 
 
 def test_partial_audit_returns_partial_receipt_without_workbook(tmp_path):
@@ -169,6 +247,9 @@ def test_audit_requires_exact_24_unique_month_role_rows(tmp_path):
     lambda rows: rows.__setitem__(0, audit_record(1, 'Penjual', 'STATUS TIDAK DIKENAL')),
     lambda rows: rows.__setitem__(0, audit_record(
         1, 'Penjual', 'LENGKAP', faktur='wrong.csv', detail='wrong-detail.csv')),
+    lambda rows: rows.__setitem__(0, audit_record(
+        1, 'Penjual', 'PARTIAL',
+        faktur='2025-01-Penjual-Faktur.csv', detail='2025-01-Penjual-Detail.csv')),
 ])
 def test_audit_rejects_wrong_scope_status_or_filename(tmp_path, mutate):
     folder = tmp_path / 'Detail Faktur'
@@ -208,7 +289,7 @@ def test_workbook_rejects_row_scope_filename_contradiction(tmp_path):
     write_audit(folder, complete_audit_rows())
     rows = matching_workbook_rows()
     rows[0][4] = '2025-02-Penjual-Faktur.csv'
-    write_workbook(folder, rows)
+    write_workbook(folder, rows, headers=JOINED_WORKBOOK_HEADERS)
     with pytest.raises(ValueError, match='scope|filename|source'):
         verify_faktur_folder(folder, NPWP, YEAR)
 
@@ -217,4 +298,61 @@ def test_missing_audit_is_not_a_receipt(tmp_path):
     folder = tmp_path / 'Detail Faktur'
     folder.mkdir()
     with pytest.raises(FileNotFoundError):
+        verify_faktur_folder(folder, NPWP, YEAR)
+
+
+def test_workbook_rejects_row_for_kosong_month_role(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    write_audit(folder, empty_audit_rows())
+    write_workbook(folder, [[
+        YEAR, '01', 'Penjual', 'Cocok',
+        '2025-01-Penjual-Faktur.csv', '2025-01-Penjual-Detail.csv',
+    ]])
+
+    with pytest.raises(ValueError, match='KOSONG'):
+        verify_faktur_folder(folder, NPWP, YEAR)
+
+
+@pytest.mark.parametrize('status,faktur,detail,message', [
+    ('Cocok', '', '2025-01-Penjual-Detail.csv', 'both CSV names'),
+    ('Faktur tidak ditemukan', '2025-01-Penjual-Faktur.csv',
+     '2025-01-Penjual-Detail.csv', 'Detail-only'),
+    ('Detil tidak ditemukan', '2025-01-Penjual-Faktur.csv',
+     '2025-01-Penjual-Detail.csv', 'Invoice-only'),
+    ('Nomor faktur ambigu', '2025-01-Penjual-Faktur.csv',
+     '2025-01-Penjual-Detail.csv', 'exactly one CSV side'),
+])
+def test_workbook_validates_status_filename_presence(tmp_path, status, faktur, detail, message):
+    folder = tmp_path / 'Detail Faktur'
+    write_audit(folder, complete_audit_rows())
+    write_workbook(
+        folder, [[YEAR, '01', 'Penjual', status, faktur, detail]],
+        headers=JOINED_WORKBOOK_HEADERS)
+
+    with pytest.raises(ValueError, match=message):
+        verify_faktur_folder(folder, NPWP, YEAR)
+
+
+def test_workbook_rejects_csv_kind_in_wrong_column(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    write_audit(folder, complete_audit_rows())
+    rows = matching_workbook_rows()
+    rows[0][4] = '2025-01-Penjual-Detail.csv'
+    write_workbook(folder, rows, headers=JOINED_WORKBOOK_HEADERS)
+
+    with pytest.raises(ValueError, match='column or scope'):
+        verify_faktur_folder(folder, NPWP, YEAR)
+
+
+def test_workbook_rejects_filename_not_bound_to_audit(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    rows = empty_audit_rows()
+    rows[0] = audit_record(1, 'Penjual', 'PARTIAL', detail='2025-01-Penjual-Detail.csv')
+    write_audit(folder, rows)
+    write_workbook(folder, [[
+        YEAR, '01', 'Penjual', 'Faktur tidak ditemukan',
+        '', '2025-02-Penjual-Detail.csv',
+    ]], headers=(*_SOURCE_COLUMNS, 'NO_FAKTUR'))
+
+    with pytest.raises(ValueError, match='audit row|column or scope'):
         verify_faktur_folder(folder, NPWP, YEAR)

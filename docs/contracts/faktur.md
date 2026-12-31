@@ -81,15 +81,37 @@ Audit-only destinations receive no workbook.
 After publication, the worker verifies `Audit_Faktur.csv` and
 `Faktur Gabungan.xlsx` with the offline receipt reader and writes the `faktur`
 section of the private `scope-coverage-<NPWP>-<YEAR>.json` manifest. The audit
-must have the exact eight-column header and 24 unique month/role rows. Complete
-means every row is `LENGKAP` or `KOSONG`; a complete audit also requires the
-combined workbook. The workbook check enforces sheet order
-`Faktur Pembelian`, `Faktur Penjualan`, the fixed six source headers, bounded
-source filenames, and year/month/role consistency. Manifest digests bind the
-verified published bytes; the manifest itself is not proof. KKP Konsolidasi
-requires a complete Faktur receipt and matching manifest section. Faktur
-checkpoints remain resume-only evidence and are not this published-output
-receipt.
+must have the exact eight-column header and 24 unique month/role rows. The
+reader retains the full month/role matrix and applies writer filename
+semantics: `LENGKAP` names both exact scoped CSV files, `KOSONG` and
+`BELUM DIPROSES` name neither, and `PARTIAL` names at most one exact scoped CSV.
+Complete means every row is `LENGKAP` or `KOSONG`; a complete audit also
+requires the combined workbook.
+
+The workbook check enforces sheet order `Faktur Pembelian`,
+`Faktur Penjualan`, the fixed six source headers, bounded source filenames,
+CSV-kind/column agreement, and year/month/role consistency. A data row cannot
+belong to a `KOSONG` audit pair. `Cocok` requires both CSV names;
+`Faktur tidak ditemukan` is detail-only; `Detil tidak ditemukan` and
+`Nomor faktur kosong` are invoice-only; `Nomor faktur ambigu` names exactly one
+side. Every named CSV must match the retained audit row. Join-key requirements
+follow the audit-named CSV kinds: any Faktur CSV requires
+`TAX_INVOICE_NUMBER`, any Detail CSV requires `NO_FAKTUR`, and a populated
+complete workbook cannot bypass those checks with only the six source columns.
+The all-`KOSONG`, zero-data workbook remains the sole six-column exception.
+
+Audit and workbook parsing, SHA-256 hashing and `fstat` size binding use the
+same held binary stream. The consolidation gate also pins `Detail Faktur`
+directory identity and keeps both file handles until KKP publication exits.
+Faktur workbook package checks use a separate bounded profile rather than the
+shared Sedotan limits: at most 25,000 rows per sheet, 64 columns, 1,200,000
+cells per rectangular range, 2,400,000 workbook cells, 10,000,000 XML elements
+and 256 MiB uncompressed package bytes. This admits the reviewed 7,000-by-45
+writer boundary without relaxing KKP/Sedotan safeguards. Manifest digests and
+byte counts bind the verified published bytes; the manifest itself is not
+proof. KKP Konsolidasi requires a complete Faktur receipt and matching
+manifest digests, sizes and audit counts. Faktur checkpoints remain
+resume-only evidence and are not this published-output receipt.
 
 Never guess opaque download arguments, probe alternate endpoints, or treat
 unknown table as empty. Empty claim requires verified control-free

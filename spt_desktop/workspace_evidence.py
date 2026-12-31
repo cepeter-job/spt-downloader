@@ -10,11 +10,12 @@ import re
 
 from .json_policy import strict_object_pairs
 from .output_windows import DirectoryGuard, locked_file
-from .paths import SPT_EXPORT_FOLDER
+from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER,
+                    FAKTUR_WORKBOOK_NAME, SPT_EXPORT_FOLDER)
 
 
 YEAR_ENTRY_LIMIT = 256
-_EVIDENCE_BYTES_LIMIT = 64 * 1024 * 1024
+_EVIDENCE_BYTES_LIMIT = 256 * 1024 * 1024
 _JOB_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 
 
@@ -117,6 +118,9 @@ def _receipt_candidates(folder):
 def _existing_receipts(folder, runs):
     files = [folder / 'resume.xlsx', folder / f'MPN_{folder.name}.xlsx']
     files.extend(run / 'resume.xlsx' for run in runs)
+    faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
+    files.extend((faktur_folder / FAKTUR_AUDIT_NAME,
+                  faktur_folder / FAKTUR_WORKBOOK_NAME))
     return tuple(path for path in files if _present(path))
 
 
@@ -135,6 +139,10 @@ def hold_workspace_evidence(folder, *, expected=None):
     with ExitStack() as stack:
         guard = stack.enter_context(DirectoryGuard())
         directories = _directory_ids(folder)
+        faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
+        if _present(faktur_folder):
+            info = faktur_folder.lstat()
+            directories[faktur_folder] = (info.st_dev, info.st_ino)
         guard.include(directories)
         runs = _receipt_candidates(folder)
         for run in runs:
