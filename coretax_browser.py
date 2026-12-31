@@ -259,6 +259,13 @@ FIELDS_JS = r'''(root) => {
 # unobserved change fails closed under the existing state-poll deadline.
 STATE_JS = "(e)=>JSON.stringify({p:[...e.querySelectorAll('.p-paginator-page.p-highlight')].map(x=>x.textContent.trim()),rows:[...e.querySelectorAll('tbody tr')].map(x=>x.textContent)})"
 
+# Cursor state comparison stays bound to the pinned table rows; page markers
+# remain on the owner because PrimeNG renders pagination beside the table.
+TABLE_STATE_JS = r'''(owner, table) => JSON.stringify({
+ p:[...owner.querySelectorAll('.p-paginator-page.p-highlight')].map(x=>x.textContent.trim()),
+ rows:[...(table||owner).querySelectorAll('tbody tr')].map(x=>x.textContent)
+})'''
+
 # One owner-bound query returns the *original control*, not a boolean that
 # requires a second round-trip to resolve an ElementHandle when it exists.
 # A returned handle is used only by the existing click guard and is disposed
@@ -297,21 +304,40 @@ OWNED_PILOT_LABEL_TEXT_JS = r'''owner => {
          first_absent:firstAbsence, renderer_ms:performance.now()-started};
 }'''
 
+# A pinned detail grid may share its paginator owner with a static sibling
+# table, but any sibling alongside active pagination controls makes the
+# paginator, progress and total ambiguous. Fail closed instead of certifying
+# the pinned table from owner-wide state.
+PINNED_AMBIGUOUS_PAGINATION_JS = r'''(owner, table) => {
+ const sibling=[...owner.querySelectorAll('table')].some(candidate =>
+   candidate!==table && candidate.isConnected &&
+   (candidate.closest('p-table')||candidate.closest('.p-datatable')||
+    candidate.parentElement)===owner);
+ if(!sibling) return false;
+ return owner.querySelector(
+   '.p-paginator-next,.p-paginator-prev,.p-paginator-first,.p-paginator-current,'+
+   '.p-paginator-rpp-options .p-dropdown-label')!==null;
+}'''
+
+
 # Only the no-First 500-row pilot path may reuse its observed negative lookup.
 # Recheck the same enabled First selector, held owner and admitted label
 # atomically with the original initial TABLE_JS read; a newly enabled First
 # fails closed rather than skipping a required reset. No new browser RPC.
 TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected}) => {
+ const nearest=table.closest('p-table')||table.closest('.p-datatable')||table.parentElement;
  if(!owner.isConnected || owner.ownerDocument!==document ||
-    !table.isConnected || table.closest('p-table')!==owner)
+    !table.isConnected || nearest!==owner)
    throw new Error('Inspected paginator owner changed before initial snapshot');
+ if((PINNED_AMBIGUOUS)(owner, table))
+   throw new Error('Ambiguous pagination ownership before initial snapshot');
  if(owner.querySelector('.p-paginator-first:not([disabled]):not(.p-disabled)'))
    throw new Error('First-page pilot proof changed before initial snapshot');
  const label=owner.querySelector('.p-paginator-rpp-options .p-dropdown-label');
  if(!label || label.innerText.trim()!==selected)
    throw new Error('Pilot page size changed before initial snapshot');
  return (CAPTURE_TABLE)(table);
-}'''.replace('CAPTURE_TABLE', TABLE_JS)
+}'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS).replace('CAPTURE_TABLE', TABLE_JS)
 
 
 # A pinned detail read that keeps the owner also pins the page-size cap. The
@@ -322,8 +348,12 @@ TABLE_PILOT_INITIAL_JS = r'''(table, {owner, selected}) => {
 # default. A previously observed picker that disappears or reappears oversized
 # fails closed.
 TABLE_PINNED_INITIAL_JS = r'''(table, {owner, cap, require_picker}) => {
- if(!owner.isConnected || owner.ownerDocument!==document || !table.isConnected)
+ const nearest=table.closest('p-table')||table.closest('.p-datatable')||table.parentElement;
+ if(!owner.isConnected || owner.ownerDocument!==document ||
+    !table.isConnected || nearest!==owner)
    throw new Error('Inspected paginator owner changed before initial snapshot');
+ if((PINNED_AMBIGUOUS)(owner, table))
+   throw new Error('Ambiguous pagination ownership before initial snapshot');
  const label=owner.querySelector('.p-paginator-rpp-options .p-dropdown-label');
  if(require_picker && !label)
    throw new Error('Pinned page size picker disappeared before initial snapshot');
@@ -333,7 +363,7 @@ TABLE_PINNED_INITIAL_JS = r'''(table, {owner, cap, require_picker}) => {
      throw new Error('Pinned page size exceeds caller cap before initial snapshot');
  }
  return (CAPTURE_TABLE)(table);
-}'''.replace('CAPTURE_TABLE', TABLE_JS)
+}'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS).replace('CAPTURE_TABLE', TABLE_JS)
 
 
 # Diagnostic-only: one read-only selector check on the ORIGINAL held owner.
@@ -422,13 +452,21 @@ NATIVE_PAGINATOR_CLICK_JS = r'''(owner, {selector, marker}) => {
 
 
 # Private remote object only: no page globals, persistent state or hashed rows.
-TABLE_CURSOR_INIT_JS = r'''(owner, table) => ({
- owner,
- pinned:Boolean(table && table.isConnected),
- table:table || null,
- document:owner.ownerDocument, href:owner.ownerDocument.location.href,
- created:performance.now(), deadline:null, seen:new Set(), pending:null
-})'''
+# A pinned cursor keeps the inspected table handle; the owner check verifies
+# that same handle rather than resolving a possibly replaced table again.
+TABLE_CURSOR_INIT_JS = r'''(owner, table) => {
+ const ownerTag='p-table', datatable='.p-datatable';
+ if(table && (!table.isConnected ||
+    (table.closest(ownerTag)||table.closest(datatable)||table.parentElement)!==owner))
+   throw new Error('Pinned table detached or owner changed before cursor init');
+ return {
+  owner,
+  pinned:Boolean(table),
+  table:table || null,
+  document:owner.ownerDocument, href:owner.ownerDocument.location.href,
+  created:performance.now(), deadline:null, seen:new Set(), pending:null
+ };
+}'''
 
 TABLE_CURSOR_OWNER_JS = r'''cursor => {
  const owner=cursor.owner;
@@ -436,15 +474,18 @@ TABLE_CURSOR_OWNER_JS = r'''cursor => {
     document!==cursor.document || document.location.href!==cursor.href)
    return 'owner_changed';
  if(cursor.pinned){
-   if(!cursor.table || !cursor.table.isConnected)
-     return 'table_missing';
-   return owner.contains(cursor.table) ? '' : 'owner_changed';
+   const table=cursor.table;
+   if(!table || !table.isConnected) return 'table_missing';
+   if((table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)!==owner)
+     return 'owner_changed';
+   if((PINNED_AMBIGUOUS)(owner, table)) return 'table_ambiguous';
+   return '';
  }
  const owned=[...owner.querySelectorAll('table')].filter(table =>
    table.isConnected &&
    (table.closest('p-table')||table.closest('.p-datatable')||table.parentElement)===owner);
  return owned.length===1 ? '' : owned.length ? 'table_ambiguous' : 'table_missing';
-}'''
+}'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS)
 
 import coretax_capture_budget as _capture_budget
 
@@ -501,7 +542,7 @@ TABLE_CURSOR_ADVANCE_JS = r'''(cursor, options) => {
  // wait_idle path, so both readiness deadlines can never drift apart.
  cursor.overlayMs=Number.isFinite(options.overlay_ms)?options.overlay_ms:OVERLAY_MS_FALLBACK;
  if(performance.now()>=cursor.deadline) return {status:'budget'};
- const state=(READ_STATE)(owner);
+ const state=(READ_STATE)(owner,cursor.table);
  if(cursor.pending!==null || cursor.seen.has(state))
    return {status:'refused',refusal:'repeated_state'};
  if(performance.now()>=cursor.deadline) return {status:'budget'};
@@ -510,14 +551,14 @@ TABLE_CURSOR_ADVANCE_JS = r'''(cursor, options) => {
  if(!(CLICK_NEXT)(next,owner,cursor.deadline))
    return {status:performance.now()>=cursor.deadline?'budget':'unavailable'};
  return {status:'advanced',renderer_ms:performance.now()-started};
-}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('READ_STATE', STATE_JS).replace('CLICK_NEXT', PAGINATOR_CLICK_JS)
+}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('READ_STATE', TABLE_STATE_JS).replace('CLICK_NEXT', PAGINATOR_CLICK_JS)
 
 TABLE_CURSOR_POLL_JS = r'''cursor => {
  // A changed owner is surfaced to the atomic snapshot's fixed refusal gate;
  // it never authorizes cells or a replacement owner.
  if((CHECK_OWNER)(cursor)) return true;
- return (READ_STATE)(cursor.owner)!==cursor.pending;
-}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('READ_STATE', STATE_JS)
+ return (READ_STATE)(cursor.owner,cursor.table)!==cursor.pending;
+}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('READ_STATE', TABLE_STATE_JS)
 
 # Snapshot the unique table inside the exact paginator owner captured
 # before the click. An old locator may no longer resolve after a DOM re-render.
@@ -556,7 +597,9 @@ TABLE_VERIFIED_JS = r'''async (owner, cursor) => {
  if(cursor && cursor.pinned){
    captureTable=cursor.table;
    if(!captureTable || !captureTable.isConnected) return {refusal:'table_missing'};
-   if(!owner.contains(captureTable)) return {refusal:'owner_changed'};
+   const nearest=captureTable.closest('p-table')||captureTable.closest('.p-datatable')||captureTable.parentElement;
+   if(nearest!==owner) return {refusal:'table_missing'};
+   if((PINNED_AMBIGUOUS)(owner, captureTable)) return {refusal:'table_ambiguous'};
  } else {
    const owned=[...owner.querySelectorAll('table')].filter(table =>
       table.isConnected &&
@@ -566,7 +609,7 @@ TABLE_VERIFIED_JS = r'''async (owner, cursor) => {
    captureTable=owned[0];
  }
  const data=(CAPTURE_TABLE)(captureTable);
- const state=(CAPTURE_STATE)(owner);
+ const state=(CAPTURE_STATE)(owner,captureTable);
  if(cursor){
    if(cursor.pending===null || cursor.seen.has(state)) return {refusal:'repeated_state'};
    if(performance.now()>=cursor.deadline) return {budget:true};
@@ -577,7 +620,7 @@ TABLE_VERIFIED_JS = r'''async (owner, cursor) => {
    return {packed,renderer_ms:performance.now()-started};
  }
  return {data,state};
-}'''.replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('CAPTURE_TABLE', TABLE_JS).replace('CAPTURE_STATE', STATE_JS)
+}'''.replace('PINNED_AMBIGUOUS', PINNED_AMBIGUOUS_PAGINATION_JS).replace('CHECK_OWNER', TABLE_CURSOR_OWNER_JS).replace('CAPTURE_TABLE', TABLE_JS).replace('CAPTURE_STATE', TABLE_STATE_JS)
 
 # Large Corporate tables: one guarded browser round-trip can contain the
 # inspected Next click, page-state transition and owned atomic snapshot.
@@ -1532,16 +1575,26 @@ def _prepare_table_capture(page, table, ordinal, max_pages, check_cancel, *, max
         _record_preparation_overrun(preparation_started)
         return None
     return (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
-            pilot_absence_proved, pilot_selected, picker_present)
+            pilot_absence_proved, pilot_selected, picker_present, handle)
 
 
 def _capture_table_initial(table, container_handle, ordinal, max_page_size,
                            passive_rpc_slots, pilot_absence_proved, pilot_selected,
-                           check_cancel, pin_ownership=False, require_picker=False):
+                           check_cancel, pin_ownership=False, require_picker=False,
+                           table_handle=None):
     first_read_started = _diagnostic_clock()
     with _timed_existing_rpc('initial_snapshot', ordinal, max_page_size,
                              passive_rpc_slots):
-        if pilot_absence_proved:
+        if pin_ownership and table_handle is not None:
+            if pilot_absence_proved:
+                result = table_handle.evaluate(
+                    TABLE_PILOT_INITIAL_JS,
+                    {'owner': container_handle, 'selected': pilot_selected})
+            else:
+                args = {'owner': container_handle, 'cap': max_page_size,
+                        'require_picker': require_picker}
+                result = table_handle.evaluate(TABLE_PINNED_INITIAL_JS, args)
+        elif pilot_absence_proved:
             result = table.evaluate(TABLE_PILOT_INITIAL_JS,
                                     {'owner': container_handle, 'selected': pilot_selected})
         elif pin_ownership:
@@ -1992,7 +2045,7 @@ def _finalize_table_result(result, container_handle, capture_deadline, check_can
 
 def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_size,
                                   passive_rpc_slots, resources, capture_deadline, check_cancel,
-                                  *, pin_ownership=False, table=None):
+                                  *, pin_ownership=False, table=None, table_handle=None):
     cursor = None
     cursor_started = 0.0
     if (max_page_size >= 250 or pin_ownership) and result['complete']:
@@ -2001,14 +2054,16 @@ def _capture_table_prepare_cursor(container_handle, result, ordinal, max_page_si
         # Production detail capture creates the cursor even on a single-page
         # grid, because a Next control can appear after the initial probe and
         # an unpinned legacy Next would lose the route guard. The cursor pins
-        # the inspected table itself, so owner checks no longer depend on the
-        # paginator parent owning exactly one table.
+        # the inspected table handle that produced the first snapshot; a
+        # detached or re-owned handle refuses instead of selecting another
+        # same-header sibling.
         _check_cancel(check_cancel)
+        pinned_table = table_handle if pin_ownership and table_handle is not None else (
+            table.element_handle() if pin_ownership and table is not None else None)
         with _timed_existing_rpc('cursor_init', ordinal, max_page_size,
                                  passive_rpc_slots):
             cursor = container_handle.evaluate_handle(
-                TABLE_CURSOR_INIT_JS,
-                table.element_handle() if pin_ownership and table is not None else None)
+                TABLE_CURSOR_INIT_JS, pinned_table)
         resources.callback(_dispose_table_handle, cursor)
         # Creation is itself a synchronous RPC that can overrun. The renderer
         # deadline is mapped from the instant the cursor actually exists, not
@@ -2080,13 +2135,13 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     if prepared is None:
         return _empty_partial_table(ordinal)
     (container_handle, capture_ceiling, passive_rpc_slots, host_cpu_slots,
-     pilot_absence_proved, pilot_selected, picker_present) = prepared
+     pilot_absence_proved, pilot_selected, picker_present, table_handle) = prepared
     capture_deadline = min(capture_ceiling,
                            time.monotonic() + TABLE_CAPTURE_BUDGET_SECONDS)
     result, first_read_ms = _capture_table_initial(
         table, container_handle, ordinal, max_page_size, passive_rpc_slots,
         pilot_absence_proved, pilot_selected, check_cancel, pin_ownership=pin_ownership,
-        require_picker=picker_present)
+        require_picker=picker_present, table_handle=table_handle)
     result.update(name=f'Tabel {ordinal}', pages=1, complete=True)
     _capture_table_apply_initial_budget(result, capture_deadline, first_read_ms)
     next_selector = '.p-paginator-next:not([disabled]):not(.p-disabled)'
@@ -2096,7 +2151,8 @@ def _capture_table(page, table, ordinal, max_pages, check_cancel, *, max_page_si
     # Only meaningful when a cursor exists; set immediately before creation.
     cursor, cursor_started = _capture_table_prepare_cursor(
         container_handle, result, ordinal, max_page_size, passive_rpc_slots,
-        resources, capture_deadline, check_cancel, pin_ownership=pin_ownership, table=table)
+        resources, capture_deadline, check_cancel, pin_ownership=pin_ownership,
+        table=table, table_handle=table_handle)
     _capture_table_notify_progress(result, on_page_progress, check_cancel)
     while True:
         _check_cancel(check_cancel)

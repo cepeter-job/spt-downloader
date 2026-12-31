@@ -342,6 +342,110 @@ def test_detail_new_next_after_initial_probe_keeps_route_guard(page, monkeypatch
         'sizeChanges': [], 'moves': 1, 'size': 50, 'at': 1}
 
 
+def test_detail_ambiguous_sibling_pagination_refuses_before_snapshot(page):
+    fixture(page, total=1, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        const owner = document.querySelector('p-table');
+        const table = owner.querySelector('table');
+        table.id = 'pinned';
+        const sibling = document.createElement('table');
+        sibling.innerHTML = '<thead><tr><th>Ordinal</th><th>Value</th></tr></thead>' +
+            '<tbody><tr><td>1</td><td>0</td></tr></tbody>';
+        table.before(sibling);
+        const next = document.querySelector('.p-paginator-next');
+        next.disabled = false;
+        next.onclick = () => {
+            moves++;
+            sibling.querySelector('tbody').innerHTML = '<tr><td>2</td><td>0</td></tr>';
+            next.disabled = true;
+            document.querySelector('.p-paginator-current').textContent = 'Showing 1 of 2 entries';
+        };
+    }""")
+    with pytest.raises(Exception, match='Ambiguous pagination ownership'):
+        driver.capture_table(page, page.locator('#pinned'), 1, 1000,
+                             max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                             pin_ownership=True)
+    assert page.evaluate('({moves,size})') == {'moves': 0, 'size': 50}
+
+
+def test_detail_sibling_inserted_after_initial_snapshot_refuses_before_next(page, monkeypatch):
+    table = fixture(page, total=1, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        const next = document.querySelector('.p-paginator-next');
+        next.disabled = false;
+        next.onclick = () => { moves++; next.disabled = true; };
+    }""")
+    original_initial = driver._capture_table_initial
+
+    def insert_sibling_after_initial(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("""() => {
+            const owner = document.querySelector('p-table');
+            const sibling = document.createElement('table');
+            sibling.innerHTML = '<thead><tr><th>Ordinal</th><th>Value</th></tr></thead>' +
+                '<tbody><tr><td>B</td><td>0</td></tr></tbody>';
+            owner.querySelector('table').before(sibling);
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_capture_table_initial', insert_sibling_after_initial)
+    captured = driver.capture_table(page, table, 1, 1000,
+                                    max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                                    pin_ownership=True)
+    assert not captured['complete']
+    assert captured['warning'] == 'Table ownership or uniqueness changed during pagination'
+    assert captured['pages'] == 1
+    assert captured['body_row_count'] == 1
+    assert captured['rows'] == [['1', '0'], ['TOTAL', '0']]
+    assert page.evaluate('moves') == 0
+
+
+def test_detail_replaced_table_before_cursor_init_fails_closed(page, monkeypatch):
+    table = fixture(page, total=1, sizes=(10, 25, 50), selected=50)
+    original_initial = driver._capture_table_initial
+
+    def replace_table_after_initial(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("""() => {
+            const prior = document.querySelector('table');
+            const replacement = prior.cloneNode(true);
+            replacement.querySelector('tbody').innerHTML = '<tr><td>9</td><td>0</td></tr>';
+            prior.replaceWith(replacement);
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_capture_table_initial', replace_table_after_initial)
+    with pytest.raises(Exception, match='Pinned table detached or owner changed'):
+        driver.capture_table(page, table, 1, 1000,
+                             max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                             pin_ownership=True)
+    assert page.evaluate('moves') == 0
+
+
+def test_detail_static_sibling_without_pagination_keeps_rows(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        document.querySelector('.p-paginator').remove();
+        window.draw = () => {
+            document.querySelector('tbody').innerHTML = Array.from(
+              {length: total}, (_, i) => '<tr><td>' + String(Math.floor(i / 2) + 1) +
+              '</td><td>0</td></tr>').join('');
+        };
+        window.draw();
+        const owner = document.querySelector('p-table');
+        const sibling = document.createElement('table');
+        sibling.innerHTML = '<thead><tr><th>Ordinal</th><th>Value</th></tr></thead>' +
+            '<tbody><tr><td>B</td><td>0</td></tr></tbody>';
+        owner.querySelector('table').before(sibling);
+    }""")
+    table = driver.capture_table(page, page.locator('table').last, 1, 1000,
+                                 max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                                 pin_ownership=True)
+    assert table['complete']
+    assert table['body_row_count'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(101)] + [['TOTAL', '0']]
+
+
 def test_detail_first_reset_redraw_at_500_fails_closed_before_initial_snapshot(page):
     fixture(page, total=101, sizes=(10, 25, 50), selected=50)
     page.evaluate("""() => {
