@@ -131,6 +131,19 @@ def test_l11a_preserves_actual_five_tables_source_indices_and_all_unmapped_recap
                    and e['value'] == (str(form['Recapitulation'][key])) for e in evidence)
 
 
+def test_l11a_observed_rows100_pages_projection():
+    form, pages = inputs()
+    first = deepcopy(pages[ENDPOINTS[0]][0]['data'][0])
+    pages[ENDPOINTS[0]] = [{'offset': 0, 'rows': 100, 'total': 12,
+                            'data': [deepcopy(first) for _ in range(12)]}]
+    result = project(form, pages)
+    assert [table['body_row_count'] for table in result['tables']] == [12, 2, 2, 2, 2]
+    assert result['tables'][0]['source_total'] == 12
+    entries = [entry for entry in result['provenance']
+               if entry['source'] == 'grid' and entry['endpoint'] == ENDPOINTS[0]]
+    assert entries and all(entry['page_index'] == 0 for entry in entries)
+
+
 @pytest.mark.parametrize('lexeme', ['21.0', '2.1e1'])
 def test_l11a_copies_reconciled_total_preserving_original_numeric_token(lexeme):
     form, pages = inputs()
