@@ -417,6 +417,9 @@ Checksums in the same archive do not alone prove publisher identity. Success sta
 entry point. It installs and audits the hash-locked Qt wheels. The SBOM
 requires Qt Core, GUI, Widgets, the Windows platform plugin and Shiboken, and
 refuses bundled Tcl/Tk. File names and main-push provenance stay the same.
+The package `README.txt` links to the exact source commit in the repository
+that ran the build. Builds outside GitHub Actions default to the upstream
+repository URL when `GITHUB_REPOSITORY` is absent.
 
 The package job opens the real Qt workspace at source, frozen build, and
 exact artifact readback. The checks verify wide Layout B, compact reflow,

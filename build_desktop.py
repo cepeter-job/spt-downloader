@@ -2,6 +2,7 @@
 import argparse
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -158,6 +159,13 @@ def compare_source_report(path, frozen):
         raise RuntimeError('The source and frozen Qt self-test reports do not match.')
 
 
+def application_source_url(commit):
+    repository = os.environ.get('GITHUB_REPOSITORY', '')
+    if not re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+', repository) or repository.endswith(('/.', '/..')):
+        repository = 'cepeter-job/spt-downloader'
+    return f'https://github.com/{repository}/tree/{commit}'
+
+
 def build(output, python_profile='production', *, source_report=None):
     uv_binary = prepare_build(python_profile)
     expected = python_version(python_profile)
@@ -179,7 +187,7 @@ def build(output, python_profile='production', *, source_report=None):
     (output/'README.txt').write_text(
         'SPT Downloader — Windows 10/11 x64\n'
         'Jalankan SPTDownloader.exe tanpa hak administrator. Python, Qt dan uv sudah disertakan.\n'
-        f"Application source: https://github.com/cepeter/spt-downloader-pyside6/tree/{data['build_info']['commit']}\n"
+        f"Application source: {application_source_url(data['build_info']['commit'])}\n"
         f"Qt, PySide6 Essentials and Shiboken {data['qt']}: GPL-3.0 distribution, see LICENSE.txt.\n"
         'Corresponding source code and third-party notices:\n'
         f"https://download.qt.io/official_releases/qt/{data['qt'].rsplit('.', 1)[0]}/{data['qt']}/single/"

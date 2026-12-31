@@ -39,6 +39,21 @@ def test_frozen_layout_b_report_requires_native_qt_evidence():
             builder().validate_qt_report({**data, field: wrong})
 
 
+@pytest.mark.parametrize('repository,expected', [
+    ('cepeter/spt-downloader-pyside6', 'cepeter/spt-downloader-pyside6'),
+    ('cepeter-job/spt-downloader', 'cepeter-job/spt-downloader'),
+    (None, 'cepeter-job/spt-downloader'),
+    ('owner/repo\nFake notice', 'cepeter-job/spt-downloader'),
+])
+def test_application_source_url_names_the_build_repository(monkeypatch, repository, expected):
+    if repository is None:
+        monkeypatch.delenv('GITHUB_REPOSITORY', raising=False)
+    else:
+        monkeypatch.setenv('GITHUB_REPOSITORY', repository)
+    commit = qt_report()['build_info']['commit']
+    assert builder().application_source_url(commit) == f'https://github.com/{expected}/tree/{commit}'
+
+
 def test_readback_reopens_the_downloaded_exe_and_rejects_different_build(tmp_path, monkeypatch):
     build = builder()
     packaged = qt_report()
