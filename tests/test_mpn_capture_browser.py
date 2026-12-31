@@ -78,7 +78,7 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             parent['AccountingTypeDetailCode']=code
     if direct_case or rounded_terminal:
         limit = {(True, False, False): 105, (False, True, False): 53,
-                 (False, False, True): 13}.get((size100, size50, rounded_terminal), 11)
+                 (False, False, True): 13}.get((size100, size50, bool(rounded_terminal)), 11)
         qualifying = {(True, False): (50, 99), (False, True): (50,)}.get(
             (size100, size50), (10,))
         for ordinal in range(1, limit):
@@ -1461,3 +1461,74 @@ def test_production_direct_page_size_selection_and_rollback(browser,tmp_path,mon
             bootstrap['request']['Rows']=50
             with pytest.raises(MpnSafetyError):
                 validate_mpn(changed)
+
+
+@pytest.mark.parametrize('row_count', [0,7])
+@pytest.mark.parametrize('probe_case', ['empty','missing','nonempty'])
+def test_direct_bootstrap_rounded_first_page_requires_empty_probe(
+        browser,tmp_path,monkeypatch,row_count,probe_case):
+    from coretax_mpn import (DIRECT_BOOTSTRAP_ORIGIN, TERMINAL_PROBE_ORIGIN,
+                             MpnSafetyError, mpn_custody)
+    from coretax_mpn_browser import collect_mpn
+    header,_=payment_source()
+    rows=[]
+    for index in range(row_count):
+        row=deepcopy(header)
+        row['RecordId']=f'00000000-0000-4000-8000-{300+index:012d}'
+        row['PeriodCode']='01012024'
+        row['TransactionNumber']=f'SYNTHETIC-ROUNDED-{index}'
+        rows.append(row)
+    def packet(data,total):
+        return snapshot(data,total=total)['raw'].replace(
+            b'"Payload":{', b'"Payload":{"Index":null,', 1)
+    calls=[]
+    with portal(browser,monkeypatch,direct_case='success',
+                native_bootstrap=True) as (page,metrics):
+        monkeypatch.delenv('SPT_MPN_DIRECT_PAGE_SIZE',raising=False)
+        def route(route):
+            q=route.request.post_data_json
+            if q['Rows'] != 100:
+                route.fallback()
+                return
+            assert q['LanguageId']=='id-ID'
+            assert route.request.all_headers().get('authorization')=='Bearer SYNTHETIC_MPN_TOKEN'
+            calls.append((q['First'],q['Rows']))
+            if q['First']==0:
+                route.fulfill(body=packet(rows,100),content_type='application/json')
+            else:
+                assert q['First']==100
+                if probe_case=='missing':
+                    route.abort()
+                else:
+                    probe_rows=[header] if probe_case=='nonempty' else []
+                    route.fulfill(body=packet(probe_rows,200),content_type='application/json')
+        page.route('**/accounting/api/taxpayeraccounting/list',route)
+        run=scope_run()
+        job=tmp_path/'job'
+        job.mkdir()
+        if probe_case=='nonempty':
+            with pytest.raises(MpnSafetyError):
+                collect_mpn(page,run,job,direct_api=True)
+        else:
+            collect_mpn(page,run,job,direct_api=True)
+        value=run['mpn']
+        assert calls==[(0,100),(100,100)]
+        if probe_case=='empty':
+            assert run['complete'] and value['status']=='COMPLETE'
+            assert value['headers']==row_count and len(value['rows'])==0
+            roles=[(b.get('origin'),b.get('terminal_role'))
+                   for b in value['bindings'] if b['kind']=='list']
+            assert roles==[(DIRECT_BOOTSTRAP_ORIGIN,'rounded-tail-v1'),
+                           (TERMINAL_PROBE_ORIGIN,'empty-probe-v1')]
+            with mpn_custody(run,job):
+                pass
+            changed=deepcopy(run)
+            changed['mpn']['bindings'].pop()
+            changed['mpn']['evidence'].pop()
+            with pytest.raises((MpnSafetyError,ValueError)):
+                with mpn_custody(changed,job):
+                    pass
+        else:
+            assert not run['complete'] and value['status']=='PARTIAL'
+            assert not any(b.get('terminal_role')=='empty-probe-v1'
+                           for b in value['bindings'])

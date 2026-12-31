@@ -20,6 +20,7 @@ from coretax_mpn import (ORIGIN, MpnSafetyError, MpnUnsupported, decode_mpn,
                          TERMINAL_PROBE_ORIGIN,
                          rounded_terminal_total, validate_terminal_probe, normalized_mpn_query,
                          mpn_experimental_anchor_matches, mpn_scoped_filters_match,
+                         mpn_direct_bootstrap_query,
                          MPN_PAGE_SIZES, MPN_LIST_PAGE_SIZES, PROBE_ORIGIN, SCOPED_POST_ORIGIN,
                          SCOPED_ONLY_MODE,
                          SCOPED_BOOTSTRAP_ORIGIN, supports_blank_detail_classification)
@@ -494,6 +495,30 @@ def _mpn_store_response(observer, kind, posted, rows, raw, total, *, probe,
         action['snapshot'] = observer.latest[kind]
 
 
+def _mpn_rounded_first_page_candidate(observer, kind, posted, rows, total, payload, *,
+                                      action, attempt, request, diagnostic_probe,
+                                      scoped_inventory):
+    direct = (observer.direct_action is not None
+              and observer.direct_action.get('direct_bootstrap') is True
+              and observer.direct_action['request'] is request
+              and posted == mpn_direct_bootstrap_query(observer.taxpayer_id))
+    observed = (action is not None and action is observer._action
+                and action['attempt'] is attempt and action['request'] is request
+                and observer.direct_action is None and not observer._binding_document
+                and observer._document is not None)
+    return all((
+        not (diagnostic_probe or scoped_inventory),
+        kind == 'list',
+        observer.preparation_scope == DEBIT_NONZERO_INVENTORY,
+        posted['First'] == 0,
+        len(rows) < posted['Rows'],
+        total == posted['Rows'],
+        'Index' in payload and payload['Index'] is None,
+        mpn_parent_filters_match(posted, inventory_scope=observer.preparation_scope),
+        observed or direct,
+    ))
+
+
 class _AccountingObserverResponse:
     def on_response(self, response):
         request = response.request
@@ -616,13 +641,10 @@ class _AccountingObserverResponse:
                                        mpn_paginator_kind=kind, **cardinality)
                     raise
                 terminal_role = 'empty-probe-v1'
-            elif (not (diagnostic_probe or scoped_inventory) and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY
-                    and posted['First'] == 0 and action is not None and action is self._action
-                    and action['attempt'] is attempt and action['request'] is request
-                    and self.direct_action is None and not self._binding_document and self._document is not None
-                    and mpn_parent_filters_match(posted, inventory_scope=self.preparation_scope)
-                    and len(rows) < posted['Rows'] and total == posted['Rows']
-                    and 'Index' in payload and payload['Index'] is None):
+            elif _mpn_rounded_first_page_candidate(
+                    self, kind, posted, rows, total, payload, action=action, attempt=attempt,
+                    request=request, diagnostic_probe=diagnostic_probe,
+                    scoped_inventory=scoped_inventory):
                 rounded_terminal_total(payload, 0, posted['Rows'], None)
                 terminal_role = 'rounded-tail-v1'
             elif (not (diagnostic_probe or scoped_inventory) and kind == 'list' and self.preparation_scope == DEBIT_NONZERO_INVENTORY

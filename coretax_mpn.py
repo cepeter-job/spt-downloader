@@ -785,7 +785,8 @@ def _mpn_origin_supported(binding, value, direct_api, scope_mode):
         return scope_mode in SCOPED_ONLY_MODES
     if kind == 'list' and origin == DIRECT_BOOTSTRAP_ORIGIN:
         return (value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
-                and scope_mode is None and binding.get('terminal_role') is None
+                and scope_mode is None
+                and binding.get('terminal_role') in (None, 'rounded-tail-v1')
                 and binding.get('parent_id') is None
                 and isinstance(binding.get('request'), dict)
                 and mpn_direct_bootstrap_matches(
@@ -1097,46 +1098,38 @@ class _MpnDirectBindingState:
 
 
 def _mpn_check_direct_binding(kind, binding, request, identity, query, state):
-    value = state.value
-    original_list_query = state.original_list_query
-    list_first_transport = state.list_first_transport
-    detail_offsets = state.detail_offsets
-    detail_queries = state.detail_queries
-    scoped_only = state.scoped_only
-    scoped_context = state.scoped_context
-    current_list_ids = state.current_list_ids
-    observed_detail_parent = state.observed_detail_parent
-    direct_list_started = state.direct_list_started
-    direct_started = state.direct_started
-    direct_detail_parents = state.direct_detail_parents
-    inventory_scope = state.inventory_scope
-    list_first = state.list_first
     if binding.get('origin') == DIRECT_BOOTSTRAP_ORIGIN:
         _mpn_check_direct_bootstrap(
-            kind, binding, request, value, list_first_transport=list_first_transport,
-            scoped_only=scoped_only, inventory_scope=inventory_scope,
-            list_first=list_first, original_list_query=original_list_query,
-            direct_list_started=direct_list_started, direct_started=direct_started)
-        direct_list_started = direct_started = True
-    elif binding.get('origin') == DIRECT_POST_ORIGIN:
-        _mpn_require_direct_bootstrap(kind, request, original_list_query=original_list_query,
-            list_first_transport=list_first_transport, detail_offsets=detail_offsets,
-            observed_detail_parent=observed_detail_parent)
+            kind, binding, request, state.value,
+            list_first_transport=state.list_first_transport, scoped_only=state.scoped_only,
+            inventory_scope=state.inventory_scope, list_first=state.list_first,
+            original_list_query=state.original_list_query,
+            direct_list_started=state.direct_list_started,
+            direct_started=state.direct_started)
+        return True, True, state.observed_detail_parent
+    if binding.get('origin') == DIRECT_POST_ORIGIN:
+        _mpn_require_direct_bootstrap(
+            kind, request, original_list_query=state.original_list_query,
+            list_first_transport=state.list_first_transport,
+            detail_offsets=state.detail_offsets,
+            observed_detail_parent=state.observed_detail_parent)
         if kind == 'list':
-            direct_list_started = True
-        else:
-            _mpn_check_direct_detail(request, identity, query, value=value,
-                original_list_query=original_list_query, detail_offsets=detail_offsets,
-                detail_queries=detail_queries, observed_detail_parent=observed_detail_parent,
-                list_first_transport=list_first_transport, direct_list_started=direct_list_started,
-                direct_detail_parents=direct_detail_parents)
-        direct_started = True
-    else:
-        observed_detail_parent = _mpn_check_observed_binding(kind, request, identity,
-            direct_started=direct_started, observed_detail_parent=observed_detail_parent,
-            detail_offsets=detail_offsets, scoped_only=scoped_only,
-            scoped_context=scoped_context, current_list_ids=current_list_ids)
-    return direct_list_started, direct_started, observed_detail_parent
+            return True, True, state.observed_detail_parent
+        _mpn_check_direct_detail(
+            request, identity, query, value=state.value,
+            original_list_query=state.original_list_query,
+            detail_offsets=state.detail_offsets, detail_queries=state.detail_queries,
+            observed_detail_parent=state.observed_detail_parent,
+            list_first_transport=state.list_first_transport,
+            direct_list_started=state.direct_list_started,
+            direct_detail_parents=state.direct_detail_parents)
+        return state.direct_list_started, True, state.observed_detail_parent
+    observed_detail_parent = _mpn_check_observed_binding(
+        kind, request, identity, direct_started=state.direct_started,
+        observed_detail_parent=state.observed_detail_parent,
+        detail_offsets=state.detail_offsets, scoped_only=state.scoped_only,
+        scoped_context=state.scoped_context, current_list_ids=state.current_list_ids)
+    return state.direct_list_started, state.direct_started, observed_detail_parent
 
 
 def _mpn_check_direct_bootstrap(kind, binding, request, value, *,
@@ -1145,7 +1138,8 @@ def _mpn_check_direct_bootstrap(kind, binding, request, value, *,
                                 direct_list_started, direct_started):
     if (not list_first_transport or scoped_only
             or inventory_scope != DEBIT_NONZERO_INVENTORY
-            or kind != 'list' or binding.get('terminal_role') is not None
+            or kind != 'list'
+            or binding.get('terminal_role') not in (None, 'rounded-tail-v1')
             or request['First'] != 0 or list_first != 0
             or original_list_query is not None
             or direct_list_started or direct_started
