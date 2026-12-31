@@ -496,7 +496,7 @@ def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypa
             ['0000000000000000', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
         ]}, 'error')
         window.case_picker.setCurrentIndex(0)
-        window.year_picker.setCurrentText('2025')
+        assert window.selection.scope.year == '2025'
         window.tool_buttons['spt'].click()
         assert read_monitor()['status'] == 'RUNNING'
         event = {'type': 'progress', 'job_id': job_id, 'stage': 'details', 'percent': 40,
