@@ -152,17 +152,29 @@ class TaskProgress:
         self._last = None
         self._terminal = None
         self._terminal_attempts = 0
+        self._index_binding = None
         self.update('RUNNING', 0)
         if scope is not None and tool in ('spt', 'spt_resume', 'mpn'):
-            self._index_scope(*scope, inventory_job=inventory_job or job_id)
+            self._index_binding = (scope[0], scope[1], inventory_job or job_id)
+            self._write_index()
 
-    def _index_scope(self, npwp, year, *, inventory_job):
+    def _write_index(self):
+        npwp, year, inventory_job = self._index_binding
         path = task_progress_index(self.workspace, npwp, year, 'mpn' if self.tool == 'mpn' else 'spt')
+        blocked = path.with_suffix('.blocked')
         try:
             with _private_folder(self.workspace, 'task-progress', create=True) as folder:
-                _replace_json(folder / path.name, {'job_id': self.job_id, 'inventory_job': inventory_job})
+                _replace_json(folder / path.name,
+                              {'job_id': self.job_id, 'inventory_job': inventory_job})
+                (folder / blocked.name).unlink(missing_ok=True)
         except (OSError, ValueError) as error:
             self._warn(error)
+            try:
+                with _private_folder(self.workspace, 'task-progress', create=True) as folder:
+                    _replace_json(folder / blocked.name,
+                                  {'schema': 1, 'job_id': self.job_id})
+            except (OSError, ValueError) as blocked_error:
+                self._warn(blocked_error)
 
     def update(self, status, percent):
         previous = self._last
@@ -191,6 +203,8 @@ class TaskProgress:
             self._warn(error)
         except (OSError, ValueError) as error:
             self._warn(error)
+        if self._index_binding is not None:
+            self._write_index()
         self._terminal = None
         return False
 

@@ -38,6 +38,8 @@ def _progress_json(stack, path):
 def completed_download_monitor(workspace, npwp, year, tool):
     """Return the inventory job referenced by a complete monitor, or None if absent."""
     index_path = task_progress_index(workspace, npwp, year, tool)
+    if index_path.with_suffix('.blocked').exists():
+        raise ValueError('Scoped task monitor registration is incomplete')
     with ExitStack() as stack:
         try:
             index = _progress_json(stack, index_path)

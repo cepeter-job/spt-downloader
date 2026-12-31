@@ -295,9 +295,12 @@ controller's reconciled terminal event supplies `COMPLETE`, `PARTIAL`,
 `ERROR`, `BLOCKED`, or `CANCELLED`. Qt retries a terminal write blocked by a
 file permission or sharing error up to five times on its poll timer. Normal
 close waits for these attempts. A persistent write failure or force-close
-can leave the last nonterminal snapshot. These files contain no taxpayer fields, worker
-messages, or output paths. They are separate from receipts, checkpoints,
-and published outputs.
+can leave the last nonterminal snapshot. Replacing a scope's
+`latest-<scope>.json` pointer is fail-closed: if that replacement fails, the
+writer creates `latest-<scope>.blocked`, and consolidation refuses the stale
+pointer until a later job replaces the pointer and removes the marker. These
+files contain no taxpayer fields, worker messages, or output paths. They are
+separate from receipts, checkpoints, and published outputs.
 
 SPT, MPN, and SPT continuation also update private references keyed by taxpayer,
 tax year, and tool. Consolidation checks the latest referenced task monitor
@@ -332,16 +335,18 @@ status. SPT receipts do not prove annual coverage.
 
 **Buat KKP Konsolidasi** sits below **Download SPT**, beside **Unduh detail faktur**.
 **Download KKP EWS** starts the next row. Consolidation is red and disabled until
-the reader verifies full SPT coverage and a complete MPN workbook for the selected
-taxpayer-year. It is green when ready and unavailable during another job.
-**Download SPT** records the required latest returns from the complete
-**SPT Dilaporkan** list before selection. It also supplies the inventory needed
-to verify existing downloads when no task JSON is available. A verified latest
-**Pembetulan** satisfies its period without the **Normal** workbook. Filenames
-alone, ambiguous latest returns, partial inventories, and wrong-scope proofs
-cannot enable consolidation. The consolidation dialog locks the selected source
-folder and asks for a destination. The offline worker rechecks and holds the
-verified SPT workbooks and the complete MPN workbook through publication. PDF completion
+the reader verifies full SPT coverage, matching resume-index rows when present,
+and a complete MPN workbook for the selected taxpayer-year. It is green when
+ready and unavailable during another job. **Download SPT** records the required
+latest returns from the complete **SPT Dilaporkan** list before selection. It
+also supplies the inventory needed to verify existing downloads when no task
+JSON is available. A verified latest **Pembetulan** satisfies its period without
+the **Normal** workbook. Filenames alone, ambiguous latest returns, partial
+inventories, wrong-scope proofs, and contradictory resume-index rows cannot
+enable consolidation. An absent resume row does not block an older subset index.
+The consolidation dialog locks the selected source folder and asks for a
+destination. The offline worker rechecks and holds the resume index, verified
+SPT workbooks, and complete MPN workbook through publication. PDF completion
 remains a separate output gate and is not a KKP template input.
 
 The offline reader rejects ambiguous roots and contradictory tax-period receipts

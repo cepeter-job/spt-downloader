@@ -23,6 +23,7 @@ EDITORS = (
 _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'})
 _WIDE_WIDTH = 800
 _WIDE_HEIGHT = 640
+_FULL_LAYOUT_HEIGHT = 860
 _NORMAL_WIDTH = 960
 _LAYOUT_STYLE = """
 QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
@@ -61,7 +62,7 @@ QWidget#workspaceShell QPushButton[role="consolidation"]:hover { background: #11
 QWidget#workspaceShell QPushButton[role="consolidation"]:pressed { background: #0e3b2a; }
 QWidget#workspaceShell QPushButton[role="generator"] {
     text-align: left; font-weight: bold; border-radius: 8px;
-    min-height: 22px; padding: 10px 12px;
+    min-height: 20px; padding: 7px 10px;
 }
 QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus {
     border: 2px solid #043f78; padding: 4px 8px;
@@ -217,7 +218,7 @@ class _WorkspaceLayout:
     def _reflow(self, width, height):
         self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
                                   else QBoxLayout.Direction.TopToBottom)
-        compact = width < _WIDE_WIDTH or height < _WIDE_HEIGHT
+        compact = width < _WIDE_WIDTH or height < _FULL_LAYOUT_HEIGHT
         if compact == self._compact_layout:
             return
         self._compact_layout = compact
@@ -225,7 +226,7 @@ class _WorkspaceLayout:
         shell.setStyleSheet(_LAYOUT_STYLE + (_COMPACT_STYLE if compact else ''))
         outer = shell.layout()
         shell_margins = (12, 6, 12, 6) if compact else (16, 12, 16, 12)
-        card_margins = (8, 3, 8, 3) if compact else (14, 12, 14, 12)
+        card_margins = (8, 3, 8, 3) if compact else (12, 8, 12, 8)
         outer.setContentsMargins(*shell_margins)
         outer.setSpacing(6 if compact else 12)
         self._body_layout.setSpacing(6 if compact else 12)
@@ -244,7 +245,7 @@ class _WorkspaceLayout:
             card = self.download_cards[key].layout()
             button = self.tool_buttons[key]
             card.setContentsMargins(*card_margins)
-            card.setSpacing(2 if compact else 8)
+            card.setSpacing(2 if compact else 6)
             details.setVisible(not compact)
             if compact:
                 card.removeWidget(button)
@@ -285,8 +286,9 @@ class _WorkspaceLayout:
         needed = max(content.sizeHint().height(), content.heightForWidth(viewport.width()))
         spare = viewport.height() - needed
         if spare > 0:
-            minimum = 0 if self._compact_layout else _WIDE_HEIGHT
-            self.resize(self.width(), max(minimum, self.height() - spare))
+            minimum = 0 if self._compact_layout else _FULL_LAYOUT_HEIGHT
+            target = min(height_limit, max(minimum, self.height() - spare))
+            self.resize(self.width(), target)
             QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
             if scrollbar.maximum():
                 self.resize(self.width(), height_limit)
@@ -332,8 +334,10 @@ class _WorkspaceTools:
             content.addWidget(details)
             button = action_button(label, self.actions[key])
             button.setProperty('role', 'consolidation' if key == 'consolidation' else 'download')
-            button.setAccessibleDescription(description.text())
-            button.setToolTip(description.text())
+            accessible = (copy_text('workspace.tool.consolidation.hint') if key == 'consolidation'
+                          else description.text())
+            button.setAccessibleDescription(accessible)
+            button.setToolTip(accessible)
             content.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
             self.badges[key] = badge
             self.download_cards[key] = card

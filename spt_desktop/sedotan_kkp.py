@@ -424,17 +424,40 @@ def _indexed_candidates(scope, npwp, year):
     index_path = scope / 'resume.xlsx'
     try:
         with locked_file(index_path) as stream:
-            check_package(stream)
-            workbook = load_workbook(stream, read_only=True, keep_links=False)
-            try:
-                proof = summary_scope(workbook)
-                if (proof['npwp'], proof['year'], proof['year_basis']) != (npwp, year, 'period'):
-                    raise ValueError('Resume scope differs from the selected taxpayer and year')
-                return _index_rows(workbook['Daftar SPT'])
-            finally:
-                workbook.close()
+            return _resume_index_rows(stream, npwp, year)
     except FileNotFoundError:
         return []
+
+
+def _resume_index_rows(stream, npwp, year):
+    check_package(stream)
+    workbook = load_workbook(stream, read_only=True, keep_links=False)
+    try:
+        proof = summary_scope(workbook)
+        if (proof['npwp'], proof['year'], proof['year_basis']) != (npwp, year, 'period'):
+            raise ValueError('Resume scope differs from the selected taxpayer and year')
+        return _index_rows(workbook['Daftar SPT'])
+    finally:
+        workbook.close()
+
+
+def _index_path_map(entries, scope):
+    index = defaultdict(list)
+    for entry in entries:
+        if entry.family not in _FAMILIES:
+            continue
+        path = scope / next(iter(workbook_groups({'records': [{
+            'meta': {'Jenis Pajak': entry.family, 'Masa Pajak': entry.period,
+                      'Model SPT': entry.model}}]})))
+        index[path].append(entry)
+    return index
+
+
+def _validate_consolidation_index(path, index, meta):
+    entries = index.get(path, ())
+    if entries and (len(entries) != 1 or entries[0].status != 'OK'
+                    or not entries[0].matches(meta)):
+        raise ValueError('Resume index contradicts the required latest SPT workbook')
 
 
 def _index_rows(sheet):
@@ -547,7 +570,7 @@ def _read_consolidation_return(stack, path, expected_record, scope, budget, dige
     return record, workbook
 
 
-def _hold_required_returns(stack, guard, folder, records, scope, digest, cancelled):
+def _hold_required_returns(stack, guard, folder, records, scope, digest, cancelled, index):
     from spt_desktop.output import _directories
 
     sources, verified = {}, []
@@ -559,6 +582,7 @@ def _hold_required_returns(stack, guard, folder, records, scope, digest, cancell
         path = _consolidation_workbook(folder, name, group[0])
         guard.include(_directories(path.parent))
         record, workbook = _read_consolidation_return(stack, path, group[0], scope, budget, digest)
+        _validate_consolidation_index(path, index, record['meta'])
         verified.append(record)
         meta = record['meta']
         family = meta['Jenis Pajak']
@@ -577,7 +601,7 @@ def _hold_required_returns(stack, guard, folder, records, scope, digest, cancell
 
 @contextmanager
 def hold_consolidation_sources(workspace, folder, npwp, year, *, expected=None, cancelled=lambda: False):
-    """Verify the exact fresh inventory selection, PDFs and complete MPN under custody."""
+    """Verify exact inventory selection, resume index and complete MPN under custody."""
     from spt_desktop.output import _directories
     from spt_desktop.workspace_inventory import read_consolidation_inventory
     from spt_desktop.workspace_evidence import completed_download_monitor
@@ -588,11 +612,16 @@ def hold_consolidation_sources(workspace, folder, npwp, year, *, expected=None, 
         inventory_job = completed_download_monitor(workspace, npwp, year, 'spt')
         completed_download_monitor(workspace, npwp, year, 'mpn')
         records, raw = read_consolidation_inventory(stack, workspace, npwp, year, inventory_job)
+        resume = stack.enter_context(locked_file(folder / 'resume.xlsx'))
+        index = _index_path_map(_resume_index_rows(resume, npwp, year), folder)
+        resume.seek(0)
         info = folder.stat()
         digest = sha256(json.dumps((str(folder), info.st_dev, info.st_ino)).encode())
         digest.update(sha256(raw).digest())
+        digest.update(file_digest(resume, 'sha256').digest())
         scope = [npwp, year, 'period']
-        sources, _verified = _hold_required_returns(stack, guard, folder, records, scope, digest, cancelled)
+        sources, _verified = _hold_required_returns(
+            stack, guard, folder, records, scope, digest, cancelled, index)
         _check_cancel(cancelled)
         mpn = stack.enter_context(locked_file(folder / f'MPN_{year}.xlsx'))
         rows = checked_mpn_rows(mpn, npwp, year)

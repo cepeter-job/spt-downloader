@@ -21,7 +21,7 @@ from .json_policy import strict_object_pairs
 from .paths import (FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
                     downloads_folder, held_storage_folder)
 from .sedotan_kkp_package import check_package
-from .selection_rows import _selection_latest_iids, _selection_latest_period
+from .inventory_ranking import _selection_latest_iids, _selection_latest_period
 from .workspace_evidence import YEAR_ENTRY_LIMIT, hold_workspace_evidence
 
 

@@ -2,7 +2,7 @@ import json
 import os
 
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from coretax_resume_layout import AUDIT_HEADERS, INDEX_HEADERS, LABELS
 from spt_desktop import workspace_inventory as inventory
@@ -130,6 +130,17 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
         book.close()
         return path
 
+    def write_index_row(*, status, receipt):
+        write_resume(scope / 'resume.xlsx')
+        book = load_workbook(scope / 'resume.xlsx')
+        sheet = book['Daftar SPT']
+        values = (None, 'PPN', 'SPT Masa PPN', 'Januari 2025', 'Pembetulan Ke-2',
+                  'Terlapor', receipt, '01-01-2025', status)
+        for column, value in enumerate(values, 1):
+            sheet.cell(5, column, value)
+        book.save(scope / 'resume.xlsx')
+        book.close()
+
     monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
     old = write_return(normal)
     write_return(february, legacy=True)
@@ -168,6 +179,12 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     assert inspect().consolidation is None
     inventory.remember_consolidation_inventory(tmp_path, run, 'synthetic-spt', lambda: None)
     assert inspect().consolidation is not None
+    write_index_row(status='OK', receipt='different-receipt')
+    with pytest.raises(ValueError, match='Resume index contradicts'):
+        sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR)
+    write_index_row(status='ERROR', receipt='latest-receipt')
+    with pytest.raises(ValueError, match='Resume index contradicts'):
+        sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR)
     latest.unlink()
     assert inspect().consolidation is None
 
@@ -198,6 +215,32 @@ def test_completed_monitor_is_preferred_and_missing_snapshot_falls_back(tmp_path
     write_index({'job_id': 'bad job', 'inventory_job': 'inventory-1'})
     with pytest.raises(ValueError, match='Invalid scoped task'):
         completed_download_monitor(tmp_path, NPWP, YEAR, 'spt')
+
+
+def test_failed_scope_index_registration_blocks_stale_complete_pointer(tmp_path, monkeypatch):
+    from spt_desktop import qt_workspace_storage
+    from spt_desktop.qt_workspace_storage import TaskProgress
+    from spt_desktop.workspace_evidence import completed_download_monitor, task_progress_index
+
+    old = TaskProgress(tmp_path, 'old-complete', 'mpn', scope=(NPWP, YEAR))
+    old.finish('COMPLETE', 100)
+    index = task_progress_index(tmp_path, NPWP, YEAR, 'mpn')
+    new = TaskProgress(tmp_path, 'new-failed', 'mpn', scope=(NPWP, YEAR))
+    real_replace = qt_workspace_storage._replace_json
+
+    def fail_latest_pointer(path, data):
+        if path.name.startswith('latest-') and path.suffix == '.json':
+            raise PermissionError('synthetic locked pointer')
+        return real_replace(path, data)
+
+    monkeypatch.setattr(qt_workspace_storage, '_replace_json', fail_latest_pointer)
+    assert new.finish('PARTIAL', 50) is False
+    blocked = index.with_suffix('.blocked')
+    assert blocked.is_file()
+    index.write_text(json.dumps({'job_id': 'old-complete', 'inventory_job': 'old-complete'}),
+                     encoding='utf-8')
+    with pytest.raises(ValueError, match='registration is incomplete'):
+        completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
 
 
 def test_receipt_proves_only_selected_spt_and_mpn_proof_is_scope_bound(scope, monkeypatch):
