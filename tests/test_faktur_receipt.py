@@ -102,6 +102,7 @@ def write_real_csv_pair(folder, month, role, *, row_count=1):
 
 
 def write_real_writer_workbook(folder, pairs, *, row_count=1):
+    folder.mkdir(parents=True, exist_ok=True)
     files = []
     for month, role in pairs:
         files.extend(write_real_csv_pair(folder, month, role, row_count=row_count))
