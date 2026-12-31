@@ -194,3 +194,23 @@ The new seed is the per-node median total phase duration across the runs that co
 | 52450906573 | 734 / 185 | 639 / 36 |
 
 The replayed slowest shard phase load falls by 23–96s per run and spread collapses from 124–185s to 26–36s. Because the seed is the median across these same three runs, this replay evaluates the runs that trained the seed and is not a held-out result; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
+
+## Seed refresh from December 31 twelve-shard main runs
+
+The seed pinned to `3cbd8d7f` (15,983 nodes) aged as the suite grew to 17,081 nodes, with 1,318 of them back on the explicit 750ms unknown-node fallback. The previous manifest also carried 220 digests absent from the latest collection. The seed was refreshed from the `test-inventory.json` artifacts of three successful complete `main` workflows, each reconciling to one complete disjoint twelve-shard collection with exactly one passing setup/call/teardown per selected node:
+
+| Run | Commit | Nodes | Total phase time |
+|---|---|---:|---:|
+| [52991264905](https://github.com/cepeter-job/spt-downloader/actions/runs/52991264905) | `1e8f2fb4` | 16,872 | 7,973.6s |
+| [52998116835](https://github.com/cepeter-job/spt-downloader/actions/runs/52998116835) | `9d2fc32e` | 16,873 | 7,923.0s |
+| [53012561380](https://github.com/cepeter-job/spt-downloader/actions/runs/53012561380) | `38a900a6` | 17,081 | 8,142.0s |
+
+The new seed is the per-node median total phase duration across the runs that contain the node, rounded to integer milliseconds (minimum 1ms), keyed by SHA-256 node digest; `source_commit` is the latest run's merge commit. Every node of the latest collection has a measured weight; no node relies on the fallback. Two hundred and eight latest-collection node IDs (the PySide6 integration tests from #698) are absent from both earlier selected runs, so their median is the single latest measurement; all other latest nodes have at least two selected measurements. Replay assigns with the deterministic integer LPT over twelve bins and evaluates per-shard load from each run's measured phase durations:
+
+| Run | Previous seed max / spread (s) | Refreshed seed max / spread (s) |
+|---|---:|---:|
+| 52991264905 | 707 / 128 | 678 / 27 |
+| 52998116835 | 732 / 177 | 675 / 30 |
+| 53012561380 | 764 / 188 | 697 / 37 |
+
+The replayed slowest shard phase load falls by 29–67s per run and spread collapses from 128–188s to 27–37s. Because the seed is the median across these same three runs, this replay evaluates the runs that trained the seed and is not a held-out result; shared module setup, fixture grouping and runner variance still apply. The manifest update is reviewed evidence, not an automatic refresh; future refreshes repeat this procedure from successful full runs.
