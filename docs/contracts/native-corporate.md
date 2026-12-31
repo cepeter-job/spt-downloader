@@ -178,7 +178,11 @@ page zero with the same recursive scalar type and lexical prefix. For canonical
 sizes below 100, an ignored `Rows=100` probe is admitted only when the canonical
 offset-zero seed was a full multi-page seed; a legitimately rejected probe need
 not match the seed prefix and stays excluded from projection. Historical 10/50
-captures without an extra packet remain readable.
+captures without an extra packet remain readable. L9 alternate allowances
+require reviewed `group_pagination=MODE` and exclude groups with an explicit
+stale initialization dependency. Successful ignored L9 payloads replay the
+reviewed `page_shape` fatal row identity/overflow safeguards, while
+`_UnsupportedMetadata` refusals remain the normal rejected-probe fallback.
 No new production pagination defaults or public output metadata fields follow.
 Masa and other non-L3-B JSON grids keep their own reviewed probe policies.
 Tail pages carry 50-250 ms of jitter, and after five measured

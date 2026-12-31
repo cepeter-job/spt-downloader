@@ -1880,12 +1880,38 @@ def _corporate_ignored_alternatives(endpoint, request, selected, record):
 def _corporate_ignored_declarations(observed_forms):
     for form in observed_forms:
         for state in form.get('grids', []) or []:
+            endpoint = state.get('endpoint')
             for declaration in state.get('pages', []) or []:
                 request = declaration.get('request_json') if isinstance(declaration, dict) else None
-                yield state.get('endpoint'), request
+                yield form, endpoint, request
         for state in form.get('responses', []) or []:
+            endpoint = state.get('endpoint')
             for request in state.get('requests', []) or []:
-                yield state.get('endpoint'), request
+                yield form, endpoint, request
+
+
+def _corporate_ignored_l9_allowed(form, endpoint, request):
+    from coretax_corporate_projection_l9 import L9_GRIDS
+    from coretax_l9_pagination import MODE
+
+    if endpoint not in {url for _, url in L9_GRIDS}:
+        return True
+    projection = form.get('projection')
+    if not isinstance(projection, dict) or projection.get('group_pagination') != MODE:
+        return False
+    if not isinstance(request, dict) or not isinstance(request.get('GroupType'), str):
+        return False
+    group = request['GroupType']
+    dependencies = form.get('dependencies', []) or []
+    if not isinstance(dependencies, list):
+        return False
+    for dependency in dependencies:
+        if not isinstance(dependency, dict) or not isinstance(dependency.get('request_json'), dict):
+            return False
+        if (dependency.get('endpoint') == endpoint
+                and dependency['request_json'].get('GroupType') == group):
+            return False
+    return True
 
 
 def _corporate_grid_base_key(endpoint, request):
@@ -1900,7 +1926,9 @@ def _corporate_ignored_key(endpoint, query):
 
 def _corporate_ignored_allowlist(observed_forms, selected, record):
     allowed = {}
-    for endpoint, request in _corporate_ignored_declarations(observed_forms):
+    for form, endpoint, request in _corporate_ignored_declarations(observed_forms):
+        if not _corporate_ignored_l9_allowed(form, endpoint, request):
+            continue
         for query in _corporate_ignored_alternatives(
                 endpoint, request, selected, record):
             key, base = _corporate_ignored_key(endpoint, query)
@@ -1995,6 +2023,7 @@ def _corporate_adopted_seed_valid(probe, pages, seed_size):
     total = _corporate_declared_total(seed_payload)
     if total is None or total <= seed_size:
         return False
+    _corporate_check_ignored_l9(probe, total)
     seed_data = seed_payload.get('Data') if isinstance(seed_payload, dict) else None
     if not isinstance(seed_data, list) or len(seed_data) != seed_size:
         return False
@@ -2005,7 +2034,7 @@ def _corporate_adopted_seed_valid(probe, pages, seed_size):
     return _corporate_grid_prefix_match(canonical_data, seed_data)
 
 
-def _corporate_rejected_probe_valid(pages):
+def _corporate_rejected_probe_valid(probe, pages):
     canonical_size = _corporate_canonical_size(pages)
     if canonical_size is None or not 0 < canonical_size < 100:
         return False
@@ -2015,8 +2044,22 @@ def _corporate_rejected_probe_valid(pages):
     total = _corporate_declared_total(zero['payload'])
     if total is None or total <= canonical_size:
         return False
+    _corporate_check_ignored_l9(probe, total)
     data = zero['payload'].get('Data') if isinstance(zero['payload'], dict) else None
     return isinstance(data, list) and len(data) == canonical_size
+
+
+def _corporate_check_ignored_l9(probe, total):
+    if probe.get('success') is not True:
+        return
+    from coretax_corporate_projection_l9 import L9_GRIDS
+    if probe.get('endpoint') not in {url for _, url in L9_GRIDS}:
+        return
+    from coretax_l9_pagination import page_shape
+    try:
+        page_shape(probe['request'], probe['payload'], expected_total=total)
+    except _UnsupportedMetadata:
+        return
 
 
 def _corporate_ignored_probe_valid(probe, pages):
@@ -2027,7 +2070,7 @@ def _corporate_ignored_probe_valid(probe, pages):
     if type(size) is not int or request.get('First') != 0:
         return False
     if size == 100:
-        return _corporate_rejected_probe_valid(pages)
+        return _corporate_rejected_probe_valid(probe, pages)
     if not 0 < size < 100:
         return False
     return _corporate_adopted_seed_valid(probe, pages, size)

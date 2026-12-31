@@ -117,7 +117,11 @@ successful, full, offset-zero, has total greater than seed size, and matches
 canonical page zero with exact recursive type/lexical prefix. Smaller canonical
 pages accept an ignored `Rows=100` probe only when a full offset-zero
 multi-page seed was possible; rejected-probe prefix is not required. Historical
-10/50 proofs remain readable; no new public output metadata fields.
+10/50 proofs remain readable; no new public output metadata fields. L9 ignores
+alternate queries from legacy bindings without `group_pagination=MODE` and from
+groups carrying an explicit stale initialization dependency; successful ignored
+L9 payloads re-run fatal row identity/overflow checks while shape-only
+`_UnsupportedMetadata` refusals stay fallback-compatible.
 Limit each form to 120 s shared across its online grids, 8 s/request,
 4 MiB response, existing attempt limits and min(max_pages,1000).
 Every direct result must match unique original captured response byte
