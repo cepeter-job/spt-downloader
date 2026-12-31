@@ -193,13 +193,14 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
         window.close()
 
 
-def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, monkeypatch):
+def _visible_case_text(window):
     from PySide6.QtWidgets import QLabel
 
-    from spt_desktop import qt_app
+    return {label.text() for label in window.scope_panel.findChildren(QLabel) if label.isVisibleTo(window)}
 
-    def visible_case_text(window):
-        return {label.text() for label in window.scope_panel.findChildren(QLabel) if label.isVisibleTo(window)}
+
+def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_app
 
     class Controller:
         active = False
@@ -265,17 +266,17 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
             'partial': True,
         }
         controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'PARTIAL'})
-        assert visible_case_text(window) == {'Detail Kasus', 'Kasus dan tahun pajak'}
+        assert _visible_case_text(window) == {'Detail Kasus', 'Kasus dan tahun pajak'}
         assert window.status.text() == 'Hasil parsial: 2 kasus terverifikasi.'
         assert not window.tool_buttons['spt'].isEnabled()
         window.case_picker.setCurrentIndex(2)
-        assert 'Progess Kasus : Create Audit Program' in visible_case_text(window)
-        assert 'Jatuh Tempo Kasus : tidak tersedia' in visible_case_text(window)
+        assert 'Progess Kasus : Create Audit Program' in _visible_case_text(window)
+        assert 'Jatuh Tempo Kasus : tidak tersedia' in _visible_case_text(window)
         window.change_scope.click()
         window.case_picker.setCurrentIndex(1)
-        assert 'Progess Kasus : Create Audit Program' not in visible_case_text(window)
-        assert 'Progess Kasus : Create Notification of Audit Result (SPHP)' in visible_case_text(window)
-        assert 'Jatuh Tempo Kasus : 12 Maret 2027' in visible_case_text(window)
+        assert 'Progess Kasus : Create Audit Program' not in _visible_case_text(window)
+        assert 'Progess Kasus : Create Notification of Audit Result (SPHP)' in _visible_case_text(window)
+        assert 'Jatuh Tempo Kasus : 12 Maret 2027' in _visible_case_text(window)
         window.tool_buttons['spt'].click()
         assert controller.start_scope == (
             '0000000000000000', '2025', {'detail_source': 'json-first', 'account': '', 'case_bound': True})
@@ -450,6 +451,29 @@ def test_legacy_unbound_case_cache_is_ignored(qt, tmp_path):
         window.close()
 
 
+class _DownloadMonitorController:
+    active = False
+    job_id = None
+    operation = 'export'
+
+    def __init__(self, root, callback):
+        self.callback = callback
+
+    def start(self, *args, **kwargs):
+        self.job_id = 'a' * 32
+        self.active = True
+        return self.job_id
+
+    def close(self):
+        self.active = False
+
+    def stop(self):
+        return True
+
+    def poll(self):
+        return self.active
+
+
 @pytest.mark.parametrize('status,percent,retry', [
     ('COMPLETE', 100, False), ('PARTIAL', 40, False), ('ERROR', 40, False),
     ('BLOCKED', 40, False), ('CANCELLED', 40, False), ('COMPLETE', 100, True), ('CANCELLED', 40, True),
@@ -459,37 +483,9 @@ def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypa
 
     from spt_desktop import qt_app, qt_workspace_storage
 
-    job_id = 'a' * 32
-
-    class Controller:
-        active = False
-        job_id = None
-        operation = 'export'
-
-        def __init__(self, root, callback):
-            self.callback = callback
-
-        def start(self, *args, **kwargs):
-            self.job_id = job_id
-            self.active = True
-            return job_id
-
-        def close(self):
-            self.active = False
-
-        def stop(self):
-            return True
-
-        def poll(self):
-            return self.active
-
     monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
     monkeypatch.setattr(qt_app, 'scan_case_folders', lambda *_: frozenset())
-    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
-    monitor_path = tmp_path / 'task-progress' / f'{job_id}.json'
-
-    def read_monitor():
-        return json.loads(monitor_path.read_text(encoding='utf-8'))
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=_DownloadMonitorController, automatic_updates=False)
 
     try:
         window._finish_cases({'partial': False, 'rows': [
@@ -498,6 +494,12 @@ def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypa
         window.case_picker.setCurrentIndex(0)
         assert window.selection.scope.year == '2025'
         window.tool_buttons['spt'].click()
+        job_id = window.controller.job_id
+        monitor_path = tmp_path / 'task-progress' / f'{job_id}.json'
+
+        def read_monitor():
+            return json.loads(monitor_path.read_text(encoding='utf-8'))
+
         assert read_monitor()['status'] == 'RUNNING'
         event = {'type': 'progress', 'job_id': job_id, 'stage': 'details', 'percent': 40,
                  'message': 'private synthetic message'}

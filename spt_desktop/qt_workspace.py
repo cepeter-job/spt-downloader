@@ -201,6 +201,71 @@ class _WorkspaceLayout:
         scope_layout.addWidget(self.scope_editor)
         body.addWidget(panel)
 
+    def _reflow(self, width, height):
+        self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
+                                  else QBoxLayout.Direction.TopToBottom)
+        compact = width < _WIDE_WIDTH or height < _WIDE_HEIGHT
+        if compact == self._compact_layout:
+            return
+        self._compact_layout = compact
+        shell = self.centralWidget()
+        shell.setStyleSheet(_LAYOUT_STYLE + (_COMPACT_STYLE if compact else ''))
+        outer = shell.layout()
+        shell_margins = (12, 6, 12, 6) if compact else (16, 12, 16, 12)
+        card_margins = (10, 6, 10, 6) if compact else (14, 12, 14, 12)
+        outer.setContentsMargins(*shell_margins)
+        outer.setSpacing(6 if compact else 12)
+        for panel in (self.scope_panel, self.dock_panel, self.upload_panel):
+            if panel is None:
+                continue
+            if compact:
+                panel.layout().setContentsMargins(8, 4, 8, 4)
+            else:
+                panel.layout().unsetContentsMargins()
+        for key, (header, title, details) in self._download_content.items():
+            card = self.download_cards[key].layout()
+            button = self.tool_buttons[key]
+            card.setContentsMargins(*card_margins)
+            title.setVisible(not compact)
+            details.setVisible(not compact)
+            if compact:
+                card.removeWidget(button)
+                header.addWidget(button, 0, 0, Qt.AlignmentFlag.AlignLeft)
+            else:
+                header.removeWidget(button)
+                card.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
+
+    def show_fitted(self):
+        self.winId()
+        area = self.screen().availableGeometry()
+        frame = self.windowHandle().frameMargins()
+        frame_width = frame.left() + frame.right()
+        frame_height = frame.top() + frame.bottom()
+        width = min(_WIDE_WIDTH, area.width() - frame_width)
+        height_limit = min(_WIDE_HEIGHT - 1, area.height() - frame_height)
+        self._reflow(width, height_limit)
+        self.resize(width, height_limit)
+        self.move(area.x(), area.y())
+        self.show()
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
+        self._trim_startup_height(height_limit)
+        self.move(area.x() + max(0, (area.width() - self.width() - frame_width) // 2),
+                  area.y() + max(0, (area.height() - self.height() - frame_height) // 2))
+
+    def _trim_startup_height(self, height_limit):
+        scrollbar = self.scroll.verticalScrollBar()
+        if scrollbar.maximum():
+            return
+        viewport = self.scroll.viewport()
+        content = self.scroll.widget()
+        needed = max(content.sizeHint().height(), content.heightForWidth(viewport.width()))
+        spare = viewport.height() - needed
+        if spare > 0:
+            self.resize(self.width(), self.height() - spare)
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
+            if scrollbar.maximum():
+                self.resize(self.width(), height_limit)
+
 
 class _WorkspaceTools:
     def _build_tools(self):
@@ -348,71 +413,6 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.invalidate_results()
         self.set_job_state(active=False, scoped=False, stopping=False)
         self.resize(960, 640)
-
-    def _reflow(self, width, height):
-        self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
-                                  else QBoxLayout.Direction.TopToBottom)
-        compact = width < _WIDE_WIDTH or height < _WIDE_HEIGHT
-        if compact == self._compact_layout:
-            return
-        self._compact_layout = compact
-        shell = self.centralWidget()
-        shell.setStyleSheet(_LAYOUT_STYLE + (_COMPACT_STYLE if compact else ''))
-        outer = shell.layout()
-        shell_margins = (12, 6, 12, 6) if compact else (16, 12, 16, 12)
-        card_margins = (10, 6, 10, 6) if compact else (14, 12, 14, 12)
-        outer.setContentsMargins(*shell_margins)
-        outer.setSpacing(6 if compact else 12)
-        for panel in (self.scope_panel, self.dock_panel, self.upload_panel):
-            if panel is None:
-                continue
-            if compact:
-                panel.layout().setContentsMargins(8, 4, 8, 4)
-            else:
-                panel.layout().unsetContentsMargins()
-        for key, (header, title, details) in self._download_content.items():
-            card = self.download_cards[key].layout()
-            button = self.tool_buttons[key]
-            card.setContentsMargins(*card_margins)
-            title.setVisible(not compact)
-            details.setVisible(not compact)
-            if compact:
-                card.removeWidget(button)
-                header.addWidget(button, 0, 0, Qt.AlignmentFlag.AlignLeft)
-            else:
-                header.removeWidget(button)
-                card.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
-
-    def show_fitted(self):
-        self.winId()
-        area = self.screen().availableGeometry()
-        frame = self.windowHandle().frameMargins()
-        frame_width = frame.left() + frame.right()
-        frame_height = frame.top() + frame.bottom()
-        width = min(_WIDE_WIDTH, area.width() - frame_width)
-        height_limit = min(_WIDE_HEIGHT - 1, area.height() - frame_height)
-        self._reflow(width, height_limit)
-        self.resize(width, height_limit)
-        self.move(area.x(), area.y())
-        self.show()
-        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
-        self._trim_startup_height(height_limit)
-        self.move(area.x() + max(0, (area.width() - self.width() - frame_width) // 2),
-                  area.y() + max(0, (area.height() - self.height() - frame_height) // 2))
-
-    def _trim_startup_height(self, height_limit):
-        scrollbar = self.scroll.verticalScrollBar()
-        if scrollbar.maximum():
-            return
-        viewport = self.scroll.viewport()
-        content = self.scroll.widget()
-        needed = max(content.sizeHint().height(), content.heightForWidth(viewport.width()))
-        spare = viewport.height() - needed
-        if spare > 0:
-            self.resize(self.width(), self.height() - spare)
-            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
-            if scrollbar.maximum():
-                self.resize(self.width(), height_limit)
 
     def resizeEvent(self, event):
         self._reflow(event.size().width(), event.size().height())
