@@ -51,7 +51,7 @@ The `l3b_native_gate` enum admits the fixed `eta_exceeded` value for the
 measured-throughput early abort and the fixed probe gates `page_budget`,
 `page_size_probe`, `probe_packet` and `probe_projection` for the larger-page
 probe path; the `masa_direct_gate` enum admits the fixed `page_size_probe`
-gate for the bounded PPN and Unifikasi `Rows=100` grid probes. Every other gate keeps its
+gate for the bounded PPN, Unifikasi and PPh 21/26 `Rows=100` grid probes. Every other gate keeps its
 reviewed name.
 The direct inventory tail records the same fixed failure reasons as before
 (`request_failed`, `request_timeout`, `byte_budget`, `token_expired`,
