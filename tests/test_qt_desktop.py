@@ -229,6 +229,7 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
             self.active = False
 
     monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
+    monkeypatch.setattr(qt_app, 'scan_case_folders', lambda *_: frozenset())
     window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
     controller = window.controller
     try:
@@ -259,6 +260,179 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
         assert not window.tool_buttons['spt'].isEnabled()
     finally:
         controller.active = False
+        window.close()
+
+
+class _CaseRefreshController:
+    active = False
+    job_id = None
+    operation = 'my_cases'
+    result = None
+
+    def __init__(self, root, callback):
+        self.callback = callback
+
+    def start_my_cases(self, *args, **kwargs):
+        self.active = True
+        self.job_id = 'synthetic-refresh'
+        return self.job_id
+
+    def take_my_cases_result(self):
+        return self.result
+
+    def poll(self):
+        return self.active
+
+    def close(self):
+        self.active = False
+
+
+@pytest.mark.parametrize('partial', [False, True])
+def test_case_refresh_restores_local_rows_and_matches_folders_on_restart(qt, tmp_path, partial):
+    from spt_desktop import qt_app
+    from spt_desktop.desktop_preferences import save_preferences
+    from spt_desktop.ui_copy import copy_text
+
+    workspace = tmp_path / 'workspace'
+    storage = tmp_path / 'Downloads'
+    storage.mkdir()
+    (storage / '0000000000000001 - Previous Name').mkdir()
+    (storage / '0000000000000002 - Ambiguous A').mkdir()
+    (storage / '0000000000000002 - Ambiguous B').mkdir()
+    preferences = {'identifier': 'synthetic-operator', 'storage_folder': str(storage)}
+    save_preferences(workspace, preferences)
+
+    def open_workspace():
+        return qt_app.QtWorkspaceApp(workspace, controller_factory=_CaseRefreshController,
+                                     automatic_updates=False)
+
+    first = open_workspace()
+    try:
+        first.refresh_button.click()
+        first.controller.result = {'partial': partial, 'rows': [
+            ['0000000000000001', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
+            ['0000000000000002', 'PT Second', '', 'SYN-B', 'Audit'],
+        ]}
+        first.controller.active = False
+        first.controller.callback({'type': 'terminal', 'job_id': first.controller.job_id,
+                                   'status': 'PARTIAL' if partial else 'COMPLETE'})
+    finally:
+        first.close()
+
+    second = open_workspace()
+    try:
+        assert second.controller.job_id is None
+        assert second.case_picker.count() == 2
+        assert second.case_picker.currentIndex() == -1
+        assert second.case_warning.isHidden() is not partial
+        second._folder_scan[1].result(timeout=5)
+        second._poll_case_folders()
+        label = copy_text('workspace.case_folder_found')
+        assert label in second.case_picker.itemText(0)
+        assert label not in second.case_picker.itemText(1)
+        assert not second.open_button.isEnabled()
+
+        second.refresh_button.click()
+        second.controller.active = False
+        second.controller.callback({'type': 'terminal', 'job_id': second.controller.job_id, 'status': 'ERROR'})
+        assert second.case_picker.count() == 2
+    finally:
+        second.close()
+
+    save_preferences(workspace, {**preferences, 'identifier': 'different-synthetic-operator'})
+    other = open_workspace()
+    try:
+        assert other.case_picker.count() == 0
+    finally:
+        other.close()
+
+
+def test_manually_authenticated_refresh_keeps_case_rows_session_only(qt, tmp_path):
+    from spt_desktop import qt_app
+    from spt_desktop.desktop_preferences import save_preferences
+
+    storage, workspace = tmp_path / 'Downloads', tmp_path / 'workspace'
+    storage.mkdir()
+    save_preferences(workspace, {'identifier': 'synthetic-operator', 'storage_folder': str(storage)})
+    window = qt_app.QtWorkspaceApp(workspace, controller_factory=_CaseRefreshController,
+                                   automatic_updates=False)
+    try:
+        window.refresh_button.click()
+        controller = window.controller
+        controller.callback({'type': 'login_required', 'job_id': controller.job_id})
+        controller.result = {'partial': False, 'rows': [
+            ['0000000000000000', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
+        ]}
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'COMPLETE'})
+        assert window.case_picker.count() == 1
+        assert not (workspace / 'my-cases.json').exists()
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('status,percent', [('COMPLETE', 100), ('PARTIAL', 40), ('ERROR', 40),
+                                            ('BLOCKED', 40), ('CANCELLED', 40)])
+def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypatch, status, percent):
+    from spt_desktop import qt_app
+
+    job_id = 'a' * 32
+
+    class Controller:
+        active = False
+        job_id = None
+        operation = 'export'
+
+        def __init__(self, root, callback):
+            self.callback = callback
+
+        def start(self, *args, **kwargs):
+            self.job_id = job_id
+            self.active = True
+            return job_id
+
+        def close(self):
+            self.active = False
+
+        def stop(self):
+            return True
+
+    monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
+    monkeypatch.setattr(qt_app, 'scan_case_folders', lambda *_: frozenset())
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    monitor_path = tmp_path / 'task-progress' / f'{job_id}.json'
+
+    def read_monitor():
+        return json.loads(monitor_path.read_text(encoding='utf-8'))
+
+    try:
+        window._finish_cases({'partial': False, 'rows': [
+            ['0000000000000000', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
+        ]}, 'error')
+        window.case_picker.setCurrentIndex(0)
+        window.year_picker.setCurrentText('2025')
+        window.tool_buttons['spt'].click()
+        assert read_monitor()['status'] == 'RUNNING'
+        event = {'type': 'progress', 'job_id': job_id, 'stage': 'details', 'percent': 40,
+                 'message': 'private synthetic message'}
+        window.controller.callback(event)
+        assert read_monitor()['percent'] == 40
+        terminal = {'type': 'terminal', 'job_id': job_id, 'status': status, 'percent': percent,
+                    'output': str(tmp_path) if status in ('COMPLETE', 'PARTIAL') else None}
+        window.controller.callback(terminal)
+        assert read_monitor()['status'] == 'RUNNING'
+        if status == 'CANCELLED':
+            window.stop_button.click()
+            assert read_monitor()['status'] == 'STOPPING'
+        window.controller.active = False
+        window.controller.callback(terminal)
+        latest = read_monitor()
+        assert (latest['status'], latest['percent'], latest['tool']) == (status, percent, 'spt')
+        assert set(latest) == {'schema', 'job_id', 'tool', 'status', 'percent', 'started_at', 'updated_at'}
+        window.controller.callback(event)
+        assert read_monitor() == latest
+    finally:
+        window.controller.active = False
         window.close()
 
 

@@ -246,6 +246,32 @@ the folder or copying its path. The fork's [Windows package](../ci-dan-rilis.md#
 freezes Qt as `SPTDownloader.exe` without Tcl/Tk. The old Tk source remains
 temporarily for regression tests while their behavioral coverage moves to Qt.
 
+Qt restores the last admitted **Kasus Saya** list for the same saved Coretax
+account at startup without launching a browser. The private workspace
+`my-cases.json` preserves row order, empty results, and the partial flag.
+**Muat ulang** refreshes the list from Coretax; a failed or stopped refresh
+keeps the current list. Results obtained through a manual login prompt are
+session-only because the app cannot bind them to the saved account. Saving or
+removing login credentials clears the snapshot. Cached rows can go stale;
+the operator still selects a case and tax year, and jobs still enforce their
+normal live access and scope checks.
+
+Qt checks the selected storage root in the background as soon as it has a
+case list. A **Folder WP ditemukan** marker identifies cases with exactly one
+ordinary `<NPWP> - <Nama WP>` directory matching their literal NPWP, even if
+the folder uses an older name. Multiple matches produce no marker. The
+marker does not select a case or year, certify files, or enable folder actions.
+
+Qt download jobs (SPT, MPN, Faktur, KKP EWS, and SPT continuation) write
+`task-progress/<job_id>.json` in the private workspace when accepted. The
+file records the tool, UTC timestamps, progress percentage, and status. It
+starts at `RUNNING` and records `STOPPING` when Stop is accepted. The
+controller's reconciled terminal event supplies `COMPLETE`, `PARTIAL`,
+`ERROR`, `BLOCKED`, or `CANCELLED`. A force-closed app can leave the last
+nonterminal snapshot. These files contain no taxpayer fields, worker
+messages, or output paths. They are separate from receipts, checkpoints,
+and published outputs.
+
 Both desktop launchers render checked event codes through `event_display.py`.
 The copy catalog loader has no dependency on the worker event protocol.
 

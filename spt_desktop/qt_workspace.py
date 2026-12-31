@@ -331,6 +331,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._scoped = False
         self._folder = None
         self._case_context = {}
+        self._case_rows = ()
         self.results_generation = 0
         self.setWindowTitle(copy_text('app.title'))
         self._build_layout()
@@ -347,10 +348,11 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
     def set_cases(self, cases, *, partial, selected_case=None, year='', context=None):
         self.invalidate_results()
         self._case_context = context or {}
+        self._case_rows = tuple(cases)
         with QSignalBlocker(self.case_picker):
             self.case_picker.clear()
             selected = -1
-            for index, (number, label, hints) in enumerate(cases):
+            for index, (number, label, hints) in enumerate(self._case_rows):
                 self.case_picker.addItem(label, (number, hints))
                 if number == selected_case:
                     selected = index
@@ -359,6 +361,12 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.case_warning.setVisible(partial)
         self.set_job_state(active=self._active, scoped=selected >= 0 and self.year_picker.currentIndex() >= 0,
                            stopping=self._stopping)
+
+    def set_case_folders(self, case_numbers):
+        found = copy_text('workspace.case_folder_found')
+        with QSignalBlocker(self.case_picker):
+            for index, (number, label, _) in enumerate(self._case_rows):
+                self.case_picker.setItemText(index, f'{label} · {found}' if number in case_numbers else label)
 
     def _toggle_scope_editor(self):
         editing = self.scope_editor.isHidden()
