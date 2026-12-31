@@ -110,11 +110,24 @@ def read_workspace_results(root, npwp, year, cancelled):
 def _validate_workspace_results(result):
     unknown = ('missing', 'unverified')
     if (not isinstance(result, dict)
-            or set(result) != {'folder', 'proof', 'spt', 'mpn', 'faktur', 'kkp_ews', 'receipts'}
+            or set(result) != {'folder', 'proof', 'spt', 'mpn', 'faktur', 'kkp_ews', 'receipts', 'consolidation'}
             or result['spt'] not in (*unknown, 'receipt')
             or result['mpn'] not in (*unknown, 'partial', 'complete')
             or any(result[key] not in unknown for key in ('faktur', 'kkp_ews'))):
         raise ValueError('Invalid workspace inventory response')
+    _validate_consolidation_proof(result)
+    _validate_workspace_receipts(result)
+
+
+def _validate_consolidation_proof(result):
+    proof = result['consolidation']
+    if proof is not None and (not isinstance(proof, str) or not re.fullmatch(r'[0-9a-f]{64}', proof)
+                              or result['folder'] is None or result['spt'] != 'receipt'
+                              or result['mpn'] != 'complete'):
+        raise ValueError('Invalid workspace consolidation proof')
+
+
+def _validate_workspace_receipts(result):
     receipts = result['receipts']
     if (not isinstance(receipts, list) or len(receipts) > YEAR_ENTRY_LIMIT + 2
             or any(not isinstance(path, str) for path in receipts) or len(set(receipts)) != len(receipts)):
@@ -452,7 +465,7 @@ def parse_event(line,job_id,operation='export'):
     if not isinstance(event,dict) or event.get('job_id')!=job_id:return None
     allowed={'job_id','type','stage','percent','message','processed','total','verified','scanned','status','output','request_id',
              'message_code','kkp_create_row','kkp_create_rejected','attachment','attachment_done','attachment_total',
-             'attachment_verified','attachment_mode','resume_identity'}
+             'attachment_verified','attachment_mode','resume_identity','case_account_bound'}
     if set(event)-allowed:return None
     percent=event.get('percent')
     if type(percent) is not int or not 0<=percent<=100:return None
@@ -475,6 +488,10 @@ def parse_event(line,job_id,operation='export'):
     if 'kkp_create_rejected' in event:
         if (event['kkp_create_rejected'] is not True or kind!='terminal' or event.get('status')!='PARTIAL'
                 or 'kkp_create_row' not in event or event['kkp_create_row']!=event['processed']+1):return None
+    if 'case_account_bound' in event and (
+            event['case_account_bound'] is not True or operation != 'my_cases' or kind != 'terminal'
+            or event.get('status') not in ('COMPLETE', 'PARTIAL')):
+        return None
     if not _valid_terminal_event(event, operation, percent, kind):
         return None
     return event
@@ -1249,11 +1266,11 @@ def _consume_my_cases_terminal(controller, event):
     except (OSError, ValueError):
         controller._my_cases_result = None
         if status in ('COMPLETE', 'PARTIAL'):
-            return annotate_message(
-                {**event, 'status': 'ERROR', 'percent': min(99, controller._percent),
-                 'message': 'Daftar kasus belum dapat dimuat. Coba lagi.',
-                 'message_code': 'controller.my_cases_result_invalid'},
-                controller.operation, local=True)
+            event = {**event, 'status': 'ERROR', 'percent': min(99, controller._percent),
+                     'message': 'Daftar kasus belum dapat dimuat. Coba lagi.',
+                     'message_code': 'controller.my_cases_result_invalid'}
+            event.pop('case_account_bound', None)
+            return annotate_message(event, controller.operation, local=True)
     return event
 
 
@@ -1530,7 +1547,8 @@ class JobController(_ResumeLaunchMixin, _JobLaunchMixin, _JobConsentMixin, _JobL
         self._kkp_total=None
 
     def merge_sedotan(self, scope, template, output, *, cancelled,
-                      overwrite=False, expected_output_digest=None, expected_output_state=None):
+                      overwrite=False, expected_output_digest=None, expected_output_state=None,
+                      coverage_proof=None):
         deadline = time.monotonic() + 600
 
         def expired():
@@ -1544,13 +1562,8 @@ class JobController(_ResumeLaunchMixin, _JobLaunchMixin, _JobConsentMixin, _JobL
             _RUNTIME_PREPARE_LOCK.release()
         if expired():
             return MergeSedotanStatus.FAILED
-        arguments = [str(python), '-m', 'spt_desktop.sedotan_kkp', '--watch-parent']
-        if overwrite:
-            arguments.append('--overwrite')
-            if expected_output_digest:
-                arguments.extend(['--expected-output-digest', str(expected_output_digest)])
-            if expected_output_state is not None:
-                arguments.extend(['--expected-output-state', json.dumps(expected_output_state)])
+        arguments = self._merge_sedotan_command(
+            python, coverage_proof, overwrite, expected_output_digest, expected_output_state)
         arguments.extend(['--', str(scope), str(template), str(output)])
         with ProcessJob() as job:
             process = job.spawn(arguments, cwd=worker_source(self.root), env=worker_environment(),
@@ -1567,6 +1580,18 @@ class JobController(_ResumeLaunchMixin, _JobLaunchMixin, _JobConsentMixin, _JobL
                 return self._merge_sedotan_status(process.wait(timeout=5))
             except subprocess.TimeoutExpired:
                 return MergeSedotanStatus.FAILED
+
+    def _merge_sedotan_command(self, python, coverage_proof, overwrite, digest, output_state):
+        arguments = [str(python), '-m', 'spt_desktop.sedotan_kkp', '--watch-parent']
+        if coverage_proof is not None:
+            arguments.extend(['--workspace', str(self.root), '--coverage-proof', coverage_proof])
+        if overwrite:
+            arguments.append('--overwrite')
+            if digest:
+                arguments.extend(['--expected-output-digest', str(digest)])
+            if output_state is not None:
+                arguments.extend(['--expected-output-state', json.dumps(output_state)])
+        return arguments
 
     @staticmethod
     def _merge_sedotan_status(exit_code):

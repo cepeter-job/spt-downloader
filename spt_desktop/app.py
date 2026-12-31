@@ -24,9 +24,8 @@ from .desktop_preferences import (
     DEFAULTS as DEFAULTS, DETAIL_SOURCE_LABELS, UnsupportedDesktopDetailSourceError,
     load_preferences as load_preferences, save_preferences as save_preferences,
 )
-from .selection_rows import (
-    _SELECTION_MONTHS as _SELECTION_MONTHS, _selection_latest_iids, _selection_rows,
-)
+from .inventory_ranking import _SELECTION_MONTHS as _SELECTION_MONTHS, _selection_latest_iids
+from .selection_rows import _selection_rows
 from .ui_theme import configure_dialog, dip_to_px, effective_scale
 from .app_sedotan_kkp import _SedotanMergeMixin
 from .app_workspace import WorkspaceMainView

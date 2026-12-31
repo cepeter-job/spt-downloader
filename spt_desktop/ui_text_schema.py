@@ -5,6 +5,8 @@ COUNT_PARAMETERS = {
     'overwrite.files_count': frozenset({'count'}),
     'my_cases.complete': frozenset({'count'}),
     'my_cases.partial': frozenset({'count'}),
+    'my_cases.qt_partial': frozenset({'count'}),
+    'my_cases.qt_cached_partial': frozenset({'count'}),
     'download.details.body': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.details': frozenset({'processed', 'total', 'verified'}),
     'worker.progress.detail_fallback': frozenset({'processed', 'total', 'verified'}),
@@ -36,6 +38,8 @@ COUNT_PARAMETERS = {
 
 # Non-count UI templates: named fields have no Python format specifiers.
 DISPLAY_PARAMETERS = {
+    'workspace.case_due': frozenset({'date'}),
+    'workspace.case_progress': frozenset({'step'}),
     'kkp.catalog.choices': frozenset({'tax'}),
     'kkp.catalog.choose_worksheet': frozenset({'tax'}),
     'kkp.catalog.choose_objects': frozenset({'tax'}),

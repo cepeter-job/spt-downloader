@@ -1104,7 +1104,14 @@ def test_isolated_worker_can_import_l9_pagination(tmp_path):
         'sys.path.insert(0, str(Path.cwd())); '
         'import coretax_l9_pagination as l9; '
         'assert Path(l9.__file__).resolve() == Path.cwd() / "coretax_l9_pagination.py"; '
-        'from coretax_l9_pagination import valid_query, page_shape, plan'
+        'from coretax_l9_pagination import valid_query, page_shape, plan; '
+        'import spt_desktop.inventory_ranking as ranking; '
+        'import spt_desktop.workspace_inventory as inventory; '
+        'import spt_desktop.worker as worker; '
+        'root = Path.cwd() / "spt_desktop"; '
+        'assert Path(ranking.__file__).resolve() == root / "inventory_ranking.py"; '
+        'assert Path(inventory.__file__).resolve() == root / "workspace_inventory.py"; '
+        'assert callable(worker._remember_spt_coverage)'
     )
     result = subprocess.run([sys.executable, '-I', '-c', probe], cwd=app,
                             capture_output=True, text=True, timeout=30)

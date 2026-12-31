@@ -1,7 +1,11 @@
 """Normal download redirects use only routed synthetic pages and credentials."""
+from contextlib import nullcontext
 import json
+from types import SimpleNamespace
+
 import pytest
-from spt_desktop import auth, diagnostics
+from spt_desktop import auth, diagnostics, my_cases
+from spt_desktop.controller import parse_event
 from spt_desktop.credentials import Login
 from support_login_browser import browser as browser
 from support_login_redirect import SATU, ACCOUNT, SECRET, ENTRY, Engine
@@ -81,3 +85,53 @@ def test_stop_during_download_redirect_wait_never_reads_credential(browser, tmp_
     from coretax_browser import CaptureCancelled
     with pytest.raises(CaptureCancelled):
         run_download_login(browser, tmp_path, monkeypatch, mode='cancelled')
+
+
+def test_case_refresh_reports_authorize_500_during_manual_login(browser, tmp_path, monkeypatch):
+    authorize = auth.CORETAX_ORIGIN + '/identityprovider/connect/authorize?state=SYNTHETIC_STATE'
+    requests, events = [], []
+    wait_ready = auth._wait_ready
+    monkeypatch.setattr(auth, '_wait_ready', lambda page, deadline, cancel, emit=None:
+                        wait_ready(page, auth.time.monotonic() + 1, cancel, emit=emit))
+    monkeypatch.setattr(my_cases, '_read_live', lambda *args, **kwargs: pytest.fail('case grid read'))
+
+    with browser.new_context() as context:
+        page = context.new_page()
+
+        def route(request_route):
+            url = request_route.request.url
+            if request_route.request.is_navigation_request() or request_route.request.method != 'GET':
+                requests.append((request_route.request.method, url))
+            if url == auth.SEARCH_URL:
+                request_route.fulfill(body='<main>Synthetic search shell</main>', content_type='text/html')
+            elif url == authorize:
+                request_route.fulfill(status=500, body='<main>Synthetic server error</main>', content_type='text/html')
+            else:
+                request_route.abort('blockedbyclient')
+
+        context.route('**/*', route)
+        engine = SimpleNamespace(launch_persistent_context=lambda *args, **kwargs: context)
+
+        def emit(event):
+            events.append(event)
+            if event['type'] == 'login_required':
+                page.goto(authorize)
+
+        def playwright_factory():
+            return nullcontext(SimpleNamespace(chromium=engine))
+
+        with diagnostics.session(tmp_path, 'worker') as log:
+            code = my_cases.run_my_cases({'account': ''}, tmp_path, 'synthetic-cases',
+                                        'msedge', False, emit, lambda: None, playwright_factory)
+            assert log.flush()
+
+    assert code == 3
+    assert [event['type'] for event in events] == ['login_required', 'terminal']
+    assert events[-1]['status'] == 'BLOCKED'
+    assert events[-1]['message_code'] == 'my_cases.auth_http_500'
+    assert parse_event(json.dumps(events[-1]), 'synthetic-cases', 'my_cases') == events[-1]
+    assert requests == [('GET', auth.SEARCH_URL), ('GET', authorize)]
+    assert not (tmp_path / 'jobs').exists()
+    log_text = '\n'.join(path.read_text(encoding='utf-8') for path in (tmp_path / 'logs').glob('*.jsonl'))
+    assert any(row.get('reason') == 'coretax_authorize_http_500' for row in map(json.loads, log_text.splitlines()))
+    assert 'SYNTHETIC_STATE' not in log_text

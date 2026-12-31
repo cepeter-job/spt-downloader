@@ -1,7 +1,43 @@
+import json
 import os
 from pathlib import Path
 
 import pytest
+
+
+def test_launcher_self_test_opens_qt_layout_without_account_or_portal(qt, tmp_path):
+    import spt_qt
+
+    report = tmp_path / 'selftest.json'
+    assert spt_qt.main(['--self-test', '--report', str(report)]) == 0
+    evidence = json.loads(report.read_text(encoding='utf-8'))
+    assert evidence['frontend'] == 'qt-widgets'
+    assert evidence['frozen'] is False
+    assert evidence['checks'] == {
+        'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': True,
+    }
+    assert evidence['credentials_accessed'] is False
+    assert evidence['live_scrape'] is False
+
+
+@pytest.mark.parametrize('failure', ['layout', 'report'])
+def test_launcher_self_test_exits_without_dialog_or_private_paths(qt, tmp_path, monkeypatch, capsys, failure):
+    import spt_qt
+    from spt_desktop import qt_self_test
+
+    def unexpected_dialog(*args):
+        pytest.fail('An offline self-test must never open a startup error dialog')
+
+    monkeypatch.setattr(spt_qt.QMessageBox, 'critical', unexpected_dialog)
+    report = tmp_path / 'selftest.json'
+    if failure == 'layout':
+        monkeypatch.setattr(qt_self_test, '_check_layout', lambda *_: {'layout_b_wide': False})
+    else:
+        report.mkdir()
+
+    assert spt_qt.main(['--self-test', '--report', str(report)]) != 0
+    assert not report.is_file()
+    assert capsys.readouterr().err == 'Qt GUI self-test failed.\n'
 
 
 def test_inventory_filter_clears_consent_and_keeps_source_order(qt):
@@ -74,7 +110,7 @@ def test_upload_consent_requires_affirmative_action(qt):
             dialog.close()
 
 
-def test_case_and_year_gate_downloads(qt):
+def test_case_picker_lists_only_detected_years_as_selectable_scopes(qt):
     from spt_desktop.qt_workspace import WorkspaceWindow
 
     selected = []
@@ -82,20 +118,26 @@ def test_case_and_year_gate_downloads(qt):
                              lambda *scope: selected.append(scope))
     try:
         download = window.tool_buttons['spt']
-        window.set_cases([('SYN-A', 'Synthetic case', ('2025',))], partial=True)
+        window.set_cases([
+            ('SYN-A', 'SYN-A', ('2025', '2024')),
+            ('SYN-B', 'SYN-B', ()),
+        ])
         assert not download.isEnabled()
-        window.case_picker.setCurrentIndex(0)
-        assert selected == [('SYN-A', '')]
-        assert not download.isEnabled()
-        window.year_picker.setCurrentIndex(0)
-        assert selected[-1] == ('SYN-A', '2025')
+        picker = window.case_picker
+        assert picker.count() == 3
+        assert picker.itemText(0) == '2025 · SYN-A'
+        assert picker.itemText(1) == '2024 · SYN-A'
+        assert picker.itemText(2) == 'Tahun pajak belum tersedia · SYN-B'
+        assert not picker.model().item(2).isEnabled()
+        picker.setCurrentIndex(1)
+        assert selected == [('SYN-A', '2024')]
         window.set_job_state(active=False, scoped=True, stopping=False)
         assert download.isEnabled()
         window.set_job_state(active=True, scoped=True, stopping=False)
         assert not download.isEnabled()
         assert not window.case_picker.isEnabled()
         assert window.stop_button.isEnabled() is False  # No Stop action supplied.
-        window.set_cases([], partial=False)
+        window.set_cases([])
         window.set_job_state(active=False, scoped=False, stopping=False)
         assert not download.isEnabled()
     finally:
@@ -110,14 +152,14 @@ def test_workspace_scope_summary_and_change_controls(qt):
         window.show()
         qt.processEvents()
         assert window.case_picker.isVisible()
-        window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025',))],
-                         partial=False, selected_case='SYN-A', year='2025')
+        window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2024', '2025'))],
+                         selected_case='SYN-A', year='2025')
         qt.processEvents()
-        assert window.scope_summary.text() == 'PT Contoh Fiktif · 2025'
+        assert window.scope_summary.text() == '2025 · PT Contoh Fiktif'
+        assert window.case_picker.currentIndex() == 1
         assert not window.case_picker.isVisible()
         window.change_scope.click()
         assert window.case_picker.isVisible()
-        assert window.year_picker.isVisible()
         window.set_job_state(active=True, scoped=True, stopping=False)
         assert not window.change_scope.isEnabled()
         assert not window.case_picker.isEnabled()
@@ -131,7 +173,7 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
     window = WorkspaceWindow({'open': lambda: None, 'spt': lambda: None}, lambda *_: None)
     try:
         window.set_cases([('SYN-A', 'PT Contoh Fiktif', ('2025', '2024'))],
-                         partial=False, selected_case='SYN-A', year='2025')
+                         selected_case='SYN-A', year='2025')
         generation = window.results_generation
         window.set_results(tmp_path, {'spt': 'receipt', 'receipts': ['resume.xlsx']}, generation=generation)
         assert window.open_button.isEnabled()
@@ -140,7 +182,7 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
         window.copy_path.click()
         assert qt.clipboard().text() == str(tmp_path)
         window.change_scope.click()
-        window.year_picker.setCurrentText('2024')
+        window.case_picker.setCurrentIndex(1)
         window.set_results(tmp_path, {'spt': 'receipt', 'receipts': ['resume.xlsx']}, generation=generation)
         assert not window.open_button.isEnabled()
         assert not window.copy_path.isEnabled()
@@ -149,6 +191,12 @@ def test_workspace_invalidates_folder_actions_on_scope_change(qt, tmp_path):
     finally:
         qt.clipboard().clear()
         window.close()
+
+
+def _visible_case_text(window):
+    from PySide6.QtWidgets import QLabel
+
+    return {label.text() for label in window.scope_panel.findChildren(QLabel) if label.isVisibleTo(window)}
 
 
 def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, monkeypatch):
@@ -160,6 +208,7 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
 
         def __init__(self, root, callback):
             self.callback = callback
+            self.case_result = None
             self.replies = []
 
         def start_my_cases(self, browser, headless, *, account):
@@ -167,8 +216,7 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
             return self.job_id
 
         def take_my_cases_result(self):
-            return {'rows': [['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-A', 'Audit']],
-                    'partial': False}
+            return self.case_result
 
         def start(self, npwp, year, browser, headless, **options):
             self.start_scope = npwp, year, options
@@ -193,16 +241,42 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
             self.active = False
 
     monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
+    monkeypatch.setattr(qt_app, 'scan_case_folders', lambda *_: frozenset())
     window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller)
     controller = window.controller
     try:
         window.refresh_button.click()
         assert controller.active
         controller.active = False
-        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'COMPLETE'})
-        window.case_picker.setCurrentIndex(0)
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'stage': 'finished',
+                             'status': 'BLOCKED', 'message_code': 'my_cases.auth_http_500'})
+        assert window.refresh_button.isEnabled()
+        assert window.status.text() == 'Login Coretax gagal (HTTP 500). Coba lagi nanti.'
         assert not window.tool_buttons['spt'].isEnabled()
-        window.year_picker.setCurrentText('2025')
+
+        window.refresh_button.click()
+        assert controller.active
+        controller.active = False
+        controller.case_result = {
+            'rows': [
+                ['0000000000000000', 'PT Contoh Fiktif', '2024, 2025', 'SYN-A',
+                 'Create Notification of Audit Result (SPHP)', '2027-03-12T00:00:00+07:00'],
+                ['0000000000000000', 'PT Contoh Fiktif', '2025', 'SYN-B', 'Create Audit Program'],
+            ],
+            'partial': True,
+        }
+        controller.callback({'type': 'terminal', 'job_id': 'synthetic-cases', 'status': 'PARTIAL'})
+        assert _visible_case_text(window) == {'Detail Kasus', 'Kasus dan tahun pajak'}
+        assert window.status.text() == 'Hasil parsial: 2 kasus terverifikasi.'
+        assert not window.tool_buttons['spt'].isEnabled()
+        window.case_picker.setCurrentIndex(2)
+        assert 'Progess Kasus : Create Audit Program' in _visible_case_text(window)
+        assert 'Jatuh Tempo Kasus : tidak tersedia' in _visible_case_text(window)
+        window.change_scope.click()
+        window.case_picker.setCurrentIndex(1)
+        assert 'Progess Kasus : Create Audit Program' not in _visible_case_text(window)
+        assert 'Progess Kasus : Create Notification of Audit Result (SPHP)' in _visible_case_text(window)
+        assert 'Jatuh Tempo Kasus : 12 Maret 2027' in _visible_case_text(window)
         window.tool_buttons['spt'].click()
         assert controller.start_scope == (
             '0000000000000000', '2025', {'detail_source': 'json-first', 'account': '', 'case_bound': True})
@@ -223,6 +297,249 @@ def test_qt_workspace_dispatches_scoped_job_and_private_selection(qt, tmp_path, 
         assert not window.tool_buttons['spt'].isEnabled()
     finally:
         controller.active = False
+        window.close()
+
+
+class _CaseRefreshController:
+    active = False
+    job_id = None
+    operation = 'my_cases'
+    result = None
+
+    def __init__(self, root, callback):
+        self.callback = callback
+
+    def start_my_cases(self, *args, **kwargs):
+        self.active = True
+        self.job_id = 'synthetic-refresh'
+        return self.job_id
+
+    def take_my_cases_result(self):
+        return self.result
+
+    def poll(self):
+        return self.active
+
+    def close(self):
+        self.active = False
+
+
+@pytest.mark.parametrize('partial', [False, True])
+def test_case_refresh_restores_local_rows_and_matches_folders_on_restart(qt, tmp_path, partial):
+    from spt_desktop import qt_app
+    from spt_desktop.desktop_preferences import save_preferences
+    from spt_desktop.ui_copy import copy_text
+
+    workspace = tmp_path / 'workspace'
+    storage = tmp_path / 'Downloads'
+    storage.mkdir()
+    (storage / '0000000000000001 - Previous Name').mkdir()
+    (storage / '0000000000000002 - Ambiguous A').mkdir()
+    (storage / '0000000000000002 - Ambiguous B').mkdir()
+    preferences = {'identifier': 'synthetic-operator', 'storage_folder': str(storage)}
+    save_preferences(workspace, preferences)
+
+    def open_workspace():
+        return qt_app.QtWorkspaceApp(workspace, controller_factory=_CaseRefreshController,
+                                     automatic_updates=False)
+
+    first = open_workspace()
+    try:
+        first.refresh_button.click()
+        first.controller.result = {'partial': partial, 'rows': [
+            ['0000000000000001', 'PT Synthetic', '2024, 2025', 'SYN-A',
+             'Create Notification of Audit Result (SPHP)', '2027-03-12T00:00:00+07:00'],
+            ['0000000000000002', 'PT Second', '', 'SYN-B', 'Audit'],
+        ]}
+        first.controller.active = False
+        first.controller.callback({'type': 'terminal', 'job_id': first.controller.job_id,
+                                   'status': 'PARTIAL' if partial else 'COMPLETE', 'case_account_bound': True})
+    finally:
+        first.close()
+
+    second = open_workspace()
+    try:
+        assert second.controller.job_id is None
+        assert second.case_picker.count() == 3
+        assert second.case_picker.currentIndex() == -1
+        expected_status = (copy_text('my_cases.qt_cached_partial', count=2) if partial
+                           else copy_text('my_cases.cached'))
+        assert second.status.text() == expected_status
+        second._folder_scan[1].result(timeout=5)
+        second._poll_case_folders()
+        label = copy_text('workspace.case_folder_found')
+        assert second.case_picker.itemText(0).startswith('2024 · ')
+        assert second.case_picker.itemText(1).startswith('2025 · ')
+        assert all(label in second.case_picker.itemText(index) for index in (0, 1))
+        assert label not in second.case_picker.itemText(2)
+        assert not second.case_picker.model().item(2).isEnabled()
+        assert not second.open_button.isEnabled()
+        second.case_picker.setCurrentIndex(1)
+        assert second.selection.scope.year == '2025'
+        assert second.case_progress.text() == 'Progess Kasus : Create Notification of Audit Result (SPHP)'
+        assert second.case_due.text() == 'Jatuh Tempo Kasus : 12 Maret 2027'
+
+        second.refresh_button.click()
+        second.controller.active = False
+        second.controller.callback({'type': 'terminal', 'job_id': second.controller.job_id, 'stage': 'finished',
+                                    'status': 'BLOCKED', 'message_code': 'my_cases.auth_http_500'})
+        assert second.status.text() == 'Login Coretax gagal (HTTP 500). Coba lagi nanti.'
+        assert second.case_picker.count() == 3
+        assert second.case_picker.currentIndex() == 1
+        assert second.case_due.text() == 'Jatuh Tempo Kasus : 12 Maret 2027'
+    finally:
+        second.close()
+
+    save_preferences(workspace, {**preferences, 'identifier': 'different-synthetic-operator'})
+    other = open_workspace()
+    try:
+        assert other.case_picker.count() == 0
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize('login_prompt', [True, False])
+def test_unbound_case_refresh_keeps_rows_session_only(qt, tmp_path, login_prompt):
+    from spt_desktop import qt_app
+    from spt_desktop.desktop_preferences import save_preferences
+
+    storage, workspace = tmp_path / 'Downloads', tmp_path / 'workspace'
+    storage.mkdir()
+    save_preferences(workspace, {'identifier': 'synthetic-operator', 'storage_folder': str(storage),
+                                 'headless': False})
+    window = qt_app.QtWorkspaceApp(workspace, controller_factory=_CaseRefreshController,
+                                   automatic_updates=False)
+    try:
+        window.refresh_button.click()
+        controller = window.controller
+        if login_prompt:
+            controller.callback({'type': 'login_required', 'job_id': controller.job_id})
+        controller.result = {'partial': False, 'rows': [
+            ['0000000000000000', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
+        ]}
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': controller.job_id, 'status': 'COMPLETE'})
+        assert window.case_picker.count() == 1
+        assert not (workspace / 'my-cases.json').exists()
+    finally:
+        window.close()
+
+    reopened = qt_app.QtWorkspaceApp(workspace, controller_factory=_CaseRefreshController,
+                                     automatic_updates=False)
+    try:
+        assert reopened.case_picker.count() == 0
+    finally:
+        reopened.close()
+
+
+def test_legacy_unbound_case_cache_is_ignored(qt, tmp_path):
+    from spt_desktop import qt_app
+    from spt_desktop.desktop_preferences import save_preferences
+
+    save_preferences(tmp_path, {'identifier': 'synthetic-operator'})
+    (tmp_path / 'my-cases.json').write_text(json.dumps({
+        'schema': 1, 'account': 'synthetic-operator',
+        'result': {'partial': False, 'rows': [
+            ['0000000000000000', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
+        ]},
+    }), encoding='utf-8')
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=_CaseRefreshController,
+                                   automatic_updates=False)
+    try:
+        assert window.case_picker.count() == 0
+    finally:
+        window.close()
+
+
+class _DownloadMonitorController:
+    active = False
+    job_id = None
+    operation = 'export'
+
+    def __init__(self, root, callback):
+        self.callback = callback
+
+    def start(self, *args, **kwargs):
+        self.job_id = 'a' * 32
+        self.active = True
+        return self.job_id
+
+    def close(self):
+        self.active = False
+
+    def stop(self):
+        return True
+
+    def poll(self):
+        return self.active
+
+
+@pytest.mark.parametrize('status,percent,retry', [
+    ('COMPLETE', 100, False), ('PARTIAL', 40, False), ('ERROR', 40, False),
+    ('BLOCKED', 40, False), ('CANCELLED', 40, False), ('COMPLETE', 100, True), ('CANCELLED', 40, True),
+])
+def test_download_monitor_uses_reconciled_terminal_status(qt, tmp_path, monkeypatch, status, percent, retry):
+    from PySide6.QtTest import QTest
+
+    from spt_desktop import qt_app, qt_workspace_storage
+
+    monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
+    monkeypatch.setattr(qt_app, 'scan_case_folders', lambda *_: frozenset())
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=_DownloadMonitorController, automatic_updates=False)
+
+    try:
+        window._finish_cases({'partial': False, 'rows': [
+            ['0000000000000000', 'PT Synthetic', '2025', 'SYN-A', 'Audit'],
+        ]}, 'error')
+        window.case_picker.setCurrentIndex(0)
+        assert window.selection.scope.year == '2025'
+        window.tool_buttons['spt'].click()
+        job_id = window.controller.job_id
+        monitor_path = tmp_path / 'task-progress' / f'{job_id}.json'
+
+        def read_monitor():
+            return json.loads(monitor_path.read_text(encoding='utf-8'))
+
+        assert read_monitor()['status'] == 'RUNNING'
+        event = {'type': 'progress', 'job_id': job_id, 'stage': 'details', 'percent': 40,
+                 'message': 'private synthetic message'}
+        window.controller.callback(event)
+        assert read_monitor()['percent'] == 40
+        terminal = {'type': 'terminal', 'job_id': job_id, 'status': status, 'percent': percent,
+                    'output': str(tmp_path) if status in ('COMPLETE', 'PARTIAL') else None}
+        window.controller.callback(terminal)
+        assert read_monitor()['status'] == 'RUNNING'
+        if status == 'CANCELLED':
+            window.stop_button.click()
+            assert read_monitor()['status'] == 'STOPPING'
+        failures = []
+        if retry:
+            replace_json = qt_workspace_storage._replace_json
+
+            def briefly_busy(path, snapshot):
+                if path == monitor_path and snapshot['status'] == status and not failures:
+                    failures.append(path)
+                    raise PermissionError('Synthetic sharing violation')
+                return replace_json(path, snapshot)
+
+            monkeypatch.setattr(qt_workspace_storage, '_replace_json', briefly_busy)
+        window.controller.active = False
+        window.controller.callback(terminal)
+        if retry:
+            assert failures == [monitor_path]
+            assert read_monitor()['status'] == ('STOPPING' if status == 'CANCELLED' else 'RUNNING')
+            assert window.close() is False
+            for _ in range(20):
+                QTest.qWait(50)
+                if read_monitor()['status'] == status:
+                    break
+        latest = read_monitor()
+        assert (latest['status'], latest['percent'], latest['tool']) == (status, percent, 'spt')
+        assert set(latest) == {'schema', 'job_id', 'tool', 'status', 'percent', 'started_at', 'updated_at'}
+        window.controller.callback(event)
+        assert read_monitor() == latest
+    finally:
+        window.controller.active = False
         window.close()
 
 
@@ -340,6 +657,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
     from PySide6.QtTest import QTest
 
     from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.workspace_scope import WorkspaceCase
 
     stopped = []
 
@@ -348,13 +666,15 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
 
     actions = dict.fromkeys(
         ('cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp', 'audit_program',
-         'upload', 'resume', 'merge_sedotan', 'stop', 'open', 'logs'), noop)
+         'upload', 'resume', 'consolidation', 'stop', 'open', 'logs'), noop)
     actions['stop'] = lambda: stopped.append(True)
     window = WorkspaceWindow(actions, noop)
     try:
-        window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))], partial=False,
+        window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))],
                          selected_case='SYN-B', year='2025',
-                         context={'SYN-B': ('PT Contoh Fiktif', 'NPWP 0000000000000000 · SYN-B')})
+                         context={'SYN-B': WorkspaceCase('0000000000000000', 'PT Contoh Fiktif', 'SYN-B',
+                                                        'Create Notification of Audit Result (SPHP)',
+                                                        due_date='2027-03-12T00:00:00+07:00')})
         window.set_results(r'C:\Synthetic\PT Contoh Fiktif\2025',
                            {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing', 'kkp_ews': 'missing',
                             'receipts': ['resume.xlsx', 'MPN_2025.xlsx']},
@@ -369,6 +689,12 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         assert window.badges['spt'].property('resultStatus') == 'receipt'
         assert window.badges['mpn'].property('resultStatus') == 'partial'
         assert window.tool_buttons['spt'].property('role') == 'download'
+        consolidate = window.download_cards['consolidation']
+        assert consolidate.x() == window.download_cards['spt'].x()
+        assert consolidate.y() == window.download_cards['faktur'].y()
+        assert consolidate.y() > window.download_cards['spt'].y()
+        assert window.download_cards['kkp_ews'].y() > consolidate.y()
+        assert not window.tool_buttons['consolidation'].isEnabled()
         assert not window.stop_button.isVisible()
         badge = window.badges['spt']
         assert badge.mapTo(window.download_cards['spt'], badge.rect().topLeft()).x() > 14
@@ -400,6 +726,79 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
             assert window.grab().save(str(compact), 'PNG')
     finally:
         window.close()
+
+
+def _assert_startup_card_content(window, viewport, full_cards):
+    from PySide6.QtWidgets import QLabel
+
+    for card in window.download_cards.values():
+        labels = {label.property('role'): label for label in card.findChildren(QLabel)}
+        title = labels['heading']
+        assert title.isVisibleTo(viewport), title.text()
+        bounds = title.rect().translated(title.mapTo(viewport, title.rect().topLeft()))
+        assert viewport.rect().contains(bounds), (title.text(), bounds, viewport.size())
+        assert labels['caption'].isVisibleTo(viewport) is full_cards
+
+
+@pytest.mark.parametrize('width,height,full_cards', [
+    pytest.param(960, 510, False, id='short-work-area'),
+    pytest.param(1280, 900, True, id='roomy-work-area'),
+])
+def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch, width, height, full_cards):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QRect, Qt
+    from PySide6.QtGui import QScreen
+
+    import spt_qt
+    from spt_desktop.qt_app import QtWorkspaceApp
+
+    work_area = QRect(0, 0, width, height)
+    monkeypatch.setattr(QScreen, 'availableGeometry', lambda screen: work_area)
+    monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', lambda *_: 0)
+    monkeypatch.setattr(spt_qt, 'QtWorkspaceApp',
+                        lambda root, **_: QtWorkspaceApp(root, automatic_updates=False))
+
+    def inspect_window():
+        qt.processEvents()
+        window = next(widget for widget in qt.topLevelWidgets()
+                      if isinstance(widget, QtWorkspaceApp) and widget.isVisible())
+        assert not window.isMaximized()
+        assert work_area.contains(window.frameGeometry())
+        assert window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
+        viewport = window.scroll.viewport()
+        actions = (*window.tool_buttons.values(), *window.editor_buttons.values(),
+                   window.open_button, window.copy_path)
+        for button in actions:
+            assert button.isVisibleTo(viewport)
+            bounds = button.rect().translated(button.mapTo(viewport, button.rect().topLeft()))
+            assert viewport.rect().contains(bounds), (
+                button.text(), bounds, viewport.size(), window.frameGeometry(),
+                window.scope_panel.size(), window.dock_panel.size(),
+            )
+        assert window.scroll.verticalScrollBar().maximum() == 0, (
+            window.frameGeometry(), window.size(), viewport.size(),
+            window.scope_panel.size(), window.dock_panel.size(),
+        )
+        _assert_startup_card_content(window, viewport, full_cards)
+        assert window.refresh_button.isVisible() and window.settings_button.isVisible()
+        artifact = os.environ.get('SPT_QT_LAYOUT_ARTIFACT')
+        if artifact:
+            path = Path(artifact)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            suffix = '-startup-full' if full_cards else '-startup'
+            assert window.grab().save(str(path.with_stem(path.stem + suffix)), 'PNG')
+        size = window.size()
+        window.resize(size.width() + 40, size.height() + 30)
+        qt.processEvents()
+        assert window.width() > size.width() and window.height() > size.height()
+        window.showMaximized()
+        assert window.isMaximized()
+        window.showNormal()
+        assert not window.isMaximized()
+        return 0
+
+    assert spt_qt._run_gui(SimpleNamespace(exec=inspect_window), tmp_path) == 0
 
 
 def test_selection_dialog_keyboard_and_opening_sample(qt):
@@ -571,7 +970,8 @@ def test_qt_sealed_prune_uses_only_previewed_candidates(qt, tmp_path, monkeypatc
         window.close()
 
 
-def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path, monkeypatch):
+def test_consolidation_waits_for_scoped_evidence_and_pinned_overwrite_consent(qt, tmp_path, monkeypatch):
+    from concurrent.futures import Future
     from hashlib import sha256
 
     from PySide6.QtWidgets import QMessageBox
@@ -589,20 +989,40 @@ def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path, monkeypa
 
         def merge_sedotan(self, scope, template, output, **options):
             calls.append((scope, template, output, options))
-            return MergeSedotanStatus.WITHOUT_MPN
+            return MergeSedotanStatus.WITH_MPN
 
         def close(self):
             pass
 
-    monkeypatch.setattr(qt_app, 'configured_storage_folder', lambda _workspace: tmp_path)
+    storage = {'path': str(tmp_path)}
+    monkeypatch.setattr(qt_app, 'snapshot_storage_folder', lambda *_: storage)
+    monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: None)
+    source = tmp_path / '0000000000000000 - Synthetic' / '2025'
+    source.mkdir(parents=True)
     destination = tmp_path / 'synthetic.xlsx'
     destination.write_bytes(b'synthetic destination')
     window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
     try:
-        window.editor_buttons['merge_sedotan'].click()
+        button = window.tool_buttons['consolidation']
+        button.click()
+        assert window._tool_dialog is None
+        window._finish_cases({'partial': False, 'rows': [
+            ['0000000000000000', 'Synthetic', '2025', 'SYN-A', 'Audit'],
+        ]}, 'complete')
+        window.case_picker.setCurrentIndex(0)
+        assert not button.isEnabled()
+        proof = 'a' * 64
+        future = Future()
+        future.set_result(({'folder': str(source), 'proof': 'b' * 64, 'spt': 'receipt',
+                            'mpn': 'complete', 'consolidation': proof}, storage))
+        window._results_future = window.results_generation, future
+        window._poll_results()
+        assert button.isEnabled()
+        button.click()
         dialog = window._tool_dialog
         assert isinstance(dialog, MergeSedotanDialog)
-        assert dialog.initial_folder == tmp_path
+        assert dialog.initial_folder == source
+        assert dialog.source.isReadOnly()
         dialog.source.setText(str(tmp_path))
         dialog.destination.setText(str(destination))
         dialog.start_button.click()
@@ -614,9 +1034,10 @@ def test_merge_sedotan_waits_for_pinned_overwrite_consent(qt, tmp_path, monkeypa
         dialog.future.result(timeout=5)
         assert len(calls) == 1
         scope, _, output, options = calls[0]
-        assert scope == tmp_path
+        assert scope == source
         assert output == destination
         assert options['overwrite'] is True
+        assert options['coverage_proof'] == proof
         digest = sha256(b'synthetic destination').hexdigest()
         assert options['expected_output_digest'] == options['expected_output_state'][-1] == digest
         dialog._poll()
@@ -1059,6 +1480,57 @@ def test_kkp_delete_toggles_non_adjacent_rows_without_modifiers(qt):
         dialog.close()
 
 
+class _AuditController:
+    active = False
+    job_id = None
+    stop_accepted = False
+
+    def __init__(self, callback, catalog, packets):
+        self.callback = callback
+        self.starts = []
+        self.replies = []
+        self.case_reads = []
+        self.case_result = None
+        self.catalog = catalog
+        self.packets = packets
+
+    def start_my_cases(self, browser, headless, *, account, selection):
+        self.case_reads.append(selection)
+        self.active, self.operation = True, 'my_cases'
+        self.job_id = 'synthetic-audit-lookup'
+        return self.job_id
+
+    def take_my_cases_result(self):
+        result, self.case_result = self.case_result, None
+        return result
+
+    def start_audit_program(self, case, *args, account, **options):
+        self.starts.append((case, options))
+        self.active, self.operation = True, 'audit_program'
+        self.job_id = f'synthetic-audit-{len(self.starts)}'
+        return self.job_id
+
+    def read_request(self, event):
+        return self.packets[event['type'].removesuffix('_required')]
+
+    def request(self, kind, request_id):
+        self.callback({'type': f'{kind}_required', 'job_id': self.job_id, 'request_id': request_id})
+
+    def finish(self, status, **fields):
+        self.active = False
+        self.callback({'type': 'terminal', 'job_id': self.job_id, 'status': status, 'percent': 100, **fields})
+
+    def respond(self, kind, request_id, payload):
+        self.replies.append((kind, request_id, payload))
+        return True
+
+    def stop(self):
+        return self.stop_accepted
+
+    def close(self):
+        self.active = False
+
+
 @pytest.fixture
 def qt_audit(qt, tmp_path, monkeypatch):
     from spt_desktop import qt_app
@@ -1081,50 +1553,20 @@ def qt_audit(qt, tmp_path, monkeypatch):
     post_packet = {'step': 'confirm_save', 'case_url': url, 'tin': '0000000000000000', 'taxpayer': 'Synthetic WP',
                    'diff': {'added': 0, 'removed': 0, 'changed': 0}}
 
-    class Controller:
-        active = False
-        job_id = None
-        stop_accepted = False
+    packets = {'audit_program': load_packet, 'audit_program_save': post_packet}
 
-        def __init__(self, workspace, callback):
-            self.callback = callback
-            self.starts = []
-            self.replies = []
-            self.catalog = catalog
-            self.packets = {'audit_program': load_packet, 'audit_program_save': post_packet}
+    def factory(_root, callback):
+        return _AuditController(callback, catalog, packets)
 
-        def start_audit_program(self, case, *args, account, **options):
-            self.starts.append((case, options))
-            self.active, self.operation = True, 'audit_program'
-            self.job_id = f'synthetic-audit-{len(self.starts)}'
-            return self.job_id
-
-        def read_request(self, event):
-            return self.packets[event['type'].removesuffix('_required')]
-
-        def request(self, kind, request_id):
-            self.callback({'type': f'{kind}_required', 'job_id': self.job_id, 'request_id': request_id})
-
-        def finish(self, status, **fields):
-            self.active = False
-            self.callback({'type': 'terminal', 'job_id': self.job_id, 'status': status, 'percent': 100, **fields})
-
-        def respond(self, kind, request_id, payload):
-            self.replies.append((kind, request_id, payload))
-            return True
-
-        def stop(self):
-            return self.stop_accepted
-
-        def close(self):
-            self.active = False
-
-    controller = None
-    monkeypatch.setattr(qt_app, 'load_audit_program_catalog', lambda _: controller.catalog)
-    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=factory, automatic_updates=False)
     window._timer.stop()
     controller = window.controller
+    monkeypatch.setattr(qt_app, 'load_audit_program_catalog', lambda _: controller.catalog)
     try:
+        window._finish_cases({'partial': False, 'rows': [
+            ['0000000000000000', 'Synthetic WP', '2024, 2025', 'SYN-A', 'Create Audit Program'],
+        ]}, 'complete')
+        window.case_picker.setCurrentIndex(1)
         window.editor_buttons['audit_program'].click()
         dialog = window._tool_dialog
         yield dialog, controller
@@ -1135,6 +1577,118 @@ def qt_audit(qt, tmp_path, monkeypatch):
             window._tool_dialog.deleteLater()
             window._tool_dialog = None
         window.close()
+
+
+def _audit_case_row(controller):
+    return {'url': controller.packets['audit_program_save']['case_url'],
+            'npwp': '0000000000000000', 'taxpayer_name': 'Synthetic WP',
+            'tax_year': '2024, 2025', 'case_number': 'SYN-A'}
+
+
+def _finish_audit_lookup(controller, rows):
+    controller.case_result = {'partial': False, 'rows': rows}
+    controller.finish('COMPLETE', stage='finished')
+
+
+@pytest.mark.parametrize('changes,status,code,starts_load', [
+    ({}, 'COMPLETE', None, True),
+    ({'npwp': '0000000000000001'}, 'COMPLETE', None, False),
+    ({'tax_year': '2024'}, 'COMPLETE', None, False),
+    ({'taxpayer_name': 'Another synthetic taxpayer'}, 'COMPLETE', None, False),
+    ({}, 'PARTIAL', None, False),
+    ({}, 'BLOCKED', 'my_cases.auth_http_500', False),
+    ({}, 'CANCELLED', None, False),
+])
+def test_qt_audit_resolves_only_the_main_case_year(qt_audit, changes, status, code, starts_load):
+    dialog, controller = qt_audit
+    url = controller.packets['audit_program_save']['case_url']
+    assert dialog.scope_summary.text() == 'Synthetic WP · 2025'
+    assert 'case_url' not in dialog.case_fields
+    assert controller.case_reads == []
+    dialog.buttons['load'].click()
+    assert controller.case_reads == ['audit_program']
+    assert controller.starts == []
+    case = _audit_case_row(controller)
+    controller.case_result = {'partial': status == 'PARTIAL', 'rows': [
+        dict(case, case_number='SYN-B', url=url[:-1] + '2'), {**case, **changes},
+    ]}
+    controller.finish(status, stage='finished', message_code=code)
+    assert controller.starts == ([(url, {})] if starts_load else [])
+    assert dialog.parentWidget().interaction is None
+    if code:
+        assert dialog.status.text() == 'Login Coretax gagal (HTTP 500). Coba lagi nanti.'
+        assert dialog.parentWidget().status.text() == dialog.status.text()
+
+
+@pytest.mark.parametrize('prior,start,end,accepted', [
+    (False, '2024-01', '2024-12', False),
+    (True, '2024-01', '2024-12', False),
+    (False, '2024-12', '2025-02', True),
+])
+def test_qt_audit_binds_the_loaded_period_to_the_selected_year(qt_audit, prior, start, end, accepted):
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    case = _audit_case_row(controller)
+    load = controller.packets['audit_program']
+    dialog.buttons['load'].click()
+    _finish_audit_lookup(controller, [case])
+    if prior:
+        controller.request('audit_program', 'a' * 32)
+        controller.finish('COMPLETE')
+        dialog.prompt.accept()
+        assert dialog.buttons['post'].isEnabled()
+        dialog.buttons['load'].click()
+
+    controller.packets['audit_program'] = dict(load, draft=dict(load['draft'], period_start=start, period_end=end))
+    assert controller.starts[-1] == (case['url'], {})
+    controller.request('audit_program', 'b' * 32)
+    assert controller.replies[-1][2]['received'] is accepted
+    controller.finish('COMPLETE' if accepted else 'CANCELLED', message='Worker terminal')
+    assert dialog.buttons['post'].isEnabled() is accepted
+    assert dialog.buttons['upload_attachment'].isEnabled() is accepted
+    if accepted:
+        assert dialog._draft.period_start == start
+        assert dialog._draft.period_end == end
+        dialog.prompt.accept()
+    else:
+        assert dialog.status.text() == copy_text('audit_program.error.workspace_period')
+        assert dialog.parentWidget().status.text() == dialog.status.text()
+        assert dialog.prompt is None
+        assert dialog._provenance is None
+
+
+@pytest.mark.parametrize('terminal', ['ERROR', 'CANCELLED'])
+def test_qt_audit_retries_uncommitted_load_through_fresh_lookup(qt_audit, terminal):
+    dialog, controller = qt_audit
+    case = _audit_case_row(controller)
+    dialog.buttons['load'].click()
+    _finish_audit_lookup(controller, [case])
+    controller.finish(terminal)
+
+    dialog.buttons['load'].click()
+    assert controller.case_reads == ['audit_program', 'audit_program']
+    _finish_audit_lookup(controller, [])
+    assert controller.starts == [(case['url'], {})]
+    assert not dialog.buttons['post'].isEnabled()
+    assert not dialog.buttons['upload_attachment'].isEnabled()
+
+
+def test_qt_audit_requires_an_eligible_workspace_scope(qt_audit):
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    window = dialog.parentWidget()
+    dialog.reject()
+    window._finish_cases({'partial': False, 'rows': [
+        ['0000000000000000', 'Synthetic WP', '2025', 'SYN-B', 'Another step'],
+    ]}, 'complete')
+    for index in (-1, 0):
+        window.case_picker.setCurrentIndex(index)
+        window.editor_buttons['audit_program'].click()
+        assert window._tool_dialog is None
+        assert window.status.text() == copy_text('audit_program.error.workspace_scope')
+    assert controller.case_reads == []
 
 
 @pytest.mark.parametrize('stop_accepted', [None, False, True])
@@ -1211,6 +1765,7 @@ def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
     assert not dialog.buttons['sync'].isEnabled()
 
     dialog.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
     controller.request('audit_program', 'a' * 32)
     controller.finish('COMPLETE')
     dialog.prompt.accept()
@@ -1225,6 +1780,7 @@ def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
     for key in ('sync', 'save', 'post', 'upload_attachment'):
         assert not dialog.buttons[key].isEnabled()
     dialog.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
     prompt = dialog.prompt
     assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
     prompt.button(QMessageBox.StandardButton.No).click()

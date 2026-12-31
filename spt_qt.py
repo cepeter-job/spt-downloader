@@ -1,4 +1,8 @@
-"""Opt-in Windows source launcher for the Qt desktop migration."""
+"""Windows launcher for the Qt Layout B desktop."""
+
+import argparse
+import sys
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -29,8 +33,9 @@ def _run_gui(application, workspace):
             return _startup_error('bootstrap.dialog.body.runtime.ownership.sharing')
         return _startup_error('bootstrap.dialog.body.runtime.ownership')
     diagnostics.record('runtime.cache_ownership', ownership_repaired_count=repaired)
-    window = QtWorkspaceApp(workspace)
-    window.show()
+    # The shared upstream update channel is not a Qt distribution channel.
+    window = QtWorkspaceApp(workspace, automatic_updates=not getattr(sys, 'frozen', False))
+    window.show_fitted()
     try:
         return application.exec()
     finally:
@@ -39,7 +44,32 @@ def _run_gui(application, workspace):
             window.controller.close()
 
 
-def main():
+def _run_gui_self_test(report):
+    try:
+        from spt_desktop.qt_self_test import self_test
+        return self_test(report)
+    except Exception:
+        if sys.stderr is not None:
+            print('Qt GUI self-test failed.', file=sys.stderr)
+        return 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--self-test', action='store_true')
+    modes.add_argument('--runtime-self-test', action='store_true')
+    parser.add_argument('--report', type=Path)
+    args = parser.parse_args(argv)
+    if args.runtime_self_test or args.self_test:
+        if args.report is None:
+            parser.error('self-tests require --report')
+        if args.runtime_self_test:
+            from scripts.ci_runtime import packaged_self_test
+            return packaged_self_test(args.report)
+        return _run_gui_self_test(args.report)
+    if args.report is not None:
+        parser.error('--report requires a self-test mode')
     application = QApplication([])
     try:
         normalize_process_owner()

@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (
 )
 
 from .qt_workspace import action_button, plain_label
-from .selection_rows import _selection_latest_iids, _selection_rows
+from .inventory_ranking import _selection_latest_iids
+from .selection_rows import _selection_rows
 from .ui_copy import copy_text, format_text
 
 

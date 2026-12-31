@@ -46,6 +46,30 @@ def test_refresh_refuses_a_row_outside_the_observed_status():
         cases.collect_my_cases(lambda _: (1, [_source_row(status="Closed")]), lambda: None)
 
 
+@pytest.mark.parametrize(("source", "due_column"), [
+    ("2027-03-12T00:00:00+07:00", ["2027-03-12T00:00:00+07:00"]),
+    ("2027-03-12T18:30:00", ["2027-03-12T18:30:00"]),
+    ("0001-01-01T00:00:00", []),
+    ("", []),
+    (None, []),
+])
+def test_refresh_projects_only_the_populated_top_due_date(source, due_column):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    row = dict(_source_row(), TopDueDate=source, EndDate="2029-12-01T00:00:00")
+
+    result = cases.collect_my_cases(lambda _: (1, [row]), lambda: None)
+
+    assert result == {"partial": False, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step", *due_column]]}
+
+
+@pytest.mark.parametrize("source", ["2027-02-29T00:00:00", 20270312, "2027-03-12\n"])
+def test_refresh_rejects_malformed_top_due_date(source):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    with pytest.raises(ValueError, match="Invalid case due date"):
+        cases.collect_my_cases(lambda _: (1, [dict(_source_row(), TopDueDate=source)]), lambda: None)
+
+
 def test_refresh_accepts_verified_empty_result():
     cases = importlib.import_module("spt_desktop.my_cases")
 
@@ -81,11 +105,14 @@ def test_picker_projects_only_eligible_cases_to_the_requested_route(selection, r
     assert result["partial"] is False
     assert enriched == numbers
     assert [item["case_number"] for item in result["rows"]] == numbers
-    assert result["rows"][0] == {
+    expected = {
         "url": f"https://coretax.intranet.pajak.go.id/case-management/id-ID/{route}/"
                "AB111111-2222-4333-8444-000000000001",
         "taxpayer_name": "Synthetic Taxpayer", "tax_year": "2025", "case_number": "TEST-001",
     }
+    if selection == "audit_program":
+        expected["npwp"] = audit["MainTaxpayerTIN"]
+    assert result["rows"][0] == expected
 
 
 def test_audit_picker_does_not_report_incomplete_scan_as_empty():
@@ -857,6 +884,48 @@ def test_case_worker_terminal_rejects_public_result_values():
     assert parse_event(json.dumps(terminal), "case-job", "my_cases") == terminal
     assert parse_event(json.dumps(terminal), "case-job", "export") is None
     assert parse_event(json.dumps({**terminal, "rows": [_source_row()]}), "case-job", "my_cases") is None
+    bound = {**terminal, "case_account_bound": True}
+    assert parse_event(json.dumps(bound), "case-job", "my_cases") == bound
+    assert parse_event(json.dumps({**bound, "case_account_bound": "operator"}), "case-job", "my_cases") is None
+    assert parse_event(json.dumps({**bound, "status": "BLOCKED", "percent": 0}), "case-job", "my_cases") is None
+
+
+@pytest.mark.parametrize("headless", [True, False])
+def test_case_worker_attests_only_headless_saved_sign_in(tmp_path, monkeypatch, headless):
+    from contextlib import nullcontext
+
+    from spt_desktop import auth, my_cases
+    from spt_desktop.controller import parse_event
+
+    job_id = "a" * 32
+    account = "synthetic-operator"
+    events, submissions = [], []
+    context = SimpleNamespace(close=lambda: None)
+    page = SimpleNamespace(url=auth.LOGIN_ORIGIN)
+    engine = object()
+
+    def launch(playwright, profile, browser, check_cancel, hidden):
+        assert hidden is headless
+        return context, page, check_cancel
+
+    def submit(current, check_cancel, *, account):
+        submissions.append(account)
+        return True
+
+    monkeypatch.setattr(auth, "_launch_owned_browser", launch)
+    monkeypatch.setattr(auth, "authenticated", lambda _: False)
+    monkeypatch.setattr(auth, "try_saved_login", submit)
+    monkeypatch.setattr(auth, "_wait_ready", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(my_cases, "system_ca_manager", nullcontext)
+    monkeypatch.setattr(my_cases, "temporary_profile", lambda *_: nullcontext(tmp_path / "profile"))
+    monkeypatch.setattr(my_cases, "_read_live", lambda *_args, **_kwargs: {"partial": False, "rows": []})
+
+    assert my_cases.run_my_cases({"account": account}, tmp_path, job_id, "msedge", headless,
+                                 events.append, lambda: None, lambda: engine) == 0
+    assert submissions == [account]
+    terminal, = events  # Readiness succeeded without a manual login prompt.
+    assert parse_event(json.dumps(terminal), job_id, "my_cases") == terminal
+    assert terminal.get("case_account_bound") is (True if headless else None)
 
 
 def test_private_picker_result_cannot_be_used_by_the_other_generator(tmp_path):
@@ -867,7 +936,7 @@ def test_private_picker_result_cannot_be_used_by_the_other_generator(tmp_path):
     result = {"partial": False, "rows": [{
         "url": ("https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/"
                 "11111111-2222-4333-8444-000000000001"),
-        "taxpayer_name": "Synthetic", "tax_year": "", "case_number": "TEST-001",
+        "taxpayer_name": "Synthetic", "tax_year": "", "case_number": "TEST-001", "npwp": "0000000000000001",
     }]}
     write_my_cases_result(folder, job_id, result, selection="audit_program")
     with pytest.raises(ValueError, match="Invalid case picker row"):

@@ -1,8 +1,11 @@
 """The frozen GUI payload is explicit; no outputs or browser profiles are globbed."""
 import importlib
 import importlib.util
+import json
+
 import pytest
 from spt_desktop.runtime import WORKER_FILES
+from support_build_reports import qt_report, report
 
 
 def builder():
@@ -19,12 +22,53 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
     assert set(data)==expected
     assert not any('*' in arg for arg in command)
     exclusions=[command[i+1] for i,v in enumerate(command) if v=='--exclude-module']
-    assert {'playwright','openpyxl','pytest'}.issubset(exclusions)
+    assert {'playwright','openpyxl','pytest','tkinter'}.issubset(exclusions)
+    assert command[command.index('--name') + 1] == 'SPTDownloader'
+    assert command[-1] == str(tmp_path/'source'/'spt_qt.py')
+
+def test_frozen_layout_b_report_requires_native_qt_evidence():
+    data = qt_report()
+    builder().validate_qt_report(data)
+    for field, wrong in (
+        ('frontend', 'tk'), ('platform', 'offscreen'), ('selection_sorting', 1),
+        ('checks', {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': False}),
+        ('free_threaded', True), ('build_info', None), ('shiboken6', '6.12.0'),
+        ('diagnostics', {'schema': 1, 'safe_logging': False}),
+    ):
+        with pytest.raises(RuntimeError, match='Qt self-test'):
+            builder().validate_qt_report({**data, field: wrong})
 
 
+def test_readback_reopens_the_downloaded_exe_and_rejects_different_build(tmp_path, monkeypatch):
+    build = builder()
+    packaged = qt_report()
+    (tmp_path / 'build-selftest.json').write_text(
+        json.dumps({**packaged, 'build_profile': 'production'}), encoding='utf-8')
+    report_path = tmp_path / 'replayed.json'
+
+    def exercise(executable, destination):
+        assert executable == tmp_path / 'SPTDownloader.exe' and destination == report_path
+        return packaged
+
+    monkeypatch.setattr(build, 'exercise_executable', exercise)
+    build.replay_executable(tmp_path, report_path, 'production')
+    packaged['build_info']['run_attempt'] += 1
+    with pytest.raises(RuntimeError, match='reproduce'):
+        build.replay_executable(tmp_path, report_path, 'production')
 
 
-from support_build_reports import report
+def test_source_and_frozen_reports_must_match(tmp_path):
+    frozen = qt_report()
+    source = {**frozen, 'frozen': False, 'uv_bundled': False}
+    path = tmp_path / 'source.json'
+    path.write_text(json.dumps(source), encoding='utf-8')
+    build = builder()
+    build.compare_source_report(path, frozen)
+    source['shiboken6'] = '6.12.0'
+    path.write_text(json.dumps(source), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='source and frozen'):
+        build.compare_source_report(path, frozen)
+
 
 def test_frozen_gate_accepts_complete_observed_chronological_sorting():
     builder().validate_report(report())

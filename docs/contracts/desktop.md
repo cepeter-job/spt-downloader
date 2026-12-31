@@ -20,7 +20,8 @@ requires a separately reviewed migration. The GUI says only `update tersedia`,
 provides **Update** (opens the fixed organization-permissioned SharePoint
 folder in the user's browser) and **Close** (dismisses). No auto-download,
 installer, GitHub/Graph client call or Coretax/worker network mutation is
-permitted. The Tk and Qt launchers check automatically at startup and daily,
+permitted. Source launchers check automatically at startup and daily. Frozen Qt
+builds leave the upstream Tk announcement channel disabled. Enabled checks run
 off the UI thread, with a bounded no-redirect HTTPS JSON GET, strict source-build identity
 validation, no source tax data, and idle-only notifications. Settings has no
 manual update-check button or manual update-check action. Failed checks never
@@ -37,13 +38,14 @@ selected Coretax case and tax year. **Coretax KKP Generator** uses its own case
 and period fields. **Download KKP EWS** and **Upload KKP EWS** ask the operator
 to select a matching case from the EWS My Task list. The uploader also asks
 for a folder and requires private confirmation showing the verified taxpayer,
-tax year, and file list before any POST. **Audit Program Generator** opens
-its editor.
+tax year, and file list before any POST. **Audit Program Generator** uses the
+case and tax year selected in the main workspace, as described in the
+[Audit Program contract](audit-program.md#live-form-load).
 **Unduh MPN** uses the scoped-only acquisition described in the
 [MPN contract](mpn.md) for that year.
 **Merge Sedotan SPT** takes a local download folder and a new workbook destination.
 The owned worker uses the bundled WP/Pemeriksa template and reads and writes workbooks
-off the Tk thread without opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-spt).
+off the GUI thread without opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-spt).
 An existing destination requires explicit default-no overwrite confirmation showing its
 file and folder. The worker verifies the consented file digest and identity, refuses a missing
 or changed consented destination, refuses resume, MPN, and `SPT_*.xlsx` source workbooks even
@@ -71,7 +73,7 @@ indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
 
 **Lanjutkan unduhan** resumes an interrupted desktop export from its private job
-folder. The picker scan runs off the Tk thread with candidate, byte and time
+folder. The picker scan runs off the GUI thread with candidate, byte and time
 budgets and generation-checked delivery; each listed row carries a private
 source identity (folder object and inventory/selection digests, scope, detail
 source and selected IDs) that the worker revalidates under custody before any
@@ -203,30 +205,48 @@ exception text.
 
 ### Coretax workspace
 
-The main window selects a case from **Kasus Saya** and requires a separate
-tax-year choice. Case numbers distinguish multiple cases with the same NPWP.
-Year hints, when present, only change the order of the choices. Account changes
+In Qt, one **Kasus Saya** choice selects both the case and the tax year. The
+picker lists one entry per detected case year and identifies cases by case
+number as well as NPWP. A case without a detected year is visible but cannot be
+selected. Legacy Tk still uses a separate tax-year choice. Account changes
 clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
-list remains selectable with a visible warning.
+list remains selectable. Qt reports its partial status and verified case count
+in the job dock.
+If the owned browser observes HTTP 500 on the main-frame GET to Coretax's
+sign-in authorization endpoint, the worker stops waiting for login and returns
+`BLOCKED` before reading the case grid. The workspace shows the HTTP 500 and
+lets the operator start a fresh refresh. The diagnostic records only a fixed
+reason and request categories, without the authorization URL or response body.
 
 The native Design B workspace places its four download cards beside **Folder
-hasil** at reference widths. Narrow windows stack the folder panel below the
-actions. The workspace body scrolls while the progress and Stop dock stays
-visible. **Upload KKP EWS** has a separate preparation panel that explains
-the send and confirmation steps.
-Source and frozen GUI self-tests check the wide and narrow placement and the
-visible Stop control during a synthetic job.
+hasil** at reference widths. Startup uses full cards with visible descriptions
+when they fit within the monitor's work area, including the window frame. It
+trims spare height and uses compact cards if full cards would require scrolling.
+Compact cards keep their title, action, and result status visible. The action
+also exposes its description through a tooltip and to assistive technology.
+The window can still be resized or maximized. Narrow
+windows stack the folder panel below the actions. The body can scroll on smaller
+work areas or after resizing; the progress and Stop dock stays visible.
+**Upload KKP EWS** has a separate preparation panel that explains the send and
+confirmation steps.
+Source and frozen GUI self-tests check wide and narrow placement, the visible
+Stop control during a synthetic job, and opening Audit Program with its bundled
+catalog and selected case-year without starting a worker.
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
-the operator selects a case and tax year, the scope header collapses the
-selectors behind **Ganti lingkup…**. Folder actions are disabled during an
+the operator selects a case-year entry, **Detail Kasus** shows the selected
+case's literal workflow step and **Jatuh Tempo Kasus** from **Tanggal Jatuh
+Tempo Tertinggi** (`TopDueDate`). Qt formats the source calendar date in
+Indonesian without shifting time zones. Missing, empty, null, and the portal's
+`0001-01-01T00:00:00` blank value display as **tidak tersedia**. The picker collapses behind
+**Ganti lingkup…**. Folder actions are disabled during an
 active job and cleared when scope or storage changes. The status cards use
 verified workspace results; the ZIP's example counts and timestamps are
 illustrations, not proof of coverage. Folder hasil lists only relative
 receipt filenames validated by the offline reader for the selected scope.
-It lists no unverified output files. The opt-in `spt_qt.py` source launcher
-connects Kasus Saya, SPT, MPN, Faktur, Resume, Merge Sedotan, KKP Generator,
+It lists no unverified output files. The default `spt_qt.py` launcher
+connects Kasus Saya, SPT, MPN, Faktur, Resume, KKP consolidation, KKP Generator,
 Audit Program and KKP EWS to the existing controller. The Qt KKP Generator uses its own
 verified case picker. It previews the exact worker batch before creation and
 lists every selected draft in a default-No deletion confirmation. Catalog
@@ -241,14 +261,76 @@ only verified checkpoint candidates and passes their source identity to the
 existing launch guard. After a `PARTIAL` export, Qt offers one continuation
 prompt if the background scan reproduces the original certified identity.
 The prompt defaults to No. Qt rechecks the result folder evidence before opening
-the folder or copying its path. The packaged launcher still uses Tk.
+the folder or copying its path. The fork's [Windows package](../ci-dan-rilis.md#qt-windows-package)
+freezes Qt as `SPTDownloader.exe` without Tcl/Tk. The old Tk source remains
+temporarily for regression tests while their behavioral coverage moves to Qt.
+
+Qt restores the last admitted **Kasus Saya** list for the same saved Coretax
+account at startup without launching a browser. The private workspace
+`my-cases.json` preserves row order, workflow steps, available due dates, empty
+results, and the partial flag. Restored partial lists show a saved-result
+status in the job dock.
+**Muat ulang** refreshes the list from Coretax; a failed or stopped refresh
+keeps the current list, including when Coretax reports HTTP 500 during sign-in.
+The worker binds the result to the saved account only after saved sign-in
+succeeds in the fresh, owned headless browser. Visible login and manual
+fallback results are session-only, even if no login prompt appeared. Older
+cache files without this requirement are ignored. Saving or removing login
+credentials clears the snapshot. Cached rows can go stale;
+the operator still selects a case and tax year, and jobs still enforce their
+normal live access and scope checks.
+
+Qt checks the selected storage root in the background as soon as it has a
+case list. A **Folder WP ditemukan** marker identifies cases with exactly one
+ordinary `<NPWP> - <Nama WP>` directory matching their literal NPWP, even if
+the folder uses an older name. The marker appears on each year entry for the case.
+Multiple matches produce no marker. The
+marker does not select a case or year, certify files, or enable folder actions.
+
+Qt download jobs (SPT, MPN, Faktur, KKP EWS, and SPT continuation) write
+`task-progress/<job_id>.json` in the private workspace when accepted. The
+file records the tool, UTC timestamps, progress percentage, and status. It
+starts at `RUNNING` and records `STOPPING` when Stop is accepted. The
+controller's reconciled terminal event supplies `COMPLETE`, `PARTIAL`,
+`ERROR`, `BLOCKED`, or `CANCELLED`. Qt retries a terminal write blocked by a
+file permission or sharing error up to five times on its poll timer. Normal
+close waits for these attempts. A persistent write failure or force-close
+can leave the last nonterminal snapshot. Replacing a scope's
+`latest-<scope>.json` pointer is fail-closed: if that replacement fails, the
+writer creates `latest-<scope>.blocked`, and consolidation refuses the stale
+pointer until a later job replaces the pointer and removes the marker.
+Terminal retries are ownership- and generation-bound. Each scope registration
+receives a monotonic generation stored in the pointer, blocked marker, and a
+private generation counter. The counter is the durable allocation authority:
+if it exists but the pointer is missing, invalid, or behind its generation, the
+reader refuses the registration. An unreadable or malformed counter, pointer,
+or blocked marker fails closed; only an absent record means absent. In a
+generation-aware scope, a blocked marker without a valid positive generation is
+untrusted and an older retry cannot remove it.
+A delayed retry from an older generation cannot replace a newer job's pointer
+or remove the newer job's blocked marker. Only the current generation's owner
+may repair its own registration, and a newly started scope job allocates the
+next generation and may supersede the previous registration. Scopes with no
+counter and no generation fields retain the older owner-only behavior. These
+files contain no taxpayer fields, worker messages, or output paths. They are
+separate from receipts, checkpoints, and published outputs.
+
+SPT, MPN, and SPT continuation also update private references keyed by taxpayer,
+tax year, and tool. Consolidation checks the latest referenced task monitor
+first. If a monitor exists, it must report `COMPLETE`; a malformed or incomplete
+monitor blocks consolidation. If the monitor is absent, the reader falls back
+to the scoped files. A completed SPT monitor must reference the job that
+captured the full submitted inventory, including when continuation finished
+that job.
 
 Both desktop launchers render checked event codes through `event_display.py`.
 The copy catalog loader has no dependency on the worker event protocol.
 
 The Windows Qt workflow captures wide and compact synthetic Layout B previews,
 checks keyboard activation and Escape, and records opening samples for a
-1,000-row selection dialog. It repeats those checks at `QT_SCALE_FACTOR=2`.
+1,000-row selection dialog. It checks startup at a 960 × 510 logical-pixel work
+area with all tool and folder actions visible without scrolling. It repeats
+those checks at `QT_SCALE_FACTOR=2`.
 Forced Qt scale is separate from native Windows per-monitor DPI and screen-reader
 acceptance. Opening timings are reported without a flaky pass threshold.
 
@@ -263,6 +345,22 @@ The results cards distinguish selected SPT receipts and scoped MPN workbook
 proof. Existing Faktur and KKP EWS folders show as unverified until a tool-specific
 offline receipt can prove their contents. Live job outcomes still appear in job
 status. SPT receipts do not prove annual coverage.
+
+**Buat KKP Konsolidasi** sits below **Download SPT**, beside **Unduh detail faktur**.
+**Download KKP EWS** starts the next row. Consolidation is red and disabled until
+the reader verifies full SPT coverage, matching resume-index rows when present,
+and a complete MPN workbook for the selected taxpayer-year. It is green when
+ready and unavailable during another job. **Download SPT** records the required
+latest returns from the complete **SPT Dilaporkan** list before selection. It
+also supplies the inventory needed to verify existing downloads when no task
+JSON is available. A verified latest **Pembetulan** satisfies its period without
+the **Normal** workbook. Filenames alone, ambiguous latest returns, partial
+inventories, wrong-scope proofs, and contradictory resume-index rows cannot
+enable consolidation. An absent resume row does not block an older subset index.
+The consolidation dialog locks the selected source folder and asks for a
+destination. The offline worker rechecks and holds the resume index, verified
+SPT workbooks, and complete MPN workbook through publication. PDF completion
+remains a separate output gate and is not a KKP template input.
 
 The offline reader rejects ambiguous roots and contradictory tax-period receipts
 before enabling **Buka folder hasil**. Workbook inspection stays in the owned
@@ -321,13 +419,16 @@ access refusals, invalid UTF-8, ambiguous JSON, identity mismatches, and
 document-ownership changes. The exact `CaseStatus` filter value is
 `In Progress`. List pagination uses the returned total and the portal's
 Next control; an off-filter, oversized, duplicate, or invalid-identifier
-page is not enriched. Only the five displayed values cross the job-bound
+page is not enriched. The five core values cross the job-bound
 private channel, in panel order: `MainTaxpayerTIN`, `MainTaxpayerName`,
 derived tax year, `CaseNumber`, and `WorkflowStep`. Preserve the four list
 values literally and their portal order; the year is derived only from a
 validated `TaxPeriodCode`, `StartTaxablePeriod`, or `EndTaxablePeriod` suffix or is blank. Require a 16-digit NPWP,
 distinct case numbers and canonical case identifiers, bounded captions,
 and nonblank values except the optional year, without control characters.
+A populated `TopDueDate` is validated as an ISO timestamp and appended
+literally to the private workspace row. Malformed timestamps are rejected.
+Five-value rows remain valid without a due date.
 A nonblank year must be `YYYY` or comma-separated unique `YYYY` values.
 If list or processing inventory cannot be completely reconciled, show
 verified rows with an incomplete status. An empty list is verified only

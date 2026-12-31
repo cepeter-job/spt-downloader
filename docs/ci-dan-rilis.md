@@ -344,7 +344,7 @@ uv updates must review the version and both digests together. The bundled uv
 binary still comes from a locked, hashed build package and its version is
 checked. `distribution-sbom.json` uses CycloneDX 1.6: final executable hash,
 build identity, hash/size of each native binary in the PyInstaller CArchive,
-observed CPython/Tcl/Tk/uv versions, PE version if available, and pins/digests
+observed CPython/Qt/PySide6/Shiboken/uv versions, PE version if available, and pins/digests
 of separately downloaded worker locks. Unavailable native versions are not
 guessed. This inventory is **not a native vulnerability audit**; pip-audit
 checks Python packages, and Edge is an external prerequisite managed by the
@@ -410,6 +410,25 @@ the product runtime, so it remains subject to AGENTS execution limits.
 Each CI package job downloads the upload results again using the **exact artifact ID**, checks the seven files, hashes, build identity, SBOM and frozen report. The readback executable then runs cold worker bootstrap, reuse and synthetic cancellation with the bundled uv, without uv from PATH. The `packaged-bootstrap.json` report binds the EXE hash to artifact ID/run/attempt/commit and is stored separately. Those smoke failures fail packaging; an uploaded artifact is not automatically release-ready. Test collection manifests, audit reports and bootstrap reports are diagnostic artifacts separate from the seven distribution files.
 
 Checksums in the same archive do not alone prove publisher identity. Success statements on PRs/releases must name the run, commit, and artifact actually read back.
+
+### Qt Windows package
+
+**Build Windows app** uses `spt_qt.py` as the single-file `SPTDownloader.exe`
+entry point. It installs and audits the hash-locked Qt wheels. The SBOM
+requires Qt Core, GUI, Widgets, the Windows platform plugin and Shiboken, and
+refuses bundled Tcl/Tk. File names and main-push provenance stay the same.
+
+The package job opens the real Qt workspace at source, frozen build, and
+exact artifact readback. The checks verify wide Layout B, compact reflow,
+visible Stop, selection sorting and safe diagnostic logs with synthetic data.
+The build requires the source and frozen reports to match except for frozen
+mode and the bundled uv binary.
+The `qt-workspace-python<version>-<commit>-attempt<attempt>` artifact retains
+the source and readback reports. The separate worker bootstrap report still
+binds the EXE hash and artifact ID to cold setup, reuse and owned cancellation.
+**Windows Qt desktop** captures the source previews at 100% and forced 200%.
+Previously attested Tk artifacts remain valid under the historical rollback
+verification path.
 
 <a id="sha-256-provenance-dan-authenticode"></a>
 ## SHA-256, provenance, and Authenticode

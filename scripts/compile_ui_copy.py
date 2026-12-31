@@ -24,13 +24,16 @@ def _literal_keys(node: ast.AST) -> set[str]:
 def referenced_ui_keys(root: Path = CATALOG_FILE.parent.parent.parent) -> set[str]:
     """Read checked-in sources without importing or running GUI modules."""
     keys: set[str] = set()
-    for relative in ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_desktop/kkp_window.py',
-                     'spt_desktop/audit_program_window.py', 'spt_gui.py'):
-        path = root / relative
+    legacy = ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_desktop/kkp_window.py',
+              'spt_desktop/audit_program_window.py', 'spt_gui.py')
+    paths = [root / relative for relative in (*legacy, 'spt_qt.py')]
+    paths.extend(sorted((root / 'spt_desktop').glob('qt_*.py')))
+    for path in paths:
         tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
         for node in ast.walk(tree):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in ('copy_text', 'format_text') and node.args):
+                    and node.func.id in ('copy_text', 'format_text', 'action_button', '_layout_label')
+                    and node.args):
                 keys.update(_literal_keys(node.args[0]))
     return keys
 

@@ -15,11 +15,12 @@ Identity, access, status and publication rules remain owned by
 | Path | First function to read | Its task and limits |
 | --- | --- | --- |
 | CLI | [`coretax.main`, `_main`, `parser`](../coretax.py) | Chooses a new retrieval, `--resume`, or `--from-json`. The offline path reads existing captures then calls `save_output` without creating a browser. |
-| Desktop workspace | [`spt_gui.main`, `_run_gui`](../spt_gui.py), [`WorkspaceMainView`](../spt_desktop/app_workspace.py), [`WorkspaceView`](../spt_desktop/workspace_view.py) | Selects a verified Coretax case and an explicit tax year. The controller owns jobs and the offline worker checks result evidence for the selected scope. Merely opening the window does not start case retrieval or prepare the worker runtime. |
+| Desktop workspace | [`spt_qt.main`, `_run_gui`](../spt_qt.py), [`QtWorkspaceApp`](../spt_desktop/qt_app.py), [`WorkspaceWindow`](../spt_desktop/qt_workspace.py) | Selects a verified Coretax case and one of its detected tax years in a single picker. The controller owns jobs and the offline worker checks result evidence for the selected scope. Merely opening the window does not start case retrieval or prepare the worker runtime. |
 | Audit Program Generator | [App.show_audit_program](../spt_desktop/app.py), [AuditProgramWindow](../spt_desktop/audit_program_window.py), [audit_program_state](../spt_desktop/audit_program_state.py), [audit_program_api](../spt_desktop/audit_program_api.py), [audit_program_payload](../spt_desktop/audit_program_payload.py), [audit_program_browser](../spt_desktop/audit_program_browser.py), [audit_program_load](../spt_desktop/audit_program_load.py), [audit_program_catalog](../spt_desktop/audit_program_catalog.py) | Edits and saves local Audit Program drafts. Action buttons and the section navigator stay disabled until a live load commits; after a live-load mapping refusal only read-only **Sync Data Coretax** reopens while editing, submit and upload stay locked. **Muat Data Live Coretax** runs the `audit_program` worker with the browser/background settings, reads the form and routing through reviewed read paths, and fills the editor; the guarded load packet and affirmative save reply bind the active `catalog_digest`, checked by the editor, controller and worker before any dispatch. **Sync Data Coretax** uses `sync_catalog` mode to refresh the reference catalog (21 reference groups into eight sections, including 578 readable Pos SPT choices and 32 borrow-document choices) through the reviewed reference read path, stages it per job, publishes it only after verified completion, reconciles editor captions by stable code, and keeps an incompatible previous draft in a confirmed recovery state. Pos SPT rows and Program Uraian rows are linked one-to-one; the Pemahaman Proses Bisnis Wajib Pajak tab hosts editable Detail Tujuan rows with the Tambah Data dialog, and the payload builder overlays reviewed Detail Tujuan rows on the complete `Data`. The API module validates the complete Simpan payload and sends one write call; the payload builder overlays reviewed draft fields on the complete `Data`; the iframe binder checks the case page and form. **Posting KKP ke Coretax** starts `mode: "save"`, requests explicit confirmation with the verified taxpayer and draft scope, Detail Tujuan row count with added/removed/changed counts against the loaded baseline and an all-rows-deleted warning, through the private `audit_program_save` interaction, sends one `AuditProgramApi.save` call for the confirmed draft, and requires a matching reviewed read-back for `COMPLETE`. **Unggah Lampiran** opens one dialog with `Nomor/Nama Dokumen` and the captured live upload fields (`Tindakan *` through `Bulan Pajak` plus file picker), starts `mode: "upload"` after a verified live load with validated `upload_fields`, asks private `audit_program_upload` confirmation for the pinned local file, sends one captured multipart `POST /documentmanagement/api/upload/newupload` request inside the bound form iframe, then one complete Simpan appending the response-correlated `Lampirans` row, and requires a matching reviewed read-back for `COMPLETE`; explicit rejection is `BLOCKED`, and uncertain or post-acknowledgement failure is `PARTIAL` with do-not-reupload caution. |
 | Job controller | [`JobController._start_worker`](../spt_desktop/controller.py) | Prepares the runtime on a separate thread, creates the application-owned worker, and sends `start` or `stop` authorization. |
 | Resume picker | [`App.show_resume`, `_prompt_resume_partial`](../spt_desktop/app.py), [`JobController.start_resume`](../spt_desktop/controller.py), [`resumable_jobs`](../spt_desktop/job_maintenance.py), [`worker.main`](../spt_desktop/worker.py) `--resume-job` | Lists desktop job folders with `inventory.json`, `selection.json` and incomplete `run.json` through a bounded background scanner, binds each row to its folder/inventory/selection identity for worker custody revalidation, starts operation `export` with `--resume-job` to continue from saved checkpoints without a new selection dialog, and offers one operator-confirmed resume prompt after a `PARTIAL` export. |
 | Desktop worker | [`worker.main`, `_authorized`, `run_job`](../spt_desktop/worker.py) | Waits for parent authorization, then performs login, inventory, user selection, details, export and publication. |
+| KKP consolidation | [`QtWorkspaceApp`](../spt_desktop/qt_app.py), [`inspect_workspace`](../spt_desktop/workspace_inventory.py), [`hold_consolidation_sources`](../spt_desktop/sedotan_kkp.py) | Checks scoped task monitors first and verifies full latest SPT coverage plus complete MPN. The worker rechecks the selected files before publishing into the KKP Gabungan template. |
 | Merge Sedotan SPT | [`show_merge_sedotan`](../spt_desktop/app_sedotan_kkp.py), [`merge_sedotan`](../spt_desktop/sedotan_kkp.py), [`integrate_mpn`](../spt_desktop/sedotan_kkp_mpn.py) | Fills the bundled KKP Gabungan WP/Pemeriksa template from verified local SPT workbooks and optional MPN. Writes and checks a new workbook in the owned offline worker. |
 
 **Defaults differ by entry point.** [`app.DEFAULTS` and `load_preferences`](../spt_desktop/app.py)
@@ -34,20 +35,20 @@ user behavior from one function's default alone.
 
 ```mermaid
 flowchart TD
-    A["App: thread Tk"] -->|"Download SPT atau Stop"| B["JobController"]
+    A["Qt GUI thread"] -->|"Download SPT atau Stop"| B["JobController"]
     B -->|"Persiapan di thread terpisah"| C["ensure_runtime"]
     C --> D["ProcessJob.spawn"]
     D --> E["Worker: proses terisolasi"]
     B -->|"Otorisasi start atau stop"| E
     E -->|"Event stdout"| F["Reader dan antrean"]
     F --> G["poll dan rekonsiliasi terminal"]
-    G -->|"Callback pada thread Tk"| A
+    G -->|"GUI-thread callback"| A
 ```
 
 The diagram shows process and event ownership. SPT selection/result-replacement
 payloads use private files in the job folder through
 [`interaction.Requests`](../spt_desktop/interaction.py); stdout/stdin carries
-signals with job/request identity. The worker does not modify Tk widgets and
+signals with job/request identity. The worker does not modify Qt widgets and
 the GUI does not import Playwright/openpyxl.
 
 <a id="2-ikuti-satu-pekerjaan-ekspor"></a>
