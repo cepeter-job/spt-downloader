@@ -568,6 +568,16 @@ def _remember_spt_coverage(root, run, job_id, check_cancel):
                            error=error, reason='consolidation_inventory_failed')
 
 
+def _remember_faktur_coverage_best_effort(root, final, npwp, year, job_id, check_cancel):
+    from .workspace_inventory import remember_faktur_coverage
+
+    try:
+        remember_faktur_coverage(root, final, npwp, year, job_id, check_cancel)
+    except (OSError, ValueError) as error:
+        diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                           error=error, reason='faktur_coverage_failed')
+
+
 def emit_resume_attest(progress, origin):
     """Emit the worker-certified origin identity to the GUI (bounded digits)."""
     progress.emit({'job_id': progress.job_id, 'type': 'resume_attest',
@@ -608,6 +618,13 @@ def _publish_export(run, folder, progress, requests, root, job_id, resume_job,
         final = publish_workbooks(run, folder, storage_root, job_id,
                                   check_cancel=check_cancel, overwrite=overwrite,
                                   expected_outputs=previous)
+        if isinstance(run.get('mpn'), dict):
+            try:
+                from .workspace_inventory import remember_mpn_coverage
+                remember_mpn_coverage(root, final, run['npwp'], run['year'], job_id, check_cancel)
+            except (OSError, ValueError) as error:
+                diagnostics.record('operation.failed', job_id=job_id, level='WARNING',
+                                   error=error, reason='mpn_coverage_failed')
         if run['complete'] is True and resume_job is None:
             try:
                 # A private, optional seal authorizes later bounded pruning.
@@ -886,6 +903,8 @@ def run_faktur(npwp, year, root, job_id, browser, emit, cancelled, *, headless=T
                 source, downloads, job_id, digests, check_cancel, scope=scope, complete=complete,
                 confirm_replacement=(replacement_consent(requests, lambda: progress.percent)
                                      if requests is not None else None))
+        _remember_faktur_coverage_best_effort(
+            root, final, npwp, year, job_id, check_cancel)
         if audit_only:
             progress.finished(False, final, message='PARTIAL: Nama wajib pajak belum terverifikasi. Buka folder hasil untuk melihat audit.')
             return 2

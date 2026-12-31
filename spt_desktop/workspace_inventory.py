@@ -1,13 +1,14 @@
 """Read-only desktop result evidence for one taxpayer and tax year."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
+from hashlib import file_digest
 from pathlib import Path
 from typing import Literal
 from xml.etree.ElementTree import ParseError  # nosec B405 - Exception type only; no XML is parsed here.
 from zipfile import BadZipFile
 import json
-import re
+import os
 import sys
 
 from openpyxl import load_workbook
@@ -15,11 +16,13 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from coretax_exporter import validate_scope, workbook_proof
 from coretax_mpn_export import read_mpn_proof
+from . import scope_coverage
+from .faktur_receipt import hold_faktur_receipt, verify_faktur_folder
 from .output_windows import locked_file
 from .interaction import START_FRAME_LIMIT
-from .json_policy import strict_object_pairs
-from .paths import (FAKTUR_OUTPUT_FOLDER, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
-                    downloads_folder, held_storage_folder)
+from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, FAKTUR_WORKBOOK_NAME,
+                    KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER, downloads_folder,
+                    held_storage_folder)
 from .sedotan_kkp_package import check_package
 from .inventory_ranking import _selection_latest_iids, _selection_latest_period
 from .workspace_evidence import YEAR_ENTRY_LIMIT, hold_workspace_evidence
@@ -41,27 +44,84 @@ class WorkspaceInventory:
     kkp_ews: ResultStatus = 'missing'
     receipts: tuple[str, ...] = ()
     consolidation: str | None = field(default=None, repr=False)
-
-
-def _coverage_path(workspace, npwp, year):
-    npwp, year = validate_scope(npwp, year)
-    return Path(workspace) / f'spt-coverage-{npwp}-{year}.json'
+    blockers: tuple[str, ...] = ()
 
 
 def remember_consolidation_inventory(workspace, run, job_id, check_cancel):
-    """Record latest returns, or an empty invalidation for an incomplete list."""
-    from coretax_browser import _atomic_checkpoint
-
+    """Record latest returns in the unified v2 SPT coverage section."""
     if run.get('year_basis') != 'period':
         return
     npwp, year = validate_scope(run['npwp'], run['year'])
-    path = _coverage_path(workspace, npwp, year)
     required = _latest_required_returns(run, year) if run.get('inventory_complete') is True else []
-    packet = {'version': 1, 'scope': [npwp, year, 'period'], 'job_id': job_id, 'required': required}
+    inventory_complete = run.get('inventory_complete') is True
+    packet = {'version': 2, 'scope': [npwp, year, 'period'], 'required': required}
     if len(json.dumps(packet, ensure_ascii=False, indent=2).encode('utf-8')) > _COVERAGE_MAX_BYTES:
-        packet['required'] = []
+        required = []
+    section = {
+        'job_id': job_id,
+        'state': 'complete' if inventory_complete and required else 'partial',
+        'inventory_complete': inventory_complete,
+        'required': required,
+    }
     check_cancel()
-    _atomic_checkpoint(path, packet)
+    scope_coverage.update_tool_section(workspace, npwp, year, 'spt', section)
+
+
+def remember_mpn_coverage(workspace, year_folder, npwp, year, job_id, check_cancel):
+    """Bind the published MPN workbook and embedded proof into v2 coverage."""
+    npwp, year = validate_scope(npwp, year)
+    workbook_path = Path(year_folder) / f'MPN_{year}.xlsx'
+    try:
+        proof, workbook_digest, workbook_bytes = _mpn_proof_fingerprint(workbook_path)
+    except _READ_FAILURES as error:
+        raise ValueError('MPN coverage proof is invalid') from error
+    if not proof or proof.get('scope') != [npwp, year, 'period'] or proof.get('status') not in (
+            'COMPLETE', 'PARTIAL'):
+        raise ValueError('MPN coverage proof is invalid')
+    check_cancel()
+    section = {
+        'job_id': job_id,
+        'state': 'complete' if proof['status'] == 'COMPLETE' else 'partial',
+        'workbook': {
+            'path': f'MPN_{year}.xlsx',
+            'sha256': workbook_digest,
+            'bytes': workbook_bytes,
+        },
+        'proof_status': proof['status'],
+        'row_count': len(proof['rows']),
+    }
+    scope_coverage.update_tool_section(workspace, npwp, year, 'mpn', section)
+
+
+def remember_faktur_coverage(workspace, faktur_folder, npwp, year, job_id, check_cancel):
+    """Bind verified published Faktur audit/workbook bytes into v2 coverage."""
+    npwp, year = validate_scope(npwp, year)
+    with ExitStack() as stack:
+        receipt = hold_faktur_receipt(stack, faktur_folder, npwp, year)
+        check_cancel()
+        workbook = None
+        if receipt.workbook_sha256 is not None:
+            workbook = {
+                'path': f'{FAKTUR_OUTPUT_FOLDER}/{FAKTUR_WORKBOOK_NAME}',
+                'sha256': receipt.workbook_sha256,
+                'bytes': receipt.workbook_bytes,
+            }
+        section = {
+            'job_id': job_id,
+            'state': 'complete' if receipt.audit_complete and workbook is not None else 'partial',
+            'audit': {
+                'path': f'{FAKTUR_OUTPUT_FOLDER}/{FAKTUR_AUDIT_NAME}',
+                'sha256': receipt.audit_sha256,
+                'bytes': receipt.audit_bytes,
+            },
+            'workbook': workbook,
+            'audit_complete': receipt.audit_complete,
+            'month_role_rows': receipt.month_role_rows,
+            'complete_rows': receipt.complete_rows,
+            'empty_rows': receipt.empty_rows,
+            'partial_rows': receipt.partial_rows,
+        }
+        scope_coverage.update_tool_section(workspace, npwp, year, 'faktur', section)
 
 
 def _latest_required_returns(run, year):
@@ -84,20 +144,12 @@ def _latest_required_returns(run, year):
     return required
 
 
-def read_consolidation_inventory(stack, workspace, npwp, year, inventory_job):
-    stream = stack.enter_context(locked_file(_coverage_path(workspace, npwp, year)))
-    raw = stream.read(_COVERAGE_MAX_BYTES + 1)
-    if len(raw) > _COVERAGE_MAX_BYTES:
-        raise ValueError('SPT coverage exceeds its byte budget')
-    packet = json.loads(raw, object_pairs_hook=lambda pairs: strict_object_pairs(
-        pairs, lambda: ValueError('Duplicate SPT coverage key')))
-    if (not isinstance(packet, dict) or set(packet) != {'version', 'scope', 'job_id', 'required'}
-            or type(packet['version']) is not int or packet['version'] != 1
-            or packet['scope'] != [npwp, year, 'period']
-            or not isinstance(packet['job_id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', packet['job_id'])
-            or (inventory_job is not None and inventory_job != packet['job_id'])):
-        raise ValueError('Invalid SPT coverage scope')
-    return _coverage_records(packet['required']), raw
+def read_consolidation_inventory(stack, workspace, npwp, year):
+    packet, raw = scope_coverage.read_scope_coverage_locked(stack, workspace, npwp, year)
+    section = packet.get('tools', {}).get('spt')
+    if not isinstance(section, dict):
+        raise FileNotFoundError('SPT coverage section is missing')
+    return _coverage_records(section.get('required')), raw, packet
 
 
 def _coverage_records(records):
@@ -124,12 +176,25 @@ def _checked_workbook(path):
 
 
 def _mpn_proof(path):
-    with _checked_workbook(path) as stream:
+    proof, _digest, _size = _mpn_proof_fingerprint(path)
+    return proof
+
+
+def _mpn_proof_fingerprint(path):
+    from .output import _safe_path
+
+    with locked_file(_safe_path(path)) as stream:
+        check_package(stream)
+        stream.seek(0)
+        workbook_digest = file_digest(stream, 'sha256').hexdigest()
+        workbook_bytes = os.fstat(stream.fileno()).st_size
+        stream.seek(0)
         workbook = load_workbook(stream, read_only=True, data_only=False, keep_links=False)
         try:
-            return read_mpn_proof(workbook)
+            proof = read_mpn_proof(workbook)
         finally:
             workbook.close()
+    return proof, workbook_digest, workbook_bytes
 
 
 def _read_period_receipt(path, npwp, year):
@@ -181,6 +246,51 @@ def _result_hint(folder) -> ResultStatus:
     return 'unverified'
 
 
+def _faktur_section_matches(section, receipt):
+    audit = section.get('audit') if isinstance(section, dict) else None
+    workbook = section.get('workbook') if isinstance(section, dict) else None
+    return (
+        isinstance(section, dict)
+        and section.get('state') == 'complete'
+        and section.get('audit_complete') is True
+        and section.get('month_role_rows') == receipt.month_role_rows
+        and section.get('complete_rows') == receipt.complete_rows
+        and section.get('empty_rows') == receipt.empty_rows
+        and section.get('partial_rows') == receipt.partial_rows
+        and isinstance(audit, dict)
+        and audit.get('sha256') == receipt.audit_sha256
+        and audit.get('bytes') == receipt.audit_bytes
+        and isinstance(workbook, dict)
+        and workbook.get('sha256') == receipt.workbook_sha256
+        and workbook.get('bytes') == receipt.workbook_bytes
+    )
+
+
+def _faktur_evidence(folder, workspace, npwp, year):
+    faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
+    if not faktur_folder.is_dir():
+        return 'missing', (), 'faktur_missing'
+    try:
+        receipt = verify_faktur_folder(faktur_folder, npwp, year)
+    except _READ_FAILURES:
+        return 'unverified', (), 'faktur_workbook_invalid'
+    receipts = [f'{FAKTUR_OUTPUT_FOLDER}/{FAKTUR_AUDIT_NAME}']
+    if receipt.workbook_sha256 is not None:
+        receipts.append(f'{FAKTUR_OUTPUT_FOLDER}/{FAKTUR_WORKBOOK_NAME}')
+    if not receipt.audit_complete:
+        return 'partial', tuple(receipts), 'faktur_audit_incomplete'
+    try:
+        packet = scope_coverage.read_scope_coverage(workspace, npwp, year) if workspace else None
+        section = (packet or {}).get('tools', {}).get('faktur')
+    except (OSError, ValueError):
+        section = None
+    if not isinstance(section, dict):
+        return 'unverified', (), 'faktur_coverage_missing'
+    if not _faktur_section_matches(section, receipt):
+        return 'unverified', (), 'faktur_coverage_digest_mismatch'
+    return 'complete', tuple(receipts), None
+
+
 def inspect_workspace(storage_folder, npwp, year, *, workspace=None) -> WorkspaceInventory:
     """Read local receipts and verify newer scope evidence for consolidation."""
     from .output import _safe_path, taxpayer_directories
@@ -198,10 +308,11 @@ def inspect_workspace(storage_folder, npwp, year, *, workspace=None) -> Workspac
             return invalid
         folder = _safe_path(roots[0] / str(year))
         with hold_workspace_evidence(folder) as proof:
-            scope = _inspect_year(folder, npwp, year)
+            scope = _inspect_year(folder, npwp, year, workspace)
             if scope.folder is not None:
-                consolidation = _consolidation_proof(workspace, scope, npwp, year)
-                scope = replace(scope, proof=proof, consolidation=consolidation)
+                consolidation, blockers = _consolidation_proof(workspace, scope, npwp, year)
+                scope = replace(scope, proof=proof, consolidation=consolidation,
+                                blockers=blockers)
     except FileNotFoundError:
         return WorkspaceInventory()
     except _READ_FAILURES:
@@ -209,31 +320,55 @@ def inspect_workspace(storage_folder, npwp, year, *, workspace=None) -> Workspac
     return scope
 
 
+def _source_blockers(scope, faktur_blocker=None):
+    blockers = []
+    if scope.spt != 'receipt':
+        blockers.append('spt_receipt_missing')
+    if scope.mpn == 'missing':
+        blockers.append('mpn_missing')
+    elif scope.mpn != 'complete':
+        blockers.append('mpn_proof_incomplete')
+    if scope.faktur != 'complete':
+        blockers.append(faktur_blocker or {
+            'missing': 'faktur_missing',
+            'partial': 'faktur_audit_incomplete',
+        }.get(scope.faktur, 'faktur_coverage_missing'))
+    return tuple(blockers)
+
+
 def _consolidation_proof(workspace, scope, npwp, year):
-    from .sedotan_kkp import _UNREADABLE, hold_consolidation_sources
+    from .sedotan_kkp import ConsolidationGateError, _UNREADABLE, hold_consolidation_sources
 
-    if workspace is not None and scope.spt == 'receipt' and scope.mpn == 'complete':
-        try:
-            with hold_consolidation_sources(workspace, scope.folder, npwp, year) as (proof, _, _):
-                return proof
-        except (*_UNREADABLE, ParseError, RecursionError):
-            pass
-    return None
+    blockers = scope.blockers
+    if blockers or workspace is None:
+        return None, blockers
+    try:
+        with hold_consolidation_sources(workspace, scope.folder, npwp, year) as (proof, _, _):
+            return proof, ()
+    except ConsolidationGateError as error:
+        return None, (error.code,)
+    except (*_UNREADABLE, ParseError, RecursionError):
+        return None, ('consolidation_unavailable',)
 
 
-def _inspect_year(folder, npwp, year):
+def _inspect_year(folder, npwp, year, workspace=None):
     spt, receipts = _spt_evidence(folder, npwp, year)
     mpn_file = f'MPN_{year}.xlsx'
     mpn = _mpn_status(folder / mpn_file, npwp, year)
+    faktur, faktur_receipts, faktur_blocker = _faktur_evidence(
+        folder, workspace, npwp, year)
     results = WorkspaceInventory(
-        spt=spt, mpn=mpn, faktur=_result_hint(folder / FAKTUR_OUTPUT_FOLDER),
+        spt=spt, mpn=mpn, faktur=faktur,
         kkp_ews=_result_hint(folder / KKP_EWS_OUTPUT_FOLDER))
+    results = replace(results, blockers=_source_blockers(results, faktur_blocker))
     if 'unverified' in (spt, mpn):
         return results
+    receipts = list(receipts)
     if mpn in ('complete', 'partial'):
-        receipts += (mpn_file,)
+        receipts.append(mpn_file)
+    receipts.extend(faktur_receipts)
     if receipts:
-        return replace(results, folder=folder, receipts=receipts)
+        return replace(results, folder=folder, receipts=tuple(receipts))
     return results
 
 
@@ -258,5 +393,6 @@ def read_workspace_inventory(root):
         'spt': inventory.spt, 'mpn': inventory.mpn, 'faktur': inventory.faktur, 'kkp_ews': inventory.kkp_ews,
         'receipts': inventory.receipts,
         'consolidation': inventory.consolidation,
+        'blockers': inventory.blockers,
     }, ensure_ascii=False))
     return 0

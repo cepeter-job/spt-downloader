@@ -341,35 +341,67 @@ Audit Program keep their own verification and consent.
 **Lanjutkan unduhan** opens the SPT checkpoint picker from the workspace.
 Continuation uses the selected checkpoint's verified scope and source mode.
 
-The results cards distinguish selected SPT receipts and scoped MPN workbook
-proof. Existing Faktur and KKP EWS folders show as unverified until a tool-specific
-offline receipt can prove their contents. Live job outcomes still appear in job
-status. SPT receipts do not prove annual coverage.
+The results cards distinguish selected SPT receipts, scoped MPN workbook proof,
+and verified Faktur audit/workbook bytes. KKP EWS folders remain unverified until
+a separate offline receipt exists. Live job outcomes still appear in job status.
+SPT receipts do not prove annual coverage.
+
+SPT, MPN and Faktur share one private per-taxpayer/year index:
+
+```text
+scope-coverage-<NPWP>-<YEAR>.json
+```
+
+The manifest is schema version 2 and contains bounded `spt`, `mpn`, and
+`faktur` sections with job identity, state, relative artifact paths, counts,
+byte sizes and SHA-256 digests. It is an index, not an authority: the reader
+and KKP worker reopen every source artifact and compare current bytes, sizes
+and row counts with the manifest. Workers update only their own section under a
+scope lock. This preproduction build does not read or migrate the older
+`spt-coverage-<NPWP>-<YEAR>.json` version 1 file; a current-build SPT run writes
+the v2 SPT section.
+
+Faktur verification reads `Detail Faktur/Audit_Faktur.csv` and, for a complete
+audit, `Detail Faktur/Faktur Gabungan.xlsx`. The audit must contain exactly 24
+unique month/role rows for 12 months and `Penjual`/`Pembeli`. `LENGKAP` and
+`KOSONG` are complete states; `PARTIAL` and `BELUM DIPROSES` make the Faktur
+status partial or unverified and block KKP. The workbook must have the reviewed
+purchase/sales sheet order, fixed source headers, bounded source filenames,
+writer-consistent match statuses and scope-consistent rows.
 
 **Buat KKP Konsolidasi** sits below **Download SPT**, beside **Unduh detail faktur**.
 **Download KKP EWS** starts the next row. Consolidation is red and disabled until
 the reader verifies full SPT coverage, matching resume-index rows when present,
-and a complete MPN workbook for the selected taxpayer-year. It is green when
+a complete MPN workbook with matching manifest digest, and complete verified
+Faktur audit/workbook coverage for the selected taxpayer-year. It is green when
 ready and unavailable during another job. **Download SPT** records the required
-latest returns from the complete **SPT Dilaporkan** list before selection. It
-also supplies the inventory needed to verify existing downloads when no task
-JSON is available. A verified latest **Pembetulan** satisfies its period without
-the **Normal** workbook. Filenames alone, ambiguous latest returns, partial
-inventories, wrong-scope proofs, and contradictory resume-index rows cannot
-enable consolidation. An absent resume row does not block an older subset index.
+latest returns from the complete **SPT Dilaporkan** list before selection. A
+verified latest **Pembetulan** satisfies its period without the **Normal**
+workbook. Filenames alone, ambiguous latest returns, partial inventories,
+wrong-scope proofs, digest mismatches, and contradictory resume-index rows
+cannot enable consolidation. An absent resume row does not block an older subset
+index.
+
+The reader returns fixed blocker codes rather than raw exception text. Qt maps
+the first code to an Indonesian tooltip on the disabled KKP button and badge.
 The consolidation dialog locks the selected source folder and asks for a
 destination. The offline worker rechecks and holds the resume index, verified
-SPT workbooks, and complete MPN workbook through publication. PDF completion
-remains a separate output gate and is not a KKP template input.
+SPT workbooks, complete MPN workbook, and verified Faktur audit/workbook through
+publication. MPN row count and held file size, plus Faktur audit/workbook byte
+sizes, are compared with the manifest in addition to digests. The manifest bytes
+and Faktur digests are included in the consolidation proof digest. PDF
+completion remains a separate output gate and is not a KKP template input.
 
 The offline reader rejects ambiguous roots and contradictory tax-period receipts
 before enabling **Buka folder hasil**. Workbook inspection stays in the owned
 worker. Scope or storage changes clear the visible evidence and discard older
 reader responses. Reader exceptions leave results unverified and record a
 sanitized warning in local diagnostics. Open Folder rechecks the chosen
-storage, exact taxpayer/year directory identities, and the names, identities,
-and bytes of the receipts used for the current result. On Windows it holds
-those directories and files until the shell dispatch returns.
+storage, exact taxpayer/year and `Detail Faktur` directory identities, and the
+names, identities, and bytes of the resume, MPN and Faktur audit/workbook
+receipts used for the current result. This includes audit-only partial Faktur
+output. On Windows it holds those directories and files until the shell
+dispatch or clipboard copy returns.
 
 The panel scope is the signed-in operator's assigned **Kasus Saya** list, with
 exact **Jenis Kasus: Pemeriksaan Lengkap di KPP** and **Status Kasus: Diproses**.
