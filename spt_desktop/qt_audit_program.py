@@ -53,6 +53,8 @@ class _AuditLayout:
         self._provenance = None
         self._staged = None
         self._load_case_url = None
+        self._mapping_case_url = None
+        self._load_period_mismatch = False
         self._post = None
         self._upload = None
         self._write_confirmed = self._stopping = self._selecting_case = False
@@ -561,8 +563,8 @@ class _AuditLiveLoad:
     def _load_live(self):
         if not self._state.action_allowed('load_live') or self._selecting_case:
             return
-        if self._draft.case_url:
-            self.apply_case_selection({'url': self._draft.case_url})
+        if self._provenance is not None:
+            self.apply_case_selection({'url': self._provenance[0]})
         else:
             self._resolve_case()
 
@@ -581,7 +583,6 @@ class _AuditLiveLoad:
             if url != self._draft.case_url:
                 self._attachment_label = ''
                 self._invalidate_loaded()
-            self._draft = replace(self._draft, case_url=url)
             self._load_case_url = url
             self._staged = None
             self._begin(Phase.LOADING, 'audit_program.loading')
@@ -591,7 +592,8 @@ class _AuditLiveLoad:
     def _sync(self):
         if not self._state.action_allowed('sync_catalog'):
             return
-        if self._start(self._draft.case_url, 'audit_program.sync_loading', sync_catalog=True):
+        url = self._mapping_case_url or self._draft.case_url
+        if self._start(url, 'audit_program.sync_loading', sync_catalog=True):
             self._begin(Phase.SYNCING, 'audit_program.sync_loading')
         else:
             self.status.setText(copy_text('audit_program.error.sync_start'))
@@ -616,6 +618,7 @@ class _AuditLiveLoad:
         self._catalog = self._draft_catalog = entries
         self._state.exit_recovery()
         self._state.exit_mapping_recovery()
+        self._mapping_case_url = None
         self._populate(current)
         self._baseline = baseline
         self.status.setText(copy_text('audit_program.sync_complete'))
@@ -641,6 +644,7 @@ class _AuditLiveLoad:
     def _invalidate_loaded(self):
         self._state.set_live_loaded(False)
         self._state.exit_mapping_recovery()
+        self._mapping_case_url = None
         self._provenance = None
         self._live_attachments = ()
         self._deletions.clear()
@@ -718,6 +722,13 @@ class _AuditLiveWrite:
             send({'received': False})
             self.status.setText(copy_text('audit_program.error.load'))
             return
+        if not draft.period_start[:4] <= self.scope.year <= draft.period_end[:4]:
+            self._staged = None
+            self._invalidate_loaded()
+            self._load_period_mismatch = True
+            self.status.setText(copy_text('audit_program.error.workspace_period'))
+            send({'received': False})
+            return
         if send({'received': True, 'digest': preview_digest(packet)}):
             self._staged = draft, packet['digest'], packet['overlay'], attachments
 
@@ -760,7 +771,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
                          _AuditLiveLoad, _AuditLiveWrite, QDialog):
     def update_job(self, event, message, *, closing=False):
         if event['type'] != 'terminal':
-            if not self._stopping:
+            if not (self._stopping or self._load_period_mismatch):
                 self.status.setText(message)
             return
         self._dismiss_prompt()
@@ -779,10 +790,16 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
 
     def _finish_load(self, status, code, *, closing):
         staged, self._staged = self._staged, None
-        self._load_case_url = None
+        url, self._load_case_url = self._load_case_url, None
+        mismatch, self._load_period_mismatch = self._load_period_mismatch, False
+        if mismatch:
+            if not self._stopping:
+                self.status.setText(copy_text('audit_program.error.workspace_period'))
+            return
         if status != 'COMPLETE':
             if code == 'audit_program.mapping_blocked':
                 self._invalidate_loaded()
+                self._mapping_case_url = url
                 self._state.enter_mapping_recovery()
             return
         if staged is None or self._stopping:
@@ -795,6 +812,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         self._deletions.clear()
         self._state.exit_recovery()
         self._state.exit_mapping_recovery()
+        self._mapping_case_url = None
         self._state.set_live_loaded(True)
         self._provenance = draft.case_url, digest, overlay
         self._populate(draft)

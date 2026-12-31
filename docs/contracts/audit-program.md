@@ -618,12 +618,18 @@ is `CANCELLED`.
 
 Qt's **Audit Program Generator** uses the case and tax year selected in the
 main workspace. It opens only for the `Create Audit Program` workflow step and
-shows the selected scope directly. On the first **Muat Data Live Coretax**, a
-fresh, complete read of **Kasus Saya** must match the selected NPWP, taxpayer
-name, case number, year and workflow step before the worker uses the verified
-`AggregateIdentifier` to load that case. A partial, stopped, failed or
-mismatched lookup does not start the form load. To switch cases, close the
-editor and change the selection in the main workspace.
+shows the selected scope directly. Without a previously committed live load
+with valid provenance, **Muat Data Live Coretax** requires a fresh, complete
+read of **Kasus Saya**. It must match the selected NPWP, taxpayer name, case
+number, year and workflow step before the worker uses the verified
+`AggregateIdentifier`. A partial, stopped, failed or mismatched lookup does
+not start the form load. A failed or stopped first load does not bind its URL
+for retry. A mapping refusal retains that URL only for read-only catalog sync.
+Before acknowledging the live form, Qt checks that its validated start and
+end periods include the selected tax year. A cross-year range can qualify.
+A mismatch refuses the receipt, clears any previous write authorization, and
+shows the period mismatch. To switch cases, close the editor and change the
+selection in the main workspace.
 
 In legacy Tk, **Pilih Wajib Pajak** shows cases from the Coretax **Kasus Saya** picker whose
 workflow step is exactly `Create Audit Program`. Confirming a case uses its

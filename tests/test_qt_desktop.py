@@ -1551,6 +1551,17 @@ def qt_audit(qt, tmp_path, monkeypatch):
         window.close()
 
 
+def _audit_case_row(controller):
+    return {'url': controller.packets['audit_program_save']['case_url'],
+            'npwp': '0000000000000000', 'taxpayer_name': 'Synthetic WP',
+            'tax_year': '2024, 2025', 'case_number': 'SYN-A'}
+
+
+def _finish_audit_lookup(controller, rows):
+    controller.case_result = {'partial': False, 'rows': rows}
+    controller.finish('COMPLETE', stage='finished')
+
+
 @pytest.mark.parametrize('changes,status,code,starts_load', [
     ({}, 'COMPLETE', None, True),
     ({'npwp': '0000000000000001'}, 'COMPLETE', None, False),
@@ -1569,8 +1580,7 @@ def test_qt_audit_resolves_only_the_main_case_year(qt_audit, changes, status, co
     dialog.buttons['load'].click()
     assert controller.case_reads == ['audit_program']
     assert controller.starts == []
-    case = {'url': url, 'npwp': '0000000000000000', 'taxpayer_name': 'Synthetic WP',
-            'tax_year': '2024, 2025', 'case_number': 'SYN-A'}
+    case = _audit_case_row(controller)
     controller.case_result = {'partial': status == 'PARTIAL', 'rows': [
         dict(case, case_number='SYN-B', url=url[:-1] + '2'), {**case, **changes},
     ]}
@@ -1580,6 +1590,60 @@ def test_qt_audit_resolves_only_the_main_case_year(qt_audit, changes, status, co
     if code:
         assert dialog.status.text() == 'Login Coretax gagal (HTTP 500). Coba lagi nanti.'
         assert dialog.parentWidget().status.text() == dialog.status.text()
+
+
+@pytest.mark.parametrize('prior,start,end,accepted', [
+    (False, '2024-01', '2024-12', False),
+    (True, '2024-01', '2024-12', False),
+    (False, '2024-12', '2025-02', True),
+])
+def test_qt_audit_binds_the_loaded_period_to_the_selected_year(qt_audit, prior, start, end, accepted):
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    case = _audit_case_row(controller)
+    load = controller.packets['audit_program']
+    dialog.buttons['load'].click()
+    _finish_audit_lookup(controller, [case])
+    if prior:
+        controller.request('audit_program', 'a' * 32)
+        controller.finish('COMPLETE')
+        dialog.prompt.accept()
+        assert dialog.buttons['post'].isEnabled()
+        dialog.buttons['load'].click()
+
+    controller.packets['audit_program'] = dict(load, draft=dict(load['draft'], period_start=start, period_end=end))
+    assert controller.starts[-1] == (case['url'], {})
+    controller.request('audit_program', 'b' * 32)
+    assert controller.replies[-1][2]['received'] is accepted
+    controller.finish('COMPLETE' if accepted else 'CANCELLED', message='Worker terminal')
+    assert dialog.buttons['post'].isEnabled() is accepted
+    assert dialog.buttons['upload_attachment'].isEnabled() is accepted
+    if accepted:
+        assert dialog._draft.period_start == start
+        assert dialog._draft.period_end == end
+        dialog.prompt.accept()
+    else:
+        assert dialog.status.text() == copy_text('audit_program.error.workspace_period')
+        assert dialog.parentWidget().status.text() == dialog.status.text()
+        assert dialog.prompt is None
+        assert dialog._provenance is None
+
+
+@pytest.mark.parametrize('terminal', ['ERROR', 'CANCELLED'])
+def test_qt_audit_retries_uncommitted_load_through_fresh_lookup(qt_audit, terminal):
+    dialog, controller = qt_audit
+    case = _audit_case_row(controller)
+    dialog.buttons['load'].click()
+    _finish_audit_lookup(controller, [case])
+    controller.finish(terminal)
+
+    dialog.buttons['load'].click()
+    assert controller.case_reads == ['audit_program', 'audit_program']
+    _finish_audit_lookup(controller, [])
+    assert controller.starts == [(case['url'], {})]
+    assert not dialog.buttons['post'].isEnabled()
+    assert not dialog.buttons['upload_attachment'].isEnabled()
 
 
 def test_qt_audit_requires_an_eligible_workspace_scope(qt_audit):
@@ -1673,6 +1737,7 @@ def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
     assert not dialog.buttons['sync'].isEnabled()
 
     dialog.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
     controller.request('audit_program', 'a' * 32)
     controller.finish('COMPLETE')
     dialog.prompt.accept()
@@ -1687,6 +1752,7 @@ def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
     for key in ('sync', 'save', 'post', 'upload_attachment'):
         assert not dialog.buttons[key].isEnabled()
     dialog.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
     prompt = dialog.prompt
     assert prompt.defaultButton() is prompt.button(QMessageBox.StandardButton.No)
     prompt.button(QMessageBox.StandardButton.No).click()
