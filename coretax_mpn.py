@@ -5,6 +5,7 @@ in this module accesses a browser, fetches a catalog or changes source values.
 """
 from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -1077,12 +1078,39 @@ def _mpn_check_observed_binding(kind, request, identity, *, direct_started,
     return request[identity]
 
 
-def _mpn_check_direct_binding(kind, binding, request, identity, query, *, value,
-                              original_list_query, list_first_transport, detail_offsets,
-                              detail_queries, scoped_only, scoped_context,
-                              current_list_ids, observed_detail_parent,
-                              direct_list_started, direct_started, direct_detail_parents,
-                              inventory_scope, list_first):
+@dataclass(frozen=True)
+class _MpnDirectBindingState:
+    value: dict
+    original_list_query: object
+    list_first_transport: bool
+    detail_offsets: dict
+    detail_queries: dict
+    scoped_only: bool
+    scoped_context: object
+    current_list_ids: set
+    observed_detail_parent: object
+    direct_list_started: bool
+    direct_started: bool
+    direct_detail_parents: set
+    inventory_scope: object
+    list_first: int
+
+
+def _mpn_check_direct_binding(kind, binding, request, identity, query, state):
+    value = state.value
+    original_list_query = state.original_list_query
+    list_first_transport = state.list_first_transport
+    detail_offsets = state.detail_offsets
+    detail_queries = state.detail_queries
+    scoped_only = state.scoped_only
+    scoped_context = state.scoped_context
+    current_list_ids = state.current_list_ids
+    observed_detail_parent = state.observed_detail_parent
+    direct_list_started = state.direct_list_started
+    direct_started = state.direct_started
+    direct_detail_parents = state.direct_detail_parents
+    inventory_scope = state.inventory_scope
+    list_first = state.list_first
     if binding.get('origin') == DIRECT_BOOTSTRAP_ORIGIN:
         _mpn_check_direct_bootstrap(
             kind, binding, request, value, list_first_transport=list_first_transport,
@@ -1228,9 +1256,8 @@ def _reconcile_held(run, readers, scoped_context=None):
                 raise MpnSafetyError('MPN scoped-only native list lacks its reviewed bootstrap')
             direct_list_started = scoped_list_first
         elif direct_api:
-            direct_list_started, direct_started, observed_detail_parent = _mpn_check_direct_binding(
-                kind, binding, request, identity, query, value=value,
-                original_list_query=original_list_query,
+            direct_state = _MpnDirectBindingState(
+                value=value, original_list_query=original_list_query,
                 list_first_transport=list_first_transport, detail_offsets=detail_offsets,
                 detail_queries=detail_queries, scoped_only=scoped_only,
                 scoped_context=scoped_context, current_list_ids=current_list_ids,
@@ -1238,6 +1265,8 @@ def _reconcile_held(run, readers, scoped_context=None):
                 direct_list_started=direct_list_started, direct_started=direct_started,
                 direct_detail_parents=direct_detail_parents,
                 inventory_scope=inventory_scope, list_first=list_first)
+            direct_list_started, direct_started, observed_detail_parent = _mpn_check_direct_binding(
+                kind, binding, request, identity, query, direct_state)
         if kind == 'list':
             if (request[identity] != value['taxpayer_id'] or request['First'] != list_first
                     or list_mode is not None and list_mode != mode
