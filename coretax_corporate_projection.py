@@ -1,39 +1,17 @@
 """Source-bound corporate presentation with separately proved form branches."""
 from coretax_contract_literals import PPH_UNDER_OVERPAYMENT_SECTION, TAXPAYER_AGGREGATE_FIELD
-from copy import deepcopy  # noqa: F401 - re-exported for moved form slices.
-from datetime import datetime, timedelta, timezone  # noqa: F401
-from decimal import Decimal, DecimalException, localcontext  # noqa: F401
-from fractions import Fraction  # noqa: F401
-from hashlib import sha256  # noqa: F401
-from itertools import islice  # noqa: F401
-import math  # noqa: F401 - re-exported for moved form slices.
 import re
 
-from coretax_json import (ORIGIN, CORPORATE_COUNTRY_REFERENCE_URL, JsonSafetyError,  # noqa: F401
-                          CORPORATE_L3_REFERENCE_URLS, CORPORATE_L3_GRID_URL, CORPORATE_L3_FOOTER_URL,
-                          CORPORATE_L4_GRID_URL, CORPORATE_L4_FOOTER_URL,
-                          CORPORATE_L11A_REFERENCE_URLS, CORPORATE_L11A_GRID_URLS,
-                          CORPORATE_REFERENCE_REQUESTS, CORPORATE_L10_REFERENCE_URLS,
-                          CORPORATE_L4_REFERENCE_URLS, L4_CATALOG_MAX_BYTES, CORPORATE_L2_REFERENCE_URLS,  # noqa: F401
-                          L10A_CATALOG_MAX_BYTES,
-                          CORPORATE_L9_REFERENCE_URLS, CORPORATE_INDUK_REFERENCE_URLS,  # noqa: F401
-                          INDUK_RATE_CATALOG_MAX_BYTES,
-                          CORPORATE_L10A_GRID_URL,
+from coretax_json import (ORIGIN, JsonSafetyError,
+                          CORPORATE_L4_GRID_URL, CORPORATE_L4_FOOTER_URL,  # noqa: F401 - read by tests.
                           _CorporateNumber, _UnsupportedMetadata, _corporate_json,
-                          _corporate_request_key, _corporate_integer,
-                          _corporate_rows, _corporate_table,
-                          _select_reference_version, _reference_consumer_order, _reference_locale)  # noqa: F401
-from coretax_masa_bindings import _decimal, _number, _evidence  # noqa: F401
-from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins, resolve_role_url  # noqa: F401
-from coretax_corporate_projection_base import (  # noqa: F401 - re-exported for moved form slices.
+                          _corporate_request_key)
+from coretax_masa_bindings import _evidence
+from coretax_build_pins import resolve_role_url
+from coretax_corporate_projection_base import (
     L10C_CONTROL_BUILDS,
-    _MAX_INTEGER,
-    _closed_form_complete as _closed_form_complete,
-    _closed_form_expectation as _closed_form_expectation,
-    _corporate_contract_digest as _corporate_contract_digest,
     _corporate_pins,
     _current_urls,
-    _l3_digest_add as _l3_digest_add,
     _l3_stream_digest as _l3_stream_digest,
     bind_form_codes,
 )
@@ -50,10 +28,7 @@ BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE))
 L7_NEGATIVE_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 L11C_BUILD_DIGESTS = {**BUILD_DIGESTS, **_corporate_pins((VENDOR_SOURCE,))}
 L10C_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
-L1D_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 L3_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
-L11A_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
-L8_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 L11B_HYDRATED_BUILD_DIGESTS = _corporate_pins((CIT_SOURCE, MAIN_SOURCE, VENDOR_SOURCE))
 L10B_BUILD_DIGESTS = dict(L11C_BUILD_DIGESTS)
 INDUK_ROOT = 'MainFormData'
