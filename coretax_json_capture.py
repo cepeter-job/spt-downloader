@@ -3424,7 +3424,7 @@ def _masa_grid_page_total(q, raw, expected=None):
         try:
             declared = _corporate_integer(payload['TotalRecords'])
         except JsonSafetyError:
-            pass
+            declared = None  # invalid declared count is handled by the shape gate
     if expected is not None and declared is not None and declared != expected:
         raise JsonSafetyError('Direct Masa grid source total changed within one query')
     if not _active_grid_payload(payload):

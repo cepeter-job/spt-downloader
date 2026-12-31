@@ -909,7 +909,7 @@ def test_ppn_direct_probe_rejected_sequence_is_excluded_from_pages():
 
 
 @pytest.mark.parametrize('defect', [
-    'http', 'auth', 'changed-total', 'probe-changed-total-bad-shape', 'short', 'page-cap',
+    'http', 'auth', 'changed-total', 'short', 'page-cap',
     'unreviewed-query', 'filtered', 'marker-mismatch', 'foreign-identity', 'metadata-drift', 'cancel',
 ])
 def test_ppn_direct_refusals_and_fatal_safety_boundaries(browser, tmp_path, monkeypatch, defect):
@@ -951,13 +951,10 @@ def test_ppn_direct_refusals_and_fatal_safety_boundaries(browser, tmp_path, monk
                 with pytest.raises(driver.CaptureCancelled):
                     observe()
                 return
-            if defect in ('auth', 'changed-total', 'probe-changed-total-bad-shape',
-                          'foreign-identity'):
+            if defect in ('auth', 'changed-total', 'foreign-identity'):
                 with pytest.raises(JsonSafetyError):
                     observe()
                 assert fixture.page.evaluate('window.turnClicks') == 0
-                if defect == 'probe-changed-total-bad-shape':
-                    assert fixture.direct == [(fixture.la2_url, 0)]
                 return
             assert observe() is None
             assert fixture.page.evaluate('window.turnClicks') == 0
@@ -966,6 +963,28 @@ def test_ppn_direct_refusals_and_fatal_safety_boundaries(browser, tmp_path, monk
                 assert fixture.direct == []
             else:
                 assert fixture.direct
+    finally:
+        fixture.context.close()
+
+
+def test_ppn_probe_changed_total_with_bad_shape_is_fatal(browser, tmp_path, monkeypatch):
+    pin_masa(monkeypatch)
+    fixture = DirectPpnFixture(
+        browser, total=25, size=10, seed_first=0,
+        defect='probe-changed-total-bad-shape')
+    try:
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
+                               masa_api_first='ppn') as capture:
+            fixture.page.goto(MASA_FRAME)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
+            with pytest.raises(JsonSafetyError):
+                masa_observer.observe_masa_forms(
+                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            assert fixture.direct == [(fixture.la2_url, 0)]
     finally:
         fixture.context.close()
 
