@@ -257,7 +257,7 @@ def test_actual_inspected_view_tracks_same_document_spa_without_business_reads(t
         page.goto(LIST)
         try:
             with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
-                detail, popup = driver.open_return_readonly(page, page.locator('tbody tr'),
+                detail, popup, _ = driver.open_return_readonly(page, page.locator('tbody tr'),
                     'fixture-taxpayer', 'fixture-record', json_capture=capture)
                 detail.wait_for_function('document.body.dataset.ready === "yes"')
                 assert observe(capture) == expected(capture)
@@ -467,7 +467,7 @@ def test_real_driver_reports_rapid_history_detours_and_same_url_document_replace
         page.goto(LIST)
         try:
             with DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
-                detail, popup = driver.open_return_readonly(page, page.locator('tbody tr'),
+                detail, popup, _ = driver.open_return_readonly(page, page.locator('tbody tr'),
                     'fixture-taxpayer', 'fixture-record', json_capture=capture)
                 assert not popup and observe(capture) == expected(capture)
                 events = []

@@ -564,7 +564,7 @@ def test_collector_wires_only_literal_history_opt_in(
     def same_tab_view(page, *args, verify_source, **kwargs):
         verify_source()
         page.commit_navigation(DETAIL_URL)
-        return page, False
+        return page, False, DETAIL_URL
 
     monkeypatch.setattr(driver, 'open_return_readonly', same_tab_view)
     run = run_fixture()

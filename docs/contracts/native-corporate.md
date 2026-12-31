@@ -132,10 +132,15 @@ Verified original L9 response totals are negative completeness evidence even if 
 
 L11-A consumes same exact observed unfiltered query contract as L10-A: only integer Rows=10 or 50, stable per endpoint; every canonical offset aligned and contiguous from zero, exact last-page cardinality, and all original duplicate/custody checks and compact final contract remain. Use original request size in final gate and replay, not hardcoded ten-row assumption. Do not expand endpoints or active request authority. L3-B experimental CLI progress reports verified original pages at first page, each 25-page boundary and final page. UI paginator is not moved to report progress. Counts and integer percent in diagnostics are informational only; 100% acquisition does not authorize publication. Reviewed L4/L10-A/L11-A desktop page events and the single whole-record fallback reset remain presentation-only under the existing attachment pilot; they reuse verified acquisition boundaries and follow [attachment progress](attachment-progress.md), without pilot promotion, new requests, page-size/budget changes or live acceptance claims. L9, Induk catalog acquisition and financial-statement downloads have no reviewed desktop page producer.
 
-After the seed page verifies, L3-B probes one larger page size (100, then
-50) and adopts it only when the probe keeps the seed rows, the paged total
+After the seed page verifies, L3-B uses `_NATIVE_PREFERRED_PAGE_SIZE = 100`
+as its first direct probe and `_NATIVE_FALLBACK_PROBE_SIZES = (50,)` as the
+reviewed fallback; `_NATIVE_PROBE_SIZES` remains exactly `(100, 50)`. It
+adopts a larger size only when the probe keeps the seed rows, the paged total
 and the exact original-packet byte equality; otherwise the reviewed 10-row
-plan stays. Tail pages carry 50-250 ms of jitter, and after five measured
+plan stays. This explicit policy applies only to L3-B. L4, L9, L10-A, L11-A,
+Masa and other non-L3-B JSON grids continue to replay their observed seed
+size until a separate capability probe and reviewed contract change authorize
+a larger request. Tail pages carry 50-250 ms of jitter, and after five measured
 pages a throughput ETA that cannot fit the remaining capture budget refuses
 the native path early with the `eta_exceeded` gate instead of burning the
 budget. Every in-page read is a read-only POST that the transport may repeat

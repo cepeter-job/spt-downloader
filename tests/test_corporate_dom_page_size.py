@@ -99,13 +99,17 @@ def assert_rows(table, total):
     assert 'source_structure' not in table  # No new output/eligibility declaration.
 
 
-def test_corporate_l3_b_4654_rows_cap_at_500_without_losing_rows_or_footer(page):
+def test_detail_table_page_size_policy_is_50():
+    assert driver.DETAIL_TABLE_PAGE_SIZE == 50
+
+
+def test_corporate_l3_b_4654_rows_uses_detail_cap_50_without_losing_rows_or_footer(page):
     fixture(page)
     captured = captured_table(capture(page))
-    assert captured['pages'] == 10
+    assert captured['pages'] == 94
     assert_rows(captured, 4654)
-    assert page.evaluate('({sizeChanges,moves,size})') == {'sizeChanges': [500], 'moves': 9, 'size': 500}
-    # A previous 1000-row selection must be downsized via the inspected UI.
+    assert page.evaluate('({sizeChanges,moves,size})') == {'sizeChanges': [50], 'moves': 93, 'size': 50}
+    # The low-level helper still accepts an explicit reviewed 500-row cap.
     table = fixture(page, sizes=(10, 25, 50, 100, 250, 500, 1000), selected=1000)
     reduced = driver.capture_table(page, table, 1, max_pages=1000, max_page_size=500)
     assert_rows(reduced, 4654)
@@ -122,16 +126,16 @@ def test_l3b_dom_fallback_progress_reports_each_verified_page_once(page):
 
     table = captured_table(result)
     assert table['complete']
-    assert table['pages'] == 3
-    assert pages == [1, 2, 3]
+    assert table['pages'] == 25
+    assert pages == list(range(1, 26))
 
 
 @pytest.mark.parametrize('sizes,selected,chosen,changes', [
-    ((10, 100, 250, 500, 1000), 100, 500, [500]),
-    ((10, 100, 250), 100, 250, [250]),
-    ((10, 100, 250), 250, 250, []),
-    ((10, 100), 100, 100, []),
-    ((10, 100, 500, 1000), 1000, 500, [500]),
+    ((10, 25, 50, 100), 10, 50, [50]),
+    ((10, 25), 10, 25, [25]),
+    ((10, 25), 25, 25, []),
+    ((10, 50), 50, 50, []),
+    ((10, 100), 100, 10, [10]),
 ])
 def test_corporate_size_uses_only_available_bounded_options_and_avoids_reload(page, sizes, selected, chosen, changes):
     fixture(page, total=601, sizes=sizes, selected=selected)
@@ -218,6 +222,515 @@ def test_guarded_500_cap_refuses_unbounded_current_ui_option(page):
         'sizeChanges': [], 'moves': 0, 'size': 1000}
 
 
+def test_detail_cap_50_refuses_unbounded_current_ui_option(page):
+    table = fixture(page, total=601, sizes=(100, 250), selected=100)
+    with pytest.raises(RuntimeError, match='page size'):
+        driver.capture_table(page, table, 1, max_pages=1000, max_page_size=50)
+    assert page.evaluate('({sizeChanges,moves,size})') == {
+        'sizeChanges': [], 'moves': 0, 'size': 100}
+    assert page.locator('.p-dropdown-items').is_hidden()
+
+
+def test_detail_route_change_on_next_keeps_first_50_rows_and_no_second_click(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=100)
+    page.evaluate("""() => {
+        const next = document.querySelector('.p-paginator-next');
+        const advance = next.onclick;
+        next.onclick = () => {
+            history.replaceState({}, '', '#different-document-route');
+            advance();
+        };
+    }""")
+    table = captured_table(capture(page))
+    assert not table['complete']
+    assert table['warning'] == 'Table ownership or uniqueness changed during pagination'
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 50
+    assert table['source_total'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(50)] + [['TOTAL', '0']]
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [50], 'moves': 1, 'size': 50, 'at': 1}
+
+
+def test_detail_ignored_size_click_refuses_oversized_selection_before_snapshot(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=500)
+    page.evaluate("""() => {
+        const options = document.querySelector('.p-dropdown-items');
+        options.querySelectorAll('li').forEach(li => {
+            li.onclick = () => { options.hidden = true; };
+        });
+    }""")
+    result = capture(page)
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 0, 'size': 500, 'at': 0}
+    assert page.locator('.p-dropdown-items').is_hidden()
+
+
+def test_detail_1000_only_fixture_fails_closed_without_size_change_or_rows(page):
+    fixture(page, total=601, sizes=(1000,), selected=1000)
+    result = capture(page)
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 0, 'size': 1000, 'at': 0}
+    assert page.locator('.p-dropdown-items').is_hidden()
+
+
+def test_detail_wrapperless_next_keeps_route_guard_and_retains_first_50_rows(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        const wrapper = document.querySelector('.p-paginator');
+        wrapper.replaceWith(...wrapper.childNodes);
+        const next = document.querySelector('.p-paginator-next');
+        const advance = next.onclick;
+        next.onclick = () => {
+            history.replaceState({}, '', '#different-document-route');
+            advance();
+        };
+    }""")
+    table = captured_table(capture(page))
+    assert not table['complete']
+    assert table['warning'] == 'Table ownership or uniqueness changed during pagination'
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 50
+    assert table['source_total'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(50)] + [['TOTAL', '0']]
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 1, 'size': 50, 'at': 1}
+
+
+def test_detail_new_next_after_initial_probe_keeps_route_guard(page, monkeypatch):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        const next = document.querySelector('.p-paginator-next');
+        const base = window.draw;
+        window.draw = () => {
+            base();
+            next.disabled = at === 0 ? true : (at + 1) * size >= total;
+        };
+        window.draw();
+        next.onclick = () => {
+            moves++;
+            history.replaceState({}, '', '#different-document-route');
+            at++; draw();
+        };
+    }""")
+    original_initial = driver._capture_table_initial
+
+    def enable_next_after_initial(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("""() => {
+            document.querySelector('.p-paginator-next').disabled = false;
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_capture_table_initial', enable_next_after_initial)
+    table = captured_table(capture(page))
+    assert not table['complete']
+    assert table['warning'] == 'Table ownership or uniqueness changed during pagination'
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 50
+    assert table['source_total'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(50)] + [['TOTAL', '0']]
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 1, 'size': 50, 'at': 1}
+
+
+def test_detail_ambiguous_sibling_pagination_refuses_before_snapshot(page):
+    fixture(page, total=1, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        const owner = document.querySelector('p-table');
+        const table = owner.querySelector('table');
+        table.id = 'pinned';
+        const sibling = document.createElement('table');
+        sibling.innerHTML = '<thead><tr><th>Ordinal</th><th>Value</th></tr></thead>' +
+            '<tbody><tr><td>1</td><td>0</td></tr></tbody>';
+        table.before(sibling);
+        const next = document.querySelector('.p-paginator-next');
+        next.disabled = false;
+        next.onclick = () => {
+            moves++;
+            sibling.querySelector('tbody').innerHTML = '<tr><td>2</td><td>0</td></tr>';
+            next.disabled = true;
+            document.querySelector('.p-paginator-current').textContent = 'Showing 1 of 2 entries';
+        };
+    }""")
+    with pytest.raises(Exception, match='Ambiguous pagination ownership'):
+        driver.capture_table(page, page.locator('#pinned'), 1, 1000,
+                             max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                             pin_ownership=True)
+    assert page.evaluate('({moves,size})') == {'moves': 0, 'size': 50}
+
+
+def test_detail_sibling_inserted_after_initial_snapshot_refuses_before_next(page, monkeypatch):
+    table = fixture(page, total=1, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        const next = document.querySelector('.p-paginator-next');
+        next.disabled = false;
+        next.onclick = () => { moves++; next.disabled = true; };
+    }""")
+    original_initial = driver._capture_table_initial
+
+    def insert_sibling_after_initial(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("""() => {
+            const owner = document.querySelector('p-table');
+            const sibling = document.createElement('table');
+            sibling.innerHTML = '<thead><tr><th>Ordinal</th><th>Value</th></tr></thead>' +
+                '<tbody><tr><td>B</td><td>0</td></tr></tbody>';
+            owner.querySelector('table').before(sibling);
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_capture_table_initial', insert_sibling_after_initial)
+    captured = driver.capture_table(page, table, 1, 1000,
+                                    max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                                    pin_ownership=True)
+    assert not captured['complete']
+    assert captured['warning'] == 'Table ownership or uniqueness changed during pagination'
+    assert captured['pages'] == 1
+    assert captured['body_row_count'] == 1
+    assert captured['rows'] == [['1', '0'], ['TOTAL', '0']]
+    assert page.evaluate('moves') == 0
+
+
+def test_detail_replaced_table_before_cursor_init_fails_closed(page, monkeypatch):
+    table = fixture(page, total=1, sizes=(10, 25, 50), selected=50)
+    original_initial = driver._capture_table_initial
+
+    def replace_table_after_initial(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("""() => {
+            const prior = document.querySelector('table');
+            const replacement = prior.cloneNode(true);
+            replacement.querySelector('tbody').innerHTML = '<tr><td>9</td><td>0</td></tr>';
+            prior.replaceWith(replacement);
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_capture_table_initial', replace_table_after_initial)
+    with pytest.raises(Exception, match='Pinned table detached or owner changed'):
+        driver.capture_table(page, table, 1, 1000,
+                             max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                             pin_ownership=True)
+    assert page.evaluate('moves') == 0
+
+
+def test_detail_static_sibling_without_pagination_keeps_rows(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        document.querySelector('.p-paginator').remove();
+        window.draw = () => {
+            document.querySelector('tbody').innerHTML = Array.from(
+              {length: total}, (_, i) => '<tr><td>' + String(Math.floor(i / 2) + 1) +
+              '</td><td>0</td></tr>').join('');
+        };
+        window.draw();
+        const owner = document.querySelector('p-table');
+        const sibling = document.createElement('table');
+        sibling.innerHTML = '<thead><tr><th>Ordinal</th><th>Value</th></tr></thead>' +
+            '<tbody><tr><td>B</td><td>0</td></tr></tbody>';
+        owner.querySelector('table').before(sibling);
+    }""")
+    table = driver.capture_table(page, page.locator('table').last, 1, 1000,
+                                 max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                                 pin_ownership=True)
+    assert table['complete']
+    assert table['body_row_count'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(101)] + [['TOTAL', '0']]
+
+
+def test_detail_route_change_after_initial_read_refuses_before_next(page, monkeypatch):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        const next = document.querySelector('.p-paginator-next');
+        next.disabled = false;
+        next.onclick = () => {
+            moves++;
+            const rows = document.querySelector('tbody');
+            rows.innerHTML = '<tr><td>B1</td><td>0</td></tr>';
+            next.disabled = true;
+            document.querySelector('.p-paginator-current').textContent = 'Showing 1 of 51 entries';
+        };
+    }""")
+    original_initial = driver._capture_table_initial
+
+    def switch_route_after_initial(*args, **kwargs):
+        outcome = original_initial(*args, **kwargs)
+        page.evaluate("""() => {
+            history.replaceState({}, '', '#other-return');
+            document.querySelector('tbody').innerHTML =
+                Array.from({length: 50}, (_, i) =>
+                    '<tr><td>' + String(Math.floor(i / 2) + 1) + '</td><td>0</td></tr>').join('');
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_capture_table_initial', switch_route_after_initial)
+    table = captured_table(capture(page))
+    assert not table['complete']
+    assert table['warning'] == 'Table ownership or uniqueness changed during pagination'
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 50
+    assert table['source_total'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(50)] + [['TOTAL', '0']]
+    assert page.evaluate('moves') == 0
+
+
+def test_detail_empty_grid_selects_supported_cap_and_keeps_footer(page):
+    fixture(page, total=0, sizes=(10, 50, 100), selected=100)
+    table = captured_table(capture(page))
+    assert table['complete']
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 0
+    assert table['source_total'] == 0
+    assert table['rows'] == [['TOTAL', '0']]
+    assert table['footer'] == [['TOTAL', '0']]
+    assert page.evaluate('({sizeChanges,moves,size})') == {
+        'sizeChanges': [50], 'moves': 0, 'size': 50}
+
+
+def test_detail_route_switch_during_size_selection_refuses_before_snapshot(page):
+    fixture(page, total=51, sizes=(50, 100), selected=100)
+    page.evaluate("""() => {
+        const options = document.querySelector('.p-dropdown-items');
+        options.querySelectorAll('li').forEach(li => li.onclick = () => {
+            sizeChanges.push(Number(li.textContent));
+            size = Number(li.textContent); at = 0; options.hidden = true;
+            history.replaceState({}, '', '#return-b');
+            draw();
+            document.querySelector('tbody').innerHTML =
+                Array.from({length: 51}, (_, i) =>
+                    '<tr><td>B' + i + '</td><td>0</td></tr>').join('');
+        });
+    }""")
+    result = capture(page)
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
+    assert page.evaluate('({sizeChanges,moves,size})') == {
+        'sizeChanges': [50], 'moves': 0, 'size': 50}
+
+
+def test_detail_empty_grid_already_bounded_with_disabled_picker_keeps_footer(page):
+    fixture(page, total=0, sizes=(10, 50, 100), selected=50)
+    page.evaluate("""() => {
+        document.querySelector('.p-dropdown-trigger').disabled = true;
+    }""")
+    table = captured_table(capture(page))
+    assert table['complete']
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 0
+    assert table['source_total'] == 0
+    assert table['rows'] == [['TOTAL', '0']]
+    assert table['footer'] == [['TOTAL', '0']]
+    assert page.evaluate('({sizeChanges,moves,size})') == {
+        'sizeChanges': [], 'moves': 0, 'size': 50}
+
+
+def test_detail_route_switch_during_initial_readiness_returns_held_route(page):
+    fixture(page, total=51, sizes=(50, 100), selected=100)
+    page.evaluate("""() => {
+        setTimeout(() => history.replaceState({}, '', '#return-b'), 40);
+    }""")
+    expected = page.url
+    result = driver.capture_detail(page, record={'meta': {'Jenis Pajak': 'PPh Badan'}},
+                                   expected_route=expected)
+    assert result['sections'] == []
+    assert not result['capture_complete']
+    assert result['detail_url'] == expected
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
+
+
+def test_detail_route_loss_stops_later_tabs_and_keeps_held_url(page):
+    fixture(page, total=51, sizes=(50, 100), selected=100)
+    page.evaluate("""() => {
+        const nav = document.querySelector('.p-tabview-nav');
+        const item = document.createElement('li');
+        item.innerHTML = '<a role="tab" aria-controls="other">Induk</a>';
+        nav.appendChild(item);
+        const panels = document.querySelector('.p-tabview-panels');
+        const wrapper = document.createElement('p-tabpanel');
+        wrapper.innerHTML = '<div class="p-tabview-panel" id="other">' +
+            '<input value="B-ONLY-MARKER">' +
+            '<p>B-ONLY-MARKER foreign return text</p></div>';
+        panels.appendChild(wrapper);
+        window.tabClicks = 0;
+        nav.addEventListener('click', e => { if (e.target.closest('[role=tab]')) tabClicks++; });
+        const options = document.querySelector('.p-dropdown-items');
+        options.querySelectorAll('li').forEach(li => li.onclick = () => {
+            sizeChanges.push(Number(li.textContent));
+            size = Number(li.textContent); at = 0; options.hidden = true;
+            history.replaceState({}, '', '#return-b');
+            draw();
+            document.querySelector('tbody').innerHTML =
+                Array.from({length: 51}, (_, i) =>
+                    '<tr><td>B' + i + '</td><td>0</td></tr>').join('');
+        });
+    }""")
+    expected = page.url
+    result = driver.capture_detail(page, record={'meta': {'Jenis Pajak': 'PPh Badan'}},
+                                   expected_route=expected)
+    assert result['detail_url'] == expected
+    assert not result['capture_complete']
+    assert 'B-ONLY-MARKER' not in repr(result['sections'])
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
+    assert page.evaluate('moves') == 0
+    assert page.evaluate('tabClicks') == 1
+
+
+def test_detail_snapshot_route_error_stops_l9_recovery_and_tabs(page, monkeypatch):
+    fixture(page, total=51, sizes=(50, 100), selected=100)
+    page.evaluate("""() => {
+        const nav = document.querySelector('.p-tabview-nav');
+        const item = document.createElement('li');
+        item.innerHTML = '<a role="tab" aria-controls="other">Induk</a>';
+        nav.appendChild(item);
+        window.tabClicks = 0;
+        nav.addEventListener('click', e => { if (e.target.closest('[role=tab]')) tabClicks++; });
+    }""")
+    recoveries = []
+    monkeypatch.setattr(driver, '_recover_l9_dom_table',
+                        lambda *args, **kwargs: recoveries.append(True) or False)
+    original_initial = driver._capture_table_initial
+
+    def snapshot_route_error(*args, **kwargs):
+        original_initial(*args, **kwargs)
+        page.evaluate("() => history.replaceState({}, '', '#return-b')")
+        raise driver.PlaywrightError('Detail route changed before initial snapshot')
+
+    monkeypatch.setattr(driver, '_capture_table_initial', snapshot_route_error)
+    expected = page.url
+    result = driver.capture_detail(page, record={'meta': {'Jenis Pajak': 'PPh Badan'}},
+                                   expected_route=expected)
+    assert result['detail_url'] == expected
+    assert not result['capture_complete']
+    assert {'object': 'SPT detail',
+            'message': 'Detail route changed from the verified return'} in result['errors']
+    assert page.evaluate('tabClicks') == 1
+    assert recoveries == []
+
+
+def test_detail_first_reset_redraw_at_500_fails_closed_before_initial_snapshot(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        at = 1; draw();
+        const first = document.querySelector('.p-paginator-first');
+        const original = first.onclick;
+        first.onclick = () => { original(); size = 500; at = 0; draw(); };
+    }""")
+    result = capture(page)
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert {'object': 'L3/table 1', 'message': 'capture_failed'} in result['errors']
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 1, 'size': 500, 'at': 0}
+
+
+def test_detail_reset_size_change_without_precheck_is_refused(page, monkeypatch):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        at = 1; draw();
+        const first = document.querySelector('.p-paginator-first');
+        const original = first.onclick;
+        first.onclick = () => { original(); size = 500; at = 0; draw(); };
+    }""")
+    original_guard = driver._table_pilot_guard
+
+    def guard_that_misses_change(container, ordinal, max_page_size, pre_read_deadline,
+                                 check_cancel, passive_rpc_slots, host_cpu_slots, *,
+                                 enforce_selected=False):
+        expired, absence, selected, present = original_guard(
+            container, ordinal, max_page_size, pre_read_deadline, check_cancel,
+            passive_rpc_slots, host_cpu_slots, enforce_selected=enforce_selected)
+        return expired, absence, selected, False
+
+    monkeypatch.setattr(driver, '_table_pilot_guard', guard_that_misses_change)
+    result = capture(page)
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
+    assert not result['capture_complete']
+    assert result['attachments'][0]['status'] == 'PARTIAL'
+    assert page.evaluate('({sizeChanges,moves,size,at})') == {
+        'sizeChanges': [], 'moves': 1, 'size': 500, 'at': 0}
+
+
+def test_detail_observed_picker_disappearing_before_initial_read_fails_closed(page, monkeypatch):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    original_guard = driver._table_pilot_guard
+
+    def guard_then_remove_picker(container, ordinal, max_page_size, pre_read_deadline,
+                                 check_cancel, passive_rpc_slots, host_cpu_slots, *,
+                                 enforce_selected=False):
+        outcome = original_guard(
+            container, ordinal, max_page_size, pre_read_deadline, check_cancel,
+            passive_rpc_slots, host_cpu_slots, enforce_selected=enforce_selected)
+        page.evaluate("""() => {
+            document.querySelector('.p-paginator-rpp-options .p-dropdown-label').remove();
+        }""")
+        return outcome
+
+    monkeypatch.setattr(driver, '_table_pilot_guard', guard_then_remove_picker)
+    with pytest.raises(Exception, match='Pinned page size picker disappeared'):
+        driver.capture_table(page, page.locator('table'), 1, 1000,
+                             max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                             pin_ownership=True)
+
+
+def test_detail_static_table_without_paginator_still_captures_rows(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        document.querySelector('.p-paginator').remove();
+        window.draw = () => {
+            document.querySelector('tbody').innerHTML = Array.from(
+              {length: total}, (_, i) => '<tr><td>' + String(Math.floor(i / 2) + 1) +
+              '</td><td>0</td></tr>').join('');
+        };
+        window.draw();
+    }""")
+    table = captured_table(capture(page))
+    assert table['complete']
+    assert table['pages'] == 1
+    assert table['body_row_count'] == 101
+    assert table['rows'] == [[str(i // 2 + 1), '0'] for i in range(101)] + [['TOTAL', '0']]
+
+
+def test_detail_static_table_without_picker_supplied_callback(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    page.evaluate("""() => {
+        document.querySelector('.p-paginator').remove();
+        window.draw = () => {
+            document.querySelector('tbody').innerHTML = Array.from(
+              {length: total}, (_, i) => '<tr><td>' + String(Math.floor(i / 2) + 1) +
+              '</td><td>0</td></tr>').join('');
+        };
+        window.draw();
+    }""")
+    table = driver.capture_table(page, page.locator('table'), 1, 1000,
+                                 max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                                 check_cancel=lambda: None, pin_ownership=True)
+    assert table['complete']
+    assert table['body_row_count'] == 101
+
+
+def test_detail_picker_table_omitted_callback_keeps_rows(page):
+    fixture(page, total=101, sizes=(10, 25, 50), selected=50)
+    table = driver.capture_table(page, page.locator('table'), 1, 1000,
+                                 max_page_size=driver.DETAIL_TABLE_PAGE_SIZE,
+                                 pin_ownership=True)
+    assert table['complete']
+    assert table['body_row_count'] == 101
+
+
 @pytest.mark.parametrize('override', [
     {'component': 'unknown-grid'},
     {'caption': 'OTHER GROUP'},
@@ -225,29 +738,29 @@ def test_guarded_500_cap_refuses_unbounded_current_ui_option(page):
     {'form': 'foreign-form'},
     {'tab': 'L4'},
 ])
-def test_unproved_or_other_corporate_table_keeps_existing_hundred_row_cap(page, override):
+def test_unproved_or_other_corporate_table_uses_detail_cap_50(page, override):
     fixture(page, total=201, **override)
     result = captured_table(capture(page))
     assert_rows(result, 201)
-    assert result['pages'] == 3
-    assert page.evaluate('sizeChanges') == []
+    assert result['pages'] == 5
+    assert page.evaluate('sizeChanges') == [50]
 
 
 @pytest.mark.parametrize('record', [None, {'meta': {'Jenis Pajak': 'PPh Pasal 21/26'}}])
-def test_noncorporate_detail_keeps_existing_hundred_row_cap(page, record):
+def test_noncorporate_detail_uses_detail_cap_50(page, record):
     fixture(page, total=201)
     result = driver.capture_detail(page, record=record)
     table = result['sections'][0]['tables'][0]
     assert_rows(table, 201)
-    assert table['pages'] == 3
-    assert page.evaluate('sizeChanges') == []
+    assert table['pages'] == 5
+    assert page.evaluate('sizeChanges') == [50]
 
 
 def test_large_page_capture_preserves_partial_count_and_page_limit(page):
     fixture(page, total=601)
     limited = captured_table(capture(page, max_pages=1))
     assert not limited['complete'] and limited['pages'] == 1
-    assert limited['body_row_count'] == 500 and limited['source_total'] == 601
+    assert limited['body_row_count'] == 50 and limited['source_total'] == 601
     assert page.evaluate('moves') == 0
     fixture(page, total=601, reported=602)
     mismatch = captured_table(capture(page))
@@ -264,7 +777,7 @@ def test_large_page_capture_stop_after_first_move_propagates(page):
 
     with pytest.raises(driver.CaptureCancelled):
         capture(page, check_cancel=stop)
-    assert page.evaluate('sizeChanges') == [500]
+    assert page.evaluate('sizeChanges') == [50]
     assert page.evaluate('moves') == 1
 
 
@@ -578,7 +1091,7 @@ def test_large_previous_owned_handle_disappearing_at_panel_omits_table(
     monkeypatch.setattr(driver, '_click_table_paginator', disappear_before_click)
     result = capture(page)
     assert not result['capture_complete']
-    assert result['sections'][0]['tables'] == []
+    assert all(table == {} for section in result['sections'] for table in section['tables'])
     assert any(e['message'] == 'capture_failed' and
                e['object'] == 'L3/table 1' for e in result['errors'])
     assert page.evaluate('moves') == 0

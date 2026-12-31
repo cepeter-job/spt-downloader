@@ -23,8 +23,13 @@ Keep original noncanonical-size packet in custody with explicit
 pagination_initialization binding and replay receipt. It must precede
 seed and reconcile exact typed row values and total against new
 canonical 10-row partition at original offset. Never publish
-as extra page. Historical bindings without initialization remain
-strictly Rows=10. Emit only fixed gate categories and aggregate page size,
+as extra page. When a larger probe plan is adopted (100 or 50 rows), the
+seed and any pre-seed legacy packet (including a reset read at another size or offset) stay explicit
+initialization dependencies with own receipts; only the uniform adopted
+plan pages publish. A noncanonical packet observed after the seed without
+a rejected-probe receipt stays fail-closed. Adapter validation and
+saved-contract replay both enforce this pre-seed boundary. Historical bindings without
+initialization remain strictly Rows=10. Emit only fixed gate categories and aggregate page size,
 offset and total.
 Check unique nonempty RecordId, page cardinality, total,
 date order, label projection, stable document/table/paginator and original

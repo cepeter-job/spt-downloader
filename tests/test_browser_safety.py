@@ -253,7 +253,7 @@ def test_readonly_view_uses_popup_from_the_initiating_page():
     page = SourcePage()
     unrelated = DetailPage(DETAIL_URL.replace(RECORD, 'unrelated-fixture-record'))
     page.unrelated_popup = unrelated
-    detail, is_popup = driver.open_return_readonly(page, Table(page), TAXPAYER)
+    detail, is_popup, _ = driver.open_return_readonly(page, Table(page), TAXPAYER)
     assert detail is page.popup, 'An unrelated tab in a reused context is not the selected return'
     assert is_popup
     assert not unrelated.closed
@@ -416,6 +416,10 @@ class AccordionPanel:
         return EmptyLocator()
 
     def evaluate(self, script):
+        if script == driver.PANEL_FIELDS_TEXT_JS:
+            return {'fields': [{'label': f'Fixture {i}', 'value': f'0{i}'}
+                               for i, expanded in enumerate(self.expanded, 1) if expanded],
+                    'text': 'Synthetic accordion fixture', 'href': 'about:blank'}
         return [{'label': f'Fixture {i}', 'value': f'0{i}'}
                 for i, expanded in enumerate(self.expanded, 1) if expanded]
 
@@ -503,3 +507,47 @@ def test_detail_list_reset_obeys_page_limit(tmp_path, monkeypatch, start, stuck,
     assert not captured['complete'] and not opened
     assert captured['errors'][0]['message'] == 'capture_failed'
     assert len(failures) == 1 and reason in str(failures[0])
+
+
+def test_collect_details_viewport_resize_route_switch_keeps_verified_url(tmp_path, monkeypatch):
+    """A viewport resize that switches the SPA to B must not adopt B's route."""
+    class ResizingDetail(DetailPage):
+        def set_viewport_size(self, size):
+            self.url = DETAIL_URL + '#return-b'
+
+    captured_route = []
+
+    def record_expected_route(page, **kwargs):
+        captured_route.append(kwargs.get('expected_route'))
+        return {'sections': [], 'capture_complete': False, 'errors': [], 'attachments': []}
+
+    monkeypatch.setattr(driver, 'capture_detail', record_expected_route)
+    source = SourcePage()
+    source.popup = ResizingDetail(DETAIL_URL)
+    driver.collect_details(source, run_fixture(), tmp_path)
+    assert captured_route == [DETAIL_URL]
+
+
+def test_detail_single_field_only_panel_switch_returns_partial():
+    """A switch during the single synchronous panel read cannot retain B's fields."""
+    panel = AccordionPanel()
+    panel.expanded = [True, True]
+
+    def switch_mid_extract(self, script):
+        self.url = self.url + '#return-b'
+        return {'fields': [{'label': 'Foreign', 'value': 'B-ONLY-MARKER'}],
+                'text': 'B-ONLY-MARKER foreign return text', 'href': self.url}
+
+    page = SimpleNamespace(url=DETAIL_URL, wait_for_timeout=lambda ms: None,
+                           locator=lambda selector: panel)
+    original = AccordionPanel.evaluate
+    AccordionPanel.evaluate = switch_mid_extract
+    try:
+        captured = driver.capture_detail(page, expected_route=DETAIL_URL)
+    finally:
+        AccordionPanel.evaluate = original
+    assert captured['sections'] == []
+    assert not captured['capture_complete']
+    assert captured['detail_url'] == DETAIL_URL
+    assert 'B-ONLY-MARKER' not in json.dumps(captured)
+    assert 'return-b' not in json.dumps(captured)

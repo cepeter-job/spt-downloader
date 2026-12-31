@@ -231,7 +231,7 @@ def test_owned_populated_l4_capture_adapter_held_replay_and_reopened_workbook(
     fixture = Fixture(browser, monkeypatch, defect=catalog_mode)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
-            page, popup = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+            page, popup, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
                 corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
             assert page is fixture.page and not popup
             page.wait_for_function('window.primaryDone===true')
@@ -314,7 +314,7 @@ def test_unproved_populated_l4_observer_cannot_drop_b_or_grant_native_coverage(
         monkeypatch.setattr('coretax_json_capture.L4_CATALOG_MAX_BYTES', 64)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
-            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+            page, _, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
                 corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
             page.wait_for_function('window.primaryDone===true')
             forms = observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
@@ -339,7 +339,7 @@ def test_l4_partial_acquisition_does_not_grant_a_receipt_or_retry(browser, tmp_p
     fixture = Fixture(browser, monkeypatch, defect='partial-acquisition-failure')
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
-            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+            page, _, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
                 corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
             page.wait_for_function('window.primaryDone===true')
             forms = observe_forms(page, fixture.record, corpus.SCOPE, capture,
@@ -370,7 +370,7 @@ def test_l4_refused_active_catalog_has_no_receipt_or_oversized_held_body(browser
         monkeypatch.setattr('coretax_json_capture.L4_CATALOG_MAX_BYTES', small_limit)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
-            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+            page, _, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
                 corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
             page.wait_for_function('window.primaryDone===true')
             forms = observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
@@ -393,7 +393,7 @@ def test_populated_l4_stop_is_cancellation_not_fallback_or_publication(browser, 
     stopped = []
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
-            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+            page, _, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
                 corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
             page.wait_for_function('window.primaryDone===true')
             def stop():
@@ -417,7 +417,7 @@ def test_populated_l4_late_same_document_route_detour_is_sticky_before_seal(brow
     fixture = Fixture(browser, monkeypatch)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
-            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+            page, _, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
                 corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
             page.wait_for_function('window.primaryDone===true')
             forms = observe_forms(page, fixture.record, corpus.SCOPE, capture, approved_digest=fixture.pins[ASSET])
@@ -435,7 +435,7 @@ def test_l4_headers_changed_during_shared_provider_work_cannot_use_earlier_metad
     fixture = Fixture(browser, monkeypatch)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
-            page, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+            page, _, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
                 corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
             page.wait_for_function('window.primaryDone===true')
             observe = capture.observe_corporate_reference_providers
