@@ -604,7 +604,7 @@ def test_detail_snapshot_route_error_stops_l9_recovery_and_tabs(page, monkeypatc
     original_initial = driver._capture_table_initial
 
     def snapshot_route_error(*args, **kwargs):
-        outcome = original_initial(*args, **kwargs)
+        original_initial(*args, **kwargs)
         page.evaluate("() => history.replaceState({}, '', '#return-b')")
         raise driver.PlaywrightError('Detail route changed before initial snapshot')
 

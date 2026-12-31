@@ -16,7 +16,7 @@ import support_json_corpus as corpus
 
 
 def open_selected(fixture, capture):
-    page, popup = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
+    page, popup, _ = driver.open_return_readonly(fixture.page, fixture.page.locator('tbody tr'),
         corpus.TAXPAYER_ID, corpus.RECORD_ID, json_capture=capture)
     assert page is fixture.page and popup is False
     page.wait_for_function('window.primaryDone===true')

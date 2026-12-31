@@ -84,7 +84,7 @@ def test_readonly_view_opens_return_in_new_tab(browser):
         page.route('**/*',lambda route:route.fulfill(body=HTML,content_type='text/html'))
         page.set_content(f'''<div class="main-content"><table><tbody><tr><td><button id="ViewButton" onclick="window.open('{target}')">View</button><button id="Action9" onclick="throw Error('Must not cancel')">Cancel</button></td></tr></tbody></table></div>''')
         context.route('**/*',lambda route:route.fulfill(body=HTML,content_type='text/html'))
-        detail,popup=driver.open_return_readonly(page,page.locator('tbody tr').first,'fixture-taxpayer')
+        detail,popup,_=driver.open_return_readonly(page,page.locator('tbody tr').first,'fixture-taxpayer')
         assert popup
         assert detail.url == target
 

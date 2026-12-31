@@ -253,7 +253,7 @@ def test_readonly_view_uses_popup_from_the_initiating_page():
     page = SourcePage()
     unrelated = DetailPage(DETAIL_URL.replace(RECORD, 'unrelated-fixture-record'))
     page.unrelated_popup = unrelated
-    detail, is_popup = driver.open_return_readonly(page, Table(page), TAXPAYER)
+    detail, is_popup, _ = driver.open_return_readonly(page, Table(page), TAXPAYER)
     assert detail is page.popup, 'An unrelated tab in a reused context is not the selected return'
     assert is_popup
     assert not unrelated.closed

@@ -5274,8 +5274,13 @@ def _collect_inventory(page, npwp, year, basis, folder, max_pages, on_progress, 
 
 
 def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
-                         json_capture=None, verify_source=None, return_verified_url=False):
-    """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya."""
+                         json_capture=None, verify_source=None):
+    """Buka satu kontrol View yang dikenali dan verifikasi asal detailnya.
+
+    Returns the opened page, whether it was a new tab, and the exact URL
+    string verified for this return. That verified route is the baseline for
+    every later detail traversal check, never a later live URL read.
+    """
     # Hanya tombol View persis yang telah diamati; jangan menebak aksi baris lain.
     view = row.locator('button[id=ViewButton]')
     if view.count() != 1:
@@ -5310,7 +5315,7 @@ def open_return_readonly(page, row, taxpayer_id, record_id=None, *,
         if json_capture is not None:
             json_capture.bind_detail_page(detail)
         verified = True
-        return (detail, bool(opened), verified_url) if return_verified_url else (detail, bool(opened))
+        return detail, bool(opened), verified_url
     finally:
         if inspected_view is not None:
             try:
@@ -6229,8 +6234,7 @@ def collect_details(page, run, folder, max_pages=1000, detail_limit=None, on_pro
                                         detail, is_popup, verified_route = open_return_readonly(
                                             page, source_row, taxpayer_id, record['record_id'],
                                             json_capture=json_capture,
-                                            verify_source=observer._check_state,
-                                            return_verified_url=True)
+                                            verify_source=observer._check_state)
                                         detail.set_viewport_size({'width': 1600, 'height': 1000})
                                     # The route verified by open_return_readonly is
                                     # the baseline for the whole detail traversal; a
