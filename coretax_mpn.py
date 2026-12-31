@@ -755,6 +755,10 @@ def validate_mpn(run):
             raise MpnSafetyError('MPN evidence origin is unsupported')
 
 
+def _mpn_provenance_index(value, sizes):
+    return type(value) is int and 0 <= value < max(sizes)
+
+
 def validate_provenance(rows, provenance, evidence):
     """Bind ordered qualified rows to their declared original evidence occurrences.
 
@@ -780,8 +784,8 @@ def validate_provenance(rows, provenance, evidence):
                     'header_sha256', 'header_index', 'detail_sha256', 'detail_index'}
                     or any(type(item[key]) is not str or item[key] not in hashes
                            for key in ('header_sha256', 'detail_sha256'))
-                    or any(type(item[key]) is not int or not 0 <= item[key] < 50
-                           for key in ('header_index', 'detail_index'))):
+                    or not _mpn_provenance_index(item.get('header_index'), MPN_LIST_PAGE_SIZES)
+                    or not _mpn_provenance_index(item.get('detail_index'), MPN_PAGE_SIZES)):
                 raise MpnSafetyError('MPN qualified provenance has an invalid original row binding')
 
 

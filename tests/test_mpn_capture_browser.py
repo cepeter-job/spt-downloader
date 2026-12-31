@@ -80,8 +80,13 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
         for ordinal in range(1, 105 if size100 else 53 if size50 else 13 if rounded_terminal else 11):
             parent = deepcopy(header)
             parent['RecordId'] = f'00000000-0000-4000-8000-{100 + ordinal:012d}'
-            parent['PeriodCode'] = header['PeriodCode'] if ordinal == (
-                100 if size100 else 50 if size50 else 10) and not rounded_terminal else '01012024'
+            if size100:
+                in_year = ordinal in (50, 99)
+            elif size50:
+                in_year = ordinal == 50
+            else:
+                in_year = ordinal == 10 and not rounded_terminal
+            parent['PeriodCode'] = header['PeriodCode'] if in_year else '01012024'
             parent['TransactionNumber'] = f'SYNTHETIC-PARENT-{ordinal}'
             parents.append(parent)
     if direct_case == 'later_year_parent':
@@ -444,13 +449,19 @@ def portal(browser, monkeypatch, *, rounded=False, empty=False, default_stuck=Fa
             if direct_case and request.post_data_json['RecordId'] != HEADER:
                 assert request.all_headers().get('authorization') == 'Bearer SYNTHETIC_MPN_TOKEN'
                 parent_id = request.post_data_json['RecordId']
-                assert parent_id == parents[100 if size100 else 50 if size50 else 10]['RecordId']
+                qualifying = [50, 99] if size100 else [50] if size50 else [10]
+                assert parent_id in {parents[index]['RecordId'] for index in qualifying}
                 if direct_case != 'wrong_parent':
                     raw = raw.replace(HEADER.encode(), parent_id.encode())
+                detail_base = 0x900000000000 + int(parent_id[-12:], 16)
+                detail_ids = (
+                    f'00000000-0000-4000-8000-{detail_base + 1:012x}'.encode(),
+                    f'00000000-0000-4000-8000-{detail_base + 2:012x}'.encode(),
+                )
                 raw = raw.replace(
-                    b'00000000-0000-4000-8000-000000000003', b'00000000-0000-4000-8000-000000000013',
+                    b'00000000-0000-4000-8000-000000000003', detail_ids[0],
                 ).replace(
-                    b'00000000-0000-4000-8000-000000000004', b'00000000-0000-4000-8000-000000000014',
+                    b'00000000-0000-4000-8000-000000000004', detail_ids[1],
                 )
             if duplicate_parent and request.post_data_json['RecordId'] != HEADER:
                 raw = raw.replace(HEADER.encode(),request.post_data_json['RecordId'].encode()).replace(
@@ -1424,6 +1435,11 @@ def test_production_direct_page_size_selection_and_rollback(browser,tmp_path,mon
         assert {b['request']['Rows'] for b in lists}=={expected_size}
         assert [b['request']['First'] for b in lists]==expected_firsts
         assert run['mpn']['headers']==expected_headers
-        assert len(run['mpn']['rows'])==2
+        expected_rows={'default':3,'rollback50':2,'rollback10':2}[configuration]
+        assert len(run['mpn']['rows'])==expected_rows
+        if configuration=='default':
+            indices=sorted(occ['header_index'] for entry in run['mpn']['provenance']
+                           for occ in entry['occurrences'])
+            assert indices==[0,50,99]
         with mpn_custody(run,tmp_path):
             pass

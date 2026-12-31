@@ -44,6 +44,48 @@ def test_accept_snapshot_refuses_detail_rows100():
         _accept_snapshot(packet,'detail',0)
 
 
+def test_list_rows100_qualifies_page_local_50_and_99_and_bounds_provenance(
+        monkeypatch, tmp_path):
+    import coretax_mpn_browser as module
+    from coretax_mpn import mpn_custody
+    headers=source_rows(100)
+    for index,header in enumerate(headers):
+        header['PeriodCode']='01012025' if index in (50,99) else '01012024'
+    children={}
+    for index in (50,99):
+        parent=headers[index]['RecordId']
+        detail=source_rows(1,parent=parent)[0]
+        detail['RecordId']=f'00000000-0000-4000-8000-{2000+index:012d}'
+        detail['PeriodCode']='01012025'
+        children[parent]=[detail]
+    class UI(SyntheticUI):
+        pass
+    UI.children=children
+    def list_pages(self,max_pages):
+        packet=snapshot(headers,total=100)
+        packet['request']['Rows']=packet['page_size']=100
+        yield packet
+    UI.list_pages=list_pages
+    monkeypatch.setattr(module,'open_accounting_ui',UI)
+    run=scope_run()
+    module.collect_mpn(object(),run,tmp_path)
+    assert run['complete'] and run['mpn']['status']=='COMPLETE'
+    assert run['mpn']['headers']==100 and run['mpn']['details']==2
+    assert len(run['mpn']['rows'])==2
+    indices=sorted(occ['header_index'] for entry in run['mpn']['provenance']
+                   for occ in entry['occurrences'])
+    assert indices==[50,99]
+    with mpn_custody(run,tmp_path):
+        pass
+    for field,value in [('header_index',100),('detail_index',50),
+                        ('header_index',49),('detail_index',1)]:
+        changed=deepcopy(run)
+        changed['mpn']['provenance'][0]['occurrences'][0][field]=value
+        with pytest.raises(MpnSafetyError):
+            with mpn_custody(changed,tmp_path):
+                pass
+
+
 @pytest.mark.parametrize('first,count,total,previous,index', [
     (0,10,12,None,True), (0,10,11,None,False), (10,10,22,11,True),
     (10,10,21,12,True), (10,1,12,11,True), (10,0,10,11,True),
