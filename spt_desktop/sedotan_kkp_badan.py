@@ -250,12 +250,29 @@ def _review_account_formulas(akun):
             _review_account_leaf(akun, row, detail_rows.get(row))
 
 
+def _formula_optional_zero(cell, wp_row):
+    """Default a blank optional split to zero on a reported account.
+
+    L1-D leaves non-applicable Nonobjek/Final/adjustment cells empty. The leaf
+    formula references that WP cell directly; wrapping a blank as "" makes the
+    strict COUNT gates and parent sums collapse even though the account and its
+    WP totals exist. Keep a numeric source, use zero when the account's
+    commercial basis is present, and keep "" only for a missing account.
+    """
+    if cell.data_type != 'f':
+        return
+    source = cell.value[1:]
+    cell.value = (f'=IF(ISNUMBER({source}),{source},'
+                  f'IF(ISNUMBER(D{wp_row}),0,""))')
+
+
 def _review_account_leaf(akun, row, detail):
     wp = row + 38
-    for column in 'DEF':
-        _formula_blank(akun[f'{column}{row}'], f'ISNUMBER({column}{wp})')
+    _formula_blank(akun[f'D{row}'], f'ISNUMBER(D{wp})')
+    for column in 'EF':
+        _formula_optional_zero(akun[f'{column}{row}'], wp)
     for column in 'HI':
-        _formula_blank(akun[f'{column}{row}'], f'ISNUMBER({column}{detail or wp})')
+        _formula_optional_zero(akun[f'{column}{row}'], wp)
     _formula_blank(akun[f'G{row}'], f'COUNT(D{row}:F{row})=3')
     _formula_blank(akun[f'K{row}'], f'COUNT(G{row}:I{row})=3')
     if detail is not None:

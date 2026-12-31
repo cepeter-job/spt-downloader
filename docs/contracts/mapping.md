@@ -46,10 +46,14 @@ partial-move, or rolled-back transactions by exact file identity and digest, and
 while retaining files on an unknown, missing, or swapped consented target.
 The year-end PPN comparison requires a numeric December balance and does not use earlier
 months in its place. An admitted Badan return can still supply WP Induk values if L1-D is
-absent or lacks required amounts. Each account subtotal requires numeric inputs in its
-own column. Examiner fiscal income and tax stay blank when a required commercial,
-non-taxable, final-income or adjustment amount is blank, even if L1-D reports numeric
-totals. A reported zero remains a valid input.
+absent or lacks required amounts. The WP Akun block keeps literal L1-D blanks. In the
+examiner block, a blank Nonobjek/Final/adjustment cell on an account whose commercial
+basis is reported is arithmetic zero: the leaf formula falls back to zero when its WP row
+exists, while a missing account (blank commercial basis) still publishes a blank. Account
+subtotal guards then require the commercial account basis, and examiner fiscal income and
+tax stay blank only when that basis or a required total is absent. On first generation the
+examiner amount chain therefore equals the WP values for a complete L1-D. A reported zero
+remains a valid input.
 Missing-period formulas suppress results that would otherwise display zero. The worker
 refuses overflow instead of truncating rows or silently
 changing formula ranges. It also refuses duplicate populated L1-D accounts, populated
@@ -117,6 +121,9 @@ for review. The worker reads back the MPN and appended schedules before publishi
 Badan review cells such as `D100` wrap their arithmetic in numeric guards
 (`COUNT(...)`/`ISNUMBER`) and stay blank until the required inputs are present,
 so a missing examiner value publishes a blank review cell instead of `#VALUE!`.
+Optional Akun split/adjustment leaves first default a blank source cell to zero
+only when the account's commercial WP basis exists, so ordinary blank L1-D
+splits do not collapse the subtotal and Badan/Induk chain.
 
 ## Corporate approved templates, controls and footer bindings
 

@@ -859,7 +859,8 @@ def test_bundled_badan_does_not_infer_zero_fiscal_amount_from_commercial_amount(
         assert akun['D53'].value == 0 and akun['H77'].value == 1_000
         for column, branch in (('E', 'E53'), ('F', 'F53'), ('H', 'H148'), ('I', 'I148')):
             assert akun[f'{column}53'].value == (None if column == missing_column else 0)
-            assert akun[f'{column}15'].value == f'=IF(ISNUMBER({branch}),{branch},"")'
+            assert akun[f'{column}15'].value == (
+                f'=IF(ISNUMBER({branch}),{branch},IF(ISNUMBER(D53),0,""))')
             assert akun[f'{column}24'].value == f'=IF(COUNT({column}12:{column}23)=12,SUM({column}12:{column}23),"")'
             assert akun[f'{column}39'].value == f'=IF(COUNT({column}25,{column}38)=2,SUM({column}25,{column}38),"")'
         assert akun['D148'].value == '=IF(ISNUMBER(H53),H53,"")'
@@ -870,6 +871,57 @@ def test_bundled_badan_does_not_infer_zero_fiscal_amount_from_commercial_amount(
         assert akun['K15'].value == '=IF(COUNT(G15:I15)=3,G15-H15+I15,"")'
         assert badan['D17'].value.startswith('=IF(AND(COUNT(D12:D16)=5,')
         assert induk['G12'].value.startswith('=IF(COUNT(E12:F12)=2,')
+    finally:
+        workbook.close()
+
+
+def test_bundled_badan_blank_optional_splits_still_reconcile_examiner_to_wp(tmp_path):
+    # Coretax L1-D exports leave non-applicable Nonobjek/Final and some
+    # adjustment cells blank while the Nonfinal/Fiskal totals are numeric.
+    # Those blanks are arithmetic zero on a reported account; treating them as
+    # missing evidence collapses the examiner Akun/Badan/Induk chain even though
+    # the WP block is complete. Values below are synthetic.
+    from spt_desktop.sedotan_kkp import merge_sedotan
+
+    scope = tmp_path / '0000000000000001 - Synthetic' / '2025'
+    scope.mkdir(parents=True)
+    # code, name, Komersial, Nonobjek, Final, Nonfinal, Koreksi+, Koreksi-, Kode, Fiskal
+    account_rows = [
+        ('4021', 'Pendapatan Jasa', 1000, 0, 0, 1000, 0, 0, None, 1000),
+        ('4013', 'Penyesuaian Penjualan', 0, None, None, 0, 0, 0, None, 0),
+        ('5020', 'Biaya Pokok Jasa', 600, None, None, 600, 0, 0, None, 600),
+        ('4300', 'Laba Kotor', 400, None, None, 400, None, None, None, 400),
+        ('4800', 'Laba (Rugi) Sebelum Pajak', -200, 0, 10, -210, 100, 50, None, -160),
+    ]
+    _write_badan(scope, account_rows=account_rows, fiscal_amount=-160, tax_amount=0)
+    template = Path(__file__).resolve().parents[1] / 'resources/sedotan_spt.xlsx'
+    output = tmp_path / 'result.xlsx'
+
+    merge_sedotan(scope, template, output)
+
+    workbook = load_workbook(output, read_only=True)
+    try:
+        akun, badan, induk = workbook['Akun'], workbook['Badan'], workbook['Induk']
+        # WP projection keeps the literal blank split cells.
+        assert akun['D46'].value == 600
+        assert akun['E46'].value is None and akun['F46'].value is None
+        # Examiner leaf defaults the blank optional split to zero because the
+        # account's commercial basis (D46) is present.
+        assert akun['D8'].value == '=IF(ISNUMBER(D46),D46,"")'
+        assert akun['E8'].value == '=IF(ISNUMBER(E46),E46,IF(ISNUMBER(D46),0,""))'
+        assert akun['F8'].value == '=IF(ISNUMBER(F46),F46,IF(ISNUMBER(D46),0,""))'
+        assert akun['G8'].value == '=IF(COUNT(D8:F8)=3,D8-SUM(E8:F8),"")'
+        assert akun['K8'].value.startswith('=IF(COUNT(G8:I8)=3,')
+        # A genuinely absent account still blanks instead of defaulting to zero.
+        assert akun['E12'].value == '=IF(ISNUMBER(E50),E50,IF(ISNUMBER(D50),0,""))'
+        # Downstream subtotal and Badan/Induk guards stay in place; Excel
+        # evaluates them to the WP values once the leaf blanks are zero.
+        assert akun['E39'].value == '=IF(COUNT(E25,E38)=2,SUM(E25,E38),"")'
+        assert badan['D13'].value == '=IF(ISNUMBER(Akun!E39),Akun!E39,"")'
+        assert badan['D14'].value == '=IF(ISNUMBER(Akun!F39),Akun!F39,"")'
+        assert badan['D17'].value.startswith('=IF(AND(COUNT(D12:D16)=5,')
+        assert induk['F11'].value == '=IF(ISNUMBER(Badan!D17),Badan!D17,"")'
+        assert induk['F14'].value == '=IF(ISNUMBER(Badan!D24),Badan!D24,"")'
     finally:
         workbook.close()
 
