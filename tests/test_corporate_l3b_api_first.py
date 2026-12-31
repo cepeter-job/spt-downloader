@@ -93,7 +93,8 @@ class ApiFixture(Fixture):
         """Fulfill a Rows>10 direct/probe page; False lets the size-10 path handle it."""
         if query['Rows'] <= 10:
             return False
-        if self.api_mode == 'probe_100_bad' and query['Rows'] == 100 and query['First'] == 0:
+        if (self.api_mode in ('probe_100_bad', 'retain_offset_probe_100_bad')
+                and query['Rows'] == 100 and query['First'] == 0):
             # A rejected probe: same rows, but a total that cannot
             # match the verified seed's paged total.
             route.fulfill(content_type='application/json',
@@ -188,7 +189,7 @@ class ApiFixture(Fixture):
                       list.remove();size=10;
                       if(mode==='stale_seed'){label.textContent='10';return;}
                       if(mode==='wrong_seed'){size=initialSize;window.moveL3(first);return;}
-                      window.moveL3(mode==='retain_offset'?first:0);
+                      window.moveL3(mode==='retain_offset'||mode==='retain_offset_probe_100_bad'?first:0);
                     };
                   };
                   const button=document.createElement('button');button.className='p-paginator-first';
@@ -427,6 +428,71 @@ def test_reset_then_native_capture_and_replay(browser, monkeypatch, tmp_path):
     finally:
         fixture.close()
 
+
+def test_retain_offset_completes_rejected_100_adopted_50_replay(
+        browser, monkeypatch, tmp_path):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
+    fixture = ApiFixture(browser, monkeypatch, 'retain_offset_probe_100_bad',
+                         total=4654, initial_size=500, initial_offset=4500)
+    # Pacing is not under test; avoid 93 real sleeps in this full fixture.
+    monkeypatch.setattr('coretax_json_capture._sleep', lambda _seconds: None)
+    try:
+        with diagnostics.session(tmp_path / 'log', 'cli') as log:
+            with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                                   corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+                page = open_selected(fixture, capture)
+                fixture.prepare(page)
+                forms = coretax_corporate.observe_forms(
+                    page, fixture.record, corpus.SCOPE, capture,
+                    approved_digest=fixture.pins[ASSET])
+                manifest = capture.drain()
+                assert forms is not None and manifest['complete'], manifest.get('reasons')
+                assert page.evaluate('window.l3Queries') == [[500,4500],[10,4500],[10,0]]
+                assert fixture.direct == [0, 0] + list(range(50, 4654, 50))
+                assert fixture.unexpected == []
+                proof = forms[1]['projection']
+                assert proof['pagination_initialization'] == [
+                    {**request(0), 'Rows': 10},
+                    {**request(4500), 'Rows': 500},
+                    request(4500)]
+                assert proof['rejected_probes'] == [{**request(0), 'Rows': 100}]
+                original = list(capture.iter_bodies())
+                retained = [p for p in original if p['context']['url'] == GRID
+                            and p['context']['request_json']['First'] == 4500]
+                assert len(retained) == 3
+                assert {(p['context']['request_json']['Rows'], p['body'])
+                        for p in retained} == {
+                    (500, wire({'Data': fixture.source_rows[4500:5000],
+                                'TotalRecords': 4654, 'Index': None})),
+                    (10, wire({'Data': fixture.source_rows[4500:4510],
+                               'TotalRecords': 4654})),
+                    (50, wire({'Data': fixture.source_rows[4500:4550],
+                               'TotalRecords': 4654})),
+                }
+                result = adapt_corporate_detail(iter(original), fixture.record,
+                                                corpus.SCOPE, forms)
+                assert result['eligible'] and result['coverage']['complete'], result['reason']
+                section, = [s for s in result['sections'] if s['name'] == 'L3']
+                assert section['tables'][1]['body_row_count'] == 4654
+                assert section['tables'][1]['rows'][4500][6] == 'SLIP-4500'
+                fixture.record['detail_url'] = DETAIL
+                replay = adapt_corporate_detail(
+                    checkpoint_bodies(tmp_path, manifest, fixture.record, corpus.SCOPE),
+                    fixture.record, corpus.SCOPE, forms)
+                assert replay['sections'] == result['sections']
+                assert replay['provenance'] == result['provenance']
+            assert log.flush()
+        events = records(tmp_path / 'log')
+        acquisition, = [e for e in events if e['event'] == 'corporate.l3b_native_acquisition']
+        assert acquisition['status'] == 'COMPLETE'
+        assert acquisition['l3b_native_gate'] == 'verified'
+        states = [e for e in events if e['event'] == 'corporate.l3b_native_pagination']
+        assert states[0]['page_rows'] == 500 and states[0]['l3b_native_offset'] == 4500
+        assert states[-1]['page_rows'] == 10 and states[-1]['l3b_native_offset'] == 0
+    finally:
+        fixture.close()
 
 
 def test_l3b_api_progress_reports_verified_pages_only(browser, monkeypatch, tmp_path, capsys):
