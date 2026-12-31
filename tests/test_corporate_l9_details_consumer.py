@@ -432,7 +432,7 @@ def test_l9_natural_offset_zero_mode_accepts_rejected_probe(
                for event in result['provenance']['events'])
 
 
-@pytest.mark.parametrize('defect', ['identity', 'overflow'])
+@pytest.mark.parametrize('defect', ['identity', 'overflow', 'short-identity'])
 @pytest.mark.parametrize('reverse', [False, True])
 def test_l9_rejected_probe_keeps_fatal_group_contradictions(
         shared_catalog_contract, defect, reverse):
@@ -441,8 +441,9 @@ def test_l9_rejected_probe_keeps_fatal_group_contradictions(
     forms, raw = bindings(urls), packets(urls)
     forms[1]['projection']['group_pagination'] = MODE
     seed, next_sequence = _l9_multipage_pages(forms, raw, [10, 10, 5])
-    rows = [wire_asset(0) for _ in range(25 if defect == 'identity' else 26)]
-    if defect == 'identity':
+    count = 10 if defect == 'short-identity' else 25 if defect == 'identity' else 26
+    rows = [wire_asset(0) for _ in range(count)]
+    if defect in ('identity', 'short-identity'):
         rows[0]['GroupType'] = 'Group 2'
     extra = _l9_page_packet(raw[1], next_sequence, {
         'TotalRecords': 25, 'Data': rows, 'Index': None},
@@ -450,6 +451,27 @@ def test_l9_rejected_probe_keeps_fatal_group_contradictions(
     bodies = raw + [extra]
     with pytest.raises(adapter.JsonSafetyError):
         adapt(urls, forms=forms, raw=list(reversed(bodies)) if reverse else bodies)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_l9_short_group1_probe_falls_back_to_seed_size(
+        shared_catalog_contract, reverse):
+    from coretax_l9_pagination import MODE
+    urls = shared_catalog_contract
+    forms, raw = bindings(urls), packets(urls)
+    forms[1]['projection']['group_pagination'] = MODE
+    seed, next_sequence = _l9_multipage_pages(forms, raw, [10, 10, 5])
+    rows = [wire_asset(0) for _ in range(10)]
+    extra = _l9_page_packet(raw[1], next_sequence, {
+        'TotalRecords': 25, 'Data': rows, 'Index': None},
+        {**seed, 'First': 0, 'Rows': 100})
+    bodies = raw + [extra]
+    result = adapt(urls, forms=forms,
+        raw=list(reversed(bodies)) if reverse else bodies)
+    assert result['eligible'] and result['coverage']['complete'], result['reason']
+    assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+    assert any(event.get('request_json') == {**seed, 'First': 0, 'Rows': 100}
+               for event in result['provenance']['events'])
 
 
 @pytest.mark.parametrize('index', range(12))

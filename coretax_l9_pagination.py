@@ -29,14 +29,14 @@ def page_shape(query, payload, *, expected_total=None):
     data = [] if payload['Data'] is None and total == 0 else payload['Data']
     if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
         raise _UnsupportedMetadata('unsupported_l9_initialization_data')
+    if any('GroupType' in row and row['GroupType'] != query['GroupType'] for row in data):
+        raise JsonSafetyError('Corporate L9 group row identity contradicts request')
     first, size = query['First'], query['Rows']
     stale = first > 0 and first >= total
     if stale and data or not stale and first + len(data) > total:
         raise JsonSafetyError('Corporate L9 group page rows exceed declared total')
     if len(data) != (0 if stale else min(size, total - first)):
         raise _UnsupportedMetadata('incomplete_l9_initialization_page')
-    if any('GroupType' in row and row['GroupType'] != query['GroupType'] for row in data):
-        raise JsonSafetyError('Corporate L9 group row identity contradicts request')
     return total, stale
 
 

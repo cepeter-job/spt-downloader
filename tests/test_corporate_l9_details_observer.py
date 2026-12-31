@@ -304,6 +304,11 @@ class NaturalOffsetFixture(Fixture):
                 for n in range(first, min(first + size, total))]
         if index == 0 and size == 100 and self.natural_defect == 'probe-short':
             data = data[:5]
+        if index == 0 and size == 100 and self.natural_defect == 'probe-short-10':
+            data = data[:10]
+        if index == 0 and size == 100 and self.natural_defect == 'probe-short-foreign':
+            data = data[:10]
+            data[0]['GroupType'] = 'Group 2'
         if index == 0 and size == 100 and self.natural_defect == 'probe-prefix':
             data = [{**wire_asset(index), 'RecordId': f'synthetic-{index}-{n}'}
                     for n in range(first, min(first + size, total))]
@@ -407,6 +412,45 @@ def test_l9_probe_rejection_falls_back_to_seed_size(
             held_record = {**fixture.record, 'detail_url': ROUTE}
             held = checkpoint_bodies(tmp_path, manifest, held_record, corpus.SCOPE)
             assert adapter.adapt_corporate_detail(held, held_record, corpus.SCOPE, forms) == result
+            assert fixture.unexpected == []
+    finally:
+        fixture.close()
+
+
+@pytest.mark.parametrize('defect', ['probe-short-10', 'probe-short-foreign'])
+def test_l9_short_group1_probe_falls_back_and_foreign_group_probe_is_fatal(
+        browser, tmp_path, monkeypatch, shared_catalog_contract, defect):
+    fixture = NaturalOffsetFixture(
+        browser, monkeypatch, shared_catalog_contract,
+        totals=[25, 1] + [0] * 10, seed_size=10, defect=defect)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
+                               tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
+            if defect == 'probe-short-foreign':
+                with pytest.raises(adapter.JsonSafetyError, match='identity'):
+                    observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                           approved_digest=fixture.pins[ASSET])
+                assert [(first, size) for index, first, size in fixture.group_queries
+                        if index == 0] == [(0, 10), (0, 100)]
+                return
+            forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                           approved_digest=fixture.pins[ASSET])
+            assert forms is not None
+            manifest = capture.drain()
+            assert manifest['complete']
+            l9 = next(f for f in forms if f['name'] == 'L9')
+            assert [[p['offset'] for p in g['pages']] for g in l9['grids']] == [
+                [0, 10, 20]] + [[0]] * 11
+            assert [p['request_json']['Rows'] for p in l9['grids'][0]['pages']] == [10, 10, 10]
+            assert [(first, size) for index, first, size in fixture.group_queries
+                    if index == 0] == [(0, 10), (0, 100), (10, 10), (20, 10)]
+            original = list(capture.iter_bodies())
+            result = adapter.adapt_corporate_detail(iter(original), fixture.record, corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            assert driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
             assert fixture.unexpected == []
     finally:
         fixture.close()
