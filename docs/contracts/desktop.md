@@ -298,9 +298,13 @@ close waits for these attempts. A persistent write failure or force-close
 can leave the last nonterminal snapshot. Replacing a scope's
 `latest-<scope>.json` pointer is fail-closed: if that replacement fails, the
 writer creates `latest-<scope>.blocked`, and consolidation refuses the stale
-pointer until a later job replaces the pointer and removes the marker. These
-files contain no taxpayer fields, worker messages, or output paths. They are
-separate from receipts, checkpoints, and published outputs.
+pointer until a later job replaces the pointer and removes the marker.
+Terminal retries are ownership-bound: a delayed retry from an older job cannot
+replace a newer job's pointer or remove the newer job's blocked marker. Only
+the owning job may repair its own registration, and a newly started scope job
+may supersede the previous registration. These files contain no taxpayer
+fields, worker messages, or output paths. They are separate from receipts,
+checkpoints, and published outputs.
 
 SPT, MPN, and SPT continuation also update private references keyed by taxpayer,
 tax year, and tool. Consolidation checks the latest referenced task monitor

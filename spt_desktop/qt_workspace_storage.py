@@ -69,6 +69,26 @@ def _replace_json(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def _registration_owner(path):
+    """Return a valid pointer owner, None when absent, or '' when unreadable."""
+    try:
+        with locked_file(path) as stream:
+            raw = stream.read(4097)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return ''
+    if len(raw) > 4096:
+        return ''
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return ''
+    owner = value.get('job_id') if isinstance(value, dict) else None
+    return owner if isinstance(owner, str) and re.fullmatch(
+        r'[A-Za-z0-9_-]{1,64}', owner) else ''
+
+
 def _named_account(account):
     return bool(account.strip()) and '\0' not in account and len(account) <= 256
 
@@ -156,17 +176,28 @@ class TaskProgress:
         self.update('RUNNING', 0)
         if scope is not None and tool in ('spt', 'spt_resume', 'mpn'):
             self._index_binding = (scope[0], scope[1], inventory_job or job_id)
-            self._write_index()
+            self._write_index(takeover=True)
 
-    def _write_index(self):
+    def _write_index(self, *, takeover=False):
         npwp, year, inventory_job = self._index_binding
         path = task_progress_index(self.workspace, npwp, year, 'mpn' if self.tool == 'mpn' else 'spt')
         blocked = path.with_suffix('.blocked')
         try:
             with _private_folder(self.workspace, 'task-progress', create=True) as folder:
+                pointer = folder / path.name
+                marker = folder / blocked.name
+                if not takeover:
+                    marker_owner = _registration_owner(marker)
+                    pointer_owner = _registration_owner(pointer)
+                    if marker_owner not in (None, self.job_id):
+                        return False
+                    if (pointer_owner not in (None, self.job_id)
+                            and marker_owner != self.job_id):
+                        return False
                 _replace_json(folder / path.name,
                               {'job_id': self.job_id, 'inventory_job': inventory_job})
                 (folder / blocked.name).unlink(missing_ok=True)
+            return True
         except (OSError, ValueError) as error:
             self._warn(error)
             try:
@@ -175,6 +206,7 @@ class TaskProgress:
                                   {'schema': 1, 'job_id': self.job_id})
             except (OSError, ValueError) as blocked_error:
                 self._warn(blocked_error)
+        return False
 
     def update(self, status, percent):
         previous = self._last

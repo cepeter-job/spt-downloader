@@ -441,20 +441,18 @@ def _resume_index_rows(stream, npwp, year):
         workbook.close()
 
 
-def _index_path_map(entries, scope):
+def _index_entry_map(entries):
     index = defaultdict(list)
     for entry in entries:
-        if entry.family not in _FAMILIES:
-            continue
-        path = scope / next(iter(workbook_groups({'records': [{
-            'meta': {'Jenis Pajak': entry.family, 'Masa Pajak': entry.period,
-                      'Model SPT': entry.model}}]})))
-        index[path].append(entry)
+        if (entry.family in _FAMILIES and isinstance(entry.period, str)
+                and isinstance(entry.model, str)):
+            index[(entry.family, entry.period, entry.model)].append(entry)
     return index
 
 
-def _validate_consolidation_index(path, index, meta):
-    entries = index.get(path, ())
+def _validate_consolidation_index(index, meta):
+    key = (meta.get('Jenis Pajak'), meta.get('Masa Pajak'), meta.get('Model SPT'))
+    entries = index.get(key, ())
     if entries and (len(entries) != 1 or entries[0].status != 'OK'
                     or not entries[0].matches(meta)):
         raise ValueError('Resume index contradicts the required latest SPT workbook')
@@ -582,7 +580,7 @@ def _hold_required_returns(stack, guard, folder, records, scope, digest, cancell
         path = _consolidation_workbook(folder, name, group[0])
         guard.include(_directories(path.parent))
         record, workbook = _read_consolidation_return(stack, path, group[0], scope, budget, digest)
-        _validate_consolidation_index(path, index, record['meta'])
+        _validate_consolidation_index(index, record['meta'])
         verified.append(record)
         meta = record['meta']
         family = meta['Jenis Pajak']
@@ -613,7 +611,7 @@ def hold_consolidation_sources(workspace, folder, npwp, year, *, expected=None, 
         completed_download_monitor(workspace, npwp, year, 'mpn')
         records, raw = read_consolidation_inventory(stack, workspace, npwp, year, inventory_job)
         resume = stack.enter_context(locked_file(folder / 'resume.xlsx'))
-        index = _index_path_map(_resume_index_rows(resume, npwp, year), folder)
+        index = _index_entry_map(_resume_index_rows(resume, npwp, year))
         resume.seek(0)
         info = folder.stat()
         digest = sha256(json.dumps((str(folder), info.st_dev, info.st_ino)).encode())
