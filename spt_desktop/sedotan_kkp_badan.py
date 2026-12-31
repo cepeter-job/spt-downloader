@@ -118,6 +118,12 @@ def _source_accounts(source):
         for row in range(2, source.max_row + 1):
             code = _four_digits(_value(source, f'A{row}'))
             if code is not None:
+                # _value treats formula/error cells as unavailable. Reject them
+                # here while the raw cell type is still visible; otherwise a
+                # failed formula would project as a true blank and be zeroed.
+                for column in 'CDEFGHJ':
+                    if source[f'{column}{row}'].data_type in ('f', 'e'):
+                        raise ValueError('L1-D amount cells must contain literal values')
                 entries = _get(source, row, 'CDEFGHIJ')
                 if any(value is not None for value in entries):
                     if code in accounts:
@@ -250,19 +256,44 @@ def _review_account_formulas(akun):
             _review_account_leaf(akun, row, detail_rows.get(row))
 
 
+def _formula_optional_zero(cell, wp_row):
+    """Default a blank optional split to zero on a reported account.
+
+    L1-D leaves non-applicable Nonobjek/Final/adjustment cells empty. The leaf
+    formula references that WP cell directly; wrapping a blank as "" makes the
+    strict COUNT gates and parent sums collapse even though the account and its
+    WP totals exist. Keep a numeric source, use zero only for a truly blank
+    source on a reported account, and keep "" for invalid text or a missing
+    account.
+    """
+    if cell.data_type != 'f':
+        return
+    source = cell.value[1:]
+    cell.value = (f'=IF(ISNUMBER({source}),{source},'
+                  f'IF(AND(ISBLANK({source}),ISNUMBER(D{wp_row})),0,""))')
+
+
 def _review_account_leaf(akun, row, detail):
     wp = row + 38
-    for column in 'DEF':
-        _formula_blank(akun[f'{column}{row}'], f'ISNUMBER({column}{wp})')
-    for column in 'HI':
-        _formula_blank(akun[f'{column}{row}'], f'ISNUMBER({column}{detail or wp})')
-    _formula_blank(akun[f'G{row}'], f'COUNT(D{row}:F{row})=3')
-    _formula_blank(akun[f'K{row}'], f'COUNT(G{row}:I{row})=3')
+    _formula_blank(akun[f'D{row}'], f'ISNUMBER(D{wp})')
+    for column in 'EF':
+        _formula_optional_zero(akun[f'{column}{row}'], wp)
     if detail is not None:
-        _formula_blank(akun[f'D{detail}'], f'ISNUMBER(H{wp})')
-        _formula_blank(akun[f'E{detail}'], f'ISNUMBER(I{wp})')
+        # The leaf reads the detail total, not the WP adjustment directly.
+        # Keep that strict so a failed detail guard cannot be masked by zero.
+        _formula_blank(akun[f'H{row}'], f'ISNUMBER(H{detail})')
+        _formula_blank(akun[f'I{row}'], f'ISNUMBER(I{detail})')
+        # Blank base adjustments are zero, while enabled Aset/Jamuan detail
+        # corrections remain in F/G and flow through the detail total.
+        _formula_optional_zero(akun[f'D{detail}'], wp)
+        _formula_optional_zero(akun[f'E{detail}'], wp)
         _formula_blank(akun[f'H{detail}'], f'COUNT(D{detail},F{detail})=2')
         _formula_blank(akun[f'I{detail}'], f'COUNT(E{detail},G{detail})=2')
+    else:
+        for column in 'HI':
+            _formula_optional_zero(akun[f'{column}{row}'], wp)
+    _formula_blank(akun[f'G{row}'], f'COUNT(D{row}:F{row})=3')
+    _formula_blank(akun[f'K{row}'], f'COUNT(G{row}:I{row})=3')
 
 
 def _review_badan_account_links(target):
