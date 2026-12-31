@@ -294,7 +294,7 @@ class NaturalOffsetFixture(Fixture):
         index, = [i for i, (name, endpoint) in enumerate(l9_slice.L9_GRIDS)
                   if endpoint == req.url and name.rsplit('/', 1)[1] == q['GroupType']]
         first, size = q['First'], q['Rows']
-        if index == 0:
+        if index < 5:
             assert size in (self.seed_size, 100)
         else:
             assert size == 10

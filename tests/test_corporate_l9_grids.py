@@ -86,7 +86,7 @@ def test_l9_rows100_pages_keep_contiguous_offsets_and_original_coordinates():
             'Data': [deepcopy(second), deepcopy(second)],
             'TotalRecords': Number('102'), 'Index': None}},
     ]
-    result = project(0, pages=source, total=Number('102'))
+    result = project(0, pages=source, total=Number('102'), page_size=100)
     table = result['table']
     assert table['body_row_count'] == table['source_total'] == 102
     assert len(table['rows']) == 103 and table['footer'] == [['TOTAL', '102', '']]
