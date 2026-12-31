@@ -366,21 +366,6 @@ class _WorkspaceTools:
             layout.addLayout(editors)
         self.upload_panel = None
         self.upload_notice = None
-        if 'upload' in self.actions:
-            upload = _panel('upload')
-            self.upload_panel = upload
-            upload_layout = QHBoxLayout(upload)
-            notice = QVBoxLayout()
-            notice.addWidget(_layout_label('tools.kkp_ews_upload', 'heading'))
-            self.upload_notice = plain_label(copy_text('workspace.upload_notice'))
-            notice.addWidget(self.upload_notice)
-            upload_layout.addLayout(notice, 1)
-            button = action_button('workspace.upload_prepare', self.actions['upload'])
-            button.setToolTip(copy_text('workspace.upload_notice'))
-            button.setAccessibleDescription(copy_text('workspace.upload_notice'))
-            self.editor_buttons['upload'] = button
-            upload_layout.addWidget(button)
-            layout.addWidget(upload)
         layout.addStretch()
         self.columns.addWidget(tools, 2)
 
@@ -403,6 +388,20 @@ class _WorkspaceTools:
         self.copy_path = action_button('workspace.copy_path', self.actions.get('copy_path', self._copy_path))
         actions.addWidget(self.copy_path)
         layout.addLayout(actions)
+        if 'upload' in self.actions:
+            upload = _panel('upload')
+            self.upload_panel = upload
+            upload_layout = QVBoxLayout(upload)
+            upload_layout.setSpacing(6)
+            upload_layout.addWidget(_layout_label('tools.kkp_ews_upload', 'heading'))
+            self.upload_notice = plain_label(copy_text('workspace.upload_notice'))
+            upload_layout.addWidget(self.upload_notice)
+            upload_button = action_button('workspace.upload_prepare', self.actions['upload'])
+            upload_button.setToolTip(copy_text('workspace.upload_notice'))
+            upload_button.setAccessibleDescription(copy_text('workspace.upload_notice'))
+            self.editor_buttons['upload'] = upload_button
+            upload_layout.addWidget(upload_button, alignment=Qt.AlignmentFlag.AlignRight)
+            layout.addWidget(upload)
         layout.addStretch()
         self.columns.addWidget(self.folder_panel, 1)
 
