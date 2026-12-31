@@ -596,6 +596,55 @@ def test_l3b_initialization_proof_separates_rejected_probes():
     assert initialization == [seed, old]
 
 
+def test_live_reset_packet_stays_initialization_dependency():
+    # Live shape: the persistent paginator opens at 50 rows, the UI size change
+    # leaves a 10-row packet at the old offset, then First resets to the 10-row
+    # seed. Both pre-seed reset packets stay explicit dependencies while the
+    # adopted 100-row plan publishes pages.
+    from coretax_corporate import _l3b_initialization_proof
+
+    total = 120
+    seed = _probe_query(0, 10)
+    legacy = _probe_query(50, 50)
+    reset = _probe_query(50, 10)
+    pages = [_probe_query(0, 100), _probe_query(100, 100)]
+    requests = [seed, reset, legacy, *pages]
+    rows = [{'RecordId': f'S{i}'} for i in range(total)]
+    sequences = {
+        json.dumps(seed, sort_keys=True): 4,
+        json.dumps(reset, sort_keys=True): 3,
+        json.dumps(legacy, sort_keys=True): 2,
+        **{json.dumps(query, sort_keys=True): 5 + index
+           for index, query in enumerate(pages)},
+    }
+    proof = _l3b_initialization_proof(
+        requests, sequences, adopted=pages[0],
+        receipts=[{'query': pages[0], 'adopted': True}])
+    assert proof['rejected_probes'] == []
+    assert proof['pagination_initialization'][0] == seed
+    assert {json.dumps(q, sort_keys=True) for q in proof['pagination_initialization']} == {
+        json.dumps(q, sort_keys=True) for q in (seed, legacy, reset)}
+    published, initialization = l3_slice._l3_initialization_partition(
+        requests, proof)
+    assert published == pages
+    assert initialization == proof['pagination_initialization']
+    packets = {
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(legacy)):
+            _probe_packet(2, total=total, rows=50, seed_rows=rows[50:100]),
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(reset)):
+            _probe_packet(3, total=total, rows=10, seed_rows=rows[50:60]),
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed)):
+            _probe_packet(4, total=total, rows=10, seed_rows=rows[:10]),
+    }
+    page_info = [
+        {'offset': 0, 'rows': 100, 'total': total, 'data': rows[:100]},
+        {'offset': 100, 'rows': 100, 'total': total, 'data': rows[100:]},
+    ]
+    receipts = l3_slice._l3_initialization_receipts(
+        initialization, pages, page_info, [{'sequence': 5}, {'sequence': 6}], packets)
+    assert {receipt['sequence'] for receipt in receipts} == {2, 3, 4}
+
+
 def test_l3_initialization_receipts_accept_legacy_packet_with_adopted_plan():
     # Live shape: the persistent paginator's earlier 50-row packet at a high
     # offset precedes the 10-row seed, and the adopted 100-row plan publishes
@@ -649,6 +698,88 @@ def test_l3_initialization_receipts_reject_legacy_packet_after_seed():
     with pytest.raises(_UnsupportedMetadata):
         l3_slice._l3_initialization_receipts(
             [seed, legacy], pages, page_info, [{'sequence': 4}, {'sequence': 5}], packets)
+
+
+@pytest.mark.parametrize('page_sequences,accepted', [
+    ([4, 5], True),
+    ([4, 2], False),
+])
+def test_l3_initialization_receipts_require_seed_before_every_adopted_page(
+        page_sequences, accepted):
+    # The replay/adaptation boundary compares the seed with the earliest
+    # adopted page, not only the offset-zero page. A retained tail page observed
+    # before the seed is not a fresh API read.
+    total = 120
+    seed = _probe_query(0, 10)
+    pages = [_probe_query(0, 100), _probe_query(100, 100)]
+    rows = [{'RecordId': f'S{i}'} for i in range(total)]
+    packets = {
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(seed)):
+            _probe_packet(3, total=total, rows=10, seed_rows=rows[:10]),
+    }
+    page_info = [
+        {'offset': 0, 'rows': 100, 'total': total, 'data': rows[:100]},
+        {'offset': 100, 'rows': 100, 'total': total, 'data': rows[100:]},
+    ]
+    page_sources = [{'sequence': sequence} for sequence in page_sequences]
+    if accepted:
+        receipts = l3_slice._l3_initialization_receipts(
+            [seed], pages, page_info, page_sources, packets)
+        assert [receipt['sequence'] for receipt in receipts] == [3]
+    else:
+        with pytest.raises(_UnsupportedMetadata):
+            l3_slice._l3_initialization_receipts(
+                [seed], pages, page_info, page_sources, packets)
+
+
+def test_l3_initialization_receipts_keep_legacy_reverse_page_order_exempt():
+    # Historical Rows=10 reverse traversal has no adopted seed; legacy
+    # initialization packets remain bounded by the offset-zero page as before.
+    total = 120
+    old = _probe_query(50, 50)
+    seed = _probe_query(0, 10)
+    pages = [_probe_query(offset, 10) for offset in range(0, total, 10)]
+    rows = [{'RecordId': f'S{i}'} for i in range(total)]
+    packets = {
+        (CORPORATE_L3_GRID_URL, _corporate_request_key(old)):
+            _probe_packet(5, total=total, rows=50, seed_rows=rows[50:100]),
+    }
+    page_info = [
+        {'offset': offset, 'rows': 10, 'total': total,
+         'data': rows[offset:offset + 10]}
+        for offset in range(0, total, 10)
+    ]
+    page_sources = [{'sequence': 3}] * len(page_info)
+    page_sources[0] = {'sequence': 8}
+    receipts = l3_slice._l3_initialization_receipts(
+        [old], pages, page_info, page_sources, packets)
+    assert [receipt['sequence'] for receipt in receipts] == [5]
+
+
+@pytest.mark.parametrize('page_sequences,accepted', [
+    ([4, 5], True),
+    ([4, 2], False),
+])
+def test_saved_contract_initialization_receipts_require_seed_before_every_page(
+        page_sequences, accepted):
+    seed = _probe_query(0, 10)
+    digest = l3_slice._corporate_contract_digest(seed)
+    receipts = [{'sequence': 3, 'query_digest': digest}]
+    pages = [{'sequence': sequence} for sequence in page_sequences]
+    bound_calls = []
+
+    def bound(sequence, url, query_digest):
+        bound_calls.append(sequence)
+        return sequence == 3 and query_digest == digest
+
+    result = l3_slice._l3_initialization_receipts_valid(
+        [seed], receipts, contract={'pagination_initialization': receipts},
+        pages=pages, bound=bound)
+    assert result is accepted
+    if accepted:
+        assert bound_calls == [3]
+    else:
+        assert bound_calls == []
 
 
 def _probe_query(first=0, rows=100, **over):

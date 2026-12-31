@@ -6,6 +6,7 @@ import pytest
 import coretax
 import coretax_browser as driver
 import coretax_corporate
+import coretax_corporate_projection_l3 as l3_slice
 import coretax_l3b_native as pilot
 from coretax_json import JsonSafetyError, _UnsupportedMetadata, adapt_corporate_detail
 from coretax_json_capture import DetailJsonCapture, _l3b_guard_check, checkpoint_bodies
@@ -1063,6 +1064,57 @@ def test_post_seed_legacy_packet_fails_adapter_and_checkpoint_validation(
                 legacy_receipt['sequence'], seed_receipt['sequence'])
             seed_receipt['sequence'], legacy_receipt['sequence'] = (
                 seed_event['sequence'], legacy_event['sequence'])
+            assert not driver._reviewed_corporate_field_contracts_complete(
+                forms=forms, decoded=result)
+    finally:
+        fixture.close()
+
+
+def test_seed_must_precede_every_adopted_page_in_saved_contract(
+        browser, monkeypatch, tmp_path):
+    # Saved contract replay must compare the seed with the earliest adopted
+    # page, not only the offset-zero page. Keep all other bindings intact and
+    # move the seed and offset-zero page after a retained tail page.
+    fixture = ApiFixture(browser, monkeypatch, 'ok', total=120)
+    try:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                               corpus.SCOPE, tmp_path, l3b_api_first=True) as capture:
+            page = open_selected(fixture, capture)
+            fixture.prepare(page)
+            forms = coretax_corporate.observe_forms(
+                page, fixture.record, corpus.SCOPE, capture,
+                approved_digest=fixture.pins[ASSET])
+            manifest = capture.drain()
+            assert forms is not None and manifest['complete'], manifest.get('reasons')
+            result = adapt_corporate_detail(iter(capture.iter_bodies()), fixture.record,
+                                            corpus.SCOPE, forms)
+            assert result['eligible'] and result['coverage']['complete'], result['reason']
+            assert driver._reviewed_corporate_field_contracts_complete(
+                forms=forms, decoded=result)
+            contract = result['provenance']['field_contracts']['L3']
+            assert len(contract['pages']) == 2
+            report = next(item for item in result['provenance']['projections']
+                          if item['form'] == 'L3')
+            events = result['provenance']['events']
+            receipt = contract['pagination_initialization'][0]
+            seed_event = next(event for event in events
+                              if event['sequence'] == receipt['sequence'])
+            old_page_zero = contract['pages'][0]['sequence']
+            page_zero_event = next(event for event in events
+                                   if event['sequence'] == old_page_zero)
+            latest = max([event['sequence'] for event in events]
+                         + [page['sequence'] for page in contract['pages']])
+            new_seed, new_page_zero = latest + 10, latest + 11
+            seed_event['sequence'] = new_seed
+            receipt['sequence'] = new_seed
+            page_zero_event['sequence'] = new_page_zero
+            contract['pages'][0]['sequence'] = new_page_zero
+            count = contract['ledger'][0]['count']
+            for entry in report['values'][:count]:
+                if entry.get('response_sequence') == old_page_zero:
+                    entry['response_sequence'] = new_page_zero
+            contract['ledger'][0]['digest'] = l3_slice._l3_stream_digest(
+                report['values'][:count])
             assert not driver._reviewed_corporate_field_contracts_complete(
                 forms=forms, decoded=result)
     finally:

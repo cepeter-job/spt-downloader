@@ -24,7 +24,7 @@ pagination_initialization binding and replay receipt. It must precede
 seed and reconcile exact typed row values and total against new
 canonical 10-row partition at original offset. Never publish
 as extra page. When a larger probe plan is adopted (100 or 50 rows), the
-seed and any pre-seed legacy noncanonical packet stay explicit
+seed and any pre-seed legacy packet (including a reset read at another size or offset) stay explicit
 initialization dependencies with own receipts; only the uniform adopted
 plan pages publish. A noncanonical packet observed after the seed without
 a rejected-probe receipt stays fail-closed. Adapter validation and

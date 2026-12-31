@@ -1406,12 +1406,16 @@ def _l3b_initialization_proof(requests, sequences, adopted=None, receipts=None):
     if adopted_key is not None and any(json.dumps(q, sort_keys=True) == adopted_key for q in non10):
         size = adopted_query['Rows']
         pages = sorted((q for q in non10 if q.get('Rows') == size), key=lambda q: q.get('First'))
+        page_keys = {json.dumps(q, sort_keys=True) for q in pages}
         rejected_keys = {json.dumps(q, sort_keys=True) for q in rejected}
-        others = [q for q in non10 if q.get('Rows') != size
-                  and json.dumps(q, sort_keys=True) not in rejected_keys]
-        # Only noncanonical packets observed before the seed are legacy
-        # initialization dependencies; any later unreceipted packet stays
-        # fail-closed through the legacy shape below.
+        seed_key = json.dumps(seed, sort_keys=True)
+        others = [q for q in requests
+                  if json.dumps(q, sort_keys=True) not in rejected_keys
+                  and json.dumps(q, sort_keys=True) not in page_keys
+                  and json.dumps(q, sort_keys=True) != seed_key]
+        # Only packets observed before the seed are legacy initialization
+        # dependencies; any later unreceipted packet stays fail-closed
+        # through the legacy shape below.
         legacy = [q for q in others if seq(q) < seed_sequence]
         if (all(type(q.get('First')) is int and q['First'] == index * size
                 for index, q in enumerate(pages))

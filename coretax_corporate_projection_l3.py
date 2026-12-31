@@ -390,18 +390,23 @@ def _l3_initialization_partition(requests, proof):
                 and json.dumps(q, sort_keys=True) not in rejected_keys], non10
     # Adopted probe plan: the observer proved one uniform 100/50 page sequence
     # read strictly after the single verified 10-row seed; the seed and any
-    # earlier legacy noncanonical packet stay explicit dependencies and the
+    # earlier legacy packet stay explicit dependencies and the
     # probe pages publish. Rejected probes stay negative evidence in the
     # projection, never pages or dependencies.
-    pages = [q for q in non10 if json.dumps(q, sort_keys=True) not in init_keys]
-    if (initialization and initialization[0].get('Rows') == 10
-            and initialization[0].get('First') == 0
-            and all(q.get('Rows') != 10 for q in initialization[1:])
+    pages = [q for q in requests if json.dumps(q, sort_keys=True) not in init_keys
+             and json.dumps(q, sort_keys=True) not in rejected_keys]
+    if (initialization and _l3_seed_query(initialization[0])
+            and all(not _l3_seed_query(q) for q in initialization[1:])
             and len({q.get('Rows') for q in pages}) == 1
             and all(q.get('Rows') in (100, 50) and type(q.get('First')) is int
                     and q['First'] >= 0 and q['First'] % q['Rows'] == 0 for q in pages)):
         return sorted(pages, key=lambda q: q['First']), initialization
     raise _UnsupportedMetadata('unbound_corporate_l3_pagination_initialization')
+
+
+def _l3_seed_query(query):
+    return (isinstance(query, dict) and query.get('Rows') == 10
+            and query.get('First') == 0)
 
 
 def _l3_initialization_sequence_order(initialization, sequences, page_sequence):
@@ -413,8 +418,7 @@ def _l3_initialization_sequence_order(initialization, sequences, page_sequence):
            for sequence in sequences):
         return False
     seeds = [index for index, query in enumerate(initialization)
-             if isinstance(query, dict) and query.get('Rows') == 10
-             and query.get('First') == 0]
+             if _l3_seed_query(query)]
     if not seeds:
         return True
     if seeds != [0]:
@@ -423,23 +427,47 @@ def _l3_initialization_sequence_order(initialization, sequences, page_sequence):
     return all(sequence < seed_sequence for sequence in sequences[1:])
 
 
+def _l3_initialization_page_limit(initialization, page_sequences):
+    if (not isinstance(page_sequences, list) or not page_sequences
+            or any(type(sequence) is not int or sequence <= 0
+                   for sequence in page_sequences)):
+        return None
+    if any(_l3_seed_query(query) for query in initialization):
+        return min(page_sequences)
+    return page_sequences[0]
+
+
+def _l3_initialization_pages_limit(initialization, pages):
+    if not isinstance(pages, list) or not pages:
+        return None
+    sequences = []
+    for page in pages:
+        if not isinstance(page, dict):
+            return None
+        sequences.append(page.get('sequence'))
+    return _l3_initialization_page_limit(initialization, sequences)
+
+
 def _l3_initialization_receipts_valid(initialization, receipts, *, contract,
-                                      page_sequence, bound):
+                                      pages, bound):
     """Validate saved receipts and their pre-seed/adopted-page boundary."""
     if (not isinstance(receipts, list) or len(receipts) != len(initialization)
             or 'pagination_initialization' in contract and not receipts):
+        return False
+    page_limit = _l3_initialization_pages_limit(initialization, pages)
+    if page_limit is None:
         return False
     sequences = []
     for receipt, query in zip(receipts, initialization, strict=True):
         if (not isinstance(receipt, dict) or set(receipt) != {'sequence', 'query_digest'}
                 or receipt['query_digest'] != _corporate_contract_digest(query)
                 or type(receipt['sequence']) is not int
-                or receipt['sequence'] >= page_sequence
+                or receipt['sequence'] >= page_limit
                 or not bound(receipt['sequence'], CORPORATE_L3_GRID_URL,
                              receipt['query_digest'])):
             return False
         sequences.append(receipt['sequence'])
-    return _l3_initialization_sequence_order(initialization, sequences, page_sequence)
+    return _l3_initialization_sequence_order(initialization, sequences, page_limit)
 
 
 def _l3_check_initialization_rows(rows, size, offset, total, pages, canonical_size):
@@ -474,7 +502,8 @@ def _l3_initialization_receipts(initialization, requests, pages, page_sources, a
         packet = auxiliary_packets.get((CORPORATE_L3_GRID_URL, _corporate_request_key(query)))
         source = packet['payload'] if packet is not None else None
         if (not _active_grid_payload(source) or _corporate_integer(source['TotalRecords']) != total
-                or packet['event']['sequence'] >= page_sources[0]['sequence']):
+                or type(packet['event'].get('sequence')) is not int
+                or packet['event']['sequence'] <= 0):
             raise _UnsupportedMetadata('unverified_corporate_l3_initialization_packet')
         rows = source['Data']
         if rows is None and total == 0:
@@ -483,9 +512,11 @@ def _l3_initialization_receipts(initialization, requests, pages, page_sources, a
             rows, size, offset, total, pages, canonical_size)
         receipts.append({'sequence': packet['event']['sequence'],
                          'query_digest': _corporate_contract_digest(query)})
-    if not _l3_initialization_sequence_order(
+    page_limit = _l3_initialization_page_limit(
+        initialization, [source['sequence'] for source in page_sources])
+    if page_limit is None or not _l3_initialization_sequence_order(
             initialization, [receipt['sequence'] for receipt in receipts],
-            page_sources[0]['sequence']):
+            page_limit):
         raise _UnsupportedMetadata('unverified_corporate_l3_initialization_packet')
     return receipts
 
@@ -747,7 +778,7 @@ def l3_projection_complete(section, report, contract, coverage, events, binding,
         receipts = contract.get('pagination_initialization', [])
         if not _l3_initialization_receipts_valid(
                 initialization, receipts, contract=contract,
-                page_sequence=pages[0]['sequence'], bound=bound):
+                pages=pages, bound=bound):
             return False
         cursor = 0
         page_size = requests[0].get('Rows')
