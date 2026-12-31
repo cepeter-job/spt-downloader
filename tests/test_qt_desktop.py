@@ -1441,6 +1441,77 @@ def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch
         window.close()
 
 
+@pytest.mark.parametrize('remove_login', [False, True])
+def test_qt_completed_resume_clears_when_saved_login_changes(qt, tmp_path, monkeypatch, remove_login):
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop import qt_app, qt_settings
+    from spt_desktop.desktop_preferences import save_preferences
+
+    class Controller:
+        active = False
+        operation = 'export'
+        job_id = None
+
+        def __init__(self, _workspace, _callback):
+            pass
+
+        def start_resume(self, *_args, **_kwargs):
+            self.job_id = 'synthetic-resumed'
+            self.active = True
+            return self.job_id
+
+        def close(self):
+            self.active = False
+
+    npwp = '0000000000000002'
+    folder = tmp_path / npwp / '2025'
+    save_preferences(tmp_path, {'identifier': 'synthetic-original'})
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'save_login', lambda *_: None)
+    monkeypatch.setattr(qt_settings, 'delete_login', lambda *_: None)
+    monkeypatch.setattr(qt_settings, 'delete_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_app, 'read_workspace_results', lambda *_: (
+        {'folder': str(folder), 'proof': 'synthetic', 'spt': 'receipt', 'receipts': ['resume.xlsx']}, 'storage',
+    ))
+    window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    try:
+        window._finish_cases({'partial': False, 'rows': [[npwp, 'Synthetic case', '2025', 'SYN-A', 'Audit']]},
+                             'complete')
+        window.case_picker.setCurrentIndex(0)
+        window._start_resume({'job_id': 'synthetic-checkpoint', 'npwp': npwp, 'year': '2025',
+                              'source_identity': {'selection_sha256': 'a' * 64}})
+        window.controller.active = False
+        window.on_event({'type': 'terminal', 'job_id': window.controller.job_id, 'status': 'COMPLETE',
+                         'percent': 100, 'output': str(folder)})
+        window._results_future[1].result(timeout=5)
+        window._poll_results()
+        assert not window.resume_scope.isHidden()
+        assert npwp in window.resume_scope.text()
+        assert window.open_button.isEnabled() and window.copy_path.isEnabled()
+
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        if remove_login:
+            dialog.delete_login_button.click()
+            dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+        else:
+            dialog.identifier.setText('synthetic-replacement')
+            dialog.password.setText('synthetic-password')
+            dialog.save_button.click()
+
+        assert window.preferences['identifier'] == ('' if remove_login else 'synthetic-replacement')
+        assert window.selection.scope is None
+        assert window.resume_scope.isHidden() and window.resume_scope.text() == ''
+        assert not window.open_button.isEnabled() and not window.copy_path.isEnabled()
+        assert window.result_receipts.count() == 0
+        assert window.state.job_id is None
+        assert window.state.terminal_status is None
+    finally:
+        window.close()
+
+
 @pytest.mark.parametrize('outcome', ['accept', 'decline', 'drift', 'unattested', 'cancelled'])
 def test_partial_resume_requires_matching_origin_and_explicit_confirmation(qt, tmp_path, monkeypatch, outcome):
     from PySide6.QtCore import Qt

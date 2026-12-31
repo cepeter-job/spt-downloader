@@ -209,6 +209,17 @@ class _WorkspaceScope:
         self._refresh_results()
         self._render_job(self.status.text())
 
+    def _clear_scope(self):
+        clear_case_cache(self.workspace)
+        self.selection = self.selection.account_changed()
+        self._cancel_resume_scan()
+        self._resume_origin = None
+        self._resuming = False
+        self.state = ExportState()
+        self._finish_cases(None, 'idle')
+
+
+class _WorkspaceDialogs:
     def _show_settings(self):
         if self.controller.active or self._tool_dialog is not None or self._closing:
             return
@@ -228,11 +239,6 @@ class _WorkspaceScope:
 
         dialog.finished.connect(finished)
         dialog.open()
-
-    def _clear_scope(self):
-        clear_case_cache(self.workspace)
-        self.selection = self.selection.account_changed()
-        self._finish_cases(None, 'idle')
 
     def _show_consolidation(self):
         if (not self.tool_buttons['consolidation'].isEnabled() or self._tool_dialog is not None
@@ -899,7 +905,7 @@ class _WorkspaceJobs:
             dialog.deleteLater()
 
 
-class QtWorkspaceApp(_WorkspaceScope, _GeneratorDialogs, _GeneratorJobs, _WorkspaceDownloads,
+class QtWorkspaceApp(_WorkspaceScope, _WorkspaceDialogs, _GeneratorDialogs, _GeneratorJobs, _WorkspaceDownloads,
                       _WorkspaceResume, _WorkspaceJobs, WorkspaceWindow):
     def _resume_matches_selection(self):
         scope = self.selection.scope

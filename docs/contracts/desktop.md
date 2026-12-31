@@ -129,7 +129,8 @@ Qt identifies the resumed taxpayer and year beside progress and terminal
 status without changing the selected case. Folder actions for a resumed
 result require a matching verified workspace selection and a fresh receipt
 check. Selecting another case explicitly returns the result panel to that
-case's workspace.
+case's workspace. Changing or removing the saved login clears the old job
+status, resume label, and folder actions before the workspace returns to idle.
 
 Audit Program Generator opens a nontransient Tk window for local drafts. The
 editor validates the Case Flow link and saves/opens version-1 JSON files. The
