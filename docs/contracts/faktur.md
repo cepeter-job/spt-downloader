@@ -75,6 +75,22 @@ before suppressing public invoice/detail CSV copies for COMPLETE captures.
 Always publish audit CSV. PARTIAL jobs keep verified CSVs eligible for
 publication, including on workbook failure.
 Audit-only destinations receive no workbook.
+
+## Offline coverage receipt
+
+After publication, the worker verifies `Audit_Faktur.csv` and
+`Faktur Gabungan.xlsx` with the offline receipt reader and writes the `faktur`
+section of the private `scope-coverage-<NPWP>-<YEAR>.json` manifest. The audit
+must have the exact eight-column header and 24 unique month/role rows. Complete
+means every row is `LENGKAP` or `KOSONG`; a complete audit also requires the
+combined workbook. The workbook check enforces sheet order
+`Faktur Pembelian`, `Faktur Penjualan`, the fixed six source headers, bounded
+source filenames, and year/month/role consistency. Manifest digests bind the
+verified published bytes; the manifest itself is not proof. KKP Konsolidasi
+requires a complete Faktur receipt and matching manifest section. Faktur
+checkpoints remain resume-only evidence and are not this published-output
+receipt.
+
 Never guess opaque download arguments, probe alternate endpoints, or treat
 unknown table as empty. Empty claim requires verified control-free
 `tidak ada data` cell or reviewed explicit list of other periods with unique

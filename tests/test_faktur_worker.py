@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime
+import csv
 import hashlib
 import io
 import json
@@ -15,7 +16,7 @@ from playwright.sync_api import Error as BrowserError
 
 from coretax_browser import CaptureCancelled
 from coretax_exporter import export_workbook
-from spt_desktop import controller, faktur, faktur_checkpoint, worker
+from spt_desktop import controller, faktur, faktur_checkpoint, worker, workspace_inventory
 from spt_desktop import faktur_excel
 from spt_desktop.faktur import FakturIncomplete, _validate_csv
 from spt_desktop.faktur_checkpoint import open_checkpoint
@@ -123,6 +124,10 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
     monkeypatch.setattr(worker, 'open_faktur', open_portal)
     monkeypatch.setattr(worker, 'capture_faktur', capture)
     monkeypatch.setattr(worker, 'downloads_folder', after_cleanup)
+    coverage_calls = []
+    monkeypatch.setattr(
+        workspace_inventory, 'remember_faktur_coverage',
+        lambda *args: coverage_calls.append(args))
     events = []
 
     assert worker.run_faktur(NPWP, '2025', root, JOB, 'msedge', events.append, lambda: False, headless=complete) == code
@@ -148,6 +153,52 @@ def test_invoice_worker_publishes_verified_bytes_after_owned_cleanup(
         ('progress', 'publish'), ('terminal', 'finished'),
     ]
     assert (events[-1]['status'], events[-1]['percent'], events[-1]['output']) == (status, percent, str(published))
+    assert len(coverage_calls) == 1
+    assert coverage_calls[0][4] == JOB
+
+
+def test_faktur_worker_writes_manifest_after_verified_publication(
+        tmp_path, monkeypatch, owned_browser):
+    root = tmp_path / 'workspace'
+    downloads = tmp_path / 'Downloads'
+    audit_buffer = io.StringIO()
+    writer = csv.writer(audit_buffer)
+    writer.writerow(('NPWP', 'Tahun', 'Masa', 'Peran', 'Status',
+                     'Faktur', 'Detil Objek Faktur', 'Keterangan'))
+    for month in range(1, 13):
+        for role in ('Penjual', 'Pembeli'):
+            writer.writerow((NPWP, 2025, f'{month:02d}', role, 'KOSONG', '', '', ''))
+    audit_bytes = audit_buffer.getvalue().encode('utf-8-sig')
+    audit_digest = hashlib.sha256(audit_bytes).hexdigest()
+
+    def open_portal(page, login_required, check_cancel, *, headless):
+        check_cancel()
+        login_required()
+
+    def capture(page, destination, npwp, year, on_progress, check_cancel):
+        check_cancel()
+        (destination / AUDIT).write_bytes(audit_bytes)
+        return True, {AUDIT: audit_digest}, 'SYNTHETIC'
+
+    monkeypatch.setattr(worker, 'open_faktur', open_portal)
+    monkeypatch.setattr(worker, 'capture_faktur', capture)
+    monkeypatch.setattr(worker, 'downloads_folder', lambda: downloads)
+    events = []
+
+    assert worker.run_faktur(
+        NPWP, '2025', root, JOB, 'msedge', events.append, lambda: False, headless=True) == 0
+
+    published = standalone_folder(downloads, root / 'jobs' / JOB / 'faktur')
+    manifest_path = root / f'scope-coverage-{NPWP}-2025.json'
+    coverage = json.loads(manifest_path.read_text(encoding='utf-8'))
+    section = coverage['tools']['faktur']
+    assert section['state'] == 'complete'
+    assert section['audit_complete'] is True
+    assert section['month_role_rows'] == 24
+    assert section['audit']['sha256'] == hashlib.sha256(
+        (published / AUDIT).read_bytes()).hexdigest()
+    assert section['workbook']['sha256'] == hashlib.sha256(
+        (published / FAKTUR_WORKBOOK_NAME).read_bytes()).hexdigest()
 
 
 @pytest.mark.parametrize(('mode', 'skipped'), [

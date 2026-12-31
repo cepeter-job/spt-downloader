@@ -139,7 +139,7 @@ def _validate_data_row(values, sheet_role, year):
             raise FakturReceiptError('Faktur workbook source filename scope contradicts its row')
 
 
-def _verify_workbook(path, year):
+def _verify_workbook(path, year, audit_complete):
     try:
         with locked_file(path) as stream:
             check_package(stream)
@@ -166,10 +166,13 @@ def _verify_workbook(path, year):
                         raise FakturReceiptError('Faktur workbook fixed header is invalid')
                     if len(header_values) != len(set(header_values)):
                         raise FakturReceiptError('Faktur workbook header contains duplicates')
-                    if len(header_values) > 6 and (
-                            'TAX_INVOICE_NUMBER' not in header_values
-                            or 'NO_FAKTUR' not in header_values):
-                        raise FakturReceiptError('Faktur workbook join key is missing')
+                    if len(header_values) > 6:
+                        join_keys = {'TAX_INVOICE_NUMBER', 'NO_FAKTUR'}
+                        present = join_keys.intersection(header_values)
+                        if audit_complete and present != join_keys:
+                            raise FakturReceiptError('Complete Faktur workbook is missing a join key')
+                        if not audit_complete and not present:
+                            raise FakturReceiptError('Faktur workbook join key is missing')
                     for row in rows:
                         _validate_data_row(row, role, year)
             finally:
@@ -183,7 +186,10 @@ def _verify_workbook(path, year):
 def verify_faktur_folder(faktur_folder, npwp, year):
     folder = Path(faktur_folder)
     year_text = str(year)
-    complete_rows, empty_rows, partial_rows = _read_audit(folder, npwp, year_text)
+    try:
+        complete_rows, empty_rows, partial_rows = _read_audit(folder, npwp, year_text)
+    except csv.Error as error:
+        raise FakturReceiptError('Faktur audit CSV is malformed') from error
     audit_path = folder / FAKTUR_AUDIT_NAME
     audit_digest = _sha256(audit_path)
     audit_bytes = audit_path.stat().st_size
@@ -192,7 +198,7 @@ def verify_faktur_folder(faktur_folder, npwp, year):
     workbook_digest = None
     workbook_bytes = None
     if workbook_path.exists():
-        _verify_workbook(workbook_path, year_text)
+        _verify_workbook(workbook_path, year_text, partial_rows == 0)
         workbook_digest = _sha256(workbook_path)
         workbook_bytes = workbook_path.stat().st_size
     elif partial_rows == 0:

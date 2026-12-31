@@ -1,3 +1,4 @@
+import csv
 import json
 import os
 
@@ -35,6 +36,29 @@ def write_resume(path, *, basis='Masa/Tahun Pajak', year=YEAR):
         audit.cell(3, column, value)
     book.save(path)
     book.close()
+
+
+def write_complete_faktur(folder, *, note=''):
+    faktur = folder / 'Detail Faktur'
+    faktur.mkdir(parents=True, exist_ok=True)
+    with (faktur / 'Audit_Faktur.csv').open('w', encoding='utf-8-sig', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(('NPWP', 'Tahun', 'Masa', 'Peran', 'Status',
+                         'Faktur', 'Detil Objek Faktur', 'Keterangan'))
+        for month in range(1, 13):
+            for role in ('Penjual', 'Pembeli'):
+                writer.writerow((NPWP, YEAR, f'{month:02d}', role, 'KOSONG', '', '', note))
+    book = Workbook()
+    purchase = book.active
+    purchase.title = 'Faktur Pembelian'
+    sales = book.create_sheet('Faktur Penjualan')
+    for sheet in (purchase, sales):
+        sheet.append([sheet.title])
+        sheet.append(('Tahun', 'Masa', 'Peran', 'Status pencocokan',
+                      'CSV Faktur', 'CSV Detil Faktur'))
+    book.save(faktur / 'Faktur Gabungan.xlsx')
+    book.close()
+    return faktur
 
 
 @pytest.mark.parametrize('replace_storage', [False, True], ids=['pinned-root', 'replaced-root'])
@@ -83,7 +107,8 @@ def test_owned_reader_accepts_results_only_from_its_pinned_storage(tmp_path, mon
         proof = evidence.pop('proof')
         assert evidence == {'folder': str(folder), 'spt': 'receipt',
                             'mpn': 'missing', 'faktur': 'missing', 'kkp_ews': 'missing',
-                            'receipts': ['resume.xlsx'], 'consolidation': None}
+                            'receipts': ['resume.xlsx'], 'consolidation': None,
+                            'blockers': ['mpn_missing', 'faktur_missing']}
         assert len(proof) == 64
 
 
@@ -94,6 +119,187 @@ def test_empty_folders_do_not_verify_outputs(scope):
     assert results.folder is None
     assert results.spt == results.mpn == 'missing'
     assert results.faktur == results.kkp_ews == 'unverified'
+
+
+def test_controller_validates_faktur_status_and_blockers():
+    from spt_desktop import controller
+
+    base = {
+        'folder': None, 'proof': None, 'spt': 'missing', 'mpn': 'missing',
+        'faktur': 'missing', 'kkp_ews': 'missing', 'receipts': [],
+        'consolidation': None, 'blockers': [],
+    }
+    controller._validate_workspace_results(dict(base))
+
+    faktur_only = {
+        **base,
+        'folder': r'C:\Synthetic\0000000000000001 - WP\2025',
+        'proof': 'c' * 64,
+        'faktur': 'complete',
+        'receipts': [
+            'Detail Faktur/Audit_Faktur.csv',
+            'Detail Faktur/Faktur Gabungan.xlsx',
+        ],
+        'blockers': ['spt_receipt_missing', 'mpn_missing'],
+    }
+    controller._validate_workspace_results(faktur_only)
+    controller._validate_workspace_results({
+        **faktur_only,
+        'faktur': 'partial',
+        'receipts': ['Detail Faktur/Audit_Faktur.csv'],
+        'blockers': ['spt_receipt_missing', 'mpn_missing', 'faktur_audit_incomplete'],
+    })
+
+    with pytest.raises(ValueError):
+        controller._validate_workspace_results({**base, 'faktur': 'receipt'})
+    with pytest.raises(ValueError):
+        controller._validate_workspace_results({**base, 'blockers': ['not-a-code']})
+    with pytest.raises(ValueError):
+        controller._validate_workspace_results(
+            {**base, 'blockers': ['faktur_missing', 'faktur_missing']})
+
+    ready = {
+        **base, 'folder': r'C:\Synthetic\0000000000000001 - WP\2025',
+        'proof': 'a' * 64, 'spt': 'receipt', 'mpn': 'complete', 'faktur': 'complete',
+        'receipts': ['resume.xlsx', 'MPN_2025.xlsx',
+                     'Detail Faktur/Audit_Faktur.csv',
+                     'Detail Faktur/Faktur Gabungan.xlsx'],
+    }
+    controller._validate_workspace_results({**ready, 'consolidation': 'b' * 64})
+    with pytest.raises(ValueError):
+        controller._validate_workspace_results(
+            {**ready, 'consolidation': 'b' * 64, 'blockers': ['faktur_missing']})
+
+
+def test_old_spt_v1_coverage_is_not_read_as_v2_scope_coverage(tmp_path):
+    old = tmp_path / f'spt-coverage-{NPWP}-{YEAR}.json'
+    old.write_text(json.dumps({
+        'version': 1, 'scope': [NPWP, str(YEAR), 'period'],
+        'job_id': 'old-job', 'required': [],
+    }), encoding='utf-8')
+    assert inventory.scope_coverage.read_scope_coverage(tmp_path, NPWP, YEAR) is None
+
+
+def _gate_record():
+    return {
+        'record_id': 'jan-normal',
+        'meta': {
+            'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal',
+            'Jenis Surat Pemberitahuan Pajak': 'SPT Masa PPN',
+            'Nomor Bukti Penerimaan': 'normal-receipt',
+            'Tanggal Submit SPT': '01-01-2025',
+        },
+    }
+
+
+def _write_gate_return(scope, record):
+    from coretax_exporter import workbook_groups, workbook_proof, workbook_sheet_titles
+
+    proof_record = {**record, 'capture_complete': True, 'sections': [{'name': 'Synthetic'}]}
+    path = scope / next(iter(workbook_groups({'records': [proof_record]})))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    book = Workbook()
+    book.active.title = workbook_sheet_titles([proof_record], presentation=False)[0][0]
+    run = {
+        'npwp': NPWP, 'year': YEAR, 'year_basis': 'period', 'complete': True,
+        'records': [proof_record],
+    }
+    book.properties.identifier = json.dumps(workbook_proof(run, presentation=False))
+    book.save(path)
+    book.close()
+    return path
+
+
+def _build_gate_scope(tmp_path, *, spt_coverage=True, mpn_coverage=True,
+                      faktur_files=True, faktur_coverage=True):
+    from coretax_mpn_export import export_mpn_workbook
+    from test_mpn_publication import mpn_run
+
+    scope = tmp_path / f'{NPWP} - Synthetic WP' / str(YEAR)
+    scope.mkdir(parents=True)
+    write_resume(scope / 'resume.xlsx')
+    record = _gate_record()
+    _write_gate_return(scope, record)
+
+    payments = mpn_run()
+    mpn_path = scope / f'MPN_{YEAR}.xlsx'
+    export_mpn_workbook(payments, mpn_path)
+
+    run = {
+        'npwp': NPWP, 'year': YEAR, 'year_basis': 'period',
+        'inventory_complete': True, 'records': [record],
+    }
+    if spt_coverage:
+        inventory.remember_consolidation_inventory(tmp_path, run, 'spt-job', lambda: None)
+    if mpn_coverage:
+        inventory.remember_mpn_coverage(tmp_path, scope, NPWP, YEAR, 'mpn-job', lambda: None)
+    if faktur_files:
+        write_complete_faktur(scope)
+    if faktur_files and faktur_coverage:
+        inventory.remember_faktur_coverage(
+            tmp_path, scope / 'Detail Faktur', NPWP, YEAR, 'faktur-job', lambda: None)
+    return {'scope': scope, 'run': run, 'payments': payments, 'mpn_path': mpn_path}
+
+
+def _assert_gate_code(tmp_path, scope, code):
+    from spt_desktop import sedotan_kkp
+
+    result = inventory.inspect_workspace(tmp_path, NPWP, YEAR, workspace=tmp_path)
+    assert result.consolidation is None
+    assert code in result.blockers
+    with pytest.raises(sedotan_kkp.ConsolidationGateError) as caught:
+        with sedotan_kkp.hold_consolidation_sources(tmp_path, scope, NPWP, YEAR):
+            pass
+    assert caught.value.code == code
+
+
+def test_gate_missing_faktur_returns_fixed_code(tmp_path, monkeypatch):
+    from spt_desktop import sedotan_kkp
+
+    monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
+    env = _build_gate_scope(tmp_path, faktur_files=False)
+    _assert_gate_code(tmp_path, env['scope'], 'faktur_missing')
+
+
+def test_gate_faktur_manifest_missing_returns_fixed_code(tmp_path, monkeypatch):
+    from spt_desktop import sedotan_kkp
+
+    monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
+    env = _build_gate_scope(tmp_path, faktur_coverage=False)
+    _assert_gate_code(tmp_path, env['scope'], 'faktur_coverage_missing')
+
+
+def test_gate_faktur_digest_mismatch_returns_fixed_code(tmp_path, monkeypatch):
+    from spt_desktop import sedotan_kkp
+
+    monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
+    env = _build_gate_scope(tmp_path)
+    write_complete_faktur(env['scope'], note='changed after coverage')
+    _assert_gate_code(tmp_path, env['scope'], 'faktur_coverage_digest_mismatch')
+
+
+def test_gate_mpn_digest_mismatch_returns_fixed_code(tmp_path, monkeypatch):
+    from coretax_mpn_export import export_mpn_workbook
+    from spt_desktop import sedotan_kkp
+
+    monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
+    env = _build_gate_scope(tmp_path)
+    env['payments']['mpn']['rows'][0]['revenue_code'] = '411212'
+    export_mpn_workbook(env['payments'], env['mpn_path'])
+    _assert_gate_code(tmp_path, env['scope'], 'mpn_coverage_digest_mismatch')
+
+
+def test_gate_old_spt_v1_file_does_not_satisfy_v2_section(tmp_path, monkeypatch):
+    from spt_desktop import sedotan_kkp
+
+    monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
+    env = _build_gate_scope(tmp_path, spt_coverage=False)
+    old = tmp_path / f'spt-coverage-{NPWP}-{YEAR}.json'
+    old.write_text(json.dumps({
+        'version': 1, 'scope': [NPWP, str(YEAR), 'period'],
+        'job_id': 'old-job', 'required': [],
+    }), encoding='utf-8')
+    _assert_gate_code(tmp_path, env['scope'], 'spt_coverage_missing')
 
 
 def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scope, tmp_path, monkeypatch):
@@ -122,6 +328,10 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     mpn_path = scope / f'MPN_{YEAR}.xlsx'
     payments = mpn_run()
     export_mpn_workbook(payments, mpn_path)
+    write_complete_faktur(scope)
+    inventory.remember_mpn_coverage(tmp_path, scope, NPWP, YEAR, 'synthetic-mpn', lambda: None)
+    inventory.remember_faktur_coverage(
+        tmp_path, scope / 'Detail Faktur', NPWP, YEAR, 'synthetic-faktur', lambda: None)
 
     def write_return(row, *, legacy=False, npwp=NPWP):
         import json
@@ -196,6 +406,7 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(scop
     assert inspect().consolidation == token
     payments['mpn']['rows'][0]['revenue_code'] = '411212'
     export_mpn_workbook(payments, mpn_path)
+    inventory.remember_mpn_coverage(tmp_path, scope, NPWP, YEAR, 'synthetic-mpn', lambda: None)
     with pytest.raises(ValueError, match='evidence changed'), sedotan_kkp.hold_consolidation_sources(
             tmp_path, scope, NPWP, YEAR, expected=token):
         pytest.fail('Changed sources must be refused before consolidation')

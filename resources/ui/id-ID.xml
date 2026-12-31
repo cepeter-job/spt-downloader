@@ -871,8 +871,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.tool.faktur">Detail faktur</string>
   <string id="workspace.tool.kkp_ews">KKP EWS</string>
   <string id="workspace.tool.spt.description">PPh 21/26, Unifikasi, PPN, dan PPh Badan</string>
-  <string id="workspace.tool.consolidation.description">SPT terbaru dan MPN lengkap.</string>
-  <string id="workspace.tool.consolidation.hint">Memerlukan SPT terbaru dari daftar SPT Dilaporkan dan MPN lengkap. Gunakan Download SPT untuk memeriksa unduhan lama.</string>
+  <string id="workspace.tool.consolidation.description">SPT terbaru, MPN lengkap, dan faktur terverifikasi.</string>
+  <string id="workspace.tool.consolidation.hint">Memerlukan SPT terbaru dari daftar SPT Dilaporkan, MPN lengkap, serta Audit Faktur dan Faktur Gabungan yang terverifikasi. Jalankan Download SPT, Download MPN, dan Unduh detail faktur hingga COMPLETE.</string>
   <string id="workspace.tool.mpn.description">Pembayaran Accounting</string>
   <string id="workspace.tool.faktur.description">Faktur penjual dan pembeli</string>
   <string id="workspace.tool.kkp_ews.description">Berkas dari My Task EWS</string>
@@ -892,4 +892,22 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.result.complete">Lengkap untuk cakupan unduhan</string>
   <string id="workspace.consolidation.ready">Siap dibuat</string>
   <string id="workspace.consolidation.blocked">Belum siap</string>
+  <string id="workspace.consolidation.reason.spt_receipt_missing">Berkas SPT terverifikasi belum ditemukan.</string>
+  <string id="workspace.consolidation.reason.spt_coverage_missing">Cakupan SPT belum dibuat. Jalankan Download SPT hingga COMPLETE.</string>
+  <string id="workspace.consolidation.reason.spt_coverage_invalid">Cakupan SPT tidak valid. Jalankan ulang Download SPT hingga COMPLETE.</string>
+  <string id="workspace.consolidation.reason.spt_monitor_incomplete">Monitor unduhan SPT tidak lengkap. Selesaikan atau jalankan ulang Download SPT.</string>
+  <string id="workspace.consolidation.reason.spt_required_return_changed">SPT terbaru berubah atau belum lengkap. Periksa berkas SPT dan resume.xlsx.</string>
+  <string id="workspace.consolidation.reason.resume_index_mismatch">Indeks resume.xlsx tidak cocok dengan SPT terbaru.</string>
+  <string id="workspace.consolidation.reason.mpn_missing">Berkas MPN tahun pajak ini belum ditemukan.</string>
+  <string id="workspace.consolidation.reason.mpn_coverage_missing">Cakupan MPN belum dibuat. Jalankan Download MPN hingga COMPLETE.</string>
+  <string id="workspace.consolidation.reason.mpn_coverage_digest_mismatch">Berkas MPN berubah setelah cakupan dibuat. Jalankan ulang Download MPN.</string>
+  <string id="workspace.consolidation.reason.mpn_proof_incomplete">Bukti MPN belum lengkap. Lengkapi Download MPN.</string>
+  <string id="workspace.consolidation.reason.mpn_monitor_incomplete">Monitor unduhan MPN tidak lengkap. Selesaikan atau jalankan ulang Download MPN.</string>
+  <string id="workspace.consolidation.reason.faktur_missing">Folder Detail Faktur belum ditemukan.</string>
+  <string id="workspace.consolidation.reason.faktur_coverage_missing">Cakupan faktur belum dibuat. Jalankan Unduh detail faktur hingga COMPLETE.</string>
+  <string id="workspace.consolidation.reason.faktur_coverage_digest_mismatch">Berkas faktur berubah setelah cakupan dibuat. Jalankan ulang Unduh detail faktur.</string>
+  <string id="workspace.consolidation.reason.faktur_audit_incomplete">Audit Faktur belum lengkap. Selesaikan bulan dan peran yang masih PARTIAL.</string>
+  <string id="workspace.consolidation.reason.faktur_workbook_invalid">Audit Faktur atau Faktur Gabungan tidak valid. Periksa berkas hasil unduhan.</string>
+  <string id="workspace.consolidation.reason.consolidation_evidence_changed">Bukti cakupan berubah. Muat ulang hasil sebelum membuat KKP.</string>
+  <string id="workspace.consolidation.reason.consolidation_unavailable">Bukti konsolidasi belum dapat diverifikasi. Periksa berkas hasil dan coba lagi.</string>
 </resources>

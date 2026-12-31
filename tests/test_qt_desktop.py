@@ -970,6 +970,58 @@ def test_qt_sealed_prune_uses_only_previewed_candidates(qt, tmp_path, monkeypatc
         window.close()
 
 
+def test_consolidation_tooltip_uses_fixed_faktur_blocker_copy(qt, tmp_path):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
+
+    actions = dict.fromkeys(
+        ('cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+         'audit_program', 'upload', 'resume', 'consolidation', 'stop', 'open', 'logs'),
+        lambda: None)
+    window = WorkspaceWindow(actions, lambda *_: None)
+    try:
+        window._scoped = True
+        statuses = {
+            'spt': 'receipt', 'mpn': 'complete', 'faktur': 'partial',
+            'consolidation': None, 'blockers': ['faktur_audit_incomplete'],
+        }
+        window.set_results(tmp_path, statuses, generation=window.results_generation)
+        expected = copy_text('workspace.consolidation.reason.faktur_audit_incomplete')
+        assert window.tool_buttons['consolidation'].toolTip() == expected
+        assert window.badges['consolidation'].toolTip() == expected
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize(('blockers', 'reason_id'), [
+    (['faktur_missing'], 'workspace.consolidation.reason.faktur_missing'),
+    (['unknown_code'], 'workspace.consolidation.blocked'),
+    ([], 'workspace.consolidation.blocked'),
+])
+def test_consolidation_tooltip_falls_back_for_missing_or_unknown_code(
+        qt, tmp_path, blockers, reason_id):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
+
+    actions = dict.fromkeys(
+        ('cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp',
+         'audit_program', 'upload', 'resume', 'consolidation', 'stop', 'open', 'logs'),
+        lambda: None)
+    window = WorkspaceWindow(actions, lambda *_: None)
+    try:
+        window._scoped = True
+        statuses = {
+            'spt': 'receipt', 'mpn': 'complete', 'faktur': 'missing',
+            'consolidation': None, 'blockers': blockers,
+        }
+        window.set_results(tmp_path, statuses, generation=window.results_generation)
+        expected = copy_text(reason_id)
+        assert window.tool_buttons['consolidation'].toolTip() == expected
+        assert not window.tool_buttons['consolidation'].isEnabled()
+    finally:
+        window.close()
+
+
 def test_consolidation_waits_for_scoped_evidence_and_pinned_overwrite_consent(qt, tmp_path, monkeypatch):
     from concurrent.futures import Future
     from hashlib import sha256
@@ -1014,7 +1066,11 @@ def test_consolidation_waits_for_scoped_evidence_and_pinned_overwrite_consent(qt
         proof = 'a' * 64
         future = Future()
         future.set_result(({'folder': str(source), 'proof': 'b' * 64, 'spt': 'receipt',
-                            'mpn': 'complete', 'consolidation': proof}, storage))
+                            'mpn': 'complete', 'faktur': 'complete', 'kkp_ews': 'missing',
+                            'receipts': ['resume.xlsx', 'MPN_2025.xlsx',
+                                         'Detail Faktur/Audit_Faktur.csv',
+                                         'Detail Faktur/Faktur Gabungan.xlsx'],
+                            'consolidation': proof, 'blockers': []}, storage))
         window._results_future = window.results_generation, future
         window._poll_results()
         assert button.isEnabled()

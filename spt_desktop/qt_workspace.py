@@ -516,8 +516,13 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
 
     def _render_results(self, folder, statuses):
         self._folder = folder
-        self._consolidation_ready = (folder is not None and bool(statuses.get('consolidation'))
-                                     and statuses.get('spt') == 'receipt' and statuses.get('mpn') == 'complete')
+        self._consolidation_ready = (
+            folder is not None and bool(statuses.get('consolidation'))
+            and statuses.get('spt') == 'receipt' and statuses.get('mpn') == 'complete'
+            and statuses.get('faktur') == 'complete')
+        consolidation_tooltip = self._consolidation_tooltip(statuses)
+        self.tool_buttons['consolidation'].setToolTip(consolidation_tooltip)
+        self.badges['consolidation'].setToolTip(consolidation_tooltip)
         self.output_path.setText(str(folder) if folder is not None else copy_text('workspace.outputs_unverified'))
         self.result_receipts.clear()
         if folder is not None:
@@ -542,6 +547,18 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
             return copy_text('workspace.consolidation.ready' if status == 'complete'
                              else 'workspace.consolidation.blocked')
         return copy_text(f'workspace.result.{status}')
+
+    def _consolidation_tooltip(self, statuses):
+        if self._consolidation_ready:
+            return copy_text('workspace.consolidation.ready')
+        blockers = statuses.get('blockers') or ()
+        code = next((code for code in blockers if isinstance(code, str)), None)
+        if code:
+            try:
+                return copy_text(f'workspace.consolidation.reason.{code}')
+            except KeyError:
+                pass
+        return copy_text('workspace.consolidation.blocked')
 
     def _enable_scope_actions(self):
         enabled = self._folder is not None and self._scoped and not self._active

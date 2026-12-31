@@ -121,6 +121,36 @@ def test_partial_audit_returns_partial_receipt_without_workbook(tmp_path):
     assert receipt.workbook_bytes is None
 
 
+def test_belum_diproses_is_an_incomplete_status(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    rows = empty_audit_rows()
+    rows[0] = audit_record(1, 'Penjual', 'BELUM DIPROSES')
+    write_audit(folder, rows)
+
+    receipt = verify_faktur_folder(folder, NPWP, YEAR)
+
+    assert receipt.audit_complete is False
+    assert receipt.partial_rows == 1
+
+
+def test_partial_audit_accepts_one_sided_detail_workbook(tmp_path):
+    folder = tmp_path / 'Detail Faktur'
+    rows = empty_audit_rows()
+    rows[0] = audit_record(
+        1, 'Penjual', 'PARTIAL', detail='2025-01-Penjual-Detail.csv')
+    write_audit(folder, rows)
+    write_workbook(folder, [[
+        2025, '01', 'Penjual', 'Faktur tidak ditemukan',
+        '', '2025-01-Penjual-Detail.csv', '0000123',
+    ]], headers=(*_SOURCE_COLUMNS, 'NO_FAKTUR'))
+
+    receipt = verify_faktur_folder(folder, NPWP, YEAR)
+
+    assert receipt.audit_complete is False
+    assert receipt.partial_rows == 1
+    assert receipt.workbook_sha256 is not None
+
+
 def test_audit_requires_exact_24_unique_month_role_rows(tmp_path):
     folder = tmp_path / 'Detail Faktur'
     rows = empty_audit_rows()
@@ -136,7 +166,7 @@ def test_audit_requires_exact_24_unique_month_role_rows(tmp_path):
 @pytest.mark.parametrize('mutate', [
     lambda rows: rows.__setitem__(0, audit_record(1, 'Penjual', 'KOSONG', npwp='0000000000000002')),
     lambda rows: rows.__setitem__(0, audit_record(1, 'Penjual', 'KOSONG', year=2024)),
-    lambda rows: rows.__setitem__(0, audit_record(1, 'Penjual', 'BELUM DIPROSES')),
+    lambda rows: rows.__setitem__(0, audit_record(1, 'Penjual', 'STATUS TIDAK DIKENAL')),
     lambda rows: rows.__setitem__(0, audit_record(
         1, 'Penjual', 'LENGKAP', faktur='wrong.csv', detail='wrong-detail.csv')),
 ])
