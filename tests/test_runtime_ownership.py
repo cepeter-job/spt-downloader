@@ -303,7 +303,7 @@ def test_startup_ownership_failure_does_not_open_app(monkeypatch, tmp_path, erro
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows GUI startup')
 @pytest.mark.parametrize('fail', [False, True])
-def test_default_owner_runs_before_diagnostic_session(monkeypatch, fail):
+def test_default_owner_runs_before_diagnostic_session(monkeypatch, tmp_path, fail):
     import spt_qt
 
     seen = []

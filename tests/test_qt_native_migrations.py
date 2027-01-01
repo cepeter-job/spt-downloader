@@ -75,10 +75,16 @@ def test_merge_save_picker_uses_native_dialog_and_keeps_app_consent(qt, tmp_path
         dialog._browse()
         assert len(opened) == 1
         chooser = opened[0]
+        assert dialog.destination.text() == ''
         assert isinstance(chooser, QFileDialog)
         assert not chooser.testOption(QFileDialog.Option.DontUseNativeDialog)
         assert chooser.acceptMode() == QFileDialog.AcceptMode.AcceptSave
         assert chooser.testOption(QFileDialog.Option.DontConfirmOverwrite)
+        chooser.reject()
+        assert dialog.destination.text() == ''
+        dialog._browse()
+        assert len(opened) == 2
+        chooser = opened[1]
         chooser.fileSelected.emit(str(tmp_path / 'merged.xlsx'))
         chooser.reject()
         assert dialog.destination.text() == str(tmp_path / 'merged.xlsx')

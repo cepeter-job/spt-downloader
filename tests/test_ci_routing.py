@@ -390,7 +390,7 @@ def test_actionlint_download_enforces_https_and_checks_archive_before_extraction
     route = load_workflow(ROOT / '.github/workflows/windows-build.yml')['jobs']['route']
     download, = [step['run'] for step in route['steps'] if step.get('name') ==
                  'Validate Actions syntax with verified actionlint']
-    assert '--proto =https' in download and '--proto-redir =https' in download
+    assert '--proto "=https"' in download and '--proto-redir "=https"' in download
     assert download.index('curl ') < download.index('sha256sum --check') < download.index('tar ')
 
 

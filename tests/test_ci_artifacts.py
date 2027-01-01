@@ -18,6 +18,15 @@ def qt_native_files():
     ]
 
 
+def native_digest(path):
+    return hashlib.sha256(path.encode('utf-8')).hexdigest()
+
+
+def native_entries(paths=None):
+    return [{'path': path, 'sha256': native_digest(path), 'size_bytes': 100 + index}
+            for index, path in enumerate(paths or qt_native_files(), 1)]
+
+
 def verifier():
     source = Path(__file__).resolve().parents[1] / 'scripts' / 'ci_artifact.py'
     assert source.is_file(), 'Exact artifact verification is missing'
@@ -42,8 +51,7 @@ def artifact(tmp_path, monkeypatch):
     sbom = delivery_module('ci_sbom').make_sbom(
         build_info=identity,
         executable_digest=hashlib.sha256((tmp_path / 'SPTDownloader.exe').read_bytes()).hexdigest(),
-        native_files=[{'path': path, 'sha256': str(index) * 64, 'size_bytes': 100 + index}
-                      for index, path in enumerate(qt_native_files(), 1)],
+        native_files=native_entries(),
         runtime_packages={'playwright': '1.64.0', 'openpyxl': '3.1.5'},
         runtime_lock_digest='f' * 64,
         versions={'python': '3.14.8', 'qt': '6.12.1', 'pyside6': '6.12.1',
@@ -104,6 +112,23 @@ def test_qt_distribution_verifies_and_rejects_missing_native_platform_plugin(art
     ):
         with pytest.raises(ValueError, match='native GUI inventory'):
             make_sbom(invalid_native)
+    for legacy in ('PySide6/_TkInter.PyD', 'Tcl90T.DLL', 'TK86T.DLL'):
+        with pytest.raises(ValueError, match='native GUI inventory'):
+            make_sbom([*native, legacy])
+        mixed = json.loads(json.dumps(data))
+        mixed['components'].append({
+            'type': 'library', 'bom-ref': 'native:' + legacy,
+            'name': legacy.rsplit('/', 1)[-1],
+            'hashes': [{'alg': 'SHA-256', 'content': native_digest(legacy)}],
+            'properties': [
+                {'name': 'spt:delivery', 'value': 'bundled-native'},
+                {'name': 'spt:archive_path', 'value': legacy},
+                {'name': 'spt:size_bytes', 'value': '100'},
+            ],
+        })
+        with pytest.raises(ValueError, match='native and worker inventory'):
+            module.validate_sbom(mixed, build_info=report['build_info'],
+                                 executable_digest=arguments['executable_digest'])
     report['build_info'] = {**report['build_info'], 'run_attempt': 3}
     report_path.write_text(json.dumps(report), encoding='utf-8')
     with pytest.raises(ValueError, match='build identity'):
@@ -533,9 +558,7 @@ def test_build_info_producer_and_readers_enforce_same_bounds(
 def test_native_sbom_records_observed_bytes_and_worker_delivery_scope():
     module = delivery_module('ci_sbom')
     identity = {'schema': 1, 'commit': 'a' * 40, 'run_id': '123', 'run_attempt': 2}
-    native = [
-        {'path': path, 'sha256': str(index) * 64, 'size_bytes': 100 + index}
-        for index, path in enumerate(qt_native_files(), 1)]
+    native = native_entries()
     data = module.make_sbom(
         build_info=identity, executable_digest='e' * 64, native_files=native,
         runtime_packages={'playwright': '1.64.0', 'openpyxl': '3.1.5'},
@@ -551,7 +574,8 @@ def test_native_sbom_records_observed_bytes_and_worker_delivery_scope():
     assert components['native:PySide6/Qt6Core.dll']['version'] == '6.12.1'
     assert {'name': 'spt:version_evidence', 'value': 'validated frozen Qt self-test'} in (
         components['native:PySide6/Qt6Core.dll']['properties'])
-    assert components['native:tools/uv.exe']['hashes'] == [{'alg': 'SHA-256', 'content': '4' * 64}]
+    assert components['native:tools/uv.exe']['hashes'] == [
+        {'alg': 'SHA-256', 'content': native_digest('tools/uv.exe')}]
     worker = components['pkg:pypi/playwright@1.64.0']
     assert {'name': 'spt:delivery', 'value': 'managed-worker-download'} in worker['properties']
     properties = {item['name']: item['value'] for item in data['metadata']['properties']}

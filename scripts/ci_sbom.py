@@ -13,6 +13,9 @@ NATIVE_COVERAGE = (
     'user-managed prerequisite and is not bundled. The application hash covers the '
     'PyInstaller bootloader; it is not a separate native vulnerability assessment.'
 )
+# Tcl/Tk 9 on Windows prefixes the Tk library with its Tcl major version.
+_TK_LIBRARY = re.compile(r'(?:tk[0-9]+t?|tcl9tk[0-9]+t?)\.dll', re.IGNORECASE)
+_TCL_LIBRARY = re.compile(r'tcl\d+t?\.dll', re.IGNORECASE)
 _QT_NATIVE = {
     'pyside6/qt6core.dll': 'qt',
     'pyside6/qt6gui.dll': 'qt',
@@ -71,8 +74,17 @@ def _principal(path):
     return None, 'PE file version resource'
 
 
+def _legacy_gui_native(path):
+    name = PurePosixPath(path).name
+    return (name.casefold() == '_tkinter.pyd'
+            or bool(_TCL_LIBRARY.fullmatch(name))
+            or bool(_TK_LIBRARY.fullmatch(name)))
+
+
 def _required_native(paths):
     paths = {path.casefold() for path in paths}
+    if any(_legacy_gui_native(path) for path in paths):
+        return False
     principals = {_principal(path)[0] for path in paths}
     if not {'python', 'uv'} <= principals:
         return False
