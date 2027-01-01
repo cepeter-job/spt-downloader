@@ -462,7 +462,12 @@ per page with a read deadline and honors Stop during the read. It rejects
 access refusals, invalid UTF-8, ambiguous JSON, identity mismatches, and
 document-ownership changes. The exact `CaseStatus` filter value is
 `In Progress`. List pagination uses the returned total and the portal's
-Next control; an off-filter, oversized, duplicate, or invalid-identifier
+Next control, plus one same-filter continuation read at the offset after the
+last row of a short filtered page when the reported total is still higher. An
+empty continuation with the same total reconciles the scan as COMPLETE: the
+portal total can include rows excluded by the exact `CaseStatus` filter. A
+non-empty continuation, changed total, malformed page, or transport failure
+keeps the verified rows PARTIAL. An off-filter, oversized, duplicate, or invalid-identifier
 page is not enriched. The five core values cross the job-bound
 private channel, in panel order: `MainTaxpayerTIN`, `MainTaxpayerName`,
 derived tax year, `CaseNumber`, and `WorkflowStep`. Preserve the four list
@@ -490,7 +495,9 @@ challenges when required.
 list scope and admission rules. Audit Program accepts only rows whose
 `WorkflowStep` is exactly `Create Audit Program`. KKP uses the full admitted
 scope. The worker counts all admitted rows against the source total before
-reporting COMPLETE and enriches only eligible rows with tax years.
+reporting COMPLETE, except when a short page's same-filter continuation is
+verified empty with the same total, and enriches only eligible rows with tax
+years.
 
 Picker results use the same job-bound private result channel. They carry the
 three displayed fields (WP name, tax year, case number) and the exact generator

@@ -350,7 +350,8 @@ def _project_admitted_page(admitted, selection):
     return page_rows
 
 
-def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=None):
+def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=None,
+                     probe_page=None):
     rows = []
     seen_numbers = set()
     seen_ids = set()
@@ -359,6 +360,7 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=Non
     pages = 0
     admitted_count = 0
     stop = 'page_limit'
+    total_reconciled = False
     for first in range(0, MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE, MY_CASE_PAGE_SIZE):
         check_cancel()
         page_total, data = read_page(first)
@@ -388,9 +390,29 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=Non
             stop = None
             break
         if len(data) < MY_CASE_PAGE_SIZE:
+            if probe_page is not None and data:
+                next_first = first + len(data)
+                pages += 1
+                try:
+                    probe_total, probe_data = probe_page(next_first)
+                except MyCasesError:
+                    stop = 'total_mismatch'
+                    break
+                if probe_total != total:
+                    stop = 'total_changed'
+                    break
+                if (not _valid_case_list_page(probe_total, probe_data, next_first)
+                        or probe_data):
+                    stop = 'total_mismatch'
+                    break
+                # The portal total can include rows excluded by the exact
+                # filters; an empty same-filter continuation proves the end.
+                total_reconciled = True
+                stop = None
+                break
             stop = 'total_mismatch'
             break
-    partial = len(seen_ids) != total or not years_complete
+    partial = (len(seen_ids) != total and not total_reconciled) or not years_complete
     if partial:
         diagnostics.record('my_cases.list_partial', level='WARNING',
                            **_partial_diagnostic_fields(
@@ -500,6 +522,7 @@ class _CaseGrid:
         self.correlation = ''
         self.dispatch_id = None
         self.forwarded = False
+        self.continuation = False
 
     def on_request(self, request):
         if request.is_navigation_request() and request.frame == self.page.main_frame:
@@ -547,7 +570,13 @@ class _CaseGrid:
         if self.document_id is not None and owner != self.document_id:
             raise MyCasesError('Case list request is from another document')
         body = _decode_case_json(original.decode('utf-8'))
-        if self.held is None and not dispatch_id and body == _request_body(self.first, []):
+        if (self.continuation and self.held is None and not self.forwarded
+                and dispatch_id == self.dispatch_id and correlation == self.correlation
+                and body == _filtered_body(self.first)):
+            self.forwarded = True
+            self.check_document()
+            route.fallback(post_data=original)
+        elif self.held is None and not dispatch_id and body == _request_body(self.first, []):
             self.held = route
             self.document_id = owner
             self.correlation = correlation
@@ -632,6 +661,32 @@ class _CaseGrid:
                     self.held.abort()
                 self.held = None
 
+    def probe(self, first):
+        """Read one same-filter continuation after a short terminal page."""
+        self.check()
+        self.check_document()
+        self.first = first
+        self.forwarded = False
+        self.continuation = True
+        self.dispatch_id = uuid4().hex
+        try:
+            response = _bounded_response(self.document, _filtered_body(first), self.correlation,
+                                         self.check_document, dispatch_id=self.dispatch_id,
+                                         document_key=self.key)
+            self.check()
+            result = _response_page(response)
+            self.check_document()
+            if not self.forwarded:
+                raise MyCasesError('Case list response is not bound to the owned request')
+            self.check()
+            return result
+        except PlaywrightError:
+            self.check()
+            raise MyCasesError('Case list browser interaction failed') from None
+        finally:
+            self.first = self.dispatch_id = None
+            self.continuation = False
+
 
 def _read_live(page, check_cancel, *, selection=None):
     grid = _CaseGrid(page, check_cancel)
@@ -647,7 +702,7 @@ def _read_live(page, check_cancel, *, selection=None):
             grid.read, check_cancel,
             lambda admitted_rows, _cancel: _enrich_case_years(
                 grid.document, admitted_rows, grid.check_document),
-            selection=selection)
+            selection=selection, probe_page=grid.probe)
         grid.check_document()
         return result
     finally:

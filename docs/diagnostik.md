@@ -190,14 +190,17 @@ the boolean `my_cases_years_incomplete`. The reason is one fixed token:
 
 - `duplicate_row`: a page repeated a case number or aggregate identifier.
 - `total_changed`: the portal reported a different `TotalRecords` mid-scan.
-- `total_mismatch`: a short page ended before `TotalRecords` was reached.
+- `total_mismatch`: a short page ended before `TotalRecords` was reached and
+  the same-filter continuation probe did not verify an empty tail.
 - `page_limit`: the scan used every page before `TotalRecords` was reached.
 - `years_incomplete`: the per-case processing request list was incomplete.
 
 The event never records NPWP, taxpayer names, case numbers, or row values. A
-complete list records nothing. The Audit Program and KKP pickers refuse a
-partial list, so this event names the stopping branch instead of only the
-`PARTIAL` outcome.
+complete list records nothing, including a short filtered page whose
+same-filter continuation probe returned an empty page with the same total.
+`my_cases_pages` includes the continuation probe request. The Audit Program
+and KKP pickers refuse a partial list, so this event names the stopping branch
+instead of only the `PARTIAL` outcome.
 
 <a id="diagnostik-coretax-kkp-generator"></a>
 ## Coretax KKP Generator diagnostics
