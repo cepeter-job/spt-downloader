@@ -499,7 +499,7 @@ class _KkpRequestMixin:
             if not selected:
                 return
             selected = tuple(sorted(selected, key=int))
-            details = copy_text('kkp.delete.selected_count') + ' ' + str(len(selected))
+            details = copy_text('kkp.delete.selected_count', count=len(selected))
             # List every selected draft with its safe display fields so the
             # operator reviews the exact batch, not only its size.
             listed = [' - ' + ' | '.join(str(value) for value in self.preview.item(row, 'values'))

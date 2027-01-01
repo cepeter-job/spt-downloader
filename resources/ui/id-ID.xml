@@ -357,7 +357,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="kkp.delete.review">Pilih satu atau beberapa draf Kertas Kerja (Ctrl/Shift), atau pilih semua.</string>
   <string id="kkp.delete.warning">Hapus semua Kertas Kerja yang dipilih dari Coretax? Penghapusan tidak dapat dibatalkan di aplikasi ini.</string>
   <string id="kkp.delete.select_all">Pilih Semua KKP</string>
-  <string id="kkp.delete.selected_count">Jumlah KKP terpilih:</string>
+  <string id="kkp.delete.selected_count">Jumlah KKP terpilih: {count}</string>
   <string id="kkp.delete.pending">Belum diproses</string>
   <string id="kkp.delete.incomplete_hint">Baris Terhapus sudah terverifikasi; baris Belum diproses tidak dilanjutkan. Periksa baris yang belum pasti sebelum mencoba lagi.</string>
   <string id="kkp.delete.owner_suffix">ID akhir</string>
@@ -542,6 +542,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.dialog.title.tidak.dapat.menghapus">Tidak dapat menghapus</string>
   <string id="settings.field.label.akun.username">Username Satu Kemenkeu</string>
   <string id="settings.field.label.browser">Browser</string>
+  <string id="settings.browser.edge">Microsoft Edge</string>
+  <string id="settings.browser.chrome">Google Chrome</string>
   <string id="settings.field.label.jumlah.cache.job.0.nonaktif">jumlah cache job disimpan (0 = nonaktif)</string>
   <string id="settings.field.label.password.baru">Password baru</string>
   <string id="settings.appportal.username">Username Appportal</string>
@@ -856,6 +858,7 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="worker.consent.upload">Konfirmasi unggahan KKP EWS.</string>
   <string id="workspace.scope">Lingkup Pemeriksaan</string>
   <string id="workspace.case_detail">Detail Kasus</string>
+  <string id="workspace.case_identity">NPWP {npwp} · {case_number}</string>
   <string id="workspace.case_progress">Progess Kasus : {step}</string>
   <string id="workspace.case_due">Jatuh Tempo Kasus : {date}</string>
   <string id="workspace.case_due_unavailable">Jatuh Tempo Kasus : tidak tersedia</string>

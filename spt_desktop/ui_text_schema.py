@@ -3,6 +3,7 @@
 COUNT_PARAMETERS = {
     'selection.summary': frozenset({'selected', 'visible', 'inventory'}),
     'overwrite.files_count': frozenset({'count'}),
+    'kkp.delete.selected_count': frozenset({'count'}),
     'my_cases.complete': frozenset({'count'}),
     'my_cases.partial': frozenset({'count'}),
     'my_cases.qt_partial': frozenset({'count'}),
@@ -40,6 +41,7 @@ COUNT_PARAMETERS = {
 DISPLAY_PARAMETERS = {
     'workspace.case_due': frozenset({'date'}),
     'workspace.case_progress': frozenset({'step'}),
+    'workspace.case_identity': frozenset({'npwp', 'case_number'}),
     'kkp.catalog.choices': frozenset({'tax'}),
     'kkp.catalog.choose_worksheet': frozenset({'tax'}),
     'kkp.catalog.choose_objects': frozenset({'tax'}),

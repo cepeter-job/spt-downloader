@@ -2,6 +2,7 @@
 
 import ast
 from pathlib import Path
+import re
 from string import Formatter
 
 import pytest
@@ -13,6 +14,7 @@ from spt_desktop.ui_text_xml import CATALOG_FILE, load_strings
 
 ROOT = Path(__file__).resolve().parent.parent
 GUI_SOURCES = ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_gui.py')
+QT_GUI_SOURCES = (ROOT / 'spt_qt.py', *sorted((ROOT / 'spt_desktop').glob('qt_*.py')))
 
 
 def test_desktop_ui_strings_cover_settings_and_cleanup():
@@ -181,6 +183,77 @@ def test_tk_widgets_dialog_titles_and_prompts_have_no_static_literal_text():
                         assert not isinstance(argument.value, (ast.Constant, ast.JoinedStr)), (
                             relative, node.lineno, name
                         )
+
+
+def _qt_literal_fragments(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        yield node.value
+    elif isinstance(node, ast.JoinedStr):
+        for part in node.values:
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                yield part.value
+    elif isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        for element in node.elts:
+            yield from _qt_literal_fragments(element)
+    elif isinstance(node, ast.BinOp):
+        yield from _qt_literal_fragments(node.left)
+        yield from _qt_literal_fragments(node.right)
+
+
+def test_qt_widgets_have_no_static_literal_words():
+    """Qt presentation text must come from the reviewed XML catalog."""
+    text_constructors = {
+        'QLabel', 'QPushButton', 'QCheckBox', 'QRadioButton', 'QGroupBox',
+        'QAction', 'QMenu', 'QToolButton',
+    }
+    text_positional = {
+        'setText': (0,), 'setWindowTitle': (0,), 'setPlaceholderText': (0,),
+        'setToolTip': (0,), 'setStatusTip': (0,), 'setWhatsThis': (0,),
+        'setAccessibleName': (0,), 'setAccessibleDescription': (0,),
+        'setTitle': (0,), 'setInformativeText': (0,), 'setDetailedText': (0,),
+        'addAction': (0,), 'addButton': (0,), 'addItem': (0,), 'addItems': (0,),
+        'addTab': (1,), 'setTabText': (1,), 'setTabToolTip': (2,),
+        'setItemText': (1,), 'setHeaderLabels': (0,),
+        'setHorizontalHeaderLabels': (0,), 'setVerticalHeaderLabels': (0,),
+    }
+    text_keywords = {
+        'text', 'title', 'windowTitle', 'placeholderText', 'toolTip',
+        'statusTip', 'whatsThis', 'accessibleName', 'accessibleDescription',
+        'informativeText', 'detailedText',
+    }
+
+    for path in QT_GUI_SOURCES:
+        relative = path.relative_to(ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=relative)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = ast.unparse(node.func)
+            leaf = name.split('.')[-1]
+            positions = ()
+            if leaf in text_constructors or leaf == 'plain_label':
+                positions = (0,)
+            elif leaf == 'QMessageBox' or (
+                    leaf in {'critical', 'information', 'warning', 'question', 'about'}
+                    and name.startswith('QMessageBox.')):
+                positions = (1, 2)
+            elif leaf in text_positional:
+                positions = text_positional[leaf]
+
+            arguments = []
+            for index in positions:
+                if index < len(node.args):
+                    arguments.append(node.args[index])
+            if positions:
+                for keyword in node.keywords:
+                    if keyword.arg in text_keywords:
+                        arguments.append(keyword.value)
+
+            for argument in arguments:
+                for literal in _qt_literal_fragments(argument):
+                    assert not re.search(r'[A-Za-zÀ-ÿ]{2,}', literal), (
+                        relative, node.lineno, name, literal
+                    )
 
 
 @pytest.mark.parametrize('key', [

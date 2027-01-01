@@ -9,7 +9,8 @@ PR. EXE users cannot change text, reload XML, or override bundled text.
 ## Scope
 
 The catalog manages text in `spt_desktop/ui_views.py`, `spt_desktop/app.py`,
-and the `spt_gui.py` startup dialog, including:
+the `spt_gui.py` startup dialog, `spt_qt.py`, and `spt_desktop/qt_*.py`,
+including:
 
 - Main form, status and stages, buttons, table labels, SPT selection, and
   overwrite confirmation.
@@ -21,8 +22,11 @@ and the `spt_gui.py` startup dialog, including:
 
 **Deliberately out of scope:** Coretax source code also used for parsing, month
 names used to identify masa, COMPLETE/PARTIAL status/enums as data, the
-`msedge`/`chrome` browser values used as backend choices, job IDs, tax data, and
-messages received from worker/controller as protocol and diagnostic data.
+`msedge`/`chrome` browser values used as backend choices, exact portal option
+values and code-to-label mappings, job IDs, tax data, and messages received
+from worker/controller as protocol and diagnostic data. The Qt browser
+dropdown displays catalog labels `settings.browser.edge` and
+`settings.browser.chrome` while retaining `msedge`/`chrome` as item data.
 Messages shown for setup, authentication, SPT/MPN/faktur progress, consent,
 results, and failures now use XML IDs `worker.*` or
 `download.blocked.coretax_language`. Presentation code stays in

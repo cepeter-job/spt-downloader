@@ -25,7 +25,7 @@ from .kkp_plan import preview_digest
 from .qt_audit_forms import AuditFormDialog, AuditUploadForm, add_field, combo, set_choices
 from .qt_interactions import RowPickerDialog, _TableModel, _table
 from .qt_workspace import action_button, plain_label
-from .ui_copy import copy_text
+from .ui_copy import copy_text, format_text
 
 
 _PLAN = ('working_paper', 'return_type', 'position')
@@ -160,7 +160,9 @@ class _AuditLayout:
         scope = self.scope
         self.scope_summary = plain_label(f'{scope.case.name} · {scope.year}')
         page.addWidget(self.scope_summary)
-        page.addWidget(plain_label(f'NPWP {scope.npwp} · {scope.case_number}'))
+        self.scope_identity = plain_label(format_text(
+            'workspace.case_identity', npwp=scope.npwp, case_number=scope.case_number))
+        page.addWidget(self.scope_identity)
         form = self._form(page)
         self.case_fields = {}
         for key in ('document_version', 'purpose', 'period_start', 'period_end'):
