@@ -66,6 +66,20 @@ def validate_qt_report(data, python_profile='production'):
         raise RuntimeError('Packaged Qt self-test failed')
 
 
+def compile_ui_styles(root: Path) -> None:
+    from spt_desktop.ui_style import discover_themes, load_workspace_styles
+
+    ui = root / 'resources' / 'ui'
+    workspace_style, compact_style = load_workspace_styles(ui)
+    themes = discover_themes(ui / 'themes')
+    (root / 'spt_desktop' / '_ui_style_generated.py').write_text(
+        '"""Generated at build time from desktop QSS files. Do not edit."""\n'
+        f'WORKSPACE = {workspace_style!r}\nWORKSPACE_COMPACT = {compact_style!r}\n'
+        f'THEMES = {themes!r}\n',
+        encoding='utf-8',
+    )
+
+
 def prepare_build(python_profile):
     expected = python_version(python_profile)
     if (sys.platform != 'win32' or struct.calcsize('P') != 8
@@ -85,15 +99,9 @@ def prepare_build(python_profile):
         raise RuntimeError('Build requires valid immutable build-info.json metadata.')
     # Compile reviewed presentation resources before PyInstaller.
     from scripts.compile_ui_copy import generate
-    from spt_desktop.ui_style import load_workspace_styles
 
     generate()
-    workspace_style, compact_style = load_workspace_styles()
-    (ROOT / 'spt_desktop' / '_ui_style_generated.py').write_text(
-        '"""Generated at build time from the workspace QSS files. Do not edit."""\n'
-        f'WORKSPACE = {workspace_style!r}\nWORKSPACE_COMPACT = {compact_style!r}\n',
-        encoding='utf-8',
-    )
+    compile_ui_styles(ROOT)
     return uv_binary
 
 

@@ -19,7 +19,7 @@ from .build_info import has_upstream_update_channel, read_build_info
 from .qt_app import QtWorkspaceApp
 from .qt_interactions import SelectionDialog
 from .runtime import WORKER_FILES, python_version, resource_root
-from .ui_style import apply_theme
+from .ui_style import apply_theme, resolve_theme
 
 
 def require(condition, description):
@@ -30,6 +30,7 @@ def require(condition, description):
 def _check_material_themes(application):
     apply_theme(application, 'dark')
     require('#83b9ff' in application.styleSheet(), 'Dark Material theme loaded')
+    require(application.styleSheet().endswith(resolve_theme('dark')[1]), 'Bundled dark QSS applied')
     require(QFile.exists('sptmaterialdark:/primary/downarrow.svg'), 'Dark Material icons loaded')
     apply_theme(application)
     require('#0b66b4' in application.styleSheet(), 'Light Material theme loaded')

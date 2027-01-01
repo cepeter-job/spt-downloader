@@ -20,7 +20,7 @@ from .paths import StorageFolderError, downloads_folder, validate_storage_folder
 from .qt_interactions import RowPickerDialog
 from .qt_workspace import action_button, plain_label
 from .ui_copy import copy_text, format_text
-from .ui_style import build_theme_stylesheet
+from .ui_style import build_theme_stylesheet, load_themes
 
 
 _STORAGE_FIELDS = (
@@ -87,8 +87,14 @@ class _SettingsLayout:
             self.detail_source.addItem(label, name)
         self.detail_source.setCurrentIndex(self.detail_source.findData(preferences['detail_source']))
         self.theme = QComboBox()
-        self.theme.addItem(copy_text('settings.theme.light'), 'light')
-        self.theme.addItem(copy_text('settings.theme.dark'), 'dark')
+        theme_labels = {
+            'light': copy_text('settings.theme.light'),
+            'dark': copy_text('settings.theme.dark'),
+        }
+        for theme in load_themes():
+            theme_labels.setdefault(theme, theme.replace('-', ' ').title())
+        for theme, label in theme_labels.items():
+            self.theme.addItem(label, theme)
         self.theme.setCurrentIndex(self.theme.findData(preferences['theme']))
         self.keep_jobs = QSpinBox()
         self.keep_jobs.setRange(0, 100)

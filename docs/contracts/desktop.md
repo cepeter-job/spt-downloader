@@ -250,8 +250,10 @@ synthetic job, and opening Audit Program with its bundled catalog and selected
 case-year without starting a worker. The frozen report's `checks` gate includes
 `material_theme`, which requires both bundled palettes and their icons.
 
-Choose **Terang** or **Gelap** under **Pengaturan → Tema**. **Simpan** applies
-the theme to the workspace and dialogs and saves it for the next launch.
+**Pengaturan → Tema** lists **Terang**, **Gelap**, and any
+[developer-bundled themes](../pengembangan.md#add-a-desktop-theme).
+**Simpan** applies the theme to the workspace and dialogs and saves it for
+the next launch.
 Missing or unrecognized choices use **Terang**. The light palette uses
 qt-material `light_blue.xml` with brand blue `#0b66b4`; the dark palette uses
 `dark_blue.xml`. Both load from absolute package paths, so same-named files
@@ -265,11 +267,11 @@ Edit the remaining Qt workspace appearance in
 [`workspace.qss`](../../resources/ui/workspace.qss) — the scoped domain rules:
 card frames, role/status colors, focus rings, the geometry-only control metrics,
 and its [`workspace-compact.qss`](../../resources/ui/workspace-compact.qss)
-overrides. Restart a source run to pick up edits. Windows packaging embeds both
-stylesheets as Python constants and collects the `qt_material` package data, so
-the EXE needs a rebuild to pick up edits. Theme or lock changes need the
-hand-maintained `locks/desktop-qt-windows.txt` (GUI stack only; the worker never
-installs it).
+overrides. Restart a source run to pick up edits. Windows packaging embeds
+workspace styles and discovered theme files as Python constants and collects
+the `qt_material` package data. The EXE needs a rebuild to pick up edits and
+does not discover new themes at runtime. Only dependency changes require edits
+to `locks/desktop-qt-windows.txt` (GUI stack only; the worker never installs it).
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
 the operator selects a case-year entry, **Detail Kasus** shows the selected

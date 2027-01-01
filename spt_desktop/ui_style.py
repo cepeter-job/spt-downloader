@@ -6,25 +6,68 @@ import re
 import shutil
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 
 DEFAULT_THEME = 'light'
 _THEME_FILES = {'light': 'light_blue.xml', 'dark': 'dark_blue.xml'}
-THEME_CHOICES = tuple(_THEME_FILES)
+_UI_DIRECTORY = Path(__file__).resolve().parents[1] / 'resources' / 'ui'
+_THEME_DIRECTORY = _UI_DIRECTORY / 'themes'
+_BASE_HEADER = re.compile(r'\s*/\*\s*base\s*:\s*([^*]*)\*/', re.IGNORECASE)
 _ICON_PARENT: Path | None = None
 
 
-def load_workspace_styles() -> tuple[str, str]:
+def load_workspace_styles(directory: Path = _UI_DIRECTORY) -> tuple[str, str]:
     if getattr(sys, 'frozen', False):
         from ._ui_style_generated import WORKSPACE, WORKSPACE_COMPACT
 
         return WORKSPACE, WORKSPACE_COMPACT
 
-    directory = Path(__file__).resolve().parents[1] / 'resources' / 'ui'
     return (
         (directory / 'workspace.qss').read_text(encoding='utf-8'),
         (directory / 'workspace-compact.qss').read_text(encoding='utf-8'),
     )
+
+
+def discover_themes(directory: Path) -> dict[str, tuple[str, str]]:
+    """Read developer QSS files as stable IDs mapped to (base, stylesheet)."""
+    themes = {}
+    for path in sorted(directory.glob('*.qss')):
+        if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*\.qss', path.name):
+            raise ValueError(f'{path.name}: invalid theme filename; use lowercase words separated by hyphens')
+        stylesheet = path.read_text(encoding='utf-8-sig')
+        header = _BASE_HEADER.match(stylesheet)
+        base = header[1].strip().lower() if header else DEFAULT_THEME
+        if base not in _THEME_FILES:
+            raise ValueError(f'{path.name}: base must be light or dark')
+        if header:
+            stylesheet = stylesheet[header.end():]
+        themes[path.stem] = base, stylesheet.strip()
+    for base in _THEME_FILES:
+        if themes.get(base, (None, ''))[0] != base:
+            raise ValueError(f'{base}.qss must define the {base} base theme')
+    return themes
+
+
+@cache
+def load_themes() -> dict[str, tuple[str, str]]:
+    if getattr(sys, 'frozen', False):
+        from ._ui_style_generated import THEMES
+
+        return THEMES
+    return discover_themes(_THEME_DIRECTORY)
+
+
+def is_available_theme(value: object) -> bool:
+    return isinstance(value, str) and value in load_themes()
+
+
+def resolve_theme(theme: str) -> tuple[str, str]:
+    themes = load_themes()
+    base, stylesheet = themes[theme]
+    if theme != base:
+        stylesheet = '\n'.join(filter(None, (themes[base][1], stylesheet)))
+    return base, stylesheet
 
 
 def _strip_universal_font_size(stylesheet: str) -> str:
@@ -101,17 +144,18 @@ def build_theme_stylesheet(application, theme: str) -> str:
     from PySide6.QtCore import QDir
     from qt_material import build_stylesheet
 
+    base, overlay = resolve_theme(theme)
     extra = {'font_family': f'"{application.font().family()}"', 'density_scale': '0'}
-    if theme == DEFAULT_THEME:
+    if base == DEFAULT_THEME:
         extra['primaryColor'] = '#0b66b4'
     else:
         extra.update(primaryColor='#83b9ff', primaryLightColor='#244e7c')
-    icon_dir = str(Path(_process_icon_parent()) / theme)
+    icon_dir = str(Path(_process_icon_parent()) / base)
     palette = application.palette()
     icon_paths = QDir.searchPaths('icon')
     try:
         stylesheet = build_stylesheet(
-            theme=_package_theme_path(theme), extra=extra, parent=icon_dir, export=True,
+            theme=_package_theme_path(base), extra=extra, parent=icon_dir, export=True,
         )
     finally:
         # qt-material updates the application palette and shared prefix while building.
@@ -120,16 +164,11 @@ def build_theme_stylesheet(application, theme: str) -> str:
     if stylesheet is None:
         raise OSError('Bundled Qt theme unavailable')
     # Qt caches stylesheet pixmaps by URL; each palette needs its own icon prefix.
-    icon_prefix = f'sptmaterial{theme}'
+    icon_prefix = f'sptmaterial{base}'
     QDir.setSearchPaths(icon_prefix, [icon_dir])
     stylesheet = stylesheet.replace('icon:/', f'{icon_prefix}:/')
-    if theme == 'dark':
-        stylesheet += """
-QTableView::item:selected:focus, QTreeView::item:selected:focus, QListView::item:selected:focus {
-    color: #0b1120; selection-color: #0b1120;
-}
-"""
-    return _strip_universal_font_size(_strip_fixed_heights_and_transforms(stylesheet))
+    material = _strip_universal_font_size(_strip_fixed_heights_and_transforms(stylesheet))
+    return '\n'.join(filter(None, (material, overlay)))
 
 
 def apply_theme(application, theme: str = DEFAULT_THEME) -> None:

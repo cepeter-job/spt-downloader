@@ -8,7 +8,7 @@ from .credentials import ALLOWED_ORIGINS, LOGIN_ORIGIN
 from .job_pruning import DEFAULT_KEEP_JOBS, validate_keep_jobs
 from .paths import StorageFolderError
 from .ui_copy import copy_text
-from .ui_style import DEFAULT_THEME, THEME_CHOICES
+from .ui_style import DEFAULT_THEME, is_available_theme
 
 
 DEFAULTS = {
@@ -57,7 +57,7 @@ def load_preferences(root):
         result['keep_jobs'] = data['keep_jobs']
     if isinstance(data.get('storage_folder'), str):
         result['storage_folder'] = data['storage_folder']
-    if data.get('theme') in THEME_CHOICES:
+    if is_available_theme(data.get('theme')):
         result['theme'] = data['theme']
     return result
 
@@ -75,7 +75,7 @@ def save_preferences(root, data):
         raise ValueError('Preferensi tidak valid.')
     if not isinstance(allowed['storage_folder'], str):
         raise ValueError('Preferensi tidak valid.')
-    if allowed['theme'] not in THEME_CHOICES:
+    if not is_available_theme(allowed['theme']):
         raise ValueError('Preferensi tidak valid.')
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)

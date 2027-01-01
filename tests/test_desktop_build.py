@@ -29,6 +29,48 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
     assert command[-1] == str(tmp_path/'source'/'spt_qt.py')
 
 
+def test_packaging_embeds_discovered_qss(tmp_path):
+    from runpy import run_path
+
+    ui = tmp_path / 'resources' / 'ui'
+    themes = ui / 'themes'
+    themes.mkdir(parents=True)
+    (tmp_path / 'spt_desktop').mkdir()
+    (ui / 'workspace.qss').write_text('QLabel { color: #111111; }', encoding='utf-8')
+    (ui / 'workspace-compact.qss').write_text('QLabel { padding: 2px; }', encoding='utf-8')
+    (themes / 'light.qss').write_text('/* base: light */', encoding='utf-8')
+    (themes / 'dark.qss').write_text('/* base: dark */', encoding='utf-8')
+    overlay = 'QPushButton { color: #abc123; }'
+    (themes / 'forest-green.qss').write_text(f'/* base: dark */\n{overlay}', encoding='utf-8')
+    (themes / 'ocean-blue.qss').write_text(overlay, encoding='utf-8')
+    (themes / 'notes.txt').write_text('not a theme', encoding='utf-8')
+
+    builder().compile_ui_styles(tmp_path)
+    (themes / 'forest-green.qss').write_text('changed after build', encoding='utf-8')
+
+    bundled = run_path(str(tmp_path / 'spt_desktop' / '_ui_style_generated.py'))
+    assert bundled['THEMES'] == {
+        'dark': ('dark', ''),
+        'forest-green': ('dark', overlay),
+        'light': ('light', ''),
+        'ocean-blue': ('light', overlay),
+    }
+
+
+@pytest.mark.parametrize('filename,qss,problem', [
+    ('Forest Green.qss', 'QLabel {}', 'theme filename'),
+    ('forest-green.qss', '/* base: red */\nQLabel {}', 'base must be light or dark'),
+])
+def test_invalid_qss_metadata_fails_theme_discovery(tmp_path, filename, qss, problem):
+    from spt_desktop.ui_style import discover_themes
+
+    (tmp_path / 'light.qss').write_text('/* base: light */', encoding='utf-8')
+    (tmp_path / 'dark.qss').write_text('/* base: dark */', encoding='utf-8')
+    (tmp_path / filename).write_text(qss, encoding='utf-8')
+    with pytest.raises(ValueError, match=problem):
+        discover_themes(tmp_path)
+
+
 @pytest.mark.parametrize('repository,event,ref,enabled', [
     ('cepeter-job/spt-downloader', 'push', 'refs/heads/main', True),
     ('cepeter/spt-downloader-pyside6', 'push', 'refs/heads/main', False),
