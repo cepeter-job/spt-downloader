@@ -14,7 +14,7 @@ QFrame[panel="placeholder"] {
 }
 QWidget#workspaceShell QFrame[panel="placeholder"] QLabel { color: #48627e; }
 QWidget#workspaceShell QLabel[role="flowArrow"] {
-    color: #48627e; font-size: 12px; font-weight: bold;
+    color: #48627e; font-size: 11px; font-weight: bold;
 }
 QFrame[panel="download"][resultStatus="receipt"],
 QFrame[panel="download"][resultStatus="complete"] { border-color: #83cbae; }

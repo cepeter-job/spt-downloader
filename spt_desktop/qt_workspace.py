@@ -169,12 +169,12 @@ class _WorkspaceLayout:
         if self.upload_notice is not None:
             self.upload_notice.setVisible(not compact)
         self._download_cards_layout.setHorizontalSpacing(4 if compact else 8)
-        self._download_cards_layout.setVerticalSpacing(3 if compact else 6)
+        self._download_cards_layout.setVerticalSpacing(2 if compact else 3)
         for key, (heading, details) in self._download_content.items():
             card = self.download_cards[key].layout()
             button = self.tool_buttons[key]
             card.setContentsMargins(*card_margins)
-            card.setSpacing(2 if compact else 6)
+            card.setSpacing(1 if compact else 4)
             details.setVisible(not compact)
             if compact:
                 card.removeWidget(button)
@@ -310,7 +310,7 @@ class _WorkspaceTools:
             arrow.setProperty('role', 'flowArrow')
             arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
             if vertical:
-                arrow.setFixedHeight(16)
+                arrow.setFixedHeight(14)
             else:
                 arrow.setMinimumWidth(24)
             self.flow_arrows[(source, target)] = arrow
