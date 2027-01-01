@@ -795,13 +795,21 @@ def _mapping_redundant_note(report):
 def _mapping_slot_note(report):
     if 'reviewed_slot_count' not in report:
         return ''
-    note = (f" Slot template Induk: {report['resolved_slot_count']}/"
-            f"{report['reviewed_slot_count']} terikat, termasuk "
-            f"{report['bound_blank_slot_count']} kosong; "
-            f"{report['unresolved_slot_count']} belum terikat/ditolak (termasuk identitas opsional).")
+    not_applicable = report.get('not_applicable_slot_count', 0)
+    bound_blank = report['bound_blank_slot_count']
+    rendered = report.get('rendered_slot_count',
+                           report['resolved_slot_count'] - bound_blank)
+    bound = rendered + bound_blank
+    note = (f" Slot template Induk: {bound}/{report['reviewed_slot_count']} terikat "
+            f"({rendered} terisi, {bound_blank} kosong)")
+    if not_applicable:
+        note += f", {not_applicable} tidak berlaku"
+    note += (f"; {report['unresolved_slot_count']} belum terikat/ditolak "
+             '(termasuk identitas opsional).')
     if report.get('reviewed_slot_mapping_complete') is True:
-        note += (' Semua slot template yang ditinjau terikat; '
-                 'status historis PARTIAL dan bukti JSON tetap dipertahankan.')
+        note += (' Semua slot template yang ditinjau terikat atau tidak berlaku; '
+                 if not_applicable else ' Semua slot template yang ditinjau terikat; ')
+        note += ('status historis PARTIAL dan bukti JSON tetap dipertahankan.')
     if any(slot['field'] == 'TaxRate' and slot['status'] == 'unbound'
            for slot in report['reviewed_slot_dispositions']):
         note += ' Tarif Pajak (D11) belum terikat; tidak menyimpulkan tarif dari kode.'
@@ -871,7 +879,10 @@ def _mapping_derivation_note(report):
         'unprojected_l10c_controls': ' L10-C diproyeksikan sebagian: kontrol header dan pertanyaan belum dipetakan; pilihan radio tidak disimpulkan.',
         NO_SECTIONS_REASON: ' SPT ini tidak memiliki bagian formulir yang tertangkap; lembar kosong diganti keterangan ini dan SPT harus dijalankan ulang.',
     }
-    return reasons.get(report.get('derived_reason'), '')
+    note = reasons.get(report.get('derived_reason'), '')
+    if report.get('unprojected_captions'):
+        note += f" {len(report['unprojected_captions'])} caption belum diproyeksikan."
+    return note
 
 
 def _mapping_review_note(report):
