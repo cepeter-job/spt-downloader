@@ -124,8 +124,7 @@ def _validate_workspace_results(result):
             or result['spt'] not in (*unknown, 'receipt')
             or result['mpn'] not in (*unknown, 'partial', 'complete')
             or result['faktur'] not in (*unknown, 'partial', 'complete')
-            or result['kkp_ews'] not in (*unknown, 'complete')
-            or (result['kkp_ews'] == 'complete' and result['folder'] is None)):
+            or result['kkp_ews'] not in unknown):
         raise ValueError('Invalid workspace inventory response')
     blockers = result['blockers']
     if (not isinstance(blockers, list) or len(blockers) > len(_CONSOLIDATION_BLOCKERS)

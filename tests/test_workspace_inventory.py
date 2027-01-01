@@ -121,24 +121,6 @@ def test_empty_folders_do_not_verify_outputs(scope):
     assert results.faktur == results.kkp_ews == 'unverified'
 
 
-def test_kkp_ews_inventory_requires_verified_published_output(scope):
-    from spt_desktop.kkp_monitor import write_monitor
-
-    output = scope / 'KKP EWS'
-    assert inventory.inspect_workspace(
-        scope.parent.parent, NPWP, YEAR).kkp_ews == 'missing'
-    output.mkdir()
-    assert inventory.inspect_workspace(
-        scope.parent.parent, NPWP, YEAR).kkp_ews == 'unverified'
-    (output / 'monitor.xlsx').write_bytes(b'not a monitor workbook')
-    assert inventory.inspect_workspace(
-        scope.parent.parent, NPWP, YEAR).kkp_ews == 'unverified'
-    (output / 'monitor.xlsx').unlink()
-    write_monitor(output / 'monitor.xlsx', [], lambda: False)
-    assert inventory.inspect_workspace(
-        scope.parent.parent, NPWP, YEAR).kkp_ews == 'complete'
-
-
 def test_controller_validates_faktur_status_and_blockers():
     from spt_desktop import controller
 
@@ -161,7 +143,6 @@ def test_controller_validates_faktur_status_and_blockers():
         'blockers': ['spt_receipt_missing', 'mpn_missing'],
     }
     controller._validate_workspace_results(faktur_only)
-    controller._validate_workspace_results({**faktur_only, 'kkp_ews': 'complete'})
     controller._validate_workspace_results({
         **faktur_only,
         'faktur': 'partial',
@@ -171,10 +152,6 @@ def test_controller_validates_faktur_status_and_blockers():
 
     with pytest.raises(ValueError):
         controller._validate_workspace_results({**base, 'faktur': 'receipt'})
-    with pytest.raises(ValueError):
-        controller._validate_workspace_results({**base, 'kkp_ews': 'complete'})
-    with pytest.raises(ValueError):
-        controller._validate_workspace_results({**base, 'kkp_ews': 'receipt'})
     with pytest.raises(ValueError):
         controller._validate_workspace_results({**base, 'blockers': ['not-a-code']})
     with pytest.raises(ValueError):

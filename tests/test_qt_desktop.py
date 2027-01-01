@@ -1325,25 +1325,18 @@ def test_qt_workspace_flow_arrows_turn_green_when_step_done(qt):
         window.set_results(folder, statuses, generation=window.results_generation)
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
             'done', 'done', 'done', '', '']
-        statuses = {**statuses, 'kkp_ews': 'unverified'}
-        window.set_results(folder, statuses, generation=window.results_generation)
-        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
-            'done', 'done', 'done', '', '']
-        statuses = {**statuses, 'kkp_ews': 'complete'}
-        window.set_results(folder, statuses, generation=window.results_generation)
-        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
-            'done', 'done', 'done', 'done', '']
-        statuses = {**statuses, 'consolidation': 'a' * 64, 'blockers': []}
+        statuses = {**statuses, 'kkp_ews': 'unverified',
+                    'consolidation': 'a' * 64, 'blockers': []}
         window.set_results(folder, statuses, generation=window.results_generation)
         assert window.tool_buttons['consolidation'].isEnabled()
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
-            'done', 'done', 'done', 'done', '']
+            'done', 'done', 'done', '', '']
         window.invalidate_results()
         assert all(arrow.property('flowState') == ''
                    for arrow in window.flow_arrows.values())
         window.set_results(folder, statuses, generation=window.results_generation)
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
-            'done', 'done', 'done', 'done', '']
+            'done', 'done', 'done', '', '']
         window.invalidate_results()
         window.set_results(folder, {'spt': 'receipt', 'mpn': 'complete',
                                     'faktur': 'complete', 'kkp_ews': 'missing',

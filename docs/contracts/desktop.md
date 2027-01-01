@@ -405,9 +405,9 @@ datang**). Arrow labels connect the visible flow SPT -> MPN -> Detil Faktur ->
 KKP EWS -> KKP Konsolidasi -> Mapping KKP Konsolidasi ke KKP EWS; each arrow
 turns green only when its preceding card step has scoped verified output
 evidence, and resets when results are invalidated. Unverified or missing steps
-stay neutral. KKP EWS completion requires a valid published output folder with a
-verified `monitor.xlsx`; consolidation readiness alone does not turn the last
-arrow green. Consolidation
+stay neutral. KKP EWS output has no scoped completion proof in the offline
+inventory, so its arrow stays neutral; consolidation readiness alone does not
+turn the last arrow green. Consolidation
 is red and disabled until
 the reader verifies full SPT coverage, matching resume-index rows when present,
 a complete MPN workbook with matching manifest digest, and complete verified
