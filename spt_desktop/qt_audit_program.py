@@ -64,6 +64,13 @@ def _merge_live_progress(current, baseline, live, catalog):
     return merge_live_reload(current, baseline, live, catalog)
 
 
+def _add_case_identity(layout, scope):
+    identity = plain_label(format_text(
+        'workspace.case_identity', npwp=scope.npwp, case_number=scope.case_number))
+    layout.addWidget(identity)
+    return identity
+
+
 class _AuditLayout:
     def __init__(self, parent, scope, catalog_loader, resolve_case, start, stop, *, workspace=None):
         super().__init__(parent)
@@ -227,9 +234,7 @@ class _AuditLayout:
         scope = self.scope
         self.scope_summary = plain_label(f'{scope.case.name} · {scope.year}')
         page.addWidget(self.scope_summary)
-        self.scope_identity = plain_label(format_text(
-            'workspace.case_identity', npwp=scope.npwp, case_number=scope.case_number))
-        page.addWidget(self.scope_identity)
+        self.scope_identity = _add_case_identity(page, scope)
         form = self._form(page)
         self.case_fields = {}
         for key in ('document_version', 'purpose', 'period_start', 'period_end'):
