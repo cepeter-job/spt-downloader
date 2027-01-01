@@ -110,7 +110,8 @@ def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
             raise ValueError('Native inventory contains duplicate or colliding paths.')
         seen.add(path.casefold())
         if type(entry.get('size_bytes')) is not int or entry['size_bytes'] < 1:
-            raise ValueError('Native inventory must record actual nonempty bytes.')
+            raise ValueError('Native inventory must record actual nonempty bytes: '
+                             + repr(entry.get('path')))
         name = PurePosixPath(path).name
         principal, source = _principal(path)
         version = versions.get(principal, entry.get('file_version'))
@@ -225,20 +226,24 @@ def validate_sbom(data, *, build_info, executable_digest, frontend=None):
         raise ValueError('Distribution SBOM lacks its required native and worker inventory.')
 
 
-def _native_item(name, content):
-    """Inventory one extracted archive entry, or None when it carries no bytes.
+def _native_item(name, content, typecode='b'):
+    """Inventory one extracted archive entry; empty package markers return None.
 
     PyInstaller's Windows CArchive marks every extracted data file as a binary
-    entry (``os.access(X_OK)`` is always true there), so a zero-byte package
-    marker shipped as data reaches this inventory. It has no bytes to record;
-    a required binary truncated to zero bytes still fails the
-    required-principal validation because it drops out of the inventory.
+    entry (``os.access(X_OK)`` is always true there), so zero-byte package
+    markers (an empty ``__init__.py`` collected as data) reach this inventory.
+    Only that verified data marker may be empty; every other empty binary entry
+    is refused with its validated archive-relative path and type.
     """
+    path = _native_path(name)
     if not content:
-        return None
+        if PurePosixPath(path).name == '__init__.py':
+            return None
+        raise ValueError(
+            f'Empty {typecode!r} archive entry is not an empty package marker: {path}')
     import pefile
 
-    item = {'path': _native_path(name), 'sha256': hashlib.sha256(content).hexdigest(),
+    item = {'path': path, 'sha256': hashlib.sha256(content).hexdigest(),
             'size_bytes': len(content)}
     try:
         pe = pefile.PE(data=content, fast_load=True)
@@ -268,7 +273,7 @@ def native_inventory(executable):
     for name, entry in sorted(archive.toc.items()):
         if entry[-1] != 'b':
             continue
-        item = _native_item(name, archive.extract(name))
+        item = _native_item(name, archive.extract(name), entry[-1])
         if item is not None:
             result.append(item)
     return result

@@ -590,6 +590,8 @@ def test_native_sbom_records_observed_bytes_and_worker_delivery_scope():
 def test_native_inventory_skips_zero_byte_package_markers(monkeypatch):
     module = delivery_module('ci_sbom')
     assert module._native_item('qt_material/resources/logo/__init__.py', b'') is None
+    with pytest.raises(ValueError, match='qjpeg.dll'):
+        module._native_item('PySide6/plugins/imageformats/qjpeg.dll', b'')
 
     class SyntheticPEFile:
         class PEFormatError(Exception):
@@ -605,6 +607,29 @@ def test_native_inventory_skips_zero_byte_package_markers(monkeypatch):
     assert item['path'] == 'PySide6/Qt6Core.dll'
     assert item['size_bytes'] == len(b'MZ synthetic bytes')
     assert item['sha256'] == hashlib.sha256(b'MZ synthetic bytes').hexdigest()
+
+
+def test_make_sbom_rejects_zero_byte_optional_binary_with_required_principals():
+    module = delivery_module('ci_sbom')
+    identity = {'schema': 1, 'commit': 'a' * 40, 'run_id': '123', 'run_attempt': 2}
+    native = [
+        {'path': path, 'sha256': 'e' * 64, 'size_bytes': 100}
+        for path in ('python314.dll', 'tools/uv.exe', 'PySide6/Qt6Core.dll',
+                     'PySide6/Qt6Gui.dll', 'PySide6/Qt6Widgets.dll', 'PySide6/QtCore.pyd',
+                     'PySide6/QtGui.pyd', 'PySide6/QtWidgets.pyd', 'shiboken6/Shiboken.pyd',
+                     'shiboken6/shiboken6.abi3.dll', 'PySide6/plugins/platforms/qwindows.dll')]
+    arguments = {
+        'build_info': identity, 'executable_digest': 'e' * 64,
+        'runtime_packages': {'playwright': '1.64.0', 'openpyxl': '3.1.5'},
+        'runtime_lock_digest': 'f' * 64,
+        'versions': {'python': '3.14.8', 'uv': '0.14.0', 'pyinstaller': '6.22.3',
+                     'qt': '6.12.1', 'pyside6': '6.12.1', 'shiboken6': '6.12.1'}}
+    accepted = module.make_sbom(**arguments, native_files=native)
+    module.validate_sbom(accepted, build_info=identity, executable_digest='e' * 64)
+    broken = native + [{'path': 'PySide6/plugins/imageformats/qjpeg.dll',
+                        'sha256': 'e' * 64, 'size_bytes': 0}]
+    with pytest.raises(ValueError, match='qjpeg.dll'):
+        module.make_sbom(**arguments, native_files=broken)
 
 
 def test_release_promotion_workflow_is_opt_in_read_only_until_explicit_publish():
