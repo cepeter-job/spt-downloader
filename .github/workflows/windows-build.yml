@@ -35,7 +35,7 @@ env:
 
 # Python 3.14.8 adalah satu-satunya profil produksi; matrix dibangkitkan
 # dari spt_desktop/runtime.py. Setiap runner menjalankan satu proses pytest;
-# Tk, Credential Manager, dan proses milik aplikasi tetap serial pada setiap runner.
+# Qt, Credential Manager, dan proses milik aplikasi tetap serial pada setiap runner.
 # Build baru dimulai setelah tes Windows/portable dan audit lulus.
 jobs:
   route:
@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/actionlint_1.7.12_linux_amd64.tar.gz"
-          curl --fail --location --proto =https --proto-redir =https \
+          curl --proto "=https" --proto-redir "=https" --fail --location \
             --silent --show-error --retry 3 --max-time 60 \
             --output "$archive" \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
@@ -255,7 +255,7 @@ jobs:
           uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/test.txt locks/desktop-qt-windows.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv pip check --python .venv/Scripts/python.exe
-      - name: Run the selected Windows partition including native, Qt, Tk and Edge fixtures
+      - name: Run the selected Windows partition including native, Qt and Edge fixtures
         id: tests
         env:
           CI_UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}

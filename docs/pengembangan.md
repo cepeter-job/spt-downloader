@@ -18,8 +18,8 @@ behavior. The runner command examples below do not change this execution boundar
 
 To prepare changes, use an editor, Git, and repository access. The GitHub CLI
 `gh` with repository access can be used to read PRs/runs and request dispatches.
-The Windows x64 runner verifies Qt, legacy Tk fixtures, Edge, Credential Manager,
-Known Folders, Job Objects, and the frozen executable. The Linux runner runs the portable subset. Intranet
+The Windows x64 runner verifies Qt, Edge, Credential Manager, Known Folders, Job Objects,
+and the frozen executable; the Linux runner runs the portable subset. Intranet
 access or a Coretax account is not needed for synthetic development.
 
 Use the `production` CPython x64/GIL profile and the uv pin in the [version table](python-314.md#versi-yang-didukung). The command examples below follow that pin; when upgrading the toolchain, match the examples to `runtime.py`. Do not use `latest`, a minor-only version, or system Python in place of the pin.
@@ -36,11 +36,9 @@ repository/
   AGENTS.md, README.md, GLOSSARY.md    Repository rules, setup, and terminology
   run.cmd, coretax.py                CLI launcher and entry point
   spt_qt.py, build_desktop.py         Default desktop launcher and Windows build
-  spt_gui.py                         Legacy Tk launcher
   coretax_mpn_export.py              Domain and role naming for shared product code
   spt_desktop/
     qt_app.py, qt_workspace.py       Qt orchestration and widgets
-    app.py                          Legacy Tk UI
     desktop_preferences.py          Shared desktop defaults, loading, and saving
     controller.py, worker.py        Job lifecycle and owned worker dispatch
     faktur_checkpoint.py            Feature and role naming for desktop code
@@ -89,12 +87,12 @@ revalidation, and dispatch order in the
 Keep orchestration in the entry point or owned worker. Keep browser I/O and
 GUI objects out of projection, and preserve the separate
 [output gates](contracts/output.md#output-contract). For import changes, trace
-both launchers through package initializers. Preserve lazy imports and keep
+the CLI and Qt launchers through package initializers. Preserve lazy imports and keep
 Playwright and openpyxl in the owned worker under the
 [desktop isolation contract](contracts/desktop.md#gui-and-worker-isolation).
-Verify the Tk and shared controller roots with
-[`test_desktop_import_boundary.py`](../tests/test_desktop_import_boundary.py).
-Review the Qt chain as well and verify it through the
+Verify the Qt and shared controller roots with
+[`test_desktop_import_boundary.py`](../tests/test_desktop_import_boundary.py),
+then verify the packaged chain through the
 [hosted Qt package checks](ci-dan-rilis.md#qt-windows-package).
 
 ### Evidence required before proposing a move
@@ -272,7 +270,7 @@ full suite:
 | --- | --- | --- |
 | Portable tests | Scope, literal values, export, protocol, synthetic runtime, and logic with no native requirement. | Does not prove Edge, native GUI, Credential Manager, or actual Windows processes. |
 | Browser fixture | Playwright drives Edge on controlled local HTML/responses; selectors, pagination and binding are tested. | Does not prove the current intranet portal layout. |
-| Windows GUI/native | Qt and legacy Tk behavior, Known Folders, junctions, locks, child processes, and lifecycle per the test cases. | Does not prove real credentials/accounts. |
+| Windows GUI/native | Qt behavior, Known Folders, junctions, locks, child processes, and lifecycle per the test cases. | Does not prove real credentials/accounts. |
 | Source self-test | The GUI and source resources open, controls are available, Known Folders resolve. | Does not install the worker or fetch real Coretax data. |
 | Frozen self-test | The packaged executable opens and contains the required resources and `uv`. | Does not replace runtime/bootstrap and live portal acceptance. |
 | Authorized manual acceptance | The flow on the actual machine, browser, portal and Excel within the agreed scope. | Applies to the inspected build, time, account and scope. |

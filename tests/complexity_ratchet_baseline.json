@@ -5,7 +5,7 @@
   "baseline_revision": "e22361975e8f7b833128bddb1b9e4b4e51a4850b",
   "threshold_complexity": 10,
   "ruff_version": "0.17.8",
-  "violation_count": 417,
+  "violation_count": 392,
   "functions": {
     "coretax.py::_check_output_scope": {
       "count": 1,
@@ -855,79 +855,7 @@
       "count": 1,
       "max_complexity": 27
     },
-    "scripts/ui_delivery_accessibility.py::main": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "scripts/ui_delivery_performance.py::trace_opening": {
-      "count": 1,
-      "max_complexity": 15
-    },
     "scripts/update_locks.py::update_locks": {
-      "count": 1,
-      "max_complexity": 11
-    },
-    "spt_desktop/app.py::_DialogSupportMixin._install_dialog_scroll": {
-      "count": 1,
-      "max_complexity": 27
-    },
-    "spt_desktop/app.py::_IncompleteCleanupMixin._remove_incomplete_jobs": {
-      "count": 1,
-      "max_complexity": 36
-    },
-    "spt_desktop/app.py::_IncompleteCleanupMixin._remove_incomplete_jobs.choose": {
-      "count": 1,
-      "max_complexity": 14
-    },
-    "spt_desktop/app.py::_IncompleteCleanupMixin._remove_incomplete_jobs.receive": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "spt_desktop/app.py::_InteractionMixin._close_interaction": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "spt_desktop/app.py::_JobControlMixin.on_event": {
-      "count": 1,
-      "max_complexity": 12
-    },
-    "spt_desktop/app.py::_JobPruningMixin._prune_old_jobs": {
-      "count": 1,
-      "max_complexity": 24
-    },
-    "spt_desktop/app.py::_JobPruningMixin._prune_old_jobs.receive": {
-      "count": 1,
-      "max_complexity": 14
-    },
-    "spt_desktop/app.py::_KkpEwsMixin.download_kkp_ews": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "spt_desktop/app.py::_LifecycleMixin._dispose": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "spt_desktop/app.py::_OverwriteDialogMixin.overwrite_dialog": {
-      "count": 1,
-      "max_complexity": 19
-    },
-    "spt_desktop/app.py::_SelectionDialogMixin.selection_dialog": {
-      "count": 1,
-      "max_complexity": 44
-    },
-    "spt_desktop/app.py::_SettingsDialogMixin.settings": {
-      "count": 1,
-      "max_complexity": 43
-    },
-    "spt_desktop/app.py::_SettingsDialogMixin.settings.close": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "spt_desktop/app.py::_SettingsDialogMixin.settings.save": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "spt_desktop/app.py::_UpdateMixin._receive_update": {
       "count": 1,
       "max_complexity": 11
     },
@@ -1083,22 +1011,6 @@
       "count": 1,
       "max_complexity": 11
     },
-    "spt_desktop/kkp_window.py::_KkpActionsMixin._start": {
-      "count": 1,
-      "max_complexity": 14
-    },
-    "spt_desktop/kkp_window.py::_KkpJobUpdateMixin.update_job": {
-      "count": 1,
-      "max_complexity": 19
-    },
-    "spt_desktop/kkp_window.py::_KkpPresentMixin.present": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "spt_desktop/kkp_window.py::_KkpRequestMixin._reply": {
-      "count": 1,
-      "max_complexity": 15
-    },
     "spt_desktop/output.py::_approved_existing_pdfs": {
       "count": 1,
       "max_complexity": 17
@@ -1162,14 +1074,6 @@
     "spt_desktop/ui_text_xml.py::load_strings": {
       "count": 1,
       "max_complexity": 14
-    },
-    "spt_desktop/ui_views.py::_MainViewReflowMixin._reflow": {
-      "count": 1,
-      "max_complexity": 14
-    },
-    "spt_desktop/ui_views.py::_MainViewRenderMixin.render": {
-      "count": 1,
-      "max_complexity": 19
     },
     "spt_desktop/worker.py::_authorized": {
       "count": 1,
@@ -1500,10 +1404,6 @@
       "max_complexity": 11
     },
     "tests/test_desktop_recovery_lifecycle.py::_cancelled_capture": {
-      "count": 1,
-      "max_complexity": 13
-    },
-    "tests/test_desktop_ui_full_catalog.py::test_tk_widgets_dialog_titles_and_prompts_have_no_static_literal_text": {
       "count": 1,
       "max_complexity": 13
     },

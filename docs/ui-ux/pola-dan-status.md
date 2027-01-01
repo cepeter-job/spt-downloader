@@ -1,7 +1,7 @@
 <a id="pola-layar-interaksi-dan-status"></a>
 # Screen, interaction, and status patterns
 
-[Back to guide](README.md) · [B-TK-1 specification](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
+[Back to guide](README.md) ·
 
 **Active baseline:** `ecbd9878aa732a379ba94ef848764f9815445003`, 21 October 2026; [existing matrix vs open work](baseline-2026-10-21.md). PR #12, #53 and #58 are merged. The shell, Phase 2 dialogs, mandatory folder context, and filter delay reduction are available. Dirty Settings confirmation and large-list batching remain proposals. The title/status tables are presentation patterns; actual captions are still checked in App/view before revision.
 
@@ -28,7 +28,7 @@ The main button **Download SPT** uses Alt+M; Stop stays Alt+S. Settings Alt+P. D
 <a id="tahap-proses"></a>
 ## Process stages
 
-The main window does not show the four numbered B-TK-1 stage markers. The current stage remains visible through the progress title, help text, counters, percent, and result panel below. Stage markers were presentation only, not navigation buttons; idle has no running stage yet.
+The main window does not show the four numbered stage markers. The current stage remains visible through the progress title, help text, counters, percent, and result panel below. Stage markers were presentation only, not navigation buttons; idle has no running stage yet.
 
 | Evidence/condition | Main title | Important content/action |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ The highlighted row ID is shown in full in a readonly field; row focus is not se
 
 Confirm uses `controller.respond('selection', request_id, {'selected_ids': [...]})`. The payload is only the visible, confirmed subset. X/Escape/Stop cancels the job without selecting all. Initial focus is on search; Ctrl/Shift and Treeview keyboard remain available.
 
-The request is bound to `job_id`/operation/`request_id`, with only one pending and one answer. Stop/terminal invalidates the dialog before another callback can run. Old callbacks must not approve or stop a new job. Worker deadline 600 seconds, no auto-consent. `respond=False` does not mean the decision was accepted. Source: [App](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/app.py), [interaction](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/interaction.py).
+The request is bound to `job_id`/operation/`request_id`, with only one pending and one answer. Stop/terminal invalidates the dialog before another callback can run. Old callbacks must not approve or stop a new job. Worker deadline 600 seconds, no auto-consent. `respond=False` does not mean the decision was accepted. Source: [Qt app](../spt_desktop/qt_app.py), [interaction](../spt_desktop/interaction.py).
 
 **Proposal, not yet implemented:** render/filter batching for large lists. The baseline re-inserts all filter results through a synchronous loop in `selection_dialog.filter_records`; there is no render/chunk-generation worker. If batching is implemented later, do not truncate data; lock submit while generation is incomplete and reject stale results based on job/request tokens. Performance limits and measurements follow the specification, not a claim that the baseline is tested for all list sizes.
 
@@ -82,7 +82,7 @@ Replacing only `resume.xlsx` happens automatically after scope and race verifica
 
 Explain that the file is replaced entirely, not row-merged. Other SPT in the replaced file are not automatically retained. Other Masa/model files that are not replaced remain. For an existing folder that passes verification, `coretax.write_folder_resume` creates a combined index of new results and retained old workbooks; not only the new selection list. The job COMPLETE still applies to the current process selection. If replacement is declined, the old resume is also not republished. After approval, wait for terminal and backend verification; do not immediately show success.
 
-**Already implemented:** the GUI rejects a missing, non-string, empty, or whitespace-only `folder` before creating the approval dialog. Valid folder values are still shown exactly, including literal whitespace; long paths can be checked via the readonly field and scrollbar. File count does not change per-file replacement permission. Stale requests must not stop a new job. Folder/file identity checks, hashes, rollback, and PDF custody remain the backend's responsibility. See `overwrite_dialog` and the `test_desktop_dialog_layout.py` tests; no longer a Phase 2 proposal.
+**Already implemented:** the GUI rejects a missing, non-string, empty, or whitespace-only `folder` before creating the approval dialog. Valid folder values are still shown exactly, including literal whitespace; long paths can be checked via the readonly field and scrollbar. File count does not change per-file replacement permission. Stale requests must not stop a new job. Folder/file identity checks, hashes, rollback, and PDF custody remain the backend's responsibility. See `OverwriteDialog` and the Qt consent tests in `tests/test_qt_desktop.py`; no longer a Phase 2 proposal.
 
 <a id="panel-hasil"></a>
 ## Results panel
@@ -121,7 +121,8 @@ The overwrite dialog gives initial focus to **Jangan ganti** when the button
 becomes visible. It transfers focus from its owner window without forcing
 focus away from another application. Return approves only when **Ganti file
 tersebut** has focus. The Stop button cancels immediately without additional
-confirmation. Dialogs return focus to a still-valid trigger; progress does not
+confirmation. In the SPT selection dialog, Return or keypad Enter on **Stop**
+cancels instead of confirming the selected rows. Dialogs return focus to a still-valid trigger; progress does not
 steal focus. After terminal export, App moves focus to Open result if available,
 or Start download, not an Entry that can scroll out of the viewport. Clear
 grab, traces, and after callbacks before destroy/next job.
@@ -137,11 +138,11 @@ Visible labels and blue focus do not yet prove native accessibility. Test name/r
 
 Test DPI 100/125/150/200%, text scaling, multi-monitor, High Contrast, Tab/Shift+Tab, Enter/Space/Escape, and shortcuts. Reflow must preserve scope information; do not approve clipping by using a minimum window larger than the work area. Full normal/compact size at 200% is not yet verified on sufficiently large screens; the available 200% screenshots test clamped and minimum sizes. Do not label this result as full DPI compliance.
 
-PR #58 uses the dialog's own idle callback for initial/content-change mapping, ignores redundant Configure notifications based on the actual viewport size, and still coalesces real resize through the 75 ms callback. No new Tk thread, row batching, or new record-count limit. All callbacks must be cancelled on Stop/terminal/close; do not cancel root timers that do not belong to the dialog.
+Qt dialogs use the existing nonblocking `open()` flow and QTimer polling. No new worker thread, row batching, or new record-count limit is added. All callbacks and timers must be stopped on Stop/terminal/close and must never act for another dialog.
 
 In the reported synthetic Windows pairs, median filter times for 1/100/1,000 SPT were 4.86/9.55/15.73 ms; median opening remained 137–185 ms and all 40 samples were above 100 ms. Sorting was not consistently faster. The 73.33 ms maximum cancellation applies to that sample, not to all machines. See [PR #58 methodology and evidence](../superpowers/reports/2026-10-21-phase2-performance-evidence.md); these measurements are not Coretax/Excel/PDF throughput.
 
-Measure GUI separately from worker/browser; limit events, status history, row batches, and pending callbacks. Keep baseline polling and incremental widget updates. All pytest, product import, Tk/browser fixture, source/frozen self-test, build, and EXE work runs only on GitHub runners per [AGENTS.md](../../AGENTS.md). Local document checks are not runtime or accessibility evidence.
+Measure GUI separately from worker/browser; limit events, status history, row batches, and pending callbacks. Keep baseline polling and incremental widget updates. All pytest, product import, Qt/browser fixture, source/frozen self-test, build, and EXE work runs only on GitHub runners per [AGENTS.md](../../AGENTS.md). Local document checks are not runtime or accessibility evidence.
 
 Consolidated workbook contract: Ringkasan, Daftar SPT, and Audit exist only in `resume.xlsx`. SPT workbooks are separate per Masa/year and literal Model SPT, containing form/tab worksheets for that model only, without administrative banners/headers/footers or hidden administrative sheets. Hyperlinks from resume to forms remain relative.
 

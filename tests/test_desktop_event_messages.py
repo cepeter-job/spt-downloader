@@ -7,7 +7,7 @@ import pytest
 from spt_desktop.event_messages import MESSAGES, MESSAGE_KEYS, UNKNOWN_KEY, annotate_message
 from spt_desktop.ui_copy import COPY, copy_text, format_text
 from spt_desktop.ui_text_schema import DISPLAY_PARAMETERS
-from spt_desktop.app import _event_display_message
+from spt_desktop.event_display import event_display_message as _event_display_message
 from spt_desktop.controller import parse_event
 from scripts.compile_ui_copy import validate_referenced_ui_keys
 

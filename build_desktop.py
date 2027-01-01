@@ -14,7 +14,6 @@ import sysconfig
 from tempfile import TemporaryDirectory
 from spt_desktop.runtime import WORKER_FILES, UV_VERSION, PYTHON_PROFILES, python_version
 from spt_desktop.windows import ProcessJob
-from spt_desktop.ui_copy import copy_text
 from spt_desktop.build_info import UPSTREAM_UPDATE_MARKER, is_valid_build_info, read_build_info
 
 ROOT=Path(__file__).resolve().parent
@@ -39,54 +38,6 @@ def build_command(root,output,uv_binary,*,update_marker=None):
         command.extend(['--exclude-module',name])
     command.append(str(root/'spt_qt.py'))
     return command
-
-
-def validate_report(data, python_profile='production'):
-    """Validate a historical Tk report without loading Tk."""
-    expected = python_version(python_profile)
-    diagnostic = data.get('diagnostics')
-    if not (type(diagnostic) is dict and type(diagnostic.get('schema')) is int
-            and diagnostic.get('schema') == 1 and diagnostic.get('safe_logging') is True
-            and data.get('ok') is True and data.get('frozen') is True and data.get('uv_bundled') is True
-            and data.get('bits') == 64 and data.get('python') == expected
-            and data.get('python_implementation') == 'CPython' and data.get('free_threaded') is False
-            and all(re.fullmatch(r'\d+\.\d+\.\d+', str(data.get(name, ''))) for name in ('tcl', 'tk'))
-            and data.get('worker_python') == python_version()
-            and data.get('worker_resources') == list(WORKER_FILES)
-            and data.get('credential_check_controls') is False
-            and isinstance(data.get('gui_controls'), list)
-            and not {'Cek login', 'Batalkan cek'}.intersection(data['gui_controls'])
-            and {copy_text('settings.widget.simpan'),copy_text('settings.delete'),
-                 copy_text('settings.widget.tutup')}.issubset(data['gui_controls'])
-            and data.get('automatic_login_controls') == {
-                'origin_selector_present':False,'credential_origin':'satu','account_forwarded':True}
-            and data.get('personal_use_labels') == [copy_text('app.subtitle')]
-            and data.get('bugreport_footer') == {
-                'text':copy_text('app.bugreport'),'bottom_right':True}
-            and data.get('ui_text') == {
-                'title':copy_text('app.title'),
-                'background':copy_text('settings.background.label'),
-                'results':copy_text('results.location_hint')}
-            and data.get('credentials_accessed') is False and data.get('live_scrape') is False):
-        raise RuntimeError('Packaged application self-test failed')
-    sorting = data.get('selection_sorting_control')
-    expected_orders = [
-        ['synthetic-badan-two', 'synthetic-badan-one', 'synthetic-21', 'synthetic-unifikasi',
-         'synthetic-ppn-normal', 'synthetic-ppn-one', 'synthetic-ppn-two',
-         '::synthetic {return}; [literal] / id', 'synthetic-ppn-feb'],
-        ['synthetic-ppn-normal', 'synthetic-ppn-one', 'synthetic-ppn-two',
-         '::synthetic {return}; [literal] / id', 'synthetic-ppn-feb',
-         'synthetic-unifikasi', 'synthetic-21', 'synthetic-badan-two', 'synthetic-badan-one']]
-    if not (type(sorting) is dict
-            and sorting.get('hierarchy') == ['type', 'year', 'month', 'model']
-            and sorting.get('directions') == [copy_text('selection.table.type') + ' ▲',
-                                              copy_text('selection.table.type') + ' ▼']
-            and sorting.get('default_ordered_ids') == expected_orders[0]
-            and sorting.get('ordered_ids') == expected_orders
-            and sorting.get('selection_preserved') is True
-            and sorting.get('confirmed_ids') == [
-                '::synthetic {return}; [literal] / id', 'synthetic-badan-two']):
-        raise RuntimeError('Packaged application sorting self-test failed')
 
 
 def validate_qt_report(data, python_profile='production'):

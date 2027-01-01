@@ -48,7 +48,8 @@ case and tax year selected in the main workspace, as described in the
 **Merge Sedotan SPT** takes a local download folder and a new workbook destination.
 The owned worker uses the bundled WP/Pemeriksa template and reads and writes workbooks
 off the GUI thread without opening a browser. See the [merge mapping contract](mapping.md#merge-sedotan-spt).
-An existing destination requires explicit default-no overwrite confirmation showing its
+The destination chooser uses the native platform save dialog. An existing destination
+still requires the application's explicit default-no overwrite confirmation showing its
 file and folder. The worker verifies the consented file digest and identity, refuses a missing
 or changed consented destination, refuses resume, MPN, and `SPT_*.xlsx` source workbooks even
 with consent, and uses exclusive guarded recovery plus a private journal for an authorized
@@ -73,6 +74,16 @@ unknown models invalidate automatic ranking for their group and require manual
 selection. Filter changes clear presets and selection; manual edits clear preset
 indicators, while sorting preserves them. Preserve original-order consent IDs,
 Stop/stale-job guards and empty initial selection.
+
+The desktop uses PySide6 Qt Widgets only; there is no alternative UI toolkit
+or fallback. Desktop folder controls (**Pengaturan → Folder
+Penyimpanan** and **Upload KKP EWS**) open the native platform folder picker.
+**KKP Generator** start/end year fields accept only four-digit years from 1900
+through 2100 through a Qt validator while preserving the month picker and
+`YYYY-MM` payload; backend validation remains authoritative. Selection,
+overwrite, upload and row-picker dialogs use standard Qt dialog button roles
+for their affirmative and reject actions. Default-No/reject focus and Escape
+behavior remain unchanged.
 
 **Lanjutkan unduhan** resumes an interrupted desktop export from its private job
 folder. The picker scan runs off the GUI thread with candidate, byte and time
@@ -142,30 +153,11 @@ check. Selecting another case explicitly returns the result panel to that
 case's workspace. Changing or removing the saved login clears the old job
 status, resume label, and folder actions before the workspace returns to idle.
 
-The legacy Tk Audit Program Generator opens a nontransient window for local
-drafts. For the current Qt editor and draft formats, see [Audit Program UI and
-tests](audit-program.md#ui-and-tests). The legacy editor validates the Case Flow
-link and supports version-1 JSON files. It prefills and locks the start/end
-periods and working-paper selection. **Simpan Draft Lokal** becomes active only after **Muat Data Live Coretax** has
-loaded data once for the same case link. Only links that pass validation may be
-opened through an operator action. **Muat Data Live Coretax** starts the
-`audit_program` worker with the same browser and background settings as other
-jobs, reads the form through the reviewed read path, and stages the validated
-draft privately until the receipt matches and terminal `COMPLETE` arrives
-without Stop; failure or Stop preserves the previous draft. Editor controls,
-including case inputs, are disabled while a load is active, and changing the
-link after a successful load invalidates the live-data status. **Sync Data
-Coretax** starts the `audit_program` worker in `sync_catalog` mode to refresh
-the reference catalog through the reviewed read path, stages the validated
-catalog per job, commits workspace bytes only after verified terminal `COMPLETE`
-without Stop, reconciles editor selections by stable code, and preserves an
-incompatible previous draft in an explicit confirmed recovery state. No
-Coretax write is made. The
-[Audit Program](audit-program.md) contract permits one narrow Coretax **Simpan**
-call after the payload profile has been fully reviewed. The desktop window
-exposes it through **Posting KKP ke Coretax** with explicit confirmation, one
-dispatch, and read-back verification, alongside the separate **Simpan Draft
-Lokal** action. See the [guide](../audit-program-generator.md).
+The Audit Program Generator is the Qt editor described in [Audit Program UI
+and tests](audit-program.md#ui-and-tests) and the
+[guide](../audit-program-generator.md). Its local draft, live load, catalog
+sync, explicit **Posting KKP ke Coretax** confirmation and Lampiran upload
+rules remain owned by the [Audit Program](audit-program.md) contract.
 
 ## Capture-mode dependency boundary
 
@@ -228,7 +220,7 @@ exception text.
 In Qt, one **Kasus Saya** choice selects both the case and the tax year. The
 picker lists one entry per detected case year and identifies cases by case
 number as well as NPWP. A case without a detected year is visible but cannot be
-selected. Legacy Tk still uses a separate tax-year choice. Account changes
+selected. Account changes
 clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
 list remains selectable. Qt reports its partial status and verified case count
@@ -302,8 +294,7 @@ existing launch guard. After a `PARTIAL` export, Qt offers one continuation
 prompt if the background scan reproduces the original certified identity.
 The prompt defaults to No. Qt rechecks the result folder evidence before opening
 the folder or copying its path. The fork's [Windows package](../ci-dan-rilis.md#qt-windows-package)
-freezes Qt as `SPTDownloader.exe` without Tcl/Tk. The old Tk source remains
-temporarily for regression tests while their behavioral coverage moves to Qt.
+ships Qt as `SPTDownloader.exe` with Qt as the only UI runtime.
 
 Qt restores the last admitted **Kasus Saya** list for the same saved Coretax
 account at startup without launching a browser. The private workspace
@@ -363,7 +354,7 @@ to the scoped files. A completed SPT monitor must reference the job that
 captured the full submitted inventory, including when continuation finished
 that job.
 
-Both desktop launchers render checked event codes through `event_display.py`.
+The desktop launcher renders checked event codes through `event_display.py`.
 The copy catalog loader has no dependency on the worker event protocol.
 
 The Windows Qt workflow captures wide and compact synthetic Layout B previews,
@@ -409,8 +400,17 @@ status partial or unverified and block KKP. The workbook must have the reviewed
 purchase/sales sheet order, fixed source headers, bounded source filenames,
 writer-consistent match statuses and scope-consistent rows.
 
-**Buat KKP Konsolidasi** sits below **Download SPT**, beside **Unduh detail faktur**.
-**Download KKP EWS** starts the next row. Consolidation is red and disabled until
+**Download KKP EWS** sits below **Download SPT**, beside **Unduh detail faktur**.
+**Buat KKP Konsolidasi** starts the next row beside the upcoming-feature
+placeholder card **Mapping KKP Konsolidasi ke KKP EWS** (**Fitur yang akan
+datang**). Arrow labels connect the visible flow SPT -> MPN -> Detil Faktur ->
+KKP EWS -> KKP Konsolidasi -> Mapping KKP Konsolidasi ke KKP EWS; each arrow
+turns green only when its preceding card step has scoped verified output
+evidence, and resets when results are invalidated. Unverified or missing steps
+stay neutral. KKP EWS output has no scoped completion proof in the offline
+inventory, so its arrow stays neutral; consolidation readiness alone does not
+turn the last arrow green. Consolidation
+is red and disabled until
 the reader verifies full SPT coverage, matching resume-index rows when present,
 a complete MPN workbook with matching manifest digest, and complete verified
 Faktur audit/workbook coverage for the selected taxpayer-year. It is green when

@@ -6,9 +6,26 @@ from pathlib import Path
 import sys
 
 import pytest
-from spt_desktop.runtime import WORKER_FILES, python_version
-from support_build_reports import qt_report, sorting_report
-from spt_desktop.ui_copy import copy_text
+from spt_desktop.runtime import python_version
+from support_build_reports import qt_report
+
+
+def qt_native_files():
+    return [
+        'python314.dll', 'tools/uv.exe', 'PySide6/Qt6Core.dll', 'PySide6/Qt6Gui.dll',
+        'PySide6/Qt6Widgets.dll', 'PySide6/QtCore.pyd', 'PySide6/QtGui.pyd',
+        'PySide6/QtWidgets.pyd', 'shiboken6/Shiboken.pyd', 'shiboken6/shiboken6.abi3.dll',
+        'PySide6/plugins/platforms/qwindows.dll',
+    ]
+
+
+def native_digest(path):
+    return hashlib.sha256(path.encode('utf-8')).hexdigest()
+
+
+def native_entries(paths=None):
+    return [{'path': path, 'sha256': native_digest(path), 'size_bytes': 100 + index}
+            for index, path in enumerate(paths or qt_native_files(), 1)]
 
 
 def verifier():
@@ -27,38 +44,19 @@ def artifact(tmp_path, monkeypatch):
     monkeypatch.setenv('GITHUB_REF', 'refs/heads/main')
     for name in ('SPTDownloader.exe', 'LICENSE.txt', 'README.txt'):
         (tmp_path / name).write_bytes(b'SYNTHETIC CHECKSUM FIXTURE; NOT A REAL EXECUTABLE')
-    (tmp_path / 'build-selftest.json').write_text(json.dumps({
-        'ok': True, 'frozen': True, 'uv_bundled': True, 'bits': 64,
-        'diagnostics': {'schema': 1, 'safe_logging': True},
-        'bugreport_footer': {'text': copy_text('app.bugreport'), 'bottom_right': True},
-        'automatic_login_controls': {'origin_selector_present': False,
-            'credential_origin': 'satu', 'account_forwarded': True},
-        'selection_sorting_control': sorting_report(),
-        'credentials_accessed': False, 'live_scrape': False,
-        'python': '3.14.8', 'python_implementation': 'CPython', 'free_threaded': False,
-        'tcl': '8.6.15', 'tk': '8.6.15', 'worker_python': python_version(),
-        'worker_resources': list(WORKER_FILES), 'credential_check_controls': False,
-        'gui_controls': [copy_text('settings.widget.simpan'),
-                         copy_text('settings.delete'), copy_text('settings.widget.tutup')], 'build_profile': 'production',
-        'personal_use_labels': [copy_text('app.subtitle')],
-        'ui_text': {
-            'title': copy_text('app.title'),
-            'background': copy_text('settings.background.label'),
-            'results': copy_text('results.location_hint')},
-    }))
+    report = {**qt_report(), 'build_profile': 'production'}
+    (tmp_path / 'build-selftest.json').write_text(json.dumps(report), encoding='utf-8')
     identity = {'schema': 1, 'commit': 'a' * 40, 'run_id': '123', 'run_attempt': 2}
     (tmp_path / 'build-info.json').write_text(json.dumps(identity), encoding='utf-8')
     (tmp_path / 'update.json').write_text(json.dumps(identity), encoding='utf-8')
     sbom = delivery_module('ci_sbom').make_sbom(
         build_info=identity,
         executable_digest=hashlib.sha256((tmp_path / 'SPTDownloader.exe').read_bytes()).hexdigest(),
-        native_files=[{'path': path, 'sha256': str(index) * 64, 'size_bytes': 100 + index}
-                      for index, path in enumerate(
-                          ('python314.dll', 'tcl86t.dll', 'tk86t.dll', 'tools/uv.exe'), 1)],
+        native_files=native_entries(),
         runtime_packages={'playwright': '1.64.0', 'openpyxl': '3.1.5'},
         runtime_lock_digest='f' * 64,
-        versions={'python': '3.14.8', 'tcl': '8.6.15', 'tk': '8.6.15',
-                  'uv': '0.13.9', 'pyinstaller': '6.22.3'})
+        versions={'python': '3.14.8', 'qt': '6.12.1', 'pyside6': '6.12.1',
+                  'shiboken6': '6.12.1', 'uv': '0.13.9', 'pyinstaller': '6.22.3'})
     (tmp_path / 'distribution-sbom.json').write_text(json.dumps(sbom), encoding='utf-8')
     return tmp_path
 
@@ -72,23 +70,24 @@ def test_readback_checks_each_allowed_file_and_actual_selftest_version(artifact)
         module.verify(artifact, '3.11.17')
 
 
-def test_standard_windows_verification_rejects_tk_report(artifact):
-    verifier().write_checksums(artifact, '3.14.8')
+def test_standard_windows_verification_requires_qt_report(artifact):
+    module = verifier()
+    module.write_checksums(artifact, '3.14.8')
+    path = artifact / 'build-selftest.json'
+    report = json.loads(path.read_text(encoding='utf-8'))
+    report['frontend'] = 'other'
+    path.write_text(json.dumps(report), encoding='utf-8')
     with pytest.raises(ValueError, match='Qt'):
-        verifier().verify(artifact, '3.14.8', require_qt=True)
+        module.write_checksums(artifact, '3.14.8')
+    with pytest.raises(ValueError, match='Qt'):
+        module.verify(artifact, '3.14.8')
 
 
 def test_qt_distribution_verifies_and_rejects_missing_native_platform_plugin(artifact):
     report_path = artifact / 'build-selftest.json'
-    report = {**qt_report(), 'build_profile': 'production'}
-    report_path.write_text(json.dumps(report), encoding='utf-8')
+    report = json.loads(report_path.read_text(encoding='utf-8'))
     module = delivery_module('ci_sbom')
-    native = [
-        'python314.dll', 'tools/uv.exe', 'PySide6/Qt6Core.dll', 'PySide6/Qt6Gui.dll',
-        'PySide6/Qt6Widgets.dll', 'PySide6/QtCore.pyd', 'PySide6/QtGui.pyd', 'PySide6/QtWidgets.pyd',
-        'shiboken6/Shiboken.pyd', 'shiboken6/shiboken6.abi3.dll',
-        'PySide6/plugins/platforms/qwindows.dll',
-    ]
+    native = qt_native_files()
     arguments = {
         'build_info': report['build_info'],
         'executable_digest': hashlib.sha256((artifact / 'SPTDownloader.exe').read_bytes()).hexdigest(),
@@ -105,17 +104,36 @@ def test_qt_distribution_verifies_and_rejects_missing_native_platform_plugin(art
     data = make_sbom(native)
     path = artifact / 'distribution-sbom.json'
     path.write_text(json.dumps(data), encoding='utf-8')
-    verifier().write_checksums(artifact, '3.14.8', require_qt=True)
-    verifier().verify(artifact, '3.14.8', require_qt=True)
+    verifier().write_checksums(artifact, '3.14.8')
+    verifier().verify(artifact, '3.14.8')
     delivery_module('ci_release').verify_payload(artifact, source_evidence()[-1])
 
-    for invalid_native in (native[:-1], [*native, '_tkinter.pyd']):
+    for invalid_native in (
+        native[:-1], [path for path in native if not path.endswith('Qt6Widgets.dll')],
+    ):
         with pytest.raises(ValueError, match='native GUI inventory'):
             make_sbom(invalid_native)
+    for legacy in ('PySide6/_TkInter.PyD', 'Tcl90T.DLL', 'TK86T.DLL'):
+        with pytest.raises(ValueError, match='native GUI inventory'):
+            make_sbom([*native, legacy])
+        mixed = json.loads(json.dumps(data))
+        mixed['components'].append({
+            'type': 'library', 'bom-ref': 'native:' + legacy,
+            'name': legacy.rsplit('/', 1)[-1],
+            'hashes': [{'alg': 'SHA-256', 'content': native_digest(legacy)}],
+            'properties': [
+                {'name': 'spt:delivery', 'value': 'bundled-native'},
+                {'name': 'spt:archive_path', 'value': legacy},
+                {'name': 'spt:size_bytes', 'value': '100'},
+            ],
+        })
+        with pytest.raises(ValueError, match='native and worker inventory'):
+            module.validate_sbom(mixed, build_info=report['build_info'],
+                                 executable_digest=arguments['executable_digest'])
     report['build_info'] = {**report['build_info'], 'run_attempt': 3}
     report_path.write_text(json.dumps(report), encoding='utf-8')
     with pytest.raises(ValueError, match='build identity'):
-        verifier().write_checksums(artifact, '3.14.8', require_qt=True)
+        verifier().write_checksums(artifact, '3.14.8')
 
 
 @pytest.mark.parametrize('damage', ['extra_file', 'extra_directory', 'changed', 'missing',
@@ -145,8 +163,8 @@ def test_artifact_damage_cannot_receive_provenance(artifact, damage):
         module.verify(artifact, '3.14.8')
 
 
-@pytest.mark.parametrize('key,value', [('tk', ''), ('worker_resources', []),
-                                      ('credential_check_controls', True),
+@pytest.mark.parametrize('key,value', [('qt', ''), ('worker_resources', []),
+                                      ('credentials_accessed', True),
                                       ('build_profile', 'candidate')])
 def test_incomplete_frozen_runtime_evidence_cannot_be_checksummed(artifact, key, value):
     path = artifact / 'build-selftest.json'
@@ -538,34 +556,27 @@ def test_build_info_producer_and_readers_enforce_same_bounds(
             module.checked_build_info(tmp_path)
 
 
-@pytest.mark.parametrize('tcl_name,tk_name,tcl_tk_version', [
-    ('tcl86t.dll', 'tk86t.dll', '8.6.15'),
-    ('tcl90.dll', 'tcl9tk90.dll', '9.0.2'),
-    ('TCL90.DLL', 'TCL9TK90.DLL', '9.0.2'),
-])
-def test_native_sbom_records_observed_bytes_and_worker_delivery_scope(
-        tcl_name, tk_name, tcl_tk_version):
+def test_native_sbom_records_observed_bytes_and_worker_delivery_scope():
     module = delivery_module('ci_sbom')
     identity = {'schema': 1, 'commit': 'a' * 40, 'run_id': '123', 'run_attempt': 2}
-    native = [
-        {'path': path, 'sha256': str(index) * 64, 'size_bytes': 100 + index}
-        for index, path in enumerate(('python314.dll', tcl_name, tk_name, 'tools/uv.exe'), 1)]
+    native = native_entries()
     data = module.make_sbom(
         build_info=identity, executable_digest='e' * 64, native_files=native,
         runtime_packages={'playwright': '1.64.0', 'openpyxl': '3.1.5'},
         runtime_lock_digest='f' * 64,
-        versions={'python': '3.14.8', 'tcl': tcl_tk_version, 'tk': tcl_tk_version,
-                  'uv': '0.13.9', 'pyinstaller': '6.22.3'})
+        versions={'python': '3.14.8', 'qt': '6.12.1', 'pyside6': '6.12.1',
+                  'shiboken6': '6.12.1', 'uv': '0.13.9', 'pyinstaller': '6.22.3'})
     assert data['bomFormat'] == 'CycloneDX' and data['specVersion'] == '1.6'
     assert data['metadata']['component']['version'] == identity['commit']
     assert data['metadata']['component']['hashes'] == [{'alg': 'SHA-256', 'content': 'e' * 64}]
     components = {item['bom-ref']: item for item in data['components']}
     assert components['native:tools/uv.exe']['version'] == '0.13.9'
     assert components['native:python314.dll']['version'] == '3.14.8'
-    assert components['native:' + tk_name]['version'] == tcl_tk_version
-    assert {'name': 'spt:version_evidence', 'value': 'validated frozen Tk self-test'} in (
-        components['native:' + tk_name]['properties'])
-    assert components['native:tools/uv.exe']['hashes'] == [{'alg': 'SHA-256', 'content': '4' * 64}]
+    assert components['native:PySide6/Qt6Core.dll']['version'] == '6.12.1'
+    assert {'name': 'spt:version_evidence', 'value': 'validated frozen Qt self-test'} in (
+        components['native:PySide6/Qt6Core.dll']['properties'])
+    assert components['native:tools/uv.exe']['hashes'] == [
+        {'alg': 'SHA-256', 'content': native_digest('tools/uv.exe')}]
     worker = components['pkg:pypi/playwright@1.64.0']
     assert {'name': 'spt:delivery', 'value': 'managed-worker-download'} in worker['properties']
     properties = {item['name']: item['value'] for item in data['metadata']['properties']}
@@ -594,28 +605,6 @@ def test_native_inventory_skips_zero_byte_package_markers(monkeypatch):
     assert item['path'] == 'PySide6/Qt6Core.dll'
     assert item['size_bytes'] == len(b'MZ synthetic bytes')
     assert item['sha256'] == hashlib.sha256(b'MZ synthetic bytes').hexdigest()
-
-
-@pytest.mark.parametrize('tk_name,accepted', [
-    ('tcl9tk90.dll', True),
-    ('TCL9TK90.DLL', True),
-    ('tcl9tk90.dll.backup', False),
-    ('prefix-tcl9tk90.dll', False),
-])
-def test_native_sbom_validation_recognizes_exact_tcl9_tk_library(artifact, tk_name, accepted):
-    module = delivery_module('ci_sbom')
-    data = json.loads((artifact / 'distribution-sbom.json').read_text(encoding='utf-8'))
-    identity = json.loads((artifact / 'build-info.json').read_text(encoding='utf-8'))
-    digest = hashlib.sha256((artifact / 'SPTDownloader.exe').read_bytes()).hexdigest()
-    tk_component = next(item for item in data['components'] if item['bom-ref'] == 'native:tk86t.dll')
-    tk_component.update({'bom-ref': 'native:' + tk_name, 'name': tk_name, 'version': '9.0.2'})
-    next(item for item in tk_component['properties'] if item['name'] == 'spt:archive_path')['value'] = tk_name
-    data['dependencies'][0]['dependsOn'] = [item['bom-ref'] for item in data['components']]
-    if accepted:
-        module.validate_sbom(data, build_info=identity, executable_digest=digest)
-    else:
-        with pytest.raises(ValueError, match='required native'):
-            module.validate_sbom(data, build_info=identity, executable_digest=digest)
 
 
 def test_release_promotion_workflow_is_opt_in_read_only_until_explicit_publish():

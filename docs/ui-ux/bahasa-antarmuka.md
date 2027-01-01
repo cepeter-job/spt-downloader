@@ -3,7 +3,7 @@
 
 **Active baseline, 21 October 2026:** `ecbd9878aa732a379ba94ef848764f9815445003`. PR #14's request is integrated: the personal-name footer and the `app.credit` ID were removed. The catalog now contains **51 IDs**, including `app.bugreport`; the other five owner texts remain. Each period/model workbook contains only that model's forms; Ringkasan/Daftar SPT/Audit are in `resume.xlsx`. The resume may be replaced automatically after verification, while SPT/PDF that would be overwritten still require consent. See the [baseline contract](baseline-2026-10-21.md).
 
-[Back to guide](README.md) · [B-TK-1 specification](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
+[Back to guide](README.md) ·
 
 Settings provides **Simpan**, **Hapus login**, and **Tutup**. Simpan keeps the dialog open and only saves changes; automatic login happens on **Download SPT**. The Cek login/Batalkan cek buttons and the Alt+C shortcut were removed. `settings.origin.label` remains in the catalog, but the Satu origin is set by the application and is not a free field.
 

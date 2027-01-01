@@ -40,7 +40,7 @@ bounded design before implementation:
 - Reuse existing capture, listing identity, projection, observer and export
   infrastructure where the verified PPh21 contract actually matches. Keep
   PPN/Unifikasi behavior unchanged; do not generalize unrelated tax types.
-- All product imports, tests, synthetic browser/Tk fixtures and builds run on
+- All product imports, tests, synthetic browser/Qt fixtures and builds run on
   GitHub runners. No real taxpayer captures or identifiers belong in this PR.
 
 ## Public-source evidence

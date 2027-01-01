@@ -299,7 +299,7 @@ class _GeneratorDialogs:
                 self, scope,
                 lambda: load_audit_program_catalog(self.workspace),
                 lambda: self._start_generator_case(dialog, 'audit_program'),
-                self._start_audit_program, self.stop)
+                self._start_audit_program, self.stop, workspace=self.workspace)
         except (KeyError, OSError, ValueError):
             self.status.setText(copy_text('audit_program.error.catalog'))
             return
@@ -563,7 +563,6 @@ class _WorkspaceDownloads:
 
             def browse():
                 chooser = QFileDialog(dialog, copy_text('tools.kkp_ews_upload.folder'))
-                chooser.setOption(QFileDialog.Option.DontUseNativeDialog)
                 chooser.setFileMode(QFileDialog.FileMode.Directory)
                 chooser.setOption(QFileDialog.Option.ShowDirsOnly)
                 chooser.fileSelected.connect(folder.setText)

@@ -315,7 +315,7 @@ def test_kkp_controller_reports_uncertain_after_consent_before_first_progress(
     assert terminal['status'] == 'PARTIAL'
     assert terminal['message_code'] == 'kkp.controller.partial'
     assert 'setelah persetujuan' in terminal['message']
-    from spt_desktop.app import _event_display_message
+    from spt_desktop.event_display import event_display_message as _event_display_message
     from spt_desktop.ui_copy import copy_text
     assert _event_display_message(terminal, 'kkp') == copy_text('worker.kkp.partial_after_consent')
     assert 'processed' not in terminal and 'total' not in terminal

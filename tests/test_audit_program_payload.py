@@ -258,6 +258,24 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
     ]
 
 
+def test_builder_maps_bundled_method_alias_to_synced_code():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    catalog = copy.deepcopy(load_bundled_catalog())
+    catalog['methods']['AUDIT_METHODS_01'] = 'Secara langsung'
+    base = draft()
+    changed = draft(positions=(replace(base.positions[0], method='Langsung'),))
+    envelope = build_save_payload(
+        view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID, changed, catalog=catalog)
+    row = envelope['Data'][
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+    ][0]
+    assert row['AuditMethods2A'] == 'AUDIT_METHODS_01'
+
+
 def test_builder_removes_only_exact_staged_lampiran_identities():
     from spt_desktop.audit_program_payload import build_save_payload
     from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload
@@ -763,3 +781,42 @@ def test_loader_refuses_malformed_unselected_reviewed_collection(collection):
     loaded['Data'][collection] = {'synthetic': 'drift'}
     with pytest.raises(AuditProgramRefused, match='collection'):
         draft_from_view_payload(loaded, CASE_URL)
+
+
+def test_merged_live_reload_collections_reach_outgoing_payload():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDetail, AuditDocument, merge_live_reload
+    from spt_desktop.audit_program_payload import build_save_payload, draft_from_view_payload
+
+    loaded = view_payload()
+    baseline = draft_from_view_payload(loaded, CASE_URL)
+    current = replace(
+        baseline,
+        documents_to_borrow=(
+            replace(baseline.documents_to_borrow[0], remark='Local remark'),),
+        detail_rows=(
+            replace(baseline.detail_rows[0], procedure='Local procedure'),),
+    )
+    live = replace(
+        baseline,
+        documents_to_borrow=(
+            baseline.documents_to_borrow + (AuditDocument('Live added'),)),
+        detail_rows=(
+            baseline.detail_rows + (AuditDetail('Live added detail', '', 'Live procedure'),)),
+    )
+    merged = merge_live_reload(current, baseline, live)
+    envelope = build_save_payload(loaded, WORKFLOW_STEP_ID, COMPONENT_ID, merged)
+    data = envelope['Data']
+    assert data['NamaBukuCatatanDanDokumenYangDipinjams'] == [
+        {'DocumentRequiredBasedOnAuditProgram': 'Loaded document', 'Remark': 'Local remark'},
+        {'DocumentRequiredBasedOnAuditProgram': 'Live added', 'Remark': None},
+    ]
+    assert data['DetailTujuanTeknikDanProsedurPemeriksaans'] == [
+        {'ActivityPurpose': 'Loaded purpose',
+         'AuditTechniques1s': ['AUDIT_TECHNIQUES_14'],
+         'AuditProcedures1': 'Local procedure'},
+        {'ActivityPurpose': 'Live added detail',
+         'AuditTechniques1s': [],
+         'AuditProcedures1': 'Live procedure'},
+    ]

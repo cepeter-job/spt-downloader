@@ -87,7 +87,7 @@ def test_measured_slow_windows_cases_move_from_hash_shard_zero_to_one(nodeid):
 def test_unmeasured_cases_keep_original_deterministic_hash_partition():
     nodes = [f'tests/test_future_feature.py::test_new_case[{i}]' for i in range(128)]
     nodes += ['tests/test_corporate_template_layout.py::test_another_case',
-              'tests/test_desktop_dialog_layout.py::test_selection_reflow_preserves_data_and_owned_resources[other]']
+              'tests/test_qt_desktop.py::test_synthetic_unmeasured_case[other]']
     for node in nodes:
         digest = hashlib.sha256(node.encode('utf-8')).digest()
         baseline = int.from_bytes(digest[:8], 'big')
@@ -140,7 +140,7 @@ def production_evidence():
     baseline, shards = evidence()
     portable_nodes = [f'tests/test_ci_sharding.py::test_synthetic[{i}]' for i in range(2)]
     nodes = [*baseline['all'], *portable_nodes,
-             'tests/test_desktop_gui.py::test_simple_window_controls_and_partial_progress_are_real_tkinter']
+             'tests/test_qt_desktop.py::test_overwrite_escape_keeps_files_and_timer_running']
     baseline = dict(baseline, all=list(nodes), selected=list(nodes))
     shards = [dict(report, all=list(nodes), selected=[
         node for node in nodes if ci_tests.shard_for(node, 2) == index])

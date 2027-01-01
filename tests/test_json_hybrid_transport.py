@@ -1,4 +1,4 @@
-"""Runner-only synthetic worker, offline and real-Tk mode contracts."""
+"""Runner-only synthetic worker and offline mode contracts."""
 from contextlib import nullcontext
 import inspect
 import json
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 MODES = ['dom', 'json-first']
-from support_mode_gui import CAPTIONS, StartInput, button, mode_control, window as window
+from support_worker_input import StartInput
 
 def worker_job():
     from spt_desktop import worker
@@ -146,44 +146,3 @@ def test_offline_canonical_json_exports_real_workbooks_without_browser_or_native
         'SPT_Badan_Januari - Desember 2025_Amendment 001.xlsx', 'SPT Masa 21/SPT_21_Januari 2025_Normal.xlsx',
         'SPT Masa 21/SPT_21_Februari 2025_Normal.xlsx', 'SPT Masa Unifikasi/SPT_Unifikasi_Januari 2025_Normal.xlsx'}
     assert not (output / 'returns').exists()
-
-
-@pytest.mark.parametrize('mode,index', [('dom', 0), ('json-first', 1)])
-def test_real_mode_widget_saves_reloads_and_launches_selected_mode(window, mode, index):
-    root, app, controller, path = window
-    from spt_desktop.app import load_preferences
-    app.settings()
-    root.update_idletasks()
-    widget = mode_control(app._settings_dialog)
-    assert widget.get() == 'JSON' and widget.instate(['readonly'])
-    widget.current(index)
-    widget.event_generate('<<ComboboxSelected>>')
-    root.update_idletasks()
-    button(app._settings_dialog, 'Simpan').invoke()
-    assert app.preferences['detail_source'] == mode
-    assert load_preferences(path)['detail_source'] == mode
-    assert json.loads((path / 'preferences.json').read_text())['detail_source'] == mode
-    button(app._settings_dialog, 'Tutup').invoke()
-    app.settings()
-    root.update_idletasks()
-    assert mode_control(app._settings_dialog).get() == CAPTIONS[index]
-    button(app._settings_dialog, 'Tutup').invoke()
-    app.npwp.set('0000000000000001')
-    app.year.set('2025')
-    app.start()
-    assert controller.exports == [('0000000000000001', '2025', 'msedge', True, mode)]
-    assert controller.checks == [] and app.settings_button.instate(['disabled'])
-
-
-def test_saving_mode_with_named_account_does_not_start_work(window):
-    root, app, controller, path = window
-    app.preferences['identifier'] = 'SYNTHETIC ACCOUNT'
-    app.settings()
-    root.update_idletasks()
-    widget = mode_control(app._settings_dialog)
-    widget.current(1)
-    root.update_idletasks()
-    button(app._settings_dialog, 'Simpan').invoke()
-    assert app.preferences['identifier'] == 'SYNTHETIC ACCOUNT'
-    assert widget.instate(['readonly']) and not controller.active and not controller.exports
-    assert not (path / 'jobs').exists()

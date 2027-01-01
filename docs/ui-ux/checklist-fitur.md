@@ -13,7 +13,7 @@ Start from the [active 21 October 2026 baseline](baseline-2026-10-21.md), then r
 
 Start from the user problem, not from a component you want to add. Read the affected code and state. Language-only changes are handled as copy revisions if they do not change actions or conditions. Screen changes must show the complete flow including failure and cancellation. Changes to status, storage, or access are behavior changes and must have a plan and contract tests.
 
-Before implementation, request a written design review. After approval, make small PRs only for the delta not yet done on the baseline: for example selection/replacement dialog fixes, Settings, or Windows polish. The phase-1 presentation foundation is not rebuilt. Do not combine toolkit migration, runtime, tax features, and redesign in one PR. No need to add visual dependencies if ttk already suffices.
+Before implementation, request a written design review. After approval, make small PRs only for the delta not yet done on the baseline: for example selection/replacement dialog fixes, Settings, or Windows polish. Do not combine runtime, tax features, and redesign in one PR.
 
 <a id="template-usulan-fitur"></a>
 ## Feature proposal template
@@ -75,7 +75,7 @@ Events/fields used: [evidence available; do not invent new data].
 
 Stored data: [location, retention, how to delete, permissions].
 
-Background-work boundary: [worker/controller; must not block Tk].
+Background-work boundary: [worker/controller; must not block Qt].
 
 Failure and cancellation: [what remains stored, does not happen, or is uncertain].
 
@@ -98,7 +98,7 @@ Owner decision: [approved/needs revision, date, notes]. Design approval does not
 ## Reviewer checklist before code
 
 - [ ] The feature solves a real problem and does not add unnecessary navigation.
-- [ ] Direction B and Tkinter/ttk are retained, or a direction change has a separate decision.
+- [ ] Direction B and PySide6 Qt Widgets are retained, or a direction change has a separate decision.
 - [ ] All relevant states, including failure, partial completion, and cancel, have a design.
 - [ ] Titles, messages, and buttons are easy to understand without reading technical documentation.
 - [ ] No status codes, developer directions, slogans, or unproven promises in main messages.
@@ -123,7 +123,7 @@ Owner decision: [approved/needs revision, date, notes]. Design approval does not
 - [ ] Delete login only on the application's single origin; failure to save both sources is not given success status.
 - [ ] The personal-name footer is not restored; bugreport contact, subtitle, and applicable owner text remain as the baseline commit catalog/tests.
 - [ ] NPWP is not normalized or stripped of leading zeros; source values and Excel links are unchanged.
-- [ ] Tk callbacks do not do browser/Excel/large I/O; status details and queue remain bounded.
+- [ ] Qt callbacks do not do browser/Excel/large I/O; status details and queue remain bounded.
 - [ ] Keyboard, dialog focus return, small screens, DPI, High Contrast, and screen readers are checked on Windows.
 - [ ] Source and frozen self-tests are run per repo guidance; artifacts are referenced by exact run/commit/ID.
 - [ ] The text catalog, mockups, documentation, and decision notes are updated in the same change.

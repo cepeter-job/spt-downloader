@@ -67,7 +67,6 @@ class MergeSedotanDialog(QDialog):
         if self.future is not None:
             return
         chooser = QFileDialog(self, copy_text('workspace.consolidation.destination'), str(self.initial_folder))
-        chooser.setOption(QFileDialog.Option.DontUseNativeDialog)
         chooser.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
         chooser.setOption(QFileDialog.Option.DontConfirmOverwrite)
         chooser.setNameFilter(f"{copy_text('merge_sedotan.workbook')} (*.xlsx)")

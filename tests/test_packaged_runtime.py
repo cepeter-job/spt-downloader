@@ -78,7 +78,7 @@ def test_packaged_report_rejects_wrong_bytes_or_incomplete_execution(packaged_ev
 
 
 def test_explicit_runtime_self_test_routes_away_from_gui_and_accounts(monkeypatch, tmp_path):
-    gui = importlib.import_module('spt_gui')
+    gui = importlib.import_module('spt_qt')
     checks = importlib.import_module('scripts.ci_runtime')
     report = tmp_path / 'packaged.json'
     called = []
@@ -106,7 +106,7 @@ def test_explicit_runtime_self_test_routes_away_from_gui_and_accounts(monkeypatc
     ['--runtime-self-test'], ['--runtime-self-test', '--self-test'],
 ])
 def test_runtime_self_test_requires_a_report_and_a_distinct_mode(monkeypatch, arguments):
-    gui = importlib.import_module('spt_gui')
+    gui = importlib.import_module('spt_qt')
     checks = importlib.import_module('scripts.ci_runtime')
 
     def reject_smoke(*args):
