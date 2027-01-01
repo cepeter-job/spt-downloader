@@ -178,6 +178,21 @@ def test_case_alias_in_either_selected_layout_is_refused(tmp_path, location):
     assert not (destination / 'resume.xlsx').exists()
 
 
+def test_existing_missing_layout_manifest_blocks_replacement(tmp_path):
+    destination = tmp_path / 'destination'
+    run = captured_run(destination)
+    legacy_export(run, destination)
+    changed = destination / run['output_json'][1]
+    changed.write_bytes(b'{"SYNTHETIC":"CHANGED EVIDENCE"}')
+    before = {p.relative_to(destination).as_posix(): p.read_bytes()
+              for p in destination.rglob('*') if p.is_file()}
+    fresh = captured_run(tmp_path / 'fresh')
+    with pytest.raises((RuntimeError, ValueError, FileExistsError)):
+        coretax.save_output(fresh, destination, json_source=tmp_path / 'fresh')
+    assert {p.relative_to(destination).as_posix(): p.read_bytes()
+            for p in destination.rglob('*') if p.is_file()} == before
+
+
 def test_missing_layout_is_refused_at_published_boundary(tmp_path):
     source = tmp_path / 'legacy'
     run = captured_run(source)

@@ -273,6 +273,9 @@ def _check_output_scope(run, folder, staging=None):
         if (not isinstance(previous, dict) or
                 any(previous.get(key) != run.get(key) for key in scope_keys)):
             raise FileExistsError('Output scope differs from existing run.json; use a new output folder')
+        published_json = previous.get('output_json')
+        if published_json and previous.get('json_output_layout') != JSON_OUTPUT_LAYOUT:
+            raise FileExistsError('Existing output layout is unsupported; use a new output folder')
     expected = {'resume.xlsx', *workbook_groups(run)}
     if mpn_filename(run) is not None:
         expected.add(mpn_filename(run))

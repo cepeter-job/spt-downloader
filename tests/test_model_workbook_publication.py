@@ -113,8 +113,11 @@ def test_old_combined_outputs_are_preserved_and_new_layout_uses_a_new_folder(tmp
 
 
 def test_retired_combined_workbook_is_refused(tmp_path):
+    from coretax_pdf import attachment_declarations
     downloads = tmp_path / 'Downloads'
     run, old = legacy_export(downloads)
+    run['output_attachments'] = attachment_declarations(run)
+    output.existing_outputs(run, downloads)  # stamped split fixture inspects clean
     combined = old / 'SPT_Badan.xlsx'
     exporter.export_workbook(run, combined)
     before = physical_bytes(old)

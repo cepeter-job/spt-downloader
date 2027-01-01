@@ -43,8 +43,13 @@ def test_legacy_migration_resume_binds_first_physical_form_of_the_right_model(tm
     workbook = load_workbook(old / 'resume.xlsx')
     try:
         link = workbook['Daftar SPT']['A6'].hyperlink
-        assert link.target.endswith('_Normal.xlsx') and link.location == "'Induk'!A1"
-        link.location = "'SYNTHETIC MISSING'!A1" if mutation == 'missing-sheet' else "'L-Z'!A1"
+        # Row 6 is the second record: Pembetulan 1 model file, first sheet Induk.
+        assert link.target.endswith('_Pembetulan 1.xlsx') and link.location == "'Induk'!A1"
+        if mutation == 'missing-sheet':
+            link.location = "'SYNTHETIC MISSING'!A1"
+        else:
+            # Cross-model misbinding: point at the Normal workbook, same sheet.
+            link.target = link.target.replace('_Pembetulan 1.xlsx', '_Normal.xlsx')
         workbook.save(old / 'resume.xlsx')
     finally:
         workbook.close()

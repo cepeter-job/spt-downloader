@@ -4743,8 +4743,9 @@ def json_output_names(run):
 
 
 def verified_json_names(run):
-    _require_json_output_layout(run)
     expected = json_output_names(run)
+    if expected:
+        _require_json_output_layout(run)
     if run.get('output_json', [] if not expected else None) != expected:
         raise JsonSafetyError('JSON output declaration differs from selected captures')
     return expected
