@@ -14,6 +14,7 @@ from spt_desktop.runtime import WORKER_FILES
 from spt_desktop.runtime_ownership import (
     CacheDirectoryOwnerError, CacheSharingError, normalize_cache_ownership, normalize_process_owner,
 )
+from spt_desktop.ui_style import apply_theme
 from spt_desktop.ui_copy import copy_text
 from spt_desktop.windows import InstanceLock
 
@@ -72,6 +73,7 @@ def main(argv=None):
     if args.report is not None:
         parser.error('--report requires a self-test mode')
     application = QApplication([])
+    apply_theme(application)
     try:
         normalize_process_owner()
     except OSError:

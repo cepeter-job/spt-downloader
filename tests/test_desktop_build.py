@@ -71,7 +71,8 @@ def test_frozen_layout_b_report_requires_native_qt_evidence():
     builder().validate_qt_report(data)
     for field, wrong in (
         ('frontend', 'tk'), ('platform', 'offscreen'), ('selection_sorting', 1),
-        ('checks', {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': False}),
+        ('checks', {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': False,
+                    'material_theme': True}),
         ('free_threaded', True), ('build_info', None), ('shiboken6', '6.12.0'),
         ('upstream_update_channel', 0),
         ('diagnostics', {'schema': 1, 'safe_logging': False}),

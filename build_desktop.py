@@ -106,7 +106,8 @@ def validate_qt_report(data, python_profile='production'):
             or not isinstance(qt, str) or not re.fullmatch(r'6\.\d+\.\d+', qt)
             or any(data.get(binding) != qt for binding in ('pyside6', 'shiboken6'))
             or not isinstance(checks, dict)
-            or set(checks) != {'layout_b_wide', 'layout_b_compact', 'stop_visible'}
+            or set(checks) != {'layout_b_wide', 'layout_b_compact', 'stop_visible',
+                               'material_theme'}
             or any(value is not True for value in checks.values())
             or not isinstance(diagnostic, dict) or type(diagnostic.get('schema')) is not int
             or diagnostic['schema'] != 1 or diagnostic.get('safe_logging') is not True):

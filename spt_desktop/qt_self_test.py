@@ -18,6 +18,7 @@ from .build_info import has_upstream_update_channel, read_build_info
 from .qt_app import QtWorkspaceApp
 from .qt_interactions import SelectionDialog
 from .runtime import WORKER_FILES, python_version, resource_root
+from .ui_style import apply_theme
 
 
 def require(condition, description):
@@ -29,6 +30,7 @@ def _check_layout(application, window):
     window.resize(960, 640)
     window.show()
     application.processEvents()
+    require('QPushButton' in application.styleSheet(), 'Material theme stylesheet applied')
     wide_style = window.centralWidget().styleSheet()
     require(wide_style.strip(), 'Wide workspace stylesheet loaded')
     cards = window.columns.itemAt(0).widget()
@@ -46,6 +48,7 @@ def _check_layout(application, window):
     return {
         'layout_b_wide': wide,
         'layout_b_compact': window.folder_panel.y() > cards.y(),
+        'material_theme': True,
         'stop_visible': (window.stop_button.isVisible() and window.stop_button.isEnabled()
                          and window.rect().contains(window.stop_button.rect().translated(position))),
     }
@@ -106,6 +109,7 @@ def _check_audit_editor(window):
 
 def self_test(report):
     application = QApplication.instance() or QApplication([])
+    apply_theme(application)
     with TemporaryDirectory(prefix='spt-qt-selftest-') as workspace:
         window = QtWorkspaceApp(Path(workspace), automatic_updates=False)
         try:
