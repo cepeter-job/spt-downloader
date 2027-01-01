@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 
 from .interaction import AUDIT_PROGRAM_CASE_STEP
 from .ui_copy import copy_text, format_text
+from .ui_style import load_workspace_styles
 
 
 DOWNLOADS = (
@@ -25,103 +26,7 @@ _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'
 _WIDE_WIDTH = 800
 _WIDE_HEIGHT = 640
 _NORMAL_WIDTH = 960
-_LAYOUT_STYLE = """
-QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
-    background: #f4f6f9;
-}
-QWidget#workspaceShell QLabel { color: #132238; }
-QWidget#workspaceShell QLabel[role="caption"] { color: #48627e; }
-QWidget#workspaceShell QLabel[role="heading"] { font-weight: bold; }
-QWidget#workspaceShell QLabel[role="sectionHeading"] { font-size: 14px; font-weight: bold; }
-QFrame[panel="scope"], QFrame[panel="download"], QFrame[panel="output"],
-QFrame[panel="dock"] {
-    background: #ffffff; border: 1px solid #d1dae7; border-radius: 8px;
-}
-QFrame[panel="download"][resultStatus="receipt"],
-QFrame[panel="download"][resultStatus="complete"] { border-color: #83cbae; }
-QFrame[panel="download"][resultStatus="partial"] { border-color: #d4a34a; }
-QFrame[panel="upload"] {
-    background: #fff7e5; border: 1px solid #d4a34a; border-radius: 8px;
-}
-QFrame[panel="upload"] QLabel { color: #693e00; }
-QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox {
-    background: #ffffff; color: #132238; border: 1px solid #8699af;
-    border-radius: 4px; padding: 5px 9px;
-}
-QWidget#workspaceShell QPushButton:hover { background: #e9f1fa; }
-QWidget#workspaceShell QPushButton:pressed { background: #d6e5f6; }
-QWidget#workspaceShell QPushButton[role="download"] {
-    background: #0b66b4; color: #ffffff; border-color: #0b66b4; font-weight: bold;
-}
-QWidget#workspaceShell QPushButton[role="download"]:hover { background: #085391; }
-QWidget#workspaceShell QPushButton[role="download"]:pressed { background: #063e6e; }
-QWidget#workspaceShell QPushButton[role="consolidation"] {
-    background: #166044; color: #ffffff; border-color: #166044; font-weight: bold;
-}
-QWidget#workspaceShell QPushButton[role="consolidation"]:hover { background: #114c36; }
-QWidget#workspaceShell QPushButton[role="consolidation"]:pressed { background: #0e3b2a; }
-QWidget#workspaceShell QPushButton[role="generator"] {
-    text-align: left; font-weight: bold; border-radius: 8px;
-    min-height: 20px; padding: 7px 10px;
-}
-QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus {
-    border: 2px solid #043f78; padding: 4px 8px;
-}
-QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 9px 11px; }
-QWidget#workspaceShell QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {
-    background: #edf0f4; color: #536173; border-color: #c5ced9;
-}
-QWidget#workspaceShell QPushButton[role="consolidation"]:disabled {
-    background: #fbe9e8; color: #8b272c; border-color: #b25a61;
-}
-QWidget#workspaceShell QPushButton[auditState="eligible"],
-QWidget#workspaceShell QPushButton[resumeState="eligible"] {
-    background: #166044; color: #ffffff; border-color: #166044; font-weight: bold;
-}
-QWidget#workspaceShell QPushButton[auditState="eligible"]:hover:!disabled,
-QWidget#workspaceShell QPushButton[resumeState="eligible"]:hover:!disabled { background: #114c36; }
-QWidget#workspaceShell QPushButton[auditState="eligible"]:pressed:!disabled,
-QWidget#workspaceShell QPushButton[resumeState="eligible"]:pressed:!disabled { background: #0e3b2a; }
-QWidget#workspaceShell QPushButton[auditState="eligible"]:disabled,
-QWidget#workspaceShell QPushButton[resumeState="eligible"]:disabled {
-    background: #477562; color: #ffffff; border-color: #477562;
-}
-QWidget#workspaceShell QPushButton[auditState="blocked"],
-QWidget#workspaceShell QPushButton[resumeState="blocked"] {
-    background: #8b272c; color: #ffffff; border-color: #8b272c; font-weight: bold;
-}
-QWidget#workspaceShell QPushButton[auditState="blocked"]:disabled,
-QWidget#workspaceShell QPushButton[resumeState="blocked"]:disabled {
-    background: #a8545b; color: #ffffff; border-color: #a8545b;
-}
-QWidget#workspaceShell QLabel[role="resultStatus"] {
-    background: #eef2f7; color: #273b53; border: 1px solid #d1dae7;
-    border-radius: 9px; font-weight: bold; padding: 3px 7px;
-}
-QWidget#workspaceShell QLabel[resultStatus="receipt"],
-QWidget#workspaceShell QLabel[resultStatus="complete"] {
-    background: #e7faf0; color: #14563a; border-color: #83cbae;
-}
-QWidget#workspaceShell QLabel[resultStatus="partial"] {
-    background: #fff2d8; color: #693e00; border-color: #d4a34a;
-}
-QWidget#workspaceShell QLineEdit {
-    background: #ffffff; color: #132238; border: 1px solid #8699af;
-    border-radius: 4px; padding: 4px;
-}
-QWidget#workspaceShell QListWidget {
-    background: #ffffff; color: #132238; border: 0;
-    selection-background-color: #d6e5f6; selection-color: #132238;
-}
-QWidget#workspaceShell QListWidget:focus { border: 2px solid #043f78; }
-QWidget#workspaceShell QListWidget::item { padding: 4px 0; }
-"""
-_COMPACT_STYLE = """
-QWidget#workspaceShell QPushButton { padding: 3px 8px; }
-QWidget#workspaceShell QPushButton:focus { padding: 2px 7px; }
-QWidget#workspaceShell QPushButton[role="generator"] { min-height: 0; padding: 4px 8px; }
-QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 3px 7px; }
-"""
+_LAYOUT_STYLE, _COMPACT_STYLE = load_workspace_styles()
 
 
 def plain_label(text='', *, wrap=True):

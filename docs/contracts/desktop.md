@@ -252,9 +252,16 @@ windows stack the folder panel below the actions. The body can scroll on smaller
 work areas or after resizing; the progress and Stop dock stays visible.
 **Upload KKP EWS** has a separate preparation panel that explains the send and
 confirmation steps.
-Source and frozen GUI self-tests check wide and narrow placement, the visible
-Stop control during a synthetic job, and opening Audit Program with its bundled
-catalog and selected case-year without starting a worker.
+Source and frozen GUI self-tests check wide and narrow placement and stylesheet
+loading, the visible Stop control during a synthetic job, and opening Audit
+Program with its bundled catalog and selected case-year without starting a worker.
+
+Edit the Qt workspace appearance in [`workspace.qss`](../../resources/ui/workspace.qss)
+and its [`workspace-compact.qss`](../../resources/ui/workspace-compact.qss) overrides.
+Restart a source run to pick up edits. Windows packaging embeds both stylesheets
+as Python constants, so the EXE needs a rebuild to pick up edits. The Qt view
+still owns widget placement, reflow thresholds, and font adjustments relative
+to the system font.
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
 the operator selects a case-year entry, **Detail Kasus** shows the selected

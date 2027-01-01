@@ -1198,6 +1198,9 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
     from spt_desktop.qt_workspace import WorkspaceWindow
     from spt_desktop.workspace_scope import WorkspaceCase
 
+    ui = Path(__file__).resolve().parents[1] / 'resources' / 'ui'
+    wide_style = (ui / 'workspace.qss').read_text(encoding='utf-8')
+    compact_style = (ui / 'workspace-compact.qss').read_text(encoding='utf-8')
     stopped = []
 
     def noop():
@@ -1225,6 +1228,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         cards = window.columns.itemAt(0).widget()
         assert window.folder_panel.x() > cards.x(), (
             window.size(), window.screen().availableGeometry(), window.devicePixelRatioF())
+        assert window.centralWidget().styleSheet() == wide_style
         assert window.badges['spt'].property('resultStatus') == 'receipt'
         assert window.badges['mpn'].property('resultStatus') == 'partial'
         assert window.tool_buttons['spt'].property('role') == 'download'
@@ -1252,6 +1256,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         window.set_job_state(active=True, scoped=True, stopping=False)
         qt.processEvents()
         assert window.folder_panel.y() > cards.y()
+        assert window.centralWidget().styleSheet() == wide_style + compact_style
         assert window.scroll.widget().width() <= window.scroll.viewport().width()
         assert window.stop_button.isVisible()
         assert window.stop_button.isEnabled()
@@ -1263,6 +1268,9 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         if artifact:
             compact = path.with_stem(path.stem + '-compact')
             assert window.grab().save(str(compact), 'PNG')
+        window.resize(960, 700)
+        qt.processEvents()
+        assert window.centralWidget().styleSheet() == wide_style
     finally:
         window.close()
 
