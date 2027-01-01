@@ -896,16 +896,34 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         draft, digest, overlay, self._live_attachments = staged
         if not draft.working_papers:
             draft = replace(draft, working_papers=tuple(self._catalog['working_papers'].values()))
-        live_draft = draft
-        recovery = self._recovery_progress
-        recovered = False
+        self._commit_loaded_draft(draft, digest, overlay, url, pending, closing)
+
+    def _load_progress(self, live_draft, url, pending):
         auto_reload = (
             pending is not None and url is not None and pending[0] == live_draft.case_url)
-        if auto_reload and pending[1] is not None:
-            draft = _merge_live_progress(pending[1], pending[2], live_draft, self._catalog)
-        elif not auto_reload and recovery is not None:
-            draft = _merge_live_progress(recovery[0], recovery[1], live_draft, self._catalog)
-            recovered = True
+        if auto_reload:
+            if pending[1] is None:
+                return live_draft, True, False
+            merged = _merge_live_progress(pending[1], pending[2], live_draft, self._catalog)
+            return merged, True, False
+        recovery = self._recovery_progress
+        if recovery is None:
+            return live_draft, False, False
+        merged = _merge_live_progress(recovery[0], recovery[1], live_draft, self._catalog)
+        return merged, False, True
+
+    def _set_loaded_status(self, auto_reload, recovered):
+        if auto_reload:
+            key = 'audit_program.sync_reloaded'
+        elif recovered:
+            key = 'audit_program.recovered_loaded'
+        else:
+            key = 'audit_program.loaded_live'
+        self.status.setText(copy_text(key))
+
+    def _commit_loaded_draft(self, draft, digest, overlay, url, pending, closing):
+        live_draft = draft
+        draft, auto_reload, recovered = self._load_progress(live_draft, url, pending)
         prior_deletions = list(self._deletions)
         self._draft_catalog = self._catalog
         if auto_reload:
@@ -922,12 +940,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         self._baseline = live_draft
         self._live_baseline = live_draft
         self._recovery_progress = None
-        if auto_reload:
-            self.status.setText(copy_text('audit_program.sync_reloaded'))
-        elif recovered:
-            self.status.setText(copy_text('audit_program.recovered_loaded'))
-        else:
-            self.status.setText(copy_text('audit_program.loaded_live'))
+        self._set_loaded_status(auto_reload, recovered)
         if not closing and not auto_reload and not recovered:
             prompt = self.prompt = QMessageBox(
                 QMessageBox.Icon.Information, copy_text('audit_program.load_live'),
