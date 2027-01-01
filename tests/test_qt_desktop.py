@@ -2745,10 +2745,21 @@ def test_qt_audit_detail_and_borrow_rows_round_trip_in_local_files(loaded_qt_aud
     assert len(controller.starts) == 1
 
 
+def _current_style_key():
+    from PySide6.QtWidgets import QApplication, QStyleFactory
+
+    current = QApplication.style().metaObject().className()
+    for key in QStyleFactory.keys():
+        if QStyleFactory.create(key).metaObject().className() == current:
+            return key
+    return 'Fusion'
+
+
 def test_apply_theme_installs_material_light_blue_brand_style(qt):
+    from PySide6.QtWidgets import QStyleFactory
     from spt_desktop.ui_style import apply_theme
 
-    previous_style = qt.style()
+    previous_style_key = _current_style_key()
     previous_stylesheet = qt.styleSheet()
     try:
         apply_theme(qt)
@@ -2759,18 +2770,18 @@ def test_apply_theme_installs_material_light_blue_brand_style(qt):
         star = stylesheet[stylesheet.index('* {'):stylesheet.index('}', stylesheet.index('* {'))]
         assert 'font-size' not in star
         assert 'Roboto' not in star
-        assert qt.style().objectName() == 'Fusion'
+        assert qt.style().metaObject().className() == 'QFusionStyle'
     finally:
         qt.setStyleSheet(previous_stylesheet)
-        qt.setStyle(previous_style)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
 
 
 def test_apply_theme_keeps_widget_point_sizes_visible(qt):
     from PySide6.QtGui import QFontInfo
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QLabel, QStyleFactory
     from spt_desktop.ui_style import apply_theme
 
-    previous_style = qt.style()
+    previous_style_key = _current_style_key()
     previous_stylesheet = qt.styleSheet()
     try:
         apply_theme(qt)
@@ -2783,7 +2794,7 @@ def test_apply_theme_keeps_widget_point_sizes_visible(qt):
         assert QFontInfo(label.font()).pointSize() == 12
     finally:
         qt.setStyleSheet(previous_stylesheet)
-        qt.setStyle(previous_style)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
 
 
 @pytest.fixture
