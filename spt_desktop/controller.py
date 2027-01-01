@@ -933,19 +933,6 @@ def _case_request_cases(packet):
     return cases
 
 
-def _upload_request_files(packet):
-    if (set(packet) != {'folder', 'scope', 'files', 'field'}
-            or not isinstance(packet.get('folder'), str) or not packet['folder']
-            or len(packet['folder']) > 4096
-            or not isinstance(packet.get('scope'), str) or not packet['scope']
-            or len(packet['scope']) > 4096
-            or packet.get('field') not in ('firstFile', 'finalFile')
-            or not isinstance(packet.get('files'), list) or not packet['files']
-            or len(packet['files']) > 2000
-            or any(not isinstance(item, str) or not item or len(item) > 512 for item in packet['files'])):
-        raise ValueError('Upload request is invalid')
-
-
 def _valid_audit_program_diff(diff):
     return (isinstance(diff, dict) and set(diff) == {'added', 'removed', 'changed'}
             and all(type(diff[key]) is int and diff[key] >= 0

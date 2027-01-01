@@ -4370,17 +4370,6 @@ def _direct_failure_reason(reply):
     return 'request_failed'
 
 
-def _verified_direct_tail(observer, response, adapted, scope, source, saved, max_pages, fetch):
-    """Sequential-adapter entry: dgt gate first, then the shared verification seam."""
-    if getattr(observer, 'dgt_code_check', None) == 'mismatch':
-        return None, 'dgt_code_mismatch'
-    verifier = DirectTailVerification(
-        _ObserverReplyTransport(observer), scope=scope,
-        concurrency_bound=getattr(observer, 'direct_concurrency', 1),
-        check_cancel=observer.check_cancel)
-    return verifier.verify(response, adapted, saved, source, max_pages, observer.sequence)
-
-
 SEARCH_RESULT_TIMEOUT_MS = 45000
 
 # Jitter between consecutive direct page reads (API-5); the DOM path paces the

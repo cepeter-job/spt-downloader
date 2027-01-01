@@ -125,11 +125,6 @@ def _check_cancel(cancelled):
         raise InterruptedError('KKP merge cancelled')
 
 
-def _sha256_file(path):
-    with path.open('rb') as stream:
-        return file_digest(stream, 'sha256').hexdigest()
-
-
 _REPLACE_JOURNAL = 'replace-journal.json'
 _REPLACE_LOCK = '.spt-sedotan-replace.lock'
 _STAGING_PREFIX = '.spt-merge-'
