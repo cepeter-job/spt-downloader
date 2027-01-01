@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from .interaction import AUDIT_PROGRAM_CASE_STEP
 from .ui_copy import copy_text, format_text
 
 
@@ -72,6 +73,26 @@ QWidget#workspaceShell QPushButton:disabled, QWidget#workspaceShell QComboBox:di
 }
 QWidget#workspaceShell QPushButton[role="consolidation"]:disabled {
     background: #fbe9e8; color: #8b272c; border-color: #b25a61;
+}
+QWidget#workspaceShell QPushButton[auditState="eligible"],
+QWidget#workspaceShell QPushButton[resumeState="eligible"] {
+    background: #166044; color: #ffffff; border-color: #166044; font-weight: bold;
+}
+QWidget#workspaceShell QPushButton[auditState="eligible"]:hover:!disabled,
+QWidget#workspaceShell QPushButton[resumeState="eligible"]:hover:!disabled { background: #114c36; }
+QWidget#workspaceShell QPushButton[auditState="eligible"]:pressed:!disabled,
+QWidget#workspaceShell QPushButton[resumeState="eligible"]:pressed:!disabled { background: #0e3b2a; }
+QWidget#workspaceShell QPushButton[auditState="eligible"]:disabled,
+QWidget#workspaceShell QPushButton[resumeState="eligible"]:disabled {
+    background: #477562; color: #ffffff; border-color: #477562;
+}
+QWidget#workspaceShell QPushButton[auditState="blocked"],
+QWidget#workspaceShell QPushButton[resumeState="blocked"] {
+    background: #8b272c; color: #ffffff; border-color: #8b272c; font-weight: bold;
+}
+QWidget#workspaceShell QPushButton[auditState="blocked"]:disabled,
+QWidget#workspaceShell QPushButton[resumeState="blocked"]:disabled {
+    background: #a8545b; color: #ffffff; border-color: #a8545b;
 }
 QWidget#workspaceShell QLabel[role="resultStatus"] {
     background: #eef2f7; color: #273b53; border: 1px solid #d1dae7;
@@ -369,6 +390,50 @@ class _WorkspaceTools:
         layout.addStretch()
         self.columns.addWidget(tools, 2)
 
+    def _audit_program_eligible(self):
+        data = self.case_picker.currentData()
+        if not self._scoped or data is None:
+            return False
+        case = self._case_context.get(data[0])
+        return case is not None and case.workflow_step == AUDIT_PROGRAM_CASE_STEP
+
+    def _update_audit_program_action(self):
+        button = self.editor_buttons.get('audit_program')
+        if button is None:
+            return
+        eligible = self._audit_program_eligible()
+        button.setEnabled(eligible and not self._active)
+        state = 'eligible' if eligible else 'blocked'
+        if button.property('auditState') != state:
+            button.setProperty('auditState', state)
+            style = button.style()
+            style.unpolish(button)
+            style.polish(button)
+        hint = copy_text('tools.audit_program.help' if eligible
+                         else 'audit_program.error.workspace_scope')
+        button.setToolTip(hint)
+        button.setAccessibleDescription(hint)
+
+    def _update_resume_action(self):
+        button = self.editor_buttons.get('resume')
+        if button is None:
+            return
+        available = self._resume_available
+        button.setEnabled(available and not self._active)
+        state = 'eligible' if available else 'blocked'
+        if button.property('resumeState') != state:
+            button.setProperty('resumeState', state)
+            style = button.style()
+            style.unpolish(button)
+            style.polish(button)
+        hint = copy_text('tools.resume.choose' if available else 'tools.resume.empty')
+        button.setToolTip(hint)
+        button.setAccessibleDescription(hint)
+
+    def set_resume_available(self, available):
+        self._resume_available = bool(available)
+        self._update_resume_action()
+
     def _build_outputs(self):
         self.folder_panel = _panel('output')
         layout = QVBoxLayout(self.folder_panel)
@@ -449,6 +514,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._scoped = False
         self._folder = None
         self._consolidation_ready = False
+        self._resume_available = False
         self._case_context = {}
         self._compact_layout = False
         self._case_rows = []
@@ -599,6 +665,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.case_progress.setVisible(bool(progress))
         self.case_due.setText(due)
         self.case_due.setVisible(bool(due))
+        self._update_audit_program_action()
 
     def set_job_state(self, *, active, scoped, stopping):
         self._active = active
@@ -619,7 +686,10 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.settings_button.setEnabled('settings' in self.actions and not active)
         self.refresh_button.setEnabled('cases' in self.actions and not active)
         for key, button in self.editor_buttons.items():
-            button.setEnabled(not active and (key != 'upload' or scoped))
+            if key not in ('audit_program', 'resume'):
+                button.setEnabled(not active and (key != 'upload' or scoped))
+        self._update_audit_program_action()
+        self._update_resume_action()
         for key, button in self.tool_buttons.items():
             if key != 'consolidation':
                 button.setEnabled(scoped and not active)
