@@ -3540,13 +3540,13 @@ class _ListObserverResponseMixin:
         try:
             sent = request.header_value('x-dgt-code')
             body = request.post_data
+            if not isinstance(sent, str) or not isinstance(body, str) or not sent:
+                return
+            # Only the portal's own POSTs carry the checksum; plain page traffic
+            # without the header stays unobserved instead of failing the gate.
+            self.dgt_code_check = 'verified' if _dgt_code_matches(sent, body) else 'mismatch'
         except Exception:
             return
-        # Only the portal's own POSTs carry the checksum; plain page traffic
-        # without the header stays unobserved instead of failing the gate.
-        if not isinstance(sent, str) or not isinstance(body, str) or not sent:
-            return
-        self.dgt_code_check = 'verified' if _dgt_code_matches(sent, body) else 'mismatch'
 
     def on_request(self, request):
         # Evaluate replacement navigation before grid-admission early returns:
@@ -3567,10 +3567,12 @@ class _ListObserverResponseMixin:
                 or len(self.pending) >= 128):
             self._fail_navigation()
             return
+        # Take custody before the optional header read: Playwright dispatches
+        # events while that RPC waits, so the response can arrive reentrantly.
+        self.pending[id(request)] = request
         # Calibration only for an admitted same-navigation, same-taxpayer POST;
         # a foreign or stale request must never set the checksum verdict.
         self._calibrate_dgt_code(request)
-        self.pending[id(request)] = request
 
     def on_request_failed(self, request):
         self.pending.pop(id(request), None)
