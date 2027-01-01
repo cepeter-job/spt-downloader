@@ -612,8 +612,8 @@ def test_export_complete_refreshes_resume_availability_to_blocked(
         job_id = None
         operation = 'export'
 
-        def __init__(self, _workspace, _callback):
-            pass
+        def __init__(self, _workspace, callback):
+            self.callback = callback
 
         def close(self):
             pass
