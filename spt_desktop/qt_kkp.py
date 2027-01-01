@@ -100,7 +100,7 @@ class _DeleteConfirmation(QDialog):
         self.resize(670, 350)
         layout = QVBoxLayout(self)
         layout.addWidget(plain_label(copy_text('kkp.delete.warning')))
-        layout.addWidget(plain_label(f"{copy_text('kkp.delete.selected_count')} {len(rows)}"))
+        layout.addWidget(plain_label(copy_text('kkp.delete.selected_count', count=len(rows))))
         self.details = QPlainTextEdit('\n'.join(' | '.join(row) for row in rows), readOnly=True)
         self.details.setAccessibleName(copy_text('kkp.delete.action'))
         layout.addWidget(self.details, 1)

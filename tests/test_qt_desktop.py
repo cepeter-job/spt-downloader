@@ -650,6 +650,34 @@ def test_export_complete_refreshes_resume_availability_to_blocked(
         window.close()
 
 
+def test_workspace_scope_identity_uses_catalog_template(qt, monkeypatch):
+    from types import SimpleNamespace
+
+    from spt_desktop import qt_workspace
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    real_format_text = qt_workspace.format_text
+    expected_identity = 'SYNTHETIC CATALOG 0000000000000001::SYN-A'
+
+    def synthetic_format_text(key, **values):
+        if key == 'workspace.case_identity':
+            return f"SYNTHETIC CATALOG {values['npwp']}::{values['case_number']}"
+        return real_format_text(key, **values)
+
+    monkeypatch.setattr(qt_workspace, 'format_text', synthetic_format_text)
+    window = WorkspaceWindow({'cases': lambda: None, 'spt': lambda: None}, lambda *_: None)
+    case = SimpleNamespace(
+        name='PT Contoh Fiktif', npwp='0000000000000001', case_number='SYN-A',
+        workflow_step='Create Audit Program', due_date=None)
+    try:
+        window.set_cases(
+            [('SYN-A', 'PT Contoh Fiktif', ('2025',))],
+            selected_case='SYN-A', year='2025', context={'SYN-A': case})
+        assert window.scope_identity.text() == expected_identity
+    finally:
+        window.close()
+
+
 @pytest.mark.parametrize('copy', [False, True], ids=['open-folder', 'copy-path'])
 def test_use_folder_blocks_shell_and_clipboard_when_faktur_evidence_changes(
         qt, tmp_path, monkeypatch, copy):
@@ -1491,6 +1519,7 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
     from spt_desktop import qt_settings
     from spt_desktop.desktop_preferences import load_preferences
     from spt_desktop.qt_app import QtWorkspaceApp
+    from spt_desktop.ui_copy import copy_text
 
     vault = []
     monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
@@ -1501,6 +1530,8 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
         dialog = window._tool_dialog
         dialog.identifier.setText('synthetic-user')
         dialog.password.setText('synthetic-password')
+        assert dialog.browser.itemText(0) == copy_text('settings.browser.edge')
+        assert dialog.browser.itemText(1) == copy_text('settings.browser.chrome')
         dialog.browser.setCurrentIndex(dialog.browser.findData('chrome'))
         dialog.save_button.click()
         assert load_preferences(tmp_path)['browser'] == 'chrome'
@@ -1510,6 +1541,21 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
         assert dialog.password.text() == ''
     finally:
         window.close()
+
+
+def test_qt_kkp_delete_count_uses_bound_copy(qt):
+    from PySide6.QtWidgets import QLabel
+
+    from spt_desktop.qt_kkp import _DeleteConfirmation
+    from spt_desktop.ui_copy import copy_text
+
+    dialog = _DeleteConfirmation(None, [('PPh Badan', '2025', 'Worksheet', 'Object')])
+    try:
+        labels = [label.text() for label in dialog.findChildren(QLabel)]
+        assert copy_text('kkp.delete.selected_count', count=1) in labels
+    finally:
+        dialog.close()
+        dialog.deleteLater()
 
 
 @pytest.mark.parametrize('choice', ['incomplete_scan', 'decline', 'approve'])
@@ -2413,7 +2459,11 @@ def _finish_audit_lookup(controller, rows):
 def test_qt_audit_resolves_only_the_main_case_year(qt_audit, changes, status, code, starts_load):
     dialog, controller = qt_audit
     url = controller.packets['audit_program_save']['case_url']
+    from spt_desktop.ui_copy import format_text
+
     assert dialog.scope_summary.text() == 'Synthetic WP · 2025'
+    assert dialog.scope_identity.text() == format_text(
+        'workspace.case_identity', npwp='0000000000000000', case_number='SYN-A')
     assert 'case_url' not in dialog.case_fields
     assert controller.case_reads == []
     dialog.buttons['load'].click()

@@ -1,6 +1,8 @@
 """Guard broad desktop text extraction without running the live GUI or worker."""
 
+import ast
 from pathlib import Path
+import re
 from string import Formatter
 
 import pytest
@@ -11,6 +13,7 @@ from spt_desktop.ui_text_schema import COUNT_PARAMETERS, DISPLAY_PARAMETERS
 from spt_desktop.ui_text_xml import CATALOG_FILE, load_strings
 
 ROOT = Path(__file__).resolve().parent.parent
+QT_GUI_SOURCES = (ROOT / 'spt_qt.py', *sorted((ROOT / 'spt_desktop').glob('qt_*.py')))
 
 
 def test_desktop_ui_strings_cover_settings_and_cleanup():
@@ -144,6 +147,130 @@ def test_all_static_ui_references_exist_and_removal_is_blocked(tmp_path):
     with pytest.raises(ValueError, match='missing referenced IDs'):
         generate(source=source, target=output)
     assert not output.exists()
+
+
+def _qt_literal_fragments(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        yield node.value
+    elif isinstance(node, ast.JoinedStr):
+        for part in node.values:
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                yield part.value
+    elif isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        for element in node.elts:
+            yield from _qt_literal_fragments(element)
+    elif isinstance(node, ast.BinOp):
+        yield from _qt_literal_fragments(node.left)
+        yield from _qt_literal_fragments(node.right)
+
+
+_QT_TEXT_CONSTRUCTORS = frozenset({
+    'QLabel', 'QPushButton', 'QCheckBox', 'QRadioButton', 'QGroupBox',
+    'QAction', 'QMenu', 'QToolButton',
+})
+_QT_TEXT_POSITIONAL = {
+    'setText': (0,), 'setWindowTitle': (0,), 'setPlaceholderText': (0,),
+    'setToolTip': (0,), 'setStatusTip': (0,), 'setWhatsThis': (0,),
+    'setAccessibleName': (0,), 'setAccessibleDescription': (0,),
+    'setTitle': (0,), 'setInformativeText': (0,), 'setDetailedText': (0,),
+    'addAction': (0,), 'addButton': (0,), 'addItem': (0,), 'addItems': (0,),
+    'setTabText': (1,), 'setTabToolTip': (1,),
+    'setItemText': (1,), 'setHeaderLabels': (0,),
+    'setHorizontalHeaderLabels': (0,), 'setVerticalHeaderLabels': (0,),
+}
+_QT_TEXT_KEYWORDS = frozenset({
+    'text', 'title', 'windowTitle', 'placeholderText', 'toolTip',
+    'statusTip', 'whatsThis', 'accessibleName', 'accessibleDescription',
+    'informativeText', 'detailedText',
+})
+_QT_MESSAGE_BOX_METHODS = frozenset({
+    'critical', 'information', 'warning', 'question', 'about',
+})
+
+
+def _qt_call_name(call):
+    return ast.unparse(call.func)
+
+
+def _qt_is_message_box_call(name, leaf):
+    return leaf == 'QMessageBox' or (
+        leaf in _QT_MESSAGE_BOX_METHODS and name.startswith('QMessageBox.'))
+
+
+def _qt_positional_text_indexes(leaf, call):
+    if leaf == 'addTab':
+        return [2] if len(call.args) >= 3 else [1]
+    return list(_QT_TEXT_POSITIONAL.get(leaf, ()))
+
+
+def _qt_text_slot_indexes(name, leaf, call):
+    if leaf in _QT_TEXT_CONSTRUCTORS or leaf == 'plain_label':
+        return [0]
+    if _qt_is_message_box_call(name, leaf):
+        return [1, 2]
+    return _qt_positional_text_indexes(leaf, call)
+
+
+def _qt_text_arguments(call):
+    name = _qt_call_name(call)
+    leaf = name.split('.')[-1]
+    indexes = _qt_text_slot_indexes(name, leaf, call)
+    if not indexes:
+        return []
+
+    arguments = [call.args[index] for index in indexes if index < len(call.args)]
+    arguments.extend(
+        keyword.value for keyword in call.keywords
+        if keyword.arg in _QT_TEXT_KEYWORDS
+    )
+    return arguments
+
+
+def _qt_call_literal_words(call):
+    words = []
+    for argument in _qt_text_arguments(call):
+        for literal in _qt_literal_fragments(argument):
+            if re.search(r'[A-Za-zÀ-ÿ]{2,}', literal):
+                words.append(literal)
+    return words
+
+
+def test_qt_widgets_have_no_static_literal_words():
+    """Qt presentation text must come from the reviewed XML catalog."""
+    for path in QT_GUI_SOURCES:
+        relative = path.relative_to(ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=relative)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for literal in _qt_call_literal_words(node):
+                assert False, (
+                    relative, node.lineno, _qt_call_name(node), literal
+                )
+
+
+def _qt_call_from_source(source):
+    return ast.parse(source, mode='eval').body
+
+
+def test_qt_tab_text_slots_detect_literal_and_catalog_calls():
+    literal_call = _qt_call_from_source("tabs.setTabToolTip(0, 'Hardcoded text')")
+    assert _qt_text_arguments(literal_call) == [literal_call.args[1]]
+    assert _qt_call_literal_words(literal_call) == ['Hardcoded text']
+
+    catalog_call = _qt_call_from_source(
+        "tabs.setTabToolTip(0, copy_text('tab.tool_tip'))")
+    assert _qt_text_arguments(catalog_call) == [catalog_call.args[1]]
+    assert _qt_call_literal_words(catalog_call) == []
+
+    two_arg_tab = _qt_call_from_source("tabs.addTab(page, 'Tab label')")
+    assert _qt_text_arguments(two_arg_tab) == [two_arg_tab.args[1]]
+    assert _qt_call_literal_words(two_arg_tab) == ['Tab label']
+
+    icon_tab = _qt_call_from_source(
+        "tabs.addTab(page, QIcon('tab.svg'), 'Icon label')")
+    assert _qt_text_arguments(icon_tab) == [icon_tab.args[2]]
+    assert _qt_call_literal_words(icon_tab) == ['Icon label']
 
 
 @pytest.mark.parametrize('key', [
