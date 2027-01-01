@@ -235,22 +235,22 @@ def _qt_is_message_box_call(name, leaf):
 
 def _qt_positional_text_indexes(leaf, call):
     if leaf == 'addTab':
-        return (2,) if len(call.args) >= 3 else (1,)
-    return _QT_TEXT_POSITIONAL.get(leaf, ())
+        return [2] if len(call.args) >= 3 else [1]
+    return list(_QT_TEXT_POSITIONAL.get(leaf, ()))
 
 
-def _qt_text_indexes(name, leaf, call):
+def _qt_text_slot_indexes(name, leaf, call):
     if leaf in _QT_TEXT_CONSTRUCTORS or leaf == 'plain_label':
-        return (0,)
+        return [0]
     if _qt_is_message_box_call(name, leaf):
-        return (1, 2)
+        return [1, 2]
     return _qt_positional_text_indexes(leaf, call)
 
 
 def _qt_text_arguments(call):
     name = _qt_call_name(call)
     leaf = name.split('.')[-1]
-    indexes = _qt_text_indexes(name, leaf, call)
+    indexes = _qt_text_slot_indexes(name, leaf, call)
     if not indexes:
         return []
 
