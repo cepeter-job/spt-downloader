@@ -9,8 +9,8 @@
 
 Match the symptom, then read the named definition, behavior test and linked
 heading. Use the [contract index](contracts/README.md) to select any additional
-gates the change crosses. Widen from the named owner only when the last column
-applies. These tests are starting points; the Windows suite and CI inventory
+gates the change crosses. The last column gives common reasons to widen the
+search. These tests are starting points; the Windows suite and CI inventory
 aggregation still govern coverage.
 
 | Symptom or search term | Start at `file:symbol` | Behavior test `file:test` | Controlling heading | Widen when… |
@@ -43,9 +43,8 @@ aggregation still govern coverage.
 | Private maintenance: job preview stale or deletion refused | [`spt_desktop/job_maintenance.py:delete_incomplete_jobs`](../spt_desktop/job_maintenance.py) | [`tests/test_job_maintenance.py:test_snapshot_change_or_recovery_prevents_manual_deletion`](../tests/test_job_maintenance.py) | [Manual private-job pruning safety](contracts/maintenance.md#manual-private-job-pruning-safety) | Preview counts are wrong: `spt_desktop/job_maintenance.py:inspect_job_storage` and [storage dashboard](contracts/maintenance.md#storage-dashboard). |
 | CI: wrong route, missing shard or artifact | [`scripts/ci_route.py:choose_mode`](../scripts/ci_route.py) | [`tests/test_ci_routing.py:test_only_known_documentation_changes_may_skip_execution`](../tests/test_ci_routing.py) | [Quality gates and coverage](contracts/verification.md#quality-gates-and-coverage) | Routing is correct: `scripts/ci_tests.py:check_inventories` for missing shards or `scripts/ci_artifact.py:verify` for artifact read-back. |
 
-In PowerShell, search the symbol in its named file: `rg -n 'def collect_inventory\b' coretax_browser.py`.
-Without `rg`, use `Select-String -Path coretax_browser.py -Pattern 'def collect_inventory\b'`.
-For `Class.method`, find the class and method definitions in that file.
+[Focused lookup and follow-ups](#focused-lookup-and-follow-ups) shows how to
+find the definition and test, and when to refresh earlier findings.
 
 [Entry points](#1-start-from-the-correct-entry-point) ·
 [Export flow](#2-follow-one-export-job) ·
@@ -278,4 +277,43 @@ non-comment tokens to ensure the logic stays the same. `.py` changes still go
 through full CI because routing uses paths; the execution guide is in
 [development](pengembangan.md). Comment updates on worker resources also change
 the source fingerprint, so runtime readiness needs rechecking.
+
+## Focused lookup and follow-ups
+
+1. Pick a [task route](#task-index) from the symptom. Use the contract index
+   to check which other gates apply, then read the route's controlling heading.
+2. Find the definition and behavior test in their named files. For
+   `Class.method`, find both definitions in that file. Read the surrounding
+   branch and the test's setup and assertions before deciding where to edit.
+3. Widen when ownership is ambiguous, evidence conflicts, or a test is missing.
+   Follow callers and re-exports for interface or entry-point changes; inspect
+   fixtures if they determine the result. Read other contracts for safety,
+   cross-module changes or shared state, and history when rationale or a
+   regression matters. Search named paths first. Read as far as the evidence
+   requires.
+
+For example, for a wrong CI route, use the CI row and read
+[Quality gates and coverage](contracts/verification.md#quality-gates-and-coverage).
+From the repository root, locate the definition and the nearest behavior test:
+
+```powershell
+rg -n '^def choose_mode\b' scripts/ci_route.py
+rg -n '^def test_only_known_documentation_changes_may_skip_execution\b' tests/test_ci_routing.py
+```
+
+Without `rg`, use `Select-String -Path scripts/ci_route.py -Pattern '^def choose_mode\b'`
+and the same form for the test. Read the `is_documentation` predicate alongside
+`choose_mode` and the parameter cases above the test. If the route is correct
+but a shard or artifact is missing, follow the named CI test inventory or artifact owner.
+
+For a follow-up, keep a short note in the current conversation: revision and
+relevant local changes; verified `file:symbol`, test and controlling headings;
+remaining uncertainty. Check `git rev-parse HEAD`, `git status --short` and the
+requested scope. Status alone cannot tell whether an already-modified file
+changed again. Check its staged and unstaged diffs or reread the affected block
+before reusing findings. Refresh definitions, tests or contracts affected by
+changes and discard stale conclusions. On a scope switch, select a new route
+and carry forward only findings that still apply. Keep notes in the current
+session; never save them, session logs, generated summaries or private data in
+the repo.
 
