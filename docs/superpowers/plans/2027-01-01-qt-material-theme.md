@@ -53,10 +53,10 @@ qt-material==2.17 \
 jinja2==3.1.6 \
     --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
 markupsafe==3.0.4 \
-    --hash=sha256:d882a373d8093c2941e01291b7ced96e9cbe4781da9a7751ca7e6c70385e5214
+    --hash=sha256:c1bc67752d5f21013cfe430df4062441714eab79f65a6a05e01505957e9c35fe
 ```
 
-(markupsafe hash is the `cp314-cp314-win_amd64` wheel; the header comment already scopes this lock to Windows x64 CPython.)
+(markupsafe hash is the `cp314-cp314-win_amd64` wheel, corrected after the first CI sync caught a cp315 transcription; the header comment already scopes this lock to Windows x64 CPython.)
 
 - [ ] **Step 2: Write the failing lock test**
 
