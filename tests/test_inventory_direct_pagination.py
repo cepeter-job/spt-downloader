@@ -113,7 +113,7 @@ def test_dgt_code_calibration_refuses_direct_tail_on_checksum_mismatch():
     """A portal checksum our function cannot reproduce refuses direct mode early."""
     from types import SimpleNamespace
 
-    from coretax_browser import ListObserver, _verified_direct_tail
+    from coretax_browser import DirectTailVerification, ListObserver
     from coretax_portal_request import _dgt_code_matches, dgt_code
 
     # Vectors verified against live Coretax headers (see test_kkp_api.py).
@@ -138,9 +138,12 @@ def test_dgt_code_calibration_refuses_direct_tail_on_checksum_mismatch():
     probe = Probe()
     ListObserver._calibrate_dgt_code(probe, request_with({'x-dgt-code': 'AAAA'}, '{}'))
     assert probe.dgt_code_check == 'mismatch'
-    observer = SimpleNamespace(dgt_code_check='mismatch')
-    assert _verified_direct_tail(observer, {}, None, None, None, None, 0, None) == (
-        None, 'dgt_code_mismatch')
+    observer = SimpleNamespace(dgt_code_check='mismatch', check_cancel=lambda: None,
+                               sequence=0, direct_concurrency=1)
+    transport = SimpleNamespace(_observer=observer)
+    verifier = DirectTailVerification(transport, scope=None, concurrency_bound=1,
+                                       check_cancel=lambda: None)
+    assert verifier.verify({}, None, None, None, 0, 0) == (None, 'dgt_code_mismatch')
 
     probe = Probe()
     ListObserver._calibrate_dgt_code(probe, request_with({'x-dgt-code': dgt_code('{}')}, '{}'))
