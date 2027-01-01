@@ -130,9 +130,17 @@ def prepare_build(python_profile):
         if not (ROOT/name).is_file():raise FileNotFoundError('Missing allowed build resource: '+name)
     if read_build_info(ROOT) is None:
         raise RuntimeError('Build requires valid immutable build-info.json metadata.')
-    # Compile reviewed XML before PyInstaller; frozen runtime reads only Python constants.
+    # Compile reviewed presentation resources before PyInstaller.
     from scripts.compile_ui_copy import generate
+    from spt_desktop.ui_style import load_workspace_styles
+
     generate()
+    workspace_style, compact_style = load_workspace_styles()
+    (ROOT / 'spt_desktop' / '_ui_style_generated.py').write_text(
+        '"""Generated at build time from the workspace QSS files. Do not edit."""\n'
+        f'WORKSPACE = {workspace_style!r}\nWORKSPACE_COMPACT = {compact_style!r}\n',
+        encoding='utf-8',
+    )
     return uv_binary
 
 

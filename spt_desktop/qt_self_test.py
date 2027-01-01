@@ -29,6 +29,8 @@ def _check_layout(application, window):
     window.resize(960, 640)
     window.show()
     application.processEvents()
+    wide_style = window.centralWidget().styleSheet()
+    require(wide_style.strip(), 'Wide workspace stylesheet loaded')
     cards = window.columns.itemAt(0).widget()
     wide = (window.isVisible() and window.folder_panel.x() > cards.x()
             and set(window.download_cards) == {'spt', 'mpn', 'consolidation', 'faktur', 'kkp_ews'}
@@ -37,6 +39,9 @@ def _check_layout(application, window):
     window.resize(690, 580)
     window.set_job_state(active=True, scoped=False, stopping=False)
     application.processEvents()
+    compact_style = window.centralWidget().styleSheet()
+    require(compact_style.startswith(wide_style) and compact_style[len(wide_style):].strip(),
+            'Compact workspace stylesheet extends wide styles')
     position = window.stop_button.mapTo(window, window.stop_button.rect().topLeft())
     return {
         'layout_b_wide': wide,
