@@ -402,7 +402,9 @@ writer-consistent match statuses and scope-consistent rows.
 **Buat KKP Konsolidasi** starts the next row beside the upcoming-feature
 placeholder card **Mapping KKP Konsolidasi ke KKP EWS** (**Fitur yang akan
 datang**). Arrow labels connect the visible flow SPT -> MPN -> Detil Faktur ->
-KKP EWS -> KKP Konsolidasi -> Mapping KKP Konsolidasi ke KKP EWS. Consolidation
+KKP EWS -> KKP Konsolidasi -> Mapping KKP Konsolidasi ke KKP EWS; each arrow
+turns green when its preceding card step is complete or verified, and resets
+when results are invalidated. Consolidation
 is red and disabled until
 the reader verifies full SPT coverage, matching resume-index rows when present,
 a complete MPN workbook with matching manifest digest, and complete verified

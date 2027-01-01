@@ -309,6 +309,7 @@ class _WorkspaceTools:
                 continue
             arrow = plain_label(symbol, wrap=False)
             arrow.setProperty('role', 'flowArrow')
+            arrow.setProperty('flowState', '')
             arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
             if vertical:
                 arrow.setFixedHeight(14)
@@ -561,7 +562,24 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
                     widget.style().unpolish(widget)
                     widget.style().polish(widget)
                     widget.updateGeometry()
+        self._update_flow_arrows(statuses)
         self._enable_scope_actions()
+
+    def _update_flow_arrows(self, statuses):
+        done = {
+            'spt': statuses.get('spt') in ('receipt', 'complete'),
+            'mpn': statuses.get('mpn') == 'complete',
+            'faktur': statuses.get('faktur') == 'complete',
+            'kkp_ews': statuses.get('kkp_ews') in ('receipt', 'complete'),
+            'consolidation': self._consolidation_ready,
+        }
+        for (source, _target), arrow in self.flow_arrows.items():
+            state = 'done' if done.get(source, False) else ''
+            if arrow.property('flowState') != state:
+                arrow.setProperty('flowState', state)
+                arrow.style().unpolish(arrow)
+                arrow.style().polish(arrow)
+                arrow.update()
 
     def _result_label(self, key, status):
         if key == 'consolidation':

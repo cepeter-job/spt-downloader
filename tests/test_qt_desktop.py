@@ -1253,6 +1253,8 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         ]
         assert [arrow.text() for arrow in window.flow_arrows.values()] == [
             '→', '↓', '←', '↓', '→']
+        assert window.flow_arrows[('spt', 'mpn')].property('flowState') == 'done'
+        assert window.flow_arrows[('mpn', 'faktur')].property('flowState') == ''
         assert not window.tool_buttons['consolidation'].isEnabled()
         assert not window.stop_button.isVisible()
         badge = window.badges['spt']
@@ -1287,6 +1289,53 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         window.resize(960, 700)
         qt.processEvents()
         assert window.centralWidget().styleSheet() == wide_style
+    finally:
+        window.close()
+
+
+def test_qt_workspace_flow_arrows_turn_green_when_step_done(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.workspace_scope import WorkspaceCase
+
+    def noop():
+        pass
+
+    actions = dict.fromkeys(
+        ('cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp_ews', 'kkp', 'audit_program',
+         'upload', 'resume', 'consolidation', 'stop', 'open', 'logs'), noop)
+    window = WorkspaceWindow(actions, noop)
+    try:
+        window.set_cases(
+            [('SYN-B', 'PT Contoh Fiktif', ('2025',))],
+            selected_case='SYN-B', year='2025',
+            context={'SYN-B': WorkspaceCase(
+                '0000000000000000', 'PT Contoh Fiktif', 'SYN-B',
+                'Create Notification of Audit Result (SPHP)')})
+        folder = r'C:\Synthetic\PT Contoh Fiktif\2025'
+        statuses = {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing',
+                    'kkp_ews': 'missing'}
+        window.set_results(folder, statuses, generation=window.results_generation)
+        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
+            'done', '', '', '', '']
+        statuses = {**statuses, 'mpn': 'complete'}
+        window.set_results(folder, statuses, generation=window.results_generation)
+        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
+            'done', 'done', '', '', '']
+        statuses = {**statuses, 'faktur': 'complete'}
+        window.set_results(folder, statuses, generation=window.results_generation)
+        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
+            'done', 'done', 'done', '', '']
+        statuses = {**statuses, 'kkp_ews': 'complete'}
+        window.set_results(folder, statuses, generation=window.results_generation)
+        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
+            'done', 'done', 'done', 'done', '']
+        statuses = {**statuses, 'consolidation': 'proof'}
+        window.set_results(folder, statuses, generation=window.results_generation)
+        assert all(arrow.property('flowState') == 'done'
+                   for arrow in window.flow_arrows.values())
+        window.invalidate_results()
+        assert all(arrow.property('flowState') == ''
+                   for arrow in window.flow_arrows.values())
     finally:
         window.close()
 
