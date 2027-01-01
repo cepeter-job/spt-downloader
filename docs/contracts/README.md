@@ -1,6 +1,10 @@
 # Development contract index
 
-Start with [AGENTS.md](../../AGENTS.md) and [code map](../peta-kode.md). Open only sections governing change, including related gates when crossing boundaries. Pages retain detailed rules from root instructions, dated decisions and evidence. Historical profiles and measurements don’t override later reviewed rules or establish current acceptance. If rules seem to conflict, verify current code, tests and reviewed decision before widening any boundary.
+Use this index to select the contracts that govern a change, including related
+gates when it crosses boundaries. [AGENTS.md](../../AGENTS.md) applies across
+the repository. Historical profiles and measurements don’t override later
+reviewed rules or establish current acceptance. If rules seem to conflict,
+verify current code, tests and the reviewed decision before widening a boundary.
 
 | Changing… | Read… |
 | --- | --- |
@@ -12,13 +16,16 @@ Start with [AGENTS.md](../../AGENTS.md) and [code map](../peta-kode.md). Open on
 | Accounting/MPN scope, UI binding, catalogs, pagination or physical proof | [MPN](mpn.md) and [MPN diagnostics](diagnostics.md#issue-143-diagnostics-boundary) |
 | Excel form slots, footers, compact layouts or unresolved mapping | [Mapping](mapping.md) and [workbook grouping and verification](output.md) |
 | Financial PDFs, CLI/desktop publication, rollback or held checkpoint migration | [Output, PDFs and recovery](output.md), [publication recovery](../pemulihan-publikasi.md) |
-| Desktop copy, selection, subprocess/worker isolation, consent or update notice | [Desktop runtime and UI](desktop.md), [change and merge discipline](verification.md#change-and-merge-discipline) |
+| Qt workspace, selection or consent | [Coretax workspace](desktop.md#coretax-workspace), [selection and consent](desktop.md#selection-and-consent) |
+| Desktop copy, XML validation or frozen copy | [Change and merge discipline](verification.md#change-and-merge-discipline) |
+| Desktop subprocess, worker isolation or bootstrap | [GUI and worker isolation](desktop.md#gui-and-worker-isolation), [isolated worker and bootstrap verification](verification.md#isolated-worker-and-bootstrap-verification) |
+| Desktop update notice | [Public update notification boundary](desktop.md#public-update-notification-boundary) |
 | Attachment progress and Corporate direct-grid pilot | [Attachment progress](attachment-progress.md) |
 | KKP catalog, inventory, creation or selected-draft deletion | [KKP](kkp.md); for telemetry only, [runtime diagnostics](diagnostics.md#kkp-runtime-pressure) |
 | Audit Program draft, captured Simpan envelope, Lampiran upload or Coretax posting workflow | [Audit Program](audit-program.md) |
 | KKP EWS case binding, downloads, workbook naming, publication or confirmed upload | [KKP EWS](kkp-ews.md) |
 | Appportal login, Faktur CSV capture, workbook or publication | [Faktur](faktur.md) |
 | Private job retention, seals, storage dashboard or deletion | [Private maintenance](maintenance.md) |
-| CI, exact build evidence or CLI/manual acceptance | [Verification](verification.md), [CI and release](../ci-dan-rilis.md), [manual acceptance](../penerimaan-manual.md), [live-acceptance runbook](../live-acceptance-runbook.md) |
+| CI, exact build evidence, merge discipline or CLI/manual acceptance | [Verification](verification.md), [CI and release](../ci-dan-rilis.md), [manual acceptance](../penerimaan-manual.md), [live-acceptance runbook](../live-acceptance-runbook.md) |
 
 Update relevant guide when contract changes. Keep cross-references here. Don’t duplicate implementation details in `AGENTS.md` or add auto-loaded instruction files.
