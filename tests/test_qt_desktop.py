@@ -2511,13 +2511,30 @@ def test_qt_audit_layout_removes_close_and_supports_maximize(qt_audit):
 
     from spt_desktop.ui_copy import copy_text
 
-    dialog, _ = qt_audit
+    dialog, controller = qt_audit
     assert dialog.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
     assert not hasattr(dialog, 'close_button')
     texts = [button.text() for button in dialog.findChildren(QPushButton)]
     assert copy_text('tools.close') not in texts
     assert copy_text('audit_program.post_coretax') in texts
     assert not dialog.buttons['post'].isEnabled()
+    actions = dialog.layout().itemAt(0).layout()
+    positions = {}
+    for index in range(actions.count()):
+        widget = actions.itemAt(index).widget()
+        name = next(key for key, button in dialog.buttons.items() if button is widget)
+        positions[name] = actions.getItemPosition(index)
+    assert positions == {
+        'load': (0, 0, 2, 1),
+        'sync': (0, 1, 1, 1),
+        'save': (1, 1, 1, 1),
+        'template': (0, 2, 1, 1),
+        'load_template': (1, 2, 1, 1),
+    }
+    assert '#166044' in dialog.buttons['load'].styleSheet()
+    dialog.buttons['load'].click()
+    assert dialog.buttons['load'].styleSheet() == ''
+    _finish_audit_lookup(controller, [])
     dialog.showMaximized()
     assert dialog.isMaximized()
     dialog.showNormal()
@@ -2940,6 +2957,11 @@ def test_qt_audit_post_complete_removes_local_recovery_file(loaded_qt_audit):
     controller.request('audit_program_save', 'a' * 32)
     dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
     controller.finish('COMPLETE')
+    assert dialog.prompt is not None
+    assert dialog.prompt.text() == (
+        'Audit Program Berhasil Disimpan di Coretax, Silahkan Lanjutkan di Coretax')
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
+    assert dialog.prompt is None
     assert not path.exists()
     assert dialog._recovery_progress is None
 
@@ -3044,6 +3066,7 @@ def test_qt_audit_post_complete_locked_recovery_is_not_replayed(loaded_qt_audit,
     controller.request('audit_program_save', 'a' * 32)
     dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
     controller.finish('COMPLETE')
+    dialog.prompt.accept()
     assert path.exists()
     assert path.with_name(path.name + '.obsolete').exists()
 
@@ -3328,6 +3351,7 @@ def test_qt_audit_pending_fallback_protects_after_locked_obsolete_marker(
     controller.request('audit_program_save', 'a' * 32)
     dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
     controller.finish('COMPLETE')
+    dialog.prompt.accept()
     assert path.exists() and primary.exists() and fallback.exists()
     locked['path'], locked['marker'] = False, True
     fallback.unlink()
@@ -3413,6 +3437,7 @@ def test_qt_audit_post_refuses_when_no_pending_marker_slot_available(
     controller.request('audit_program_save', 'a' * 32)
     dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
     controller.finish('COMPLETE')
+    dialog.prompt.accept()
     assert all(marker.exists() for marker in markers)
     locked['path'], locked['markers'] = False, True
 

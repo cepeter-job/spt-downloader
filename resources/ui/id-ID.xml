@@ -252,6 +252,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="audit_program.filetype">Draf Audit Program JSON</string>
   <string id="audit_program.saved">Draf Program Pemeriksaan tersimpan di berkas lokal.</string>
   <string id="audit_program.save_success_popup">Simpan Draft Berhasil</string>
+  <string id="audit_program.post_success_popup">Audit Program Berhasil Disimpan di Coretax, Silahkan Lanjutkan di Coretax</string>
   <string id="audit_program.local_recovered">Draf Program Pemeriksaan lokal dipulihkan. Muat Data Live Coretax untuk menggabungkan draf dengan data terbaru.</string>
   <string id="audit_program.recovered_loaded">Data Program Pemeriksaan dimuat dari Coretax dan progres draf lokal digabungkan ke data terbaru.</string>
   <string id="audit_program.template_saved">Template Program Pemeriksaan tersimpan di berkas lokal.</string>

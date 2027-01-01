@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
-    QLineEdit, QListWidget, QMessageBox, QStackedWidget, QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QMessageBox, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .audit_program import (
@@ -43,6 +43,13 @@ _ERRORS = frozenset({
     'mapping', 'duplicate', 'document', 'detail', 'size', 'text', 'uraian', 'conflict',
     'recovery',
 })
+_LOAD_HIGHLIGHT_STYLE = (
+    'QPushButton { background-color: #166044; color: #ffffff; '
+    'border: 1px solid #166044; border-radius: 4px; padding: 5px 9px; font-weight: bold; }'
+    'QPushButton:hover { background-color: #114c36; }'
+    'QPushButton:pressed { background-color: #0e3b2a; }'
+    'QPushButton:disabled { background-color: #477562; color: #ffffff; border-color: #477562; }'
+)
 
 
 def _merge_live_progress(current, baseline, live, catalog):
@@ -132,12 +139,18 @@ class _AuditLayout:
     def _build(self):
         layout = QVBoxLayout(self)
         actions = QGridLayout()
-        for index, (name, key, action) in enumerate((
-                ('load', 'load_live', self._load_live), ('sync', 'sync_catalog', self._sync),
-                ('template', 'save_template', lambda: self._save(template=True)),
-                ('load_template', 'load_template', self._load_template),
-                ('save', 'save', lambda: self._save(template=False)))):
-            actions.addWidget(self._button(name, f'audit_program.{key}', action), index // 3, index % 3)
+        for name, key, action, row, column, row_span in (
+                ('load', 'load_live', self._load_live, 0, 0, 2),
+                ('sync', 'sync_catalog', self._sync, 0, 1, 1),
+                ('template', 'save_template', lambda: self._save(template=True), 0, 2, 1),
+                ('load_template', 'load_template', self._load_template, 1, 2, 1),
+                ('save', 'save', lambda: self._save(template=False), 1, 1, 1)):
+            button = self._button(name, f'audit_program.{key}', action)
+            if name == 'load':
+                button.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+                button.setStyleSheet(_LOAD_HIGHLIGHT_STYLE)
+            actions.addWidget(button, row, column, row_span, 1)
         layout.addLayout(actions)
 
         content = QHBoxLayout()
@@ -226,6 +239,9 @@ class _AuditLayout:
         button = self.buttons[name] = action_button(key, action)
         button.setAutoDefault(False)
         return button
+
+    def _clear_load_highlight(self):
+        self.buttons['load'].setStyleSheet('')
 
     def _table_page(self, layout, name, section, headings, actions):
         model = _TableModel(headings, [], self)
@@ -564,6 +580,14 @@ class _AuditLocalDraft:
             prompt.finished.connect(self._dismiss_prompt)
             prompt.open()
 
+    def _show_post_success_popup(self):
+        self._dismiss_prompt()
+        prompt = self.prompt = QMessageBox(
+            QMessageBox.Icon.Information, copy_text('audit_program.post_coretax'),
+            copy_text('audit_program.post_success_popup'), QMessageBox.StandardButton.Ok, self)
+        prompt.finished.connect(self._dismiss_prompt)
+        prompt.open()
+
     def _load_template(self):
         if not self._state.action_allowed('load_template'):
             return
@@ -638,6 +662,7 @@ class _AuditLiveLoad:
     def _load_live(self):
         if not self._state.action_allowed('load_live') or self._selecting_case:
             return
+        self._clear_load_highlight()
         if self._provenance is not None:
             self.apply_case_selection({'url': self._provenance[0]})
         else:
@@ -895,7 +920,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         elif phase is Phase.SYNCING and status == 'COMPLETE':
             self._finish_sync(closing=closing)
         elif phase in (Phase.POSTING, Phase.UPLOADING):
-            self._finish_write(phase, status, code)
+            self._finish_write(phase, status, code, closing=closing)
         self._stopping = self._write_confirmed = False
         self._apply_state()
 
@@ -980,7 +1005,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
             prompt.finished.connect(self._dismiss_prompt)
             prompt.open()
 
-    def _finish_write(self, phase, status, code):
+    def _finish_write(self, phase, status, code, *, closing=False):
         if phase is Phase.POSTING and (
                 status == 'BLOCKED'
                 or (status == 'CANCELLED' and not self._write_confirmed)):
@@ -993,6 +1018,8 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
             self._deletions.clear()
             self._show_rows()
             clear_local_draft(self.local_draft_path)
+            if not closing:
+                self._show_post_success_popup()
         elif (status in ('COMPLETE', 'PARTIAL', 'ERROR')
               or (status == 'CANCELLED' and self._write_confirmed)
               or (status == 'BLOCKED' and (code in ('audit_program.post_stale', 'audit_program.upload_stale')

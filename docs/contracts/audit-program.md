@@ -500,7 +500,11 @@ a multi-line text box with a 120 px minimum height, matching the position
 procedure input. The Qt Audit Program window is resizable and supports
 maximize; it has no redundant footer **Tutup** button because the window close
 control remains available, and **Posting KKP ke Coretax** occupies the
-bottom-right footer position. The method editor is a catalog choice list, not
+bottom-right footer position. The top action area uses two rows: **Muat Data
+Live Coretax** spans both rows on the left and is highlighted green on first
+open until its first click, **Sync Data Coretax** and **Simpan Draft Lokal**
+occupy the middle column, and **Simpan Template** / **Load Template** are
+stacked top-to-bottom on the right. The method editor is a catalog choice list, not
 free text. A row requires a
 non-empty activity purpose, technique choices use the multi-select catalog list
 (stored as semicolon-separated draft text and mapped back to stable codes in the
@@ -883,8 +887,10 @@ for the same scope merges the saved draft and its saved live baseline onto fresh
 Coretax data using the live-reload merge rules, then clears the pending recovery
 progress and makes the fresh live draft the new baseline. Loading a template
 clears pending recovery progress. A failed, cancelled or stopped live load keeps
-it. A confirmed posting that reaches `COMPLETE` clears pending recovery progress
-and removes the per-case recovery file. Before a posting dispatch,
+it. A confirmed posting that reaches `COMPLETE` clears pending recovery progress,
+removes the per-case recovery file, and shows the info popup **Audit Program
+Berhasil Disimpan di Coretax, Silahkan Lanjutkan di Coretax** when the window is
+not closing. Before a posting dispatch,
 generation-bound markers are persisted beside the draft and in a workspace-root
 fallback, recording a `pending` or confirmed `obsolete` state for the saved
 file generation. Uncertain outcomes (`PARTIAL`, `ERROR`, confirmed or late
