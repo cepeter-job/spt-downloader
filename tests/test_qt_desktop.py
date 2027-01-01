@@ -21,6 +21,7 @@ def test_launcher_self_test_opens_qt_layout_without_account_or_portal(qt, tmp_pa
     assert evidence['frozen'] is False
     assert evidence['checks'] == {
         'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': True,
+        'material_theme': True,
     }
     assert evidence['credentials_accessed'] is False
     assert evidence['live_scrape'] is False
@@ -2770,7 +2771,9 @@ def test_apply_theme_installs_material_light_blue_brand_style(qt):
         star = stylesheet[stylesheet.index('* {'):stylesheet.index('}', stylesheet.index('* {'))]
         assert 'font-size' not in star
         assert 'Roboto' not in star
-        assert qt.style().metaObject().className() == 'QFusionStyle'
+        # Qt wraps the Fusion base requested by apply_theme in a stylesheet
+        # style once the application stylesheet exists.
+        assert qt.style().metaObject().className() == 'QStyleSheetStyle'
     finally:
         qt.setStyleSheet(previous_stylesheet)
         qt.setStyle(QStyleFactory.create(previous_style_key))
