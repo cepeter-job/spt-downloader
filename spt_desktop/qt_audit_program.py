@@ -96,13 +96,16 @@ class _AuditLayout:
             self.status.setText(copy_text('audit_program.error.recovery'))
 
     def _restore_or_init_draft(self, scope):
+        recovery_error = False
         try:
             restored = load_local_draft(
                 self.local_draft_path, **self._local_scope(), catalog=self._catalog)
         except AuditDraftError:
-            return None, True
+            restored = None
+            recovery_error = True
         except OSError:
-            return None, True
+            restored = None
+            recovery_error = True
         if restored is not None:
             draft, baseline = restored
             self._recovery_progress = (draft, baseline)
@@ -115,7 +118,7 @@ class _AuditLayout:
             period_start=f'{scope.year}-01', period_end=f'{scope.year}-12',
             working_papers=tuple(self._catalog['working_papers'].values()),
         ))
-        return None, False
+        return None, recovery_error
 
     def _local_scope(self):
         return {
