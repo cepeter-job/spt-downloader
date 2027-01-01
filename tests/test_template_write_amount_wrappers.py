@@ -8,7 +8,7 @@ from coretax_masa_templates import (
     _write_unifikasi_amount as masa_unifikasi_write_amount,
 )
 from coretax_pph21 import _write_amount as pph21_write_amount
-from coretax_template_cells import _write_amount as shared_write_amount
+from coretax_template_cells import _header_key, _write_amount as shared_write_amount
 
 
 def _cell(value_writer, *args, **kwargs):
@@ -89,6 +89,18 @@ def test_badan_wrapper_sets_accounting_and_normalizes_blank_marker():
     assert sheet['A1'].value == ''
     assert sheet['A1'].number_format == ACCOUNTING
     book.close()
+
+
+def test_badan_currency_marker_spacing_keeps_strict_amount_boundaries():
+    assert _cell(badan_write_amount, 'Rp.\t|\u00a0 1.234,50')[:3] == (True, 1234.5, 'n')
+    for text in ('Rp. |   ', 'Rp. | 1.234,50 ', 'Rp. | 1.234|50'):
+        assert _cell(badan_write_amount, text)[:3] == (False, text, 's')
+
+
+def test_header_key_removes_only_the_terminal_date_hint():
+    assert _header_key('Date\t(DD-MM-YYYY)\u00a0\n Tooltip : Example') == 'date'
+    assert _header_key('Date (dd-mm-yyyy) local') == 'dateddmmyyyylocal'
+    assert _header_key('Date (dd/mm/yyyy)') == 'dateddmmyyyy'
 
 
 def test_masa_ppn_wrapper_matches_shared_default_contract():
