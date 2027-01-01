@@ -30,8 +30,9 @@ copying cells: the legacy KKP anchor layout (`A6`/`A7`/`A17`/`A26`, `B6`) and th
 exporter layout (`A6`/`A7`/`A16`/`A17`/`A21`/`A26`/`A27`, `B6`) each have their own
 validated label anchors and exact target/source row map. Every present source caption at a
 mapped amount row must match its target meaning; the sparse legacy anchor layout may leave
-intermediate captions blank, but a compacted export with taxable income at a mapped tax or
-fiscal row is rejected. A wrong-taxpayer or partially matched layout is rejected and left blank.
+intermediate captions blank, but formula or Excel error caption cells are never treated as
+blank, and a compacted export with taxable income at a mapped tax or fiscal row is rejected.
+A wrong-taxpayer or partially matched layout is rejected and left blank.
 
 The Qt **Buat KKP Konsolidasi** action applies the stricter
 [workspace readiness gate](desktop.md#coretax-workspace). It requires every

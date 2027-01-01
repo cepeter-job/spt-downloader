@@ -158,6 +158,9 @@ def _induk_labels_match(sheet, family, layout, value_rows):
         labels = expected.get(target)
         if labels is None:
             continue
+        cell = sheet[f'A{source}']
+        if cell.data_type in ('f', 'e'):
+            return False
         raw = _value(sheet, f'A{source}')
         if raw is None:
             if not allow_blank:

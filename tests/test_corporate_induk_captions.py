@@ -557,3 +557,50 @@ def test_v10_compacted_export_never_rebinds_taxable_income_as_tax_or_fiscal(
         assert merged['Induk']['C4'].value is None
     finally:
         merged.close()
+
+
+@pytest.mark.parametrize('mutation', ['error', 'formula'])
+def test_v10_legacy_layout_refuses_nonliteral_mapped_caption(
+        tmp_path, monkeypatch, mutation):
+    from test_sedotan_kkp import _template
+    from spt_desktop.sedotan_kkp import merge_sedotan
+    from spt_desktop.sedotan_kkp_projection import source_layout_matches
+
+    scope, filename = _exported_badan(
+        tmp_path, monkeypatch, f'null-tax-{mutation}', {'IncomeTaxInAYear': None})
+    workbook = load_workbook(scope / filename)
+    try:
+        workbook['Induk']['A19'] = (
+            '#REF!' if mutation == 'error' else '="Penghasilan Kena Pajak"')
+        workbook.save(scope / filename)
+    finally:
+        workbook.close()
+    source = load_workbook(scope / filename)
+    try:
+        assert source['Induk']['A19'].data_type in ('e', 'f')
+        assert not source_layout_matches(source, 'PPh Badan', corpus.NPWP)
+    finally:
+        source.close()
+    template, output = tmp_path / f'{mutation}.xlsx', tmp_path / f'{mutation}-merged.xlsx'
+    _template(template)
+    merge_sedotan(scope, template, output)
+    merged = load_workbook(output)
+    try:
+        assert merged['Badan']['D19'].value is None
+        assert merged['Sumber']['B40'].value is None
+        assert merged['Induk']['C4'].value is None
+    finally:
+        merged.close()
+
+
+def test_sparse_legacy_blank_caption_still_binds(tmp_path):
+    from test_sedotan_kkp import _write_badan
+    from spt_desktop.sedotan_kkp_projection import source_layout_matches
+
+    _write_badan(tmp_path)
+    source = load_workbook(tmp_path / 'SPT_Badan_Januari - Desember 2025_Normal.xlsx')
+    try:
+        assert source['Induk']['A19'].value is None
+        assert source_layout_matches(source, 'PPh Badan', '0000000000000001')
+    finally:
+        source.close()
