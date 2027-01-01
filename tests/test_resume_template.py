@@ -60,6 +60,28 @@ def test_sanitizer_write_failure_preserves_existing_destination(tmp_path, monkey
     assert set(tmp_path.iterdir()) == {source, destination}
 
 
+def test_sanitizer_failed_zip_readback_preserves_existing_destination(tmp_path, monkeypatch):
+    from scripts.sanitize_resume_template import sanitize
+
+    source = tmp_path / 'source.xlsx'
+    destination = tmp_path / 'destination.xlsx'
+    _write_sanitizer_source(source)
+    destination.write_bytes(b'previous workbook bytes')
+    check_zip = zipfile.ZipFile.testzip
+
+    def report_bad_staged_member(archive):
+        if archive.filename == str(source):
+            return check_zip(archive)
+        return 'xl/workbook.xml'
+
+    monkeypatch.setattr(zipfile.ZipFile, 'testzip', report_bad_staged_member)
+    with pytest.raises(ValueError, match='Invalid sanitized template package'):
+        sanitize(source, destination)
+
+    assert destination.read_bytes() == b'previous workbook bytes'
+    assert set(tmp_path.iterdir()) == {source, destination}
+
+
 def test_sanitizer_replace_failure_preserves_existing_destination(tmp_path, monkeypatch):
     from scripts.sanitize_resume_template import sanitize
 

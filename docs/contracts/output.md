@@ -8,7 +8,9 @@ Offline CLI `coretax.save_output` must pin SHA-256 for every verified staged JSO
 
 Resume administration uses approved sanitized `resources/resume_format.xlsx` presentation: Ringkasan identity/year/basis/status/counts are B2/B3/B5/B6/B7:B8, type counts start at row14 and move mapping summary below actual types; Daftar SPT keeps header row4 with dynamic SPTIndex rows and original links; Audit has inventory header row3 and freeze A4, followed by dedicated mapping and PDF headers. Rebuild chart ranges from actual counts at D13; never retain reference data, cached counts, links, private document properties, or opaque printer settings. Shared `summary_scope` admits only the complete operator label/header map. Retired label/header maps refuse; use new coordinates consistently in scope verification/publication. These presentation changes do not alter form templates or capture completion.
 
-The maintenance script [`sanitize_resume_template.py`](../../scripts/sanitize_resume_template.py) checks for retained source strings before writing output.
+[`sanitize_resume_template.py`](../../scripts/sanitize_resume_template.py) is a standalone maintenance CLI.
+The maintainer explicitly selects the local source and destination paths; the workbook never supplies either path.
+The script checks for retained source strings before writing output.
 It writes the cleaned ZIP to a temporary file alongside the destination and verifies the closed ZIP before replacing the destination.
 Sanitizer rejection, ZIP failure, or a refused replacement leaves any existing destination intact.
 
