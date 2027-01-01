@@ -638,6 +638,7 @@ def test_export_complete_refreshes_resume_availability_to_blocked(
                              'status': 'COMPLETE', 'percent': 100,
                              'output': str(tmp_path / candidate['npwp'] / '2025')})
 
+        assert window.state.terminal_status == 'COMPLETE'
         assert window._resume_status_scan is not None
         window._resume_status_scan[1].result(timeout=5)
         window._poll_resume_status()
