@@ -2,6 +2,8 @@
 
 [Contract index](README.md) · [Repository rules](../../AGENTS.md)
 
+## Download KKP EWS
+
 **Download KKP EWS** is a read-only compact tool job. Its job-owned browser follows configured headless mode and uses existing Satu Kemenkeu sign-in with visible manual challenge handling. It opens `https://ews.intranet.pajak.go.id/mytask`, reads the active My Task list through the case-bound `my-task` GET and each case's `detail-assignment` GET (taxpayer name and tax year only), then shows the operator a case selection consisting of the verified WP name and tax year. Only the confirmed My Task URL is opened as the bound case. Use only case-bound EWS detail-assignment GET and original download-file GET. Keep URL/case IDs, account, session
 token, literal filenames and workbook contents out of diagnostics and process
 arguments. Preserve original `.xlsm` bytes, request downloads by exact `originFile` basename, and record literal `originFile` in `monitor.xlsx`; rename each saved workbook on disk to `<Masa Pajak>.xlsm` from parsed `taxPeriodCode` (resolve same-folder collisions by tax label and minimal numeric suffix, keep validated `originFile` if `taxPeriodCode` absent or unparsed).

@@ -3,25 +3,64 @@
 
 [Back to documentation](README.md) · [Architecture contracts](arsitektur.md) · [Development and tests](pengembangan.md)
 
-Use this guide to find where to make changes and to follow the flow of a job.
-The names below are symbols you can search directly with `rg`; functions
-prefixed with `_` are internal details, not a new API for external callers.
-Identity, access, status and publication rules remain owned by
-[architecture](arsitektur.md).
+<a id="3-pilih-fungsi-dan-tes-sesuai-perubahan"></a>
+<a id="3-choose-functions-and-tests-by-change"></a>
+## Task index
+
+Match the symptom, then read the named definition, behavior test and linked
+heading. Use the [contract index](contracts/README.md) to select any additional
+gates the change crosses. Widen from the named owner only when the last column
+applies. These tests are starting points; the Windows suite and CI inventory
+aggregation still govern coverage.
+
+| Symptom or search term | Start at `file:symbol` | Behavior test `file:test` | Controlling heading | Widen when… |
+| --- | --- | --- | --- | --- |
+| Inventory: missing SPT Dilaporkan row, wrong year, duplicate | [`coretax_browser.py:collect_inventory`](../coretax_browser.py) | [`tests/test_inventory_list_binding.py:test_collection_reconciles_visible_grid_despite_auxiliary_submitted_reads`](../tests/test_inventory_list_binding.py) | [Submitted inventory metadata](contracts/inventory.md#submitted-inventory-metadata) | Year planning is wrong: `coretax_inventory.py:plan_year_filters`; use the inventory contract for direct pagination or list restoration. |
+| DOM detail: View, missing tab or partial table | [`coretax_browser.py:capture_detail`](../coretax_browser.py) | [`tests/test_capture_recovery.py:test_failed_middle_panel_preserves_later_tab_and_partial`](../tests/test_capture_recovery.py) | [Tab and panel readiness](contracts/inventory.md#tab-and-panel-readiness) | Failure occurs before the tab: `coretax_browser.py:open_return_readonly`; stalled paging: [DOM cursor and pagination](contracts/diagnostics.md#corporate-dom-cursor-and-pagination). |
+| JSON detail: fallback, foreign scope, stale native binding | [`coretax_browser.py:_hybrid_detail`](../coretax_browser.py) | [`tests/test_json_hybrid_rejections.py:test_html_authorization_rejection_cannot_become_dom_fallback`](../tests/test_json_hybrid_rejections.py) | [Native JSON boundaries](contracts/native-corporate.md#native-json-boundaries) | Request or component proof failed: `coretax_json_capture.py:DetailJsonCapture`; for a Masa form, use the next row. |
+| Masa JSON: PPh21, PPN or Unifikasi request refused | [`coretax_masa_json.py:adapt_masa_detail`](../coretax_masa_json.py) | [`tests/test_masa_json_dispatch_safety.py:test_masa_dispatch_cannot_hide_response_contradictions_behind_missing_observer`](../tests/test_masa_json_dispatch_safety.py) | [Masa and PPh21 direct grid page acquisition](contracts/native-masa.md#masa-and-pph21-direct-grid-page-acquisition) | Investigate the family-specific observer when the packet or build pin is missing; for dated labels, use the catalog row. |
+| Native catalog: wrong dated label or cutoff | [`coretax_json.py:_select_reference_version`](../coretax_json.py) | [`tests/test_dated_reference_catalogs.py:test_selection_must_be_stable_at_every_cutoff_inside_interval`](../tests/test_dated_reference_catalogs.py) | [Component lifetimes, L1-D and catalog ordering](contracts/native-corporate.md#component-lifetimes-l1-d-and-catalog-ordering) | The clock or packet lifetime is unproven: `coretax_json_capture.py:DetailJsonCapture` and [Masa clock rules](contracts/native-masa.md#owned-clock-and-catalog-stability). |
+| Projection: eligible Corporate packet maps wrong values or totals | [`coretax_corporate_projection.py:apply_projections`](../coretax_corporate_projection.py) | [`tests/test_corporate_l7_projection.py:test_l7_preserves_rows_literals_reported_totals_and_all_contributing_paths`](../tests/test_corporate_l7_projection.py) | [Final lifetime sealing and Induk/L7 profiles](contracts/native-corporate.md#final-lifetime-sealing-and-indukl7-profiles) | Follow the selected form slice, e.g. `coretax_corporate_projection_l7.py:project_l7`; if forms are already correct, use Excel mapping. |
+| Excel mapping: correct values, wrong slots or footer | [`coretax_badan_template.py:render_template_form`](../coretax_badan_template.py) | [`tests/test_corporate_template_layout.py:test_footer_label_after_blank_prefix_binds_merged_total`](../tests/test_corporate_template_layout.py) | [Corporate approved templates, controls and footer bindings](contracts/mapping.md#corporate-approved-templates-controls-and-footer-bindings) | The issue is another family or workbook grouping: follow `coretax_exporter.py:record_forms` and the relevant mapping section. |
+| Workbook grouping: Normal and Amendment mixed | [`coretax_exporter.py:workbook_groups`](../coretax_exporter.py) | [`tests/test_model_workbooks.py:test_grouping_never_combines_normal_or_distinct_amendment_numbers`](../tests/test_model_workbooks.py) | [Desktop output policy and workbook grouping](contracts/output.md#desktop-output-policy-and-workbook-grouping) | Grouping is correct but the receipt disagrees: `coretax_exporter.py:workbook_proof`, then the publication row. |
+| Financial PDF: missing, unverified or wrong attachment | [`coretax_attachments.py:download_financial_attachments`](../coretax_attachments.py) | [`tests/test_financial_attachments.py:test_html_and_incomplete_pdf_responses_remain_partial`](../tests/test_financial_attachments.py) | [Financial PDF source and action bindings](contracts/output.md#financial-pdf-source-and-action-bindings) | The declared PDF was acquired: check `coretax_pdf.py:pdf_custody`, then the publication row. |
+| Publication: failed read-back, replacement or rollback | [`coretax.py:save_output`](../coretax.py); [`spt_desktop/output.py:publish_workbooks`](../spt_desktop/output.py) | [`tests/test_desktop_overwrite_safety.py:test_workbook_changed_while_consent_is_open_is_not_replaced`](../tests/test_desktop_overwrite_safety.py) | [Canonical taxpayer-year publication](contracts/output.md#canonical-taxpayer-year-publication) | Private output is sound but the destination changed: check [output folder setting](contracts/desktop.md#output-folder-setting) and [publication recovery](pemulihan-publikasi.md). |
+| CLI: `--from-json` unexpectedly uses a browser | [`coretax.py:_main`](../coretax.py) | [`tests/test_json_output_folder.py:test_offline_reexport_keeps_declared_json_without_opening_browser`](../tests/test_json_output_folder.py) | [Output contract](contracts/output.md#output-contract) | A different mode was parsed: check `coretax.py:parser`; if the saved result fails read-back, use the publication row. |
+| Qt GUI: Kasus Saya picker, scope or dialog | [`spt_desktop/qt_workspace.py:WorkspaceWindow.set_cases`](../spt_desktop/qt_workspace.py) | [`tests/test_qt_desktop.py:test_case_picker_lists_only_detected_years_as_selectable_scopes`](../tests/test_qt_desktop.py) | [Coretax workspace](contracts/desktop.md#coretax-workspace) | The displayed choice is correct but scope drifts: `spt_desktop/qt_app.py:_WorkspaceScope._change_scope`; for replies, see [selection and consent](contracts/desktop.md#selection-and-consent). |
+| Worker: startup, Stop, exit or late terminal event | [`spt_desktop/controller.py:_JobLaunchMixin._start_worker`](../spt_desktop/controller.py); [`spt_desktop/worker.py:_authorized`](../spt_desktop/worker.py) | [`tests/test_desktop_lifecycle_audit.py:test_exit_waits_for_delayed_terminal_reader_without_blocking_poll`](../tests/test_desktop_lifecycle_audit.py) | [GUI and worker isolation](contracts/desktop.md#gui-and-worker-isolation) | Preparation fails: `spt_desktop/runtime.py:ensure_runtime`; authorize/Stop succeeds but status drifts: `spt_desktop/controller.py:_JobLifecycleMixin._finish`. |
+| Desktop login: saved credentials refused or page changed | [`spt_desktop/auth.py:try_saved_login`](../spt_desktop/auth.py) | [`tests/test_desktop_login_binding.py:test_credential_read_cannot_rebind_the_inspected_document`](../tests/test_desktop_login_binding.py) | [GUI and worker isolation](contracts/desktop.md#gui-and-worker-isolation) | Browser ownership or manual readiness failed: `spt_desktop/auth.py:authenticate_owned` and [access rules](contracts/inventory.md#data-and-access-safety). |
+| Resume SPT: missing candidate or changed checkpoint | [`spt_desktop/job_maintenance.py:resumable_jobs`](../spt_desktop/job_maintenance.py) | [`tests/test_desktop_resume_controller.py:test_start_resume_launches_worker_with_bound_payload`](../tests/test_desktop_resume_controller.py) | [Selection and consent](contracts/desktop.md#selection-and-consent) | Candidate selected but refused: `spt_desktop/controller.py:_ResumeLaunchMixin.start_resume`, then worker custody in `spt_desktop/worker.py:run_job`. |
+| MPN: scoped-only bootstrap, pagination or incomplete receipt | [`coretax_mpn_browser.py:collect_mpn`](../coretax_mpn_browser.py) | [`tests/test_mpn_scoped_only.py:test_scoped_complete_without_proof_is_refused`](../tests/test_mpn_scoped_only.py) | [Scope, catalog acquisition and output verification](contracts/mpn.md#scope-catalog-acquisition-and-output-verification) | Acquisition failed: [Accounting response custody](contracts/mpn.md#owned-accounting-preparation-and-response-custody); if evidence passed, inspect `coretax_mpn_export.py`. |
+| Faktur: incomplete CSV pair or automatic continuation | [`spt_desktop/faktur.py:capture_faktur`](../spt_desktop/faktur.py) | [`tests/test_faktur_worker.py:test_faktur_resume_reuses_only_complete_verified_pairs`](../tests/test_faktur_worker.py) | [Automatic continuation](contracts/faktur.md#automatic-continuation) | No reusable pair: follow [owned capture](contracts/faktur.md#owned-login-csv-capture-and-workbook-publication); local capture passes but output fails: `spt_desktop/worker.py:run_faktur` and [offline receipt](contracts/faktur.md#offline-coverage-receipt). |
+| KKP Generator: catalog, batch consent, creation or draft deletion | [`spt_desktop/worker.py:run_kkp`](../spt_desktop/worker.py) | [`tests/test_kkp_worker.py:test_kkp_worker_uses_private_consent_and_finishes_with_a_verified_terminal`](../tests/test_kkp_worker.py) | [Authorized KKP workflows](contracts/kkp.md#authorized-kkp-workflows) | The wrong case or batch appears before dispatch: `spt_desktop/qt_app.py:_GeneratorDialogs._show_kkp` and the reviewed catalog/plan. |
+| KKP EWS: My Task case, download or partial continuation | [`spt_desktop/kkp_ews.py:run_kkp_ews`](../spt_desktop/kkp_ews.py) | [`tests/test_kkp_ews.py:test_browser_uses_the_bound_case_and_original_download_api`](../tests/test_kkp_ews.py) | [Download KKP EWS](contracts/kkp-ews.md#download-kkp-ews) | Existing SPT scope or destination fails check: [canonical publication](contracts/output.md#canonical-taxpayer-year-publication); use the upload row for writes. |
+| KKP EWS upload: wrong folder, consent or uncertain result | [`spt_desktop/kkp_ews.py:run_kkp_ews_upload`](../spt_desktop/kkp_ews.py) | [`tests/test_kkp_ews.py:test_run_kkp_ews_upload_confirms_then_uploads_verified_bytes`](../tests/test_kkp_ews.py) | [Upload KKP EWS](contracts/kkp-ews.md#upload-kkp-ews) | The worker acknowledgement and displayed result disagree: follow controller terminal reconciliation. |
+| Audit Program: local draft or changed catalog code | [`spt_desktop/audit_program.py:load_draft`](../spt_desktop/audit_program.py) | [`tests/test_audit_program.py:test_v2_catalog_digest_mismatch_still_loads_by_code`](../tests/test_audit_program.py) | [Reference catalog sync](contracts/audit-program.md#reference-catalog-sync) | The live load or receipt never committed: [live form load](contracts/audit-program.md#live-form-load) and `spt_desktop/qt_app.py:_GeneratorDialogs._audit_program_event`. |
+| Audit Program: Posting KKP, Simpan or Lampiran | [`spt_desktop/audit_program_api.py:AuditProgramApi.save`](../spt_desktop/audit_program_api.py) | [`tests/test_qt_desktop.py:test_qt_audit_load_requires_receipt_and_post_requires_explicit_consent`](../tests/test_qt_desktop.py) | [Authorized Simpan and Lampiran upload workflow](contracts/audit-program.md#authorized-simpan-and-lampiran-upload-workflow) | File upload fails: `spt_desktop/audit_program_api.py:AuditProgramApi.upload` and [Lampiran upload](contracts/audit-program.md#lampiran-upload-boundary); for removal, use [staged deletion](contracts/audit-program.md#lampiran-staged-deletion-boundary). |
+| KKP consolidation: missing source, template or overwrite | [`spt_desktop/sedotan_kkp.py:merge_sedotan`](../spt_desktop/sedotan_kkp.py) | [`tests/test_sedotan_kkp.py:test_bundled_merge_fills_wp_inputs_and_preserves_examiner_calculations`](../tests/test_sedotan_kkp.py) | [Merge Sedotan SPT](contracts/mapping.md#merge-sedotan-spt) | Source or receipt is refused before merge: check `spt_desktop/workspace_inventory.py:inspect_workspace` and `spt_desktop/sedotan_kkp.py:hold_consolidation_sources`. |
+| Diagnostics: missing reason, timing or unsafe fields | [`spt_desktop/diagnostics.py:record`](../spt_desktop/diagnostics.py) | [`tests/test_diagnostics.py:test_audit_program_diagnostics_keep_reviewed_values_only`](../tests/test_diagnostics.py) | [Privacy-safe failure categories](contracts/diagnostics.md#privacy-safe-failure-categories) | Emission is correct but persistence differs: `spt_desktop/diagnostic_store.py:SegmentStore`; for job storage, use the maintenance contract. |
+| Private maintenance: job preview stale or deletion refused | [`spt_desktop/job_maintenance.py:delete_incomplete_jobs`](../spt_desktop/job_maintenance.py) | [`tests/test_job_maintenance.py:test_snapshot_change_or_recovery_prevents_manual_deletion`](../tests/test_job_maintenance.py) | [Manual private-job pruning safety](contracts/maintenance.md#manual-private-job-pruning-safety) | Preview counts are wrong: `spt_desktop/job_maintenance.py:inspect_job_storage` and [storage dashboard](contracts/maintenance.md#storage-dashboard). |
+| CI: wrong route, missing shard or artifact | [`scripts/ci_route.py:choose_mode`](../scripts/ci_route.py) | [`tests/test_ci_routing.py:test_only_known_documentation_changes_may_skip_execution`](../tests/test_ci_routing.py) | [Quality gates and coverage](contracts/verification.md#quality-gates-and-coverage) | Routing is correct: `scripts/ci_tests.py:check_inventories` for missing shards or `scripts/ci_artifact.py:verify` for artifact read-back. |
+
+In PowerShell, search the symbol in its named file: `rg -n 'def collect_inventory\b' coretax_browser.py`.
+Without `rg`, use `Select-String -Path coretax_browser.py -Pattern 'def collect_inventory\b'`.
+For `Class.method`, find the class and method definitions in that file.
+
+[Entry points](#1-start-from-the-correct-entry-point) ·
+[Export flow](#2-follow-one-export-job) ·
+[Script catalog, path-sensitive consumers and relocation history](#ownership-index-script-catalog-and-path-sensitive-consumers) ·
+[Evidence formats](#4-recognize-the-evidence-being-read)
 
 <a id="1-mulai-dari-pintu-masuk-yang-benar"></a>
 ## 1. Start from the correct entry point
 
-| Path | First function to read | Its task and limits |
-| --- | --- | --- |
-| CLI | [`coretax.main`, `_main`, `parser`](../coretax.py) | Chooses a new retrieval, `--resume`, or `--from-json`. The offline path reads existing captures then calls `save_output` without creating a browser. |
-| Desktop workspace | [`spt_qt.main`, `_run_gui`](../spt_qt.py), [`QtWorkspaceApp`](../spt_desktop/qt_app.py), [`WorkspaceWindow`](../spt_desktop/qt_workspace.py) | Selects a verified Coretax case and one of its detected tax years in a single picker. The controller owns jobs and the offline worker checks result evidence for the selected scope. Merely opening the window does not start case retrieval or prepare the worker runtime. |
-| Audit Program Generator | [App.show_audit_program](../spt_desktop/app.py), [AuditProgramWindow](../spt_desktop/audit_program_window.py), [audit_program_state](../spt_desktop/audit_program_state.py), [audit_program_api](../spt_desktop/audit_program_api.py), [audit_program_payload](../spt_desktop/audit_program_payload.py), [audit_program_browser](../spt_desktop/audit_program_browser.py), [audit_program_load](../spt_desktop/audit_program_load.py), [audit_program_catalog](../spt_desktop/audit_program_catalog.py) | Edits and saves local Audit Program drafts. Action buttons and the section navigator stay disabled until a live load commits; after a live-load mapping refusal only read-only **Sync Data Coretax** reopens while editing, submit and upload stay locked. **Muat Data Live Coretax** runs the `audit_program` worker with the browser/background settings, reads the form and routing through reviewed read paths, and fills the editor; the guarded load packet and affirmative save reply bind the active `catalog_digest`, checked by the editor, controller and worker before any dispatch. **Sync Data Coretax** uses `sync_catalog` mode to refresh the reference catalog (21 reference groups into eight sections, including 578 readable Pos SPT choices and 32 borrow-document choices) through the reviewed reference read path, stages it per job, publishes it only after verified completion, reconciles editor captions by stable code, and keeps an incompatible previous draft in a confirmed recovery state. Pos SPT rows and Program Uraian rows are linked one-to-one; the Pemahaman Proses Bisnis Wajib Pajak tab hosts editable Detail Tujuan rows with the Tambah Data dialog, and the payload builder overlays reviewed Detail Tujuan rows on the complete `Data`. The API module validates the complete Simpan payload and sends one write call; the payload builder overlays reviewed draft fields on the complete `Data`; the iframe binder checks the case page and form. **Posting KKP ke Coretax** starts `mode: "save"`, requests explicit confirmation with the verified taxpayer and draft scope, Detail Tujuan row count with added/removed/changed counts against the loaded baseline and an all-rows-deleted warning, through the private `audit_program_save` interaction, sends one `AuditProgramApi.save` call for the confirmed draft, and requires a matching reviewed read-back for `COMPLETE`. **Unggah Lampiran** opens one dialog with `Nomor/Nama Dokumen` and the captured live upload fields (`Tindakan *` through `Bulan Pajak` plus file picker), starts `mode: "upload"` after a verified live load with validated `upload_fields`, asks private `audit_program_upload` confirmation for the pinned local file, sends one captured multipart `POST /documentmanagement/api/upload/newupload` request inside the bound form iframe, then one complete Simpan appending the response-correlated `Lampirans` row, and requires a matching reviewed read-back for `COMPLETE`; explicit rejection is `BLOCKED`, and uncertain or post-acknowledgement failure is `PARTIAL` with do-not-reupload caution. |
-| Job controller | [`JobController._start_worker`](../spt_desktop/controller.py) | Prepares the runtime on a separate thread, creates the application-owned worker, and sends `start` or `stop` authorization. |
-| Resume picker | [`App.show_resume`, `_prompt_resume_partial`](../spt_desktop/app.py), [`JobController.start_resume`](../spt_desktop/controller.py), [`resumable_jobs`](../spt_desktop/job_maintenance.py), [`worker.main`](../spt_desktop/worker.py) `--resume-job` | Lists desktop job folders with `inventory.json`, `selection.json` and incomplete `run.json` through a bounded background scanner, binds each row to its folder/inventory/selection identity for worker custody revalidation, starts operation `export` with `--resume-job` to continue from saved checkpoints without a new selection dialog, and offers one operator-confirmed resume prompt after a `PARTIAL` export. |
-| Desktop worker | [`worker.main`, `_authorized`, `run_job`](../spt_desktop/worker.py) | Waits for parent authorization, then performs login, inventory, user selection, details, export and publication. |
-| KKP consolidation | [`QtWorkspaceApp`](../spt_desktop/qt_app.py), [`inspect_workspace`](../spt_desktop/workspace_inventory.py), [`scope_coverage`](../spt_desktop/scope_coverage.py), [`faktur_receipt`](../spt_desktop/faktur_receipt.py), [`hold_consolidation_sources`](../spt_desktop/sedotan_kkp.py) | Checks scoped task monitors first and verifies the v2 `scope-coverage-<NPWP>-<YEAR>.json` SPT/MPN/Faktur sections against reopened source bytes, including complete MPN and Faktur audit/workbook receipts. The worker rechecks the selected files before publishing into the KKP Gabungan template. |
-| Merge Sedotan SPT | [`show_merge_sedotan`](../spt_desktop/app_sedotan_kkp.py), [`merge_sedotan`](../spt_desktop/sedotan_kkp.py), [`integrate_mpn`](../spt_desktop/sedotan_kkp_mpn.py) | Fills the bundled KKP Gabungan WP/Pemeriksa template from verified local SPT workbooks and optional MPN. Writes and checks a new workbook in the owned offline worker. |
+[`coretax.py:main`](../coretax.py) starts the CLI.
+[`spt_qt.py:main`](../spt_qt.py) starts the desktop through
+[`QtWorkspaceApp`](../spt_desktop/qt_app.py) and
+[`WorkspaceWindow`](../spt_desktop/qt_workspace.py).
+[`spt_desktop/worker.py:main`](../spt_desktop/worker.py) dispatches authorized jobs.
+See [Coretax workspace](contracts/desktop.md#coretax-workspace) for the Qt entry
+point and the role of the legacy Tk source.
 
 **Defaults differ by entry point.** [`app.DEFAULTS` and `load_preferences`](../spt_desktop/app.py)
 use `json-first` for new desktop settings and preserve saved DOM choices.
@@ -35,13 +74,13 @@ user behavior from one function's default alone.
 
 ```mermaid
 flowchart TD
-    A["Qt GUI thread"] -->|"Download SPT atau Stop"| B["JobController"]
-    B -->|"Persiapan di thread terpisah"| C["ensure_runtime"]
+    A["Qt GUI thread"] -->|"Download SPT or Stop"| B["JobController"]
+    B -->|"Prepare on a separate thread"| C["ensure_runtime"]
     C --> D["ProcessJob.spawn"]
-    D --> E["Worker: proses terisolasi"]
-    B -->|"Otorisasi start atau stop"| E
-    E -->|"Event stdout"| F["Reader dan antrean"]
-    F --> G["poll dan rekonsiliasi terminal"]
+    D --> E["Worker: isolated process"]
+    B -->|"Authorize start or stop"| E
+    E -->|"Stdout event"| F["Reader and queue"]
+    F --> G["Poll and reconcile terminal status"]
     G -->|"GUI-thread callback"| A
 ```
 
@@ -61,9 +100,9 @@ binds the original request and checkpoint; the [Accounting UI](../coretax_mpn_ui
 holds pinned sources, filters, dialogs and reviewed read-only paginators. The
 [MPN workbook](../coretax_mpn_export.py) has its own proof/coverage and joins
 publication without entering `workbook_groups`. The [resume layout](../coretax_resume_layout.py)
-binds clean static templates and old/new scope readers. `test_mpn*` tests and
-`test_resume_template.py` use synthetic data; browser and native recovery tests
-run on Windows runners. Its design and limits are in the
+binds clean static templates and old/new scope readers. See the MPN route
+above and [`test_resume_template.py`](../tests/test_resume_template.py) for
+synthetic verification. Its design and limits are in the
 [MPN spec](superpowers/specs/2026-10-26-mpn-job-design.md).
 
 1. **Prepare session and scope.** The CLI uses [`authenticate`](../coretax.py);
@@ -94,38 +133,20 @@ run on Windows runners. Its design and limits are in the
 
 On the CLI, the folder from `--output` is the result destination. On desktop,
 stage 4 stays in the private job folder and stage 5 copies verified results to
-the Windows-designated Downloads. `save_output` and `publish_workbooks` guard
+the authorized results folder, which defaults to Windows Downloads.
+`save_output` and `publish_workbooks` guard
 two different publication boundaries; both need reading when fixing
 file-replacement issues.
-
-<a id="3-pilih-fungsi-dan-tes-sesuai-perubahan"></a>
-## 3. Choose functions and tests by change
-
-The following test links are starting points for reading existing contracts,
-not a complete list of tests allowed to run. The Windows suite and CI inventory
-aggregation remain the full-coverage authority.
 
 <a id="capture-sumber-data-dan-excelpdf"></a>
 ### Capture, data sources, and Excel/PDF
 
-| Change | Functions/modules to read | Relevant initial tests |
-| --- | --- | --- |
-| Period/year filters and inventory deduplication | [`plan_year_filters`, `prove_period_equivalence`](../coretax_inventory.py); [`deduplicate_inventory`](../coretax_exporter.py) | [Year filters](../tests/test_inventory_year_filter.py), [metadata conflicts](../tests/test_period_metadata_conflict.py) |
-| View navigation, next page, and detail recovery | [`collect_inventory`, `open_return_readonly`, `collect_details`, `read_detail_checkpoint`](../coretax_browser.py) | [List binding](../tests/test_inventory_list_binding.py), [catalog readiness/page size](../tests/test_inventory_fast_listing.py), [recovery](../tests/test_capture_recovery.py), [resume scope](../tests/test_resume_capture_scope.py) |
-| JSON-hybrid eligibility and fallback | [`_hybrid_detail`](../coretax_browser.py), [`DetailJsonCapture`](../coretax_json_capture.py), [`adapt_corporate_detail`](../coretax_json.py), [`adapt_masa_detail`](../coretax_masa_json.py) | [Hybrid rejections](../tests/test_json_hybrid_rejections.py), [request identity](../tests/test_json_hybrid_request_identity.py), [Masa dispatch](../tests/test_masa_json_dispatch_safety.py) |
-| Corporate L7 business projection | [`project_l7`](../coretax_corporate_projection_l7.py), re-exported by [`apply_projections`](../coretax_corporate_projection.py), which dispatches per-form slices through direct function-local imports at call time (L7 proof stays inline there as the fallthrough); per-form projections live in `coretax_corporate_projection_*.py` slices, and plain integer/decimal/ordered-sum/text checks bind each form's verbatim codes once via `bind_form_codes` in [`coretax_corporate_projection_base.py`](../coretax_corporate_projection_base.py) while exotic numeric checks stay slice-local; the [Corporate observer](../coretax_corporate.py) only reads structure | [L7 values and sources](../tests/test_corporate_l7_projection.py), [L7 package/native/workbook](../tests/test_corporate_l7_native.py); [limits and evidence](superpowers/reports/2026-10-23-corporate-l7-semantic.md) |
-| Panel readiness and native JSON pagination | [`_native_panel`, `_turn_grid`](../coretax_corporate.py) uses [`_wait_tab_panel`, `NATIVE_PAGINATOR_INSPECT_JS`, `NATIVE_PAGINATOR_CLICK_JS`](../coretax_browser.py). Inspection and clicks happen on the same `p-table` owner; `_click_table_paginator` is still used by the separate DOM path. Form/component checks remain owned by each family's observer | [Native dynamic binding/Stop](../tests/test_native_panel_readiness.py), [native paginator controls](../tests/test_native_grid_pagination.py) |
-| Dated catalog versions and capture clock | [`_capture_clock_interval`, `_select_reference_version`](../coretax_json.py), [`DetailJsonCapture`, `checkpoint_bodies`](../coretax_json_capture.py), PPh21/Unifikasi grid consumer | [Catalog order/cutoff](../tests/test_dated_reference_catalogs.py), [clock custody/Stop/late response](../tests/test_capture_clock_custody.py), [native through workbook](../tests/test_dated_reference_projection.py) |
-| Workbook names, forms, literal values, and proof | [`workbook_groups`, `record_forms`, `workbook_proof`, `read_workbook_proof`, `validate_export_run`](../coretax_exporter.py) | [Workbooks per model](../tests/test_model_workbooks.py), [export safety](../tests/test_export_safety.py), [sheet names](../tests/test_simple_sheet_names.py) |
-| Template layout and numbers | `render_template_form` on the [Badan](../coretax_badan_template.py), [PPh21](../coretax_pph21.py), and [Masa](../coretax_masa_templates.py) templates; [template cells](../coretax_template_cells.py) helper | [Badan layout](../tests/test_corporate_template_layout.py), [PPh21 numeric](../tests/test_pph21_numeric.py), [PPN numeric](../tests/test_ppn_numeric_layout.py), [Unifikasi rates](../tests/test_unifikasi_rate_layout.py) |
-| Financial PDFs and file publication | [`download_financial_attachments`](../coretax_attachments.py), [POST adapter](../coretax_financial_post.py), [`pdf_custody`, `copy_held_pdfs`](../coretax_pdf.py), [`save_output`, `verify_outputs`](../coretax.py) | [PDF downloads](../tests/test_financial_attachments.py), [synthetic POST](../tests/test_financial_post.py), [PDF publication](../tests/test_financial_publication.py), [flat PDF layout](../tests/test_financial_flat_layout.py) |
-
 Adapters turn observed responses into verifiable forms; observers collect
 evidence of the connection to the UI, and projections map eligible evidence to
-forms. The PPN and Unifikasi observer/projection modules are in `coretax_masa_*`;
-PPh21 uses `coretax_pph21_*`, while Badan observation is in
-[`coretax_corporate.py`](../coretax_corporate.py). The three must not be merged
-into JSON alias guesses based on name similarity.
+forms. Follow [`adapt_corporate_detail`](../coretax_json.py) for Badan,
+[`adapt_masa_detail`](../coretax_masa_json.py) for PPh21, PPN or Unifikasi.
+Similar field names do not establish equivalent source bindings. For Corporate
+L7, see the [historical projection limits and evidence](superpowers/reports/2026-10-23-corporate-l7-semantic.md).
 
 The shared JSON base policy is in [json_policy](../spt_desktop/json_policy.py):
 the duplicate-key rejection loop does not change each consumer's rejection
@@ -137,36 +158,14 @@ reviewed diagnostic list and cross-module display vocabulary.
 <a id="desktop-diagnostik-dan-ci"></a>
 ### Desktop, diagnostics, and CI
 
-| Change | Functions/modules to read | Relevant initial tests |
-| --- | --- | --- |
-| Dialogs, search, and selection order | [`App.selection_dialog`, `App.overwrite_dialog`, `_selection_detail_key`](../spt_desktop/app.py); [state](../spt_desktop/ui_state.py), [copy](../spt_desktop/ui_copy.py), [views](../spt_desktop/ui_views.py) | [Selection order](../tests/test_desktop_selection_sorting.py), [dialog readiness](../tests/test_desktop_dialog_readiness.py), [UI state](../tests/test_desktop_ui_state.py) |
-| Late selection/replacement answers | [`Requests.request`, `read_message`, `select_records`](../spt_desktop/interaction.py), [`JobController.respond`](../spt_desktop/controller.py) | [Consent lifecycle](../tests/test_desktop_consent_lifecycle.py), [selection transport](../tests/test_desktop_selection_transport.py) |
-| Stop and child processes | [`JobController.stop`, `poll`, `_finish`](../spt_desktop/controller.py), [`ProcessJob.spawn`](../spt_desktop/windows.py), [`worker._authorized`](../spt_desktop/worker.py) | [Lifecycle](../tests/test_desktop_lifecycle_audit.py), [Windows](../tests/test_desktop_windows.py), [orchestration](../tests/test_desktop_orchestration.py) |
-| Runtime, packages, and worker resources | [`ensure_runtime`, `_resources`, `WORKER_FILES`](../spt_desktop/runtime.py), [`build_desktop.py`](../build_desktop.py) | [Runtime](../tests/test_desktop_runtime.py), [build](../tests/test_desktop_build.py), [lock](../tests/test_dependency_locks.py) |
-| Download login and saved credentials | [`authenticate_owned`, `try_saved_login`](../spt_desktop/auth.py), [`credentials.py`](../spt_desktop/credentials.py), [`run_job`](../spt_desktop/worker.py) | [Login binding](../tests/test_desktop_login_binding.py), [download login](../tests/test_desktop_login_check.py), [synthetic redirect](../tests/test_desktop_login_redirect.py), [old-command rejection](../tests/test_desktop_login_check_transport.py) |
-| Result replacement and rollback | [`publish_workbooks`, `_replace_selected`, `_rollback`](../spt_desktop/output.py), [`DirectoryGuard`, `locked_file`](../spt_desktop/output_windows.py) | [Overwrite safety](../tests/test_desktop_overwrite_safety.py), [model migration](../tests/test_model_workbook_migration_safety.py) |
-| Resume interrupted export | [`App.show_resume`, `_prompt_resume_partial`](../spt_desktop/app.py), [`JobController.start_resume`](../spt_desktop/controller.py), [`resumable_jobs`](../spt_desktop/job_maintenance.py), [`worker.main`](../spt_desktop/worker.py) `--resume-job` | [Resume GUI](../tests/test_desktop_resume_gui.py), [controller](../tests/test_desktop_resume_controller.py), [scanner](../tests/test_desktop_resume_scan.py), [worker](../tests/test_desktop_resume_worker.py) |
-| Logs and per-stage timing | [`record`, `measure`, `traced`](../spt_desktop/diagnostics.py), [`SegmentStore`](../spt_desktop/diagnostic_store.py) | [Diagnostics](../tests/test_diagnostics.py), [capture measurements](../tests/test_benchmark_diagnostics.py) |
-| Routing, sharding, and artifacts | [`choose_mode`, `validate_needs`](../scripts/ci_route.py), [`shard_for`, `check_inventories`](../scripts/ci_tests.py), [`verify`](../scripts/ci_artifact.py) | [Routing](../tests/test_ci_routing.py), [sharding](../tests/test_ci_sharding.py), [artifacts](../tests/test_ci_artifacts.py) |
+Use [CI and release](ci-dan-rilis.md) for hosted execution and artifact
+read-back. See the [path-sensitive consumers](#ownership-index-script-catalog-and-path-sensitive-consumers)
+before changing worker or test paths.
 
 <a id="indeks-kepemilikan-dan-katalog"></a>
 ### Ownership index, script catalog, and path-sensitive consumers
 
-Use this index to pick the owning module and contract before searching by
-symbol. Test patterns are starting points only; section 3 above names the
-specific tests for each change, and CI inventory aggregation remains the
-full-coverage authority.
-
-| Domain | Primary modules | Test start pattern | Contract |
-| --- | --- | --- | --- |
-| Inventory and access | `coretax_browser.py`, `coretax_inventory.py` | `tests/test_inventory_*.py`, `tests/test_capture_*.py` | [Inventory](contracts/inventory.md) |
-| Corporate Badan | `coretax_corporate*.py`, `coretax_corporate_projection_*.py` | `tests/test_corporate_*.py` | [Corporate native](contracts/native-corporate.md) |
-| Masa: PPh21, PPN, Unifikasi | `coretax_pph21_*.py`, `coretax_masa_*.py` | `tests/test_pph21_*.py`, `tests/test_ppn_*.py`, `tests/test_unifikasi_*.py`, `tests/test_masa_*.py` | [Masa native](contracts/native-masa.md) |
-| MPN accounting | `coretax_mpn*.py` | `tests/test_mpn*.py` | [MPN](contracts/mpn.md) |
-| Export, workbook, PDF | `coretax_exporter.py`, `coretax_pdf.py`, `coretax_*template*.py` | `tests/test_model_*.py`, `tests/test_*template*.py`, `tests/test_financial_*.py` | [Mapping](contracts/mapping.md), [output](contracts/output.md) |
-| Desktop GUI and worker | `spt_desktop/` (Tk-only UI, owned worker) | `tests/test_desktop_*.py`, `tests/test_diagnostics.py` | [Desktop](contracts/desktop.md) |
-| KKP/EWS, Audit Program, Faktur | `spt_desktop/kkp_*.py`, `spt_desktop/audit_program_*.py`, `spt_desktop/faktur_*.py` | `tests/test_kkp_*.py`, `tests/test_audit_program_*.py`, `tests/test_faktur_*.py` | [KKP](contracts/kkp.md), [KKP EWS](contracts/kkp-ews.md), [Audit Program](contracts/audit-program.md), [Faktur](contracts/faktur.md) |
-| CI, coverage, ratchets | `scripts/ci_*.py`, `scripts/coverage_ratchet.py`, `scripts/quality_inventory.py` | `tests/test_ci_*.py`, `tests/test_*ratchet*.py` | [Verification](contracts/verification.md), [CI and release](ci-dan-rilis.md) |
+The [task index](#task-index) above replaces the former ownership table.
 
 Script catalog (`scripts/*.py`; data files sit beside their owner):
 
@@ -183,7 +182,7 @@ skips one silently bypasses a gate or breaks the frozen package:
 
 | Consumer | Owner | Move risk |
 | --- | --- | --- |
-| `spt_desktop.runtime.WORKER_FILES` | `spt_desktop/runtime.py` (mirrored by `spt_desktop/diagnostics.py` `_RUNTIME_RESOURCE_NAMES`) | Update allowlist and mirror together; consumed by `build_desktop.BUILD_DATA`, `spt_gui.py` self-test fingerprints, and `scripts/ci_runtime.py`. Equality is locked by `tests/test_shared_audit_contracts.py`. |
+| `spt_desktop.runtime.WORKER_FILES` | `spt_desktop/runtime.py` (mirrored by `spt_desktop/diagnostics.py` `_RUNTIME_RESOURCE_NAMES`) | Update allowlist and mirror together; consumed by `build_desktop.BUILD_DATA`, desktop self-test fingerprints, and `scripts/ci_runtime.py`. Equality is locked by `tests/test_shared_audit_contracts.py`. |
 | Portable membership and timing weights | `scripts/ci_tests.py` `PORTABLE_FILES`, `scripts/ci_experimental_weights.json` | Renamed test path changes its node digest and portable membership; weights fall back to the unknown-node value until re-measured. |
 | Coverage floors | `coverage-policy.json` | Module floors are keyed by module path; a move must remap the key one-to-one. |
 | Length/complexity ratchets | `tests/length_ratchet_baseline.json`, `tests/complexity_ratchet_baseline.json`, `.gitignore` negations | Keys are `file::kind::qualified-name` / `file::qualified-name`; unmatched keys drop out of the ratchet. Baselines regenerate only from committed bytes with reviewed approval. |
@@ -223,7 +222,8 @@ no ratchet, offline-contract, coverage, portable, or observer-boundary
 entries for this group and no outgoing test-module imports, so no
 path-sensitive baseline remap was required (the template `REFERENCE`
 `__file__` anchor was re-pointed to `tests/fixtures/` on the fix commit).
-Post-Slice-F reassessment (#605) then measured every remaining candidate on
+[Post-Slice-F reassessment (#605)](https://github.com/cepeter-job/spt-downloader/issues/605)
+then measured every remaining candidate on
 merged Slice F and decided to **stop relocation pilots and leave the
 remaining modules flat**: corporate-native support imports `test_corporate_*`
 modules; L observer fixtures need ratchet/boundary remaps; the Masa cluster,
@@ -266,7 +266,7 @@ Example source searches that do not run the application, from the repository roo
 rg -n 'def (collect_details|save_output|publish_workbooks)' coretax_browser.py coretax.py spt_desktop/output.py
 rg -n 'class JobController|def (_start_worker|_finish|stop)' spt_desktop/controller.py
 rg -n 'WORKER_FILES|PYTHON_PROFILES|DEFAULTS' spt_desktop/runtime.py spt_desktop/app.py
-rg -n 'check_inventories|shard_for|choose_mode' scripts tests
+rg -n 'check_inventories|shard_for|choose_mode' scripts/ci_tests.py scripts/ci_route.py tests/test_ci_routing.py
 ```
 
 When changing behavior, read the linked tests then add a case at the nearest

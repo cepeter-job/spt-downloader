@@ -132,10 +132,11 @@ check. Selecting another case explicitly returns the result panel to that
 case's workspace. Changing or removing the saved login clears the old job
 status, resume label, and folder actions before the workspace returns to idle.
 
-Audit Program Generator opens a nontransient Tk window for local drafts. The
-editor validates the Case Flow link and saves/opens version-1 JSON files. The
-start/end periods and working-paper selection are prefilled and cannot be
-changed. **Simpan Draft Lokal** becomes active only after **Muat Data Live Coretax** has
+The legacy Tk Audit Program Generator opens a nontransient window for local
+drafts. For the current Qt editor and draft formats, see [Audit Program UI and
+tests](audit-program.md#ui-and-tests). The legacy editor validates the Case Flow
+link and supports version-1 JSON files. It prefills and locks the start/end
+periods and working-paper selection. **Simpan Draft Lokal** becomes active only after **Muat Data Live Coretax** has
 loaded data once for the same case link. Only links that pass validation may be
 opened through an operator action. **Muat Data Live Coretax** starts the
 `audit_program` worker with the same browser and background settings as other
@@ -174,7 +175,7 @@ or recovery decoupling; filesystem, source and completion gates are unchanged.
 - The bottom-right bug-report contact uses its own 12-point font and retains wrapping and bottom-right placement. Compact windows stack the action column above the information/progress column and keep the primary action reachable; retain existing horizontal wrapping measurements. Source/frozen self-tests verify its effective font size and real geometry; do not enlarge shared caption/status styles to achieve this.
 - The main window does not render the four numbered process stage markers. Keep stage progression in the controller/state and show it through the progress title, help text, counters, percent, and result panel; do not reintroduce the marker strip or its stage-label copy without a reviewed UI contract change.
 - The SPT selection list uses presentation-only period captions: exact case-insensitive PPh Badan displays `Tahunan`; recognized monthly numbers, same-month period codes and Indonesian month/year captions display the month name. Ambiguous periods remain literal. Preserve original metadata, checkpoint/export periods, identifiers, search by source values, original chronology keys and inventory-order consent IDs.
-- The GUI is a thin stdlib/Tkinter launcher. Do not import Playwright/openpyxl into its process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update both that explicit allowlist and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` when adding worker modules; keep the equality regression test green and never recursively package workspace/profile/output directories.
+- The default desktop launcher, `spt_qt.py`, uses PySide6 Qt Widgets. Do not import Playwright/openpyxl into the GUI process; prepare the isolated worker with uv and copy only `spt_desktop.runtime.WORKER_FILES`. Update both that explicit allowlist and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` when adding worker modules; keep the equality regression test green and never recursively package workspace/profile/output directories.
 - Desktop `json-first` jobs forward `masa_api_first='all'` to `collect_details`; Desktop DOM jobs keep the existing call contract. Direct-grid evidence, fallback and refusal contracts remain owned by [native-masa.md](native-masa.md).
 - The Windows GUI sets the default process-token owner to the token user before creating diagnostics or workspace files. Under the instance lock, normalize only allowlisted generated cache paths with existing WRITE_OWNER/WRITE_DAC access and fully inherited DACLs. Re-submit and verify the exact inherited DACL during file-only ownership changes; never grant privileges, edit ACEs, mutate directory ACLs, follow aliases/hardlinks, or recursively change private workspace/dependency trees. Resource and ready-marker verification remains mandatory before worker execution.
 - The GUI owns a **minimal subprocess environment policy** in `spt_desktop.runtime.worker_environment` and `bootstrap_environment`. Do not forward `os.environ.copy()` to the worker, Python probes or uv. Retain only approved Windows OS/profile/temp paths, HTTP(S)/SOCKS proxy, and certificate trust variables; force fixed safe Python startup settings; exclude inherited Node/Playwright/Python debug/preload controls and external uv index/config flags. Synthetic tests must verify unsafe injection denial and supported corporate proxy/CA compatibility. Never log proxy/CA environment values. See [worker environment policy](../worker-environment.md).
