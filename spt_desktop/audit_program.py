@@ -42,6 +42,15 @@ _LAMPIRAN_GUID = re.compile(
     r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 _MAX_LAMPIRAN_DELETIONS = 2000
 _MAX_DRAFT_BYTES = 2 * 1024 * 1024
+_LOCAL_DRAFT_DIR = 'audit-program-drafts'
+_LOCAL_DRAFT_FORMAT = 'spt-audit-program-local-draft'
+_LOCAL_DRAFT_VERSION = 1
+_LOCAL_DRAFT_MAX_BYTES = _MAX_DRAFT_BYTES * 3
+_LOCAL_OBSOLETE_SUFFIX = '.obsolete'
+_LOCAL_OBSOLETE_UNBOUND = 'unbound'
+_LOCAL_MARKER_ERROR = object()
+_LOCAL_STAT_GENERATION = re.compile(r'stat:[0-9]+:[0-9]+')
+_LOCAL_SHA_GENERATION = re.compile(r'sha256:[0-9a-f]{64}')
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
 
@@ -490,12 +499,65 @@ def _remap_catalog_positions(positions, old, new):
             position.return_type, old['return_sheet_types'], new['return_sheet_types']),
         position=position.position,
         objective=position.objective,
-        method=_remap_catalog_caption(position.method, old['methods'], new['methods']),
+        method=_remap_catalog_method(position.method, old['methods'], new['methods']),
         technique=_remap_technique_tokens(
             position.technique, old['techniques'], new['techniques']),
         procedure=position.procedure,
         assignee=position.assignee,
     ) for position in positions)
+
+
+def _remap_catalog_method(value, old_values, new_values):
+    """Remap one method caption or code, including the bundled legacy alias.
+
+    The bundled catalog uses ``Langsung`` while the live reference catalog
+    uses ``Secara langsung`` for the same stable ``AUDIT_METHODS_01`` code.
+    A draft saved before a refresh keeps working through that stable code.
+    Unknown free text still refuses instead of being guessed.
+    """
+    if value == '':
+        return value
+    try:
+        return _remap_catalog_caption(value, old_values, new_values)
+    except AuditCatalogError:
+        bundled = load_bundled_catalog().get('methods', {})
+        code = _code_for(value, bundled)
+        if code in new_values:
+            return new_values[code]
+        raise
+
+
+def normalize_method(value, catalog=None):
+    """Resolve one draft method value to the active catalog caption."""
+    if not isinstance(value, str) or value == '':
+        return value
+    entries = load_bundled_catalog() if catalog is None else catalog
+    methods = entries.get('methods') if isinstance(entries, dict) else None
+    if not isinstance(methods, dict) or not methods:
+        return value
+    if value in methods:
+        return methods[value]
+    if value in methods.values():
+        return value
+    bundled = load_bundled_catalog().get('methods', {})
+    code = _code_for(value, bundled)
+    if code in methods:
+        return methods[code]
+    return value
+
+
+def normalize_draft_methods(draft, catalog=None):
+    """Normalize only method captions; other draft fields stay untouched."""
+    entries = load_bundled_catalog() if catalog is None else catalog
+    methods = entries.get('methods') if isinstance(entries, dict) else None
+    if not isinstance(methods, dict) or not methods:
+        return draft
+    positions = tuple(
+        replace(position, method=normalize_method(position.method, entries))
+        for position in draft.positions)
+    if positions == draft.positions:
+        return draft
+    return replace(draft, positions=positions)
 
 
 def _remap_catalog_techniques(value, old, new):
@@ -531,6 +593,8 @@ def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
                     require_papers: bool = True, catalog=None,
                     allow_duplicates: bool = False) -> dict:
     """Return a JSON-safe draft record for private worker/GUI delivery."""
+    if catalog is not None:
+        draft = normalize_draft_methods(draft, catalog)
     validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
                    catalog=catalog, allow_duplicates=allow_duplicates)
     record = asdict(draft)
@@ -539,6 +603,119 @@ def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
     record['documents_to_borrow'] = [asdict(document) for document in draft.documents_to_borrow]
     record['detail_rows'] = [asdict(detail) for detail in draft.detail_rows]
     return record
+
+
+def _position_groups(positions, catalog):
+    groups = {}
+    order = []
+    for position in positions:
+        key = duplicate_position_key(position, catalog)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(position)
+    return {key: tuple(rows) for key, rows in groups.items()}, order
+
+
+def _merge_position_group(base, current, live):
+    if current == base:
+        return live
+    if len(live) != len(base):
+        merged = list(current)
+        for row in live:
+            if merged.count(row) < live.count(row):
+                merged.append(row)
+        return tuple(merged)
+    return current
+
+
+def _collection_groups(rows, key):
+    groups = {}
+    order = []
+    for row in rows:
+        item_key = key(row)
+        if item_key not in groups:
+            groups[item_key] = []
+            order.append(item_key)
+        groups[item_key].append(row)
+    return {item_key: tuple(items) for item_key, items in groups.items()}, order
+
+
+def _merge_collection(base, current, live, key):
+    if current == live:
+        return current
+    if current == base:
+        return live
+    if live == base:
+        return current
+    base_groups, base_order = _collection_groups(base, key)
+    current_groups, current_order = _collection_groups(current, key)
+    live_groups, live_order = _collection_groups(live, key)
+    order = []
+    seen = set()
+    for item_key in (*current_order, *live_order, *base_order):
+        if item_key not in seen:
+            seen.add(item_key)
+            order.append(item_key)
+    merged = []
+    for item_key in order:
+        base_rows = base_groups.get(item_key, ())
+        current_rows = current_groups.get(item_key, ())
+        live_rows = live_groups.get(item_key, ())
+        if current_rows == base_rows:
+            chosen = live_rows
+        elif live_rows == base_rows:
+            chosen = current_rows
+        elif current_rows == live_rows:
+            chosen = current_rows
+        else:
+            raise AuditDraftError('conflict')
+        merged.extend(chosen)
+    return tuple(merged)
+
+
+def merge_live_reload(current, baseline, live, catalog=None) -> AuditDraft:
+    """Merge local editor progress onto fresh live data after catalog reload.
+
+    Positions keep local additions and edits while untouched rows adopt all
+    fresh live rows, including duplicate keys kept for operator repair; locally
+    deleted rows stay deleted. Borrow documents and Detail Tujuan rows merge
+    independent local and live changes and refuse conflicting edits instead of
+    replacing one side. Locked header fields always come from the live record,
+    while an edited purpose is preserved.
+    """
+    purpose = live.purpose if current.purpose == baseline.purpose else current.purpose
+    base_positions, _ = _position_groups(baseline.positions, catalog)
+    live_positions, live_order = _position_groups(live.positions, catalog)
+    current_positions, current_order = _position_groups(current.positions, catalog)
+    positions = []
+    for key in current_order:
+        positions.extend(_merge_position_group(
+            base_positions.get(key, ()), current_positions[key],
+            live_positions.get(key, ())))
+    for key in live_order:
+        if key in current_positions:
+            continue
+        if (key in base_positions
+                and len(live_positions[key]) == len(base_positions[key])):
+            continue
+        else:
+            positions.extend(live_positions[key])
+    local_business = current.business_process != baseline.business_process
+    local_attachments = current.attachments != baseline.attachments
+    return replace(
+        live,
+        purpose=purpose,
+        positions=tuple(positions),
+        documents_to_borrow=_merge_collection(
+            baseline.documents_to_borrow, current.documents_to_borrow,
+            live.documents_to_borrow, lambda document: document.document),
+        detail_rows=_merge_collection(
+            baseline.detail_rows, current.detail_rows, live.detail_rows,
+            lambda detail: detail.purpose),
+        business_process=current.business_process if local_business else live.business_process,
+        attachments=current.attachments if local_attachments else live.attachments,
+    )
 
 
 def _documents_from_record(value):
@@ -783,6 +960,7 @@ def _v2_detail(detail, techniques):
 
 def _v2_record(draft, entries):
     """Convert one validated draft into the schema version 2 code-based record."""
+    draft = normalize_draft_methods(draft, entries)
     versions = _catalog_values(entries, 'document_versions', 'version')
     papers = _catalog_values(entries, 'working_papers', 'papers')
     returns = _catalog_values(entries, 'return_sheet_types', 'position')
@@ -1030,9 +1208,9 @@ def _valid_position_record(record) -> bool:
             and all(_valid_text(value) for value in record.values()))
 
 
-def _write_record(path: Path, record: dict) -> None:
+def _write_record(path: Path, record: dict, *, limit=_MAX_DRAFT_BYTES) -> None:
     payload = (json.dumps(record, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
-    if len(payload) > _MAX_DRAFT_BYTES:
+    if len(payload) > limit:
         raise AuditDraftError('size')
     temporary = None
     try:
@@ -1059,3 +1237,340 @@ def save_template(path: Path, draft: AuditDraft, *, catalog=None) -> None:
     validate_template(draft, catalog=catalog)
     entries = load_bundled_catalog() if catalog is None else catalog
     _write_record(path, _v2_record(draft, entries))
+
+
+def _local_scope(npwp, year, case_number):
+    year = str(year)
+    if (not isinstance(npwp, str) or re.fullmatch(r'[0-9]{16}', npwp) is None
+            or re.fullmatch(r'[0-9]{4}', year) is None
+            or not _valid_text(case_number) or not case_number.strip()
+            or len(case_number) > 256):
+        raise AuditDraftError('scope')
+    return {'npwp': npwp, 'year': year, 'case_number': case_number}
+
+
+def local_draft_path(workspace, *, npwp, year, case_number) -> Path:
+    """Return the deterministic per-case local draft path."""
+    scope = _local_scope(npwp, year, case_number)
+    digest = hashlib.sha256(json.dumps(
+        [scope['npwp'], scope['year'], scope['case_number']],
+        ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:16]
+    safe = re.sub(r'[^A-Za-z0-9._-]+', '_', case_number).strip('._-')[:40] or 'case'
+    name = f"{scope['npwp']}-{scope['year']}-{safe}-{digest}.json"
+    return Path(workspace) / _LOCAL_DRAFT_DIR / name
+
+
+def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
+                     baseline=None, catalog=None) -> None:
+    """Write one scope-bound recovery draft atomically without a file dialog."""
+    scope = _local_scope(npwp, year, case_number)
+    validate_draft(draft, catalog=catalog)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    baseline_record = None
+    if baseline is not None:
+        validate_draft(baseline, require_positions=False, require_papers=False,
+                       catalog=entries, allow_duplicates=True)
+        baseline_record = _v2_record(baseline, entries)
+    document = {
+        'format': _LOCAL_DRAFT_FORMAT,
+        'version': _LOCAL_DRAFT_VERSION,
+        'scope': scope,
+        'draft': _v2_record(draft, entries),
+        'baseline': baseline_record,
+    }
+    path = Path(path)
+    markers = _local_obsolete_markers(path)
+    _validate_save_markers(markers)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_record(path, document, limit=_LOCAL_DRAFT_MAX_BYTES)
+    for marker in markers:
+        if marker.exists():
+            try:
+                marker.unlink()
+            except OSError:
+                _log_local_draft_cleanup_failed()
+
+
+def _validate_save_markers(markers) -> None:
+    for marker in markers:
+        if not marker.exists():
+            continue
+        marker_value = _local_marker_token(marker)
+        if marker_value is _LOCAL_MARKER_ERROR:
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('recovery')
+        parsed = _marker_state_generation(marker_value)
+        if parsed is None:
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('recovery')
+        state, generation = parsed
+        if state == 'pending':
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('recovery')
+        if generation.startswith('sha256:'):
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('recovery')
+
+
+def _local_obsolete_markers(path: Path):
+    path = Path(path)
+    primary = path.with_name(path.name + _LOCAL_OBSOLETE_SUFFIX)
+    root = path.parent.parent if path.parent.name == _LOCAL_DRAFT_DIR else path.parent
+    fallback = root / ('.' + path.name + _LOCAL_OBSOLETE_SUFFIX)
+    return (primary, fallback)
+
+
+def _local_obsolete_marker(path: Path) -> Path:
+    return _local_obsolete_markers(path)[0]
+
+
+def _log_local_draft_cleanup_failed() -> None:
+    diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+
+
+def _local_generation_value(path: Path) -> str:
+    try:
+        stat = Path(path).stat()
+        return f'stat:{stat.st_mtime_ns}:{stat.st_size}'
+    except OSError:
+        try:
+            payload = Path(path).read_bytes()
+        except OSError:
+            return _LOCAL_OBSOLETE_UNBOUND
+        return 'sha256:' + hashlib.sha256(payload).hexdigest()
+
+
+def _write_local_marker(marker: Path, marker_value: str) -> bool:
+    temporary = None
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(
+                dir=marker.parent, prefix='.audit-program-obsolete-',
+                suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write((marker_value + '\n').encode('utf-8'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, marker)
+    except OSError:
+        return False
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                _log_local_draft_cleanup_failed()
+    return True
+
+
+def _mark_local_draft_obsolete(path: Path, markers) -> bool:
+    marker_value = 'obsolete:' + _local_generation_value(path)
+    written = False
+    for marker in markers:
+        if _write_local_marker(marker, marker_value):
+            written = True
+        else:
+            _log_local_draft_cleanup_failed()
+    if written:
+        diagnostics.record('audit_program.local_draft_marked_obsolete', level='WARNING')
+    return written
+
+
+def mark_local_draft_posting(path: Path) -> bool:
+    """Persist one generation-bound invalidation marker before a posting dispatch."""
+    path = Path(path)
+    markers = _local_obsolete_markers(path)
+    existing = [marker for marker in markers if marker.exists()]
+    for marker in existing:
+        marker_value = _local_marker_token(marker)
+        if marker_value is _LOCAL_MARKER_ERROR:
+            return False
+        parsed = _marker_state_generation(marker_value)
+        if parsed is None or parsed[0] == 'pending':
+            return False
+    if not path.exists():
+        return True
+    free = [marker for marker in markers if not marker.exists()]
+    if not free:
+        return False
+    marker_value = 'pending:' + _local_generation_value(path)
+    written = False
+    for marker in free:
+        if _write_local_marker(marker, marker_value):
+            written = True
+        else:
+            _log_local_draft_cleanup_failed()
+    if written:
+        diagnostics.record('audit_program.local_draft_marked_obsolete', level='WARNING')
+    return written
+
+
+def clear_local_draft_markers(path: Path) -> None:
+    for marker in _local_obsolete_markers(path):
+        if marker.exists():
+            _unlink_local_marker(marker)
+
+
+def clear_local_draft_pending_markers(path: Path) -> None:
+    for marker in _local_obsolete_markers(path):
+        if not marker.exists():
+            continue
+        marker_value = _local_marker_token(marker)
+        if marker_value is _LOCAL_MARKER_ERROR:
+            continue
+        parsed = _marker_state_generation(marker_value)
+        if parsed is not None and parsed[0] == 'pending':
+            _unlink_local_marker(marker)
+
+
+def _local_content_token(payload: bytes) -> str:
+    return 'sha256:' + hashlib.sha256(payload).hexdigest()
+
+
+def _local_stat_token(path: Path):
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return f'stat:{stat.st_mtime_ns}:{stat.st_size}'
+
+
+def _marker_state_generation(marker_value):
+    if isinstance(marker_value, str):
+        for state in ('pending', 'obsolete'):
+            prefix = state + ':'
+            if marker_value.startswith(prefix):
+                generation = marker_value.removeprefix(prefix)
+                if (_LOCAL_STAT_GENERATION.fullmatch(generation)
+                        or _LOCAL_SHA_GENERATION.fullmatch(generation)):
+                    return state, generation
+    return None
+
+
+def _generation_matches_file(generation, path: Path, payload=None) -> bool:
+    if payload is not None and generation == _local_content_token(payload):
+        return True
+    return generation == _local_stat_token(path)
+
+
+def _local_marker_token(marker: Path):
+    if not marker.exists():
+        return None
+    try:
+        return marker.read_text(encoding='utf-8').strip()
+    except (OSError, UnicodeError):
+        _log_local_draft_cleanup_failed()
+        return _LOCAL_MARKER_ERROR
+
+
+def _unlink_local_marker(marker: Path) -> None:
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError:
+        _log_local_draft_cleanup_failed()
+
+
+def _matching_marker_state(marker_values, path: Path, payload):
+    parsed_markers = []
+    for value in marker_values:
+        if value is None:
+            continue
+        parsed = _marker_state_generation(value)
+        if parsed is None:
+            raise AuditDraftError('recovery')
+        parsed_markers.append(parsed)
+    if any(state == 'pending' for state, _generation in parsed_markers):
+        return 'pending'
+    records = []
+    for state, generation in parsed_markers:
+        if state == 'obsolete' and _generation_matches_file(generation, path, payload):
+            records.append('obsolete')
+    return 'obsolete' if records else None
+
+
+def _read_local_payload(path: Path, markers):
+    marker_values = [_local_marker_token(marker) for marker in markers]
+    if any(value is _LOCAL_MARKER_ERROR for value in marker_values):
+        raise AuditDraftError('recovery')
+    try:
+        with path.open('rb') as stream:
+            payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
+    except FileNotFoundError:
+        for marker, value in zip(markers, marker_values, strict=True):
+            if value is not None:
+                _unlink_local_marker(marker)
+        return None
+    state = _matching_marker_state(marker_values, path, payload)
+    if state == 'pending':
+        raise AuditDraftError('recovery')
+    if state == 'obsolete':
+        clear_local_draft(path)
+        return None
+    for marker, value in zip(markers, marker_values, strict=True):
+        if value is not None:
+            _unlink_local_marker(marker)
+    return payload
+
+
+def clear_local_draft(path: Path) -> None:
+    """Remove one recovery draft; if removal fails mark it non-replayable."""
+    path = Path(path)
+    markers = _local_obsolete_markers(path)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        _log_local_draft_cleanup_failed()
+        _mark_local_draft_obsolete(path, markers)
+        return
+    for marker in markers:
+        if marker.exists():
+            _unlink_local_marker(marker)
+
+
+def _embedded_draft_record(record, entries, *, require_positions=True,
+                           require_papers=True, allow_duplicates=False):
+    if (not isinstance(record, dict)
+            or type(record.get('schema_version')) is not int
+            or record['schema_version'] != _SCHEMA_VERSION):
+        raise AuditDraftError('file')
+    record = dict(record)
+    record.pop('schema_version')
+    _record_catalog_mismatch(record, entries)
+    return draft_from_record(
+        _v2_to_record(record, entries), require_positions=require_positions,
+        require_papers=require_papers, catalog=entries,
+        allow_duplicates=allow_duplicates)
+
+
+def load_local_draft(path: Path, *, npwp, year, case_number, catalog=None):
+    """Load one scope-checked recovery draft, returning (draft, baseline)."""
+    scope = _local_scope(npwp, year, case_number)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    path = Path(path)
+    payload = _read_local_payload(path, _local_obsolete_markers(path))
+    if payload is None:
+        return None
+    if len(payload) > _LOCAL_DRAFT_MAX_BYTES:
+        raise AuditDraftError('size')
+    try:
+        document = json.loads(
+            payload.decode('utf-8'),
+            object_pairs_hook=lambda pairs: strict_object_pairs(
+                pairs, lambda: AuditDraftError('file')))
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise AuditDraftError('file') from exc
+    if (not isinstance(document, dict)
+            or set(document) != {'format', 'version', 'scope', 'draft', 'baseline'}
+            or document.get('format') != _LOCAL_DRAFT_FORMAT
+            or type(document.get('version')) is not int
+            or document['version'] != _LOCAL_DRAFT_VERSION):
+        raise AuditDraftError('file')
+    if document.get('scope') != scope:
+        raise AuditDraftError('scope')
+    draft = _embedded_draft_record(document['draft'], entries)
+    baseline = document['baseline']
+    if baseline is not None:
+        baseline = _embedded_draft_record(
+            baseline, entries, require_positions=False, require_papers=False,
+            allow_duplicates=True)
+    return draft, baseline

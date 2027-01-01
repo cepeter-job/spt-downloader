@@ -132,6 +132,13 @@ def _method_code(value, catalog=None):
         return methods[value]
     if value in methods.values():
         return value
+    # The bundled catalog keeps the reviewed ``Langsung`` caption for the
+    # stable AUDIT_METHODS_01 code while a synced catalog may rename it to
+    # ``Secara langsung``. Resolve that reviewed alias by code; unknown text
+    # still refuses below.
+    code = _METHOD_CODES.get(value)
+    if code is not None and code in methods.values():
+        return code
     raise AuditProgramRefused('mapping')
 
 

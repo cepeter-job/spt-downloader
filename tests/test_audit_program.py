@@ -835,3 +835,575 @@ def test_legacy_text_document_note_loads_as_one_row(tmp_path):
     template_path = tmp_path / 'template.json'
     template_path.write_text(json.dumps({'schema_version': 1, **record}), encoding='utf-8')
     assert load_template(template_path).documents_to_borrow == ()
+
+
+def test_method_alias_normalizes_and_reconciles_to_synced_caption():
+    import copy
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditCatalogError, AuditDraft, WORKING_PAPERS, draft_to_record,
+        normalize_method, reconcile_draft_catalog,
+    )
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    catalog = copy.deepcopy(load_bundled_catalog())
+    catalog['methods']['AUDIT_METHODS_01'] = 'Secara langsung'
+    paper = WORKING_PAPERS[0]
+    position = AuditPosition(
+        paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01',
+        method='Langsung', technique='Wawancara')
+    original = AuditDraft(
+        case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12', working_papers=(paper,),
+        positions=(position,))
+    assert normalize_method('Langsung', catalog) == 'Secara langsung'
+    assert normalize_method('AUDIT_METHODS_01', catalog) == 'Secara langsung'
+    assert normalize_method('Unknown method', catalog) == 'Unknown method'
+    record = draft_to_record(original, catalog=catalog)
+    assert record['positions'][0]['method'] == 'Secara langsung'
+    reconciled = reconcile_draft_catalog(original, catalog, catalog)
+    assert reconciled.positions[0].method == 'Secara langsung'
+    unknown = replace(original, positions=(replace(position, method='Unknown method'),))
+    with pytest.raises(AuditCatalogError, match='catalog'):
+        reconcile_draft_catalog(unknown, catalog, catalog)
+
+
+def test_merge_live_reload_preserves_local_progress_and_adopts_fresh_rows():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDetail, AuditDocument, AuditDraft, merge_live_reload,
+    )
+
+    paper = 'Kertas Kerja Bea Meterai'
+    return_type = 'SPT PPh Badan Rupiah'
+
+    def position(number, procedure=''):
+        return AuditPosition(
+            paper, return_type, f'EWS_SDT_SD_TOT01_ACC0{number}', procedure=procedure)
+
+    baseline = AuditDraft(
+        case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12', working_papers=(paper,),
+        positions=(position(1, 'Base one'), position(2, 'Base two'),
+                   position(3, 'Base three')),
+        documents_to_borrow=(AuditDocument('Base document'),),
+        detail_rows=(AuditDetail('Base detail', '', ''),))
+    current = replace(
+        baseline,
+        positions=(position(1, 'Local one'), position(2, 'Base two'),
+                   position(4, 'Local add')),
+        documents_to_borrow=(AuditDocument('Local document'),))
+    live = replace(
+        baseline,
+        positions=(position(1, 'Live one'), position(2, 'Live two'),
+                   position(3, 'Live three'), position(5, 'Live add')),
+        documents_to_borrow=(AuditDocument('Live document'),),
+        detail_rows=(AuditDetail('Live detail', '', ''),))
+    merged = merge_live_reload(current, baseline, live)
+    assert [(item.position, item.procedure) for item in merged.positions] == [
+        ('EWS_SDT_SD_TOT01_ACC01', 'Local one'),
+        ('EWS_SDT_SD_TOT01_ACC02', 'Live two'),
+        ('EWS_SDT_SD_TOT01_ACC04', 'Local add'),
+        ('EWS_SDT_SD_TOT01_ACC05', 'Live add'),
+    ]
+    assert merged.documents_to_borrow == (
+        AuditDocument('Local document'), AuditDocument('Live document'))
+    assert merged.detail_rows == (AuditDetail('Live detail', '', ''),)
+
+
+def test_merge_live_reload_preserves_fresh_duplicate_positions_in_order():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import merge_live_reload
+
+    baseline = draft()
+    position = baseline.positions[0]
+    for procedures in (('Fresh one', 'Fresh two'), ('Fresh two', 'Fresh one')):
+        live = replace(baseline, positions=tuple(
+            replace(position, procedure=procedure) for procedure in procedures))
+        merged = merge_live_reload(baseline, baseline, live)
+        assert [item.procedure for item in merged.positions] == list(procedures)
+        edited = replace(
+            baseline, positions=(replace(position, procedure='Local edit'),))
+        merged = merge_live_reload(edited, baseline, live)
+        assert [item.procedure for item in merged.positions] == [
+            'Local edit', *procedures]
+        deleted = replace(baseline, positions=())
+        merged = merge_live_reload(deleted, baseline, live)
+        assert [item.procedure for item in merged.positions] == list(procedures)
+
+
+def test_merge_live_reload_merges_collection_changes_and_refuses_conflicts():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDetail, AuditDraftError, merge_live_reload
+
+    baseline = replace(
+        draft(),
+        documents_to_borrow=(AuditDocument('Base document'),),
+        detail_rows=(AuditDetail('Base purpose', '', 'Base procedure'),),
+    )
+    current = replace(
+        baseline,
+        documents_to_borrow=(AuditDocument('Base document', 'Local remark'),),
+        detail_rows=(AuditDetail('Base purpose', '', 'Local procedure'),),
+    )
+    live = replace(
+        baseline,
+        documents_to_borrow=(
+            AuditDocument('Base document'), AuditDocument('Live document')),
+        detail_rows=(
+            AuditDetail('Base purpose', '', 'Base procedure'),
+            AuditDetail('Live purpose', '', 'Live procedure'),
+        ),
+    )
+    merged = merge_live_reload(current, baseline, live)
+    assert merged.documents_to_borrow == (
+        AuditDocument('Base document', 'Local remark'), AuditDocument('Live document'))
+    assert merged.detail_rows == (
+        AuditDetail('Base purpose', '', 'Local procedure'),
+        AuditDetail('Live purpose', '', 'Live procedure'),
+    )
+
+    conflict = replace(
+        baseline,
+        documents_to_borrow=(AuditDocument('Base document', 'Live remark'),),
+        detail_rows=(AuditDetail('Base purpose', '', 'Live procedure'),),
+    )
+    with pytest.raises(AuditDraftError, match='conflict'):
+        merge_live_reload(current, baseline, conflict)
+
+
+def test_local_draft_store_is_per_case_scope_bound_and_round_trips(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, load_local_draft, local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    assert path.parent == tmp_path / 'audit-program-drafts'
+    assert path.name.startswith('0000000000000000-2025-SYN-A-')
+    assert path != local_draft_path(tmp_path, **{**scope, 'case_number': 'SYN-B'})
+    assert path != local_draft_path(tmp_path, **{**scope, 'year': '2024'})
+    assert path != local_draft_path(tmp_path, **{**scope, 'npwp': '0000000000000001'})
+
+    original = draft()
+    baseline = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='Live baseline'),))
+    save_local_draft(path, original, baseline=baseline, **scope)
+    loaded, loaded_baseline = load_local_draft(path, **scope)
+    assert loaded == original
+    assert loaded_baseline == baseline
+
+    with pytest.raises(AuditDraftError, match='scope'):
+        load_local_draft(path, **{**scope, 'case_number': 'SYN-B'})
+    with pytest.raises(AuditDraftError, match='scope'):
+        save_local_draft(tmp_path / 'bad.json', original, **{**scope, 'npwp': 'bad'})
+
+
+def test_local_draft_store_rejects_corrupt_or_mismatched_wrapper(tmp_path):
+    from spt_desktop.audit_program import (
+        AuditDraftError, load_local_draft, local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{', encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='file'):
+        load_local_draft(path, **scope)
+
+    save_local_draft(path, draft(), **scope)
+    document = json.loads(path.read_text(encoding='utf-8'))
+    document['scope']['case_number'] = 'SYN-B'
+    path.write_text(json.dumps(document), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='scope'):
+        load_local_draft(path, **scope)
+
+
+def test_local_draft_store_baseline_allows_no_positions_and_duplicates(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import load_local_draft, local_draft_path, save_local_draft
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    empty_baseline = replace(original, positions=())
+    save_local_draft(path, original, baseline=empty_baseline, **scope)
+    loaded, loaded_baseline = load_local_draft(path, **scope)
+    assert loaded == original
+    assert loaded_baseline == empty_baseline
+
+    duplicate_baseline = replace(original, positions=(original.positions[0], original.positions[0]))
+    save_local_draft(path, original, baseline=duplicate_baseline, **scope)
+    _loaded, loaded_baseline = load_local_draft(path, **scope)
+    assert loaded_baseline.positions == duplicate_baseline.positions
+
+
+def test_clear_local_draft_marks_unremovable_file_obsolete_and_blocks_replay(
+        tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        clear_local_draft, load_local_draft, local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    save_local_draft(path, draft(), **scope)
+    original_unlink = Path.unlink
+
+    def locked_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_unlink)
+    clear_local_draft(path)
+    assert path.exists()
+    marker = path.with_name(path.name + '.obsolete')
+    assert marker.exists()
+    assert marker.read_text(encoding='utf-8').strip().startswith('obsolete:stat:')
+    assert load_local_draft(path, **scope) is None
+
+    save_local_draft(path, draft(), **scope)
+    loaded, _baseline = load_local_draft(path, **scope)
+    assert loaded == draft()
+
+
+def test_posting_marker_blocks_stale_replay_when_cleanup_and_marker_writes_fail(
+        tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, clear_local_draft, load_local_draft, local_draft_path,
+        mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    save_local_draft(path, draft(), **scope)
+    assert mark_local_draft_posting(path)
+    original_unlink = Path.unlink
+
+    def locked_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_unlink)
+    monkeypatch.setattr('spt_desktop.audit_program._write_local_marker',
+                        lambda *args: False)
+    clear_local_draft(path)
+    assert path.exists()
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
+    assert path.exists()
+
+
+def test_save_refuses_unbound_marker_before_replacing_bytes(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers,
+        local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    save_local_draft(path, original, **scope)
+    marker = _local_obsolete_markers(path)[0]
+    marker.write_text('unbound\n', encoding='utf-8')
+    previous_bytes = path.read_bytes()
+    original_unlink = Path.unlink
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self == marker:
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    updated = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='New save'),))
+    with pytest.raises(AuditDraftError, match='recovery'):
+        save_local_draft(path, updated, **scope)
+    assert path.read_bytes() == previous_bytes
+
+
+@pytest.mark.parametrize('raw_marker', [
+    '', 'unknown', 'pending:', 'obsolete:', 'obsolete:stat:123',
+    'pending:stat:abc:1', 'sha256:abc', 'pending:stat:1:2 extra',
+])
+def test_malformed_marker_preserves_bytes_and_refuses_replay_or_save(
+        tmp_path, raw_marker):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, load_local_draft,
+        local_draft_path, mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    save_local_draft(path, original, **scope)
+    marker = _local_obsolete_markers(path)[0]
+    marker.write_text(raw_marker + '\n', encoding='utf-8')
+    previous_bytes = path.read_bytes()
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
+    assert path.read_bytes() == previous_bytes
+    updated = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='Refused save'),))
+    with pytest.raises(AuditDraftError, match='recovery'):
+        save_local_draft(path, updated, **scope)
+    assert path.read_bytes() == previous_bytes
+    assert marker.exists()
+    assert not mark_local_draft_posting(path)
+    assert path.read_bytes() == previous_bytes
+    assert marker.exists()
+
+
+def test_save_refuses_pending_marker_and_retains_original_bytes(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, load_local_draft,
+        local_draft_path, mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    save_local_draft(path, original, **scope)
+    assert mark_local_draft_posting(path)
+    markers = _local_obsolete_markers(path)
+    previous_bytes = path.read_bytes()
+    updated = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='Blocked by pending'),))
+    with pytest.raises(AuditDraftError, match='recovery'):
+        save_local_draft(path, updated, **scope)
+    assert path.read_bytes() == previous_bytes
+    assert all(marker.exists() for marker in markers)
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
+
+
+def test_pending_marker_blocks_load_save_and_posting_after_mtime_change(tmp_path):
+    import os
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, load_local_draft,
+        local_draft_path, mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    save_local_draft(path, original, **scope)
+    assert mark_local_draft_posting(path)
+    markers = _local_obsolete_markers(path)
+    previous_bytes = path.read_bytes()
+    stat = path.stat()
+    os.utime(path, (stat.st_atime + 10, stat.st_mtime + 10))
+    assert path.read_bytes() == previous_bytes
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
+    updated = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='Mtime change save'),))
+    with pytest.raises(AuditDraftError, match='recovery'):
+        save_local_draft(path, updated, **scope)
+    assert not mark_local_draft_posting(path)
+    assert path.read_bytes() == previous_bytes
+    assert all(marker.exists() for marker in markers)
+
+
+def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        _local_obsolete_markers, clear_local_draft, load_local_draft,
+        local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    old = draft()
+    save_local_draft(path, old, **scope)
+    markers = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+
+    def locked_path_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
+    clear_local_draft(path)
+    assert all(marker.exists() for marker in markers)
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self in markers:
+            raise PermissionError('locked marker')
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    updated = replace(old, positions=(
+        replace(old.positions[0], procedure='New acknowledged save'),))
+    save_local_draft(path, updated, **scope)
+    loaded, _baseline = load_local_draft(path, **scope)
+    assert loaded == updated
+
+
+def test_posting_writes_pending_to_free_fallback_while_preserving_obsolete_marker(
+        tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, clear_local_draft,
+        load_local_draft, local_draft_path, mark_local_draft_posting,
+        save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    old = draft()
+    save_local_draft(path, old, **scope)
+    primary, fallback = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+
+    def locked_path_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
+    clear_local_draft(path)
+    assert primary.exists() and fallback.exists()
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
+    fallback.unlink()
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self == primary:
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    updated = replace(old, positions=(
+        replace(old.positions[0], procedure='New saved B'),))
+    save_local_draft(path, updated, **scope)
+    assert primary.exists() and not fallback.exists()
+    previous_bytes = path.read_bytes()
+    assert mark_local_draft_posting(path)
+    assert primary.read_text(encoding='utf-8').strip().startswith('obsolete:')
+    assert fallback.read_text(encoding='utf-8').strip().startswith('pending:')
+    assert path.read_bytes() == previous_bytes
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
+    assert path.read_bytes() == previous_bytes
+
+
+def test_posting_refuses_when_both_marker_slots_hold_obsolete_markers(
+        tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        _local_obsolete_markers, clear_local_draft, local_draft_path,
+        mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    old = draft()
+    save_local_draft(path, old, **scope)
+    markers = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+
+    def locked_path_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
+    clear_local_draft(path)
+    assert all(marker.exists() for marker in markers)
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self in markers:
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    updated = replace(old, positions=(
+        replace(old.positions[0], procedure='Blocked pending save'),))
+    save_local_draft(path, updated, **scope)
+    assert all(marker.exists() for marker in markers)
+    previous_bytes = path.read_bytes()
+    assert not mark_local_draft_posting(path)
+    assert path.read_bytes() == previous_bytes
+    assert all(marker.read_text(encoding='utf-8').strip().startswith('obsolete:')
+               for marker in markers)
+
+
+def test_denied_replacement_keeps_obsolete_markers_protecting_previous_generation(
+        tmp_path, monkeypatch):
+    from dataclasses import replace
+    import os
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        _local_obsolete_markers, clear_local_draft, load_local_draft,
+        local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    old = draft()
+    save_local_draft(path, old, **scope)
+    markers = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+
+    def locked_path_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
+    clear_local_draft(path)
+    assert all(marker.exists() for marker in markers)
+    previous_bytes = path.read_bytes()
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
+    original_replace = os.replace
+
+    def denied_replace(_source, destination):
+        if Path(destination) == path:
+            raise PermissionError('denied replacement')
+        return original_replace(_source, destination)
+
+    monkeypatch.setattr(os, 'replace', denied_replace)
+    updated = replace(old, positions=(
+        replace(old.positions[0], procedure='Uncommitted save'),))
+    with pytest.raises(PermissionError, match='denied replacement'):
+        save_local_draft(path, updated, **scope)
+    assert path.read_bytes() == previous_bytes
+    assert all(marker.exists() for marker in markers)
+    assert load_local_draft(path, **scope) is None

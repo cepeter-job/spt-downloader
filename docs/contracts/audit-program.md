@@ -495,7 +495,17 @@ draft field stays only for local draft/template compatibility and is never
 overlaid. The former **Catatan Lampiran** text input is not displayed either;
 the legacy `attachments` draft field stays only for local draft/template
 compatibility and is never overlaid. The row dialog presents **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
-**Prosedur Audit** with **Simpan** and **Atur Ulang**; a row requires a
+**Prosedur Audit** with **Simpan** and **Atur Ulang**; **Prosedur Audit** uses
+a multi-line text box with a 120 px minimum height, matching the position
+procedure input. The Qt Audit Program window is resizable and supports
+maximize; it has no redundant footer **Tutup** button because the window close
+control remains available, and **Posting KKP ke Coretax** occupies the
+bottom-right footer position. The top action area uses two rows: **Muat Data
+Live Coretax** spans both rows on the left and is highlighted green on first
+open until its first click, **Sync Data Coretax** and **Simpan Draft Lokal**
+occupy the middle column, and **Simpan Template** / **Load Template** are
+stacked top-to-bottom on the right. The method editor is a catalog choice list, not
+free text. A row requires a
 non-empty activity purpose, technique choices use the multi-select catalog list
 (stored as semicolon-separated draft text and mapped back to stable codes in the
 payload), and the procedure is optional. Live Detail Tujuan rows decode into
@@ -668,7 +678,7 @@ state. Only **Sync Data Coretax** (plus **Muat Data Live Coretax** and
 **Hentikan Proses** while busy) is enabled until the reviewed reference read
 refreshes the catalog; all editing, template, row/document, upload,
 local-save and posting actions stay disabled, and a successful sync exits
-mapping recovery so the operator must run **Muat Data Live Coretax** again.
+mapping recovery and automatically reloads the live form before editing resumes.
 If the refreshed catalog conflicts with the preserved draft, the explicit
 catalog-recovery state below applies. Any provenance invalidation (template
 load, changed case link, failed sync recovery, uncertain write, mapping refusal
@@ -743,7 +753,27 @@ reloads the workspace catalog only after that verified completion. It
 reconciles the active draft, position rows and baseline by stable catalog code,
 so reordered entries or renamed captions preserve the selected working papers
 and profile; the working-paper listbox is rebuilt from the active catalog before
-selection so renamed or reordered entries keep their stable-code selection. A
+selection so renamed or reordered entries keep their stable-code selection. The
+successful sync then automatically runs the live form read again using the same
+case link. When the editor already held a committed live draft, the fresh live
+data becomes the new stale-write baseline and local progress is merged onto it:
+locally edited or added positions are preserved, locally deleted positions stay
+deleted, untouched positions take all fresh live rows including duplicate keys
+retained for operator repair, edited or deleted local position groups with
+changed fresh cardinality retain all fresh rows for explicit repair, while a
+local deletion stays deleted when the live group keeps the same cardinality even
+if its captions or procedures changed, new live
+rows are appended, independent
+borrow-document and Detail Tujuan local/live changes merge while conflicting
+edits are refused without adopting the fresh live digest, and locked header
+fields come from the live record while an edited purpose is preserved. A merge
+conflict retains the local edits and previous attachments, clears loaded
+provenance, and keeps posting and upload disabled until a verified live reload.
+Staged Lampiran
+deletions are kept only when the exact row identity remains in the fresh live
+attachments. A reload after mapping recovery has no prior live provenance, so it
+just commits the fresh live draft. A failed, cancelled, or stopped automatic
+reload keeps the reconciled draft and previous provenance. A
 successful refresh whose catalog removes a code used by the active draft is
 refused explicitly and adopts the new workspace catalog as the active catalog,
 without dropping the previous draft. It invalidates loaded provenance and
@@ -756,7 +786,9 @@ stays intact until a matched successful live-load terminal commits the
 replacement; a failed, rejected or stopped load keeps the previous draft and
 recovery state. Caption reconciliation refuses any value not identified by the
 bound old catalog, even when that text appears in the new catalog under another
-code. The normal document-version default is selected by the `Normal` code and
+code; the reviewed bundled method caption `Langsung` maps by its stable
+`AUDIT_METHODS_01` code to the synced caption (`Secara langsung`) when that code
+is active. The normal document-version default is selected by the `Normal` code and
 the purpose default by the `COMPLIANCE` code, not by server order. Catalog
 expiry is compared timezone-aware: a `ValidTo` ending in `Z` is UTC, an
 explicit offset is kept, and a naive stamp is read as Coretax server-local
@@ -780,9 +812,12 @@ reviewed default captions. Catalog-aware validation and payload mapping use the
 active catalog captions while retaining the structural code maps. A live-load
 or posting refusal for an unmapped reference code reports that the local
 catalog is behind and tells the operator to run **Sync Data Coretax** first.
+Payload mapping also resolves the reviewed bundled method caption `Langsung` by
+its stable `AUDIT_METHODS_01` code when the active catalog renamed that code;
+unknown method text still refuses with the fixed `mapping` reason.
 After a live-load mapping refusal, **Sync Data Coretax** is available as the
-read-only recovery action; after a successful refresh the operator runs
-**Muat Data Live Coretax** again.
+read-only recovery action; a successful refresh automatically reloads the live
+form.
 The exact
 live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and
@@ -827,7 +862,48 @@ staged load, read-only catalog recovery, private Lampiran consent, and the
 do-not-reupload message after an uncertain upload.
 
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
-Coretax** after explicit confirmation. Synthetic tests cover form-load and
+Coretax** after explicit confirmation. In Qt, **Simpan Draft Lokal** validates
+the draft, writes it atomically to a per-case recovery file in the local AppData
+`SPTDownloader` workspace without asking for a file name or path, and shows the
+`Simpan Draft Berhasil` popup. The recovery path is
+`audit-program-drafts/<npwp>-<year>-<sanitized_case>-<sha256[:16]>.json`; its
+`spt-audit-program-local-draft` version 1 wrapper stores the expected
+`npwp`/`year`/`case_number` scope, the current draft and the committed live
+baseline. Opening the Qt Audit Program window automatically loads the saved
+recovery draft for that scope into the editor and keeps it as pending recovery
+progress. A corrupt wrapper or a scope mismatch is refused with the fixed
+recovery error and the editor starts from fresh prefill without restoring that
+file. Before merging, the embedded case URL of the saved draft and of any saved
+baseline must match the verified live case; a mismatch is refused without
+consuming the recovery file or enabling posting. The next successful live load
+for the same scope merges the saved draft and its saved live baseline onto fresh
+Coretax data using the live-reload merge rules, then clears the pending recovery
+progress and makes the fresh live draft the new baseline. Loading a template
+clears pending recovery progress. A failed, cancelled or stopped live load keeps
+it. A confirmed posting that reaches `COMPLETE` clears pending recovery progress,
+removes the per-case recovery file, and shows the info popup **Audit Program
+Berhasil Disimpan di Coretax, Silahkan Lanjutkan di Coretax** when the window is
+not closing. Before a posting dispatch,
+generation-bound markers are persisted beside the draft and in a workspace-root
+fallback, recording a `pending` or confirmed `obsolete` state for the saved
+file generation. Uncertain outcomes (`PARTIAL`, `ERROR`, confirmed or late
+cancellation, and interrupted posting) retain the pending draft and its markers
+for explicit reconciliation without automatic replay or retry. A valid pending
+marker blocks load, save and a new posting regardless of the file's current
+mtime generation, preserving its bytes and markers until reconciled; posting
+also refuses malformed markers and preserves existing valid obsolete markers.
+When a valid obsolete marker occupies one slot, posting writes pending
+protection for the current saved draft generation to the free slot; it refuses
+dispatch before starting when no slot can persist that pending marker.
+Markers are validated in full; empty, unknown or malformed markers fail closed
+with the fixed recovery error and preserve bytes without automatic deletion or
+replay. Only known no-write outcomes clear the pending marker (and only that
+pending marker) while keeping the recovery file and any obsolete marker. A
+confirmed complete post requires the obsolete
+marker state before stale drafts can be discarded; a later acknowledged save
+may replace an obsolete marker bound to an older generation, while an unbound
+marker refuses a new save before replacing bytes. **Simpan Template** still asks
+for a JSON file destination. Legacy Tk keeps its file picker. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, linked Pos-pos/Program Uraian rows, readable Pos SPT and
 borrow-document catalog choices, removed bulk/CSV/separate-Detail-tab controls,

@@ -6,22 +6,26 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
-    QLineEdit, QListWidget, QMessageBox, QStackedWidget, QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QMessageBox, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .audit_program import (
     AuditDetail, AuditDocument, AuditDraft, AuditDraftError, AuditPosition, borrow_document_label,
-    borrow_document_options, catalog_digest, draft_to_record, duplicate_position_key, load_packet_draft,
-    load_packet_lampirans, load_template, next_free_position, position_choice_options, position_label,
-    reconcile_draft_catalog, resolve_borrow_document, resolve_position_value, save_draft, save_template,
-    validate_case_url, validate_detail, validate_document, validate_draft, validate_position,
-    validate_return_type, validate_template, working_paper_spec,
+    borrow_document_options, catalog_digest, clear_local_draft, draft_to_record,
+    clear_local_draft_pending_markers, duplicate_position_key, load_local_draft, load_packet_draft,
+    load_packet_lampirans, load_template, local_draft_path, mark_local_draft_posting,
+    merge_live_reload, next_free_position, position_choice_options, position_label,
+    reconcile_draft_catalog, resolve_borrow_document, resolve_position_value,
+    save_local_draft, save_template, validate_case_url, validate_detail, validate_document,
+    validate_draft, validate_position, validate_return_type, validate_template,
+    working_paper_spec,
 )
 from .audit_program_api import AuditProgramRefused, valid_upload_fields
 from .audit_program_catalog import AuditCatalogError
 from .audit_program_review import post_confirmation_text, upload_confirmation_text
 from .audit_program_state import AuditProgramEditorState, Phase
 from .kkp_plan import preview_digest
+from .paths import workspace_root
 from .qt_audit_forms import AuditFormDialog, AuditUploadForm, add_field, combo, set_choices
 from .qt_interactions import RowPickerDialog, _TableModel, _table
 from .qt_workspace import action_button, plain_label
@@ -36,24 +40,52 @@ _STOP_TEXT = {
 }
 _ERRORS = frozenset({
     'case', 'version', 'purpose', 'period', 'papers', 'position', 'code', 'position_format',
-    'mapping', 'duplicate', 'document', 'detail', 'size', 'text', 'uraian',
+    'mapping', 'duplicate', 'document', 'detail', 'size', 'text', 'uraian', 'conflict',
+    'recovery',
 })
+_LOAD_HIGHLIGHT_STYLE = (
+    'QPushButton { background-color: #166044; color: #ffffff; '
+    'border: 1px solid #166044; border-radius: 4px; padding: 5px 9px; font-weight: bold; }'
+    'QPushButton:hover { background-color: #114c36; }'
+    'QPushButton:pressed { background-color: #0e3b2a; }'
+    'QPushButton:disabled { background-color: #477562; color: #ffffff; border-color: #477562; }'
+)
+
+
+def _merge_live_progress(current, baseline, live, catalog):
+    if current is None or current.case_url != live.case_url:
+        raise AuditDraftError('case')
+    if baseline is not None and baseline.case_url != live.case_url:
+        raise AuditDraftError('case')
+    if baseline is None:
+        baseline = replace(
+            current, purpose='', positions=(), business_process='',
+            documents_to_borrow=(), attachments=(), detail_rows=())
+    return merge_live_reload(current, baseline, live, catalog)
 
 
 class _AuditLayout:
-    def __init__(self, parent, scope, catalog_loader, resolve_case, start, stop):
+    def __init__(self, parent, scope, catalog_loader, resolve_case, start, stop, *, workspace=None):
         super().__init__(parent)
         self.setWindowTitle(copy_text('tools.audit_program'))
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.resize(1060, 720)
         self._catalog_loader = catalog_loader
         self._catalog = self._draft_catalog = catalog_loader()
         self.scope = scope
         self._resolve_case, self._start, self._stop = resolve_case, start, stop
+        self.workspace = Path(workspace) if workspace is not None else workspace_root()
+        self.local_draft_path = local_draft_path(
+            self.workspace, npwp=scope.npwp, year=scope.year,
+            case_number=scope.case_number)
         self._state = AuditProgramEditorState()
         self._provenance = None
         self._staged = None
         self._load_case_url = None
         self._mapping_case_url = None
+        self._pending_sync_reload = None
+        self._recovery_progress = None
+        self._live_baseline = None
         self._load_period_mismatch = False
         self._post = None
         self._upload = None
@@ -65,23 +97,60 @@ class _AuditLayout:
         self.close_workspace = False
         self.buttons, self._tables, self._row_buttons = {}, {}, {}
         self._build()
+        restored, recovery_error = self._restore_or_init_draft(scope)
+        self._apply_state()
+        if restored is not None:
+            self.status.setText(copy_text('audit_program.local_recovered'))
+        elif recovery_error:
+            self.status.setText(copy_text('audit_program.error.recovery'))
+
+    def _restore_or_init_draft(self, scope):
+        recovery_error = False
+        try:
+            restored = load_local_draft(
+                self.local_draft_path, **self._local_scope(), catalog=self._catalog)
+        except AuditDraftError:
+            restored = None
+            recovery_error = True
+        except OSError:
+            restored = None
+            recovery_error = True
+        if restored is not None:
+            draft, baseline = restored
+            self._recovery_progress = (draft, baseline)
+            self._live_baseline = baseline
+            self._populate(draft)
+            return restored, False
         self._populate(AuditDraft(
             document_version=self._catalog['document_versions']['Normal'],
             purpose=self._catalog['audit_purposes']['COMPLIANCE'],
             period_start=f'{scope.year}-01', period_end=f'{scope.year}-12',
             working_papers=tuple(self._catalog['working_papers'].values()),
         ))
-        self._apply_state()
+        return None, recovery_error
+
+    def _local_scope(self):
+        return {
+            'npwp': self.scope.npwp,
+            'year': self.scope.year,
+            'case_number': self.scope.case_number,
+        }
 
     def _build(self):
         layout = QVBoxLayout(self)
         actions = QGridLayout()
-        for index, (name, key, action) in enumerate((
-                ('load', 'load_live', self._load_live), ('sync', 'sync_catalog', self._sync),
-                ('template', 'save_template', lambda: self._save(template=True)),
-                ('load_template', 'load_template', self._load_template),
-                ('save', 'save', lambda: self._save(template=False)), ('post', 'post_coretax', self._post_live))):
-            actions.addWidget(self._button(name, f'audit_program.{key}', action), index // 3, index % 3)
+        for name, key, action, row, column, row_span in (
+                ('load', 'load_live', self._load_live, 0, 0, 2),
+                ('sync', 'sync_catalog', self._sync, 0, 1, 1),
+                ('template', 'save_template', lambda: self._save(template=True), 0, 2, 1),
+                ('load_template', 'load_template', self._load_template, 1, 2, 1),
+                ('save', 'save', lambda: self._save(template=False), 1, 1, 1)):
+            button = self._button(name, f'audit_program.{key}', action)
+            if name == 'load':
+                button.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+                button.setStyleSheet(_LOAD_HIGHLIGHT_STYLE)
+            actions.addWidget(button, row, column, row_span, 1)
         layout.addLayout(actions)
 
         content = QHBoxLayout()
@@ -137,9 +206,7 @@ class _AuditLayout:
         footer = QHBoxLayout()
         footer.addWidget(self._button('stop', 'action.stop', self._stop))
         footer.addStretch()
-        self.close_button = action_button('tools.close', self.reject)
-        self.close_button.setDefault(True)
-        footer.addWidget(self.close_button)
+        footer.addWidget(self._button('post', 'audit_program.post_coretax', self._post_live))
         layout.addLayout(footer)
 
     def _page(self, name):
@@ -172,6 +239,9 @@ class _AuditLayout:
         button = self.buttons[name] = action_button(key, action)
         button.setAutoDefault(False)
         return button
+
+    def _clear_load_highlight(self):
+        self.buttons['load'].setStyleSheet('')
 
     def _table_page(self, layout, name, section, headings, actions):
         model = _TableModel(headings, [], self)
@@ -386,7 +456,7 @@ class _AuditRowEditors:
         dialog = AuditFormDialog(self, 'audit_program.edit_uraian', 'audit_program.apply_position')
         dialog.add('objective', 'audit_program.field.objective', item.objective)
         dialog.add('method', 'audit_program.field.method', item.method,
-                   options=tuple(self._catalog['methods'].values()), editable=True)
+                   options=tuple(self._catalog['methods'].values()))
         dialog.add_techniques('audit_program.field.technique', self._catalog, item.technique)
         dialog.add('procedure', 'audit_program.field.procedure', item.procedure, multiline=True)
         dialog.add('assignee', 'audit_program.field.assignee', item.assignee)
@@ -436,12 +506,13 @@ class _AuditRowEditors:
         dialog = AuditFormDialog(self, 'audit_program.detail.title', 'audit_program.detail.save')
         purpose = dialog.add('purpose', 'audit_program.detail.purpose', item.purpose)
         techniques = dialog.add_techniques('audit_program.detail.technique', self._catalog, item.technique)
-        procedure = dialog.add('procedure', 'audit_program.detail.procedure', item.procedure)
+        procedure = dialog.add('procedure', 'audit_program.detail.procedure', item.procedure,
+                               multiline=True)
         picked = tuple(index for index in range(techniques.count()) if techniques.item(index).isSelected())
 
         def reset():
             purpose.setText(item.purpose)
-            procedure.setText(item.procedure)
+            procedure.setPlainText(item.procedure)
             techniques.clearSelection()
             for row in picked:
                 techniques.item(row).setSelected(True)
@@ -476,23 +547,46 @@ class _AuditLocalDraft:
         try:
             if template:
                 validate_template(draft, catalog=catalog)
+                path, _ = QFileDialog.getSaveFileName(
+                    self, copy_text('audit_program.save_template'),
+                    'audit-program-template.json', copy_text('audit_program.filetype') + ' (*.json)')
+                if not path:
+                    return
+                if not Path(path).suffix:
+                    path += '.json'
+                save_template(Path(path), draft, catalog=catalog)
             else:
                 validate_draft(draft, catalog=catalog)
-            title = 'audit_program.save_template' if template else 'audit_program.save_local'
-            default = 'audit-program-template.json' if template else 'audit-program.json'
-            path, _ = QFileDialog.getSaveFileName(
-                self, copy_text(title), default, copy_text('audit_program.filetype') + ' (*.json)')
-            if not path:
-                return
-            if not Path(path).suffix:
-                path += '.json'
-            save = save_template if template else save_draft
-            save(Path(path), draft, catalog=catalog)
-        except (OSError, ValueError) as error:
+                baseline = (self._live_baseline if self._live_baseline is not None
+                            else self._baseline)
+                save_local_draft(
+                    self.local_draft_path, draft, baseline=baseline,
+                    catalog=catalog, **self._local_scope())
+        except AuditDraftError as error:
             self._set_error(error, 'audit_program.error.save')
             return
+        except OSError:
+            self.status.setText(copy_text('audit_program.error.save'))
+            return
+        if not template and (self._recovery_progress is not None
+                             or not self._state.live_loaded):
+            self._recovery_progress = (draft, baseline)
         self._baseline = draft
         self.status.setText(copy_text('audit_program.template_saved' if template else 'audit_program.saved'))
+        if not template:
+            prompt = self.prompt = QMessageBox(
+                QMessageBox.Icon.Information, copy_text('audit_program.save_local'),
+                copy_text('audit_program.save_success_popup'), QMessageBox.StandardButton.Ok, self)
+            prompt.finished.connect(self._dismiss_prompt)
+            prompt.open()
+
+    def _show_post_success_popup(self):
+        self._dismiss_prompt()
+        prompt = self.prompt = QMessageBox(
+            QMessageBox.Icon.Information, copy_text('audit_program.post_coretax'),
+            copy_text('audit_program.post_success_popup'), QMessageBox.StandardButton.Ok, self)
+        prompt.finished.connect(self._dismiss_prompt)
+        prompt.open()
 
     def _load_template(self):
         if not self._state.action_allowed('load_template'):
@@ -503,12 +597,17 @@ class _AuditLocalDraft:
             return
         try:
             draft = load_template(Path(path), catalog=self._catalog)
-        except (OSError, ValueError) as error:
+        except AuditDraftError as error:
             self._set_error(error, 'audit_program.error.template_load')
+            return
+        except OSError:
+            self.status.setText(copy_text('audit_program.error.template_load'))
             return
 
         def apply():
             self._invalidate_loaded()
+            self._recovery_progress = None
+            self._live_baseline = None
             self._populate(replace(draft, case_url=self._draft.case_url))
             self.status.setText(copy_text('audit_program.template_loaded'))
 
@@ -563,6 +662,7 @@ class _AuditLiveLoad:
     def _load_live(self):
         if not self._state.action_allowed('load_live') or self._selecting_case:
             return
+        self._clear_load_highlight()
         if self._provenance is not None:
             self.apply_case_selection({'url': self._provenance[0]})
         else:
@@ -578,14 +678,14 @@ class _AuditLiveLoad:
             return
         self._before_discard(lambda: self._start_load(url), for_load=True)
 
-    def _start_load(self, url):
-        if self._start(url, 'audit_program.loading'):
+    def _start_load(self, url, message='audit_program.loading'):
+        if self._start(url, message):
             if url != self._draft.case_url:
                 self._attachment_label = ''
                 self._invalidate_loaded()
             self._load_case_url = url
             self._staged = None
-            self._begin(Phase.LOADING, 'audit_program.loading')
+            self._begin(Phase.LOADING, message)
         else:
             self.status.setText(copy_text('audit_program.error.start'))
 
@@ -598,17 +698,28 @@ class _AuditLiveLoad:
         else:
             self.status.setText(copy_text('audit_program.error.sync_start'))
 
-    def _finish_sync(self):
+    def _finish_sync(self, *, closing=False):
         prior = self._draft_catalog
+        had_live = self._state.live_loaded and self._provenance is not None
+        url = self._mapping_case_url or self._draft.case_url
         try:
             entries = self._catalog_loader()
             reconcile_draft_catalog(AuditDraft(document_version='', purpose=''), prior, entries)
         except (OSError, ValueError):
             self.status.setText(copy_text('audit_program.error.catalog'))
             return
+        recovery = self._recovery_progress
+        rec_draft = rec_baseline = None
         try:
             current = reconcile_draft_catalog(self._snapshot(), prior, entries)
             baseline = reconcile_draft_catalog(self._baseline, prior, entries)
+            live_baseline = (reconcile_draft_catalog(self._live_baseline, prior, entries)
+                             if self._live_baseline is not None else None)
+            if recovery is not None:
+                rec_draft, rec_baseline = recovery
+                rec_draft = reconcile_draft_catalog(rec_draft, prior, entries)
+                rec_baseline = (reconcile_draft_catalog(rec_baseline, prior, entries)
+                                if rec_baseline is not None else None)
         except AuditCatalogError:
             self._invalidate_loaded()
             self._catalog = entries
@@ -621,7 +732,24 @@ class _AuditLiveLoad:
         self._mapping_case_url = None
         self._populate(current)
         self._baseline = baseline
-        self.status.setText(copy_text('audit_program.sync_complete'))
+        self._live_baseline = live_baseline
+        if recovery is not None:
+            self._recovery_progress = (rec_draft, rec_baseline)
+        if closing or not url:
+            self.status.setText(copy_text('audit_program.sync_complete'))
+            return
+        has_progress = had_live or recovery is not None
+        merge_baseline = (rec_baseline if recovery is not None
+                          else live_baseline if live_baseline is not None else baseline)
+        self._pending_sync_reload = (
+            url, current if has_progress else None,
+            merge_baseline if has_progress else None)
+        self._start_load(url, 'audit_program.sync_reload_loading')
+        if self._state.phase is not Phase.LOADING:
+            self._pending_sync_reload = None
+        else:
+            self.status.setText(copy_text('audit_program.sync_reload_loading'))
+            self._apply_state()
 
     def _begin(self, phase, key):
         start = {
@@ -665,7 +793,11 @@ class _AuditLiveWrite:
         if draft.case_url != case_url:
             self._invalidate_loaded()
             return
+        if not mark_local_draft_posting(self.local_draft_path):
+            self.status.setText(copy_text('audit_program.error.post_start'))
+            return
         if not self._start(case_url, 'audit_program.post_loading', save=True, digest=digest, overlay=overlay):
+            clear_local_draft_pending_markers(self.local_draft_path)
             self.status.setText(copy_text('audit_program.error.post_start'))
             return
         self._post = draft
@@ -769,6 +901,10 @@ class _AuditLiveWrite:
 
 class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocalDraft,
                          _AuditLiveLoad, _AuditLiveWrite, QDialog):
+    @property
+    def _live_loaded(self):
+        return self._state.live_loaded
+
     def update_job(self, event, message, *, closing=False):
         if event['type'] != 'terminal':
             if not (self._stopping or self._load_period_mismatch):
@@ -782,15 +918,16 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         if phase is Phase.LOADING:
             self._finish_load(status, code, closing=closing)
         elif phase is Phase.SYNCING and status == 'COMPLETE':
-            self._finish_sync()
+            self._finish_sync(closing=closing)
         elif phase in (Phase.POSTING, Phase.UPLOADING):
-            self._finish_write(phase, status, code)
+            self._finish_write(phase, status, code, closing=closing)
         self._stopping = self._write_confirmed = False
         self._apply_state()
 
     def _finish_load(self, status, code, *, closing):
         staged, self._staged = self._staged, None
         url, self._load_case_url = self._load_case_url, None
+        pending, self._pending_sync_reload = self._pending_sync_reload, None
         mismatch, self._load_period_mismatch = self._load_period_mismatch, False
         if mismatch:
             if not self._stopping:
@@ -805,31 +942,84 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         if staged is None or self._stopping:
             self.status.setText(copy_text('audit_program.error.commit'))
             return
-        draft, digest, overlay, self._live_attachments = staged
+        draft, digest, overlay, live_attachments = staged
         if not draft.working_papers:
             draft = replace(draft, working_papers=tuple(self._catalog['working_papers'].values()))
+        self._commit_loaded_draft(
+            draft, digest, overlay, live_attachments, url, pending, closing)
+
+    def _load_progress(self, live_draft, url, pending):
+        auto_reload = (
+            pending is not None and url is not None and pending[0] == live_draft.case_url)
+        if auto_reload:
+            if pending[1] is None:
+                return live_draft, True, False
+            merged = _merge_live_progress(pending[1], pending[2], live_draft, self._catalog)
+            return merged, True, False
+        recovery = self._recovery_progress
+        if recovery is None:
+            return live_draft, False, False
+        merged = _merge_live_progress(recovery[0], recovery[1], live_draft, self._catalog)
+        return merged, False, True
+
+    def _set_loaded_status(self, auto_reload, recovered):
+        if auto_reload:
+            key = 'audit_program.sync_reloaded'
+        elif recovered:
+            key = 'audit_program.recovered_loaded'
+        else:
+            key = 'audit_program.loaded_live'
+        self.status.setText(copy_text(key))
+
+    def _commit_loaded_draft(self, draft, digest, overlay, live_attachments, url, pending, closing):
+        live_draft = draft
+        try:
+            draft, auto_reload, recovered = self._load_progress(live_draft, url, pending)
+        except AuditDraftError as error:
+            self._state.set_live_loaded(False)
+            self._provenance = None
+            self._set_error(error, 'audit_program.error.load')
+            return
+        self._live_attachments = live_attachments
+        prior_deletions = list(self._deletions)
         self._draft_catalog = self._catalog
-        self._deletions.clear()
+        if auto_reload:
+            self._deletions[:] = [row for row in prior_deletions
+                                  if row in self._live_attachments]
+        else:
+            self._deletions.clear()
         self._state.exit_recovery()
         self._state.exit_mapping_recovery()
         self._mapping_case_url = None
         self._state.set_live_loaded(True)
         self._provenance = draft.case_url, digest, overlay
         self._populate(draft)
-        self.status.setText(copy_text('audit_program.loaded_live'))
-        if not closing:
+        self._baseline = live_draft
+        self._live_baseline = live_draft
+        self._recovery_progress = None
+        self._set_loaded_status(auto_reload, recovered)
+        if not closing and not auto_reload and not recovered:
             prompt = self.prompt = QMessageBox(
                 QMessageBox.Icon.Information, copy_text('audit_program.load_live'),
                 copy_text('audit_program.load_success_popup'), QMessageBox.StandardButton.Ok, self)
             prompt.finished.connect(self._dismiss_prompt)
             prompt.open()
 
-    def _finish_write(self, phase, status, code):
+    def _finish_write(self, phase, status, code, *, closing=False):
+        if phase is Phase.POSTING and (
+                status == 'BLOCKED'
+                or (status == 'CANCELLED' and not self._write_confirmed)):
+            clear_local_draft_pending_markers(self.local_draft_path)
         if status == 'COMPLETE' and phase is Phase.POSTING:
             self._baseline = self._post
+            self._live_baseline = self._post
+            self._recovery_progress = None
             self._live_attachments = self._visible_attachments
             self._deletions.clear()
             self._show_rows()
+            clear_local_draft(self.local_draft_path)
+            if not closing:
+                self._show_post_success_popup()
         elif (status in ('COMPLETE', 'PARTIAL', 'ERROR')
               or (status == 'CANCELLED' and self._write_confirmed)
               or (status == 'BLOCKED' and (code in ('audit_program.post_stale', 'audit_program.upload_stale')
