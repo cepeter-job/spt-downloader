@@ -38,8 +38,15 @@ def _strip_universal_font_size(stylesheet: str) -> str:
     start = stylesheet.index('* {')
     end = stylesheet.index('}', start)
     block = stylesheet[start:end]
-    stripped = re.sub(r'\s*font-size:[^;]+;', '', block, count=1)
-    return stylesheet[:start] + stripped + stylesheet[end:]
+    declaration = block.find('font-size:')
+    if declaration != -1:
+        semicolon = block.find(';', declaration)
+        if semicolon != -1:
+            leading = declaration
+            while leading > 0 and block[leading - 1].isspace():
+                leading -= 1
+            block = block[:leading] + block[semicolon + 1:]
+    return stylesheet[:start] + block + stylesheet[end:]
 
 
 def _strip_fixed_heights_and_transforms(stylesheet: str) -> str:
