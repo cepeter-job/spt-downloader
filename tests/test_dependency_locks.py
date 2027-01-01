@@ -105,11 +105,13 @@ def test_lock_updater_cli_has_no_executable_override(locks):
 
 def test_desktop_qt_lock_pins_the_gui_only_theme_stack():
     root = Path(__file__).resolve().parents[1]
-    lock = (root / 'locks' / 'desktop-qt-windows.txt').read_text(encoding='utf-8')
-    lines = lock.splitlines()
+    lines = (root / 'locks' / 'desktop-qt-windows.txt').read_text(encoding='utf-8').splitlines()
     for pin in ('pyside6-essentials==6.12.1', 'shiboken6==6.12.1', 'qt-material==2.17',
                 'jinja2==3.1.6', 'markupsafe==3.0.4'):
-        index = lines.index(pin)
-        assert lines[index + 1].strip().startswith('--hash=sha256:')
+        # Lock lines continue on the next line via a trailing backslash, so match
+        # the pin as the first token rather than the whole line.
+        match = [line for line in lines if line.split(' ')[0] == pin]
+        assert match, pin
+        assert lines[lines.index(match[0]) + 1].strip().startswith('--hash=sha256:')
     runtime = (root / 'locks' / 'runtime.txt').read_text(encoding='utf-8')
     assert not any(name in runtime for name in ('qt-material', 'jinja2', 'markupsafe'))
