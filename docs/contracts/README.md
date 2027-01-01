@@ -16,7 +16,8 @@ verify current code, tests and the reviewed decision before widening a boundary.
 | Accounting/MPN scope, UI binding, catalogs, pagination or physical proof | [MPN](mpn.md) and [MPN diagnostics](diagnostics.md#issue-143-diagnostics-boundary) |
 | Excel form slots, footers, compact layouts or unresolved mapping | [Mapping](mapping.md) and [workbook grouping and verification](output.md) |
 | Financial PDFs, CLI/desktop publication, rollback or held checkpoint migration | [Output, PDFs and recovery](output.md), [publication recovery](../pemulihan-publikasi.md) |
-| Desktop copy, Qt workspace, selection or consent | [Coretax workspace](desktop.md#coretax-workspace), [selection and consent](desktop.md#selection-and-consent) |
+| Qt workspace, selection or consent | [Coretax workspace](desktop.md#coretax-workspace), [selection and consent](desktop.md#selection-and-consent) |
+| Desktop copy, XML validation or frozen copy | [Change and merge discipline](verification.md#change-and-merge-discipline) |
 | Desktop subprocess, worker isolation or bootstrap | [GUI and worker isolation](desktop.md#gui-and-worker-isolation), [isolated worker and bootstrap verification](verification.md#isolated-worker-and-bootstrap-verification) |
 | Desktop update notice | [Public update notification boundary](desktop.md#public-update-notification-boundary) |
 | Attachment progress and Corporate direct-grid pilot | [Attachment progress](attachment-progress.md) |
