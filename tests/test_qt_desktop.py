@@ -432,6 +432,165 @@ def test_qt_resume_button_availability_comes_from_resume_scanner(
         window.close()
 
 
+def test_partial_resume_availability_survives_cancelled_prompt_scan(
+        qt, tmp_path, monkeypatch):
+    import threading
+
+    from spt_desktop import qt_app
+
+    identity = {
+        'folder': [1, 2], 'npwp': '0000000000000001', 'year': 2025,
+        'year_basis': 'period', 'inventory_sha256': 'a' * 64,
+        'selection_sha256': 'b' * 64, 'selected_ids_sha256': 'c' * 64,
+        'detail_source': 'json-first',
+    }
+    candidate = {
+        'job_id': 'synthetic-export', 'npwp': identity['npwp'], 'year': '2025',
+        'selected_count': 2, 'source_identity': identity,
+    }
+    gates = [threading.Event(), threading.Event()]
+    answers = [[], [candidate]]
+    calls = {'index': 0}
+
+    def scan(_workspace, *, check_cancel):
+        index = calls['index']
+        calls['index'] += 1
+        gates[index].wait(5)
+        check_cancel()
+        return answers[index]
+
+    monkeypatch.setattr(qt_app, 'resumable_jobs', scan)
+
+    class Controller:
+        operation = 'export'
+        active = False
+        job_id = None
+
+        def __init__(self, _workspace, callback):
+            self.callback = callback
+            self.starts = []
+            self.case_refreshes = 0
+
+        def start_my_cases(self, *_args, **_kwargs):
+            self.case_refreshes += 1
+            self.active = True
+            self.job_id = 'synthetic-cases'
+            return self.job_id
+
+        def start_resume(self, source_job, _browser, _headless, *, account, source_identity):
+            self.starts.append((source_job, account, source_identity))
+            self.active = True
+            self.job_id = 'synthetic-resume'
+            return self.job_id
+
+        def close(self):
+            self.active = False
+
+    window = qt_app.QtWorkspaceApp(
+        tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    controller = window.controller
+    button = window.editor_buttons['resume']
+    try:
+        gates[0].set()
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+
+        controller.active = True
+        controller.job_id = 'synthetic-export'
+        window._begin_job(controller.job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt',
+                          identity['npwp'], '2025')
+        controller.callback({'type': 'resume_attest', 'job_id': controller.job_id,
+                             'stage': 'selection', 'percent': 30,
+                             'resume_identity': identity})
+        terminal = {'type': 'terminal', 'job_id': controller.job_id,
+                    'status': 'PARTIAL', 'percent': 90}
+        controller.active = False
+        controller.callback(terminal)
+        assert window._resume_status_scan is not None
+
+        window.refresh_cases()
+        assert controller.case_refreshes == 1
+        controller.active = False
+        window._finish_cases({'partial': False, 'rows': [
+            ['0000000000000001', 'Refreshed WP', '2025', 'SYN-C', 'Audit'],
+        ]}, 'complete')
+
+        gates[1].set()
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+
+        assert button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+        assert window._tool_dialog is None
+        assert controller.starts == []
+    finally:
+        gates[0].set()
+        gates[1].set()
+        controller.active = False
+        window.close()
+
+
+def test_failed_resume_picker_scan_blocks_until_successful_refresh(
+        qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_app
+    from spt_desktop.ui_copy import copy_text
+
+    candidate = {'job_id': 'synthetic-resume', 'npwp': '0000000000000001',
+                 'year': '2025', 'selected_count': 1,
+                 'source_identity': {'npwp': '0000000000000001', 'year': 2025}}
+    answers = [[candidate], OSError('scan failed'), [candidate]]
+
+    def scan(*_args, **_kwargs):
+        result = answers.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(qt_app, 'resumable_jobs', scan)
+
+    class Controller:
+        active = False
+        job_id = None
+        operation = 'export'
+
+        def __init__(self, _workspace, _callback):
+            pass
+
+        def close(self):
+            pass
+
+    window = qt_app.QtWorkspaceApp(
+        tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    button = window.editor_buttons['resume']
+    try:
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert button.isEnabled()
+
+        button.click()
+        dialog = window._tool_dialog
+        picker_future = window._resume_scan[2]
+        with pytest.raises(OSError):
+            picker_future.result(timeout=5)
+        window._poll_resume()
+
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+        assert dialog.help_label.text() == copy_text('resume.error')
+
+        dialog.reject()
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+    finally:
+        window.close()
+
+
 @pytest.mark.parametrize('copy', [False, True], ids=['open-folder', 'copy-path'])
 def test_use_folder_blocks_shell_and_clipboard_when_faktur_evidence_changes(
         qt, tmp_path, monkeypatch, copy):
@@ -1717,9 +1876,9 @@ def test_partial_resume_requires_matching_origin_and_explicit_confirmation(qt, t
         terminal = {'type': 'terminal', 'job_id': controller.job_id, 'status': status, 'percent': 90}
         controller.active = False
         controller.callback(terminal)
-        if window._resume_scan is not None:
-            window._resume_scan[2].result(timeout=5)
-            window._poll_resume()
+        if window._resume_status_scan is not None:
+            window._resume_status_scan[1].result(timeout=5)
+            window._poll_resume_status()
         return terminal
 
     try:

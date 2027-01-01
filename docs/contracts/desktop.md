@@ -128,7 +128,10 @@ The main-window **Lanjutkan unduhan** button reflects this same scanner: it is
 green and enabled only after a background `resumable_jobs` scan returns at least
 one verified checkpoint. Before the first scan completes, after an empty or
 failed scan, or after deletion removes the last candidate, it is red and
-disabled. An active worker keeps the green eligible state but disables the
+disabled. The availability scan is independent of the post-PARTIAL prompt scan;
+canceling or replacing that prompt does not discard a verified checkpoint
+state. A failed manual picker scan clears the green state until a fresh scan
+succeeds. An active worker keeps the green eligible state but disables the
 button under the global job lock. The button never treats an arbitrary JSON
 file as resumable.
 

@@ -629,6 +629,7 @@ class _WorkspaceResume:
     def _show_resume(self):
         if self.controller.active or self._tool_dialog is not None or self._closing:
             return
+        self._cancel_resume_status_scan()
         dialog = RowPickerDialog(
             self, title='tools.resume.title', headings=tuple(
                 f'tools.resume.column_{field}' for field in ('npwp', 'year', 'source', 'count')),
@@ -649,7 +650,7 @@ class _WorkspaceResume:
         future = self._executor.submit(resumable_jobs, self.workspace, check_cancel=check_cancel)
         self._resume_scan = deliver, cancelled, future
 
-    def _refresh_resume_availability(self):
+    def _refresh_resume_availability(self, after=None):
         if self._closing or self._tool_dialog is not None:
             return
         self._cancel_resume_status_scan()
@@ -660,7 +661,7 @@ class _WorkspaceResume:
                 raise InterruptedError
 
         future = self._executor.submit(resumable_jobs, self.workspace, check_cancel=check_cancel)
-        self._resume_status_scan = cancelled, future
+        self._resume_status_scan = cancelled, future, after
 
     def _cancel_resume_scan(self):
         scan, self._resume_scan = self._resume_scan, None
@@ -672,7 +673,7 @@ class _WorkspaceResume:
     def _cancel_resume_status_scan(self):
         scan, self._resume_status_scan = self._resume_status_scan, None
         if scan is not None:
-            cancelled, future = scan
+            cancelled, future, _after = scan
             cancelled.set()
             future.cancel()
 
@@ -692,7 +693,7 @@ class _WorkspaceResume:
         scan = self._resume_status_scan
         if scan is None or not scan[1].done():
             return
-        _, future = scan
+        _, future, after = scan
         self._resume_status_scan = None
         try:
             jobs = future.result()
@@ -700,9 +701,12 @@ class _WorkspaceResume:
             diagnostics.record('gui.poll_failed', error=error, level='WARNING')
             jobs = []
         self.set_resume_available(bool(jobs))
+        if after is not None:
+            after(jobs)
 
     def _populate_resume(self, dialog, jobs):
         if jobs is None:
+            self.set_resume_available(False)
             dialog.help_label.setText(copy_text('resume.error'))
             return
         self.set_resume_available(bool(jobs))
@@ -718,6 +722,7 @@ class _WorkspaceResume:
         index = dialog.selected_row()
         dialog.deleteLater()
         if result != QDialog.DialogCode.Accepted or index is None:
+            self._refresh_resume_availability()
             return
         self._start_resume(dialog.jobs[index])
 
@@ -867,12 +872,13 @@ class _WorkspaceJobs:
         message = format_text('main.status.value1.value2', value1=state.terminal_status, value2=message)
         if operation == 'kkp_ews' and state.terminal_status == 'COMPLETE':
             message += '\n' + copy_text('tools.kkp_ews.folder_structure_note')
-        if (operation == 'export' and state.terminal_status == 'PARTIAL' and self._resume_origin
-                and not (was_stopping or self._closing or self._poll_failed)):
-            terminal_job, origin = event['job_id'], self._resume_origin
-            self._scan_resume(lambda jobs: self._offer_resume(terminal_job, origin, jobs))
-        elif operation == 'export':
-            self._refresh_resume_availability()
+            if (operation == 'export' and state.terminal_status == 'PARTIAL' and self._resume_origin
+                    and not (was_stopping or self._closing or self._poll_failed)):
+                terminal_job, origin = event['job_id'], self._resume_origin
+                self._refresh_resume_availability(
+                    lambda jobs: self._offer_resume(terminal_job, origin, jobs))
+            elif operation == 'export':
+                self._refresh_resume_availability()
         return message
 
     def _show_interaction(self, event, kind, request_id):
