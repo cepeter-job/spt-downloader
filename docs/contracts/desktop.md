@@ -124,6 +124,16 @@ picker identity for a resumed job. It is never automatic, never repeats
 for the same job id, and never appears for `CANCELLED`, `BLOCKED` or `ERROR`
 terminals. Drifted identity suppresses the prompt; explicit picker selection
 remains available. Stop remains honored and no silent auto-retry exists.
+The main-window **Lanjutkan unduhan** button reflects this same scanner: it is
+green and enabled only after a background `resumable_jobs` scan returns at least
+one verified checkpoint. Before the first scan completes, after an empty or
+failed scan, or after deletion removes the last candidate, it is red and
+disabled. The availability scan is independent of the post-PARTIAL prompt scan;
+canceling or replacing that prompt does not discard a verified checkpoint
+state. A failed manual picker scan clears the green state until a fresh scan
+succeeds. An active worker keeps the green eligible state but disables the
+button under the global job lock. The button never treats an arbitrary JSON
+file as resumable.
 
 Qt identifies the resumed taxpayer and year beside progress and terminal
 status without changing the selected case. Folder actions for a resumed
@@ -489,6 +499,13 @@ list scope and admission rules. Audit Program accepts only rows whose
 `WorkflowStep` is exactly `Create Audit Program`. KKP uses the full admitted
 scope. The worker counts all admitted rows against the source total before
 reporting COMPLETE and enriches only eligible rows with tax years.
+The main-window **Audit Program Generator** button applies that same exact-step
+gate before the dialog opens. It is green and enabled only when the selected
+scope has `WorkflowStep` exactly `Create Audit Program`; no selection, another
+step, surrounding whitespace or different casing shows the red disabled state.
+An active worker keeps the green eligible state but disables the button under
+the global job lock. The dialog's scope guard remains authoritative for
+programmatic activation.
 
 Picker results use the same job-bound private result channel. They carry the
 three displayed fields (WP name, tax year, case number) and the exact generator
