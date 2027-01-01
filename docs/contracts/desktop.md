@@ -253,15 +253,26 @@ work areas or after resizing; the progress and Stop dock stays visible.
 **Upload KKP EWS** has a separate preparation panel that explains the send and
 confirmation steps.
 Source and frozen GUI self-tests check wide and narrow placement and stylesheet
-loading, the visible Stop control during a synthetic job, and opening Audit
-Program with its bundled catalog and selected case-year without starting a worker.
+loading, the applied qt-material theme, the visible Stop control during a
+synthetic job, and opening Audit Program with its bundled catalog and selected
+case-year without starting a worker. The frozen report's `checks` gate includes
+`material_theme`.
 
-Edit the Qt workspace appearance in [`workspace.qss`](../../resources/ui/workspace.qss)
-and its [`workspace-compact.qss`](../../resources/ui/workspace-compact.qss) overrides.
-Restart a source run to pick up edits. Windows packaging embeds both stylesheets
-as Python constants, so the EXE needs a rebuild to pick up edits. The Qt view
-still owns widget placement, reflow thresholds, and font adjustments relative
-to the system font.
+The app-wide base style is qt-material `light_blue.xml` with brand primary
+`#0b66b4`, applied by `spt_desktop.ui_style.apply_theme` in the launcher and the
+GUI self-test. The theme install keeps the system font family, strips qt-material's
+universal pixel font size, fixed control heights and text transforms: the Qt view
+owns widget placement, reflow thresholds, control metrics, and font adjustments
+relative to the system font, and `resources/ui/id-ID.xml` owns rendered copy.
+Edit the remaining Qt workspace appearance in
+[`workspace.qss`](../../resources/ui/workspace.qss) — the scoped domain rules:
+card frames, role/status colors, focus rings, the geometry-only control metrics,
+and its [`workspace-compact.qss`](../../resources/ui/workspace-compact.qss)
+overrides. Restart a source run to pick up edits. Windows packaging embeds both
+stylesheets as Python constants and collects the `qt_material` package data, so
+the EXE needs a rebuild to pick up edits. Theme or lock changes need the
+hand-maintained `locks/desktop-qt-windows.txt` (GUI stack only; the worker never
+installs it).
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
 the operator selects a case-year entry, **Detail Kasus** shows the selected

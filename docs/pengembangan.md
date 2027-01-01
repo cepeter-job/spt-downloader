@@ -221,6 +221,8 @@ Managed Python avoids dependence on the old Windows Python installer. `--no-bin`
 
 `setup.cmd` is the user CLI setup path and installs runtime dependencies. That script checks the exact `uv` version and then rebuilds the checkout-specific `.venv`; do not store work or data inside `.venv`. For development use `locks/test.txt`, plus `locks/desktop-qt-windows.txt` on Windows. For Windows packaging, use `locks/build.txt` with the Qt lock. Lock changes are described in the [Python policy](python-314.md#memperbarui-dependensi-dan-lock).
 
+`locks/desktop-qt-windows.txt` is hand-maintained: it is not one of the `scripts/update_locks` inputs, so pin or update its entries (currently `pyside6-essentials`, `shiboken6`, `qt-material`, `jinja2`, `markupsafe`) with sha256 hashes by hand, exactly like `uv pip compile --generate-hashes` would. It is the GUI stack only — the worker never installs it, and the qt-material pins exist for the desktop theme applied by `spt_desktop.ui_style.apply_theme`.
+
 Automated desktop checks use synthetic fixtures. See the
 [source/frozen self-test](#membuat-executable-windows) for packaging.
 
