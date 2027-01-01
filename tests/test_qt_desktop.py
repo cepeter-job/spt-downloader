@@ -591,6 +591,63 @@ def test_failed_resume_picker_scan_blocks_until_successful_refresh(
         window.close()
 
 
+def test_export_complete_refreshes_resume_availability_to_blocked(
+        qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_app
+
+    candidate = {
+        'job_id': 'synthetic-export', 'npwp': '0000000000000001',
+        'year': '2025', 'selected_count': 1,
+        'source_identity': {'npwp': '0000000000000001', 'year': 2025},
+    }
+    answers = [[candidate], []]
+
+    def scan(*_args, **_kwargs):
+        return answers.pop(0)
+
+    monkeypatch.setattr(qt_app, 'resumable_jobs', scan)
+
+    class Controller:
+        active = False
+        job_id = None
+        operation = 'export'
+
+        def __init__(self, _workspace, _callback):
+            pass
+
+        def close(self):
+            pass
+
+    window = qt_app.QtWorkspaceApp(
+        tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    controller = window.controller
+    button = window.editor_buttons['resume']
+    try:
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+
+        controller.job_id = 'synthetic-export'
+        controller.active = True
+        window._begin_job(controller.job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt',
+                          candidate['npwp'], candidate['year'])
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': controller.job_id,
+                             'status': 'COMPLETE', 'percent': 100})
+
+        assert window._resume_status_scan is not None
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+        assert window._tool_dialog is None
+    finally:
+        window.close()
+
+
 @pytest.mark.parametrize('copy', [False, True], ids=['open-folder', 'copy-path'])
 def test_use_folder_blocks_shell_and_clipboard_when_faktur_evidence_changes(
         qt, tmp_path, monkeypatch, copy):
