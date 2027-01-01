@@ -47,6 +47,7 @@ _LOCAL_DRAFT_FORMAT = 'spt-audit-program-local-draft'
 _LOCAL_DRAFT_VERSION = 1
 _LOCAL_DRAFT_MAX_BYTES = _MAX_DRAFT_BYTES * 3
 _LOCAL_OBSOLETE_SUFFIX = '.obsolete'
+_LOCAL_MARKER_ERROR = object()
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
 
@@ -1271,16 +1272,20 @@ def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
         try:
             marker.unlink()
         except OSError:
-            diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+            _log_local_draft_cleanup_failed()
             try:
                 marker.write_text('stale\n', encoding='utf-8')
             except OSError:
-                diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+                _log_local_draft_cleanup_failed()
 
 
 def _local_obsolete_marker(path: Path) -> Path:
     path = Path(path)
     return path.with_name(path.name + _LOCAL_OBSOLETE_SUFFIX)
+
+
+def _log_local_draft_cleanup_failed() -> None:
+    diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
 
 
 def _mark_local_draft_obsolete(path: Path, marker: Path) -> None:
@@ -1291,7 +1296,7 @@ def _mark_local_draft_obsolete(path: Path, marker: Path) -> None:
     try:
         marker.write_text(token + '\n', encoding='utf-8')
     except OSError:
-        diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+        _log_local_draft_cleanup_failed()
     else:
         diagnostics.record('audit_program.local_draft_marked_obsolete', level='WARNING')
 
@@ -1302,15 +1307,15 @@ def _local_marker_token(marker: Path):
     try:
         return marker.read_text(encoding='utf-8').strip()
     except OSError:
-        diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
-        return 'obsolete'
+        _log_local_draft_cleanup_failed()
+        return _LOCAL_MARKER_ERROR
 
 
 def _unlink_local_marker(marker: Path) -> None:
     try:
         marker.unlink(missing_ok=True)
     except OSError:
-        diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+        _log_local_draft_cleanup_failed()
 
 
 def clear_local_draft(path: Path) -> None:
@@ -1320,7 +1325,7 @@ def clear_local_draft(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
     except OSError:
-        diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+        _log_local_draft_cleanup_failed()
         _mark_local_draft_obsolete(path, marker)
         return
     _unlink_local_marker(marker)
@@ -1348,6 +1353,8 @@ def load_local_draft(path: Path, *, npwp, year, case_number, catalog=None):
     path = Path(path)
     marker = _local_obsolete_marker(path)
     marker_token = _local_marker_token(marker)
+    if marker_token is _LOCAL_MARKER_ERROR:
+        raise AuditDraftError('file')
     try:
         with path.open('rb') as stream:
             payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
