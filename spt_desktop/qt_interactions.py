@@ -3,7 +3,7 @@
 from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, QSignalBlocker, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLineEdit,
+    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLineEdit,
     QTableView, QVBoxLayout,
 )
 
@@ -63,6 +63,13 @@ def _field(layout, key, field):
     layout.addWidget(field)
 
 
+def _button_box(*buttons):
+    box = QDialogButtonBox()
+    for button, role in buttons:
+        box.addButton(button, role)
+    return box
+
+
 class RowPickerDialog(QDialog):
     """Pick an existing private row without rendering its transport identity."""
 
@@ -88,14 +95,13 @@ class RowPickerDialog(QDialog):
                 lambda: select_all.setChecked(bool(rows) and len(self.selected_rows()) == len(rows)))
             layout.addWidget(select_all)
             layout.addWidget(plain_label(copy_text('settings.widget.gunakan.ctrl.shift.untuk.memilih')))
-        actions = QHBoxLayout()
-        actions.addStretch()
         self.decline = action_button(decline, self.reject)
         self.confirm = action_button(confirm, self.accept)
         self.confirm.setEnabled(False)
-        actions.addWidget(self.decline)
-        actions.addWidget(self.confirm)
-        layout.addLayout(actions)
+        layout.addWidget(_button_box(
+            (self.decline, QDialogButtonBox.ButtonRole.RejectRole),
+            (self.confirm, QDialogButtonBox.ButtonRole.AcceptRole),
+        ))
         self.decline.setDefault(True)
         self.table.selectionModel().selectionChanged.connect(
             lambda: self.confirm.setEnabled(self.selected_row() is not None))
@@ -168,14 +174,14 @@ class SelectionDialog(QDialog):
         layout.addWidget(self.summary)
         layout.addWidget(self.notice)
         layout.addWidget(plain_label(copy_text('selection.keyboard_hint')))
-        actions = QHBoxLayout()
-        actions.addStretch()
         stop = action_button('action.stop', self.reject)
-        stop.setAutoDefault(False)
-        actions.addWidget(stop)
+        self.stop = stop
         self.confirm = action_button('selection.confirm', self.accept)
-        actions.addWidget(self.confirm)
-        layout.addLayout(actions)
+        layout.addWidget(_button_box(
+            (stop, QDialogButtonBox.ButtonRole.RejectRole),
+            (self.confirm, QDialogButtonBox.ButtonRole.AcceptRole),
+        ))
+        stop.setAutoDefault(False)
         self._render_rows(set())
         self.search.setFocus()
 
@@ -306,13 +312,12 @@ class OverwriteDialog(QDialog):
         layout.addWidget(table, 1)
         layout.addWidget(plain_label(copy_text('overwrite.files_count', count=len(files))))
         layout.addWidget(plain_label(copy_text('overwrite.keep_hint')))
-        actions = QHBoxLayout()
-        actions.addStretch()
         self.decline = action_button('overwrite.decline', self.reject)
         self.confirm = action_button('overwrite.confirm', self.accept)
-        actions.addWidget(self.decline)
-        actions.addWidget(self.confirm)
-        layout.addLayout(actions)
+        layout.addWidget(_button_box(
+            (self.decline, QDialogButtonBox.ButtonRole.RejectRole),
+            (self.confirm, QDialogButtonBox.ButtonRole.AcceptRole),
+        ))
         self.decline.setDefault(True)
         self.decline.setFocus()
 
@@ -339,12 +344,11 @@ class UploadDialog(QDialog):
         table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         table.setColumnWidth(0, max(300, max(table.fontMetrics().horizontalAdvance(path) for path in files) + 24))
         layout.addWidget(table, 1)
-        actions = QHBoxLayout()
-        actions.addStretch()
         self.decline = action_button('upload.cancel', self.reject)
         self.confirm = action_button('upload.confirm', self.accept)
-        actions.addWidget(self.decline)
-        actions.addWidget(self.confirm)
-        layout.addLayout(actions)
+        layout.addWidget(_button_box(
+            (self.decline, QDialogButtonBox.ButtonRole.RejectRole),
+            (self.confirm, QDialogButtonBox.ButtonRole.AcceptRole),
+        ))
         self.decline.setDefault(True)
         self.decline.setFocus()

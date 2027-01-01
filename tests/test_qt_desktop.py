@@ -1263,13 +1263,14 @@ def test_consolidation_waits_for_scoped_evidence_and_pinned_overwrite_consent(qt
 
 
 @pytest.mark.parametrize('outcome', ['download', 'upload', 'changed_scope', 'refused'])
-def test_qt_ews_preparation_preserves_selected_scope(qt, tmp_path, outcome):
+def test_qt_ews_preparation_preserves_selected_scope(qt, tmp_path, monkeypatch, outcome):
     from PySide6.QtWidgets import QCheckBox, QFileDialog, QLabel, QLineEdit, QPushButton
 
     from spt_desktop.qt_app import QtWorkspaceApp
     from spt_desktop.ui_copy import copy_text
     from spt_desktop.workspace_scope import WorkspaceCase, WorkspaceSelection
 
+    monkeypatch.setattr(QFileDialog, 'open', lambda chooser: None)
     class Controller:
         active = False
 
@@ -1323,6 +1324,7 @@ def test_qt_ews_preparation_preserves_selected_scope(qt, tmp_path, outcome):
                           if button.text() == copy_text('tools.kkp_ews_upload.browse'))
             browse.click()
             chooser = dialog.findChild(QFileDialog)
+            assert not chooser.testOption(QFileDialog.Option.DontUseNativeDialog)
             assert chooser.fileMode() == QFileDialog.FileMode.Directory
             chooser.fileSelected.emit(str(folder))
             chooser.reject()

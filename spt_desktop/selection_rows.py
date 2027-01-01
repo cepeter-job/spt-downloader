@@ -36,7 +36,7 @@ def _selection_rows(records):
         identifiers.add(identifier)
         tax, period, model = (str(meta.get(field, '')) for field in ('Jenis Pajak', 'Masa Pajak', 'Model SPT'))
         values = (tax, _selection_period_label(tax, period), model, identifier)
-        # Source identifiers remain data, never Tcl widget paths or item names.
+        # Source identifiers remain data, never widget paths or item names.
         rows[f'record-{ordinal}'] = (identifier, values, ' '.join((tax, period, model, identifier, values[1])).casefold(),
                                     _selection_detail_key(period, model))
     return rows

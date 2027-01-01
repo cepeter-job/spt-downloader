@@ -5,7 +5,7 @@ import json
 
 import pytest
 from spt_desktop.runtime import WORKER_FILES
-from support_build_reports import qt_report, report
+from support_build_reports import qt_report
 
 
 def builder():
@@ -22,7 +22,7 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
     assert set(data)==expected
     assert not any('*' in arg for arg in command)
     exclusions=[command[i+1] for i,v in enumerate(command) if v=='--exclude-module']
-    assert {'playwright','openpyxl','pytest','tkinter'}.issubset(exclusions)
+    assert {'playwright','openpyxl','pytest','uv'}.issubset(exclusions)
     assert command[command.index('--name') + 1] == 'SPTDownloader'
     assert command[-1] == str(tmp_path/'source'/'spt_qt.py')
 
@@ -70,7 +70,7 @@ def test_frozen_layout_b_report_requires_native_qt_evidence():
     data = qt_report()
     builder().validate_qt_report(data)
     for field, wrong in (
-        ('frontend', 'tk'), ('platform', 'offscreen'), ('selection_sorting', 1),
+        ('frontend', 'other'), ('platform', 'offscreen'), ('selection_sorting', 1),
         ('checks', {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': False}),
         ('free_threaded', True), ('build_info', None), ('shiboken6', '6.12.0'),
         ('upstream_update_channel', 0),
@@ -129,75 +129,6 @@ def test_source_and_frozen_reports_must_match(tmp_path):
         build.compare_source_report(path, frozen)
 
 
-def test_frozen_gate_accepts_complete_observed_chronological_sorting():
-    builder().validate_report(report())
-
-
-def test_frozen_gate_rejects_the_removed_login_check_controls():
-    data = report()
-    data['credential_check_controls'] = True
-    data['gui_controls'] = ['Cek login', 'Batalkan cek', 'Simpan', 'Tutup']
-    with pytest.raises(RuntimeError, match='self-test'):
-        builder().validate_report(data)
-
-
-@pytest.mark.parametrize('mutation', ['missing', 'empty', 'hierarchy', 'ascending',
-    'descending', 'missing_row', 'selection', 'reply', 'directions'])
-def test_frozen_gate_rejects_missing_or_wrong_chronological_evidence(mutation):
-    data = report()
-    builder().validate_report(data)
-    if mutation == 'missing':
-        del data['selection_sorting_control']
-    elif mutation == 'empty':
-        data['selection_sorting_control'] = {}
-    else:
-        sorting = data['selection_sorting_control']
-        if mutation == 'hierarchy':
-            sorting['hierarchy'] = ['type']
-        elif mutation in ('ascending', 'descending'):
-            index = 0 if mutation == 'ascending' else 1
-            sorting['ordered_ids'][index] = list(reversed(sorting['ordered_ids'][index]))
-        elif mutation == 'missing_row':
-            sorting['ordered_ids'][0].pop()
-        elif mutation == 'selection':
-            sorting['selection_preserved'] = False
-        elif mutation == 'reply':
-            sorting['confirmed_ids'].reverse()
-        elif mutation == 'directions':
-            sorting['directions'] = ['Jenis pajak ▲']
-    with pytest.raises(RuntimeError, match='self-test'):
-        builder().validate_report(data)
-
-
-@pytest.mark.parametrize('value', [None, [], ['synthetic-ppn-feb']])
-def test_frozen_gate_rejects_missing_or_wrong_default_sort(value):
-    data = report()
-    builder().validate_report(data)
-    data['selection_sorting_control']['default_ordered_ids'] = value
-    with pytest.raises(RuntimeError, match='self-test'):
-        builder().validate_report(data)
-
-
-def test_frozen_report_requires_python_314_for_gui_and_worker():
-    builder().validate_report(report(), 'production')
-    for key in ('python', 'worker_python'):
-        wrong = report()
-        wrong[key] = '3.11.17'
-        with pytest.raises(RuntimeError, match='self-test'):
-            builder().validate_report(wrong, 'production')
-
-
-@pytest.mark.parametrize('key,value', [('python_implementation', 'PyPy'), ('free_threaded', True),
-                                      ('tcl', ''), ('tk', None), ('bits', 32),
-                                      ('worker_python', '3.11.9'), ('worker_resources', []),
-                                      ('credentials_accessed', True), ('live_scrape', True)])
-def test_frozen_report_rejects_missing_runtime_evidence(key, value):
-    data = report()
-    data[key] = value
-    with pytest.raises(RuntimeError, match='self-test'):
-        builder().validate_report(data)
-
-
 @pytest.mark.parametrize('version', [(3, 11, 17), (3, 14, 7), (3, 14, 9)])
 def test_production_build_rejects_unsupported_interpreter_before_writing(monkeypatch, tmp_path, version):
     build = builder()
@@ -207,10 +138,3 @@ def test_production_build_rejects_unsupported_interpreter_before_writing(monkeyp
     with pytest.raises(RuntimeError, match='3.14.8'):
         build.build(output)
     assert not output.exists()
-
-
-def test_frozen_gate_rejects_the_obsolete_visible_punto_footer():
-    data = report()
-    data['personal_use_labels'] = ['for personal use only', 'for personal use : punto ap']
-    with pytest.raises(RuntimeError, match='self-test'):
-        builder().validate_report(data)

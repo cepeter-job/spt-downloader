@@ -307,7 +307,7 @@ def test_unknown_tests_are_routed_to_windows_and_never_dropped():
     routing = ci_module('ci_tests')
     nodes = ['tests/test_exporter.py::test_literal',
              'tests/test_browser.py::test_local_html',
-             'tests/test_desktop_gui.py::test_simple_window_controls_and_partial_progress_are_real_tkinter',
+             'tests/test_qt_desktop.py::test_overwrite_escape_keeps_files_and_timer_running',
              'tests/test_desktop_gui.py::test_stale_malformed_and_false_success_events_are_rejected',
              'tests/test_new_platform_boundary.py::test_new_behavior']
     assert [routing.workload_for(node) for node in nodes] == [

@@ -126,7 +126,7 @@ def test_json_only_rejects_unaudited_dom_checkpoint(tmp_path, monkeypatch):
 
 def test_desktop_controller_does_not_offer_cli_only_source(tmp_path, monkeypatch):
     from spt_desktop.controller import JobController
-    from spt_desktop.app import save_preferences
+    from spt_desktop.desktop_preferences import save_preferences
     job = JobController(tmp_path, lambda _: None)
     monkeypatch.setattr(job, '_start_worker',
                         lambda *_: pytest.fail('CLI-only source launched desktop worker'))

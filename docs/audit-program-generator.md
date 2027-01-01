@@ -1,6 +1,6 @@
 # Audit Program Generator
 
-Open **Tools → Audit Program Generator**. This nontransient Tk window can be
+Open **Tools → Audit Program Generator**. This nontransient Qt dialog can be
 maximized and uses the same desktop theme as the Coretax KKP Generator.
 
 ## Defaults

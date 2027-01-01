@@ -9,7 +9,7 @@ Version/lock policy is in the [Python policy](python-314.md); distribution
 verification is in [CI and release](ci-dan-rilis.md#memverifikasi-artifact).
 
 **For the authorized work mentioned in [AGENTS.md](../AGENTS.md#verification),
-pytest, product imports, native/Tk/browser fixtures, source/frozen self-tests, builds and EXE execution run only on GitHub runners.** Local machines are used for editing and checking
+pytest, product imports, native/Qt/browser fixtures, source/frozen self-tests, builds and EXE execution run only on GitHub runners.** Local machines are used for editing and checking
 source/docs/AST and hashes/metadata. Those checks do not prove runtime
 behavior. The runner command examples below do not change this execution boundary.
 
@@ -18,7 +18,7 @@ behavior. The runner command examples below do not change this execution boundar
 
 To prepare changes, use an editor, Git, and repository access. The GitHub CLI
 `gh` with repository access can be used to read PRs/runs and request dispatches.
-The Windows x64 runner verifies the Tk GUI, Edge, Credential Manager, Known Folders, Job
+The Windows x64 runner verifies the Qt GUI, Edge, Credential Manager, Known Folders, Job
 Objects, and the frozen executable; the Linux runner runs the portable subset. Intranet
 access or a Coretax account is not needed for synthetic development.
 
@@ -115,7 +115,7 @@ Managed Python avoids dependence on the old Windows Python installer. `--no-bin`
 
 `setup.cmd` is the user CLI setup path and installs runtime dependencies. That script checks the exact `uv` version and then rebuilds the checkout-specific `.venv`; do not store work or data inside `.venv`. For development use `locks/test.txt`; for packaging use `locks/build.txt`. The build lock also provides test dependencies. Lock changes are described in the [Python policy](python-314.md#memperbarui-dependensi-dan-lock).
 
-Automated Tk and GUI checks without an account use the suite fixtures and the
+Automated Qt GUI checks without an account use the suite fixtures and the
 [source/frozen self-test](#membuat-executable-windows).
 
 <a id="pengujian-lokal"></a>
@@ -134,7 +134,7 @@ $SptTestTemp = Join-Path $env:RUNNER_TEMP "spt-pytest-reference"
 ```
 
 The portable workload gives early feedback. The Windows workload without `--ci-shard`
-runs the full suite, including portable logic, then real browser/Tk/native where
+runs the full suite, including portable logic, then real browser/Qt/native where
 the tests require it; fixtures and payloads remain synthetic.
 The Windows example above is the serial form. Regular CI gives each
 runner its own `--ci-shard` position (`0/12` through `11/12`), together with `--ci-manifest`, then
@@ -159,9 +159,9 @@ full suite:
 
 | Layer | Proves | Evidence limit |
 | --- | --- | --- |
-| Portable tests | Scope, literal values, export, protocol, synthetic runtime, and logic with no native requirement. | Does not prove Edge, Tk, Credential Manager, or actual Windows processes. |
+| Portable tests | Scope, literal values, export, protocol, synthetic runtime, and logic with no native requirement. | Does not prove Edge, Qt, Credential Manager, or actual Windows processes. |
 | Browser fixture | Playwright drives Edge on controlled local HTML/responses; selectors, pagination and binding are tested. | Does not prove the current intranet portal layout. |
-| Windows GUI/native | Tk behavior, Known Folders, junctions, locks, child processes, and lifecycle per the test cases. | Does not prove real credentials/accounts. |
+| Windows GUI/native | Qt behavior, Known Folders, junctions, locks, child processes, and lifecycle per the test cases. | Does not prove real credentials/accounts. |
 | Source self-test | The GUI and source resources open, controls are available, Known Folders resolve. | Does not install the worker or fetch real Coretax data. |
 | Frozen self-test | The packaged executable opens and contains the required resources and `uv`. | Does not replace runtime/bootstrap and live portal acceptance. |
 | Authorized manual acceptance | The flow on the actual machine, browser, portal and Excel within the agreed scope. | Applies to the inspected build, time, account and scope. |
@@ -200,7 +200,7 @@ production executable:
 
 ```powershell
 uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/build.txt
-.venv/Scripts/python.exe spt_gui.py --self-test --report "$env:RUNNER_TEMP/source-selftest.json"
+.venv/Scripts/python.exe spt_qt.py --self-test --report "$env:RUNNER_TEMP/source-selftest.json"
 .venv/Scripts/python.exe build_desktop.py --python-profile production --output dist
 ```
 
@@ -243,7 +243,7 @@ CI still selects workloads based on changed paths.
 Before asking for a PR merge:
 
 1. Read the [architecture](arsitektur.md) in the changed area and preserve the [LICENSE](../LICENSE).
-2. Run verification through CI; browser/Tk/native changes require Windows evidence. Toolchain changes require the production-profile suite and build, plus evidence of new/reused worker installation. Wait for the combined **Windows tests and dependency audit** check, other required checks such as **CodeQL**, and the required review on the PR revision to be merged. Save the run link and relevant head/merge identity, attempt, and artifact.
+2. Run verification through CI; browser/Qt/native changes require Windows evidence. Toolchain changes require the production-profile suite and build, plus evidence of new/reused worker installation. Wait for the combined **Windows tests and dependency audit** check, other required checks such as **CodeQL**, and the required review on the PR revision to be merged. Save the run link and relevant head/merge identity, attempt, and artifact.
 3. Update documentation if commands, output, runtime, resources, or contracts change.
 4. Run `git diff --check`, `git status --short`, and review the diff. Also review `git diff --cached --name-only` and the staged content before pushing.
 5. Make sure no real NPWP, capture JSON, workbook/PDF, cookies, secret logs, profiles, environments, private certificates, or tokens are in the change.
@@ -267,7 +267,7 @@ browser protocol, build reports, or GUI. Support modules contain no tests that a
 collected and do not open a browser, connection, or window when imported.
 When moving a helper without behavior optimization, preserve the original scope and teardown;
 do not move local autouse guards to the whole suite. Data modules must not
-pull in Tk or Playwright dependencies just because a GUI helper uses the same
+pull in Qt or Playwright dependencies just because a GUI helper uses the same
 data.
 
 For synthetic browser optimization, measure setup, execution and teardown together.

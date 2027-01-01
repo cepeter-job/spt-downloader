@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from build_desktop import validate_qt_report, validate_report
+from build_desktop import validate_qt_report
 from spt_desktop.build_info import is_valid_build_info
 from spt_desktop.runtime import PYTHON_PROFILES
 
@@ -39,7 +39,7 @@ def selected_payload(folder):
     return PAYLOAD if with_update else LEGACY_PAYLOAD
 
 
-def checked_report(folder, python_version, *, require_qt=False):
+def checked_report(folder, python_version):
     for name in BASE_PAYLOAD:
         path = folder / name
         if path.is_symlink() or not path.is_file():
@@ -58,10 +58,7 @@ def checked_report(folder, python_version, *, require_qt=False):
     if not profile or report.get('build_profile') != profile:
         raise ValueError('Artifact build profile does not match its Python version.')
     try:
-        if require_qt or report.get('frontend') == 'qt-widgets':
-            validate_qt_report(report, profile)
-        else:
-            validate_report(report, profile)
+        validate_qt_report(report, profile)
     except RuntimeError as error:
         raise ValueError('Artifact lacks the required frozen GUI or worker evidence: ' + str(error)) from error
     return report
@@ -121,8 +118,8 @@ def checked_distribution(folder, report):
     from scripts.ci_sbom import validate_sbom
 
     identity = checked_build_info(folder)
-    frontend = report.get('frontend', 'tk')
-    if frontend == 'qt-widgets' and report.get('build_info') != identity:
+    frontend = report.get('frontend')
+    if frontend != 'qt-widgets' or report.get('build_info') != identity:
         raise ValueError('Frozen Qt report does not match the distribution build identity.')
     path = folder / 'distribution-sbom.json'
     if path.is_symlink() or not path.is_file():
@@ -143,23 +140,23 @@ def checksums(folder):
     return ''.join(lines)
 
 
-def write_checksums(folder, python_version, *, require_qt=False):
+def write_checksums(folder, python_version):
     folder = Path(folder)
-    report = checked_report(folder, python_version, require_qt=require_qt)
+    report = checked_report(folder, python_version)
     identity = checked_distribution(folder, report)
     if UPDATE_JSON in selected_payload(folder):
         checked_update_json(folder, identity)
     (folder / MANIFEST).write_text(checksums(folder), encoding='ascii')
 
 
-def verify(folder, python_version, *, require_qt=False):
+def verify(folder, python_version):
     folder = Path(folder)
     # Periksa isi arsip sebelum hash: manifest yang benar tidak mengesahkan
     # berkas tambahan seperti profil browser atau log pribadi.
     payload = selected_payload(folder)
     if {path.name for path in folder.iterdir()} != set(payload) | {MANIFEST}:
         raise ValueError('Downloaded artifact differs from the exact context-specific allowlist.')
-    report = checked_report(folder, python_version, require_qt=require_qt)
+    report = checked_report(folder, python_version)
     identity = checked_distribution(folder, report)
     if UPDATE_JSON in payload:
         checked_update_json(folder, identity)
@@ -176,8 +173,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     functions = {'build-info': write_build_info, 'update-json': write_update_json,
                  'write-checksums': write_checksums, 'verify': verify}
-    options = {'require_qt': True} if args.command in ('write-checksums', 'verify') else {}
-    functions[args.command](args.folder, args.python_version, **options)
+    functions[args.command](args.folder, args.python_version)
     print('Completed ' + args.command + ' for Python ' + args.python_version)
 
 

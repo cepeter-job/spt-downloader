@@ -17,8 +17,8 @@ class RefuseBackend(importlib.abc.MetaPathFinder):
         if any(fullname == root or fullname.startswith(root + '.') for root in blocked):
             raise AssertionError('GUI imported a backend dependency: ' + fullname)
 sys.meta_path.insert(0, RefuseBackend())
-from spt_desktop import app, controller
-assert app.validate_detail_source is controller.validate_detail_source
+from spt_desktop import controller, desktop_preferences
+assert desktop_preferences.validate_detail_source is controller.validate_detail_source
 assert controller.validate_detail_source('dom') == 'dom'
 assert controller.validate_detail_source('json-first') == 'json-first'
 assert not any(root in sys.modules for root in blocked)
@@ -31,11 +31,11 @@ def test_legacy_and_consumer_validator_names_keep_one_object():
     import coretax_browser
     import coretax_json
     import coretax_resume
-    from spt_desktop import app, controller, worker
+    from spt_desktop import controller, desktop_preferences, worker
 
     expected = coretax_json.validate_detail_source
     assert all(module.validate_detail_source is expected
-               for module in (coretax_browser, coretax_resume, app, controller, worker))
+               for module in (coretax_browser, coretax_resume, desktop_preferences, controller, worker))
 
 
 @pytest.mark.parametrize('value', ['dom', 'json-first', 'json-only'])

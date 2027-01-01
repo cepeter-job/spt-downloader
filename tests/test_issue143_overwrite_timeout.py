@@ -8,7 +8,6 @@ from spt_desktop import diagnostics, interaction, worker
 from test_diagnostics import records
 from support_runs import fixture_run
 from support_selected_capture import synthetic_browser
-from test_desktop_dialog_layout import active_app as active_app, open_overwrite, settle
 
 
 @pytest.mark.parametrize('kind', ['selection', 'overwrite'])
@@ -84,21 +83,3 @@ def test_worker_overwrite_expiry_is_blocked_without_publication(
     assert terminal['output'] is None and terminal['percent']<100
     assert 'Konfirmasi penggantian' in terminal['message']
     assert 'SYNTHETIC_EXISTING' not in json.dumps(messages)
-
-
-def test_modal_presentation_emits_only_mapped_state_and_count(
-        active_app, monkeypatch):
-    _,app,controller=active_app
-    captured=[]
-    monkeypatch.setattr(diagnostics, 'record',
-                        lambda event, **fields: captured.append((event,fields)))
-    dialog=open_overwrite(active_app,{'files':['PRIVATE_TAXPAYER_1.xlsx','PRIVATE_TAXPAYER_2.xlsx'],
-                                      'folder':'PRIVATE_FOLDER'})
-    settle(app.root)
-    shown=[fields for event,fields in captured if event=='consent.dialog_presented']
-    assert len(shown)==1
-    assert shown[0]=={'kind':'overwrite','count':2}
-    assert dialog.winfo_viewable()
-    assert controller.replies == []
-    assert 'PRIVATE_' not in json.dumps(shown)
-    app.stop()

@@ -179,8 +179,8 @@ def test_refactored_units_avoid_statement_packing():
     units = (
         "coretax_badan_template.py", "coretax_browser.py", "coretax_corporate.py",
         "coretax_exporter.py", "coretax_json.py", "coretax_json_capture.py",
-        "coretax_mpn.py", "coretax_mpn_browser.py", "spt_gui.py",
-        "spt_desktop/app.py", "spt_desktop/controller.py", "spt_desktop/job_pruning.py",
+        "coretax_mpn.py", "coretax_mpn_browser.py",
+        "spt_desktop/controller.py", "spt_desktop/job_pruning.py",
     )
     packed = []
     for name in units:

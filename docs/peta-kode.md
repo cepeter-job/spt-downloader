@@ -61,9 +61,9 @@ For `Class.method`, find the class and method definitions in that file.
 [`WorkspaceWindow`](../spt_desktop/qt_workspace.py).
 [`spt_desktop/worker.py:main`](../spt_desktop/worker.py) dispatches authorized jobs.
 See [Coretax workspace](contracts/desktop.md#coretax-workspace) for the Qt entry
-point and the role of the legacy Tk source.
+point.
 
-**Defaults differ by entry point.** [`app.DEFAULTS` and `load_preferences`](../spt_desktop/app.py)
+**Defaults differ by entry point.** [`DEFAULTS`, `load_preferences` and `save_preferences`](../spt_desktop/desktop_preferences.py)
 use `json-first` for new desktop settings and preserve saved DOM choices.
 [`coretax.parser`](../coretax.py), [`JobController.start`](../spt_desktop/controller.py),
 and [`worker.run_job`](../spt_desktop/worker.py) still use `dom` when the caller
@@ -174,7 +174,7 @@ Script catalog (`scripts/*.py`; data files sit beside their owner):
 | --- | --- |
 | CI routing, runtime, artifacts | `ci_route.py`, `ci_tests.py` (+ `ci_experimental_weights.json`), `ci_runtime.py`, `ci_artifact.py`, `ci_attempts.py`, `ci_report.py`, `ci_sbom.py`, `ci_python_cache.py`, `ci_release.py` |
 | Quality and coverage | `coverage_ratchet.py`, `quality_inventory.py`, `offline_source_contracts.py` |
-| Benchmark and profiling | `benchmark_run_metadata.py`, `benchmark_run_json.py`, `benchmark_row_compaction.py`, `benchmark_resume_reader.py`, `benchmark_capture_metadata.py`, `profile_phases.py`, `ui_delivery_performance.py`, `ui_delivery_accessibility.py` |
+| Benchmark and profiling | `benchmark_run_metadata.py`, `benchmark_run_json.py`, `benchmark_row_compaction.py`, `benchmark_resume_reader.py`, `benchmark_capture_metadata.py`, `profile_phases.py` |
 | Build and locks | `compile_ui_copy.py`, `update_locks.py` |
 | Maintenance and migration | `cleanup_branches.py`, `migrate_historical_output.py`, `sanitize_resume_template.py` |
 
@@ -266,7 +266,7 @@ Example source searches that do not run the application, from the repository roo
 ```sh
 rg -n 'def (collect_details|save_output|publish_workbooks)' coretax_browser.py coretax.py spt_desktop/output.py
 rg -n 'class JobController|def (_start_worker|_finish|stop)' spt_desktop/controller.py
-rg -n 'WORKER_FILES|PYTHON_PROFILES|DEFAULTS' spt_desktop/runtime.py spt_desktop/app.py
+rg -n 'WORKER_FILES|PYTHON_PROFILES|DEFAULTS' spt_desktop/runtime.py spt_desktop/desktop_preferences.py
 rg -n 'check_inventories|shard_for|choose_mode' scripts/ci_tests.py scripts/ci_route.py tests/test_ci_routing.py
 ```
 

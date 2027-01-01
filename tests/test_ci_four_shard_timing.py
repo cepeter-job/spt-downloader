@@ -15,7 +15,6 @@ MEASURED_MOVES = (
     ("tests/test_financial_discovery.py::test_financial_link_outside_the_detail_content_is_not_downloaded", 0, 2),
     ("tests/test_financial_discovery.py::test_financial_text_does_not_bind_an_unrecognized_file_table[<thead><tr><th>Other document</th></tr></thead>]", 0, 2),
     ("tests/test_mpn_detail_readiness_browser.py::test_detail_grid_failure_keeps_partial_and_one_inspected_action[missing-json-first]", 0, 2),
-    ("tests/test_desktop_dialog_layout.py::test_selection_reflow_preserves_data_and_owned_resources", 0, 2),
     ("tests/test_ppn_json_build_budget.py::test_ppn_main_build_budget_is_bounded_and_scope_specific[ppn-main-ceiling]", 0, 2),
     ("tests/test_mpn_capture_browser.py::test_inspected_detail_action_has_a_bounded_dispatch_budget_without_repeating[5500-False-close]", 0, 2),
     ("tests/test_mpn_capture_browser.py::test_inspected_detail_action_has_a_bounded_dispatch_budget_without_repeating[5500-False-open]", 0, 2),

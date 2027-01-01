@@ -33,7 +33,7 @@ GitHub ruleset/branch protection settings are separate from the YAML. Maintainer
 ## Running and reading verification
 
 For the working boundaries in [AGENTS.md](../AGENTS.md#verification), all product
-execution, pytest, Tk/browser, self-tests, builds and EXE runs happen on GitHub
+execution, pytest, Qt/browser, self-tests, builds and EXE runs happen on GitHub
 runners. The following `gh` commands read or trigger remote jobs; the local
 environment is enough to prepare source/docs and check hashes/metadata. The
 in-runner step reference is in the [development guide](pengembangan.md#referensi-perintah-pada-runner).
@@ -129,8 +129,8 @@ changes.
 | Job group | Environment and contents | Resource policy |
 | --- | --- | --- |
 | `route` | Decides safe documentation or full code checks; validates workflows. | Small job, no application stack installation. |
-| `portable` | Production CPython 3.14.8 on Linux; logic without browser/Tk/Windows native. | One pytest process on one runner. |
-| `windows` | Production CPython 3.14.8 suite; Edge fixtures, Tk GUI, native boundaries, and real worker bootstrap. | Twelve isolated runners, one pytest process per shard; manual dispatch also provides serial, two, four, six and eight shards. |
+| `portable` | Production CPython 3.14.8 on Linux; logic without browser/Qt/Windows native. | One pytest process on one runner. |
+| `windows` | Production CPython 3.14.8 suite; Edge fixtures, Qt GUI, native boundaries, and real worker bootstrap. | Twelve isolated runners, one pytest process per shard; manual dispatch also provides serial, two, four, six and eight shards. |
 | `dependency-audit` | Build environment on Windows production Python and an isolated audit tool. | One runner; the weekly schedule runs the audit without a build. |
 | `package` | One production 3.14.8 executable after tests/audit; source then frozen self-tests. | One build, artifacts read back and re-verified. |
 | Artifact checks | Allowlist files, self-test reports, checksums, and run/commit/artifact identities. | Only the distribution set is uploaded and read back. |
@@ -316,7 +316,7 @@ Several decisions keep the load measured:
 
 - Documentation changes proven safe do not run all interpreters, browsers, and builds.
 - The Linux subset gives portable feedback without browser/GUI; the full Windows suite retains all target behavior.
-- One pytest process per runner avoids multiplying browser processes and contention for Tk/Windows Job Object resources.
+- One pytest process per runner avoids multiplying browser processes and contention for Qt/Windows Job Object resources.
 - The test phases use one portable runner, twelve Windows shard runners by default (one for serial, or the explicitly selected manual shard count), and one audit runner; one build runner starts after those gates. Outdated PR runs are canceled; `main` pushes use a per-run group so code-build evidence is not lost.
 - The weekly audit does not rebuild executables or run the browser suite.
 - Already-compressed executable artifacts are uploaded without additional compression.
@@ -415,8 +415,8 @@ Checksums in the same archive do not alone prove publisher identity. Success sta
 
 **Build Windows app** uses `spt_qt.py` as the single-file `SPTDownloader.exe`
 entry point. It installs and audits the hash-locked Qt wheels. The SBOM
-requires Qt Core, GUI, Widgets, the Windows platform plugin and Shiboken, and
-refuses bundled Tcl/Tk. File names and main-push provenance stay the same.
+requires Qt Core, GUI, Widgets, the Windows platform plugin and Shiboken.
+File names and main-push provenance stay the same.
 The package `README.txt` links to the exact source commit in the repository
 that ran the build. Builds outside GitHub Actions default to the upstream
 repository URL when `GITHUB_REPOSITORY` is absent.
@@ -433,8 +433,8 @@ The `qt-workspace-python<version>-<commit>-attempt<attempt>` artifact retains
 the source and readback reports. The separate worker bootstrap report still
 binds the EXE hash and artifact ID to cold setup, reuse and owned cancellation.
 **Windows Qt desktop** captures the source previews at 100% and forced 200%.
-Previously attested Tk artifacts remain valid under the historical rollback
-verification path.
+Previously attested historical artifacts remain valid under the recorded
+rollback verification path when their own retained evidence verifies.
 
 <a id="sha-256-provenance-dan-authenticode"></a>
 ## SHA-256, provenance, and Authenticode

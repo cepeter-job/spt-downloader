@@ -560,7 +560,6 @@ class _WorkspaceDownloads:
 
             def browse():
                 chooser = QFileDialog(dialog, copy_text('tools.kkp_ews_upload.folder'))
-                chooser.setOption(QFileDialog.Option.DontUseNativeDialog)
                 chooser.setFileMode(QFileDialog.FileMode.Directory)
                 chooser.setOption(QFileDialog.Option.ShowDirsOnly)
                 chooser.fileSelected.connect(folder.setText)

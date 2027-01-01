@@ -2,14 +2,14 @@
 
 Locks the AGENTS.md desktop boundary and audit finding #3
 (docs/audits/2026-12-21-redundancy-and-structure-audit.md, recommendation 3):
-the Tk GUI modules stay stdlib/Tk-only and never reach Playwright, openpyxl,
-coretax_browser or spt_desktop.output through module-level imports, and only
-the owned worker imports spt_desktop.output at module level.
+the Qt GUI modules stay free of Playwright, openpyxl, coretax_browser and
+spt_desktop.output through module-level imports, and only the owned worker
+imports spt_desktop.output at module level.
 
 Deferred imports inside function/method bodies are the allowed isolation
 mechanism (for example job_pruning, publication_recovery and kkp_ews import
 output/coretax_browser lazily), so they are not edges here. This is an AST
-scan only: it imports no product module, starts no Tk and needs no browser.
+scan only: it imports no product module, starts no GUI and needs no browser.
 
 Discovery is recursive over the desktop package (#568 slice A): nested
 subpackages and every package initializer on an import path are graph nodes,
@@ -27,12 +27,19 @@ DESKTOP = ROOT / "spt_desktop"
 FORBIDDEN_ROOTS = ("playwright", "openpyxl", "coretax_browser")
 FORBIDDEN_MODULES = ("spt_desktop.output",)
 GUI_ROOTS = (
-    "spt_desktop.app",
-    "spt_desktop.ui_views",
-    "spt_desktop.kkp_window",
-    "spt_desktop.audit_program_window",
+    "spt_desktop.qt_app",
+    "spt_desktop.qt_workspace",
+    "spt_desktop.qt_interactions",
+    "spt_desktop.qt_kkp",
+    "spt_desktop.qt_audit_program",
+    "spt_desktop.qt_settings",
+    "spt_desktop.qt_update_notice",
+    "spt_desktop.qt_audit_forms",
+    "spt_desktop.qt_workspace_storage",
+    "spt_desktop.qt_self_test",
+    "spt_desktop.qt_merge_sedotan",
     "spt_desktop.controller",
-    "spt_gui",
+    "spt_qt",
 )
 
 
@@ -172,9 +179,9 @@ def _is_forbidden(target):
 def _package_initializers(graph, module):
     """Package __init__ nodes executed before `module` is imported.
 
-    Importing spt_desktop.app first runs spt_desktop/__init__.py, whose logical
-    graph node is the package name `spt_desktop`. Nested packages add one
-    initializer per prefix (spt_desktop.ui for spt_desktop.ui.views); only
+    Importing spt_desktop.qt_app first runs spt_desktop/__init__.py, whose
+    logical graph node is the package name `spt_desktop`. Nested packages add
+    one initializer per prefix (spt_desktop.ui for spt_desktop.ui.views); only
     prefixes that are graph nodes count as package initializers.
     """
     parts = module.split(".")
@@ -221,14 +228,15 @@ def graph():
 def test_boundary_graph_covers_desktop_package(graph):
     for name in (
         "spt_desktop",
-        "spt_desktop.app",
-        "spt_desktop.ui_views",
-        "spt_desktop.kkp_window",
-        "spt_desktop.audit_program_window",
+        "spt_desktop.qt_app",
+        "spt_desktop.qt_workspace",
+        "spt_desktop.qt_interactions",
+        "spt_desktop.qt_kkp",
+        "spt_desktop.qt_audit_program",
         "spt_desktop.controller",
         "spt_desktop.worker",
         "spt_desktop.output",
-        "spt_gui",
+        "spt_qt",
     ):
         assert name in graph, f"import-boundary graph is missing node {name}"
 
@@ -240,7 +248,7 @@ def test_gui_roots_have_no_forbidden_module_level_import(graph, root):
     assert hit is None, (
         f"{root} reaches forbidden module {hit} through module-level imports: "
         + " -> ".join(chain)
-        + ". Keep Playwright/openpyxl/output/coretax_browser out of the Tk process; "
+        + ". Keep Playwright/openpyxl/output/coretax_browser out of the Qt process; "
         "defer the import inside the owned worker path instead."
     )
 
@@ -278,17 +286,17 @@ def test_type_checking_else_branch_is_a_runtime_edge():
 
 
 def test_package_initializer_forbidden_import_reaches_gui_root():
-    # spt_desktop.app has no direct forbidden edge, but importing it first runs
-    # spt_desktop/__init__.py (graph node spt_desktop), which imports playwright.
+    # spt_desktop.qt_app has no direct forbidden edge, but importing it first
+    # runs spt_desktop/__init__.py (graph node spt_desktop), which imports playwright.
     graph = {
         "spt_desktop": {"playwright.sync_api"},
-        "spt_desktop.app": {"spt_desktop.ui_views"},
-        "spt_desktop.ui_views": set(),
+        "spt_desktop.qt_app": {"spt_desktop.qt_workspace"},
+        "spt_desktop.qt_workspace": set(),
         "playwright.sync_api": set(),
     }
-    hit, chain = _forbidden_reach(graph, "spt_desktop.app")
+    hit, chain = _forbidden_reach(graph, "spt_desktop.qt_app")
     assert hit == "playwright.sync_api"
-    assert chain[0] == "spt_desktop.app"
+    assert chain[0] == "spt_desktop.qt_app"
     assert "spt_desktop" in chain
     assert chain[-1] == "playwright.sync_api"
 
@@ -304,10 +312,10 @@ def test_nested_package_initializer_forbidden_import_reaches_gui_root(tmp_path):
     _write(tmp_path / "spt_desktop/__init__.py", "")
     _write(tmp_path / "spt_desktop/ui/__init__.py", "import playwright.sync_api\n")
     _write(tmp_path / "spt_desktop/ui/views.py", "")
-    _write(tmp_path / "spt_desktop/app.py", "from .ui import views\n")
+    _write(tmp_path / "spt_desktop/qt_app.py", "from .ui import views\n")
     graph = _build_graph(tmp_path)
     assert "spt_desktop.ui.views" in graph
-    hit, chain = _forbidden_reach(graph, "spt_desktop.app")
+    hit, chain = _forbidden_reach(graph, "spt_desktop.qt_app")
     assert hit == "playwright.sync_api"
     assert "spt_desktop.ui" in chain
 
@@ -315,11 +323,11 @@ def test_nested_package_initializer_forbidden_import_reaches_gui_root(tmp_path):
 def test_nested_clean_package_has_no_forbidden_reach(tmp_path):
     _write(tmp_path / "spt_desktop/__init__.py", "")
     _write(tmp_path / "spt_desktop/ui/__init__.py", "from . import views\n")
-    _write(tmp_path / "spt_desktop/ui/views.py", "import tkinter\n")
-    _write(tmp_path / "spt_desktop/app.py", "from .ui import views\n")
+    _write(tmp_path / "spt_desktop/ui/views.py", "import json\n")
+    _write(tmp_path / "spt_desktop/qt_app.py", "from .ui import views\n")
     graph = _build_graph(tmp_path)
     assert graph["spt_desktop.ui"] == {"spt_desktop.ui.views"}
-    hit, chain = _forbidden_reach(graph, "spt_desktop.app")
+    hit, chain = _forbidden_reach(graph, "spt_desktop.qt_app")
     assert hit is None
     assert chain == []
 
@@ -346,7 +354,7 @@ def test_nested_package_initializer_relative_import_resolves():
 def test_from_import_child_edge_requires_known_submodule():
     source = "from .ui import views, helper\nfrom spt_desktop.ui import views\n"
     known = frozenset({"spt_desktop.ui", "spt_desktop.ui.views"})
-    edges = _edges_from_source(source, "spt_desktop.app", known_modules=known)
+    edges = _edges_from_source(source, "spt_desktop.qt_app", known_modules=known)
     assert edges == {"spt_desktop.ui", "spt_desktop.ui.views"}
 
 
@@ -361,10 +369,10 @@ def test_nested_child_forbidden_import_reaches_gui_root(tmp_path, app_source):
     _write(tmp_path / "spt_desktop/__init__.py", "")
     _write(tmp_path / "spt_desktop/ui/__init__.py", "")
     _write(tmp_path / "spt_desktop/ui/views.py", "import playwright\n")
-    _write(tmp_path / "spt_desktop/app.py", app_source)
+    _write(tmp_path / "spt_desktop/qt_app.py", app_source)
     graph = _build_graph(tmp_path)
-    assert graph["spt_desktop.app"] >= {"spt_desktop.ui", "spt_desktop.ui.views"}
-    hit, chain = _forbidden_reach(graph, "spt_desktop.app")
+    assert graph["spt_desktop.qt_app"] >= {"spt_desktop.ui", "spt_desktop.ui.views"}
+    hit, chain = _forbidden_reach(graph, "spt_desktop.qt_app")
     assert hit == "playwright"
     assert "spt_desktop.ui.views" in chain
 
@@ -373,10 +381,10 @@ def test_imported_symbol_from_clean_initializer_is_not_a_child_edge(tmp_path):
     _write(tmp_path / "spt_desktop/__init__.py", "")
     _write(tmp_path / "spt_desktop/ui/__init__.py", "def helper():\n    return None\n")
     _write(tmp_path / "spt_desktop/ui/views.py", "import playwright\n")
-    _write(tmp_path / "spt_desktop/app.py", "from .ui import helper\n")
+    _write(tmp_path / "spt_desktop/qt_app.py", "from .ui import helper\n")
     graph = _build_graph(tmp_path)
-    assert "spt_desktop.ui.helper" not in graph["spt_desktop.app"]
-    hit, chain = _forbidden_reach(graph, "spt_desktop.app")
+    assert "spt_desktop.ui.helper" not in graph["spt_desktop.qt_app"]
+    hit, chain = _forbidden_reach(graph, "spt_desktop.qt_app")
     assert hit is None
     assert chain == []
 
@@ -386,7 +394,7 @@ def test_nested_relative_output_import_is_detected(tmp_path):
     _write(tmp_path / "spt_desktop/output.py", "")
     _write(tmp_path / "spt_desktop/ui/__init__.py", "")
     _write(tmp_path / "spt_desktop/ui/views.py", "from ..output import publish\n")
-    _write(tmp_path / "spt_desktop/app.py", "from .ui import views\n")
+    _write(tmp_path / "spt_desktop/qt_app.py", "from .ui import views\n")
     _write(tmp_path / "spt_desktop/worker.py", "from .output import publish\n")
     graph = _build_graph(tmp_path)
     assert _output_importers(graph) == ["spt_desktop.ui.views", "spt_desktop.worker"]

@@ -95,7 +95,7 @@ and checks again daily while open. For the frozen Qt EXE, only GitHub Actions
 builds from pushes to `cepeter-job/spt-downloader:main` enable this channel.
 Fork, pull request, and manually dispatched Qt builds keep it disabled.
 Source launchers continue to check with valid build identity; self-tests are
-offline. Network work runs off the Tk or Qt UI thread.
+offline. Network work runs off the Qt UI thread.
 There is no manual update-check button in Settings; checks remain automatic.
 The notice opens centered over the main window without a transient flash at
 the screen origin. Notices are deferred while the main window is minimized, an

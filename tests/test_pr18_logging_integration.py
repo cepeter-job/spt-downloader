@@ -1,5 +1,4 @@
 """Synthetic cross-PR contracts; all product execution belongs to runners."""
-import gc
 import importlib
 import importlib.util
 import json
@@ -7,9 +6,7 @@ import threading
 
 import pytest
 
-import support_mode_gui as transport
-
-window = transport.window
+from support_worker_input import StartInput
 
 
 def diagnostics():
@@ -29,7 +26,7 @@ def test_authorized_worker_preserves_mode_protocol_and_logging(tmp_path, monkeyp
     d = diagnostics()
     from spt_desktop import worker
     job = 'synthetic-combined-job'
-    commands = transport.StartInput(job)
+    commands = StartInput(job)
     seen = []
     listeners = []
     real_thread = threading.Thread
@@ -76,30 +73,6 @@ def test_authorized_worker_preserves_mode_protocol_and_logging(tmp_path, monkeyp
     assert '0000000000000001' not in json.dumps(rows)
 
 
-def test_settings_keep_mode_status_and_log_action_separate(window):
-    diagnostics()
-    root, app, controller, path = window
-    root.deiconify()
-    dialog = app.settings()
-    root.update_idletasks()
-    widgets = list(transport.descendants(dialog))
-    controls = [w for w in widgets if w.winfo_class() == 'TButton' and w.cget('text') == 'Buka folder log']
-    assert len(controls) == 1
-    status = next(w for w in widgets if w.winfo_class() == 'TLabel'
-                  and str(w.cget('textvariable')) == str(app._credential_status))
-    log_button = controls[0]
-    mode = transport.mode_control(dialog)
-    assert mode.get() == 'JSON' and mode.instate(['readonly'])
-    assert mode.master == status.master == log_button.master
-    assert int(mode.grid_info()['row']) < int(status.grid_info()['row']) < int(log_button.grid_info()['row'])
-    assert log_button.winfo_y() >= status.winfo_y() + status.winfo_height()
-    mode.current(1)
-    transport.button(dialog, 'Simpan').invoke()
-    from spt_desktop.app import load_preferences
-    assert load_preferences(path)['detail_source'] == 'json-first'
-    app._settings_close()
-
-
 def test_unsafe_hybrid_remains_rejected_and_diagnostics_stay_private(tmp_path, monkeypatch):
     d = diagnostics()
     import coretax_json as native
@@ -122,23 +95,3 @@ def test_unsafe_hybrid_remains_rejected_and_diagnostics_stay_private(tmp_path, m
     for private in [case.run['npwp'], case.record['record_id'], case.record['list_url'], str(case.folder)]:
         assert private not in text
     assert all('message' not in r.get('error', {}) for r in rows)
-
-
-def test_source_selftest_exercises_hybrid_sorting_and_diagnostics_together(tmp_path):
-    diagnostics()
-    from spt_gui import self_test
-    report = tmp_path / 'combined-selftest.json'
-    try:
-        assert self_test(report) == 0
-        data = json.loads(report.read_text(encoding='utf-8'))
-        assert data['diagnostics'] == {'schema': 1, 'safe_logging': True}
-        assert data['detail_source_control'] == {
-            'labels': ['DOM', 'JSON'], 'default': 'json-first',
-            'saved': 'json-first', 'started': 'json-first'}
-        assert data['selection_sorting_control']['selection_preserved'] is True
-        assert len(data['selection_sorting_control']['directions']) == 2
-        assert {'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
-                'coretax_json.py', 'coretax_json_capture.py', 'coretax_corporate.py'} <= set(data['worker_resources'])
-        assert data['credentials_accessed'] is False and data['live_scrape'] is False
-    finally:
-        gc.collect()
